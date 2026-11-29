@@ -3,7 +3,7 @@
 // (sorting and filtering are tested without a page), then the menu.
 import { html } from "/assets/app-html.js";
 import { Menu } from "/assets/ui-menu.js";
-import { register, t } from "/assets/app-i18n.js";
+import { lang, register, t } from "/assets/app-i18n.js";
 
 register("reportCols", {
   en: { menu: "Sort and filter: {0}", asc: "Sort A to Z", desc: "Sort Z to A", show: "Show", all: "Select all",
@@ -16,7 +16,13 @@ const rc = (key, ...args) => t(`reportCols.${key}`, ...args);
 /** Cells that mean "nothing here": sorted last in both directions (as Excel does) and listed as (Blank). */
 const BLANK = new Set(["", "-", "—"]);
 export const isBlank = (value) => BLANK.has(String(value ?? "").trim());
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+/** Order in the dashboard's own language (not the browser's): English reads Latin first, zh-TW its own order. */
+const collators = new Map();
+function collator() {
+  const language = lang() || "en";
+  if (!collators.has(language)) collators.set(language, new Intl.Collator(language, { numeric: true, sensitivity: "base" }));
+  return collators.get(language);
+}
 
 /** The empty choice: no sort, nothing hidden. `hidden` maps a column index to the values it hides. */
 export const NO_COLUMNS = Object.freeze({ sort: null, hidden: {} });
@@ -31,7 +37,7 @@ export function applyColumns(rows, state) {
     out = out.map((row, i) => [row, i]).sort(([a, i], [b, j]) => {
       const ea = isBlank(a[sort.col]), eb = isBlank(b[sort.col]);
       if (ea !== eb) return ea ? 1 : -1;
-      return dir * collator.compare(String(a[sort.col] ?? ""), String(b[sort.col] ?? "")) || i - j;
+      return dir * collator().compare(String(a[sort.col] ?? ""), String(b[sort.col] ?? "")) || i - j;
     }).map(([row]) => row);
   }
   return out;
@@ -39,7 +45,7 @@ export function applyColumns(rows, state) {
 
 /** A column's distinct values, in A → Z order with blanks last: the checkboxes of its menu. */
 export function columnValues(rows, col) {
-  return [...new Set(rows.map(row => row[col] ?? ""))].sort((a, b) => (isBlank(a) - isBlank(b)) || collator.compare(String(a), String(b)));
+  return [...new Set(rows.map(row => row[col] ?? ""))].sort((a, b) => (isBlank(a) - isBlank(b)) || collator().compare(String(a), String(b)));
 }
 
 /** Whether a column hides anything the rows still have (a remembered value that is gone does not count). */

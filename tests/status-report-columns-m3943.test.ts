@@ -26,6 +26,19 @@ describe("report columns: sorting and filtering", () => {
     expect(applyColumns(ROWS, NO_COLUMNS)).toBe(ROWS);
   });
 
+  it("orders by the dashboard's language, not the browser's: English puts Latin first, zh-TW its own order", async () => {
+    // @ts-expect-error — a page module: plain JS
+    const i18n = await import("/assets/app-i18n.js");
+    const rows = [["示範"], ["code-reviewer"], ["alpha"]];
+    const before = i18n.lang();
+    try {
+      i18n.setLang("en");
+      expect(names(applyColumns(rows, { sort: { col: 0, dir: "asc" }, hidden: {} }))).toEqual(["alpha", "code-reviewer", "示範"]);
+      i18n.setLang("zh-TW");
+      expect(names(applyColumns(rows, { sort: { col: 0, dir: "asc" }, hidden: {} }))).toEqual(["示範", "alpha", "code-reviewer"]);
+    } finally { i18n.setLang(before); }
+  });
+
   it("hides the unticked values of each column, combined; a value it has not seen is shown", () => {
     const state = { sort: null, hidden: { 1: ["codex"], 4: ["paused"] } };
     expect(names(applyColumns(ROWS, state))).toEqual(["gamma"]);
