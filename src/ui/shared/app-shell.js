@@ -314,7 +314,8 @@ export function setTitle(text) { titleBase = text || ""; drawTitle(); }
 const needsWeight = (i) => (i?.type === "contact" && i.reason === "contact_verify_needed" ? Math.max(1, Math.floor(Number(i.contactVerify?.count) || 1)) : 1);
 const needsTotal = (needs) => needs.reduce((n, i) => n + needsWeight(i), 0);
 appStore.subscribe((s) => {
-  const n = Array.isArray(s.needs) ? needsTotal(s.needs) : 0;
+  // #4487 review P3: AgEnD's own update item (app-update.js keeps it in appStore) counts in the tab's title too.
+  const n = (Array.isArray(s.needs) ? needsTotal(s.needs) : 0) + (s.updateNeeds ? 1 : 0);
   if (n !== titleCount) { titleCount = n; drawTitle(); }
 });
 
@@ -460,8 +461,11 @@ function Sidebar({ route, onNewInstance, viewOnly }) {
   // one Fleet entry ("Fleet" / "Fleet 概覽"), on the tab this device used last (the Org chart the first time); an agent's
   // View, Log and Details are its header's tabs, so the sidebar has no "Fleet" (Details) or "View" row of its own.
   const onFleet = !!route && route.panel === "fleet";
+  // The cards someone answered, named this person on or handed them (docs/design/task-board.md, "Unread"; task-unread.js): a number on
+  // the Fleet row, hidden at 0 and for a session that cannot write. A phone's drawer shows no counts (M-3166): the Tasks page says it there.
+  const taskUnread = app.taskUnread && app.taskUnread.enabled ? app.taskUnread.total | 0 : 0;
   const overview = html`<a class=${`side-row side-overview${onFleet ? " active" : ""}`} href=${fleetEntryPath(route)}
-    aria-current=${onFleet ? "page" : undefined} onClick=${closeDrawer}><${Icon} name="org" /><span class="grow">${t("app.fleetOverview")}</span></a>`;
+    aria-current=${onFleet ? "page" : undefined} aria-label=${taskUnread ? `${t("app.fleetOverview")} (${taskUnread === 1 ? t("app.taskUnreadOne") : t("app.taskUnreadCount", taskUnread)})` : undefined} onClick=${closeDrawer}><${Icon} name="org" /><span class="grow">${t("app.fleetOverview")}</span>${taskUnread ? html`<span class="nav-count task-unread-count" aria-hidden="true" title=${taskUnread === 1 ? t("app.taskUnreadOne") : t("app.taskUnreadCount", taskUnread)}>${taskUnread}</span>` : null}</a>`;
   return html`<aside id="sidebar" class=${`sidebar fleet-side${narrowDrawer ? " drawer-narrow" : ""}`} aria-label=${t("app.menu")}>
     <div class="side-head" data-trust="navigation">
       <a class="brand" href="/ui" onClick=${closeDrawer}>${t("app.brand")}</a>
@@ -573,7 +577,8 @@ register("phoneNav", {
 export function needsCount(app) {
   const needs = Array.isArray(app.needs) ? app.needs : [], proposals = Array.isArray(app.proposals) ? app.proposals : [];
   const suggestions = needs.filter(i => i?.type === "contact" && i.reason === "contact_restricted_suggestion").length;
-  return needsTotal(needs) - suggestions + (suggestions ? 1 : 0) + proposals.length;
+  // #4487 review P2: AgEnD's own update item (app-update.js keeps it in appStore), counted once.
+  return needsTotal(needs) - suggestions + (suggestions ? 1 : 0) + proposals.length + (app.updateNeeds ? 1 : 0);
 }
 
 export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null }) {
@@ -864,6 +869,13 @@ function pendingSummaryLine(line, descriptor) {
   }
   return legacyPendingSummaryLine(line);
 }
+/** Presentation only: the server's canonical On summary identifies this irreversible consequence. */
+function pendingRequestContextEnable(p) {
+  if (p.section !== "access" || !Array.isArray(p.summary) || !Array.isArray(p.summary_i18n) || p.summary.length !== p.summary_i18n.length) return false;
+  const keys = p.summary_i18n.flatMap((line, index) => line?.v === 1 && line.fallback === p.summary[index] && Array.isArray(line.parts)
+    ? line.parts.filter(part => part && typeof part === "object" && Array.isArray(part.args) && part.args.length === 0).map(part => part.key) : []);
+  return keys.includes("requestContextControl.enableTitle") && keys.includes("requestContextControl.floorBefore");
+}
 export function PendingChanges({ inline = false } = {}) {
   const { pendingChanges } = useStore(appStore);
   const list = pendingChanges || [];
@@ -888,6 +900,7 @@ export function PendingChanges({ inline = false } = {}) {
       ${p.state === "pending" ? html`<span class="pending-left">${t("app.pendingLeft", mmss(p.deadline - NOW()))}</span>` : null}
       ${p.dismiss ? html`<button type="button" class="icon-btn" aria-label=${t("app.close")} title=${t("app.close")} onClick=${p.dismiss}><${Icon} name="close" size=${14} /></button>` : null}</div>
     ${p.label ? html`<div class="pending-label">${p.label}</div>` : null}
+    ${pendingRequestContextEnable(p) ? html`<p class="notice warn">${t("pendingHost.requestContextFloor")}</p>` : null}
     ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${String(pendingSummaryLine(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)).replace(/\\([\\`*_~[\]()<>|])/g, "$1")}</li>`)}</ul></details>` : null}
     ${p.state === "pending" ? html`<${PendingHow} p=${p} />` : null}
     ${(p.state === "applying" || p.state === "applied") && p.confirmation && p.confirmation.kind === "web" ? html`<p class="note">${t("app.pendingWeb")}</p>` : null}
@@ -929,6 +942,7 @@ function whereText(where) {
 // would let it through — never "type this command on the host". The host's command stays folded under Advanced, a last resort.
 register("pendingHost", {
   en: {
+    requestContextFloor: "Once on, AgEnD can't go back to an older version.",
     no_chat: "This fleet has no chat app connected, so there is no General to send the confirm card to.",
     no_chat_do: "To confirm from Discord or Telegram instead, connect one in Settings → Chat & connections.",
     cross_platform: "This change affects chat apps on more than one platform, so no single General can confirm it.",
@@ -961,6 +975,7 @@ register("pendingHost", {
     moreHost: "On the computer running AgEnD, open AgEnD in its own browser and press Apply now on this card.",
   },
   "zh-TW": {
+    requestContextFloor: "開啟後就不能再降回舊版 AgEnD。",
     no_chat: "這個 Fleet 沒有連接聊天平台，所以沒有 General 可以接收確認卡。",
     no_chat_do: "若要改從 Discord 或 Telegram 確認，請到「設定 → 聊天與連線」連接其中一個。",
     cross_platform: "這項變更涉及多個聊天平台，沒有單一的 General 可以確認。",
@@ -1073,7 +1088,7 @@ function PendingHow({ p }) {
   const mode = p.applyNow ? "apply" : p.confirmWithCode ? "code" : p.totpNotSetUp ? "setup" : p.onHost ? "link" : p.hostOnly ? "hostOnly" : "none";
   if (!cli && (mode === "none" || mode === "apply")) {
     const lead = c.kind === "posting" ? t("app.pendingPosting") : t("app.pendingChatWhere", whereText(c.where));
-    return html`<p class="note">${lead}</p>
+    return html`${!p.applyNow ? html`<p class="note">${lead}</p>` : null}
       ${p.applyNow ? html`<div class="pending-self"><span class="note">${t("app.pendingSelf")}</span>
         <button type="button" class="btn btn-sm btn-primary" onClick=${apply}>${t("app.pendingApplyNow")}</button></div>` : null}
       ${refused && !p.applyNow ? html`<p class="note" role="status">${t("app.pendingApplyRefused")}</p>` : null}
@@ -1182,7 +1197,7 @@ export function retryable(load) {
 }
 
 /** Shows the panel for the route, loading its module the first time; Retry is a real new attempt. */
-export function Outlet({ route, seq, panels }) {
+export function Outlet({ route, seq, panels, loading = null }) {
   const [attempt, setAttempt] = useState(0);
   const [, force] = useState(0);
   const entry = route ? panels.get(route.panel) : null;
@@ -1202,7 +1217,7 @@ export function Outlet({ route, seq, panels }) {
   // #3822: a panel that would not link (this tab is older than AgEnD) needs a reload, not a Retry that loads the same old copy.
   if (entry && entry.error && !entry.loading) return html`<div class="panel">${isStaleModuleError(entry.error) ? html`<${StaleTabPrompt} />`
     : html`<${ErrorState} onRetry=${() => setAttempt(n => n + 1)} />`}</div>`;
-  if (!entry || !entry.Component) return html`<div class="panel"><${Skeleton} lines=${4} /></div>`;
+  if (!entry || !entry.Component) return loading ?? html`<div class="panel"><${Skeleton} lines=${4} /></div>`;
   const C = entry.Component;
   return html`<${C} route=${route} navKey=${`${routeKey(route)}|${seq}|${lang()}`} />`;
 }
