@@ -28,6 +28,12 @@ npx tsx scripts/manual/hub-reply-guard-m3938/capture.mts
 
 The recipe refuses host load above 8 or less than 8 GiB available RAM. It uses a loopback fixture with synthetic sign-in and directory records; no live Hub, Fleet, vendor, native CLI or model is contacted.
 
+## Leader capture follow-up
+
+The eight `busy-modern-after-*` originals add the missing queued-question / agent-busy-with-other-work state at both widths, themes and languages. All 29 browser assertions pass, all eight originals were visually inspected, and the one browser/fixture was closed. `busy-ui-report.json` binds the images and unchanged UI source hashes. Reproduce with `BUSY_CASE=1` in addition to the environment above. The production modern footer says “Waiting: Notes is busy with other work” / 「等待中：Notes 正在處理其他工作」. Legacy chat lacks that presence/reason projection and shows Sent until delivery; this slice does not manufacture an other-work status for it.
+
+The left-aligned 18:01 status timestamp without Viewer already exists in both legacy-before-390 Chinese frames; the right-aligned question timestamp retains Viewer. The shared status renderer emits time without a sender. Phone thread gutters are 12 px before and after (`--s-3`); the shared renderer, stylesheet and tokens are byte-identical to the base. The original 32 PNGs are unchanged.
+
 ## Restored capability integration
 
 A temporary local composition of candidate `4ed5dfe2750bfe781abdb4fb55664b3ef295fb55` with #4620 at `bbc02268f77dfd596db6573c22f69b329742054a` passed 33 tests in two files. `capability-integration.json` binds the exact sources. The real production offers and TLS handshake enabled the full set, which was then supplied to the signed-ask adapter. Removing the identity capability refused a signed payload; proofless legacy input supplied no accepted snapshot and could not create the private reply route. Every borrowed file was restored byte-identical; no negotiation code from #4620 is part of this PR.
