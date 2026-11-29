@@ -1,15 +1,16 @@
-# M-3930: kiro-cli 3.7.0 and Antigravity (agy) 1.5.19 mirrored into the shipped audited ledger
+# M-3930: kiro-cli 3.7.0 / 3.7.1 and Antigravity (agy) 1.5.19 mirrored into the shipped audited ledger
 
-Both releases were marked audited on the maintainer's ledger by the 2026-11-28 upstream watch (decision ffb8104e). This folder holds the evidence that the ledger entry in `src/cli-audited.ts` rests on. It is a mirror of an existing audit, not a new interactive audit.
+kiro-cli 3.7.0 and agy 1.5.19 were marked audited on the maintainer's ledger by the 2026-11-28 upstream watch (decision ffb8104e), kiro-cli 3.7.1 by the 2026-11-29 watch. This folder holds the evidence that the ledger entry in `src/cli-audited.ts` rests on. It is a mirror of an existing audit, not a new interactive audit.
 
 ## Static precheck (`scripts/manual/cli-upstream-precheck/precheck.py`, sources manifest of that date)
 
 | CLI | Old → new | Verdict | What changed |
 |---|---|---|---|
 | kiro-cli | 3.6.2 → 3.7.0 | MINOR, hard=0, hinted=0 | No literal missing or new. Two existing literals appear once more: `not available` (42 → 43, the error pattern) and `kiro-cli logout` (1 → 2, the login pre-command). Neither changes what AgEnD matches. |
+| kiro-cli | 3.7.0 → 3.7.1 | NONE, hard=0, hinted=0 | Nothing missing, changed or new. |
 | agy | 1.5.18 → 1.5.19 | MINOR, hard=0, hinted=0 | No literal missing, changed or new. One prompt-like string away from known literals was renamed: the approval panel's trailing label `…metric` became `…KeyTranscript` (the new transcript mode). |
 
-Full outputs: [kiro-cli-precheck.txt](kiro-cli-precheck.txt) and [agy-precheck.txt](agy-precheck.txt). The scratch folder is shown as `<scratch>`. The checked artifacts are the vendors' Linux x64 downloads; their SHA-256 sums are in [artifacts.sha256](artifacts.sha256).
+Full outputs: [kiro-cli-precheck.txt](kiro-cli-precheck.txt) (3.7.0), [kiro-cli-3.7.1-precheck.txt](kiro-cli-3.7.1-precheck.txt) and [agy-precheck.txt](agy-precheck.txt). The scratch folder is shown as `<scratch>`. The checked artifacts are the vendors' Linux x64 downloads; their SHA-256 sums are in [artifacts.sha256](artifacts.sha256).
 
 ## agy 1.5.19 transcript mode (M-3914)
 
