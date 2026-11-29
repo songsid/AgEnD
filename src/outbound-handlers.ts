@@ -146,6 +146,8 @@ export interface OutboundContext {
     { ok: true; channel: string; backend: string; profile: string | null; changed: boolean } | { ok: false; error: string; loginCommand?: string }>;
   /** The profile an instance was launched on (a ClassicBot room: its running daemon's), null for the shared login. */
   credentialProfileOf?(name: string, backend: string): string | null;
+  /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
+  credentialProfileLabel?(name: string, backend?: string): string | null;
   restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null } }): Promise<void>;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
   explicitWake?(name: string, timeoutMs?: number, retryStoppedSession?: boolean): Promise<void>;
@@ -821,7 +823,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(ListInstancesArgs, rawArgs, "list_instances");
   if (!v.ok) { respond(null, v.error); return; }
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
-  const { tags: filterTags, name: filterName, backend: filterBackend, status: filterStatus } = v.data;
+  const { tags: filterTags, name: filterName, backend: filterBackend, status: filterStatus, credential_profile: filterProfile } = v.data;
 
   // Build full instance list (fleet + classic)
   type FullInstance = {
@@ -837,6 +839,8 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     display_name: string | null;
     description: string | null;
     backend: string;
+    /** M-3943: a profile name, "default" for the shared login, "invalid", or null when the backend has no profiles. */
+    credential_profile: string | null;
     model: string;
     kind: "fleet-topic" | "classic";
     tags: string[];
@@ -860,6 +864,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
         display_name: config.display_name ?? null,
         description: config.description ?? null,
         backend,
+        credential_profile: ctx.credentialProfileLabel?.(name, backend) ?? null,
         model: "default", // placeholder, resolved later if needed
         kind: "fleet-topic" as const,
         tags: config.tags ?? [],
@@ -888,6 +893,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
         display_name: ch.displayName ?? `classic: ${ch.name}`,
         description: ch.description ?? `ClassicBot channel (${ch.name})`,
         backend,
+        credential_profile: ctx.credentialProfileLabel?.(ch.instanceName, backend) ?? null,
         model: "default", // placeholder
         kind: "classic" as const,
         tags: ["classic"],
@@ -912,6 +918,9 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   }
   if (filterStatus) {
     allInstances = allInstances.filter(i => i.status === filterStatus);
+  }
+  if (filterProfile) {
+    allInstances = allInstances.filter(i => i.credential_profile === filterProfile);
   }
 
   const externalSessions = [...ctx.sessionRegistry.entries()]
@@ -943,6 +952,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     status: "running" | "paused" | "stopped";
     display_name?: string | null;
     backend: string;
+    credential_profile: string | null;
     model: string;
     kind: "fleet-topic" | "classic";
     tags: string[];
@@ -952,6 +962,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     status: i.status,
     ...(i.display_name ? { display_name: i.display_name } : {}),
     backend: i.backend,
+    credential_profile: i.credential_profile,
     model: i.model,
     kind: i.kind,
     tags: i.tags,
@@ -973,8 +984,10 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   const byBackend: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
   const byTag: Record<string, number> = {};
+  const byProfile: Record<string, number> = {};
   for (const inst of allInstances) {
     byBackend[inst.backend] = (byBackend[inst.backend] ?? 0) + 1;
+    if (inst.credential_profile !== null) byProfile[inst.credential_profile] = (byProfile[inst.credential_profile] ?? 0) + 1;
     byStatus[inst.status] = (byStatus[inst.status] ?? 0) + 1;
     for (const tag of inst.tags) {
       byTag[tag] = (byTag[tag] ?? 0) + 1;
@@ -985,8 +998,9 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     by_backend: byBackend,
     by_status: byStatus,
     by_tag: byTag,
+    by_profile: byProfile,
     external_sessions: externalSessions.length,
-    _guidance: "Use list_instances({tags, backend, status, name}) to filter for a subset, or describe_instance(name) for a specific instance.",
+    _guidance: "Use list_instances({tags, backend, status, name, credential_profile}) to filter for a subset, or describe_instance(name) for a specific instance.",
   });
 };
 
@@ -1017,6 +1031,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         : null,
       topic_id: config.topic_id ?? null,
       backend: config.backend ?? "claude-code",
+      credential_profile: ctx.credentialProfileLabel?.(targetName, config.backend ?? "claude-code") ?? null,
       model: model?.model ?? config.model ?? "default",
       model_source: model?.source ?? (config.model ? "instance" : "unresolved"),
       last_activity: ctx.lastActivityMs(targetName) ? new Date(ctx.lastActivityMs(targetName)).toISOString() : null,
@@ -1031,6 +1046,10 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
     if (channelId) {
       const channel = ctx.classicChannels.getAll().find(ch => ch.instanceName === targetName);
       const model = ctx.resolveInstanceModel?.(targetName);
+      const classicBackend = ctx.classicChannels.getBackendByInstance?.(
+        targetName,
+        ctx.fleetConfig?.defaults?.backend,
+      ) ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
       respond({
         name: targetName,
         ...modelObservation,
@@ -1043,10 +1062,8 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         ...instancePresentation(ctx, targetName),
         last_paused_at: null,
         topic_id: channelId,
-        backend: ctx.classicChannels.getBackendByInstance?.(
-          targetName,
-          ctx.fleetConfig?.defaults?.backend,
-        ) ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code",
+        backend: classicBackend,
+        credential_profile: ctx.credentialProfileLabel?.(targetName, classicBackend) ?? null,
         model: model?.model
           ?? ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model)
           ?? "default",

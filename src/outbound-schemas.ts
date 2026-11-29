@@ -385,6 +385,7 @@ export const ListInstancesArgs = z.object({
   name: z.string().optional().describe("Filter by name (fuzzy match, contains) — also matches display_name"),
   backend: z.string().optional().describe("Filter by backend (exact match)"),
   status: z.enum(["running", "paused", "stopped"]).optional().describe("Filter by status"),
+  credential_profile: z.string().optional(),
 });
 
 export const DescribeInstanceArgs = z.object({

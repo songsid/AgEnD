@@ -1601,7 +1601,9 @@ export class TopicCommands {
       // "-" distinguishes "backend has no effort setting" from an unset one:
       // an empty cell would read as missing data rather than not-applicable.
       const effort = this.ctx.resolveInstanceEffort?.(name).effort ?? "-";
-      rows.push([displayName, backend, model, contextStr, effort, stateLabel]);
+      // M-3943: the account it signs in with — "default" for the shared login, "-" where the backend has no profiles.
+      const profile = backend === "-" ? "-" : this.ctx.credentialProfileLabel?.(name, backend) ?? "-";
+      rows.push([displayName, backend, profile, model, contextStr, effort, stateLabel]);
     }
 
     if (rows.length === 0) return { rows: [], notes: [], empty: translate("status.no_instances") };
@@ -1634,7 +1636,7 @@ export class TopicCommands {
     if (data.empty) return data.empty;
     return [
       `## ${t("status.title")}`, "", t("status.table_header"),
-      "|----------|---------|-------|-----|--------|-------|",
+      "|----------|---------|---------|-------|-----|--------|-------|",
       ...data.rows.map(row => `| ${row.join(" | ")} |`), "", ...data.notes,
     ].join("\n");
   }
@@ -1648,8 +1650,8 @@ export class TopicCommands {
       const headers = say("status.table_header").split("|").map(x => x.trim()).filter(Boolean);
       report = {
         title: say("status.title"),
-        columns: [...headers.slice(0, 5), headers[headers.length - 1]],
-        rows: data.rows.map(row => [...row.slice(0, 5), row[row.length - 1].replace(/^[⏸✗🔴🟢🔵]\s*/u, "")]),
+        columns: headers,
+        rows: data.rows.map(row => [...row.slice(0, -1), row[row.length - 1].replace(/^[⏸✗🔴🟢🔵]\s*/u, "")]),
         notes: data.empty ? [data.empty] : data.notes.map(line => line.replace(/\*\*/g, "")),
       };
     } else {
