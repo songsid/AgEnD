@@ -399,6 +399,12 @@ mark when someone mentioned you) and **Agents** (one-to-one chats, the agent's s
 In a one-to-one chat, the bar above the box says what your own question is doing (M-3596): "Notes is working on it" with
 the elapsed time, or "Waiting: …" and why (another question first, busy, paused, offline, or just sent). The waiting count
 never says whose questions they are, and the answer replaces the bar.
+A shared agent finishes its current work before taking your Hub question in its own next turn. A delivered line says
+“Notes will see this when it finishes its current work”; it is text, not a working spinner. The usual AgEnD reply guard
+can remind the agent about that exact question once. If it finishes without replying, the chat shows the neutral line
+“Notes finished without replying to this. You can ask again.” There is no automatic retry: you can type another message.
+A failed question does not make the agent offline. Revocation, pause and Owner Stop still refuse or end work as before.
+
 Unread chats come first, then the most recent.
 
 Favorites work as in AgEnD's own sidebar: a row's **⋯** menu has **Add to favorites** (加入最愛) and **Remove from

@@ -325,7 +325,7 @@ export class HubRoomAskAdapter {
       let acceptedHubRequest:HubRequestSnapshotV1|undefined;
       if(verifiedHubAsker)try{const accepted=this.accepted(saved);acceptedHubRequest=freezeHubRequestSnapshot({version:1,kind:"room",messageId:id,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,
         actor:{...verifiedHubAsker,platform:"hub"},destination:accepted.destination,questionSha256:accepted.journalDigest});}catch{/* no schema-compatible accepted capture */}
-      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false,
+      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false, replyQuestionBeginning:saved.ask.text.slice(0,320),
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
@@ -451,6 +451,13 @@ export class HubRoomAskAdapter {
     }
     await this.flush();
   }
+  async replyGuardEnded(agent:string,cid:string|null):Promise<void>{
+    for(const {row,saved}of this.obligations(agent)){
+      if(cid!==null&&saved.cid!==cid||saved.owed?.phase===2)continue;
+      this.save(row.message_id,row.state,{...saved,owed:{...saved.owed,lastTurn:`reply-guard:${saved.cid}`,phase:2,markerId:saved.owed?.markerId??randomUUID()}});
+    }
+    await this.flush();
+  }
   private readonly reacting=new Set<string>();
   private readonly owedFlights=new Set<string>();
   private async flushOwed(link:RoomAskLink):Promise<void>{
@@ -514,7 +521,7 @@ export class HubRoomAskAdapter {
         if (acknowledge) {
           if(!result?.acknowledged)return {ok:false,message:"Not confirmed: the Hub has not acknowledged this room ask. Answer with report_result if it needs a conclusion."};
           this.reactionAcks.record(saved.ask.messageId,this.accepted(saved).journalDigest,emoji,this.options.now?.()??Date.now());
-          return {ok:true,message:"Acknowledged in the Hub room."};
+          return {ok:true,message:"Acknowledged in the Hub room.",confirmed:{messageId:saved.ask.messageId,correlationId:saved.cid}};
         }
         return {ok:true,message:"Reacted in the Hub room."};
       }, () => ({ ok: false, message: "Not confirmed: the Hub link dropped. Check the room before trying again." })).finally(() => { if (acknowledge) this.reacting.delete(saved.ask.messageId); });
@@ -572,8 +579,7 @@ export class HubRoomAskAdapter {
   private finish(row: Row, saved: Saved, outputCurrent:()=>boolean=()=>true): Promise<HubReportOutcome> {
     const link = this.link;
     const sent = row.state !== "acked" && this.usable(link) ? this.send(saved, link, outputCurrent) : Promise.resolve();
-    return sent.then(() => ({ ok: true, message: !this.closed && this.row(row.message_id)?.state === "acked"
-      ? "Delivered to the Hub room." : "Saved for the Hub room; waiting for acknowledgement." }));
+    return sent.then(() => {const confirmed=!this.closed&&this.row(row.message_id)?.state==="acked";return {ok:true,message:confirmed?"Delivered to the Hub room.":"Saved for the Hub room; waiting for acknowledgement.",...(confirmed?{confirmed:{messageId:row.message_id,correlationId:saved.cid}}:{})};});
   }
   acknowledge(ack: RoomAnswerAck, source: RoomAskLink): boolean {
     if (!this.usable(source)) return false;

@@ -180,6 +180,7 @@ export interface HubRepresentativeHost {
   attachPrivateQuestions?(read: ((agent: string) => boolean) | null): void;
   /** M-3660: whether a Hub question is no longer being answered, so its contact window ends (null: detached). */
   attachQuestionEnded?(ended: ((agent: string, correlationId: string | null) => void) | null): void;
+  attachQuestionDelivered?(delivered:((agent:string,correlationId:string)=>void)|null):void;
   attachQuestionSettled?(read: ((agent: string, correlationId: string) => boolean) | null): void;
   /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
@@ -981,7 +982,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             if(cid.startsWith("hub-room-mention-feedback-"))feedback.deliveryFailed(cid.slice("hub-room-mention-feedback-".length),agent);
             room.deliveryFailed(cid, agent); service.deliveryFailed(cid, agent);
           });
-          options.representative.attachQuestionEnded?.((agent,cid)=>service.turnEnded(agent,cid));
+          options.representative.attachQuestionEnded?.((agent,cid)=>{service.turnEnded(agent,cid);void room.replyGuardEnded(agent,cid).catch(()=>{});});
+          options.representative.attachQuestionDelivered?.((agent,cid)=>service.delivered(agent,cid));
           options.representative.attachPrivateQuestions?.(agent => service.hasOpenQuestion(agent) || room.hasOpenQuestion(agent));
           options.representative.attachQuestionSettled?.((agent, cid) => (service.questionSettled(cid, agent) ?? room.questionSettled(cid, agent)) === true);
           options.representative.attachReacts?.(input => room.react(input));
@@ -993,6 +995,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachPrivateQuestions?.(null);
             options.representative.attachQuestionSettled?.(null);
             options.representative.attachQuestionEnded?.(null);
+            options.representative.attachQuestionDelivered?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
             options.attachExposures(null);
           options.attachSharing?.(null);
@@ -1018,6 +1021,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           links.fence();
           client?.fence();
           options.representative.attachReports(null, null);
+          options.representative.attachQuestionDelivered?.(null);
           options.representative.attachPrivateQuestions?.(null);
           options.representative.attachQuestionSettled?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
