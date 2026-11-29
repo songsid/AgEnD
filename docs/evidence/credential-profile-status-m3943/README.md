@@ -8,6 +8,7 @@ These are real-app captures from `scripts/manual/smoke/smoke-chat-system-reports
 | `desk-dark-zh-TW-status.png` | Desktop, dark, zh-TW: 「帳號設定檔」 in the same place. |
 | `phone-light-en-status.png`, `phone-dark-zh-TW-status.png` | Phone (390 px), light and dark: each row is a stacked card, with Profile 3rd. |
 | `scale80-*.png` | 80 rows (60 agents and 20 ClassicBot rooms), inline and expanded. No word breaks in Model or Effort. |
+| `scale80-desk-light-en-status-rooms.png`, `scale80-desk-dark-zh-TW-status-rooms.png` | The report filtered to the 20 ClassicBot rooms. Rooms on the `team` profile, rooms on `default`, and `example-room-2`, whose setting (`bad name!`) can't launch, shown as `invalid`. |
 
 `checks.json` and `checks-scale80.json` record, for each case:
 - seven columns, and the `work` and `default` profile values present;
@@ -15,3 +16,5 @@ These are real-app captures from `scripts/manual/smoke/smoke-chat-system-reports
 - no page overflow, no overflow inside the report, and no page or CSP errors.
 
 All pass.
+
+`gutter` is where the report's box starts and ends inside the viewport. On a phone it is 20 px on each side, the same for `/sysinfo`, which this change doesn't touch. The card edge 8 px in from each side is the existing phone `.dock` padding (`var(--s-2)`, `src/ui/shared/app.css:1625`). The 80-row captures were re-taken with the smoke at the source of this commit, which adds the room profiles and `gutter`; `src/` is unchanged since `7b7c84690`.
