@@ -26,15 +26,22 @@ describe("report columns: sorting and filtering", () => {
     expect(applyColumns(ROWS, NO_COLUMNS)).toBe(ROWS);
   });
 
-  it("orders by the dashboard's language, not the browser's: English puts Latin first, zh-TW its own order", async () => {
+  it("mixed Latin and CJK: Latin first in both languages, Z to A the exact reverse; each language orders within its group", async () => {
     const i18n = await import("/assets/app-i18n.js" as string);
-    const rows = [["示範"], ["code-reviewer"], ["alpha"]];
+    const rows = [["示範"], ["二號"], ["code-reviewer"], ["General 總管"], ["alpha"], ["agent 10"], ["agent 9"]];
     const before = i18n.lang();
     try {
-      i18n.setLang("en");
-      expect(names(applyColumns(rows, { sort: { col: 0, dir: "asc" }, hidden: {} }))).toEqual(["alpha", "code-reviewer", "示範"]);
+      for (const language of ["en", "zh-TW"]) {
+        i18n.setLang(language);
+        const asc = names(applyColumns(rows, { sort: { col: 0, dir: "asc" }, hidden: {} }));
+        expect(asc, language).toEqual(["agent 9", "agent 10", "alpha", "code-reviewer", "General 總管", "二號", "示範"]);
+        expect(names(applyColumns(rows, { sort: { col: 0, dir: "desc" }, hidden: {} })), language).toEqual([...asc].reverse());
+        expect(columnValues(rows, 0), language).toEqual(asc);
+      }
+      // Within the CJK group the language orders: zh-TW by strokes, English by Unicode's default (radical) order.
+      const han = [["八"], ["二"]];
       i18n.setLang("zh-TW");
-      expect(names(applyColumns(rows, { sort: { col: 0, dir: "asc" }, hidden: {} }))).toEqual(["示範", "alpha", "code-reviewer"]);
+      expect(names(applyColumns(han, { sort: { col: 0, dir: "asc" }, hidden: {} }))).toEqual(["二", "八"]);
     } finally { i18n.setLang(before); }
   });
 

@@ -7,9 +7,9 @@ import { Icon } from "/assets/ui-icons.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 
 register("reportCols", {
-  en: { menu: "Sort and filter: {0}", asc: "Sort A to Z", desc: "Sort Z to A", show: "Show", all: "Select all",
+  en: { menu: "Sort and filter: {0}", asc: "Sort A to Z", desc: "Sort Z to A", show: "Filter by value", all: "Select all",
     blank: "(Blank)", clear: "Clear filter", clearAll: "Clear sort and filters", columns: "Sort and filter" },
-  "zh-TW": { menu: "排序與篩選：{0}", asc: "從 A 到 Z 排序", desc: "從 Z 到 A 排序", show: "顯示", all: "全選",
+  "zh-TW": { menu: "排序與篩選：{0}", asc: "從 A 到 Z 排序", desc: "從 Z 到 A 排序", show: "依值篩選", all: "全選",
     blank: "（空白）", clear: "清除篩選", clearAll: "清除排序與篩選", columns: "排序與篩選" },
 });
 const rc = (key, ...args) => t(`reportCols.${key}`, ...args);
@@ -17,12 +17,21 @@ const rc = (key, ...args) => t(`reportCols.${key}`, ...args);
 /** Cells that mean "nothing here": sorted last in both directions (as Excel does) and listed as (Blank). */
 const BLANK = new Set(["", "-", "—"]);
 export const isBlank = (value) => BLANK.has(String(value ?? "").trim());
-/** Order in the dashboard's own language (not the browser's): English reads Latin first, zh-TW its own order. */
+/**
+ * The order text sorts in. Latin (and digits, symbols) before CJK in every language, as a spreadsheet does, so the same
+ * report sorts the same whatever the dashboard's language; Z to A is the exact reverse. Within each group, the
+ * dashboard's own language orders (not the browser's): zh-TW orders its characters its own way.
+ */
+const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
 const collators = new Map();
 function collator() {
   const language = lang() || "en";
   if (!collators.has(language)) collators.set(language, new Intl.Collator(language, { numeric: true, sensitivity: "base" }));
   return collators.get(language);
+}
+export function compareText(a, b) {
+  const x = String(a ?? "").trim(), y = String(b ?? "").trim();
+  return (Number(CJK.test(x)) - Number(CJK.test(y))) || collator().compare(x, y);
 }
 
 /** The empty choice: no sort, nothing hidden. `hidden` maps a column index to the values it hides. */
@@ -38,7 +47,7 @@ export function applyColumns(rows, state) {
     out = out.map((row, i) => [row, i]).sort(([a, i], [b, j]) => {
       const ea = isBlank(a[sort.col]), eb = isBlank(b[sort.col]);
       if (ea !== eb) return ea ? 1 : -1;
-      return dir * collator().compare(String(a[sort.col] ?? ""), String(b[sort.col] ?? "")) || i - j;
+      return dir * compareText(a[sort.col], b[sort.col]) || i - j;
     }).map(([row]) => row);
   }
   return out;
@@ -46,7 +55,7 @@ export function applyColumns(rows, state) {
 
 /** A column's distinct values, in A → Z order with blanks last: the checkboxes of its menu. */
 export function columnValues(rows, col) {
-  return [...new Set(rows.map(row => row[col] ?? ""))].sort((a, b) => (isBlank(a) - isBlank(b)) || collator().compare(String(a), String(b)));
+  return [...new Set(rows.map(row => row[col] ?? ""))].sort((a, b) => (isBlank(a) - isBlank(b)) || compareText(a, b));
 }
 
 /** Whether a column hides anything the rows still have (a remembered value that is gone does not count). */

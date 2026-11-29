@@ -141,10 +141,15 @@ try {
         const inView = async () => { const box = await openMenu.boundingBox(); const vp = page.viewportSize(); return !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + 1 && box.y + box.height <= vp.height + 1; };
         await opener(1).click(); await openMenu.waitFor();
         if (!(await inView())) throw new Error("column menu off screen");
+        // Nothing chosen yet: no column marked, nothing kept, and the menu is the Backend column's.
+        if (await page.locator(".cmd-report .report-col-filtered, .cmd-report button.active[aria-haspopup=menu]").count()) throw new Error("a column is marked before any choice");
+        if (await page.evaluate(() => localStorage.getItem("agend.reportColumns.status")) !== null) throw new Error("a choice kept before any choice");
+        if (!(await openMenu.getAttribute("aria-label"))?.endsWith(c.lang === "zh-TW" ? "後端" : "Backend")) throw new Error("wrong menu");
         await page.screenshot({ path: join(out, caseName(c) + "-status-menu.png") });
         const total = await page.locator(".cmd-report tbody tr").count();
         await openMenu.locator("[role=menuitemcheckbox]", { hasText: /^codex$/ }).click();
         const filtered = await page.locator(".cmd-report tbody tr").count();
+        if (!(await opener(1).getAttribute("class"))?.includes("report-col-filtered")) throw new Error("the filtered column is not marked");
         if (!(filtered > 0 && filtered < total)) throw new Error(`codex filter: ${filtered} of ${total}`);
         await page.screenshot({ path: join(out, caseName(c) + "-status-menu-filtered.png") });
         // A long menu scrolls inside itself: its last item (Clear filter) is reachable and then fully on screen.
@@ -158,8 +163,11 @@ try {
         await opener(0).click(); await openMenu.waitFor();
         await openMenu.locator("[role=menuitemradio]").nth(1).click(); await openMenu.waitFor({ state: "detached" });
         const names = await page.locator(".cmd-report tbody tr td:first-child").allTextContents();
-        const order = c.lang === "zh-TW" ? "zh-TW" : "en";   // the dashboard's language orders the rows (report-columns.js)
-        if (names.join("\n") !== [...names].sort((a, b) => b.localeCompare(a, order, { numeric: true, sensitivity: "base" })).join("\n")) throw new Error("not Z to A: " + JSON.stringify(names));
+        // The report's order (report-columns.js compareText): Latin before CJK in both languages, then the language's own.
+        const order = c.lang === "zh-TW" ? "zh-TW" : "en";
+        const cjk = (t: string) => Number(/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u.test(t.trim()));
+        const asc = (a: string, b: string) => (cjk(a) - cjk(b)) || a.trim().localeCompare(b.trim(), order, { numeric: true, sensitivity: "base" });
+        if (names.join("\n") !== [...names].sort((a, b) => asc(b, a)).join("\n")) throw new Error("not Z to A: " + JSON.stringify(names));
         if (!(await page.locator("[data-report-clear]").count())) throw new Error("no clear button");
         await page.screenshot({ path: join(out, caseName(c) + "-status-sorted-filtered.png") });
         await page.reload(); await page.locator("#msgIn").waitFor();

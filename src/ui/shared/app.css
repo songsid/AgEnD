@@ -3270,7 +3270,11 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   border: 1.5px solid var(--text-3); border-radius: 3px; }
 .report-col-menu [role=menuitemcheckbox][aria-checked=true] .menu-tick { border-color: var(--accent); }
 .report-col-menu [role=menuitemcheckbox] .menu-tick .icon { width: 12px; height: 12px; }
+/* A long list ends with room below its last item (Clear filter), not flush against the edge. */
+.report-col-menu > .menu-list { padding-bottom: var(--s-3); }
 .report-col-btn.active .report-col-mark, .report-col-chip.active, .report-col-chip.active .report-col-mark { color: var(--accent); }
+/* Open is not filtered: an open menu's button gets a plain fill; only a sort or filter turns a column the accent colour. */
+.report-col-btn[aria-expanded=true], .report-col-chip[aria-expanded=true] { background: var(--surface-2); }
 .report-col-bar { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .cmd-report-body { max-height: 25vh; }
