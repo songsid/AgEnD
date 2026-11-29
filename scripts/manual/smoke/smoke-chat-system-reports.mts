@@ -34,6 +34,12 @@ try {
     fm.getInstanceStatus = (n: string) => paused.has(n) ? "paused" : "running";
     fm.lifecycle.isPaused = (n: string) => paused.has(n);
   }
+  // M-3943: two agents on named credential profiles, so Profile shows a name, "default" and "-" (no profiles).
+  const named = fx.instances.filter(i => !i.general && (i.backend === "claude-code" || i.backend === "codex")).slice(0, 2);
+  for (const [i, inst] of named.entries()) {
+    const cfg = fm.fleetConfig.instances[inst.name];
+    cfg.backend_options = { ...(cfg.backend_options ?? {}), [cfg.backend ?? "claude-code"]: { credential_profile: i === 0 ? "work" : "personal" } };
+  }
   fm.getSysInfo = () => ({
     uptime_seconds: 7380, memory_mb: { rss: 128, heapUsed: 64, heapTotal: 96 },
     running_count: scale ? 40 : 4, paused_count: scale ? 40 : 1, fleet_mem_mb: 1024, system_mem_gb: { used: 4, total: 16 },
@@ -62,7 +68,8 @@ try {
       const r = await response;
       if (r.status() !== 200) throw new Error(command + ": " + r.status());
       const data = await r.json();
-      if (command === "status" && (data.report.columns.length !== 6 || data.report.columns.some((s: string) => /Cost|花費/.test(s)))) throw new Error("status cost column");
+      if (command === "status" && (data.report.columns.length !== 7 || data.report.columns.some((s: string) => /Cost|花費/.test(s)))) throw new Error("status cost column");
+      if (command === "status" && !["work", "default"].every(p => data.report.rows.some((row: string[]) => row[2] === p))) throw new Error("status profile column");
       await page.locator(".cmd-report-" + command).waitFor();
       await page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
       const renderedMs = Date.now() - start;
