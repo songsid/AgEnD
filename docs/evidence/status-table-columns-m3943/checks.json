@@ -1,0 +1,138 @@
+[
+  {
+    "case": "desk-light-en",
+    "command": "sysinfo",
+    "status": 200,
+    "columns": 2,
+    "renderedMs": 169,
+    "clientHeight": 450,
+    "scrollHeight": 718,
+    "viewportHeights": 1.6,
+    "rows": 13,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 441,
+      "right": 181
+    }
+  },
+  {
+    "case": "desk-light-en",
+    "command": "status",
+    "status": 200,
+    "columns": 7,
+    "renderedMs": 136,
+    "clientHeight": 342,
+    "scrollHeight": 342,
+    "viewportHeights": 1,
+    "rows": 5,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 441,
+      "right": 181
+    }
+  },
+  {
+    "case": "desk-dark-zh-TW",
+    "command": "sysinfo",
+    "status": 200,
+    "columns": 2,
+    "renderedMs": 139,
+    "clientHeight": 450,
+    "scrollHeight": 718,
+    "viewportHeights": 1.6,
+    "rows": 13,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 441,
+      "right": 181
+    }
+  },
+  {
+    "case": "desk-dark-zh-TW",
+    "command": "status",
+    "status": 200,
+    "columns": 7,
+    "renderedMs": 138,
+    "clientHeight": 342,
+    "scrollHeight": 342,
+    "viewportHeights": 1,
+    "rows": 5,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 441,
+      "right": 181
+    }
+  },
+  {
+    "case": "phone-light-en",
+    "command": "sysinfo",
+    "status": 200,
+    "columns": 2,
+    "renderedMs": 121,
+    "clientHeight": 211,
+    "scrollHeight": 766,
+    "viewportHeights": 3.6,
+    "rows": 13,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 20,
+      "right": 20
+    }
+  },
+  {
+    "case": "phone-light-en",
+    "command": "status",
+    "status": 200,
+    "columns": 7,
+    "renderedMs": 140,
+    "clientHeight": 211,
+    "scrollHeight": 1178,
+    "viewportHeights": 5.6,
+    "rows": 5,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 20,
+      "right": 20
+    }
+  },
+  {
+    "case": "phone-dark-zh-TW",
+    "command": "sysinfo",
+    "status": 200,
+    "columns": 2,
+    "renderedMs": 152,
+    "clientHeight": 211,
+    "scrollHeight": 766,
+    "viewportHeights": 3.6,
+    "rows": 13,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 20,
+      "right": 20
+    }
+  },
+  {
+    "case": "phone-dark-zh-TW",
+    "command": "status",
+    "status": 200,
+    "columns": 7,
+    "renderedMs": 136,
+    "clientHeight": 211,
+    "scrollHeight": 1154,
+    "viewportHeights": 5.5,
+    "rows": 5,
+    "overflow": false,
+    "reportOverflow": false,
+    "gutter": {
+      "left": 20,
+      "right": 20
+    }
+  }
+]
