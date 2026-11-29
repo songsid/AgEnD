@@ -43,7 +43,7 @@ import {
 import type { HubMountedService } from "../mount.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
 import { HubMemberAdmissionAdapter } from "../admission.js";
-import { HubMemberClient, type HubMemberLink } from "../client.js";
+import { HubMemberClient, HubAuthorizationError, HubQuestionAdmissionError, type HubMemberLink } from "../client.js";
 import { HUB_MEMBER_JOURNAL_MIGRATION, HubMemberJournal, type HubRestrictedOutbox } from "../member-journal.js";
 import { createHubMemberHandshake } from "../member-reconciliation.js";
 import { HubMemberProfileStore, type HubMemberProfile } from "../profile.js";
@@ -320,7 +320,7 @@ function seen(saw: ((text: string) => void) | undefined, payload: unknown): void
 }
 
 export function createMemberReceive(deps: {
-  admission: Pick<HubMemberAdmissionAdapter, "admit" | "fence">;
+  admission: Pick<HubMemberAdmissionAdapter, "admit" | "fence" | "rejectAdmission">;
   journal: Pick<HubMemberJournal, "acknowledge">;
   live(): boolean;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
@@ -342,7 +342,19 @@ export function createMemberReceive(deps: {
       // build parses it (its strict schema would refuse the field after a rollback).
       const { askerName, ...question } = frame.payload;
       if (askerName !== undefined) deps.askerNames?.remember(question.identity.messageId, askerName);
-      const receipt = await deps.admission.admit(question);
+      let receipt: import("../types.js").HubReceipt;
+      try { receipt = await deps.admission.admit(question); }
+      catch (error) {
+        const code = error instanceof HubAuthorizationError ? error.reasonCode
+          : error instanceof HubProtocolError ? error.code : "uncertain";
+        const retryable = ["unavailable", "backpressure", "timeout", "stale"].includes(code)
+          || error instanceof HubAuthorizationError && error.code === "unavailable" && error.reasonCode === "uncertain";
+        throw new HubQuestionAdmissionError(code, retryable, async () => {
+          if (!deps.live() || !l.current()) return;
+          const rejected = deps.admission.rejectAdmission(question, retryable ? "failed" : "rejected");
+          if (l.current()) await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: rejected });
+        });
+      }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
       return;

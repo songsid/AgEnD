@@ -211,6 +211,19 @@ export class HubMemberJournal {
     if (!row || row.stage !== "queued" || row.inputIntent) throw new HubProtocolError("uncertain");
     return this.decrypt(row).question;
   }
+  /** A terminal admission refusal records no input or outbox entry; existing committed evidence wins. */
+  rejectAdmission(question: HubQuestion, stage: "rejected" | "failed", current: () => boolean): HubReceipt {
+    return this.change(() => {
+      if (!current()) throw new HubProtocolError("stale");
+      const row = this.row(question.identity.messageId);
+      if (!row || row.contextDigest !== questionContextDigest(question)) throw new HubProtocolError("uncertain");
+      if (row.stage !== "preparing") return this.receipt(row)!;
+      if (row.inputIntent || row.deliveryId) throw new HubProtocolError("uncertain");
+      const receipt = this.advance(row, stage);
+      if (!current()) throw new HubProtocolError("stale");
+      return receipt;
+    });
+  }
   markInputIntent(messageId: string, request: HubAuthorizationRequest, lease: HubAuthorizationLease, fence: { current(): boolean; linkEpoch: number; revocationVersion: number }): void {
     this.change(() => {
       const row = this.row(messageId); if (!row || row.stage !== "queued" || row.inputIntent || request.phase !== "begin" || request.messageId !== messageId || !fence.current()) throw new HubProtocolError("uncertain");

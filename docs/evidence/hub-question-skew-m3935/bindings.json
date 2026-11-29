@@ -1,0 +1,32 @@
+{
+  "base": "0200b0d055d45871fe55f3b8f0bc98c8ae015bd8",
+  "sha256": {
+    "src/hub/identity.ts": "820be5a934b5b42036b0ae339ee8f48c7b20ca53642ce59c411145807a6afb66",
+    "src/hub/policy.ts": "80e8c05edabaecd04e1bd5b7454ce44badd83a98374a2c05696213410c496498",
+    "src/hub/client.ts": "7bf832af49c06c4ccf6ef18172dff249f0f7893c7dded89af6cc4a8413f8dce8",
+    "src/hub/admission.ts": "4ad81685534ede2d07115c64d1345808d211e499ad04f83ff75647ff84b45677",
+    "src/hub/member-journal.ts": "92cd4f1eee2b3190450b59190f00cf562f557341a8602f052ee47d1e412d4869",
+    "src/hub/compose/member.ts": "7d39dddcfb113fc71152ffeeec7293049b60f45ce4a9ce573d16e7e61e39c046",
+    "tests/hub-busy-question-m3935.test.ts": "95c821e2fb537a403e645b5f243471a8134bff61f8564e55730634018cc5c8e3",
+    "tests/hub-identity.test.ts": "3760573036b52f487e6466c6e1781a1849d5b5d739d264cf2da3a8da257a7c8c",
+    "tests/hub-authorize-cause-m3600.test.ts": "176a8b05d4246531d8f0ffa014ee799d8f8e45c21cf32e76a58dc77af4144668",
+    "tests/hub-s3b-server.test.ts": "8c16d22b9c9f62cdbf2d0f7cafe44a12097a33bc20474126d37f6131a87038c7",
+    "tests/hub-s3b-flow.test.ts": "48da75d6553797a9ccadbf203e47943cec848cda9c855f0bf2185b3e60e5f5fd",
+    "tests/hub-code-member-link-a2.test.ts": "8875dde0a8137bd4d2083bd2244c01f502a0910b8d441c8a5b3ec01e4f573dbd",
+    "tests/hub-compose-member.test.ts": "6418c8efccf6b9d8cdf41fd6d16336f3684405c786f10e57247810f2d8a1cbd5",
+    "tests/hub-share-refused-m3007.test.ts": "cd60572295d0ebb1e0503b3c058df94833674be681087f5e6cff288f98ade9d4"
+  },
+  "testFiles": [
+    "tests/hub-busy-question-m3935.test.ts",
+    "tests/hub-s3b-server.test.ts",
+    "tests/hub-authorize-cause-m3600.test.ts",
+    "tests/hub-s3b-flow.test.ts",
+    "tests/hub-identity.test.ts",
+    "tests/hub-code-member-link-a2.test.ts",
+    "tests/hub-compose-member.test.ts",
+    "tests/hub-share-refused-m3007.test.ts",
+    "tests/hub-execution.test.ts",
+    "tests/hub-member-journal.test.ts",
+    "tests/hub-socket-deadline-m3184.test.ts"
+  ]
+}

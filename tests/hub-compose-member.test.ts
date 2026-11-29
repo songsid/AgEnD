@@ -205,7 +205,7 @@ describe.skipIf(process.platform === "win32")("#3130 review: disconnect, routing
     const receipt = { messageId: randomUUID(), contentDigest: "c".repeat(64), stage: "queued", sequence: 1 } as never;
     const calls: string[] = [];
     const receive = createMemberReceive({
-      admission: { admit: async () => receipt, fence: async () => { calls.push("fence"); } },
+      admission: { admit: async () => receipt, fence: async () => { calls.push("fence"); }, rejectAdmission: () => { throw Error("unexpected rejection"); } },
       journal: { acknowledge: () => { calls.push("ack"); } },
       live: () => true,
       log: () => {},
