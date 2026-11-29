@@ -178,9 +178,16 @@ const memberHelloCapabilities = z.array(identifier).max(32);
 const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(32), memberBootId: uuid });
 /** Members accept 32 welcome names; Hubs keep at most 16 unless the peer offered fleet-update-v1. */
 const hubWelcomeCapabilities = z.array(identifier).max(16).optional();
+/**
+ * M-3940: a member that offers this accepts up to HUB_WELCOME_WIDE_MAX welcome names. Older members (up to 2.4.0-beta.31)
+ * refuse more than HUB_WELCOME_MAX, so the Hub keeps their welcome at that size (hubWelcomeCapabilities in server.ts).
+ */
+export const HUB_WELCOME_WIDE_CAPABILITY = "welcome-caps-v2";
+export const HUB_WELCOME_MAX = 32;
+export const HUB_WELCOME_WIDE_MAX = 64;
 const welcome = z.strictObject({ selectedVersion: z.literal(1), hubId: uuid, fleetId: uuid, linkEpoch: epoch.min(1), revocationVersion: epoch,
   /** Sent only when the hello offered welcome-caps-v1: the Hub's own optional features. */
-  capabilities: z.array(identifier).max(32).optional(),
+  capabilities: z.array(identifier).max(HUB_WELCOME_WIDE_MAX).optional(),
   /** web-origin-v1 (M-2901): the Hub's current web address, signed with its issuer key (web-origin.ts). Only to a member that asked. */
   webOrigin: webOriginStatementSchema.optional() });
 const chunkData = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).max(Math.ceil(HUB_ATTACHMENT_CHUNK / 3) * 4);
