@@ -309,7 +309,7 @@ describe("Hub representative adapter (#3145)", () => {
     expect(f.rep.report({ correlationId: "cid-123", caller: "rep", text: "x" })).toBeNull();
 
     const outcome = await f.rep.report({ correlationId: d.correlationId, caller: "rep", text: "Three files." })!;
-    expect(outcome).toEqual({ ok: true, message: expect.any(String) });
+    expect(outcome).toEqual({ ok: true, message: expect.any(String),confirmed:{messageId:q.identity.messageId,correlationId:d.correlationId} });
     // Consumed once: the same id again is refused with the reason (M-3637), never taken as a second answer.
     expect(await f.rep.report({ correlationId: d.correlationId, caller: "rep", text: "again" })).toEqual({ ok: false, message: HUB_ANSWER_USED });
     const release = f.authorize.mock.calls.map(([r]) => r).find((r) => r.phase === "release-answer")!;
@@ -959,4 +959,27 @@ it("M3935 Stop fails both the running question and an accepted pending question 
  const receipts=f.journal.reconcile(0,[q1,q2].map(q=>({messageId:q.identity.messageId,contentDigest:q.identity.contentDigest})));
  expect(receipts.map(r=>r.stage)).toEqual(["failed","failed"]);
  f.rep.pump();await tick();expect(f.deliveries).toHaveLength(2);
+});
+
+it("M3938 pane confirmation reflects delivered once, then answer still releases",async()=>{
+ const f=fixture();f.publish();const q=f.question("Exact delivered question");await f.admission.admit(q);
+ await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");const cid=f.deliveries[0]!.correlationId;
+ const evidence=()=>f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0];
+ expect(evidence()?.stage).toBe("queued");
+ f.rep.delivered?.("someone-else",cid);expect(evidence()?.stage).toBe("queued");
+ f.rep.delivered?.("rep",cid);expect(evidence()?.stage).toBe("delivered");const sequence=evidence()!.sequence;
+ f.rep.delivered?.("rep",cid);expect(evidence()!.sequence).toBe(sequence);
+ expect(await f.rep.report({correlationId:cid,caller:"rep",text:"Exactly answered"})).toMatchObject({ok:true});
+ f.rep.delivered?.("rep",cid);expect(evidence()?.stage).toBe("answered");
+});
+
+it("M3938 no-reply reflection preserves its existing reason and duplicate end emits no new receipt",async()=>{
+ const f=fixture();f.publish();const q=f.question();await f.admission.admit(q);await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");
+ const cid=f.deliveries[0]!.correlationId;f.rep.turnEnded("rep",cid);
+ await until(()=>f.frames.some(frame=>frame.type==="receipt"&&frame.payload.stage==="failed"),"failed receipt sent");
+ const sent=f.frames.find(frame=>frame.type==="receipt"&&frame.payload.stage==="failed")!;
+ expect(sent.payload).toMatchObject({reasonCode:"finished-without-answer"});
+ const sequence=f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0]!.sequence;
+ expect(f.journal.confirmDelivery(q.identity.messageId)).toBeNull();
+ f.rep.turnEnded("rep",cid);expect(f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0]!.sequence).toBe(sequence);
 });

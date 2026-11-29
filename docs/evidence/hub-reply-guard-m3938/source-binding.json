@@ -1,0 +1,41 @@
+{
+  "base": "ea55be232f2d6118b1da9481dd50ae2878764d8d",
+  "paths": [
+    {
+      "path": "src/hub-reply-route.ts",
+      "sha256": "5451188d5921db41a9ad46cff0571dee9825d68bd67be1e559c80ab503d85c11"
+    },
+    {
+      "path": "src/daemon.ts",
+      "sha256": "6d8acad0b4d9a5456a69943b15e3afb32f166d22112ba37d7348c21adc03ad71"
+    },
+    {
+      "path": "src/fleet-manager.ts",
+      "sha256": "260572fd50653271b94d0b23cdde222a441133b4f035615259a07c17bb2c988f"
+    },
+    {
+      "path": "src/turn-reply-guard.ts",
+      "sha256": "4caf5ae4b6a4a64aa4723344e3818089f64079c44fc799d28d18983e1ed1fbcc"
+    },
+    {
+      "path": "src/hub-report-target.ts",
+      "sha256": "17f08b169af712beb7ea9ba95fb67d429e5708a4d01326041b6322d2b12cb922"
+    },
+    {
+      "path": "src/hub/compose/member.ts",
+      "sha256": "f6161f484d46af83056497516761f20269813af6039be5ba304f99547fa43390"
+    },
+    {
+      "path": "src/hub/representative.ts",
+      "sha256": "738532c20b951590550fa58d40545e61e5a31be5d41c8fe123096af7aeac8a2d"
+    },
+    {
+      "path": "src/hub/member-journal.ts",
+      "sha256": "2509c14dd94c6e967c130dd57883b65ad0099fe7bcdafbd8d87f449eae51c7d7"
+    },
+    {
+      "path": "src/hub/member/room-ask.ts",
+      "sha256": "253ed83156308484b1045e4db8da656f4304fe406b6b7a9a41de033c12979b22"
+    }
+  ]
+}

@@ -246,6 +246,10 @@ export class HubMemberJournal {
       this.authorize(row, request, lease, fence); row.inputIntent = request.operationId; this.write(row);
     });
   }
+  /** Exact pane-submission evidence. Repeated/late notifications never advance a settled row. */
+  confirmDelivery(messageId:string):HubReceipt|null {
+    return this.change(()=>{const row=this.row(messageId);if(!row||!row.inputIntent||row.stage!=="queued")return null;return this.advance(row,"delivered");});
+  }
   recordEvidence(messageId: string, stage: "delivered" | "consumed" | "uncertain"): HubReceipt {
     return this.change(() => {
       const row = this.row(messageId);

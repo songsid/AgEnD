@@ -284,3 +284,11 @@ it("M-3639: raw standalone entry maps to one agent message without an invented u
  const messages=S.hubEntryToMessages({ownPost:true,messageId:"direct-post",sequence:2,answer:"An update",receipt:{stage:"answered",at:1}}, {id:"room",exposureName:"Demo agent"},{me:"Demo reader"});
  expect(messages).toEqual([{boot:"hub",id:5,role:"agent",sender:"Demo agent",ts:"1970-01-01T00:00:00.001Z",text:"An update"}]);
 });
+
+it("M3938 delivered is text and no-reply is a neutral line, without a spinner or error tick",()=>{
+ const room={exposureName:"Notes"},progress=(name:string)=>`${name} will see this when it finishes its current work`;
+ const delivered=S.hubEntryToMessages({messageId:"question",sequence:1,question:"Q",receipt:{stage:"delivered",at:1}},room,{progress});
+ expect(delivered[0]).not.toHaveProperty("delivery");expect(delivered[1]).toMatchObject({role:"status",bare:true,text:progress("Notes")});
+ const ended=S.hubEntryToMessages({messageId:"question",sequence:1,question:"Q",receipt:{stage:"failed",at:1,reasonCode:"finished-without-answer"}},room,{reason:(_code:string,_stage:string,name:string)=>`${name} finished without replying to this. You can ask again.`});
+ expect(ended[0]).not.toHaveProperty("delivery");expect(ended[1]).toMatchObject({role:"status",bare:true,text:"Notes finished without replying to this. You can ask again."});expect(ended[1]).not.toHaveProperty("action");
+});
