@@ -25803,6 +25803,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const daemon = this.daemons.get(instanceName);
     if (!daemon) return false;
     const deliveryEpoch = this.cancelPendingDeliveries(instanceName);
+    this.notifyHubQuestionEnded(instanceName, null);
     daemon.clearPendingDeliveries?.(deliveryEpoch);
     daemon.sendEscape().catch(e => this.logger.warn({ err: e, instanceName }, "sendEscape failed"));
     this.lastInboundMsg.delete(instanceName);

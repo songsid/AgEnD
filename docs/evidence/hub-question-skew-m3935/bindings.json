@@ -16,10 +16,10 @@
     "tests/hub-compose-member.test.ts": "6418c8efccf6b9d8cdf41fd6d16336f3684405c786f10e57247810f2d8a1cbd5",
     "tests/hub-share-refused-m3007.test.ts": "cd60572295d0ebb1e0503b3c058df94833674be681087f5e6cff288f98ade9d4",
     "src/daemon.ts": "bc683a4c713448de2026db0bdfd4532f1cff7975bbd480b97c3b3bd2e777fd32",
-    "src/fleet-manager.ts": "52f3186678c71f22c4e99fa4b5543b90778a09da0516494aac01fc253601b487",
+    "src/fleet-manager.ts": "b8f74b0b5f726c6bf05aef30c9599ef4603405416835b406951c8b1188a57aea",
     "src/hub/representative.ts": "20f15df1d3bad0b721dc611107845bdc18c73d26cceaeaf2e4bf0c3cd5beb98c",
     "tests/hub-question-own-turn-m3660.test.ts": "ddbdc46b2938fe9b5452d418e3707e8c9a09d58030d8dab53ebaeaae936268ec",
-    "tests/hub-representative.test.ts": "d24ee0ad7e77cec4e88ed92eb7a0913b679ce65a73f87d3adcffcd9e1cf29d37"
+    "tests/hub-representative.test.ts": "12c489778555465858d76190a6de02706be8e0a0d15f0f3b1d48f0c562ee7a57"
   },
   "testFiles": [
     "tests/hub-busy-question-m3935.test.ts",

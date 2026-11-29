@@ -944,3 +944,19 @@ it("M3935 a cancelled queued handoff fails visibly without input instead of wait
  expect(f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])).toMatchObject([{stage:"failed"}]);
  expect(f.handed).toHaveLength(0);
 });
+
+
+it("M3935 Stop fails both the running question and an accepted pending question without replay",async()=>{
+ const f=fixture();f.publish();const q1=f.question("Running"),q2=f.question("Pending");
+ await f.admission.admit(q1);await f.admission.admit(q2);
+ await until(()=>f.handed.length===2,"both accepted handoffs");
+ const fleet:any=Object.create(FleetManager.prototype);
+ fleet.hubQuestionEnded=(a:string,c:string|null)=>f.rep.turnEnded(a,c);
+ fleet.lifecycle={daemons:new Map([["rep",{clearPendingDeliveries(){},sendEscape:async()=>{}}]])};
+ fleet.fleetConfig={instances:{rep:{}}};fleet.cancelPendingDeliveries=()=>1;
+ fleet.lastInboundMsg=new Map();fleet.clearCancelButton=()=>{};fleet.webChatHistory={cancelPending:()=>[]};fleet.logger={warn(){}};
+ expect(fleet.cancelInstance("rep")).toBe(true);
+ const receipts=f.journal.reconcile(0,[q1,q2].map(q=>({messageId:q.identity.messageId,contentDigest:q.identity.contentDigest})));
+ expect(receipts.map(r=>r.stage)).toEqual(["failed","failed"]);
+ f.rep.pump();await tick();expect(f.deliveries).toHaveLength(2);
+});
