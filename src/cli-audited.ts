@@ -37,8 +37,10 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // tests/fixtures/agy-1.3.5-audit, agy-1.3.6-audit; 1.5.3, 1.5.9, 1.5.12 and 1.5.13 on the maintainer's ledger (1.5.12/1.5.13 shipped in M-3477; 1.5.14 in M-3500; 1.5.15 in M-3550: static precheck against 1.5.14 MINOR, one more "esc to cancel" literal).
   // 1.5.17 / 1.5.18: both audited on the maintainer ledger, mirrored in M-3815.
   // 1.5.19: audited on the maintainer ledger (2026-11-28 watch; static precheck against 1.5.18 MINOR, hard=0: one renamed approval-panel label; its
-  // Esc-Esc rewind is not a trap, M-3914), mirrored in M-3930 (docs/evidence/cli-audited-m3930/). The Windows install pin is 1.5.19 too (runtime-cli-install.ts).
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19"]),
+  // Esc-Esc rewind is not a trap, M-3914), mirrored in M-3930 (docs/evidence/cli-audited-m3930/).
+  // 1.5.20: audited on the maintainer ledger (2026-11-29 watch; static precheck against 1.5.19 MINOR, hard=0); its new error-retry prompt is held
+  // for a person, never answered (M-3933, #4618). Same evidence folder. The Windows install pin is 1.5.20 (runtime-cli-install.ts).
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500).
   grok: Object.freeze(["1.0.52", "1.0.60", "1.0.67", "1.0.70", "1.0.77", "1.0.88", "1.0.89", "1.0.92"]),
   // tests/muse-1.4.*-audit.test.ts. Keep builds for the audited 1.4.23-R8977.1 (M-3290), 1.4.24-R9131.1 (M-3396) and 1.4.25-R9361.1 (M-3550, maintainer's ledger);
