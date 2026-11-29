@@ -91,6 +91,27 @@ describe("module admission (#1408 §4)", () => {
     } finally { await h.stop(); }
   }, 30_000);
 
+  it("Settings and Needs you load their whole static closure through real public assets and shipped private modules", async () => {
+    const h = await listener();
+    try {
+      const seen = new Set<string>(), queue = ["/ui/js/panel-settings.js", "/ui/js/panel-needs.js"];
+      while (queue.length) {
+        const path = queue.shift()!; if (seen.has(path)) continue; seen.add(path);
+        let source: string;
+        if (path.startsWith("/assets/")) {
+          const response = await get(h.port, path);
+          expect(response.status, path).toBe(200); expect(response.type, path).toContain("javascript"); source = response.body;
+        } else {
+          expect(path, path).toMatch(/^\/ui\/js\/[a-z0-9._-]+\.js$/);
+          source = readFileSync(join(process.cwd(), "src/ui", path.slice("/ui/js/".length)), "utf8");
+        }
+        for (const spec of staticImports(source)) queue.push(new URL(spec, `http://fixture${path}`).pathname);
+      }
+      expect(seen.has("/ui/js/request-context-control.js")).toBe(true);
+      expect(seen.has("/ui/js/settings-confirm.js")).toBe(true);
+    } finally { await h.stop(); }
+  }, 30_000);
+
   it("the public modules reach private ones only by dynamic import(), and never statically", () => {
     const shared = join(process.cwd(), "src", "ui", "shared");
     for (const name of ["app.js", "app-shell.js", "app-needs.js", "app-nav.js", "app-stream.js", "app-store.js", "app-ctx.js", "app-route.js", "app-i18n.js", "app-session.js", "ui-dialog.js", "ui-menu.js", "ui-states.js", "ui-icons.js", "ui-toast.js", "app-html.js"]) {
@@ -102,7 +123,7 @@ describe("module admission (#1408 §4)", () => {
     const dynamic = [...app.matchAll(/import\(([^)]*)\)/g)].map(m => m[1]!.trim());
     // #2233: the sign-in line, on every admin page (the module is behind the session gate).
     // alpha.2 (M-2300): a web-only fleet's agent requests list, on every admin page (behind the session gate too).
-    expect(dynamic.sort()).toEqual(['"/ui/js/agent-proposals.js"', '"/ui/js/backend-signin.js"', '"/ui/js/chat-popout.js"', '"/ui/js/chat-workspace.js"', '"/ui/js/preview-popout.js"', 'retryUrl("/assets/panel-view.js", a', 'retryUrl("/ui/js/panel-chat.js", a', 'retryUrl("/ui/js/panel-details.js", a', 'retryUrl("/ui/js/panel-fleet.js", a', 'retryUrl("/ui/js/panel-hub.js", a', 'retryUrl("/ui/js/panel-log.js", a', 'retryUrl("/ui/js/panel-needs.js", a',
+    expect(dynamic.sort()).toEqual(['"/ui/js/agent-proposals.js"', '"/ui/js/backend-signin.js"', '"/ui/js/chat-popout.js"', '"/ui/js/chat-workspace.js"', '"/ui/js/preview-popout.js"', '"/ui/js/task-unread.js"', 'retryUrl("/assets/panel-view.js", a', 'retryUrl("/ui/js/panel-chat.js", a', 'retryUrl("/ui/js/panel-details.js", a', 'retryUrl("/ui/js/panel-fleet.js", a', 'retryUrl("/ui/js/panel-hub.js", a', 'retryUrl("/ui/js/panel-log.js", a', 'retryUrl("/ui/js/panel-needs.js", a',
       'retryUrl("/ui/js/panel-notices.js", a',                     // #2910 D2: a web-only fleet's Notices
       'retryUrl("/ui/js/panel-settings.js", a',
       'retryUrl("/ui/js/panel-windows-agent.js", a',              // legacy native agent links resolve behind the session gate

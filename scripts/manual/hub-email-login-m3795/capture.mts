@@ -17,8 +17,9 @@ const source=Object.fromEntries(inputs.map(n=>[n,{base:digest(baseline[n]!),cand
 await provisionHubIdentity({home,memberOrigin:'https://127.0.0.1:1'});
 let rig:Awaited<ReturnType<typeof s3bRig>>|undefined,browser:any;
 const server=createServer({key:readFileSync(join(home,'hub/keys/tls-key.pem')),cert:readFileSync(join(home,'hub/keys/tls-cert.pem'))},(req,res)=>{if(!rig?.http.handle(req,res)){res.writeHead(404);res.end();}});
-const stages=process.env.STAGE==='after'?['after']:['before','after'];
-const previous=stages.length===1?JSON.parse(readFileSync(join(OUT,'capture-inputs.json'),'utf8')):null;
+const beta30=process.env.BETA30==='1';
+const stages=beta30||process.env.STAGE==='after'?['after']:['before','after'];
+const previous=stages.length===1&&!beta30?JSON.parse(readFileSync(join(OUT,'capture-inputs.json'),'utf8')):null;
 const views:any[]=previous?.views.filter((v:any)=>v.stage==='before'||(process.env.KEY_STATES==='refused'&&v.stage==='signed-in'))??[];
 try{
  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
@@ -26,6 +27,7 @@ try{
  rig=await s3bRig({webOrigin:origin});rig.addPerson('alex@example.test','Alex');rig.httpDeps.config={...rig.config,loginWithEmail:true};await rig.restartHttp();
  const pw=createRequire(PW+'/')('playwright-core');browser=await pw.chromium.launch({executablePath:process.env.CHROME,args:['--no-sandbox']});
  for(const stage of stages)for(const device of ['desk','phone'])for(const lang of ['en','zh-TW'])for(const theme of ['light','dark']){
+  if(beta30 && (lang!=='zh-TW'||theme!==(device==='desk'?'light':'dark')))continue;
   const context=await browser.newContext({viewport:{width:device==='desk'?1366:390,height:device==='desk'?900:844},deviceScaleFactor:1,ignoreHTTPSErrors:true,isMobile:device==='phone',hasTouch:device==='phone',colorScheme:theme});
   await context.addInitScript(({lang,theme}:any)=>{localStorage.setItem('agend_lang',lang);localStorage.setItem('agend_theme',theme);localStorage.setItem('agend_tour_done','1');},{lang,theme});
   const page=await context.newPage(),errors:string[]=[],delivered:any[]=[];page.on('pageerror',(e:any)=>errors.push(String(e)));
@@ -47,7 +49,7 @@ try{
   const file=`${stage}-${device}-${theme}-${lang}.png`;await page.screenshot({path:join(OUT,file),fullPage:true});
   views.push({file,stage,device,lang,theme,delivered,errors,spacing,autocomplete:await page.locator('#hubLogin').getAttribute('autocomplete'),overflow:await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)});
   if(errors.length||views.at(-1).overflow)throw Error('view error/overflow');
-  if(['1','refused'].includes(process.env.KEY_STATES??'') && stage==='after' && ((device==='desk'&&theme==='light'&&lang==='en')||(device==='phone'&&theme==='dark'&&lang==='zh-TW'))){
+  if(['1','refused'].includes(process.env.KEY_STATES??'') && stage==='after' && (beta30 ? device==='desk' : ((device==='desk'&&theme==='light'&&lang==='en')||(device==='phone'&&theme==='dark'&&lang==='zh-TW')))){
    // Synthetic failure then success on the actual Hub HTTP/session/SQLite path. No live directory or browser credential store.
    await page.locator('#hubPassword').fill('fixture-wrong');
    await page.locator('.hub-signin-form button[type=submit]').click();
