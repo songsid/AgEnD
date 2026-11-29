@@ -224,6 +224,22 @@ export class HubMemberJournal {
       return receipt;
     });
   }
+  /** A handoff definitively refused before input: end the queued receipt without creating an input intent. */
+  failBeforeInput(messageId: string): HubReceipt | null {
+    return this.change(() => {
+      const row = this.row(messageId);
+      if (!row || row.inputIntent || row.stage !== "queued") return null;
+      return this.advance(row, "failed");
+    });
+  }
+  /** A proven ended input turn without a saved answer is terminal, never automatically delivered again. */
+  finishWithoutAnswer(messageId: string): HubReceipt | null {
+    return this.change(() => {
+      const row = this.row(messageId);
+      if (!row || !row.inputIntent || !["queued", "delivered", "consumed", "uncertain"].includes(row.stage)) return null;
+      return this.advance(row, "failed");
+    });
+  }
   markInputIntent(messageId: string, request: HubAuthorizationRequest, lease: HubAuthorizationLease, fence: { current(): boolean; linkEpoch: number; revocationVersion: number }): void {
     this.change(() => {
       const row = this.row(messageId); if (!row || row.stage !== "queued" || row.inputIntent || request.phase !== "begin" || request.messageId !== messageId || !fence.current()) throw new HubProtocolError("uncertain");

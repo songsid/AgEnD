@@ -3758,6 +3758,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               scratchDir: agent => isSafeInstanceDirName(agent) ? join(this.dataDir, "workspaces", agent, "hub-files") : null },
             attachReports: (handler, failed) => { this.hubReports = handler; this.hubDeliveryFailed = failed; },
             attachPrivateQuestions: read => { this.hubPrivateQuestions = read; },
+            attachQuestionEnded: ended => { this.hubQuestionEnded = ended; },
             attachQuestionSettled: read => { this.hubQuestionSettled = read; },
             attachReacts: handler => { this.hubReacts = handler; },
           },
@@ -4193,6 +4194,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it. */
   private hubQuestionTurnEnded(agent: string, correlationId: string): void {
     if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
+    this.notifyHubQuestionEnded(agent, correlationId);
     try { this.contactWindows().answered(agent, correlationId); }
     catch (err) { this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire"); }
   }
@@ -4205,7 +4207,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try { this.contactWindows().closeAgent(agent, correlationId ?? undefined); }
     catch (err) { this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire"); }
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
-    else this.hubAnswerTurns.set(agent, null);
+    else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent,null); }
   }
   /** M-3660: a daemon's Hub turn signal (from its current connection). "unknown" (an unreadable turn record) changes nothing. */
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
@@ -4224,6 +4226,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return settled ? (agent, correlationId) => this.hubAnswerTurnKnownNone(agent, correlationId) && settled(agent, correlationId) : undefined;
   }
   /** M-3660: the member side's "this question is no longer being answered" reader (null: no member service attached). */
+  private notifyHubQuestionEnded(agent: string, correlationId: string | null): void {
+    try { this.hubQuestionEnded?.(agent,correlationId); }
+    catch (err) { this.logger?.warn({err}, "Hub unanswered completion receipt held"); }
+  }
+  private hubQuestionEnded: ((agent: string, correlationId: string | null) => void) | null = null;
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
   hubContactQuestion(agent: string): string | null { return this.contactWindows().restrictingQuestion(agent, this.hubSettledOutsideTurn()); }
@@ -10175,6 +10182,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (status !== "crashed" && status !== "stopped") return;
     this.cancelIdleButtonRetirement(name);
     this.instanceProcessStatus.set(name, status);
+    this.notifyHubQuestionEnded(name, null);
     // Never display the last ready prompt as current execution state after its
     // owning CLI process has exited.
     if (this.instanceStateCache.delete(name)) this.emitSseEvent("activity", { instance: name, state: null });
@@ -16457,7 +16465,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           }
           else this.refuseTypedIpc(name, msg, typed.message);
         } else if (msg.type === "instance_process_state") {
-          this.cacheInstanceProcessStatus(name, msg.status);
+          if(this.instanceIpcClients.get(name)===ipc)this.cacheInstanceProcessStatus(name, msg.status);
         } else if (msg.type === "instance_activity") {
           this.cacheInstanceActivity(name, msg.activity as string | null);
         } else if (msg.type === "instance_progress") {

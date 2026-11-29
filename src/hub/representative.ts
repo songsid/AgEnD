@@ -368,7 +368,10 @@ export class HubRepresentativeExecution {
     }
     if (handed) return; // already answering (the report overtook the hand-off result)
     if (state === "input") this.uncertain(row, new Error("the hand-off after the input intent did not complete"));
-    else if (state === "dispatching") this.hold(row, "unavailable");
+    else if (state === "dispatching") {
+      this.options.journal.failBeforeInput(row.message_id);
+      this.hold(row, "unavailable"); this.pushReceipts();
+    }
   }
 
   /** The fleet's last step before input (at the connected hand-off): consent and lifecycle again, the begin lease, spent at once. */
@@ -574,6 +577,20 @@ export class HubRepresentativeExecution {
     this.uncertain(row, new Error("the agent's pane did not take the question"));
   }
 
+  /** Current daemon proved this turn ended (or proved no turn survives a restart). No answer is fabricated or replayed. */
+  turnEnded(agent: string, correlationId: string | null): void {
+    if (this.closed) return;
+    const rows = correlationId ? [this.row("cid", correlationId)].filter((r): r is Row => !!r)
+      : this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE agent=? AND state IN ('input','delivered','held')").all(agent) as Row[];
+    for (const row of rows) {
+      if (row.agent !== agent || !["input", "delivered", "held"].includes(row.state) || row.answer
+        || row.state === "held" && row.reason !== "uncertain") continue;
+      const receipt = this.options.journal.finishWithoutAnswer(row.message_id);
+      if (!receipt) continue;
+      this.hold(row, "finished-without-answer");
+    }
+    this.pushReceipts(); this.pump();
+  }
   /** Off / withdraw / revoke / link replacement for one message: its correlation id stops being live at once. */
   fence(messageId: string, reasonCode = "revoked"): void {
     const row = this.row("message_id", messageId);

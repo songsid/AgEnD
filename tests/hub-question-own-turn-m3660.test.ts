@@ -264,3 +264,33 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     expect(failures).toEqual([cid]);                          // → the fleet's hubDeliveryFailed → held as uncertain
   });
 });
+
+
+it("M3935 an API error with no text ends the first Hub turn at idle and releases a second Hub input",async()=>{
+ const {d,events,hub,setQuiet}=rig();setQuiet(true);
+ const first=`hub-${randomUUID()}`,second=`hub-${randomUUID()}`;
+ d.pushChannelMessage("Hub question first",hub(first));await vi.advanceTimersByTimeAsync(3000);setQuiet(false);
+ d.pushChannelMessage("Hub question second",hub(second));await vi.advanceTimersByTimeAsync(3000);
+ expect(events.filter(x=>x.startsWith("write:"))).toHaveLength(1);
+ d.noteTurnEdge("working");d.noteHubAnswerFailure?.();d.noteTurnEdge("idle");setQuiet(true);
+ await vi.advanceTimersByTimeAsync(8000);
+ expect(events).toContain(`hub_question_turn_ended:${first}`);
+ expect(events).toContain(`hub_question_input:${second}`);
+ expect(events.filter(x=>x.startsWith("write:"))).toHaveLength(2);
+ expect(events.indexOf(`hub_question_turn_ended:${first}`)).toBeLessThan(events.indexOf(`hub_question_input:${second}`));
+});
+
+
+it("M3935 explicit cancel records Hub failure evidence even without transcript output",()=>{
+ const {d}=rig();const cid=`hub-${randomUUID()}`;d.hubAnswerTurnBegins(cid);
+ d.clearPendingDeliveries();expect(d.hubAnswerTurnState.failed).toBe(true);
+});
+
+
+it("M3935 an earlier transcript error cannot finish the next question",()=>{
+ const {d}=rig();d.hubAnswerTurnBegins(`hub-${randomUUID()}`);
+ d.noteHubAnswerFailure(d.hubAnswerTurnState.startedAt-1);
+ expect(d.hubAnswerTurnState.failed).not.toBe(true);
+ d.noteHubAnswerFailure(d.hubAnswerTurnState.startedAt);
+ expect(d.hubAnswerTurnState.failed).toBe(true);
+});

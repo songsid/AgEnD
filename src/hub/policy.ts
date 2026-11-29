@@ -17,9 +17,9 @@ import type { HubLinkContext } from "./server.js";
 import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 
-export const LEASE_MS = 5_000;
 /** Mint and persist the same shorter lease so unchanged Fleets tolerate a Hub clock up to 1s ahead. */
 export const LEASE_ISSUANCE_MARGIN_MS = 1_000;
+export const LEASE_MS = 5_000 - LEASE_ISSUANCE_MARGIN_MS;
 /** M-3600: how long a member's authorize waits before its one retry of a transient refusal. */
 export const AUTHORIZE_RETRY_MS = 300;
 type AuthorizeStage = "message" | "asker-directory" | "owner-directory" | "grant" | "link";
@@ -168,7 +168,7 @@ export class HubPolicyService {
         if (!link.current()) throw new HubProtocolError("stale");
         const lease: HubAuthorizationLease = { decisionId: randomUUID(), messageId: msg.id, operationId: request.operationId, phase: request.phase,
           operationDigest: operationDigest(request), revocationVersion: this.core.revocationVersion(), exposureRevision: msg.exposure_revision,
-          linkEpoch: link.linkEpoch, expiresAt: now + LEASE_MS - LEASE_ISSUANCE_MARGIN_MS };
+          linkEpoch: link.linkEpoch, expiresAt: now + LEASE_MS };
         db.prepare(`INSERT INTO hub_leases(decision_id, fleet_id, link_epoch, message_id, operation_id, phase, operation_digest, exposure_revision, revocation_version, expires_at)
           VALUES(?,?,?,?,?,?,?,?,?,?)`).run(lease.decisionId, link.fleetId, lease.linkEpoch, lease.messageId, lease.operationId, lease.phase, lease.operationDigest,
           lease.exposureRevision, lease.revocationVersion, lease.expiresAt);
