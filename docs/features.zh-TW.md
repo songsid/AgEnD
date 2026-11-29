@@ -530,7 +530,7 @@ instance 接近上限時，會在它的 Telegram topic 發出警告；達到上�
 | Instance | Backend | Profile | Model | Ctx | Effort | State |
 ```
 
-State 欄把暫停、停止或當機和執行狀態合併顯示（見 [Instance 狀態圖示](#instance-狀態圖示-instance-status-indicators)）；Model 是目前實際使用的模型，和 `/ctx` 回報的相同。Profile 是 Agent 登入用的帳號：它的[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription)；用後端共用登入的顯示 `default`，後端沒有 profile 的顯示 `-`。ClassicBot 房間也會列出。`/status` 是給 fleet 管理員用的。（IPC 欄已在 2.1.9 移除。）
+State 欄把暫停、停止或當機和執行狀態合併顯示（見 [Instance 狀態圖示](#instance-狀態圖示-instance-status-indicators)）；Model 是目前實際使用的模型，和 `/ctx` 回報的相同。Profile 是 Agent 登入用的帳號：它的[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription)；用後端共用登入的顯示 `default`，後端沒有 profile 的顯示 `-`。ClassicBot 房間也會列出。在網頁聊天裡，每一欄的選單都能像試算表一樣排序（從 A 到 Z、從 Z 到 A）和依值篩選；選擇會保留在那個瀏覽器。`/status` 是給 fleet 管理員用的。（IPC 欄已在 2.1.9 移除。）
 
 Agent 用 `list_instances` 和 `describe_instance` 也看得到，每一列都帶 `credential_profile`；`list_instances({ credential_profile: "work" })` 列出用同一個帳號的 Agent，`"default"` 則列出用共用登入的。
 
