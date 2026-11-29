@@ -43,7 +43,7 @@ import {
 import type { HubMountedService } from "../mount.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
 import { HubMemberAdmissionAdapter } from "../admission.js";
-import { HubMemberClient, type HubMemberLink } from "../client.js";
+import { HubMemberClient, HubAuthorizationError, HubQuestionAdmissionError, type HubMemberLink } from "../client.js";
 import { HUB_MEMBER_JOURNAL_MIGRATION, HubMemberJournal, type HubRestrictedOutbox } from "../member-journal.js";
 import { createHubMemberHandshake } from "../member-reconciliation.js";
 import { HubMemberProfileStore, type HubMemberProfile } from "../profile.js";
@@ -179,6 +179,7 @@ export interface HubRepresentativeHost {
   /** Private Classic input may reopen room output only after its Hub work has ended and a fresh idle proof. */
   attachPrivateQuestions?(read: ((agent: string) => boolean) | null): void;
   /** M-3660: whether a Hub question is no longer being answered, so its contact window ends (null: detached). */
+  attachQuestionEnded?(ended: ((agent: string, correlationId: string | null) => void) | null): void;
   attachQuestionSettled?(read: ((agent: string, correlationId: string) => boolean) | null): void;
   /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
@@ -320,7 +321,7 @@ function seen(saw: ((text: string) => void) | undefined, payload: unknown): void
 }
 
 export function createMemberReceive(deps: {
-  admission: Pick<HubMemberAdmissionAdapter, "admit" | "fence">;
+  admission: Pick<HubMemberAdmissionAdapter, "admit" | "fence" | "rejectAdmission">;
   journal: Pick<HubMemberJournal, "acknowledge">;
   live(): boolean;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
@@ -342,7 +343,19 @@ export function createMemberReceive(deps: {
       // build parses it (its strict schema would refuse the field after a rollback).
       const { askerName, ...question } = frame.payload;
       if (askerName !== undefined) deps.askerNames?.remember(question.identity.messageId, askerName);
-      const receipt = await deps.admission.admit(question);
+      let receipt: import("../types.js").HubReceipt;
+      try { receipt = await deps.admission.admit(question); }
+      catch (error) {
+        const code = error instanceof HubAuthorizationError ? error.reasonCode
+          : error instanceof HubProtocolError ? error.code : "uncertain";
+        const retryable = ["unavailable", "backpressure", "timeout", "stale"].includes(code)
+          || error instanceof HubAuthorizationError && error.code === "unavailable" && error.reasonCode === "uncertain";
+        throw new HubQuestionAdmissionError(code, retryable, async () => {
+          if (!deps.live() || !l.current()) return;
+          const rejected = deps.admission.rejectAdmission(question, retryable ? "failed" : "rejected");
+          if (l.current()) await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: rejected });
+        });
+      }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
       return;
@@ -969,6 +982,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             if(cid.startsWith("hub-room-mention-feedback-"))feedback.deliveryFailed(cid.slice("hub-room-mention-feedback-".length),agent);
             room.deliveryFailed(cid, agent); service.deliveryFailed(cid, agent);
           });
+          options.representative.attachQuestionEnded?.((agent,cid)=>service.turnEnded(agent,cid));
           options.representative.attachPrivateQuestions?.(agent => service.hasOpenQuestion(agent) || room.hasOpenQuestion(agent));
           options.representative.attachQuestionSettled?.((agent, cid) => (service.questionSettled(cid, agent) ?? room.questionSettled(cid, agent)) === true);
           options.representative.attachReacts?.(input => room.react(input));
@@ -979,6 +993,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachReports(null, null);
             options.representative.attachPrivateQuestions?.(null);
             options.representative.attachQuestionSettled?.(null);
+            options.representative.attachQuestionEnded?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
             options.attachExposures(null);
           options.attachSharing?.(null);

@@ -1,3 +1,4 @@
+import { FleetManager } from "../src/fleet-manager.js";
 import {RequestContextInputDeferred} from "../src/request-context-turns.js";
 import {hubRequestInputKey,prepareHubRequestInput,labelHubRequest} from "../src/request-hub-context.js";
 import {requestContextDigest} from "../src/request-context-store.js";
@@ -915,4 +916,47 @@ it("S-230 the real representative's delivered state still resolves its captured 
 it("S-230 replacing the dispatch selector cannot lend its delivered-row input authority to an old callback",async()=>{
  const f=fixture();f.publish();const q=f.question();await f.admission.admit(q);await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");const input=f.deliveries[0]!;expect(input.inputCurrent?.()).toBe(true);
  f.db.prepare("UPDATE hub_representative_questions SET cid=? WHERE message_id=?").run(`hub-${randomUUID()}`,q.identity.messageId);expect(input.inputCurrent?.()).toBe(false);
+});
+
+
+it("M3935 an ended unanswered first input fails visibly and the next question still delivers",async()=>{
+  let release!:()=>void;let first=true;const gate=new Promise<void>(r=>{release=r;});
+  const f=fixture({beforeDelivery:async()=>{if(first){first=false;return;}await gate;}});f.publish();
+  const q1=f.question("First"),q2=f.question("Second");
+  await f.admission.admit(q1);await until(()=>f.state(q1.identity.messageId)?.state==="delivered","first input delivered");
+  await f.admission.admit(q2);await until(()=>f.deliveries.length===2,"second waiting for idle");
+  const cid=f.deliveries[0]!.correlationId;
+  const fleet:any=Object.create(FleetManager.prototype);
+  fleet.hubAnswerTurns=new Map([["rep",cid]]);fleet.hubQuestionEnded=(agent:string,c:string|null)=>f.rep.turnEnded(agent,c);
+  fleet.contactWindows=()=>({answered(){},closeAgent(){}});fleet.logger={warn(){}};
+  fleet.hubTurnSignal("rep",{type:"hub_question_turn_ended",correlationId:cid});
+  expect(f.journal.reconcile(0,[{messageId:q1.identity.messageId,contentDigest:q1.identity.contentDigest}]).some(r=>r.messageId===q1.identity.messageId&&r.stage==="failed")).toBe(true);
+  release();await until(()=>f.state(q2.identity.messageId)?.state==="delivered","second delivered after first failure");
+  expect(f.state(q1.identity.messageId)?.state).toBe("held");
+  expect(await f.rep.report({correlationId:cid,caller:"rep",text:"late",callerCurrent:()=>true})).toMatchObject({ok:false});
+  expect(f.deliveries).toHaveLength(2);
+});
+
+
+it("M3935 a cancelled queued handoff fails visibly without input instead of waiting forever",async()=>{
+ const f=fixture({beforeDelivery:async()=>{throw new Error("cancelled before input");}});f.publish();
+ const q=f.question();await f.admission.admit(q);await until(()=>f.state(q.identity.messageId)?.state==="held","handoff ended");
+ expect(f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])).toMatchObject([{stage:"failed"}]);
+ expect(f.handed).toHaveLength(0);
+});
+
+
+it("M3935 Stop fails both the running question and an accepted pending question without replay",async()=>{
+ const f=fixture();f.publish();const q1=f.question("Running"),q2=f.question("Pending");
+ await f.admission.admit(q1);await f.admission.admit(q2);
+ await until(()=>f.handed.length===2,"both accepted handoffs");
+ const fleet:any=Object.create(FleetManager.prototype);
+ fleet.hubQuestionEnded=(a:string,c:string|null)=>f.rep.turnEnded(a,c);
+ fleet.lifecycle={daemons:new Map([["rep",{clearPendingDeliveries(){},sendEscape:async()=>{}}]])};
+ fleet.fleetConfig={instances:{rep:{}}};fleet.cancelPendingDeliveries=()=>1;
+ fleet.lastInboundMsg=new Map();fleet.clearCancelButton=()=>{};fleet.webChatHistory={cancelPending:()=>[]};fleet.logger={warn(){}};
+ expect(fleet.cancelInstance("rep")).toBe(true);
+ const receipts=f.journal.reconcile(0,[q1,q2].map(q=>({messageId:q.identity.messageId,contentDigest:q.identity.contentDigest})));
+ expect(receipts.map(r=>r.stage)).toEqual(["failed","failed"]);
+ f.rep.pump();await tick();expect(f.deliveries).toHaveLength(2);
 });

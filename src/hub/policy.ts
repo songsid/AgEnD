@@ -17,7 +17,9 @@ import type { HubLinkContext } from "./server.js";
 import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 
-export const LEASE_MS = 5_000;
+/** Mint and persist the same shorter lease so unchanged Fleets tolerate a Hub clock up to 1s ahead. */
+export const LEASE_ISSUANCE_MARGIN_MS = 1_000;
+export const LEASE_MS = 5_000 - LEASE_ISSUANCE_MARGIN_MS;
 /** M-3600: how long a member's authorize waits before its one retry of a transient refusal. */
 export const AUTHORIZE_RETRY_MS = 300;
 type AuthorizeStage = "message" | "asker-directory" | "owner-directory" | "grant" | "link";

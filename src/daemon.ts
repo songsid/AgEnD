@@ -1470,7 +1470,7 @@ const FLEET_RESPONSE_TYPES = new Set([
 ]);
 
 /** M-3660: the Hub question a pane is answering as its own turn. `restored`: taken up again after a daemon restart. */
-interface HubAnswerTurn { correlationId: string; contactLimit: boolean; sawWorking: boolean; restored: boolean }
+interface HubAnswerTurn { correlationId: string; contactLimit: boolean; sawWorking: boolean; restored: boolean; failed?: boolean; startedAt?: number }
 /** null: no record (no turn). "unknown": a record that cannot be read or makes no sense — a turn may be running. */
 function readHubAnswerTurn(file: string): HubAnswerTurn | null | "unknown" {
   let text: string;
@@ -5594,6 +5594,7 @@ export class Daemon extends EventEmitter {
     const message = this.resolveErrorMessage(pane, ep);
     this.logger.warn({ errorType: ep.type, action: ep.action }, `PTY error detected: ${message}`);
     this.lastErrorEpisode = { key, pattern: ep.pattern, pane, spawn: this.spawnGeneration, fence: this.launchFenceEpoch };
+    this.noteHubAnswerFailure();
     const { notice: noticeOf, ...rest } = ep;
     const notice = noticeOf ? this.resolveErrorNotice(pane, ep, noticeOf) : undefined;
     this.emit("pty_error", { name: this.name, ...rest, message, ...(notice ? { notice } : {}) });
@@ -5670,6 +5671,7 @@ export class Daemon extends EventEmitter {
     // FleetManager calls this synchronously before sendEscape. Cancel only the
     // current human turn; leave already-forwarded tool requests to settle.
     this.recoveryCancelled = true;
+    this.noteHubAnswerFailure();
     this.turnReplyGuard.cancelByUser();
     this.replyDraft.reset();
     // #1241: a cancelled turn never confirms — its next edge completes it as
@@ -7750,8 +7752,14 @@ export class Daemon extends EventEmitter {
     this.endHubAnswerTurn();
     if (correlationId === undefined) return;
     // Throws when the turn cannot be recorded: the question is then not written, and its delivery fails (reported).
-    this.setHubAnswerTurn({ correlationId, contactLimit, sawWorking: false, restored: false });
+    this.setHubAnswerTurn({ correlationId, contactLimit, sawWorking: false, restored: false, startedAt: Date.now() });
     this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit });
+  }
+  /** Fresh current-source error or explicit cancel is turn evidence, but the next input still needs a proven idle pane. */
+  private noteHubAnswerFailure(at?: number): void {
+    const turn = this.hubAnswerTurn;
+    if (at !== undefined && (!Number.isFinite(at) || turn?.startedAt === undefined || at < turn.startedAt)) return;
+    if (turn) { turn.failed = true; turn.sawWorking = true; if(this.instanceState==="idle")this.noteTurnEdge("idle"); }
   }
   private endHubAnswerTurn(): void {
     const turn = this.hubAnswerTurn;
@@ -7814,7 +7822,7 @@ export class Daemon extends EventEmitter {
       // working edge AND transcript activity since it, so a flicker leaves the turn running until real work then idle) —
       // or, taken up again after a daemon restart, on the first idle edge.
       const hubTurn = this.hubAnswerTurn;
-      if (hubTurn?.sawWorking && (realWork || hubTurn.restored)) this.endHubAnswerTurn();
+      if (hubTurn?.sawWorking && (realWork || hubTurn.restored || hubTurn.failed)) this.endHubAnswerTurn();
       else if (!hubTurn) this.resolveUnknownHubAnswerTurn();   // an unreadable record: the pane is idle now, nothing runs
       if(turn&&realWork&&roomGeneration&&roomGeneration===this.roomConversationGeneration()&&roomInputEpoch===this.hubRoomInputEpoch)
         this.broadcastFleetMessage({type:"hub_room_turn_ended",generation:roomGeneration,turn:`${this.hubRoomTurnBoot}:${++this.hubRoomTurnSequence}`});
@@ -7905,6 +7913,7 @@ export class Daemon extends EventEmitter {
       if (this.transcriptMonitor === monitor && owner === launchIdentity(this.interactionOwner())) this.resetInboundPresentation();
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
+    monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&owner===launchIdentity(this.interactionOwner()))this.noteHubAnswerFailure(at);});
     // M-3239: the turn as the transcript tells it — progress for the board's quiet clock, and the question a turn ends on.
     const mine = () => this.transcriptMonitor === monitor;
     monitor.on("tool_use", (name: string, input: unknown) => { if (mine()) { this.hubRoomTranscriptActivity++;this.turnWatch.tool(name, input, Date.now()); this.reportTurnActivity(); } });
