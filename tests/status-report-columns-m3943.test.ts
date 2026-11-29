@@ -27,8 +27,7 @@ describe("report columns: sorting and filtering", () => {
   });
 
   it("orders by the dashboard's language, not the browser's: English puts Latin first, zh-TW its own order", async () => {
-    // @ts-expect-error — a page module: plain JS
-    const i18n = await import("/assets/app-i18n.js");
+    const i18n = await import("/assets/app-i18n.js" as string);
     const rows = [["示範"], ["code-reviewer"], ["alpha"]];
     const before = i18n.lang();
     try {
