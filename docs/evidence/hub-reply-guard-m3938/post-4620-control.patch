@@ -1,0 +1,34 @@
+--- a/tests/hub-room-asker-adapter-m3664.test.ts
++++ b/tests/hub-room-asker-adapter-m3664.test.ts
+@@ -1,3 +1,7 @@
++import {HUB_ROOM_MEMBERS_CAPABILITY} from "../src/hub/room-members-model.js";
++import {memberLinkCapabilities} from "../src/hub/compose/member.js";
++import {hubLinkCapabilities} from "../src/hub/compose/server.js";
++import {hubRig} from "./helpers/hub-rig.js";
+ import {prepareHubRequestInput,labelHubRequest} from "../src/request-hub-context.js";
+ import {requestContextDigest} from "../src/request-context-store.js";
+ import {deriveNeedsYou} from "../src/needs-you.js";
+@@ -39,3 +43,23 @@
+   const captures:HubRepresentativeDelivery[]=[];f.options.deliver=async input=>{captures.push(input);return input.beforeInput();};f.adapter.accept({...ask,askerIdentity:proof},f.link);await f.adapter.settled();expect(captures).toHaveLength(1);expect(captures[0]!.acceptedHubRequest).toBeUndefined();expect(captures[0]!.verifiedHubAsker).toBeUndefined();
+  });
+ });
++
++// M3938: use the production post-M3940 offers, not the accidental 16-capability fallback.
++it("M3938 restored full TLS negotiation supplies the signed adapter route; absent identity never invents it", async () => {
++ const member=memberLinkCapabilities({updates:true,askerIdentity:true,roomAsk:true,roomPost:true});
++ const offered=hubLinkCapabilities({roomAskerIdentityV1:true,memberConnected:()=>{},memberReady:()=>{},agentIntroV1:true,agentCatalogV1:true,agentPicturesV1:true,agentCharactersV1:true,exposureRequestsV1:true,
++  features:["fleet-update-v1","room-ask-v1","room-post-v1","personal-agents-v1","direct-posts-v1","room-context-v1","room-brief-v1",HUB_ROOM_MEMBERS_CAPABILITY,"room-history-v1","room-answer-status-v1","room-react-ack-v1"]});
++ expect(offered.length).toBeGreaterThan(32);
++ const net=await hubRig({serverCapabilities:offered,clientCapabilities:member});
++ try {
++  await net.pair();const client=net.client();await client.value.start();const features=client.state.link!.features;
++  for(const name of [cap,"question-close-v1","fleet-update-v1","asker-name-v1","direct-posts-v1","room-answer-status-v1","room-react-ack-v1"])expect(features.has(name),name).toBe(true);
++  const f=fixture();const selected=f.link.features as Set<string>;selected.clear();for(const name of features)selected.add(name);
++  expect(f.adapter.accept({...f.ask,askerIdentity:f.proof},f.link)).toBe("accepted");await f.adapter.settled();
++  expect(f.inputs).toHaveLength(1);expect(f.inputs[0]!.acceptedHubRequest).toMatchObject({kind:"room",messageId:f.ask.messageId,actor:{hubId:f.proof.issuer,id:f.proof.subject.id}});
++  expect(f.inputs[0]!.replyQuestionBeginning).toBe(f.ask.text);expect(Object.isFrozen(f.inputs[0]!.acceptedHubRequest)).toBe(true);
++  const missing=fixture();const old=missing.link.features as Set<string>;old.clear();for(const name of features)if(name!==cap)old.add(name);
++  expect(()=>missing.adapter.accept({...missing.ask,askerIdentity:missing.proof},missing.link)).toThrow();await missing.adapter.settled();expect(missing.inputs).toHaveLength(0);
++  expect(missing.adapter.accept(missing.ask,missing.link)).toBe("accepted");await missing.adapter.settled();expect(missing.inputs[0]!.acceptedHubRequest).toBeUndefined();
++ } finally {await net.close();}
++});

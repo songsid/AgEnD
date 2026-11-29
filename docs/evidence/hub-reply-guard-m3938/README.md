@@ -28,6 +28,12 @@ npx tsx scripts/manual/hub-reply-guard-m3938/capture.mts
 
 The recipe refuses host load above 8 or less than 8 GiB available RAM. It uses a loopback fixture with synthetic sign-in and directory records; no live Hub, Fleet, vendor, native CLI or model is contacted.
 
+## Restored capability integration
+
+A temporary local composition of candidate `4ed5dfe2750bfe781abdb4fb55664b3ef295fb55` with #4620 at `bbc02268f77dfd596db6573c22f69b329742054a` passed 33 tests in two files. `capability-integration.json` binds the exact sources. The real production offers and TLS handshake enabled the full set, which was then supplied to the signed-ask adapter. Removing the identity capability refused a signed payload; proofless legacy input supplied no accepted snapshot and could not create the private reply route. Every borrowed file was restored byte-identical; no negotiation code from #4620 is part of this PR.
+
+`post-4620-control.patch` is the exact additional test, for applying after #4620 is in the base. It uses that change's production capability helper, not a copied offer list. The existing #4620 overflow suite was also run. This composition evidence is separate from exact-head CI; it is not a claim that the current base already contains #4620. Reaction acknowledgement and no-answer markers still obey their separately negotiated flags.
+
 ## Validation and limits
 
 The acceptance comment records the final focused commands and typechecks. `controls.json` records targeted base assertion reversals and individually killed mutants with source hashes. Retained safety controls are distinguished from new behavior reversals. Counts across focused runs overlap and must not be added.
