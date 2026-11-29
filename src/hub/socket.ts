@@ -3,6 +3,18 @@ import { WebSocket, type RawData } from "ws";
 import { HUB_LIMITS } from "./protocol.js";
 import { HubProtocolError } from "./validation.js";
 export type HubLinkCloseCode = "unavailable" | "invalid" | "backpressure" | "replaced" | "revoked";
+/**
+ * M-3941: why an inbound frame ended the link: the stage, the frame's type once parsed, the error's class and, for a
+ * protocol error, its code. Never the frame's payload; another error's message only, one line, bounded.
+ */
+export interface HubLinkFailure { stage: "parse" | "receive"; frame?: string; error: string; code?: string; message?: string }
+export function hubLinkFailure(stage: HubLinkFailure["stage"], value: unknown, error: unknown): HubLinkFailure {
+  const type = value && typeof value === "object" ? (value as { type?: unknown }).type : undefined;
+  const name = error instanceof Error ? error.constructor.name || error.name : typeof error;
+  return { stage, ...(typeof type === "string" && /^[a-z0-9.-]{1,64}$/.test(type) ? { frame: type } : {}), error: String(name).slice(0, 64),
+    ...(error instanceof HubProtocolError ? { code: error.code }
+      : error instanceof Error && error.message ? { message: error.message.replace(/\s+/g, " ").slice(0, 160) } : {}) };
+}
 export class HubSocket<Incoming, Outgoing> {
   private tail = Promise.resolve();
   private queued = 0;
@@ -14,16 +26,23 @@ export class HubSocket<Incoming, Outgoing> {
   constructor(readonly ws: WebSocket, private readonly options: {
     current(): boolean; parse(input: Buffer): Incoming; encode(value: Outgoing): string;
     receive(value: Incoming): Promise<void>; closed(code: HubLinkCloseCode): void;
+    /** M-3941: told once, before the link ends, when an inbound frame fails to parse or to be handled. */
+    failed?(cause: HubLinkFailure): void;
   }) {
     ws.on("pong", () => { this.alive = true; });
     ws.on("message", (data: RawData, binary) => {
       if (binary) { this.end("invalid"); return; }
       const buffer = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
       if (++this.queued > HUB_LIMITS.pending || (this.queuedBytes += buffer.length) > HUB_LIMITS.sendQueue) { this.end("backpressure"); return; }
+      let stage: HubLinkFailure["stage"] = "parse", value: Incoming | undefined;
       this.tail = this.tail.then(async () => {
         if (!this.current()) return;
-        await options.receive(options.parse(buffer));
-      }).catch(error => { this.end(error instanceof HubProtocolError && error.code === "backpressure" ? "backpressure" : "invalid"); })
+        value = options.parse(buffer); stage = "receive";
+        await options.receive(value);
+      }).catch(error => {
+        if (!this.ended) try { options.failed?.(hubLinkFailure(stage, value, error)); } catch { /* diagnostics only */ }
+        this.end(error instanceof HubProtocolError && error.code === "backpressure" ? "backpressure" : "invalid");
+      })
         .finally(() => { this.queued--; this.queuedBytes -= buffer.length; });
     });
     ws.on("close", (code, reason) => this.end(code === 1008 && ["replaced", "revoked"].includes(reason.toString()) ? reason.toString() as "replaced" | "revoked" : "unavailable")); ws.on("error", () => this.end("unavailable"));

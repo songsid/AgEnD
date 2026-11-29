@@ -187,7 +187,7 @@ export class HubMemberClient implements HubMemberTransport {
           // the anchor (last) never falls back.
           if (!usable && !last && !this.stopped && this.current()) { this.rejectPending(); this.dialIndex++; this.connect(); return; }
           this.rejectPending(); if (!wasStopped) this.options.hold(code); this.firstFailure(new HubAuthorizationError("unavailable", code), code === "unavailable" || code === "backpressure"); this.reconnect();
-        } });
+        }, failed: cause => { try { this.options.log?.("warn", "Hub link frame refused", { ...cause }); } catch { /* diagnostics only */ } } });
       this.link = link;
       void link.send({ v: 1, type: "hello", requestId: handshake, linkEpoch: 0,
         payload: { supportedVersions: [1], capabilities: [...HUB_CAPABILITIES, ...offered], memberBootId: this.bootId } }).catch(() => link.end());
