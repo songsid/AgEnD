@@ -7,7 +7,7 @@
     },
     {
       "path": "src/daemon.ts",
-      "sha256": "6d8acad0b4d9a5456a69943b15e3afb32f166d22112ba37d7348c21adc03ad71"
+      "sha256": "41bbfb26e6826a93ce33a34090dce1eab21b57053bbfa4b410d89b1ede79e284"
     },
     {
       "path": "src/fleet-manager.ts",
