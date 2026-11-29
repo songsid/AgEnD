@@ -3,6 +3,7 @@
 // (sorting and filtering are tested without a page), then the menu.
 import { html } from "/assets/app-html.js";
 import { Menu } from "/assets/ui-menu.js";
+import { Icon } from "/assets/ui-icons.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 
 register("reportCols", {
@@ -114,10 +115,10 @@ export function ColumnMenu({ label, col, rows, state, onChange, trigger, trigger
       checked: !hidden.has(value), onSelect: () => onChange(toggleValue(state, col, value, values)) })),
     { key: "clear", label: rc("clear"), disabled: !filtered, onSelect: () => onChange(withHidden(state, col, [])) },
   ];
-  const mark = sorted === "asc" ? "↑" : sorted === "desc" ? "↓" : "";
+  // Marks drawn as icons (a text arrow or funnel can be missing from the page's font): the sort's direction, a filter.
   return html`<${Menu} items=${items} label=${rc("menu", label)} cls="agent-menu report-col-menu" fit topLayer active=${filtered || !!sorted}
     triggerClass=${`${triggerClass || "report-col-btn"}${filtered ? " report-col-filtered" : ""}`}
-    trigger=${trigger ?? html`<span class="report-col-label">${label}</span><span class="report-col-mark" aria-hidden="true">${mark}${filtered ? "⏷" : "▾"}</span>`} />`;
+    trigger=${trigger ?? html`<span class="report-col-label">${label}</span><span class="report-col-mark" aria-hidden="true">${sorted ? html`<${Icon} name=${sorted === "asc" ? "up" : "down"} size=${14} />` : null}${filtered ? html`<${Icon} name="sliders" size=${14} />` : sorted ? null : html`<${Icon} name="chevron" size=${14} />`}</span>`} />`;
 }
 
 /** The tools-row button that puts a report back to its own order with every row shown. */
