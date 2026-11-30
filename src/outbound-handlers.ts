@@ -980,11 +980,13 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     return;
   }
 
-  // Tier 3: Summary output (counts only, no per-instance model resolution)
-  const byBackend: Record<string, number> = {};
-  const byStatus: Record<string, number> = {};
-  const byTag: Record<string, number> = {};
-  const byProfile: Record<string, number> = {};
+  // Tier 3: Summary output (counts only, no per-instance model resolution).
+  // Keyed by names people choose (a profile or tag called "constructor"), so the
+  // counters have no prototype to inherit from (M-3943).
+  const byBackend: Record<string, number> = Object.create(null);
+  const byStatus: Record<string, number> = Object.create(null);
+  const byTag: Record<string, number> = Object.create(null);
+  const byProfile: Record<string, number> = Object.create(null);
   for (const inst of allInstances) {
     byBackend[inst.backend] = (byBackend[inst.backend] ?? 0) + 1;
     if (inst.credential_profile !== null) byProfile[inst.credential_profile] = (byProfile[inst.credential_profile] ?? 0) + 1;
