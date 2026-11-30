@@ -150,6 +150,16 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   count. Turning it off deletes the list, and search goes back to matching the start of a name or account in the
   directory. The list is only for finding people: adding someone still checks the directory, so a person who left is
   refused at that step.
+- **Paste a list** (貼上名單) sits under the people search wherever several people are added (teams, rooms, who may ask,
+  roles, the allowed lists, AI apps, personal agents; not where exactly one person is chosen). Paste names, accounts or
+  emails separated by commas, semicolons, 、, tabs or new lines (a mail client's `Name <a@b>` gives its address), up to
+  50 at a time; the rest stay in the box. **Find these people** (查詢這些人) shows a review list: an exact account,
+  email or whole name with one holder is ticked; one partial match is shown unticked (`wang → Alex Wang`); several
+  matches ask to pick one, with their departments; not found is marked; someone already there is greyed with the
+  place's word. A line counts ready / need a choice / not found. Nothing is added until **Add N people** (新增 N 人);
+  rows that weren't added stay, and entries not found go back into the box. Pasting needs People search on; otherwise
+  the box says an administrator can turn it on. Each place still adds through its own route, which checks the
+  directory; who may ask allows the listed people together with the one **Allow** button.
 - **Install as an app** (安裝成應用程式): the install button in the header of the chats list, Notices and each room
   (beside the bell; in a room's ⋯ menu on a phone). Where Chrome or Edge can install, it opens the browser's install
   dialog. A Hub whose certificate the browser doesn't trust (for example the generated self-signed one) **cannot be

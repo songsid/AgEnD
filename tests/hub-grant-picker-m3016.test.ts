@@ -96,3 +96,39 @@ it("offers a live Team subject with the same explicit expiry, only when Teams is
   await until(() => calls.some(c => c.path === "/hub/v1/grants"));
   expect(calls.find(c => c.path === "/hub/v1/grants").body).toEqual({ exposureId: id, exposureRevision: 3, days: 90, subject: { kind: "team", teamId: group } });
 });
+it("M-3975: a pasted list of people is allowed together, each through the existing grant route, by the one Allow button", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "alex", match: "exact", candidates: [{ person, login: "alex", displayName: "Alex Chen" }] },
+      { entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] }
+    : { ok: true, people: [], truncated: false }, "/hub/v1/grants": () => ({ ok: true, grant: {} }) });
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "alex\ndana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  expect(calls.find(c => c.path.endsWith("/grant-subjects/search"))?.body).toEqual({ exposureRevision: 3, kind: "person", entries: ["alex", "dana"] });
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  expect(calls.filter(c => c.path === "/hub/v1/grants")).toHaveLength(0);                       // nothing before Allow
+  expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Alex Chen", "Dana Lee"]);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2);
+  expect(calls.filter(c => c.path === "/hub/v1/grants").map(c => c.body)).toEqual([
+    { exposureId: id, exposureRevision: 3, days: 7, subject: { kind: "person", person }, login: "alex" },
+    { exposureId: id, exposureRevision: 3, days: 7, subject: { kind: "person", person: second }, login: "dana" }]);
+});
+it("M-3975: a pasted person whose grant fails stays in the list with the error; the dialog stays open", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "alex", match: "exact", candidates: [{ person, login: "alex", displayName: "Alex Chen" }] },
+      { entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] }
+    : { ok: true, people: [], truncated: false }, "/hub/v1/grants": (body: any) => body.login === "dana" ? { __status: 409, code: "conflict" } : { ok: true, grant: {} } });
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "alex\ndana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2 && p.root.querySelector(".hub-grant .err"));
+  expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Dana Lee"]);
+  expect(p.root.querySelector(".hub-grant .err")?.textContent).toContain("could not be saved");
+});

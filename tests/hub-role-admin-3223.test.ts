@@ -117,3 +117,13 @@ it("a Create rooms grant does not present Hub administration or role-management 
  await expect(w.control.read(w.ctx.ctx)).rejects.toMatchObject({code:"denied"});
  expect((await w.authority.requireRoomCreation(w.ctx.ctx)).permission).toBe("rooms.create");
 });
+it("M-3975: a pasted list resolves under roles.assign, remembers its candidates' labels, and is refused for someone without it",async()=>{
+ const w=await world();
+ (w.directory as any).resolveGrantPeople=async(entries:readonly string[])=>({ok:true,rows:entries.map(entry=>({entry,match:"exact",people:[{person:w.other,login:"alex",displayName:"Alex Chen",department:"Unit 7"}]}))});
+ expect(await w.control.resolve(w.ctx.ctx,{entries:["alex"]})).toEqual({resolved:[{entry:"alex",match:"exact",candidates:[{kind:"person",key:w.other,name:"Alex Chen",login:"alex",department:"Unit 7"}]}]});
+ expect(w.db.prepare("SELECT display_name FROM hub_room_people WHERE person=?").get(`${w.other.realm}/${w.other.objectId}`)).toEqual({display_name:"Alex Chen"});
+ expect(w.db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(`${w.other.realm}/${w.other.objectId}`)).toBeUndefined();
+ await expect(w.control.resolve((await w.browser(w.other)).ctx,{entries:["alex"]})).rejects.toBeTruthy();
+ (w.directory as any).resolveGrantPeople=async()=>({ok:false,reason:"unsupported"});
+ expect(await w.control.resolve(w.ctx.ctx,{entries:["alex"]})).toEqual({resolved:null,reason:"people-search-off"});
+});
