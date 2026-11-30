@@ -1,9 +1,21 @@
 {
-  "source": "7b23129d11256da924499a85c06dbaa38fd59a78",
+  "source": "3d5a94d8e189d2af1e27a877cc909d55e6e51a85",
   "scope": "Actual sealed production factory, HTTPS, SQLite and shipped UI; inert directory with synthetic people (its readIndexPeople feeds the real index). No live AD, Fleet, CLI, model or deployment claim.",
   "checks": [
     {
       "name": "both actual TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light off says so at the entry",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light off opens no box",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light the whole sample shows in the box",
       "ok": true
     },
     {
@@ -19,7 +31,15 @@
       "ok": true
     },
     {
+      "name": "desktop-en-light an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "desktop-en-light team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light the add button reads as joining the team",
       "ok": true
     },
     {
@@ -27,11 +47,31 @@
       "ok": true
     },
     {
+      "name": "desktop-en-light one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "desktop-en-light team-after-add fits",
       "ok": true
     },
     {
+      "name": "desktop-en-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light team-paste-already fits",
+      "ok": true
+    },
+    {
       "name": "desktop-en-light allowed-list-review fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark the whole sample shows in the box",
       "ok": true
     },
     {
@@ -47,7 +87,15 @@
       "ok": true
     },
     {
+      "name": "desktop-en-dark an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "desktop-en-dark team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark the add button reads as joining the team",
       "ok": true
     },
     {
@@ -55,7 +103,35 @@
       "ok": true
     },
     {
+      "name": "desktop-en-dark one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "desktop-en-dark team-after-add fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark team-paste-already fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light off says so at the entry",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light off opens no box",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light the whole sample shows in the box",
       "ok": true
     },
     {
@@ -71,7 +147,15 @@
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-light an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-light team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light the add button reads as joining the team",
       "ok": true
     },
     {
@@ -79,11 +163,31 @@
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-light one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-light team-after-add fits",
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light team-paste-already fits",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-light allowed-list-review fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark the whole sample shows in the box",
       "ok": true
     },
     {
@@ -99,7 +203,15 @@
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-dark an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-dark team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark the add button reads as joining the team",
       "ok": true
     },
     {
@@ -107,7 +219,27 @@
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-dark one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-dark team-after-add fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark team-paste-already fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light the whole sample shows in the box",
       "ok": true
     },
     {
@@ -123,7 +255,15 @@
       "ok": true
     },
     {
+      "name": "phone-en-light an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "phone-en-light team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light the add button reads as joining the team",
       "ok": true
     },
     {
@@ -131,7 +271,27 @@
       "ok": true
     },
     {
+      "name": "phone-en-light one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "phone-en-light team-after-add fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light team-paste-already fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark the whole sample shows in the box",
       "ok": true
     },
     {
@@ -147,7 +307,15 @@
       "ok": true
     },
     {
+      "name": "phone-en-dark an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "phone-en-dark team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark the add button reads as joining the team",
       "ok": true
     },
     {
@@ -155,7 +323,27 @@
       "ok": true
     },
     {
+      "name": "phone-en-dark one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "phone-en-dark team-after-add fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark team-paste-already fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light the whole sample shows in the box",
       "ok": true
     },
     {
@@ -171,7 +359,15 @@
       "ok": true
     },
     {
+      "name": "phone-zh-TW-light an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-light team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light the add button reads as joining the team",
       "ok": true
     },
     {
@@ -179,7 +375,27 @@
       "ok": true
     },
     {
+      "name": "phone-zh-TW-light one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-light team-after-add fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light team-paste-already fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark the whole sample shows in the box",
       "ok": true
     },
     {
@@ -195,7 +411,15 @@
       "ok": true
     },
     {
+      "name": "phone-zh-TW-dark an unticked radio is at least 3:1",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-dark team-paste-review fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark the add button reads as joining the team",
       "ok": true
     },
     {
@@ -203,7 +427,23 @@
       "ok": true
     },
     {
+      "name": "phone-zh-TW-dark one line says who was and wasn't added, and to save",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark the not-added are back in the box",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-dark team-after-add fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark team-paste-already fits",
       "ok": true
     },
     {
@@ -222,111 +462,147 @@
   "pictures": [
     {
       "path": "desktop-en-light-paste-off.png",
-      "sha256": "a298499d202ea5cdae9294157f72c080a28802eea35f101ae580b0ce1a3e6ac0"
+      "sha256": "d3d6e65230d5e7bb6932fdf02bf4d4ca22eb2f3e1acdd72cb52431299f4750cc"
     },
     {
       "path": "desktop-en-light-team-paste-box.png",
-      "sha256": "dac13f8ec36e7f51544d8f116dbf1f28c0bef82e4421ce3f735032fcf5dea309"
+      "sha256": "b6642c29c0bc068952865f7ca094df5e9002be5c59aef80a33a2b83769332e75"
     },
     {
       "path": "desktop-en-light-team-paste-review.png",
-      "sha256": "7b022147009db3f66cefd946b6449a7da8248aea03233482c160bc2ea537ee2e"
+      "sha256": "956cff68069967caed7a48bb087edecd51764588e5ec98dcf15f6970fe0b4085"
     },
     {
       "path": "desktop-en-light-team-after-add.png",
-      "sha256": "25e3b43043785c065c2b1aa22f672a2895081a6bb8f6e3953f1fd759be84a240"
+      "sha256": "d08d0d398551bfd4725a6449772e3bdf8f057a0ba13bf326c7bfca6c128fde11"
+    },
+    {
+      "path": "desktop-en-light-team-paste-already.png",
+      "sha256": "54f8fa7116945cf9205feec0a84d36caeb2b185825869f5e9cd64c382a8ef159"
     },
     {
       "path": "desktop-en-light-allowed-list-review.png",
-      "sha256": "fe28d9a2dd17a3799bf1d0e53debff8ddee8a1de64a27fbe09a1cf9aba7a48c1"
+      "sha256": "d869ce75fe26c9c133f75d2f37a3b0888cfca62a92f3b47f0fb5fe8f96f40aff"
     },
     {
       "path": "desktop-en-dark-team-paste-box.png",
-      "sha256": "c23b2483ec582ab7c136b9c6b43c3d0528e54b4b89053bde3ec2cc16b9b8ff89"
+      "sha256": "41396fc91424381bcac2045e9cf98f473f9feb5060fc057c03acb6014d682d6d"
     },
     {
       "path": "desktop-en-dark-team-paste-review.png",
-      "sha256": "29d205f32afcfd09de5003ccc99acfba5282242ee8c08257988c4cf49aeec7c7"
+      "sha256": "41c556d8e93ad32e344449aaaa3de4f605c5261d8f500f7a95b4f5fb535ce664"
     },
     {
       "path": "desktop-en-dark-team-after-add.png",
-      "sha256": "1653dc41d401b95c28e38a7508c0826aea961162bbcb26589c20050e49cbb30c"
+      "sha256": "a2d525fed742594841948177432a91b709c28139449a4863438b5f5df3fb1c5a"
+    },
+    {
+      "path": "desktop-en-dark-team-paste-already.png",
+      "sha256": "19c80b4b31fe5d2481b181cdc9cf139549fb85d83e384f2256e0b264d8147d80"
+    },
+    {
+      "path": "desktop-zh-TW-light-paste-off.png",
+      "sha256": "2d80c89ae0953da4cbd9ab9680febc4f3a3c098a6deb8fe9084ec5a9b7356dc1"
     },
     {
       "path": "desktop-zh-TW-light-team-paste-box.png",
-      "sha256": "bdbafaf99be5185c77177e70a85523ea0c9dd4047a7a27352b01aafd9f58b7ab"
+      "sha256": "f2e756fd470c8fba24c08bb5735ac484cd606c4606275fe9dc3cb20198866816"
     },
     {
       "path": "desktop-zh-TW-light-team-paste-review.png",
-      "sha256": "889c09721da8a93c2036ae51977397b3ccda4fac5ed189591b5af89479ebf852"
+      "sha256": "68af06c67675dba3e2b1884a8da96e3b73453a86650e64d816473f33b2c4f498"
     },
     {
       "path": "desktop-zh-TW-light-team-after-add.png",
-      "sha256": "15febaef2c1b55ab696b16ffd29c8c5f6780f388595a132cb86464fb23500635"
+      "sha256": "733db6aa62d9ae01f692cc9d35b01ff01e2c0970a2ed3251b3544e8d2dd54aec"
+    },
+    {
+      "path": "desktop-zh-TW-light-team-paste-already.png",
+      "sha256": "e74bbed9c06b7d31e18187daabca91d3b18542957e30640d56f65f44b09d4265"
     },
     {
       "path": "desktop-zh-TW-light-allowed-list-review.png",
-      "sha256": "f7697554b1c2dd0cd7e7e4c355092acabd9d386e3a989df675e277339d64a6cb"
+      "sha256": "6178d5d2076e76fdb5a5552fb4ef74d41d2c566592cf67c303ac04007777a0ae"
     },
     {
       "path": "desktop-zh-TW-dark-team-paste-box.png",
-      "sha256": "a24b74f59756e45186591f1c589085eee322ee746a85ae1323474c294365ba4c"
+      "sha256": "055997f8b0127d93f5c8091e849e2d10d54a88a088a19540683664850101ee9f"
     },
     {
       "path": "desktop-zh-TW-dark-team-paste-review.png",
-      "sha256": "4ad3a20feec41ae6e11cb40fcfe2c417a2097d947fe556bb92e2ed794772b263"
+      "sha256": "7bda6263c94b6b53fde3ee7d91b950bceece9efc3e51ff75a7b9ffb7c8cf4a67"
     },
     {
       "path": "desktop-zh-TW-dark-team-after-add.png",
-      "sha256": "caca5ed09a1b4d4ed4d8dbb272c7eeeaddeade445f033a0d53d5e59e8d76a9a5"
+      "sha256": "992addb6f6092862f9f0780b03b218742b169fa151a3c7f68c6142b27ad3e3f9"
+    },
+    {
+      "path": "desktop-zh-TW-dark-team-paste-already.png",
+      "sha256": "621512d854911d20c80af59bbbde7cfb17279e14bdf2b67d37523985eeea085a"
     },
     {
       "path": "phone-en-light-team-paste-box.png",
-      "sha256": "68c8b3fb9c4517b0a5090adc921d25cba71f5d8509e7c5bdc53a35c0252f2554"
+      "sha256": "636d239fe93460a58845e094954d0d5677bf5ba540cc009a0347dc91c916b3ee"
     },
     {
       "path": "phone-en-light-team-paste-review.png",
-      "sha256": "f21b853e3d00f5c67efdd247d6652ce2844368d31a088b7fa2518334eb85e8ee"
+      "sha256": "d9d242d488b5ed47e85a57e75482ed04ea14a6b91b4c0b8349446574a29643b7"
     },
     {
       "path": "phone-en-light-team-after-add.png",
-      "sha256": "c8a6bca992a43b7892c0959691e1cdea866e0149f6763d03e02131e4e2d1e76d"
+      "sha256": "9bbddbc8738fe7002ef88c872cbcb03293a259d5e40236d26fe9a16082f034de"
+    },
+    {
+      "path": "phone-en-light-team-paste-already.png",
+      "sha256": "23b33eb2849ab48a30db6a417991c34fda5ad4717fe35c3956605adfc8fd61f8"
     },
     {
       "path": "phone-en-dark-team-paste-box.png",
-      "sha256": "3b9e47c442da20a5f17450ec28252222f2079e332a8e7a4592cd1d6e92fa3e83"
+      "sha256": "23f2f9888918d1dd3ff7efc755b2160a584179e5300ceeea1bf84ffbeac740ba"
     },
     {
       "path": "phone-en-dark-team-paste-review.png",
-      "sha256": "85a57e0f4d7a6d6ff209b5fc817c7deb1ef621bf2f156714d2179d8a3657ed12"
+      "sha256": "eb1cc283e23979061e6e9ac19966dac4e14ca1f79e40bb3477cc896ec5295032"
     },
     {
       "path": "phone-en-dark-team-after-add.png",
-      "sha256": "dc40e2b5de45006429c55317cc2da6682bf993f57959ef85c9397d4f267169c3"
+      "sha256": "98e67022e883776d42ef38a48602fd39e4e447f825e6df730ef43e3c16e23a85"
+    },
+    {
+      "path": "phone-en-dark-team-paste-already.png",
+      "sha256": "ed7fdb652432c848e63b808dc195260884ed6cf804cc4e9caaa687036a9b053a"
     },
     {
       "path": "phone-zh-TW-light-team-paste-box.png",
-      "sha256": "c8a6e6776e75d916f5d94be5d608d4299d7f0ebda919211be1606e81aa8f8428"
+      "sha256": "41161222aa8584119fd41e003f5fa3ef565c6c00492e31b7ff3839753e6b194c"
     },
     {
       "path": "phone-zh-TW-light-team-paste-review.png",
-      "sha256": "4e831127d4d9a06fd34434a4cbd96f85c1a96ccb365fd1442994e90849284d1d"
+      "sha256": "2038769a0f7799cdb1e82bc00238681acdd5fb13a7249398951d833c90802f00"
     },
     {
       "path": "phone-zh-TW-light-team-after-add.png",
-      "sha256": "8a1a80e97cb6dd2cf80ebc59e2399758f87e0c3c29a399ba3fbf1278f43a634e"
+      "sha256": "c9890ba1120719c5196fb74c921c3d2593f31941c81bb934c5bf487f6b5df365"
+    },
+    {
+      "path": "phone-zh-TW-light-team-paste-already.png",
+      "sha256": "db54605b43a03539a0a93884c55822eaa3937e407e6f12b6dcd70deccd906c0b"
     },
     {
       "path": "phone-zh-TW-dark-team-paste-box.png",
-      "sha256": "c001674dc95af6212d191942fc9c1a36c89254d0ae5242aa6bd70e37f61f1320"
+      "sha256": "03e265f63f4c9663c697f0bee3494959940b9aac47c10dd1cdb6f3b24c89519b"
     },
     {
       "path": "phone-zh-TW-dark-team-paste-review.png",
-      "sha256": "3f1842622237bbf04a45f7962efdb7c1fb3c9f924f67b336903529b56bb67ec4"
+      "sha256": "1bb35f0f25d59b399ab82220a0da47c98aa39af8ae7127eeb17830f863a2c6b8"
     },
     {
       "path": "phone-zh-TW-dark-team-after-add.png",
-      "sha256": "54c98bea988a5d521866306e8a008a1d3bbcbec8f7d249d71aa64de8faf2a971"
+      "sha256": "5d93c0748fc9a1803d46d8fd4aab153a6383c791e12f5fc519fa5759467fc67f"
+    },
+    {
+      "path": "phone-zh-TW-dark-team-paste-already.png",
+      "sha256": "4f2e4577d15083a2dc067a93cfeb1ef3d1657f36388fda543a078720febe2db4"
     }
   ],
   "geometry": [
@@ -344,6 +620,11 @@
     },
     {
       "tag": "desktop-en-light",
+      "name": "radio-contrast",
+      "ratio": 7.69
+    },
+    {
+      "tag": "desktop-en-light",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -351,6 +632,12 @@
     {
       "tag": "desktop-en-light",
       "name": "team-after-add",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-en-light",
+      "name": "team-paste-already",
       "fits": true,
       "page": true
     },
@@ -374,6 +661,11 @@
     },
     {
       "tag": "desktop-en-dark",
+      "name": "radio-contrast",
+      "ratio": 8.59
+    },
+    {
+      "tag": "desktop-en-dark",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -381,6 +673,12 @@
     {
       "tag": "desktop-en-dark",
       "name": "team-after-add",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-en-dark",
+      "name": "team-paste-already",
       "fits": true,
       "page": true
     },
@@ -398,6 +696,11 @@
     },
     {
       "tag": "desktop-zh-TW-light",
+      "name": "radio-contrast",
+      "ratio": 7.69
+    },
+    {
+      "tag": "desktop-zh-TW-light",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -405,6 +708,12 @@
     {
       "tag": "desktop-zh-TW-light",
       "name": "team-after-add",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-zh-TW-light",
+      "name": "team-paste-already",
       "fits": true,
       "page": true
     },
@@ -428,6 +737,11 @@
     },
     {
       "tag": "desktop-zh-TW-dark",
+      "name": "radio-contrast",
+      "ratio": 8.59
+    },
+    {
+      "tag": "desktop-zh-TW-dark",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -439,6 +753,12 @@
       "page": true
     },
     {
+      "tag": "desktop-zh-TW-dark",
+      "name": "team-paste-already",
+      "fits": true,
+      "page": true
+    },
+    {
       "tag": "phone-en-light",
       "name": "team-paste-box",
       "fits": true,
@@ -452,6 +772,11 @@
     },
     {
       "tag": "phone-en-light",
+      "name": "radio-contrast",
+      "ratio": 7.69
+    },
+    {
+      "tag": "phone-en-light",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -459,6 +784,12 @@
     {
       "tag": "phone-en-light",
       "name": "team-after-add",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-en-light",
+      "name": "team-paste-already",
       "fits": true,
       "page": true
     },
@@ -476,6 +807,11 @@
     },
     {
       "tag": "phone-en-dark",
+      "name": "radio-contrast",
+      "ratio": 8.59
+    },
+    {
+      "tag": "phone-en-dark",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -487,6 +823,12 @@
       "page": true
     },
     {
+      "tag": "phone-en-dark",
+      "name": "team-paste-already",
+      "fits": true,
+      "page": true
+    },
+    {
       "tag": "phone-zh-TW-light",
       "name": "team-paste-box",
       "fits": true,
@@ -497,6 +839,11 @@
       "name": "remove-buttons",
       "pick": 340,
       "row": 340
+    },
+    {
+      "tag": "phone-zh-TW-light",
+      "name": "radio-contrast",
+      "ratio": 7.69
     },
     {
       "tag": "phone-zh-TW-light",
@@ -511,6 +858,12 @@
       "page": true
     },
     {
+      "tag": "phone-zh-TW-light",
+      "name": "team-paste-already",
+      "fits": true,
+      "page": true
+    },
+    {
       "tag": "phone-zh-TW-dark",
       "name": "team-paste-box",
       "fits": true,
@@ -524,6 +877,11 @@
     },
     {
       "tag": "phone-zh-TW-dark",
+      "name": "radio-contrast",
+      "ratio": 8.59
+    },
+    {
+      "tag": "phone-zh-TW-dark",
       "name": "team-paste-review",
       "fits": true,
       "page": true
@@ -531,6 +889,12 @@
     {
       "tag": "phone-zh-TW-dark",
       "name": "team-after-add",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-zh-TW-dark",
+      "name": "team-paste-already",
       "fits": true,
       "page": true
     }
@@ -602,7 +966,7 @@
     },
     {
       "path": "/assets/app.css",
-      "sha256": "d3021ab887e93af49bc7b6d8b52053e579b84838c53a3734e625cd47a71f89e7"
+      "sha256": "9dd3eb26f8df199eef3d43581bd48370dc1c2d9bd119ab5d76dd68772fa45f88"
     },
     {
       "path": "/assets/app.js",
@@ -870,7 +1234,7 @@
     },
     {
       "path": "/ui/js/hub-admin-rooms.js",
-      "sha256": "24d28a7d741f0e8d5216a46acbf2b2ee69ca313668787bfb1af2e056f24d8c44"
+      "sha256": "e87d30c134b7f7cbeab3286d6fdd2a5c4cff2c9403d4a2fea72aa507d83568e4"
     },
     {
       "path": "/ui/js/hub-agent-intro.js",
@@ -950,7 +1314,7 @@
     },
     {
       "path": "/ui/js/hub-join-steps.js",
-      "sha256": "f1debd4db2e5d28e8ba49f2f08dcd81d709bddd7d8d90dc58f40015974ec059d"
+      "sha256": "5ce59386c8ce2e212000040423760a2c62709c3e95a7fd454ff0ca8e5a510e35"
     },
     {
       "path": "/ui/js/hub-joincode-flow-strings.js",
@@ -970,7 +1334,7 @@
     },
     {
       "path": "/ui/js/hub-people-paste.js",
-      "sha256": "e01c99b756c2867f8ec905f1bcd718bf753addc6b9052cab7478bed867fdd7f8"
+      "sha256": "73ec11eae85e1734595d2403b0aa6bb9019838695c60da7066824e2953583feb"
     },
     {
       "path": "/ui/js/hub-people-query.js",
@@ -982,7 +1346,7 @@
     },
     {
       "path": "/ui/js/hub-personal-agent.js",
-      "sha256": "3dba396a8eeaeab03d600dff5bc357681b19461aa62142e71ffe0fb98d9fafa6"
+      "sha256": "b11a55455ca72a35ebd899f2ae63cd47124b1f7e40d4518f2873ce3cc016f646"
     },
     {
       "path": "/ui/js/hub-policy-subjects.js",
@@ -1038,7 +1402,7 @@
     },
     {
       "path": "/ui/js/hub-room-new.js",
-      "sha256": "33e4e1fdac6305f31eca352cd9463941369aac4dc1a849d4ba38a2cc671b41e4"
+      "sha256": "3c2560bb61953ee9cee25019d7952122328fff8037a5a1fa0b6aa3b4748be319"
     },
     {
       "path": "/ui/js/hub-room-notify.js",
@@ -1082,7 +1446,7 @@
     },
     {
       "path": "/ui/js/hub-room-thread.js",
-      "sha256": "e60426abef2317010cc65f91b47e69c0f686292b07ee445b431e8b9ab06597fe"
+      "sha256": "5a5e0a475f5a190b168ebe7a78a9403fd2558dc870339ff3381690ea063c5748"
     },
     {
       "path": "/ui/js/hub-room-unread.js",
@@ -1102,7 +1466,7 @@
     },
     {
       "path": "/ui/js/hub-subject-picker.js",
-      "sha256": "9f7a13a2da9e9d0d2c45017af661f3de7f1302806d1aab82e40e7740d4255b95"
+      "sha256": "782f84acc33fb25776b21f6073c3adf5533f79a037ae0954ae4becd498bde7da"
     },
     {
       "path": "/ui/js/hub-teams-strings.js",
@@ -1110,7 +1474,7 @@
     },
     {
       "path": "/ui/js/hub-teams.js",
-      "sha256": "ead279de43f981c903eab0337295fc894e7a935a4f47463c1b6fb345d7bd9f6f"
+      "sha256": "76d78dd9f36330e1b5a168196f895ad332a5d3fdfc6766f9942ed8dcc1453f11"
     },
     {
       "path": "/ui/js/hub-this-hub.js",
@@ -1128,7 +1492,7 @@
   "errors": [],
   "foreign": [],
   "browser": "156.0.8078.4",
-  "indexReads": 1,
+  "indexReads": 2,
   "counts": {
     "desktop-en-light": "3 ready · 3 to choose · 1 not found",
     "desktop-en-dark": "3 ready · 3 to choose · 1 not found",
@@ -1138,6 +1502,16 @@
     "phone-en-dark": "3 ready · 3 to choose · 1 not found",
     "phone-zh-TW-light": "可新增 3 人 · 待選擇 3 筆 · 找不到 1 筆",
     "phone-zh-TW-dark": "可新增 3 人 · 待選擇 3 筆 · 找不到 1 筆"
+  },
+  "done": {
+    "desktop-en-light": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
+    "desktop-en-dark": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
+    "desktop-zh-TW-light": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。",
+    "desktop-zh-TW-dark": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。",
+    "phone-en-light": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
+    "phone-en-dark": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
+    "phone-zh-TW-light": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。",
+    "phone-zh-TW-dark": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。"
   },
   "status": "PASS"
 }
