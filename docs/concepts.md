@@ -281,6 +281,29 @@ not answer, unconfirmed deliveries.
   `src/daemon.ts:1564`, `:2071`, `:9888`.
 - Refs: —
 
+## request-based contact approvals (Settings → Access & security)
+
+The card **Request-based contact approvals** (依請求核准聯絡): one approval covers a request's onward contacts. In a
+version that can't turn it on (2.4.0), a never-activated card says only that, plus "Until this is on, nothing changes:
+contacts between agents keep following your current contact settings." No list, no buttons: nothing to do.
+
+When a version can turn it on, the card lists what an On would wait for:
+- **Earlier messages AgEnD couldn't confirm** (deliveries that ended "uncertain": the text reached the agent's window but
+  its acceptance wasn't proven; never resent). One row per pair `A → B` with a count and the newest time, newest first;
+  **Acknowledge all (N)** and a per-pair **Acknowledge**; past 32 pairs, an "N more pairs" row. Acknowledging only records
+  that someone looked: it never marks a message delivered and never resends. A pair's messages are acknowledged together,
+  or none if any changed meanwhile. An agent's messages to itself (its own schedules) and AgEnD's own operational notices
+  (delivery outcomes, working recovery, Kiro/MCP problems) don't count; task-board notices and agent-to-agent sends do.
+- **Busy agents** with what each is doing (working on a reply, last conversation's end not confirmed, waiting on tool
+  results, queued messages, starting/stopping); one that isn't running has its own line: start it, or confirm it isn't
+  needed.
+
+- Can: acknowledge earlier results (owner, verified Settings confirm); Check again.
+- Can't: be turned on in 2.4.0; acknowledge without the owner; resend.
+- Code: `src/fleet-manager.ts` (`requestContextBlockers`, `requestContextUncertainGroups`); `src/delivery-outbox.ts`
+  (`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`, `acknowledgeRequestContextLegacyDeliveries`); `src/ui/request-context-control.js`.
+- Refs: M-3963 (#4638), M-3896, S-274.
+
 ## Notices
 
 On a web-only fleet, the Notices feed (`/ui/notices`) — what General would
