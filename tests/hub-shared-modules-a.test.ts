@@ -57,7 +57,7 @@ describe("where the shared chat modules are served (#3226 PR A)", () => {
       "hub-fleet-versions.js",   // M-3137: Fleet versions
       "hub-admin-overview.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",   // M3256 source badges
       "hub-session-limits.js",   // M-3592: Administration → Sign-in
-      "hub-people-index.js", "hub-people-query.js"]);   // M-3975: Administration → People search; the pickers' search rule
+      "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js"]);   // M-3975: Administration → People search; the pickers' search rule
   });
 });
 

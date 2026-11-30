@@ -59,7 +59,7 @@ it.each(["en", "zh-TW"])("the shared people search sends a one-character Chinese
   const input = p.root.querySelector("#people") as any;
   input.value = "w"; fire(input, "input"); await new Promise(r => setTimeout(r, 400)); await settle(10);
   expect(search).not.toHaveBeenCalled();
-  expect(p.root.textContent).toContain(lang === "en" ? "2 letters or more, or 1 Chinese character" : "至少 2 個英文字母，或 1 個中文字");
+  expect(p.root.textContent!.replace(/\u00a0/g, " ")).toContain(lang === "en" ? "2 letters or more, or 1 Chinese character" : "至少 2 個英文字母，或 1 個中文字");
   input.value = "王"; fire(input, "input"); await new Promise(r => setTimeout(r, 400)); await settle(10);
   expect(search).toHaveBeenCalledWith("person", "王");
 });

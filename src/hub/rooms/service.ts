@@ -634,6 +634,19 @@ export class HubGroupRooms {
         me: { canCreateRooms, assistant: this.assistant.availability()?.enabled === true }, invitations: 0 };
     }, this.fence(ctx));
   }
+  /** M-3975: a pasted list of people, for whoever may search room candidates (the same access as `candidates`). */
+  async resolveCandidates(ctx: HubRequestContext, input: unknown) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "entries") throw new HubProtocolError("invalid");
+    const entries = (input as { entries: unknown }).entries;
+    if (!Array.isArray(entries)) throw new HubProtocolError("invalid");
+    const me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me,
+      db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id
+        WHERE m.kind='person' AND m.subject=? AND m.role='manager' AND r.archived=0`).get(me));
+    const allowed = access.allows;
+    return this.directory.resolve(ctx, me, entries as string[], () => this.core.atomic(db => {
+      if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+    }, this.fence(ctx)));
+  }
   async candidates(ctx: HubRequestContext, q: string, kind: string, discovery = false) {
     if (q.length > 64 || /[\u0000-\u001f\u007f]/.test(q) || !["person", "team", "group", "agent"].includes(kind)) throw new HubProtocolError("invalid");
     const me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me,

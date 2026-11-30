@@ -21,7 +21,7 @@ import { atomicWriteFileSync } from "../../atomic-write.js";
 import { sha256 } from "../identity.js";
 import { ensurePrivateDirectory, privatePath, readPrivateFile } from "../private-files.js";
 import { validPeopleQuery } from "../people-query.js";
-import type { GrantPersonSearch, IndexPeopleRead, IndexPerson, PersonKey } from "./types.js";
+import { GRANT_RESOLVE_MAX, type GrantPersonResolve, type GrantPersonSearch, type IndexPeopleRead, type IndexPerson, type PersonKey } from "./types.js";
 
 export const HUB_PEOPLE_INDEX_CAP = 20_000;
 export const HUB_PEOPLE_INDEX_FILE = "hub/people-index.json";
@@ -107,6 +107,8 @@ export interface HubPeopleIndex {
   refresh(): Promise<HubPeopleIndexStatus>;
   /** Null while the index is off or holds no snapshot: the caller keeps its live directory search. */
   search(q: string, options?: { readonly includeDepartment?: boolean }): GrantPersonSearch | null;
+  /** A pasted list, one row per entry; null while the index is off or holds no snapshot. */
+  resolve(entries: readonly string[], options?: { readonly includeDepartment?: boolean }): GrantPersonResolve | null;
   /** Timer step: starts a nightly or scope-change refresh when one is due. */
   tick(): void;
   close(): void;
@@ -199,8 +201,31 @@ export function createHubPeopleIndex(options: HubPeopleIndexOptions): HubPeopleI
     })) };
   };
 
+  const resolve = (entries: readonly string[], opts?: { readonly includeDepartment?: boolean }): GrantPersonResolve | null => {
+    if (closed || !enabled || !saved || !options.current()) return null;
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > GRANT_RESOLVE_MAX
+      || entries.some(e => typeof e !== "string" || e.length > 256 || /[\u0000-\u001f\u007f]/.test(e))) return { ok: false, reason: "unknown" };
+    const realm = options.realm;
+    const out = (p: IndexPerson) => ({ person: { realm, objectId: p.objectId }, login: p.login, displayName: p.displayName,
+      ...(opts?.includeDepartment === true && p.department ? { department: p.department } : {}) });
+    return { ok: true, rows: entries.map(raw => {
+      const entry = raw.trim(), needle = fold(entry);
+      if (!needle) return { entry, match: "none" as const, people: [] };
+      // Exact: an account or email, else a whole display name. One holder is "exact"; more is a choice.
+      let exact = rows.filter(r => r.login === needle || (r.email !== "" && r.email === needle));
+      if (!exact.length) exact = rows.filter(r => r.name === needle);
+      if (exact.length === 1) return { entry, match: "exact" as const, people: [out(exact[0]!.person)] };
+      if (exact.length > 1) return { entry, match: "choose" as const, people: exact.slice(0, 10).map(r => out(r.person)) };
+      const found = validPeopleQuery(entry) ? search(entry, opts) : null;
+      const hits = found && found.ok ? found.people : [];
+      if (!hits.length) return { entry, match: "none" as const, people: [] };
+      return { entry, match: hits.length === 1 ? "possible" as const : "choose" as const, people: hits.slice(0, 10) };
+    }) };
+  };
+
   return {
     status,
+    resolve,
     setEnabled(on: boolean) {
       if (closed || !options.current()) throw new Error("people index owner changed");
       if (on && !enabled) { write({ v: 1, enabled: true }); enabled = true; failure = undefined; }
@@ -231,14 +256,17 @@ export function createHubPeopleIndex(options: HubPeopleIndexOptions): HubPeopleI
  * The directory every Hub component already holds, with `searchGrantPeople` answered from the index while it serves.
  * The function identities are stable, so a caller's fence (`directory.searchGrantPeople !== lookup`) still holds.
  */
-export function withHubPeopleIndex<D extends { searchGrantPeople?(q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch> }>(
+export function withHubPeopleIndex<D extends { searchGrantPeople?(q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch>; resolveGrantPeople?(entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve> }>(
   directory: D, index: HubPeopleIndex): D {
   const live = directory.searchGrantPeople;
   if (typeof live !== "function") return directory;
   const searchGrantPeople = async (q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch> =>
     index.search(q, options) ?? live.call(directory, q, options);
+  const resolveGrantPeople = async (entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve> =>
+    index.resolve(entries, options) ?? { ok: false, reason: "unsupported" };
   // The original stays the prototype: its other methods, getters and class state are reached unchanged.
   const wrapped = Object.create(directory) as D;
   Object.defineProperty(wrapped, "searchGrantPeople", { value: searchGrantPeople, enumerable: true });
+  Object.defineProperty(wrapped, "resolveGrantPeople", { value: resolveGrantPeople, enumerable: true });
   return wrapped;
 }

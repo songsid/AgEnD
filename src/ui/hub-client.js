@@ -389,6 +389,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     saveAppConsent(scope, request, value) { return scope && scope === csrf ? call("POST", "/hub/v1/mcp/consent", {request,...value}) : Promise.resolve(retired()); },
     aiAppsSettings(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/admin/ai-apps") : Promise.resolve(retired()); },
     saveAiAppsSettings(scope, value) { return scope && scope === csrf ? call("PATCH", "/hub/v1/admin/ai-apps", value) : Promise.resolve(retired()); },
+    resolveAiAppPeople(scope, entries) { return scope && scope === csrf ? call("POST", "/hub/v1/admin/ai-apps/resolve", { entries }) : Promise.resolve({ ok: false, code: "stale" }); },
     searchAiAppSubjects(scope, kind, q, signal) { return scope && scope === csrf ? call("GET", `/hub/v1/admin/ai-apps/search?${new URLSearchParams({kind,q})}`, undefined, signal) : Promise.resolve(retired()); },
     setRoomAiApps(scope, roomId, enabled) { return scope && scope === csrf ? call("PATCH", `/hub/v1/rooms/${id(roomId)}/ai-apps`, {enabled}) : Promise.resolve(retired()); },
     // A source captures the session CSRF: a queued write from a previous sign-in cannot use the new person's cookie.
@@ -419,6 +420,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const out = await call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind, q }, signal);
       return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
     },
+    // M-3975: a pasted list of people, resolved by each place's own route → { resolved: [{ entry, match, candidates }] }
+    // or { resolved: null, reason: "people-search-off" } while the administrator's People search is off.
+    resolveGrantSubjects(exposureId, exposureRevision, entries) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind: "person", entries }); },
     revokeGrant(grantId, revision) { return call("DELETE", `/hub/v1/grants/${id(grantId)}?revision=${id(revision)}`); },
     activity(exposureId) { return call("GET", `/hub/v1/exposures/${id(exposureId)}/activity`); },
     freeze(exposureId, revision, admin = false) { return call("POST", `/hub/v1/${admin ? "admin/" : ""}exposures/${id(exposureId)}/freeze`, { revision }); },
@@ -527,6 +531,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     roleSettingsV1: true,
     roleAuditFiltersV1: true,
     roles() { return call("GET", "/hub/v1/roles"); },
+    roleResolve(entries) { return call("POST", "/hub/v1/roles/resolve", { entries }); },
     roleSearch(kind,q) { return call("GET", `/hub/v1/roles/search?${new URLSearchParams({kind,q})}`); },
     rolePreview(policy) { return call("POST", "/hub/v1/roles/preview", {policy}); },
     roleApply(policy,previewDigest) { return call("POST", "/hub/v1/roles/apply", {policy,previewDigest}); },
@@ -548,6 +553,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const out = await call("GET", `/hub/v1/teams/candidates?${s}`, undefined, signal);
       return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
     },
+    teamResolve(entries, teamId) { return call("POST", "/hub/v1/teams/candidates", { kind: "person", entries, ...(teamId != null ? { teamId: String(teamId) } : {}) }); },
+    roomResolve(entries) { return call("POST", "/hub/v1/rooms/candidates", { entries }); },
     roomCreators() { return call("GET", "/hub/v1/admin/rooms/creators"); },
     saveRoomCreators(input) { return call("PUT", "/hub/v1/admin/rooms/creators", input); },
     adminRooms() { return call("GET", "/hub/v1/admin/rooms"); },
@@ -619,6 +626,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     /** M-2932 (Hub UX U2, S2): a prefix search of the directory's groups — input feedback only; choosing one still resolves its DN. */
     searchGroups(q) { return call("POST", "/hub/v1/admin/group-policy/search", { q }); },
     searchAllowedPeople(q, signal) { return call("POST", "/hub/v1/admin/group-policy/people/search", { q }, signal); },
+    resolveAllowedPeople(entries) { return call("POST", "/hub/v1/admin/group-policy/people/resolve", { entries }); },
     /** #3698 r1: the public join metadata a Fleet's discovery reads — its features name company-join-v1 only while joining is ON. */
     joinMetadata() { return call("GET", "/hub/v1/join/metadata"); },
     previewGroupPolicy(policy) { return call("POST", "/hub/v1/admin/group-policy/preview", { policy }); },
