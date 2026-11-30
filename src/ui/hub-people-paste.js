@@ -1,0 +1,138 @@
+/**
+ * M-3975: paste a list of people, anywhere people are added in the Hub. The user's ask: building a team meant adding
+ * people one by one. Lumen's UX pass shaped the review:
+ * - one box takes names, accounts or emails, separated by commas, semicolons, 、, tabs or new lines (full-width too);
+ *   a mail client's "Name <a@b>" gives its address; spaces never split; duplicates fold;
+ * - each entry is resolved by the place's own route; only an exact account, email or whole name with one holder is
+ *   ticked by itself; one partial match is shown unticked ("wang → Alex Wang"); several ask for a pick; none says so;
+ * - nothing is added until the one "Add N people" button; a line above it counts ready / need a choice / not found;
+ *   rows that weren't added stay, and entries not found go back into the box;
+ * - at most 50 entries a time: the rest stay in the box, and the line says so.
+ * The place supplies `resolve`, how a row reads (`view`), its own "already" word, and `onAdd`; adding still goes through
+ * the place's existing route, which checks the directory again.
+ */
+import { html, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+
+register("hubPeoplePaste", {
+  en: {
+    open: "Paste a list", label: "Names, accounts or emails", hint: "Type or paste names, accounts or emails, separated by commas or new lines.",
+    find: "Find these people", finding: "Looking them up…", cancel: "Cancel", back: "Edit the list",
+    tookFirst: "Took the first 50. {0} more were left in the box.",
+    ready: "{0} ready", choose: "{0} need a choice", none: "{0} not found", already: "{0} already added",
+    add: "Add {0} people", add1: "Add 1 person",
+    possible: "1 possible match", many: "{0} people match. Pick one", notFound: "Not found", remove: "Remove {0}", pick: "Pick {0}",
+    off: "Pasting a list needs People search. An administrator can turn it on in Administration → People search.",
+    failed: "Couldn't look these up. Try again.", limited: "Too many lookups in a minute. Wait a moment, then try again.",
+    added: "Added {0}.", notAdded: "{0} not added:", alreadyDefault: "Already added",
+  },
+  "zh-TW": {
+    open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號或換行分隔。",
+    find: "查詢這些人", finding: "查詢中…", cancel: "取消", back: "修改名單",
+    tookFirst: "先處理前 50 筆，其餘 {0} 筆留在輸入框。",
+    ready: "{0} 位可新增", choose: "{0} 位需要選擇", none: "{0} 筆找不到", already: "{0} 位已加入",
+    add: "新增 {0} 人", add1: "新增 1 人",
+    possible: "可能是這位", many: "有 {0} 人符合，請選一位", notFound: "找不到", remove: "移除 {0}", pick: "選擇 {0}",
+    off: "貼上名單需要開啟「人員搜尋」。管理員可以在「管理」→「人員搜尋」開啟。",
+    failed: "無法查詢，請再試一次。", limited: "一分鐘內查詢太多次，請稍候再試。",
+    added: "已新增 {0} 人。", notAdded: "{0} 筆沒有新增：", alreadyDefault: "已加入",
+  },
+});
+const tp = (key, ...a) => t(`hubPeoplePaste.${key}`, ...a);
+export const PASTE_MAX = 50;
+
+/** A pasted text → at most 50 entries (in order, duplicates folded) and what is left for the box. */
+export function parsePeopleList(text) {
+  const parts = String(text ?? "").split(/[,，;；、\t\r\n]+/u).map(s => s.trim()).filter(Boolean)
+    .map(s => { const m = /<([^<>\s]+@[^<>\s]+)>/u.exec(s); return m ? m[1] : s.replace(/^["'“”「」]+|["'“”「」]+$/gu, "").trim(); })
+    .filter(s => s && s.length <= 256);
+  const seen = new Set(), unique = [];
+  for (const p of parts) { const k = p.normalize("NFKC").toLowerCase(); if (!seen.has(k)) { seen.add(k); unique.push(p); } }
+  return { entries: unique.slice(0, PASTE_MAX), rest: unique.slice(PASTE_MAX) };
+}
+
+let sequence = 0;
+/**
+ * Props: resolve(entries) → { resolved: [{ entry, match, candidates }] } | { resolved: null } (People search off) |
+ * { ok: false, status?, reason? }; view(raw) → { id, name, detail? }; already(raw) → a label or null; onAdd(raws) →
+ * { notAdded?: [{ id, reason }] } | void; disabled.
+ */
+export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabled = false }) {
+  const [open, setOpen] = useState(false), [text, setText] = useState(""), [busy, setBusy] = useState(false);
+  const [rows, setRows] = useState(null), [msg, setMsg] = useState(null), [note, setNote] = useState(""), [source, setSource] = useState("");
+  const id = useRef(`hubPaste${++sequence}`).current, asked = useRef(0);
+  if (!open) return html`<button type="button" class="btn btn-link hub-paste-open" disabled=${disabled} onClick=${() => setOpen(true)}>${tp("open")}</button>`;
+  const find = async () => {
+    const { entries, rest } = parsePeopleList(text);
+    if (!entries.length || busy) return;
+    const mine = ++asked.current; setBusy(true); setMsg(null); setNote(rest.length ? tp("tookFirst", rest.length) : "");
+    let out; try { out = await resolve(entries); } catch { out = { ok: false }; }
+    if (mine !== asked.current) return;
+    setBusy(false);
+    if (out && out.resolved === null) { setMsg({ err: true, text: tp("off") }); return; }
+    if (!out || !Array.isArray(out.resolved)) { setMsg({ err: true, text: out?.status === 429 || out?.reason === "limited" || out?.code === "backpressure" ? tp("limited") : tp("failed") }); return; }
+    setSource(text); setText(rest.join("\n"));
+    const seen = new Set();
+    setRows(out.resolved.map((r, i) => {
+      const candidates = (r.candidates || []).map(raw => ({ raw, ...view(raw) })).filter(c => c.id);
+      const first = candidates[0];
+      // Two entries that are the same person fold into the first; a person already in the place is greyed.
+      const dup = r.match === "exact" && first && seen.has(first.id);
+      if (r.match === "exact" && first) seen.add(first.id);
+      const was = first && (r.match === "exact" || r.match === "possible") ? already(first.raw) : null;
+      return { key: `${i}:${r.entry}`, entry: r.entry, match: dup ? "dup" : r.match, candidates, ticked: r.match === "exact" && !was ? first.id : null, already: was };
+    }).filter(r => r.match !== "dup"));
+  };
+  const set = (key, ticked) => setRows(list => list.map(r => r.key === key ? { ...r, ticked } : r));
+  const drop = (key) => setRows(list => list.filter(r => r.key !== key));
+  const chosen = (rows || []).filter(r => !r.already && r.ticked);
+  const unique = [...new Map(chosen.map(r => [r.ticked, r.candidates.find(c => c.id === r.ticked)])).values()].filter(Boolean);
+  const count = (m) => (rows || []).filter(m).length;
+  const parts = rows ? [
+    [count(r => !r.already && r.ticked), "ready"], [count(r => !r.already && !r.ticked && r.match !== "none"), "choose"],
+    [count(r => r.match === "none"), "none"], [count(r => !!r.already), "already"],
+  ].filter(([n]) => n > 0).map(([n, k]) => tp(k, n)) : [];
+  const add = async () => {
+    if (!unique.length || busy) return;
+    setBusy(true); setMsg(null);
+    let out; try { out = await onAdd(unique.map(c => c.raw)); } catch { out = { notAdded: unique.map(c => ({ id: c.id, reason: tp("failed") })) }; }
+    setBusy(false);
+    const failed = new Map((out?.notAdded || []).map(f => [f.id, f.reason]));
+    const added = unique.length - failed.size;
+    const left = rows.filter(r => r.already ? false : r.ticked ? failed.has(r.ticked) : true)
+      .map(r => r.ticked && failed.has(r.ticked) ? { ...r, failure: failed.get(r.ticked) } : r);
+    const missing = left.filter(r => r.match === "none").map(r => r.entry);
+    if (missing.length) setText(prev => [...missing, ...(prev ? [prev] : [])].join("\n"));
+    setRows(left.length ? left.filter(r => r.match !== "none") : null);
+    setMsg({ err: false, text: left.length ? `${tp("added", added)} ${tp("notAdded", left.length)}` : tp("added", added) });
+    if (!left.length && !text.trim()) setOpen(false);
+  };
+  const line = (c) => `${c.name}${c.detail ? ` · ${c.detail}` : ""}`;
+  return html`<div class="hub-paste" role="group" aria-labelledby=${`${id}Label`}>
+    ${!rows ? html`<label class="field" for=${id}><span id=${`${id}Label`}>${tp("label")}</span>
+        <textarea id=${id} class="hub-paste-text" rows="4" disabled=${disabled || busy} value=${text} onInput=${e => setText(e.target.value)} aria-describedby=${`${id}Hint`}></textarea></label>
+      <p id=${`${id}Hint`} class="note">${tp("hint")}</p>
+      ${note ? html`<p class="note" role="status">${note}</p>` : null}
+      <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-find" disabled=${disabled || busy || !parsePeopleList(text).entries.length} onClick=${find}>${busy ? tp("finding") : tp("find")}</button>
+        <button type="button" class="btn" disabled=${busy} onClick=${() => { asked.current++; setOpen(false); setText(""); setMsg(null); setNote(""); }}>${tp("cancel")}</button></div>`
+    : html`<span id=${`${id}Label`} class="sr-only">${tp("label")}</span>
+      <ul class="hub-paste-rows" role="list">${rows.map(r => html`<li key=${r.key} class=${`hub-paste-row hub-paste-${r.already ? "already" : r.match}`}>
+        ${r.already ? html`<span class="hub-paste-person"><span>${line(r.candidates[0])}</span><small class="note">${r.already}</small></span>`
+        : r.match === "exact" || r.match === "possible" ? html`<label class="check hub-paste-person"><input type="checkbox" checked=${r.ticked === r.candidates[0].id} disabled=${disabled || busy}
+            onChange=${e => set(r.key, e.target.checked ? r.candidates[0].id : null)} />
+            <span>${r.match === "possible" || r.entry.normalize("NFKC").toLowerCase() !== r.candidates[0].name.normalize("NFKC").toLowerCase() ? html`<span class="hub-paste-entry">${r.entry} → </span>` : null}${line(r.candidates[0])}
+            ${r.match === "possible" ? html`<small class="note"> · ${tp("possible")}</small>` : null}</span></label>`
+        : r.match === "choose" ? html`<fieldset class="hub-paste-choose"><legend><span class="hub-paste-entry">${r.entry}</span> · ${tp("many", r.candidates.length)}</legend>
+            ${r.candidates.map(c => html`<label class="check" key=${c.id}><input type="radio" name=${`${id}-${r.key}`} checked=${r.ticked === c.id} disabled=${disabled || busy}
+              aria-label=${tp("pick", line(c))} onChange=${() => set(r.key, c.id)} /> ${line(c)}</label>`)}</fieldset>`
+        : html`<span class="hub-paste-person"><span class="hub-paste-entry">${r.entry}</span> · <span class="note">${tp("notFound")}</span></span>`}
+        ${r.failure ? html`<small class="err">${r.failure}</small>` : null}
+        ${!r.already ? html`<button type="button" class="chip-btn" aria-label=${tp("remove", r.entry)} disabled=${busy} onClick=${() => drop(r.key)}>×</button>` : null}
+      </li>`)}</ul>
+      ${note ? html`<p class="note" role="status">${note}</p>` : null}
+      <p class="note hub-paste-count" role="status">${parts.join(" · ")}</p>
+      <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-add" disabled=${disabled || busy || !unique.length} onClick=${add}>${unique.length === 1 ? tp("add1") : tp("add", unique.length)}</button>
+        <button type="button" class="btn" disabled=${busy} onClick=${() => { setRows(null); setMsg(null); setNote(""); setText(source); }}>${tp("back")}</button></div>`}
+    ${msg ? html`<p class=${msg.err ? "err" : "note"} role=${msg.err ? "alert" : "status"}>${msg.text}</p>` : null}
+  </div>`;
+}

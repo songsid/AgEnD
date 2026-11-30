@@ -1132,6 +1132,18 @@ html.lb-open .scroller { overflow: hidden; }
 .pv-note .pv-fix { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 /* Chinese wraps between words, not inside one (建立, 查得到, 使用). */
 :lang(zh) .pv-note, :lang(zh) .fixed-preview, :lang(zh) .s-public-entry .note { word-break: keep-all; overflow-wrap: anywhere; }
+/* M-3975: paste a list of people (hub-people-paste.js): one review list, then one Add button. */
+.hub-paste { margin-top: 8px; min-width: 0; }
+.hub-paste-text { width: 100%; box-sizing: border-box; resize: vertical; }
+.hub-paste-rows { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.hub-paste-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.hub-paste-row > :first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hub-paste-already { opacity: .65; }
+.hub-paste-entry { color: var(--text-3); }
+.hub-paste-choose { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; min-width: 0; }
+.hub-paste-choose legend { padding: 0; margin-bottom: 2px; }
+.hub-paste-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hub-paste .note, .hub-paste .err, .hub-paste-choose legend { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 /* M-3975: Administration → People search. zh words stay whole (a line breaks at punctuation), and no lone last word. */
 .hub-people-index .note, .hub-people-index .err { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 /* M-3814: the fixed preview address's Cloudflare step, under the fixed hostname. */
