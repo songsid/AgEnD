@@ -20,7 +20,8 @@ it("retries one17-name hello as the exact16-name legacy offer on the same authen
   expect(hellos.map(h => h.length)).toEqual([17,16]); expect(hellos[1]).toEqual(hellos[0]!.filter(c => c !== next));
   expect(c.state.link!.profile.fleetId).toBe(paired.fleetId); expect(c.state.link!.profile.owner).toEqual(paired.owner);
   expect(c.state.link!.profile.hub.hubId).toBe(paired.hub.hubId); expect(c.state.link!.features.has(next)).toBe(false);
-  expect(c.state.link!.current()).toBe(true); expect(logs).toEqual([["info", "Retrying Hub connection with a legacy capability offer", {phase:"legacy-hello"}]]);
+  expect(c.state.link!.current()).toBe(true); expect(logs).toEqual([["info", "Retrying Hub connection with a legacy capability offer", {phase:"legacy-hello"}],
+    ["warn", "Hub link is on a legacy capability offer", {phase:"legacy-link"}]]);   // M-3942: once, when that link is up
 });
 it.each([false,true])("exceeds16 in welcome only after the exact modern hello offer (modern=%s)", async modern => {
   const parse = protocol.parseServerFrame, welcomeSizes: number[] = [];
