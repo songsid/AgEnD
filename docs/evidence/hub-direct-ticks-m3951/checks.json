@@ -1,5 +1,5 @@
 {
-  "source": "ce1ecddd7575d81764b2667db9eb65aac4f34a24",
+  "source": "62d8302459645a1056a8a8c888ac8836f0e9522f",
   "baseline": false,
   "cases": [
     {
@@ -19,7 +19,21 @@
         "working": {
           "mark": "tick-delivered",
           "workBar": true,
-          "ms": 3132
+          "ms": 3130
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
         }
       },
       "ok": true
@@ -41,7 +55,21 @@
         "working": {
           "mark": "tick-delivered",
           "workBar": true,
-          "ms": 3126
+          "ms": 3283
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
         }
       },
       "ok": true
@@ -63,7 +91,21 @@
         "working": {
           "mark": "tick-delivered",
           "workBar": true,
-          "ms": 3063
+          "ms": 3411
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
         }
       },
       "ok": true
@@ -85,7 +127,21 @@
         "working": {
           "mark": "tick-delivered",
           "workBar": true,
-          "ms": 3066
+          "ms": 3381
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
         }
       },
       "ok": true

@@ -19,7 +19,21 @@
         "working": {
           "mark": null,
           "workBar": true,
-          "ms": 3111
+          "ms": 3408
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
         }
       },
       "ok": true
@@ -41,7 +55,21 @@
         "working": {
           "mark": null,
           "workBar": true,
-          "ms": 3105
+          "ms": 3316
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
         }
       },
       "ok": true
@@ -63,7 +91,21 @@
         "working": {
           "mark": null,
           "workBar": true,
-          "ms": 3052
+          "ms": 3176
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
         }
       },
       "ok": true
@@ -85,7 +127,21 @@
         "working": {
           "mark": null,
           "workBar": true,
-          "ms": 3105
+          "ms": 3222
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
         }
       },
       "ok": true

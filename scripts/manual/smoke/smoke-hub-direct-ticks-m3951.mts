@@ -85,6 +85,9 @@ try {
       await rig.http.receive(rig.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "begin" }, link) as never, link);
       await rig.http.receive(rig.frame("agent.state", { exposureId, state: "working" }, link) as never, link);
       await p.waitForTimeout(1200);
+      // The composer's distance from the window's edges (the leader's ~7 px phone gutter): base and branch alike.
+      row.gutter = await p.evaluate(() => { const vw = innerWidth, box = (sel: string) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(vw - r.right) } : null; };
+        return { dock: box(".hub-dock"), composer: box(".composer"), input: box("#msgIn") }; });
       row.steps.working = { mark: await mark(), workBar: await p.getByText(c.lang === "en" ? "Notes is working on it" : "Notes 正在處理").count() > 0, ms: Date.now() - t0 };
       await shot(p, `${tag}-working`);
       if (!baseline) {
