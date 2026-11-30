@@ -1,0 +1,593 @@
+{
+  "sourceHead": "4062d8057b09dcc0c87b77b4ffe0c966f3dbb84b",
+  "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
+  "checks": [
+    {
+      "label": "the real server offers each held agent its way out",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "No lifecycle or change port called",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "file": "desk-light-en-locked.png",
+      "sha256": "92ee5d623f9e9b692eff7f2efe6bbbb5d04bf92b8c0a2787889434fc94ab65a2"
+    },
+    {
+      "file": "desk-light-en-settings.png",
+      "sha256": "f4dec8b8400fb0f559cd3149bc062a1f4230fb8d08f278e26d2190acbf2f4c25"
+    },
+    {
+      "file": "desk-light-en-restart-confirm.png",
+      "sha256": "f3c9e1f444ee95ae04f6216541de6962eb93f98b17748de0402113b4be8bcad0"
+    },
+    {
+      "file": "desk-light-en-stop-confirm.png",
+      "sha256": "0fce84ea9946e6a061da02b9b1df741006a57d6fb2fb88a6cd21a9cd646c3bde"
+    },
+    {
+      "file": "desk-light-zh-TW-locked.png",
+      "sha256": "15b0a436c3192e2d1e93908efccb55226328eaaa81c4c68526b4c212554f698d"
+    },
+    {
+      "file": "desk-light-zh-TW-settings.png",
+      "sha256": "1565362bff9b765e2b451cd02b70723960fade186caa9043a40bd9686d5b5f79"
+    },
+    {
+      "file": "desk-light-zh-TW-restart-confirm.png",
+      "sha256": "d3c7c5f7ebe407903e4833e87962b3026151324a41b6f88275c1030e6ac09099"
+    },
+    {
+      "file": "desk-light-zh-TW-stop-confirm.png",
+      "sha256": "4a64850be5196df941df2acb4c53507809648ded3cd81e72d42c140c9f38f7bf"
+    },
+    {
+      "file": "desk-dark-en-locked.png",
+      "sha256": "ac85290bd791a7e5bb40fdcf18c3bd70b2aabc6af1472104de2c1d115f4b8365"
+    },
+    {
+      "file": "desk-dark-en-settings.png",
+      "sha256": "787fc0c593728aac3caba4e2f2dd37dcd92aaf952fbed697b8724d3f41fda283"
+    },
+    {
+      "file": "desk-dark-en-restart-confirm.png",
+      "sha256": "b8aedee90d20185c77d17b7bbf30df8d9a8b942fc1441e21b188520525763c72"
+    },
+    {
+      "file": "desk-dark-en-stop-confirm.png",
+      "sha256": "27fb6b5fd643bfaf66f2eb6a237ba5d6201497826fa7d4dd3807c88151add304"
+    },
+    {
+      "file": "desk-dark-zh-TW-locked.png",
+      "sha256": "d9548bc5c553b0240aeb625dea2c0608b5a7756df00e11d7f0edc34e238dbb37"
+    },
+    {
+      "file": "desk-dark-zh-TW-settings.png",
+      "sha256": "e2908db7c97b9275ef51fb6d047f35674dac243154c323b408be06bad9cefc79"
+    },
+    {
+      "file": "desk-dark-zh-TW-restart-confirm.png",
+      "sha256": "3a8fe6d32897321b322aee40ef08605a16e3995e75ebaadd7652c679f4beb46a"
+    },
+    {
+      "file": "desk-dark-zh-TW-stop-confirm.png",
+      "sha256": "4d517d1c9661e14805bb00cb6c292fe05d828245d2d47788ec2f38ab769156c3"
+    },
+    {
+      "file": "phone-light-en-locked.png",
+      "sha256": "da449fd6df4d1d8dfa8c86512060e0d2f66f54366cb418bf41f7bcaf34cb14e6"
+    },
+    {
+      "file": "phone-light-en-settings.png",
+      "sha256": "bc8385973fcaaca43bd9f19ab8ae528eb1b5793b6362e97f227dcc82e7c39288"
+    },
+    {
+      "file": "phone-light-en-restart-confirm.png",
+      "sha256": "6bf5722235a6d7d291c3328199ebd20bdef96cd584652b880da4bf3015c50348"
+    },
+    {
+      "file": "phone-light-en-stop-confirm.png",
+      "sha256": "f3ead405bbbba688eadd9d11844000231e5097bde51576163a99382dda3c42d5"
+    },
+    {
+      "file": "phone-light-zh-TW-locked.png",
+      "sha256": "c5789d5c487b10533a2a6e89fda8e4a80186d280c2aa35e42691b09fc89c94dd"
+    },
+    {
+      "file": "phone-light-zh-TW-settings.png",
+      "sha256": "4da7e069d44e6a72757508e0aef2d49e498e99db8635ac839e0aa1fc8822f781"
+    },
+    {
+      "file": "phone-light-zh-TW-restart-confirm.png",
+      "sha256": "1275b7b7b13ee6f381fe799ceb9144a6c0668a444c3ba72abaedcab9aa85f2a9"
+    },
+    {
+      "file": "phone-light-zh-TW-stop-confirm.png",
+      "sha256": "8cc04d89873779f9c66d541659c29879eb9d6a982f1ee979cc24b1c031b7ede1"
+    },
+    {
+      "file": "phone-dark-en-locked.png",
+      "sha256": "e2a82ba52f3b288af2fbcc1a9c9e323cfb3dd5e34692b3e67bf45bbd47c0964d"
+    },
+    {
+      "file": "phone-dark-en-settings.png",
+      "sha256": "97530829aa583a4d54d8311a67e58adac4b5abac1293efaa283da15101f52f5c"
+    },
+    {
+      "file": "phone-dark-en-restart-confirm.png",
+      "sha256": "a7fb7058eae06cd9aaf28f81e0ce81d965003c6051be8196391d0302fa7fa5f6"
+    },
+    {
+      "file": "phone-dark-en-stop-confirm.png",
+      "sha256": "2e5525975c4d3835a1a34cadb443ee17700978f09aab5915628291cca7648f33"
+    },
+    {
+      "file": "phone-dark-zh-TW-locked.png",
+      "sha256": "1eaf88c08e068e854fb650aec7c553e5896512d8e90b63d0e0f3c9dd499c8389"
+    },
+    {
+      "file": "phone-dark-zh-TW-settings.png",
+      "sha256": "26445c8d2e8a7f904a598e0dd93ba980474700db3440fe27de7b74a00169b6ca"
+    },
+    {
+      "file": "phone-dark-zh-TW-restart-confirm.png",
+      "sha256": "5edd3384c049c749c7c74fafd16dee2593f0cf2231c3c263cfac8046de237841"
+    },
+    {
+      "file": "phone-dark-zh-TW-stop-confirm.png",
+      "sha256": "37753d37d33c455b06f0a9d884eedb8c6e23f451cd887969385471be930413a1"
+    }
+  ],
+  "sourceClean": true,
+  "sourceFiles": [
+    {
+      "file": "src/ui/request-context-control.js",
+      "sha256": "78a4ffd14020d2720d606d42d70d088c06a8ae47e8821e8b6507048f62877aca"
+    },
+    {
+      "file": "src/ui/shared/app.css",
+      "sha256": "0a14d0ba73058578d9b42d46286bdf5d3735ffb3fb6c6cd26cca0c2fbb396aa0"
+    },
+    {
+      "file": "src/fleet-manager.ts",
+      "sha256": "973205fb330f801a0282c0345bbdf7641a05764e4fe46adf0a549aef2d9a05ae"
+    },
+    {
+      "file": "src/daemon.ts",
+      "sha256": "a5de009c9882b4fedbed6b982fd71ce7a2ad5143c54aafb21bb021d96ddee1f0"
+    },
+    {
+      "file": "src/request-context-control-api.ts",
+      "sha256": "a3cac5d8f03c9e60a030f6588bf078123fe7be2d069169001c612eef4ed3a795"
+    }
+  ],
+  "view": {
+    "phase": "blocked",
+    "canChange": true,
+    "busy": [
+      {
+        "id": "atlas",
+        "reasons": [
+          "turn"
+        ],
+        "actions": []
+      },
+      {
+        "id": "ember",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": [
+          "wake",
+          "stop"
+        ]
+      },
+      {
+        "id": "flint",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": [
+          "start",
+          "stop"
+        ]
+      },
+      {
+        "id": "harbor",
+        "reasons": [
+          "unconfirmed-end"
+        ],
+        "actions": [
+          "restart"
+        ]
+      }
+    ]
+  }
+}

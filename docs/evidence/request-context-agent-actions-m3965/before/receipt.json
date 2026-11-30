@@ -1,0 +1,101 @@
+{
+  "sourceHead": "7bce02358a832ca78279de8516be1f69b6cd3bd8",
+  "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
+  "checks": [
+    {
+      "label": "desk-light-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "No lifecycle or change port called",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "file": "desk-light-en-settings.png",
+      "sha256": "c54e85c527caa81dbd1333eaad792950edc67f323e0dbd60fe39d2da66880d9a"
+    },
+    {
+      "file": "phone-dark-zh-TW-settings.png",
+      "sha256": "b5d6559cbb90fc18b98d30c399386cd9776f8b6f5e42fe777b5d64dcfe7753d5"
+    }
+  ],
+  "sourceClean": true,
+  "sourceFiles": [
+    {
+      "file": "src/ui/request-context-control.js",
+      "sha256": "34f2c6f6395563d2555440d7476fc476a26e0b6cee73c3aed49aae6a6ae7cdee"
+    },
+    {
+      "file": "src/ui/shared/app.css",
+      "sha256": "5c4e77698d655449d176189ae43596b751444c6168fe0237a6a16d6bc116f562"
+    },
+    {
+      "file": "src/fleet-manager.ts",
+      "sha256": "d2875e420be45c2da66bf2768dd92d48486c57c4ed9d9bde032aa2f627a988dd"
+    },
+    {
+      "file": "src/daemon.ts",
+      "sha256": "41bbfb26e6826a93ce33a34090dce1eab21b57053bbfa4b410d89b1ede79e284"
+    },
+    {
+      "file": "src/request-context-control-api.ts",
+      "sha256": "d2312802d54f2e7a1477916e33ac5aad37e5286a5437add5fb50ce60b18852de"
+    }
+  ],
+  "view": {
+    "phase": "blocked",
+    "canChange": true,
+    "busy": [
+      {
+        "id": "atlas",
+        "reasons": [
+          "turn"
+        ],
+        "actions": []
+      },
+      {
+        "id": "ember",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": []
+      },
+      {
+        "id": "flint",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": []
+      },
+      {
+        "id": "harbor",
+        "reasons": [
+          "unconfirmed-end"
+        ],
+        "actions": []
+      }
+    ]
+  }
+}
