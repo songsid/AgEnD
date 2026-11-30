@@ -342,27 +342,9 @@ Alpha (#3637, #3689, #3702, #3707). On a computer whose window is at least 1200 
 - A narrower window shows one pane with a tab per agent; phones keep the single chat. Guests have no split chat; an admin
   over the public link has it too (M-3278).
 
-## Claude model switch observations
-
-The instance card and Details → Runtime show a localized original → fallback line with turn/session scope. Details keeps the configured model, current session selection and last served model separate. The Log has a typed switch step, and assistant steps can show their served model. These are metadata observations, not final-answer or policy guarantees.
-
-Needs you gets one item per new confirmed main-thread switch. Repeated blocks and resumed history do not announce it again; a fresh response returning to the configured/original model removes it. AgEnD does not switch models, restart the agent or change safeguards automatically. Intentional `/model` and next-spawn failover are separate; unresolved default/plan aliases are not guessed. No prompt, answer or refusal explanation is copied into the observation.
-
-A signed-in web account is identifiable for contact permissions even before the browser is verified.
-A host code on a chat-connected Fleet does not name a chat account. An approved device without a
-bound account also does not inherit the approving browser’s identity; use the account sign-in or the
-supported host sign-in path, rather than treating dashboard access as account recognition.
-**Revoke web authority** stops that browser from giving go-aheads, but leaves it signed in: its
-messages still identify the account for contact permissions. For a lost device, use that device’s
-**Sign out** or **Sign out everywhere** to end account recognition as well.
-Its messages and reply-button choices still carry no go-ahead authority until verification; a known
-account is not a verified approval. Unidentified sources remain unknown. Older retained unknown origins
-cannot be inferred from today's session: on today's flow, a verified managing administrator can use the sending
-Agent's **Permissions → Clear retained origin**, accepting the current conversation as their own work. This is
-an explicit audited reset, not an automatic repair; existing contact applications are not replayed.
-Needs you's contact card and the refused contact response name this recovery path. Once the same-card flow is on, each
-request is decided on its own card instead: Clear retained origin is gone, and that section reads **Retained origin
-(history)**, with its earlier clears kept in History.
+Claude model switch observations (the instance card, Details → Runtime, the Log, Needs you) and how a signed-in web
+account counts for contact permissions (Revoke web authority, Clear retained origin): see the `concepts` skill,
+"configured, session and served model" and "web session and the verified web go-ahead".
 
 ## Needs you
 
@@ -868,9 +850,8 @@ runs now. If the npm copy is still there, **Remove the npm copy** is a separate 
 runs `npm -g uninstall @anthropic-ai/claude-code` in that npm folder; the card offers it whenever Claude Code runs from the native
 install and an npm copy is still on the computer (also after a restart). This offer is only on AI accounts, not in Needs you.
 
-**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting, replacing and removing saved credentials requires the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. Managed profiles do not show an old subscription identity, meters or keep-alive. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
-
-For the token method, **Get a token for me** opens a private browser sign-in on the local host. It uses the same verified-admin gate, a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Paste remains available. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
+**Managed Claude credentials (M-3419)** (subscription login, setup-token, an Anthropic API key, **Get a token for me**):
+see the `concepts` skill, "managed Claude credentials".
 
 **Antigravity (agy) in Accounts (#3771; AGEND-224)** — agy **can** be connected from the dashboard now (it could not
 before), from Settings → AI accounts & keys → Accounts, admin sessions only (the public link's too, M-3278). What the Antigravity
@@ -1199,9 +1180,4 @@ For the Hub's **My shared agents → Who may ask** person/name search, AD group 
 
 ## General contact-change proposals
 
-A held message from an agent, or from a ClassicBot room to an agent, also gets its own card in General on the target's
-Discord or Telegram, with **Approve once** / **Decline**. Only someone who may decide it can use them (anyone else is
-told so, and the card stays). Deciding it anywhere else, on the web or with another card, closes the card. A proposal
-(below) is a separate path: General posts a card that the admin must **Confirm**.
-
-General can call `contact_state` (read-only) to see held messages, rules, room modes and restricting origins, and `propose_contact_change` with a structured `change`: room `mode` (`restricted` or `legacy`, which is unrestricted), `ticket-decision` (the ticket ID or the 9-character short ID people see, approve-once/decline, optionally exact originating-person keys and expiry/uses), `grant-adjust` (expiry/uses only), or `grant-revoke`. A refusal says why and what to do next. The daemon freezes the current revision and identities and posts its own confirmation in the target connection’s Discord/Telegram General. An authorized person must press Confirm; the tool call, a quoted approval, or General's own buttons never apply it. The card expires after five minutes; a changed revision, route or incarnation requires a new proposal. Unknown origins remain approve-once only. Host-only targets and unavailable platform routes use web Permissions/Authorizations. Contact approval never restricts what the receiving agent does afterward.
+General's **Approve once** / **Decline** cards and `propose_contact_change`: see the `concepts` skill, "General contact-change proposals".
