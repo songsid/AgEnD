@@ -138,6 +138,18 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   sign-in ends 8 hours after signing in, or after 1 hour with no Hub page open. An open Hub page, even in a
   background tab, counts as using the Hub, so only closing every Hub page starts the idle clock. When it ends, the page
   asks the person to sign in again.
+- **People search** (人員搜尋) is the administrator's switch in Administration, off by default. When it is on
+  (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
+  roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
+  shown in results), so a surname alone works
+  (one Chinese character is enough; Latin text needs two). The Hub keeps a list of the people who can join: the direct
+  members of the AD groups the Hub allows, or, while it names no group and was never turned on, everyone in the
+  directory's user filter, plus people the Hub already lists. Only names, accounts, emails and departments are kept,
+  at most 20,000 people; a larger set fails the refresh and the card says so. It refreshes every night and when the
+  allowed groups change; **Refresh now** (立即更新) runs one at once, and the card shows the last refresh and the
+  count. Turning it off deletes the list, and search goes back to matching the start of a name or account in the
+  directory. The list is only for finding people: adding someone still checks the directory, so a person who left is
+  refused at that step.
 - **Install as an app** (安裝成應用程式): the install button in the header of the chats list, Notices and each room
   (beside the bell; in a room's ⋯ menu on a phone). Where Chrome or Edge can install, it opens the browser's install
   dialog. A Hub whose certificate the browser doesn't trust (for example the generated self-signed one) **cannot be
@@ -367,7 +379,7 @@ Sharing lets nobody ask yet. The owner allows a person, an AD security group, or
 
 - From the Fleet row, **Allow someone to ask…** opens the Hub at the agent's page; or on the Hub: **My agents**
   → the agent → **Who may ask** → **Allow…**.
-- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search the beginning of their name or login) or **An AD security group** (the same group-search control as Let colleagues join). Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
+- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning) or **An AD security group** (the same group-search control as Let colleagues join). Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks fresh direct membership; nested and primary groups are not included. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
 - An older tab or unsupported directory retains the dialog **Allow someone to ask** *agent*: **Their sign-in name**, by exact login, and **For** 1, 7, 30 or 90 days.

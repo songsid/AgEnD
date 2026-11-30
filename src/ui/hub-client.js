@@ -642,6 +642,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     adminDashboard({ range = "7d", timeZone = "UTC" } = {}) { return call("GET", `/hub/v1/admin/dashboard?range=${encodeURIComponent(range)}&timeZone=${encodeURIComponent(timeZone)}`); },
     // M-3141 / M-3138 (versions spec §3.1): the Hub's recommended AgEnD version — read, preview (nothing saved), save.
     // M-3592: how long a sign-in lasts (Administration → Sign-in).
+    // M-3975: the people list for search (Administration → People search): status, the switch, Refresh now.
+    peopleIndex() { return call("GET", "/hub/v1/admin/people-index"); },
+    savePeopleIndex(input) { return call("PUT", "/hub/v1/admin/people-index", input); },
+    refreshPeopleIndex() { return call("POST", "/hub/v1/admin/people-index/refresh", {}); },
     sessionLimits() { return call("GET", "/hub/v1/admin/session-limits"); },
     saveSessionLimits(input) { return call("PUT", "/hub/v1/admin/session-limits", input); },
     recommendedVersion() { return call("GET", "/hub/v1/admin/recommended-version"); },

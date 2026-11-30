@@ -12,6 +12,7 @@
  * Passwords: the user's password is used for exactly one bind and is never stored, logged or returned. An empty
  * password is refused before the network (to LDAP it would be an unauthenticated bind that "succeeds").
  */
+import { validPeopleQuery } from "../people-query.js";
 import { isIP } from "node:net";
 import { X509Certificate } from "node:crypto";
 import { AD_EXTENDED_DN, extendedGroupIds, type DirectoryFailure, type PolicyGroupLookup, type PolicyGroupFacts, type PolicyGroupSearch } from "./groups.js";
@@ -20,7 +21,7 @@ import * as tls from "node:tls";
 import type { Client as LdapClient, Control, Entry, Filter } from "ldapts";
 import { HubDirectoryConfigError, resolveDirectoryConfig, type ResolvedDirectoryConfig } from "./config.js";
 import { PROFILES, escapeFilterValue, isDisabled, objectIdMatch, readObjectId, readText, readTextList } from "./profiles.js";
-import type { DirectoryPerson, DirectoryLookupResult, Eligibility, HubDirectory, InitializationLookupResult, PersonKey, SignInResult, RoomGroupRoster } from "./types.js";
+import type { DirectoryPerson, DirectoryLookupResult, Eligibility, HubDirectory, IndexPeopleRead, IndexPerson, InitializationLookupResult, PersonKey, SignInResult, RoomGroupRoster } from "./types.js";
 
 export interface HubDirectorySecrets {
   /** The service account's password (resolved by the caller from the Hub's secret store). */
@@ -28,7 +29,7 @@ export interface HubDirectorySecrets {
 }
 
 export interface HubDirectoryDiagnostic {
-  readonly op: "sign-in" | "eligibility" | "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "group-lookup" | "group-membership" | "group-search" | "person-search" | "room-group-members";
+  readonly op: "sign-in" | "eligibility" | "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "group-lookup" | "group-membership" | "group-search" | "person-search" | "room-group-members" | "index-read";
   readonly outcome: string;
   /** The underlying error's message, for the technical log. Never contains a password. */
   readonly error?: string;
@@ -196,14 +197,18 @@ class Session {
     return searchEntries; // Feedback only; referrals are never followed or interpreted as an absence proof.
   }
   async roomMembers(dn: string, attributes: readonly string[], binary: readonly string[]): Promise<Entry[]> {
+    return this.pagedPeople(`(&${this.cfg.userFilter}(memberOf=${escapeFilterValue(dn)}))`, attributes, binary, 4096);
+  }
+  /** A complete paged read of user entries, or an error: over `cap` throws TooManyEntries, a referral is incomplete. */
+  async pagedPeople(filter: string, attributes: readonly string[], binary: readonly string[], cap: number, timeLimit = 5): Promise<Entry[]> {
     this.assertSecure(); const entries: Entry[] = [];
     // sizeLimit=0 makes ldapts refuse SizeLimitExceeded instead of silently accepting capped entries.
     // Paging bounds each response; the deadline and total cap bound this complete snapshot operation.
-    for await (const page of this.client.searchPaginated(this.cfg.baseDn, { scope: "sub", derefAliases: "never", sizeLimit: 0, timeLimit: 5,
-      paged: { pageSize: 100 }, filter: `(&${this.cfg.userFilter}(memberOf=${escapeFilterValue(dn)}))`,
-      attributes: [...attributes], explicitBufferAttributes: [...binary] })) {
+    for await (const page of this.client.searchPaginated(this.cfg.baseDn, { scope: "sub", derefAliases: "never", sizeLimit: 0, timeLimit,
+      paged: { pageSize: 100 }, filter, attributes: [...attributes], explicitBufferAttributes: [...binary] })) {
       this.assertSecure();
-      if (page.searchReferences.length || entries.length + page.searchEntries.length > 4096) throw new IncompleteDirectoryResult();
+      if (page.searchReferences.length) throw new IncompleteDirectoryResult();
+      if (entries.length + page.searchEntries.length > cap) throw new TooManyEntries();
       entries.push(...page.searchEntries);
     }
     return entries;
@@ -224,6 +229,7 @@ class Session {
 
 /** M-2724: nothing found, but part of the subtree lives elsewhere: absence is not proven. */
 class IncompleteDirectoryResult extends Error { constructor() { super("incomplete group result"); this.name = "IncompleteDirectoryResult"; } }
+class TooManyEntries extends Error { constructor() { super("more entries than the cap"); this.name = "TooManyEntries"; } }
 /** M-2724: the service account's own sign-in (bind) was refused, as opposed to the connection or the lookup. */
 class ServiceBindError extends Error {
   constructor(readonly cause: unknown) {
@@ -420,6 +426,54 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       } catch { report("room-group-members", "unknown"); return { ok: false, reason: "unknown" }; }
       finally { clearTimeout(deadline); await service?.close(true); }
     },
+    async readIndexPeople(scope, cap): Promise<IndexPeopleRead> {
+      // M-3975: search suggestions only. Every grant, sign-in and check still reads the live directory by immutable id.
+      if (closed || !Number.isSafeInteger(cap) || cap < 1 || cap > 20_000) return { ok: false, reason: "unknown" };
+      const groups = "groups" in scope ? scope.groups : undefined;
+      if (groups && (!groupSupport || groups.length > 64)) return { ok: false, reason: groupSupport ? "unknown" : "unsupported" };
+      if (groups?.some(key => !key || key.realm !== cfg.realm || !objectIdMatch("ad", key.objectId))) return { ok: false, reason: "unknown" };
+      let service: Session | undefined, expired = false;
+      const deadline = setTimeout(() => { expired = true; service?.abort(); }, 120_000); deadline.unref();
+      const fields = [shape.idAttribute, cfg.loginAttribute, "displayName", "cn", "mail", shape.departmentAttribute, ...shape.statusAttributes];
+      try {
+        service = await openService(cfg, current => { service = current; if (expired) { current.abort(); throw new InsecureTransportError("index read deadline"); } });
+        const people = new Map<string, IndexPerson>();
+        let missingGroups = 0;
+        const take = (entries: readonly Entry[]): boolean => {
+          for (const entry of entries) {
+            const objectId = readObjectId(cfg.profile, entry);
+            if (!objectId || !withinGroupBase(entry.dn, cfg.baseDn)) return false;
+            if (people.has(objectId) || isDisabled(cfg.profile, entry, now())) continue;
+            const login = readText(entry, cfg.loginAttribute) ?? "", displayName = (readText(entry, "displayName") ?? readText(entry, "cn") ?? login).trim();
+            const email = readText(entry, "mail")?.trim(), department = readText(entry, shape.departmentAttribute)?.trim();
+            const plain = (v: string | undefined) => v === undefined || (v.length <= 256 && !/[\u0000-\u001f\u007f]/.test(v));
+            if (!login || !plain(login) || !displayName || !plain(displayName) || !plain(email) || !plain(department)) continue;
+            people.set(objectId, Object.freeze({ objectId, login, displayName, ...(email ? { email } : {}), ...(department ? { department } : {}) }));
+            if (people.size > cap) throw new TooManyEntries();
+          }
+          return true;
+        };
+        if (!groups) {
+          if (!take(await service.pagedPeople(cfg.userFilter, fields, [shape.idAttribute], cap * 2, 60))) return { ok: false, reason: "unknown" };
+        } else {
+          const { AndFilter, EqualityFilter, FilterParser } = await loadLdapts();
+          for (const key of groups) {
+            // The group is found by its immutable GUID each time; a renamed group keeps its members, a deleted one has none.
+            const filter = new AndFilter({ filters: [FilterParser.parseString("(objectClass=group)"), new EqualityFilter(objectIdMatch("ad", key.objectId)!)] });
+            const found = await service.search(filter, ["objectGUID", "groupType", "cn"], ["objectGUID"], "sub", cfg.baseDn, undefined, true);
+            if (!found.length) { missingGroups++; continue; }
+            const entry = found[0]!;
+            if (found.length !== 1 || !groupEntry(entry, key.objectId) || !withinGroupBase(entry.dn, cfg.baseDn)) return { ok: false, reason: "unknown" };
+            if (!take(await service.pagedPeople(`(&${cfg.userFilter}(memberOf=${escapeFilterValue(entry.dn)}))`, fields, [shape.idAttribute], cap * 2, 60))) return { ok: false, reason: "unknown" };
+          }
+        }
+        if (closed || expired) return { ok: false, reason: "unknown" };
+        return { ok: true, people: Object.freeze([...people.values()]), missingGroups };
+      } catch (err) {
+        if (err instanceof TooManyEntries) return { ok: false, reason: "too-many" };
+        report("index-read", "unknown", undefined, directoryFailure(err)); return { ok: false, reason: "unknown" };
+      } finally { clearTimeout(deadline); await service?.close(true); }
+    },
     async resolvePolicyGroup(dn: string): Promise<PolicyGroupLookup> {
       if (!groupSupport) return { ok: false, reason: "unsupported" };
       if (closed) return { ok: false, reason: "unknown" };
@@ -511,7 +565,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       return lookup(login, "grant-recipient-lookup");
     },
     async searchGrantPeople(q: string, options) {
-      if (closed || typeof q !== "string" || q.length < 2 || q.length > 64 || /[\u0000-\u001f\u007f]/.test(q)) return { ok: false as const, reason: "unknown" as const };
+      if (closed || !validPeopleQuery(q)) return { ok: false as const, reason: "unknown" as const };
       let service: Session | undefined, expired = false;
       const deadline = setTimeout(() => { expired = true; service?.abort(); }, 5000); deadline.unref();
       try {

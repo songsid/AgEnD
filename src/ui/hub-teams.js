@@ -4,6 +4,7 @@ import { Icon } from "/assets/ui-icons.js";
 import { navigate } from "/assets/app-nav.js";
 import { ht } from "./hub-teams-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
+import { searchablePeopleQuery } from "./hub-people-query.js";
 
 const changes = new Set();
 const changed = () => { for (const fn of changes) fn(); };
@@ -69,7 +70,7 @@ export function TeamSuggestions({ client, kind = "person", teamId, disabled, onP
   useEffect(() => { epoch.current++; controller.current?.abort(); setAnswer(null); setBusy(false);
     return () => { epoch.current++; controller.current?.abort(); }; }, [client, kind, teamId]);
   const search = async () => {
-    const q = query.trim(); if (disabled || q.length < 2 || q.length > 64) return;
+    const q = query.trim(); if (disabled || !searchablePeopleQuery(q)) return;
     const mine = ++epoch.current; controller.current?.abort(); const current = controller.current = new AbortController(); setBusy(true); setAnswer(null);
     let out; try { out = await client.teamSuggestions(kind, q, teamId, current.signal); } catch { out = { ok: false }; }
     if (mine !== epoch.current || current.signal.aborted) return;
@@ -81,7 +82,7 @@ export function TeamSuggestions({ client, kind = "person", teamId, disabled, onP
       placeholder=${ht(kind === "group" ? policy ? "groupQuery" : "departmentQuery" : "personQuery")} value=${query} disabled=${disabled}
       onInput=${e => { epoch.current++; controller.current?.abort(); setQuery(e.target.value); setAnswer(null); setBusy(false); }}
       onKeyDown=${e => { if (e.key === "Enter") { e.preventDefault(); void search(); } }} /></label>
-      <button type="button" class="btn hub-team-button" disabled=${disabled || busy || query.trim().length < 2 || query.trim().length > 64} onClick=${search}>${ht("search")}</button></div>
+      <button type="button" class="btn hub-team-button" disabled=${disabled || busy || !searchablePeopleQuery(query)} onClick=${search}>${ht("search")}</button></div>
     <p class="note" role="status">${busy ? ht("searching") : !answer ? ht(kind === "group" ? "groupHint" : "searchHint") : !answer.ok ? answer.status === 429 ? ht("busy") : ht("searchFailed") : hits.length ? "" : ht("noMatches")}</p>
     ${hits.length ? html`<ul class="hub-team-hits">${hits.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong>${row.login ? html`<small class="note"> · ${row.login}</small>` : null}</span>
       <button type="button" class="btn hub-team-button" disabled=${disabled} aria-label=${ht("choose", row.name)} onClick=${() => { epoch.current++; controller.current?.abort(); onPick(row); setQuery(""); setAnswer(null); }}>${ht("pick")}</button></li>`)}</ul>` : null}
