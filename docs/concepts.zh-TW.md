@@ -204,7 +204,7 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 - 能做什麼：按 instance 或 backend 分開帳號。
 - 不能做什麼：不能跨 backend 共用——設定檔屬於它 backend 的家。
-- 顯示在哪：`/status`（每個平台與網頁報告）有「帳號設定檔」欄，Fleet 的 Agent 與 ClassicBot 房間都算：設定檔名稱；`default` 是該 backend 的共用登入；`invalid` 是設定的名稱不是合法的設定檔名稱；`-` 是沒有設定檔的 backend。
+- 顯示在哪：`/status`（每個平台與網頁報告）有「帳號設定檔」欄，Fleet 的 Agent 與 ClassicBot 房間都算：設定檔名稱；`default` 是該 backend 的共用登入；`invalid` 是設定的名稱不是合法的設定檔名稱；`-` 是沒有設定檔的 backend。網頁報告的每一欄另有排序與「依值篩選」選單，選擇依瀏覽器保存。
 - MCP：`list_instances` 與 `describe_instance` 回傳 `credential_profile`，值相同；沒有設定檔的 backend 為 null。`list_instances({ credential_profile })` 依完全相同的值篩選（`"default"` 即共用登入），摘要層以 `by_profile` 計數。
 - 程式碼：`src/backend/credential-profile.ts:5-13`、`:266-295`。
 - 相關決議與議題：—

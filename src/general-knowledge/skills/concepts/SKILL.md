@@ -434,7 +434,8 @@ too, but they are connected only from the dashboard (Settings → Accounts);
 - Shown: `/status` (every platform and the web report) has a Profile column for
   Fleet agents and ClassicBot rooms alike: the profile's name, `default` for the
   backend's shared login, `invalid` for a configured name that isn't a valid
-  profile name, and `-` for a backend without profiles.
+  profile name, and `-` for a backend without profiles. In the web report every
+  column also has a sort and filter-by-value menu, saved per browser.
 - MCP: `list_instances` and `describe_instance` return `credential_profile`, the
   same value, or null for a backend without profiles. `list_instances({
   credential_profile })` filters by the exact value (`"default"` = the shared
