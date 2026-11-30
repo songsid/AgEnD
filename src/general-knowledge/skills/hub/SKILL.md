@@ -403,6 +403,7 @@ A shared agent finishes its current work before taking your Hub question in its 
 “Notes will see this when it finishes its current work”; it is text, not a working spinner. The usual AgEnD reply guard
 can remind the agent about that exact question once. If it finishes without replying, the chat shows the neutral line
 “Notes finished without replying to this. You can ask again.” There is no automatic retry: you can type another message.
+An older Hub may show its existing generic failure instead of that neutral line; this alone does not mean the agent is offline.
 A failed question does not make the agent offline. Revocation, pause and Owner Stop still refuse or end work as before.
 
 Unread chats come first, then the most recent.

@@ -18,6 +18,7 @@ import { canonicalArguments, messageContentDigest, personKeyString, sha256 } fro
 import { HubFileRefusal, type HubMemberFiles } from "./member/attachments.js";
 import { questionContextDigest, type HubMemberJournal, type HubRestrictedOutbox } from "./member-journal.js";
 import { answerSchema, questionSchema } from "./protocol.js";
+import { receiptForPeer } from "./receipt-reason.js";
 import { buttonsDigest, prepareHubAnswerButtons } from "./buttons-model.js";
 import { HubProtocolError, plain, validated } from "./validation.js";
 import type { HubAnswer, HubAuthorizationLease, HubAuthorizationRequest, HubQuestion, HubReceipt, HubServerFrame, HubMemberFrame } from "./types.js";
@@ -537,15 +538,19 @@ export class HubRepresentativeExecution {
         const page = this.options.journal.unackedReceipts({});
         if (!page.receipts.length) return;
         for (const savedReceipt of page.receipts) {
-          const source=this.row("message_id",savedReceipt.messageId);
-          const receipt=savedReceipt.stage==="failed"&&source?.reason==="finished-without-answer"
-            ?{...savedReceipt,reasonCode:"finished-without-answer"}:savedReceipt;
+          const receipt=receiptForPeer(savedReceipt,link.features??new Set(),this.finishedWithoutAnswer(savedReceipt.messageId));
           const reply = await link.exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: receipt }, "receipt");
           if (reply.type !== "receipt" || canonicalArguments(reply.payload) !== canonicalArguments(receipt)) throw new HubProtocolError("conflict");
           this.options.journal.acknowledge(receipt as HubReceipt);
         }
       }
     }).catch((err: unknown) => this.options.log("info", "Hub receipts wait for the next handshake", { err: String(err) }));
+  }
+
+  /** Durable local outcome only, also used when replaying receipt metadata at the reconnect barrier. */
+  finishedWithoutAnswer(messageId:string):boolean {
+    const row=this.row("message_id",messageId);
+    return row?.reason==="finished-without-answer";
   }
 
   private question(row: Row): HubQuestion {

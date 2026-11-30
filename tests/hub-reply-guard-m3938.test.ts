@@ -48,7 +48,39 @@ it("M3938 a Hub ACK before submission confirmation settles that exact later arm"
  const f=fixture();f.register();f.d.deliverMessage.mockImplementation(async()=>{f.d.captureHubReplyCompletion?.(f.cid)?.({ok:true,message:"ack",confirmed:{messageId:f.a.messageId,correlationId:f.cid}});return true;});await f.send();
  expect(f.d.turnReplyGuard.snapshot()?.completionDelivered).toBe(true);
 });
-it.each(["reply","react","report_result"])("M3938 ordinary %s results cannot settle the Hub obligation",async tool=>{
+it.each(["before-arm","after-arm"])("M3949 an ordinary reply begun before Hub paste confirmation cannot settle it: %s",async when=>{
+ const f=fixture();f.register();let token:any;
+ f.d.deliverMessage.mockImplementation(async()=>{
+  token=f.d.turnReplyGuard.beginToolAttempt(true,true);
+  if(when==="before-arm")f.d.turnReplyGuard.settleToolAttempt(token,true);
+  return true;
+ });
+ await f.send();
+ if(when==="after-arm")f.d.turnReplyGuard.settleToolAttempt(token,true);
+ expect(f.d.turnReplyGuard.snapshot()).toMatchObject({completionDelivered:false,replyDelivered:false,replyAttempted:false});
+ f.d.deliverMessage.mockImplementation(async()=>true);
+ f.d.startReplyRecovery(f.d.turnReplyGuard.snapshot(),"no_valid_call");await f.d.pasteLock;
+ expect(f.d.deliverMessage.mock.calls.at(-1)?.[0]).toContain(`correlation_id ${f.cid}`);
+});
+it("M3949 early ordinary replies leave the one timed Hub recovery and captured end intact",async()=>{
+ vi.useFakeTimers();const f=fixture();f.register();
+ f.d.deliverMessage.mockImplementationOnce(async()=>{
+  const token=f.d.turnReplyGuard.beginToolAttempt(true,true);f.d.turnReplyGuard.settleToolAttempt(token,true);return true;
+ });
+ await f.send();f.d.hubAnswerTurnBegins(f.cid);f.d.turnReplyGuard.noteTurnActivity();
+ f.d.captureAndEvaluateInstanceState=vi.fn(async()=>f.d.maybeConfirmReplyGuardIdle());
+ const initial=f.d.deliverMessage.mock.calls.length;f.d.maybeProxyReplyOnTurnEnd();
+ await vi.advanceTimersByTimeAsync(59_999);expect(f.d.deliverMessage).toHaveBeenCalledTimes(initial);
+ expect(f.events.filter(m=>m.type==="hub_question_turn_ended")).toHaveLength(0);
+ await vi.advanceTimersByTimeAsync(1);await f.d.pasteLock;
+ expect(f.d.deliverMessage).toHaveBeenCalledTimes(initial+1);
+ expect(f.d.deliverMessage.mock.calls.at(-1)?.[0]).toContain(`correlation_id ${f.cid}`);
+ expect(f.d.turnReplyGuard.snapshot()?.phase).toBe("recovering");
+ f.d.turnReplyGuard.noteTurnActivity();f.d.maybeProxyReplyOnTurnEnd();
+ expect(f.d.turnReplyGuard.snapshot()).toBeNull();
+ expect(f.events.filter(m=>m.type==="hub_question_turn_ended")).toEqual([{type:"hub_question_turn_ended",correlationId:f.cid}]);
+});
+it.each(["reply","react","report_result","hub_room_post","edit_message"])("M3938 ordinary %s results cannot settle the Hub obligation",async tool=>{
  const f=fixture();const routes=new HubReplyInputs(()=>"fixture-owner");routes.register(f.id,f.a,f.cid,f.body,f.body);
  f.d.turnReplyGuard.arm(routes.target(routes.capture(f.id,f.body,f.meta)!));
  const dispatched=vi.fn((_tool:string,_args:unknown,respond:(result:unknown)=>void)=>{respond({messageId:"sent"});return true;});
@@ -62,6 +94,13 @@ it("M3938 an old Hub ACK cannot settle the next guard generation",async()=>{
  const id=randomUUID(),a=accepted(),cid=`hub-${randomUUID()}`;f.d.registerHubReplyInput?.(id,a,cid,"next","next");
  await f.send({content:"next",meta:{...f.meta,correlation_id:cid,message_id:`hubmsg-${cid.slice(4)}`},hub_reply_input_id:id});old?.({ok:true,message:"old ACK",confirmed:{messageId:f.a.messageId,correlationId:f.cid}});
  expect(f.d.turnReplyGuard.snapshot()).toMatchObject({completionDelivered:false,target:{correlationId:cid}});
+});
+it("M3949 an outstanding Hub ACK cannot satisfy a later person turn",async()=>{
+ const f=fixture();f.register();await f.send();const settle=f.d.captureHubReplyCompletion(f.cid);
+ f.d.turnReplyGuard.complete(f.d.turnReplyGuard.snapshot().generation);
+ f.d.turnReplyGuard.arm({chatId:"person-channel",messageId:"next-person-message"});
+ settle({ok:true,message:"old Hub ACK",confirmed:{messageId:f.a.messageId,correlationId:f.cid}});
+ expect(f.d.turnReplyGuard.snapshot()).toMatchObject({completionDelivered:false,replyDelivered:false,target:{messageId:"next-person-message"}});
 });
 it("M3938 existing recovery names the exact cid and question, never proxies raw final text",async()=>{
  const f=fixture();f.register();await f.send();f.d.startReplyRecovery(f.d.turnReplyGuard.snapshot(),"malformed_call");await f.d.pasteLock;
