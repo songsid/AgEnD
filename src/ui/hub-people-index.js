@@ -34,6 +34,7 @@ register("hubPeopleIndex", {
   },
 });
 const tp = (key, ...a) => t(`hubPeopleIndex.${key}`, ...a);
+const STALE = Symbol("stale");
 // The page's own clock words (zh-TW or the English choice), never the browser's locale (Prism, #4650).
 const when = (ms) => dateTimeText(ms);
 const num = (n) => Number(n).toLocaleString(zhClock() ? "zh-TW" : "en-US");
@@ -43,40 +44,38 @@ const reason = (s) => s.failure === "too-many" ? tp("tooMany", num(s.cap ?? 2000
 export function HubPeopleIndexCard({ client }) {
   const [status, setStatus] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
   const live = useRef(true), poll = useRef(0), seq = useRef(0);
-  // Every read and change takes a number; an answer that is no longer the newest is dropped, so a slow read started
-  // before a change can't put the old state back (Prism, #4650).
+  // Every read and change takes a number. An answer that is no longer the newest is STALE and has no effect at all: it
+  // neither sets the status nor touches the poll timer, so a slow read started before a change can't put the old state
+  // back or cancel the newer operation's poll (Prism, #4650).
   const read = async () => {
     const mine = ++seq.current;
     const r = typeof client?.peopleIndex === "function" ? await client.peopleIndex().catch(() => null) : null;
-    if (!live.current || mine !== seq.current) return null;
+    if (!live.current || mine !== seq.current) return STALE;
     const ok = r && r.ok !== false && typeof r.enabled === "boolean";
-    setStatus(ok ? r : { missing: true });
+    setStatus((before) => ok ? r : before && !before.missing ? before : { missing: true });
     return ok ? r : null;
   };
+  /** Poll while refreshing. Only the newest operation's answer arms (or stops) the timer. */
   const follow = (s) => {
     clearTimeout(poll.current);
-    if (s?.state === "refreshing") poll.current = setTimeout(async () => follow(await read()), 3000);
+    if (s?.state === "refreshing") poll.current = setTimeout(recheck, 3000);
   };
-  useEffect(() => { live.current = true; void read().then(follow); return () => { live.current = false; seq.current++; clearTimeout(poll.current); }; }, [client]);
+  const recheck = async () => { const r = await read(); if (r !== STALE) follow(r); };
+  useEffect(() => { live.current = true; void recheck(); return () => { live.current = false; seq.current++; clearTimeout(poll.current); }; }, [client]);
   if (!status || status.missing) return null;
-  const toggle = async (on) => {
+  const change = async (send, failed) => {
     if (busy) return;
     setBusy(true); setMsg(""); clearTimeout(poll.current);
     const mine = ++seq.current;
-    const r = await client.savePeopleIndex({ enabled: on }).catch(() => null);
+    const r = await send().catch(() => null);
     if (!live.current || mine !== seq.current) return;
     setBusy(false);
-    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); } else setMsg(tp("saveFailed"));
+    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); return; }
+    // A change that failed leaves the Hub as it was: read it again, which resumes polling if it is still refreshing.
+    setMsg(failed); void recheck();
   };
-  const refresh = async () => {
-    if (busy) return;
-    setBusy(true); setMsg(""); clearTimeout(poll.current);
-    const mine = ++seq.current;
-    const r = await client.refreshPeopleIndex().catch(() => null);
-    if (!live.current || mine !== seq.current) return;
-    setBusy(false);
-    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); } else setMsg(tp("refreshFailed"));
-  };
+  const toggle = (on) => change(() => client.savePeopleIndex({ enabled: on }), tp("saveFailed"));
+  const refresh = () => change(() => client.refreshPeopleIndex(), tp("refreshFailed"));
   const s = status;
   const line = !s.enabled ? tp("off")
     : s.state === "refreshing" ? tp("refreshing")
