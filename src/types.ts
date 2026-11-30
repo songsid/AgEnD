@@ -356,6 +356,12 @@ export interface FleetDefaults extends Partial<InstanceConfig> {
      * number; moving it to To do reopens it. A view rule only (nothing is deleted). Whole days 0–3650; 0 = never; default 3.
      */
     archive_after_days?: number;
+    /**
+     * The person is told when a board main task finishes by itself (nobody had to confirm it) or waits for their confirmation:
+     * a Notice on a web-only fleet, a line in General on a chat fleet (docs/design/task-board.md, "The person is told"). Default
+     * true; `false` sends none of it. Read at each write.
+     */
+    person_news?: boolean;
   };
   webhooks?: WebhookConfig[];
 }

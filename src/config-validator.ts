@@ -661,6 +661,10 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
       if (isObj(config.defaults.task_board) && config.defaults.task_board.progress_wakes !== undefined && typeof config.defaults.task_board.progress_wakes !== "boolean") {
         err("defaults.task_board.progress_wakes", "must be true or false");
       }
+      // The person is told of a main task that finished by itself or waits for them: on unless false.
+      if (isObj(config.defaults.task_board) && config.defaults.task_board.person_news !== undefined && typeof config.defaults.task_board.person_news !== "boolean") {
+        err("defaults.task_board.person_news", "must be true or false");
+      }
       // M-3668: the dashboard's archive age.
       if (isObj(config.defaults.task_board) && config.defaults.task_board.archive_after_days !== undefined) {
         const days = config.defaults.task_board.archive_after_days;

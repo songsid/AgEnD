@@ -8,6 +8,8 @@
  *      is still missing and who is asked to fill it in, in English and 繁體中文.
  *   3. A chat fleet says it in General; a card that waits for the person is left to Needs you when the fleet asked for it there.
  *   4. The store keeps the card with the notice, and does not believe a card that is not a card number.
+ *   5. `defaults.task_board.person_news: false` (#4626 review) sends none of it, on either kind of fleet; on by default.
+ *   6. A card title an agent wrote pings nobody in General (#4626 review): the line goes out with `allowedMentions: { parse: [] }`.
  *
  * Isolation: every database and fleet home is a temp dir.
  */
@@ -21,6 +23,7 @@ import { Scheduler } from "../src/scheduler/index.js";
 import { SchedulerDb } from "../src/scheduler/db.js";
 import type { Actor, PersonNews, TaskBoard } from "../src/scheduler/task-board.js";
 import { WebNotices, WEB_NOTICES_FILE } from "../src/web-notices.js";
+import { boardPersonNewsOn } from "../src/task-board-tool.js";
 
 const ANN: Actor = { kind: "person", name: "Ann" };
 const LEAD: Actor = { kind: "instance", name: "lead" };
@@ -264,7 +267,7 @@ describe("3. a chat fleet: said in General; what Needs you lists is left to it",
     expect(said).toHaveBeenCalledTimes(1);
     expect(said.mock.calls[0]![0]).toContain(`✅ ${p.main.code} "Publish the report" finished by itself`);
     expect(said.mock.calls[0]![0]).toContain("Open it in Fleet › Tasks.");
-    expect(said.mock.calls[0]![1]).toEqual({ throttle: false });
+    expect(said.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
     expect(f.fm.webNoticesFeed()).toBeNull();
   });
 
@@ -289,5 +292,93 @@ describe("3. a chat fleet: said in General; what Needs you lists is left to it",
     const p = plan(f.board);
     expect(() => finishBoth(f.board, p)).not.toThrow();
     expect(f.board.getCard(p.main.code).status).toBe("done");
+  });
+});
+
+describe("5. the off switch (defaults.task_board.person_news)", () => {
+  it("on by default, and with an explicit true", () => {
+    for (const tb of [undefined, {}, { person_news: true }]) {
+      const f = fleet({ defaults: tb === undefined ? {} : { task_board: tb } });
+      finishBoth(f.board, plan(f.board));
+      expect(f.notices()).toHaveLength(1);
+    }
+    expect([boardPersonNewsOn(null), boardPersonNewsOn({}), boardPersonNewsOn({ defaults: { task_board: { person_news: true } } })]).toEqual([true, true, true]);
+    expect([boardPersonNewsOn({ defaults: { task_board: { person_news: false } } }), boardPersonNewsOn({ defaults: { task_board: { person_news: "no" } } })]).toEqual([false, true]);
+  });
+
+  it("off: a web-only fleet keeps no Notice and pushes nothing, for a main task that finished by itself or waits for the person", () => {
+    const f = fleet({ defaults: { task_board: { person_news: false } } });
+    const done = plan(f.board);
+    finishBoth(f.board, done);
+    const waits = plan(f.board, ANN);
+    finishBoth(f.board, waits);
+    expect([f.board.getCard(done.main.code).status, f.board.getCard(waits.main.code).status]).toEqual(["done", "review"]);
+    expect(f.notices()).toEqual([]);
+    expect(f.sse.filter(([e]) => e === "notice")).toEqual([]);
+  });
+
+  it("off: a chat fleet says nothing in General", () => {
+    const f = fleet({ ...CHAT, defaults: { task_board: { person_news: false } } });
+    const said = vi.spyOn(f.fm, "notifyFleetError").mockReturnValue(true);
+    const sent = vi.spyOn(f.fm, "notifyInstanceTopic").mockReturnValue(true);
+    finishBoth(f.board, plan(f.board));
+    finishBoth(f.board, plan(f.board, ANN));
+    expect(said).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("read at each write: turned off then on again, only what happened while on is told", () => {
+    const f = fleet();
+    (f.fm.fleetConfig as any).defaults = { task_board: { person_news: false } };
+    finishBoth(f.board, plan(f.board));
+    expect(f.notices()).toEqual([]);
+    (f.fm.fleetConfig as any).defaults = { task_board: {} };
+    const p = plan(f.board);
+    finishBoth(f.board, p);
+    expect(f.notices().map((n) => n.card)).toEqual([p.main.code]);
+  });
+});
+
+describe("6. a card title pings nobody in General", () => {
+  const TITLES = ["@everyone ship it", "ping @here now", "for <@&123456789012345678> only", "<@111111111111111111> look"];
+
+  it("the line is sent without mentions, whatever the title says (the title itself is kept as written)", () => {
+    for (const title of TITLES) {
+      const f = fleet(CHAT);
+      const said = vi.spyOn(f.fm, "notifyFleetError").mockReturnValue(true);
+      finishBoth(f.board, plan(f.board, LEAD, { title }));
+      expect(said).toHaveBeenCalledTimes(1);
+      expect(String(said.mock.calls[0]![0])).toContain(title);
+      expect(said.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+    }
+  });
+
+  it("through General's topic to the chat adapter: the send carries allowedMentions { parse: [] }", () => {
+    const f = fleet({ ...CHAT, instances: { lead: { working_directory: "/w/l" }, "dev-a": { working_directory: "/w/d" }, qa: { working_directory: "/w/q" }, general: { working_directory: "/w/g", general_topic: true, topic_id: 7 } } });
+    const sendText = vi.fn(async () => ({ messageId: "1", chatId: "-100" }));
+    f.any.adapter = { type: "telegram", sendText };
+    finishBoth(f.board, plan(f.board, LEAD, { title: "@everyone @here <@&123456789012345678>" }));
+    expect(sendText).toHaveBeenCalledTimes(1);
+    const [chat, text, opts] = sendText.mock.calls[0]! as unknown as [string, string, Record<string, unknown>];
+    expect([chat, opts.threadId, opts.allowedMentions]).toEqual(["-100", "7", { parse: [] }]);
+    expect(text).toContain("@everyone @here <@&123456789012345678>");
+  });
+
+  it("with no General, the primary channel's notice target gets the same options", () => {
+    const f = fleet(CHAT);
+    const sendText = vi.fn(async () => ({ messageId: "1", chatId: "-100" }));
+    f.any.adapter = { type: "telegram", sendText };
+    vi.spyOn(f.any, "fleetNoticeTarget").mockReturnValue({ chatId: "-100", opts: { threadId: "1" } });
+    finishBoth(f.board, plan(f.board, LEAD, { title: "@everyone" }));
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect((sendText.mock.calls[0]! as unknown as [string, string, Record<string, unknown>])[2]).toEqual({ threadId: "1", allowedMentions: { parse: [] } });
+  });
+
+  it("other fleet alerts are sent as before (no options added)", () => {
+    const f = fleet({ ...CHAT, instances: { general: { working_directory: "/w/g", general_topic: true, topic_id: 7 } } });
+    const sendText = vi.fn(async () => ({ messageId: "1", chatId: "-100" }));
+    f.any.adapter = { type: "telegram", sendText };
+    f.fm.notifyFleetError("plain alert", { throttle: false });
+    expect((sendText.mock.calls[0]! as unknown as [string, string, Record<string, unknown>])[2]).toEqual({ threadId: "7" });
   });
 });
