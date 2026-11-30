@@ -346,3 +346,47 @@ describe("M-3770 1.4: the words", () => {
     expect(one).not.toContain("can't update itself on this machine");                // one line, not a title plus the reason
   });
 });
+
+// M-3967: /update in a web chat shows the card itself (the banner's line, its buttons) in a dialog, after a fresh check.
+describe("M-3967: /update in a web chat opens the update card", () => {
+  const dialog = () => p.root.querySelector(".update-card-dialog");
+  it("a fresh check, then the card in a dialog with its buttons; an answer there is the card's; Close closes it", async () => {
+    let info = ADMIN();
+    answer = r => (r.url === "/ui/update" ? { body: info } : r.url === "/ui/update/check" ? { body: info }
+      : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "waiting-idle", waitingFor: ["Example helper"], waitingSince: Date.now() }) } } : undefined);
+    await mountShell();
+    p.window.history.pushState({}, "", "/ui/settings");                    // the banner hides the card on Settings: only the dialog shows it
+    await upd.openUpdateCard(); await settle(10);
+    expect(posts()).toContain("/ui/update/check");
+    expect(dialog()?.textContent).toContain("AgEnD 2.4.1 is ready.");
+    const inDialog = (label: string) => ([...(dialog()?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === label);
+    expect(["Update when idle", "Pick a time", "Not now"].every((b) => !!inDialog(b))).toBe(true);
+    inDialog("Update when idle").click(); await settle(10);
+    await vi.waitFor(() => expect(answers().length).toBe(1));
+    expect(answers()[0]!.body).toEqual({ action: "when-idle" });
+    await settle(6);
+    expect(dialog()?.textContent).toContain("Waiting for: Example helper");
+    expect(!!inDialog("Update now") && !!inDialog("Cancel")).toBe(true);
+    void info;
+    await press("Close");
+    expect(dialog()).toBeNull();
+  });
+  it("nothing the card shows, an older server (no card), or someone who is not an admin: today's answers", async () => {
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: null, offer: null }) } : r.url === "/ui/update/check" ? { body: ADMIN({ card: null, offer: null }) } : undefined);
+    await mountShell();
+    await upd.openUpdateCard(); await settle(10);
+    expect(dialog()).toBeNull();
+    expect(p.root.textContent).toContain("AgEnD v2.4.0 is up to date.");
+    upd.updateStore.set({ info: null });
+    answer = r => (r.url === "/ui/update" ? { body: { admin: false, current: "2.4.0" } } : undefined);
+    await upd.openUpdateCard(); await settle(10);
+    expect(dialog()).toBeNull();
+    expect(posts()).not.toContain("/ui/update/start");
+  });
+});
+it("M-3967: the chat panel's /update line opens the card (not the bare Update question)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("src/ui/panel-chat.js", "utf8");
+  expect(src).toContain('isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }');
+  expect(src).not.toContain("openUpdateDialog");
+});
