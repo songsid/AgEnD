@@ -1,4 +1,5 @@
 import {roomHistorySchema,roomHistoryResultSchema} from "./room-history-model.js";
+import { validPeopleQuery } from "./people-query.js";
 import { questionCloseSchema, questionCloseResultSchema } from "./question-close-model.js";
 import {roomAskerIdentitySchema} from './room-asker-identity-model.js';
 import {roomMemberOptions,boundedRoomMembersSchema} from "./room-members-model.js";
@@ -147,7 +148,7 @@ export const roomMembersResultSchema = z.union([boundedRoomMembersSchema,
     owner: z.strictObject({ name: plain(256) }).optional(), presenceReason: plain(32).optional(), presenceNote: plain(256).optional() })).max(200) }),
   z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, message:plain(512).optional(), retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
 ]);
-export const peopleSearchSchema = z.strictObject({ exposureId: uuid, q: plain(64).refine(s => s.trim() === s && s.length >= 2 && !/[\u0000-\u001f\u007f]/.test(s)) });
+export const peopleSearchSchema = z.strictObject({ exposureId: uuid, q: plain(64).refine(s => s.trim() === s && validPeopleQuery(s)) });
 export const peopleSearchResultSchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), people: z.array(z.strictObject({ id: plain(128), name: plain(256), login: plain(256) })).max(20), truncated: z.boolean() }),
   z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, retryAt: epoch.optional() }),

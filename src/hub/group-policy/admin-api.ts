@@ -4,7 +4,7 @@
  * control itself calls `requireAdmin`; the welcome calls `requirePerson`) and maps answers to statuses. It decides nothing.
  * Mounted only when both the control and the welcome are composed (until then: 404, and the session carries no mark).
  */
-import { applyRequest, previewRequest, resolveRequest, resumeRequest, searchRequest, type GroupAdminContext, type GroupWelcomeContext, type GroupWelcomeResponse, type HubGroupAdminControl } from "./admin-dto.js";
+import { applyRequest, previewRequest, resolvePeopleRequest, resolveRequest, resumeRequest, searchRequest, type GroupAdminContext, type GroupWelcomeContext, type GroupWelcomeResponse, type HubGroupAdminControl } from "./admin-dto.js";
 import type { HubActor, PersonKey } from "../types.js";
 
 export const GROUP_POLICY_FEATURE = "group-policy-v1";
@@ -46,6 +46,12 @@ export async function handleGroupHttp(deps: GroupHttpDeps | undefined, q: GroupH
   if (path === "/hub/v1/admin/group-policy/search") {
     const input = parsed(searchRequest, raw); if (!input) return bad(), true;
     const result = deps.control.search ? await deps.control.search(input, adminCtx) : { ok: false as const, reason: "unsupported" as const };
+    const limited = !result.ok && result.reason === "limited";
+    q.send(limited ? 429 : 200, result, limited ? { "Retry-After": "60" } : {}); return true;
+  }
+  if (path === "/hub/v1/admin/group-policy/people/resolve") {
+    const input = parsed(resolvePeopleRequest, raw); if (!input) return bad(), true;
+    const result = deps.control.resolvePeople ? await deps.control.resolvePeople(input, adminCtx) : { ok: false as const, reason: "unsupported" as const };
     const limited = !result.ok && result.reason === "limited";
     q.send(limited ? 429 : 200, result, limited ? { "Retry-After": "60" } : {}); return true;
   }

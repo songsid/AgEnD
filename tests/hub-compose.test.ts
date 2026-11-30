@@ -225,6 +225,33 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
     } finally { db.close(); await service.close(); }
   });
+  it("M-3975: mounts the people index for a directory that can list people: off by default, scoped to the policy's groups, and searches answer from it", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), groupId = randomUUID();
+    (hub.config.hub.directory as Record<string, unknown>).profile = "ad";
+    sealFixtureHub(hub);
+    const reads: unknown[] = [], live = vi.fn(async (q: string) => ({ ok: true as const, people: [{ person: { realm: "corp", objectId: randomUUID() }, login: `live-${q}`, displayName: "Live" }], truncated: false }));
+    const f = factory(hub.home, http.entry, { createDirectory: () => ({ realm: "corp", groupPolicy: "ad-direct-guid", signIn: vi.fn(), close: async () => {},
+      checkEligibility: async () => ({ eligible: true, person: ADMIN }), readPolicyGroups: async () => ({ kind: "unknown" }), searchGrantPeople: live,
+      readIndexPeople: async (scope: unknown) => { reads.push(scope); return { ok: true, missingGroups: 0, people: [{ objectId: "00000000-0000-4000-8000-000000000009", login: "xming", displayName: "TX5-王小明" }] }; } }) });
+    const service = await f.create(hub.config.hub, () => true);
+    const db = new Database(join(hub.home, "hub/hub.sqlite"));
+    try {
+      await service.start();
+      const deps = http.state.deps!, index = deps.peopleIndex!, search = deps.directory.searchGrantPeople!;
+      expect(index.status()).toMatchObject({ enabled: false, state: "off" });
+      expect(await search("RD")).toMatchObject({ people: [{ login: "live-RD" }] });
+      const policy = JSON.parse((db.prepare("SELECT body FROM hub_group_policy").get() as { body: string }).body);
+      Object.assign(policy, { state: "enabled", revision: policy.revision + 1,
+        groups: [{ group: { realm: "corp", objectId: groupId }, dn: "CN=Members,DC=example,DC=test", allow: ["ask_agents"], maxFleets: 0 }] });
+      db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(policy));
+      index.setEnabled(true); expect(await index.refresh()).toMatchObject({ state: "ready", count: 1 });
+      expect(reads).toEqual([{ groups: [{ realm: "corp", objectId: groupId }] }]);
+      expect(deps.directory.searchGrantPeople).toBe(search);
+      expect(await search("王")).toMatchObject({ ok: true, people: [{ login: "xming" }] });
+      expect(live).toHaveBeenCalledTimes(1);
+      expect(statSync(join(hub.home, "hub/people-index.json")).mode & 0o777).toBe(0o600);
+    } finally { db.close(); await service.close(); }
+  });
   it.each(["\uFEFF Dummy-import-秘密\r\n", "Dummy-import-秘密\r\n"])("passes exact imported secret bytes through commit and runtime directory composition (%j)", async password => {
     const sourceHome = mkdtempSync(join(process.cwd(), ".artifacts/hub-secret-source-")); roots.push(sourceHome);
     const source = join(sourceHome, "bind"); writeFileSync(source, password, { mode: 0o600 });

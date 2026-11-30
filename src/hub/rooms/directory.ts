@@ -5,7 +5,8 @@ import type { HubCore } from "../http/core.js";
 import { personFromString } from "../http/core.js";
 import { personKeyString } from "../identity.js";
 import type { HubRequestContext } from "../types.js";
-import type { GrantPersonSearch } from "../directory/types.js";
+import type { GrantPersonResolve, GrantPersonSearch } from "../directory/types.js";
+import { mapResolved, pasteUnits, resolveEntries, type HubResolved } from "../people-resolve.js";
 import type { PolicyGroupSearch } from "../directory/groups.js";
 import { HubProtocolError, person, uuid, validated } from "../validation.js";
 const text = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/);
@@ -68,6 +69,29 @@ export class RoomDirectoryCandidates {
       return rows.map(row => ({ kind: "group" as const, id: row.objectId, name: row.cn }));
     }
     throw new HubProtocolError("unavailable");
+  }
+  /** M-3975: a pasted list, under the same caller check, rate bucket and fences as search. */
+  async resolve(ctx: HubRequestContext, me: string, entries: readonly string[], allowed: () => void): Promise<HubResolved<ReturnType<typeof roomPersonLabels>[number]>> {
+    const actor = await ctx.current(), directory = this.core.deps.directory;
+    if (actor.kind !== "directory" || personKeyString(actor.person) !== me) throw new HubProtocolError("denied");
+    const list = validated(resolveEntries, entries), people = directory.searchGrantPeople, resolve = directory.resolveGrantPeople;
+    const assert = () => {
+      allowed();
+      if (directory !== this.core.deps.directory || people !== directory.searchGrantPeople || resolve !== directory.resolveGrantPeople) throw new HubProtocolError("unavailable");
+    };
+    assert(); if (!resolve) return { resolved: null, reason: "people-search-off" };
+    const at = this.core.now(), key = actor.sessionId;
+    for (const [id, b] of this.buckets) if (at < b.at || at - b.at >= 60_000) this.buckets.delete(id);
+    const b = this.buckets.get(key);
+    const units = pasteUnits(list);
+    if (b ? b.count + units > 30 : this.buckets.size >= 1024) throw new HubProtocolError("backpressure");
+    this.buckets.set(key, { at: b?.at ?? at, count: (b?.count ?? 0) + units });
+    let found: GrantPersonResolve;
+    try { found = await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, list, { includeDepartment: true })); }
+    catch (error) { assert(); if (error instanceof HubProtocolError) throw error; throw new HubProtocolError("unavailable"); }
+    assert();
+    const mapped = mapResolved(found, directory.realm, list, p => ({ id: personKeyString(p.person), name: p.displayName, account: p.login, department: p.department }));
+    return mapped.resolved === null ? mapped : { resolved: mapped.resolved.map(row => ({ ...row, candidates: roomPersonLabels(row.candidates) })) };
   }
   close() { this.buckets.clear(); }
 }
