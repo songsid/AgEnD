@@ -43,7 +43,7 @@ const reason = (s) => s.failure === "too-many" ? tp("tooMany", num(s.cap ?? 2000
 /** The card; nothing from a Hub without the index (the read fails, or the feature is absent). */
 export function HubPeopleIndexCard({ client }) {
   const [status, setStatus] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
-  const live = useRef(true), poll = useRef(0), seq = useRef(0);
+  const live = useRef(true), poll = useRef(0), seq = useRef(0), last = useRef(null);
   // Every read and change takes a number. An answer that is no longer the newest is STALE and has no effect at all: it
   // neither sets the status nor touches the poll timer, so a slow read started before a change can't put the old state
   // back or cancel the newer operation's poll (Prism, #4650).
@@ -52,6 +52,7 @@ export function HubPeopleIndexCard({ client }) {
     const r = typeof client?.peopleIndex === "function" ? await client.peopleIndex().catch(() => null) : null;
     if (!live.current || mine !== seq.current) return STALE;
     const ok = r && r.ok !== false && typeof r.enabled === "boolean";
+    if (ok) last.current = r;
     setStatus((before) => ok ? r : before && !before.missing ? before : { missing: true });
     return ok ? r : null;
   };
@@ -60,7 +61,8 @@ export function HubPeopleIndexCard({ client }) {
     clearTimeout(poll.current);
     if (s?.state === "refreshing") poll.current = setTimeout(recheck, 3000);
   };
-  const recheck = async () => { const r = await read(); if (r !== STALE) follow(r); };
+  // A failed read keeps polling while the last known state is refreshing, so the card recovers by itself (Prism, #4650).
+  const recheck = async () => { const r = await read(); if (r !== STALE) follow(r ?? last.current); };
   useEffect(() => { live.current = true; void recheck(); return () => { live.current = false; seq.current++; clearTimeout(poll.current); }; }, [client]);
   if (!status || status.missing) return null;
   const change = async (send, failed) => {
@@ -70,7 +72,7 @@ export function HubPeopleIndexCard({ client }) {
     const r = await send().catch(() => null);
     if (!live.current || mine !== seq.current) return;
     setBusy(false);
-    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); return; }
+    if (r && r.ok !== false && typeof r.enabled === "boolean") { last.current = r; setStatus(r); follow(r); return; }
     // A change that failed leaves the Hub as it was: read it again, which resumes polling if it is still refreshing.
     setMsg(failed); void recheck();
   };

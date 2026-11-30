@@ -108,6 +108,17 @@ it("a failed change reads the Hub again and resumes polling while it is still re
   await new Promise(r => setTimeout(r, 3200)); await settle(10);
   expect(peopleIndex).toHaveBeenCalledTimes(3); expect(text(p)).toContain("· 6 people");  // polling resumed
 }, 15_000);
+it("a polling GET that fails keeps polling while refreshing, and the card recovers by itself (Prism, #4650)", async () => {
+  const peopleIndex = vi.fn().mockImplementationOnce(async () => status({ enabled: true, state: "refreshing", count: 0 }))
+    .mockImplementationOnce(async () => ({ ok: false, status: 503 }))
+    .mockImplementation(async () => status({ enabled: true, state: "ready", count: 6, refreshedAt: 1 }));
+  const { p } = await mount("en", { peopleIndex });
+  await new Promise(r => setTimeout(r, 3200)); await settle(10);
+  expect(peopleIndex).toHaveBeenCalledTimes(2); expect(text(p)).toContain("Refreshing…");   // the failed poll kept the state
+  await new Promise(r => setTimeout(r, 3200)); await settle(10);
+  expect(peopleIndex).toHaveBeenCalledTimes(3); expect(text(p)).toContain("· 6 people");     // and polled again
+  expect((p.root.querySelector("button.hub-people-index-refresh") as any).disabled).toBe(false);
+}, 15_000);
 it("zh-TW uses the page's clock words, not the browser's locale", async () => {
   const seen: unknown[] = [], original = Date.prototype.toLocaleString;
   vi.spyOn(Date.prototype, "toLocaleString").mockImplementation(function (this: Date, locale?: any, opts?: any) { seen.push(locale); return original.call(this, locale ?? "de-DE", opts); });
