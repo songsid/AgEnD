@@ -10,6 +10,7 @@ import { HUB_MEMBER_ADDRESS_MIGRATION, HUB_MEMBER_RELOCATION_MIGRATION, createHu
 import { HUB_COMPANY_JOIN_MIGRATION, CompanyJoinRecords, type JoinRecord } from "../src/hub/join/store.js";
 import { HubTransportStore, migrateHubTransportStore } from "../src/hub/store.js";
 import { canonicalArguments, personKeyString, sha256 } from "../src/hub/identity.js";
+import { clearHubReadStatements } from "../src/hub/read-statement.js";
 const owned: Array<() => void> = [];
 afterEach(() => { for (const stop of owned.splice(0)) stop(); });
 async function rig() {
@@ -41,6 +42,23 @@ async function rig() {
   return { db, home, identity, store, decision, operation, audit, alice, bob, admin, a, b, old, clock, floor: () => floor };
 }
 describe("#3429 same-transaction transport address decision", () => {
+  it("M3932 prepares the operation read once while head and lookup execute fresh", async () => {
+    const r = await rig(), op = r.operation(); r.decision.commit(op, () => true);
+    clearHubReadStatements(r.db);
+    const prepare = vi.spyOn(r.db, "prepare");
+    try {
+      for (let i = 0; i < 20; i++) {
+        expect(r.decision.head()).toEqual({ operationId: op.id, revision: 1 });
+        expect(r.decision.lookup(op.id)).toEqual(op);
+      }
+      expect(prepare.mock.calls.filter(([sql]) => sql === "SELECT body FROM hub_member_address_operations WHERE id=?")).toHaveLength(1);
+      const other = { ...op, id: randomUUID() };
+      r.db.prepare("INSERT INTO hub_member_address_operations VALUES(?,?)").run(other.id, canonicalArguments(other));
+      expect(r.decision.lookup(other.id)).toEqual(other);
+      r.db.prepare("UPDATE hub_member_address_operations SET body=? WHERE id=?").run(canonicalArguments({ ...op, revision: 9 }), op.id);
+      expect(() => r.decision.head()).toThrow();
+    } finally { prepare.mockRestore(); clearHubReadStatements(r.db); }
+  });
   it("reports a joining deadline without transport changes, then succeeds when the window ends", async () => {
     const r = await rig(), pem = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
     const record: JoinRecord = { v: 1, binding: { hub: { hubId: r.identity.hubId, webOrigin: "https://hub.example.test", memberOrigin: "https://member.example.test", spkiSha256: "a".repeat(64), issuerPublicKey: pem },
