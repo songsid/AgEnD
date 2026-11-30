@@ -54,11 +54,12 @@ async function realView(){
   adapters:new Map(),worlds:new Map(),contactDefaultApprovers:()=>[],getDeliveryEpoch:()=>0});
  try{
   m.ensureDeliveryOutbox();const box=m.deliveryOutbox,db=box.db;let n=0;
-  const seed=(source:string,target:string,count:number,kind:string,schedule=false)=>{for(let i=0;i<count;i++){
-   const op=`capture-${++n}`,row=box.admit({operationId:op,sourceKey:schedule?`schedule:${op}`:op,sourceInstance:source,sourceDaemonBootId:"old-boot",targetInstance:target,kind,payload:{content:"Synthetic earlier message"}}).delivery;
+  const seed=(source:string,target:string,count:number,kind:string,schedule=false,prefix="")=>{for(let i=0;i<count;i++){
+   const op=`capture-${++n}`,row=box.admit({operationId:op,sourceKey:schedule?`schedule:${op}`:prefix+op,sourceInstance:source,sourceDaemonBootId:"old-boot",targetInstance:target,kind,payload:{content:"Synthetic earlier message"}}).delivery;
    db.prepare("UPDATE deliveries SET state='uncertain',finished_at=? WHERE delivery_id=?").run(new Date(Date.UTC(2026,8,29,6)+n*86400_000).toISOString(),row.deliveryId);}};
   seed("atlas","atlas",8,"raw_paste",true);seed("beacon","beacon",7,"raw_paste",true);seed("juniper","juniper",6,"raw_paste",true);seed("delta","delta",1,"fleet_inbound");
-  seed("agend-system","atlas",1,"delivery_outcome_notice");seed("agend-system","beacon",1,"system_notice");
+    // AgEnD's own delivery-outcome notice (skips) and a task-board notice quoting another agent (holds, Fable #4638).
+  seed("agend-system","atlas",1,"delivery_outcome_notice",false,"failure-notice:");seed("agend-system","beacon",1,"system_notice",false,"task-board:");
   seed("atlas","beacon",5,"steer");seed("beacon","juniper",4,"steer");seed("juniper","atlas",3,"steer");seed("delta","atlas",2,"steer");
   seed("atlas","juniper",4,"fleet_inbound");seed("beacon","atlas",3,"fleet_inbound");seed("juniper","delta",2,"fleet_inbound");seed("ember","atlas",2,"fleet_inbound");seed("delta","beacon",2,"fleet_inbound");
   seed("atlas","ember",3,"broadcast");seed("atlas","beacon",3,"raw_paste",true);seed("beacon","delta",2,"raw_paste",true);
