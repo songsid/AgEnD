@@ -33,6 +33,16 @@
       "sha256": "98fb0ca4ec7fd746a292878690d3b8cd7a9966d58b297b8ba0bbcd6212de3656"
     }
   ],
+  "sourceClean": true,
+  "sourceFiles": {
+    "src/ui/request-context-control.js": "9c3ce89a5a94650a4a76a07e99cef5711c873a69e2be6411b64a811858ed0c2d",
+    "src/ui/shared/app.css": "a84d8d0391f7589926cc8da4be6fce130dae1b29d367f7d62801053cdbc36e9e",
+    "src/fleet-manager.ts": "b411a525bd5ec0f6a100e783a96204b7c5816fa5efcc12c8fc712ed5e371bc69",
+    "src/delivery-outbox.ts": "29aa8e1659fb9c1b5b1858f6002332324a2493ffa05f31961e8b94fe7e6f5d8c",
+    "src/request-context-control-api.ts": "c0e20ff38e6602d03cefcbe95d7d30231a485cc4865182ac24cd5e36cc4c2f1e",
+    "src/settings-effect.ts": "9cdebb524e0b8d16829809a95ad9129d304654137b77ecad89944588c8c45c1c",
+    "src/locale.ts": "b5ed64d59de858bcf22c35a0c8172787d9c5c0232ab55b542717d6503d918406"
+  },
   "seeded": 59,
   "view": {
     "phase": "blocked",

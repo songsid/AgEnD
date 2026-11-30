@@ -8,7 +8,7 @@ The status is the real server's own:
 
 - a scratch outbox was seeded with 59 synthetic earlier deliveries that ended `uncertain`, shaped like a long-running Fleet:
   - 22 agent-to-itself rows (own schedules and one self-send);
-  - 2 from `agend-system`;
+  - 2 from `agend-system`: AgEnD's own delivery-outcome notice, which no longer holds the On, and a task-board notice, which still does because it quotes another agent;
   - steers, sends, schedules aimed at another agent, and a broadcast;
 - two agents are still held (one replying, one stopped);
 - the status was read through the real request-context controller;
@@ -25,7 +25,8 @@ Agent names are synthetic. Lifecycle and change ports refuse. Nothing is started
   - one row per pair (count, newest end), newest first;
   - busy agents with what they're doing;
   - the explained "previous rules" line.
-  - Self-sends and `agend-system` rows no longer appear or hold the On.
+  - Self-sends and AgEnD's own operational notices no longer appear or hold the On. The task-board notice (`agend-system → Beacon`) still does.
+  - Past 32 pairs, an "N more pairs" row (not in these frames, which have 12 pairs) is covered by the tests.
 - `*-ack-all-confirm.png`: the confirm: AgEnD couldn't confirm these were received; acknowledging only records that you've seen them.
 - `*-needs.png`: the Needs-you card after an attempt.
 
@@ -41,7 +42,7 @@ The capture checks:
 - no lifecycle or change call;
 - no line or button running past the card or the window at 12 widths, from 320 to 1920.
 
-`receipt.json` records the source head, the checks and each PNG's hash.
+`receipt.json` records the checks and each PNG's hash. It also records the source commit: the capture refuses uncommitted `src/` or `scripts/` (`sourceClean`) and records the hash of each served or imported source file (`sourceFiles`).
 
 Reproduce with `scripts/manual/request-context-uncertain-m3963/capture.mts`:
 
