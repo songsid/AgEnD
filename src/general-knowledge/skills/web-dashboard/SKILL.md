@@ -804,7 +804,7 @@ send is never retried automatically, and an operation ID no longer retained afte
 
 Sections (`/settings/<section>`, #2347), in two groups. **You**: **Preferences**, **Look**. **Fleet**: **Agents**,
 **Runtime** (Windows computers), **Shared agent settings**, **Notifications**, **Chat & connections**, **Web dashboard**,
-**Access & security**, **Hub**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
+**Access & security** (request-based approvals: `concepts`), **Hub**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
 `web`, `windows-cli`) lead to the new sections. **Hub** is AgEnD Hub's own section: load the `hub` skill. **Search settings** (top of the sections, **/**;
 also Ctrl K → Settings) finds a setting by name, `fleet.yaml` key or synonym in either language and goes to the field.
 Header: version, **Setup wizard**, **Help**.

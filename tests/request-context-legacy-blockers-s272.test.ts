@@ -13,7 +13,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 function blockersWith(shadow: { complete: boolean; tickets: Array<{ id: string; disposition: string; sha256?: string | null }>; blockers: Array<{ id: string; reason: string }> }, deliveries: EarlierDelivery[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "s272-")); dirs.push(dir);
-  const host = { dataDir: dir, fleetConfig: { instances: {} }, classicChannels: null, daemons: new Map(), requestContextCutoverErrors: [],
+  const host = { requestContextUncertainGroups: (FleetManager.prototype as any).requestContextUncertainGroups, dataDir: dir, fleetConfig: { instances: {} }, classicChannels: null, daemons: new Map(), requestContextCutoverErrors: [],
     requestContextPendingWork: { count: () => 0 }, requestContextShadow: () => shadow,
     captureRequestContextRuntimeSet: () => ({ advertised: () => [], labels: () => [] }),
     deliveryOutbox: { requestContextInstallation: () => ({ read: () => null }), requestContextControlInventory: () => ({ deliveries }),
@@ -51,13 +51,14 @@ describe("S-272: earlier tickets before the first On, by what settles them", () 
       { id: "legacy-unsettled", kind: "legacy", labels: ["R8"] },
     ]);
   });
-  it("M-3897: earlier deliveries by state: queued/retry_wait each get Withdraw; being sent waits; uncertain gets its own image-bound Acknowledge", () => {
+  it("M-3897: earlier deliveries by state: queued/retry_wait each get Withdraw; being sent waits; uncertain gets an image-bound Acknowledge", () => {
     const d = (id: string, state: string) => ({ id, source: "lead", target: "worker", root: null, state });
     expect(blockersWith({ complete: true, tickets: [], blockers: [] }, [d("q1", "queued"), d("r1", "retry_wait"), d("s1", "submission_started"), d("u1", "uncertain"), { ...d("x1", "queued"), root: "r" }])).toEqual([
       { id: "legacy-withdraw:q1", kind: "legacy", labels: ["lead → worker"], action: "withdraw" },
       { id: "legacy-withdraw:r1", kind: "legacy", labels: ["lead → worker"], action: "withdraw" },
       { id: "legacy-deliveries", kind: "legacy", labels: ["lead → worker"] },
-      { id: `legacy-uncertain:u1:${requestContextDigest(d("u1", "uncertain"))}`, kind: "legacy", labels: ["lead → worker"], action: "acknowledge" },
+      // M-3963: grouped per pair; the id binds each member's exact image.
+      { id: `legacy-uncertain:${requestContextDigest(["lead", "worker"]).slice(0, 16)}:${requestContextDigest([["u1", requestContextDigest(d("u1", "uncertain"))]])}`, kind: "legacy", labels: ["lead → worker"], count: 1, action: "acknowledge" },
     ]);
   });
   it("M-3896: ticket-bound uncertainty is settled by its Retire, without a second Acknowledge", () => {
