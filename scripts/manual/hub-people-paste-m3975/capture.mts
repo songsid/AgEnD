@@ -84,6 +84,8 @@ try{
    await picker.locator('.hub-paste-find').click();await picker.locator('.hub-paste-add').waitFor();
    const count=await picker.locator('.hub-paste-count').innerText();receipt.counts=receipt.counts??{};receipt.counts[tag]=count;
    check(`${tag} the review counts`,c.lang==='en'?count==='3 ready · 3 to choose · 1 not found':count==='可新增 3 人 · 待選擇 3 筆 · 找不到 1 筆');
+   const xs=await picker.evaluate((el:HTMLElement)=>({pick:el.querySelector('.hub-paste-pick-head .chip-btn')?.getBoundingClientRect().right,row:el.querySelector('.hub-paste-none > .chip-btn')?.getBoundingClientRect().right}));
+   receipt.geometry.push({tag,name:'remove-buttons',...xs});check(`${tag} every × lines up at the right`,!!xs.pick&&!!xs.row&&Math.abs(xs.pick-xs.row)<=2);
    await fits('team-paste-review',picker);await shot('team-paste-review',picker);
    await picker.locator('.hub-paste-possible input[type=checkbox]').first().check();await picker.locator('.hub-paste-choose input[type=radio]').first().check();
    await picker.locator('.hub-paste-add').click();

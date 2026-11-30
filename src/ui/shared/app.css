@@ -1141,14 +1141,15 @@ html.lb-open .scroller { overflow: hidden; }
 .hub-paste-row > .chip-btn { flex: 0 0 auto; align-self: flex-start; }
 .hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] { width: 18px; height: 18px; min-width: 0; min-height: 0; flex: 0 0 auto; margin: 2px 8px 0 0; padding: 0; accent-color: var(--accent); }
 .hub-paste-detail { display: block; }
-.hub-paste-choose-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.hub-paste-pick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
 :lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .hub-paste-already { opacity: .65; }
 .hub-paste-entry { color: var(--text-3); }
-.hub-paste-choose { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; min-width: 0; }
+.hub-paste-pick { display: grid; gap: 4px; min-width: 0; }
+.hub-paste-rows { font-size: var(--fs-sm); }
 .hub-paste-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.hub-paste .note, .hub-paste .err, .hub-paste-choose-head { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-paste .note, .hub-paste .err, .hub-paste-pick-head { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 /* M-3975: Administration → People search. zh words stay whole (a line breaks at punctuation), and no lone last word. */
 .hub-people-index p { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .hub-people-index .hub-people-index-lead, .hub-people-index .hub-people-index-status { color: var(--text); }

@@ -129,7 +129,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
             onChange=${e => set(r.key, e.target.checked ? r.candidates[0].id : null)} />
             <span>${r.match === "possible" || r.entry.normalize("NFKC").toLowerCase() !== r.candidates[0].name.normalize("NFKC").toLowerCase() ? html`<span class="hub-paste-entry">${r.entry} → </span>` : null}${line(r.candidates[0])}
             ${r.match === "possible" ? html`<small class="note hub-paste-detail">${tp("possible")}</small>` : null}</span></label>`
-        : r.match === "choose" ? html`<div class="hub-paste-choose" role="radiogroup" aria-labelledby=${`${id}-${r.key}-h`}><div class="hub-paste-choose-head"><span id=${`${id}-${r.key}-h`}><span class="hub-paste-entry">${r.entry}</span> · ${tp("many", r.candidates.length)}</span>${remove(r)}</div>
+        : r.match === "choose" ? html`<div class="hub-paste-pick" role="radiogroup" aria-labelledby=${`${id}-${r.key}-h`}><div class="hub-paste-pick-head"><span id=${`${id}-${r.key}-h`}><span class="hub-paste-entry">${r.entry}</span> · ${tp("many", r.candidates.length)}</span>${remove(r)}</div>
             ${r.candidates.map(c => html`<label class="check" key=${c.id}><input type="radio" name=${`${id}-${r.key}`} checked=${r.ticked === c.id} disabled=${disabled || busy}
               aria-label=${tp("pick", label(c))} onChange=${() => set(r.key, c.id)} /><span>${line(c)}</span></label>`)}</div>`
         : html`<span class="hub-paste-person"><span class="hub-paste-entry">${r.entry}</span> · <span class="note">${tp("notFound")}</span></span>`}
