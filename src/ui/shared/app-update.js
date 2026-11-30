@@ -73,7 +73,7 @@ const LATER_HUB_KEY = "agend_update_later_hub", LATER_HUB_MS = 24 * 60 * 60 * 10
  * tab was loaded on (the first answer's): a later answer naming another one means this tab runs the old page.
  */
 export const updateStore = createStore({ info: null, loadedVersion: null, skew: 0, starting: false, later: remembered(LATER_KEY),
-  dismissed: remembered(DISMISSED_KEY), reloadDismissed: null, log: null, laterHub: remembered(LATER_HUB_KEY), cardOpen: false });
+  dismissed: remembered(DISMISSED_KEY), reloadDismissed: null, log: null, laterHub: remembered(LATER_HUB_KEY), cardOpen: false, cardAsking: false });
 // #4487 review P2: AgEnD's own update item (a failure, or can't update here) counts in Needs you like any other — its badge,
 // the tab's and the page's count and empty state read it from appStore (app-shell.js needsCount; panel-needs.js).
 updateStore.subscribe((st) => { const n = updateAttention(st && st.info) ? 1 : 0; if ((appStore.get().updateNeeds || 0) !== n) appStore.set({ updateNeeds: n }); });
@@ -271,9 +271,9 @@ function LogDialog() {
 /** M-3967: the card opened by a web chat's /update. It closes by itself once the card has nothing to show (updating, done). */
 function CardDialog() {
   const s = useStore(updateStore);
-  const line = s.cardOpen && s.info ? cardLine(s.info, { Line, busy: s.starting, deps: cardDeps, full: true }) : null;
-  useEffect(() => { if (s.cardOpen && !line) updateStore.set({ cardOpen: false }); }, [s.cardOpen, !line]);
-  if (!s.cardOpen || !line) return null;
+  const line = s.cardOpen && s.info ? cardLine(s.info, { Line, busy: s.starting, deps: dialogDeps, full: true }) : null;
+  useEffect(() => { if (s.cardOpen && !line && !s.cardAsking) updateStore.set({ cardOpen: false }); }, [s.cardOpen, !line]);
+  if (!s.cardOpen || !line || s.cardAsking) return null;
   const close = () => updateStore.set({ cardOpen: false });
   return html`<${Dialog} title=${t("update.cardTitle")} wide onClose=${close}
     actions=${html`<button type="button" class="btn" onClick=${close}>${t("app.close")}</button>`}>
@@ -338,3 +338,5 @@ export function UpdateLine() {
 /** M-3770 1.4: what update-card-ui.js needs from this module, passed in (it never imports this one). */
 export const cardDeps = { refresh: () => refreshUpdate(), setInfo: (info) => updateStore.set({ info }), getInfo: () => updateStore.get().info,
   setStarting: (starting) => updateStore.set({ starting }) };
+/** M-3967: the card's dialog steps aside while its own question (Update now, Pick a time) is open, and comes back after a Cancel. */
+const dialogDeps = { ...cardDeps, asking: (open, answered = false) => updateStore.set(open ? { cardAsking: true } : { cardAsking: false, ...(answered ? { cardOpen: false } : {}) }) };

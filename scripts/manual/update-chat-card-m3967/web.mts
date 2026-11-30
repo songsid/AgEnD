@@ -69,7 +69,7 @@ for (const c of matrix("desk-light-en,desk-dark-zh-TW,phone-dark-zh-TW,phone-lig
     await page.waitForSelector("dialog.dlg[open] .update-card-dialog", { timeout: 15000 }).catch(() => {});
     let d = await inDialog(page);
     check(`${tag} 1: /update opened the card in a dialog, after a fresh check`, !!d && fm.updateCheckNow.lastAt > checksBefore, d);
-    check(`${tag} 1: the card's words and its buttons`, !!d && d.text.includes(NEXT) && [W(zh, "Update when idle", "閒置時更新"), W(zh, "Pick a time", "選個時間"), W(zh, "Not now", "先不要")].every((x) => d.buttons.includes(x)), d);
+    check(`${tag} 1: the card's words and its buttons, Update now first (the user's ask)`, !!d && d.text.includes(NEXT) && d.buttons.slice(0, 4).join("|") === [W(zh, "Update now", "立即更新"), W(zh, "Update when idle", "閒置時更新"), W(zh, "Pick a time", "選個時間"), W(zh, "Not now", "先不要")].join("|"), d);
     check(`${tag} 1: the composer is empty (nothing sent to General)`, (await page.locator(".composer textarea").inputValue()) === "", null);
     if (phone) check(`${tag} 1: 44 px buttons`, !!d && d.heights.every((h: number) => h >= 44), d?.heights);
     const sc = await scroll(page); check(`${tag} 1: no sideways scroll`, sc.s <= sc.w, sc);
@@ -82,9 +82,14 @@ for (const c of matrix("desk-light-en,desk-dark-zh-TW,phone-dark-zh-TW,phone-lig
     e = await edges(page); check(`${tag} 2: words and buttons share a left edge past the spinner; buttons under the words`, !!e && Math.abs(e.words - e.buttons) <= 1 && e.under, e);
     await shot(page, `${tag}-2-waiting`);
     await page.locator("dialog.dlg[open] .update-card-dialog button", { hasText: W(zh, "Update now", "立即更新") }).click(); await page.waitForTimeout(700);
-    const q = await page.evaluate(`[...document.querySelectorAll("dialog.dlg[open]")].map((x) => x.innerText).join("\\n---\\n")`) as string;
-    check(`${tag} 3: Update now asks once, naming how many work`, q.includes(W(zh, "3 agents are working", "有 3 個 Agent 正在工作")), q.slice(0, 400));
+    const q = await page.evaluate(`[...document.querySelectorAll("dialog.dlg[open]")].map((x) => x.innerText)`) as string[];
+    check(`${tag} 3: one dialog at a time (the card's stepped aside)`, q.length === 1, q);
+    check(`${tag} 3: Update now asks once in the chat card's words, naming the version and who works`, (q[0] ?? "").includes(W(zh, `Update AgEnD to ${NEXT} now?`, `現在就把 AgEnD 更新到 ${NEXT}？`))
+      && (q[0] ?? "").includes(W(zh, "3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.", "有 3 個 Agent 正在工作（Example helper、Sample writer，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。")), q);
     await shot(page, `${tag}-3-update-now`);
+    // Cancel: the card's dialog is back, unchanged.
+    await page.locator("dialog.dlg[open] button", { hasText: W(zh, "Cancel", "取消") }).last().click(); await page.waitForTimeout(600);
+    check(`${tag} 3: Cancel brings the card back; nothing started`, !!(await inDialog(page)) && launches.length === 0, await inDialog(page));
     check(`${tag}: no page errors`, errors.length === 0, errors);
   } finally { await ctx.close(); }
 }

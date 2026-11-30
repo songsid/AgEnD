@@ -654,6 +654,7 @@ It leaves alone the colours people picked for agents, installed mods, uploaded e
 When a new AgEnD version is out on your install's line, a fleet admin gets **one update card for the fleet** (M-3770). The same card is on the web's top line, in **Settings → Advanced → Version and update**, and as a message in General's chat topic; answering it in one place answers it everywhere. A newer version edits the same card. Guests and agents can't update.
 
 - **AgEnD *X* is ready.** and one line that says only what is true on this machine. On a service install: "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*." (best effort: the package and its service unit are put back, not AgEnD's data).
+- **Update now** asks once, naming the agents at work, then updates right away.
 - **Update when idle** waits until no agent is working, then restarts AgEnD for a few minutes, and the agents carry on. While it waits, the card names who it waits for, with **Update now**, **Pick a time** and **Cancel**. If the agents stay busy past the longest wait (24 h by default), the card asks again.
 - **Pick a time**: tonight, tomorrow morning, or a day and time in the next 7 days. It still waits for idle then. Only offered where AgEnD can update itself.
 - **Not now** is one answer for the whole fleet: the card comes back a week later, whatever versions come out meanwhile. To stop offers, pin a version.

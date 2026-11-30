@@ -24,7 +24,7 @@ register("updatecard", {
     scheduled: "Updating to {0} at {1}, when your agents are idle.", notNowUntil: "You chose Not now. The card comes back on {0}.",
     waitingShort: "AgEnD updates when idle", scheduledShort: "AgEnD updates {0}", foldOpen: "Change", foldClose: "Hide",
     starting: "Starting the update to {0}…", cantTitle: "AgEnD can't update itself on this machine.",
-    nowTitle: "Update now?", nowBody: "{0} agents are working. They stop for a few minutes while AgEnD restarts, then pick up where they were.",
+    nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts, then pick up where they were.",
     nowBodyIdle: "AgEnD restarts for a few minutes; your agents pick up where they were.", nowGo: "Update now",
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
@@ -90,7 +90,7 @@ register("updatecard", {
     scheduled: "排定在 {1}，等 Agent 閒置後更新到 {0}。", notNowUntil: "你選了「先不要」，{0} 會再提醒。",
     waitingShort: "AgEnD 閒置時更新", scheduledShort: "AgEnD {0} 更新", foldOpen: "變更", foldClose: "收起",
     starting: "正在開始更新到 {0}…", cantTitle: "AgEnD 無法在這台機器上自行更新。",
-    nowTitle: "立即更新？", nowBody: "有 {0} 個 Agent 正在工作。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。",
+    nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。",
     nowBodyIdle: "AgEnD 會重新啟動幾分鐘，Agent 之後從原處繼續。", nowGo: "立即更新",
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
@@ -335,10 +335,18 @@ export async function answerCard(body, { refresh, setInfo, getInfo }) {
   return { ok: false };
 }
 
-/** Update now: one question naming how many agents work now (the card's waitingFor), then the answer. */
+/**
+ * Update now: one question naming the version and the agents at work (the card's waitingFor, or its working while nothing
+ * waits) — M-3967: the chat card's words exactly — then the answer. `deps.asking(true|false)` lets a dialog that holds the
+ * card step aside while the question is open (no dialog over a dialog).
+ */
 export async function updateNow(info, deps) {
-  const busy = info && info.card && Array.isArray(info.card.waitingFor) ? info.card.waitingFor.length : 0;
-  const yes = await confirmDialog({ title: tc("nowTitle"), confirmLabel: tc("nowGo"), message: busy ? tc("nowBody", busy) : tc("nowBodyIdle") });
+  const c = info && info.card;
+  const names = c && Array.isArray(c.waitingFor) && c.waitingFor.length ? c.waitingFor : c && Array.isArray(c.working) ? c.working : [];
+  if (deps && typeof deps.asking === "function") deps.asking(true);
+  const yes = await confirmDialog({ title: tc("nowTitle", c ? c.version : ""), confirmLabel: tc("nowGo"),
+    message: names.length ? tc("nowBody", names.length, namesShown(names)) : tc("nowBodyIdle") });
+  if (deps && typeof deps.asking === "function") deps.asking(false, yes);
   if (!yes) return { ok: false };
   return answerCard({ action: "now", confirm: "update-agend" }, deps);
 }
@@ -386,7 +394,9 @@ export function PickTimeHost() {
   </${Dialog}>`;
 }
 export async function pickTime(deps) {
+  if (deps && typeof deps.asking === "function") deps.asking(true);
   const at = await pickTimeDialog();
+  if (deps && typeof deps.asking === "function") deps.asking(false, !!at);
   if (!at) return { ok: false };
   return answerCard({ action: "pick-time", at }, deps);
 }
@@ -413,7 +423,8 @@ export function cardActions(info, deps) {
   const later = act("not-now", tc("notNow"), () => answerCard({ action: "not-now" }, deps));
   const cancel = act("cancel", tc("cancel"), () => answerCard({ action: "cancel" }, deps));
   const now = act("now", tc("updateNow"), () => updateNow(info, deps));
-  if (c.state === "offered") return [press && whenIdle, sched && pick, later].filter(Boolean);
+  // M-3967 (the user): an offer has Update now too, first, as the chat card does; Update when idle stays the filled one.
+  if (c.state === "offered") return [press && now, press && whenIdle, sched && pick, later].filter(Boolean);
   if (c.state === "not-now") return [press && whenIdle, sched && pick].filter(Boolean);
   if (c.state === "waiting-idle") return [press && now, sched && pick, cancel].filter(Boolean);
   if (c.state === "scheduled") return [press && now, cancel].filter(Boolean);
