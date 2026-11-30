@@ -6,25 +6,25 @@
       "components": [
         {
           "type": 2,
-          "custom_id": "update-card:1761b0b5ae40365f22148ca42f759b30:now",
+          "custom_id": "update-card:8b7d0b0823ad2c699696f65fe5cdcb05:now",
           "label": "立即更新",
           "style": 2
         },
         {
           "type": 2,
-          "custom_id": "update-card:1761b0b5ae40365f22148ca42f759b30:when-idle",
+          "custom_id": "update-card:8b7d0b0823ad2c699696f65fe5cdcb05:when-idle",
           "label": "閒置時更新",
           "style": 2
         },
         {
           "type": 2,
-          "custom_id": "update-card:1761b0b5ae40365f22148ca42f759b30:tonight",
+          "custom_id": "update-card:8b7d0b0823ad2c699696f65fe5cdcb05:tonight",
           "label": "今晚",
           "style": 2
         },
         {
           "type": 2,
-          "custom_id": "update-card:1761b0b5ae40365f22148ca42f759b30:not-now",
+          "custom_id": "update-card:8b7d0b0823ad2c699696f65fe5cdcb05:not-now",
           "label": "先不要",
           "style": 2
         }

@@ -8,19 +8,19 @@
         [
           {
             "text": "立即更新",
-            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:now"
+            "callback_data": "update-card:e1f986a8c748e8c3055ed38a35310abb:now"
           },
           {
             "text": "閒置時更新",
-            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:when-idle"
+            "callback_data": "update-card:e1f986a8c748e8c3055ed38a35310abb:when-idle"
           },
           {
             "text": "今晚",
-            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:tonight"
+            "callback_data": "update-card:e1f986a8c748e8c3055ed38a35310abb:tonight"
           },
           {
             "text": "先不要",
-            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:not-now"
+            "callback_data": "update-card:e1f986a8c748e8c3055ed38a35310abb:not-now"
           }
         ]
       ]
@@ -35,19 +35,19 @@
         [
           {
             "text": "立即更新",
-            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:now"
+            "callback_data": "update-card:eab7262e54f277f66ff75d3c4be09c20:now"
           },
           {
             "text": "閒置時更新",
-            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:when-idle"
+            "callback_data": "update-card:eab7262e54f277f66ff75d3c4be09c20:when-idle"
           },
           {
             "text": "今晚",
-            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:tonight"
+            "callback_data": "update-card:eab7262e54f277f66ff75d3c4be09c20:tonight"
           },
           {
             "text": "先不要",
-            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:not-now"
+            "callback_data": "update-card:eab7262e54f277f66ff75d3c4be09c20:not-now"
           }
         ]
       ]
@@ -62,11 +62,11 @@
         [
           {
             "text": "立即更新",
-            "callback_data": "update-now:c883be5701627c0ced28881a7de0818d:go"
+            "callback_data": "update-now:59dfb25e0a11bdb3f2d7f4968cb5e5b8:go"
           },
           {
             "text": "取消",
-            "callback_data": "update-now:c883be5701627c0ced28881a7de0818d:keep"
+            "callback_data": "update-now:59dfb25e0a11bdb3f2d7f4968cb5e5b8:keep"
           }
         ]
       ]
@@ -81,19 +81,19 @@
         [
           {
             "text": "立即更新",
-            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:now"
+            "callback_data": "update-card:7c27f421a16a3e4c5215ec5f1b5ab7b0:now"
           },
           {
             "text": "閒置時更新",
-            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:when-idle"
+            "callback_data": "update-card:7c27f421a16a3e4c5215ec5f1b5ab7b0:when-idle"
           },
           {
             "text": "今晚",
-            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:tonight"
+            "callback_data": "update-card:7c27f421a16a3e4c5215ec5f1b5ab7b0:tonight"
           },
           {
             "text": "先不要",
-            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:not-now"
+            "callback_data": "update-card:7c27f421a16a3e4c5215ec5f1b5ab7b0:not-now"
           }
         ]
       ]
@@ -108,11 +108,11 @@
         [
           {
             "text": "立即更新",
-            "callback_data": "update-card:3058785be8038699ac454c1cb3889b80:now"
+            "callback_data": "update-card:6e451a48d8fc3bbad896d701f4aaa727:now"
           },
           {
             "text": "取消",
-            "callback_data": "update-card:3058785be8038699ac454c1cb3889b80:cancel"
+            "callback_data": "update-card:6e451a48d8fc3bbad896d701f4aaa727:cancel"
           }
         ]
       ]
@@ -127,11 +127,11 @@
         [
           {
             "text": "立即更新",
-            "callback_data": "update-now:21bba7f89e3bba069722845d1ad5b08b:go"
+            "callback_data": "update-now:e0abf6f0fc96cf3c4c6f737b2ba52764:go"
           },
           {
             "text": "取消",
-            "callback_data": "update-now:21bba7f89e3bba069722845d1ad5b08b:keep"
+            "callback_data": "update-now:e0abf6f0fc96cf3c4c6f737b2ba52764:keep"
           }
         ]
       ]

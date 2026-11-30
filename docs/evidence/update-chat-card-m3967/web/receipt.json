@@ -1,5 +1,5 @@
 {
-  "sourceHead": "4a32c64d62d6f1f3f5a5e4b642b6b7cebfb3e615",
+  "sourceHead": "01e53da5757ee324523ffc29800b36563850203f",
   "dirty": [],
   "checks": [
     {
@@ -11,7 +11,7 @@
       "ok": true
     },
     {
-      "name": "desk-light-en 1: the card's words and its buttons",
+      "name": "desk-light-en 1: the card's words and its buttons, Update now first (the user's ask)",
       "ok": true
     },
     {
@@ -20,6 +20,10 @@
     },
     {
       "name": "desk-light-en 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: every button whole on screen",
       "ok": true
     },
     {
@@ -35,7 +39,15 @@
       "ok": true
     },
     {
-      "name": "desk-light-en 3: Update now asks once, naming how many work",
+      "name": "desk-light-en 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: Cancel brings the card back; nothing started",
       "ok": true
     },
     {
@@ -51,7 +63,7 @@
       "ok": true
     },
     {
-      "name": "desk-dark-zh-TW 1: the card's words and its buttons",
+      "name": "desk-dark-zh-TW 1: the card's words and its buttons, Update now first (the user's ask)",
       "ok": true
     },
     {
@@ -60,6 +72,10 @@
     },
     {
       "name": "desk-dark-zh-TW 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: every button whole on screen",
       "ok": true
     },
     {
@@ -75,7 +91,15 @@
       "ok": true
     },
     {
-      "name": "desk-dark-zh-TW 3: Update now asks once, naming how many work",
+      "name": "desk-dark-zh-TW 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 3: Cancel brings the card back; nothing started",
       "ok": true
     },
     {
@@ -91,7 +115,7 @@
       "ok": true
     },
     {
-      "name": "phone-light-en 1: the card's words and its buttons",
+      "name": "phone-light-en 1: the card's words and its buttons, Update now first (the user's ask)",
       "ok": true
     },
     {
@@ -107,6 +131,10 @@
       "ok": true
     },
     {
+      "name": "phone-light-en 1: every button whole on screen",
+      "ok": true
+    },
+    {
       "name": "phone-light-en 1: words and buttons share a left edge; buttons under the words",
       "ok": true
     },
@@ -119,7 +147,15 @@
       "ok": true
     },
     {
-      "name": "phone-light-en 3: Update now asks once, naming how many work",
+      "name": "phone-light-en 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: Cancel brings the card back; nothing started",
       "ok": true
     },
     {
@@ -135,7 +171,7 @@
       "ok": true
     },
     {
-      "name": "phone-dark-zh-TW 1: the card's words and its buttons",
+      "name": "phone-dark-zh-TW 1: the card's words and its buttons, Update now first (the user's ask)",
       "ok": true
     },
     {
@@ -151,6 +187,10 @@
       "ok": true
     },
     {
+      "name": "phone-dark-zh-TW 1: every button whole on screen",
+      "ok": true
+    },
+    {
       "name": "phone-dark-zh-TW 1: words and buttons share a left edge; buttons under the words",
       "ok": true
     },
@@ -163,7 +203,15 @@
       "ok": true
     },
     {
-      "name": "phone-dark-zh-TW 3: Update now asks once, naming how many work",
+      "name": "phone-dark-zh-TW 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: Cancel brings the card back; nothing started",
       "ok": true
     },
     {
@@ -178,52 +226,52 @@
   "pictures": [
     {
       "path": "m3967-desk-light-en-1-card.png",
-      "sha256": "3af22cac3b4706ce5f7d37c647b55151de2bdedb96d7745c27beb864b36dcca3"
+      "sha256": "5f32939c66f3a4ee473049be8e83fbd296f62ffabe33ff7cbae03415255b02ee"
     },
     {
       "path": "m3967-desk-light-en-2-waiting.png",
-      "sha256": "ace4245201adc1d0f91e34a7a421eddfb1fc55b4a107fe0c4ffb1a256125700a"
+      "sha256": "9a93169b39093c2dba7abaf5e40c8fdde758ce5f2734054d695bb3b5a29a66aa"
     },
     {
       "path": "m3967-desk-light-en-3-update-now.png",
-      "sha256": "7d44e49679fd260e707ce358e0e38b3011966fbb05e53e30155609001c9368c1"
+      "sha256": "554f5d0a52495c6c373cf97eb9e4aa2709fe290cc55d0a34122cda98d637a45d"
     },
     {
       "path": "m3967-desk-dark-zh-TW-1-card.png",
-      "sha256": "fdb4c0638d639b79f6b78a6f99938819af55c04d36c47d4c689a523255f11416"
+      "sha256": "b044833827d83bfc7b5ee27125832344fc4d235a8c356c790008a7bec26b00ec"
     },
     {
       "path": "m3967-desk-dark-zh-TW-2-waiting.png",
-      "sha256": "0b2a831cfa542998d7271c6524db23f54efbb86d6443d9c297f998f34d3f2127"
+      "sha256": "afcc7fe3cf62cd077f9236ad2245bc56ffb58937148ba0e3a23b592fc82e05c8"
     },
     {
       "path": "m3967-desk-dark-zh-TW-3-update-now.png",
-      "sha256": "1482d07f76a2c5ede81ff3c3cb3e549c4ec43508d7ac16a4f253109693a607a4"
+      "sha256": "32c2b4336e4cd85b6b5097443c99ed16f5587a10d961186cc4fdf6b45f9091aa"
     },
     {
       "path": "m3967-phone-light-en-1-card.png",
-      "sha256": "0b8fe5a22a0417e5c2522c78db03687d1407997d636bcf739522e76cdf1d3b20"
+      "sha256": "2b7a41552a0da9a7ff5a0dbe31c5ec24751c899bc9f32dab7281204b192150ae"
     },
     {
       "path": "m3967-phone-light-en-2-waiting.png",
-      "sha256": "c64dbcb5b0a811f35310385f1a2c70a0092e81a604b0a269c52d32ab59094d37"
+      "sha256": "f91086ba4de2fe30717af5b0bc80d9dc0d70384c00177440dcffc95d4af7f68f"
     },
     {
       "path": "m3967-phone-light-en-3-update-now.png",
-      "sha256": "a554d6d1d698fc9b8e0e7051aafec15ddee5eaa3f72bc71c94f203b9331a449e"
+      "sha256": "25d824461d85ec96c9c83888d8f7d13901073f79aa19c1315875b16eff57330e"
     },
     {
       "path": "m3967-phone-dark-zh-TW-1-card.png",
-      "sha256": "b80cdbe7fab5c0945d7b06cda9593af50bd2af7174075d54fe776d8d8361c0ad"
+      "sha256": "0afca37c214ce05971ea0922db41a9ec16cbe984c0cddf7341903dcf0c764c1f"
     },
     {
       "path": "m3967-phone-dark-zh-TW-2-waiting.png",
-      "sha256": "c47428c74bdc44872e91fe2409e184044128b58b05fa1f03fb4dd2ec9a86dfe4"
+      "sha256": "0fa4b1609c754a5b73ee25759495a246b0b8f601d01464f45cc363ec3dfe5954"
     },
     {
       "path": "m3967-phone-dark-zh-TW-3-update-now.png",
-      "sha256": "748693a7ac5e153a29051bd1c9e4122769408f5411eb2a93a3c6f7b31f57c432"
+      "sha256": "7655d3ea47d57b9b2c1d57cd344d9bdaee8276f0c82a4d142b669df6f3cc487e"
     }
   ],
-  "summary": "43/43"
+  "summary": "55/55"
 }

@@ -1,6 +1,6 @@
 # M-3967: /update and the update card in chat — what Telegram and Discord are sent
 
-Source `4a32c64d62d6f1f3f5a5e4b642b6b7cebfb3e615` (src clean: true). Real FleetManager; the real Telegram adapter over a fake transport (its exact API payloads); Discord's buttons from the real `buttonRows()`.
+Source `01e53da5757ee324523ffc29800b36563850203f` (src clean: true). Real FleetManager; the real Telegram adapter over a fake transport (its exact API payloads); Discord's buttons from the real `buttonRows()`.
 
 ## en
 ### General's card (the daily check)

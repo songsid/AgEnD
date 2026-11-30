@@ -6,25 +6,25 @@
       "components": [
         {
           "type": 2,
-          "custom_id": "update-card:636c328ee6d66f1a970f89efbebad23a:now",
+          "custom_id": "update-card:e6343e703402119d0c3308dc789d6adf:now",
           "label": "Update now",
           "style": 2
         },
         {
           "type": 2,
-          "custom_id": "update-card:636c328ee6d66f1a970f89efbebad23a:when-idle",
+          "custom_id": "update-card:e6343e703402119d0c3308dc789d6adf:when-idle",
           "label": "Update when idle",
           "style": 2
         },
         {
           "type": 2,
-          "custom_id": "update-card:636c328ee6d66f1a970f89efbebad23a:tonight",
+          "custom_id": "update-card:e6343e703402119d0c3308dc789d6adf:tonight",
           "label": "Tonight",
           "style": 2
         },
         {
           "type": 2,
-          "custom_id": "update-card:636c328ee6d66f1a970f89efbebad23a:not-now",
+          "custom_id": "update-card:e6343e703402119d0c3308dc789d6adf:not-now",
           "label": "Not now",
           "style": 2
         }

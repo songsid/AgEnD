@@ -8,19 +8,19 @@
         [
           {
             "text": "Update now",
-            "callback_data": "update-card:b90a2edfec9a985a06ccaf643fe09e24:now"
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:now"
           },
           {
             "text": "Update when idle",
-            "callback_data": "update-card:b90a2edfec9a985a06ccaf643fe09e24:when-idle"
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:when-idle"
           },
           {
             "text": "Tonight",
-            "callback_data": "update-card:b90a2edfec9a985a06ccaf643fe09e24:tonight"
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:tonight"
           },
           {
             "text": "Not now",
-            "callback_data": "update-card:b90a2edfec9a985a06ccaf643fe09e24:not-now"
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:not-now"
           }
         ]
       ]
@@ -35,19 +35,19 @@
         [
           {
             "text": "Update now",
-            "callback_data": "update-card:bdd45e6dbaff66169c8bfde50bae76bc:now"
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:now"
           },
           {
             "text": "Update when idle",
-            "callback_data": "update-card:bdd45e6dbaff66169c8bfde50bae76bc:when-idle"
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:when-idle"
           },
           {
             "text": "Tonight",
-            "callback_data": "update-card:bdd45e6dbaff66169c8bfde50bae76bc:tonight"
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:tonight"
           },
           {
             "text": "Not now",
-            "callback_data": "update-card:bdd45e6dbaff66169c8bfde50bae76bc:not-now"
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:not-now"
           }
         ]
       ]
@@ -62,11 +62,11 @@
         [
           {
             "text": "Update now",
-            "callback_data": "update-now:62468ad3f05c91dbfe7a0d7c664917f1:go"
+            "callback_data": "update-now:68b1529642f9dad1f14235734e5f7ceb:go"
           },
           {
             "text": "Cancel",
-            "callback_data": "update-now:62468ad3f05c91dbfe7a0d7c664917f1:keep"
+            "callback_data": "update-now:68b1529642f9dad1f14235734e5f7ceb:keep"
           }
         ]
       ]
@@ -81,19 +81,19 @@
         [
           {
             "text": "Update now",
-            "callback_data": "update-card:5ebf7004709f5191a0ab0035ba0c769a:now"
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:now"
           },
           {
             "text": "Update when idle",
-            "callback_data": "update-card:5ebf7004709f5191a0ab0035ba0c769a:when-idle"
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:when-idle"
           },
           {
             "text": "Tonight",
-            "callback_data": "update-card:5ebf7004709f5191a0ab0035ba0c769a:tonight"
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:tonight"
           },
           {
             "text": "Not now",
-            "callback_data": "update-card:5ebf7004709f5191a0ab0035ba0c769a:not-now"
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:not-now"
           }
         ]
       ]
@@ -108,11 +108,11 @@
         [
           {
             "text": "Update now",
-            "callback_data": "update-card:568aa4ef47df92be7ab51e70a3dc6953:now"
+            "callback_data": "update-card:1db83fbd079b9409a45e78547d762e7f:now"
           },
           {
             "text": "Cancel",
-            "callback_data": "update-card:568aa4ef47df92be7ab51e70a3dc6953:cancel"
+            "callback_data": "update-card:1db83fbd079b9409a45e78547d762e7f:cancel"
           }
         ]
       ]
@@ -127,11 +127,11 @@
         [
           {
             "text": "Update now",
-            "callback_data": "update-now:b6e6d71e11c22dbe64442fd6dc074015:go"
+            "callback_data": "update-now:195d390ca9fb0865a584cc2eec3b0034:go"
           },
           {
             "text": "Cancel",
-            "callback_data": "update-now:b6e6d71e11c22dbe64442fd6dc074015:keep"
+            "callback_data": "update-now:195d390ca9fb0865a584cc2eec3b0034:keep"
           }
         ]
       ]
