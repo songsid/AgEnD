@@ -79,8 +79,13 @@ export function HubAssistantAdmin({ client }) {
     ${running.length ? html`<div class="hub-rows">${running.map(row => html`<div class="s-row hub-row" key=${row.roomId}><span class="hub-row-text"><strong title=${row.roomName}>${row.roomName}</strong><small class="note">${hroom("lastUsed")} · ${dateTimeText(row.lastUsed, { dateStyle: "short", timeStyle: "short", hour12: false })}</small></span>
       <span class=${`tag ${row.state === "failed" ? "warn" : ""}`}>${stateWord(row.state)}</span><button type="button" class="btn btn-sm" disabled=${busy || row.state === "stopping"} onClick=${() => stop(row.roomId)}>${hroom("stop")}</button></div>`)}</div>` : html`<p class="note">${ha("noneRunning")}</p>`}
   </section>
-  <section class="card" aria-label=${hroom("usage")}><h3>${hroom("usage")}</h3><p class="note">${hroom("usageLead")}</p>
-    ${usage?.ok ? html`<div class="s-row note"><span>${ha("day")}</span><span>${ha("answers")}</span></div><div class="hub-rows">${usage.days.map(row => html`<div class="s-row" key=${row.day}><time datetime=${row.day}>${new Date(`${row.day}T00:00:00Z`).toLocaleDateString(undefined, { month: "numeric", day: "numeric", timeZone: "UTC" })}</time><strong>${row.count}</strong></div>`)}</div><p>${hroom("aiAccount")} · <span class="tag">${quotaWord(usage.quota?.band)}</span></p>
-      ${usage.note === "usage-not-saved" ? html`<p class="note" role="status">${ha("usageNotSaved")}</p>` : null}` : html`<${ErrorState} message=${ha("usageFailed")} onRetry=${() => load(false)} />`}
+  <section class="card hub-assistant-usage" aria-label=${hroom("usage")}><h3>${hroom("usage")}</h3><p class="note">${hroom("usageLead")}</p>
+    ${!usage?.ok ? html`<${ErrorState} message=${ha("usageFailed")} onRetry=${() => load(false)} />`
+      // M-3957: an assistant that is off and never answered has nothing to count; seven 0 rows read as "the Hub is unused".
+      : !view.enabled && usage.days.every(row => !row.count) ? html`<p class="note" role="status">${ha("usageOff")}</p>`
+      : html`<table><thead><tr><th scope="col">${ha("day")}</th><th scope="col" class="n">${ha("answers")}</th></tr></thead>
+        <tbody>${usage.days.map(row => html`<tr key=${row.day}><td><time datetime=${row.day}>${new Date(`${row.day}T00:00:00Z`).toLocaleDateString(undefined, { month: "numeric", day: "numeric", timeZone: "UTC" })}</time></td><td class="n">${row.count}</td></tr>`)}</tbody></table>
+      <p class="note">${hroom("aiAccount")} · <span class="tag">${quotaWord(usage.quota?.band)}</span></p>
+      ${usage.note === "usage-not-saved" ? html`<p class="note" role="status">${ha("usageNotSaved")}</p>` : null}`}
   </section>`;
 }

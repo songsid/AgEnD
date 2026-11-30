@@ -68,6 +68,18 @@
 .hub-join-groups .hub-row-text, .hub-group-hits .hub-row-text { flex: 1 1 12em; min-width: 0; }
 .hub-join-fleets { flex-direction: row; align-items: center; gap: var(--s-2); margin: 0; }
 .hub-join-fleets input { width: 4.5em; }
+/* M-3957: the subject (a long AD distinguished name) takes the row's first line and wraps; its controls share the line below,
+   on one centre line, Remove at its end. Before, the DN squeezed beside the controls and a phone clipped its last part. */
+.hub-join-groups > .s-row > .hub-row-text { flex: 1 1 100%; }
+.hub-join-groups .hub-group-dn { font-size: var(--fs-sm); white-space: normal; overflow-wrap: anywhere; }
+.hub-join-groups .check { display: inline-flex; align-items: center; gap: var(--s-1); margin: 0; }
+.hub-join-groups > .s-row > .btn { margin-inline-start: auto; }
+/* M-3957: the room assistant's daily answers — a compact two-column table, numbers right-aligned under their heading. */
+.hub-assistant-usage table { border-collapse: collapse; font-size: var(--fs-sm); min-width: 12rem; margin-top: var(--s-2); }
+.hub-assistant-usage th { text-align: left; font-weight: normal; color: var(--text-2); padding: var(--s-1) var(--s-5) var(--s-1) 0; border-bottom: 1px solid var(--border); }
+.hub-assistant-usage td { padding: var(--s-1) var(--s-5) var(--s-1) 0; border-bottom: 1px solid var(--border); }
+.hub-assistant-usage tr:last-child td { border-bottom: 0; }
+.hub-assistant-usage .n { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; }
 .hub-step-form { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; width: 100%; }
 .hub-step-form .field { margin: 0; flex: 1 1 14em; min-width: 14em; }   /* a phone: the button wraps under the field, never squeezing it */
 .hub-steps .hub-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: start; margin: 0; padding: 0; }

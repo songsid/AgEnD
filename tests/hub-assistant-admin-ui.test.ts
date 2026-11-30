@@ -74,6 +74,31 @@ describe("Hub room-assistant administration with the real shared UI", () => {
     } else expect(notes).not.toContain(language === "en" ? "Signed in." : "已登入");
   });
 
+  // M-3957: the Usage card counts only the room assistant's answers; on a Hub that never turned it on, seven 0 rows read as
+  // "this Hub has no activity" next to Overview's shared-agent counts. The title and lead say what is counted.
+  it.each(["en", "zh-TW"])("titles the usage card for the room assistant and points to Overview (%s)", async language => {
+    const { p } = await fixture(language), card = p.root.querySelector("section.hub-assistant-usage") as any;
+    expect(card.getAttribute("aria-label")).toBe(language === "en" ? "Room assistant usage" : "房間助理用量");
+    expect(card.textContent).toContain(language === "en" ? "Overview" : "「總覽」");
+    expect([...card.querySelectorAll("td.n")].map((cell: any) => cell.textContent)).toEqual(usage().days.map(row => String(row.count)));
+    expect(card.querySelector("th.n")?.textContent).toBe(language === "en" ? "Answers" : "回答次數");
+  });
+  it.each(["en", "zh-TW"])("shows one note instead of seven 0 rows while the assistant is off and has never answered (%s)", async language => {
+    const zero = { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" } };
+    const off = await fixture(language, { assistantSettings: async () => ({ ok: true, ...view(), enabled: false }), assistantUsage: async () => ({ ok: true, ...zero }) });
+    const card = off.p.root.querySelector("section.hub-assistant-usage") as any;
+    expect(card.querySelector("table")).toBeNull(); expect(card.querySelectorAll("time")).toHaveLength(0);
+    expect(card.textContent).toContain(language === "en" ? "The room assistant is off and has not answered anything yet." : "房間助理沒有開啟，還沒有回答過。");
+    expect(card.textContent).not.toContain(language === "en" ? "Quota status" : "額度");
+  });
+  // Off with answers from before it was turned off, or on with none yet: the daily counts stay.
+  it.each([["off with earlier answers", false, true], ["on with no answers yet", true, false]])("keeps the daily counts when the assistant is %s", async (_label, enabled, answered) => {
+    const counts = answered ? usage() : { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" } };
+    const { p } = await fixture("en", { assistantSettings: async () => ({ ok: true, ...view(), enabled }), assistantUsage: async () => ({ ok: true, ...counts }) });
+    expect(p.root.querySelectorAll("section.hub-assistant-usage td.n")).toHaveLength(7);
+    expect(p.root.textContent).not.toContain("The room assistant is off and has not answered anything yet.");
+  });
+
   it("saves the explicitly selected account and limits, without extra backend fields", async () => {
     const { p, c } = await fixture();
     change(p.root.querySelectorAll("select")[1], "team", "change");
