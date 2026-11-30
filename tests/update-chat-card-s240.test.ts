@@ -217,13 +217,13 @@ describe("M-3770 1.5: the update card in General's chat", () => {
       const id = g.alerts[0].choices.find((c: any) => c.id.endsWith(":when-idle")).id as string;
       await f.fm.handleUpdateCardCallback({ callbackData: id, userId: "1", username: "Example owner", chatId: "-100", threadId: "7", messageId: "m-real", ack: vi.fn() }, "tg", g.adapter);
       expect(f.fm.updateOfferView().state).toBe("waiting-idle");
-      release(); await vi.waitFor(() => expect(f.fm.readUpdateChatCard()).toMatchObject({ state: "waiting-idle", messageId: "m-real", nonce: null }));
+      release();
+      // M-3967: the answer is recorded on the real message, then the wait's own card (Update now / Cancel) follows it.
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      await vi.waitFor(() => expect(f.fm.readUpdateChatCard()).toMatchObject({ state: "waiting-idle", messageId: "m2" }));
       await settle();
       expect(g.edits).toEqual([]);                                          // the "· answered by" reply stands (not re-edited)
-      await f.fm.ensureUpdateCard().answer("web-cancel-x", "Example owner", { action: "cancel" });
-      g.adapter.editMessage.mockClear();
-      await f.fm.syncUpdateChatCard();
-      expect(g.adapter.editMessage.mock.calls.some((c: any[]) => c[1] === "m-real")).toBe(true);   // the real message, never ""
+      expect(g.retired.filter((t) => /expired|replaced|cancelled/.test(t))).toEqual([]);   // m-real is not called expired
     } finally { await f.stop(); }
   });
   it("a newer version while the card is being posted: the posted one is replaced after, and its button never answers the newer offer", async () => {
@@ -285,18 +285,21 @@ describe("M-3770 1.5: the update card in General's chat", () => {
       offer(f); await vi.waitFor(() => expect(f.fm.readUpdateChatCard()?.nonce).toBeTruthy());
       expect(await press(f, g, "when-idle").run).toBe(true);
       await vi.waitFor(() => expect(f.fm.readUpdateChatCard()?.state).toBe("waiting-idle"));
+      await vi.waitFor(() => expect(f.fm.readUpdateChatCard()?.nonce).toBeTruthy());   // M-3967: the wait's own card, live
       let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
-      g.adapter.editMessage.mockImplementationOnce(async (_c: string, _m: string, text: string) => { g.edits.push(text); await gate; });
-      // waiting → scheduled (from the web): an edit of the message, held open.
+      const retiredBefore = g.retired.length;
+      vi.mocked(f.fm.retireNonceButtons).mockImplementationOnce(async (...a: unknown[]) => { g.retired.push(String(a[2])); await gate; });
+      // waiting → scheduled (from the web): the wait's card is edited (its buttons retired), held open.
       await f.fm.ensureUpdateCard().answer("web-pick-z", "Example owner", { action: "pick-time", at: Date.now() + 3 * 3600_000 });
       const editing = f.fm.syncUpdateChatCard();
-      await vi.waitFor(() => expect(g.edits.length).toBe(1));
+      await vi.waitFor(() => expect(g.retired.length).toBe(retiredBefore + 1));
       // Meanwhile it is cancelled on the web: offered again. This sync is asked for while the edit runs.
       await f.fm.ensureUpdateCard().answer("web-cancel-z", "Example owner", { action: "cancel" });
       await f.fm.syncUpdateChatCard();
       const before = g.alerts.length;
       release(); await editing;
-      await vi.waitFor(() => expect(g.alerts.length).toBe(before + 1));    // the fresh card, without waiting for the minute timer
+      // The fresh offer's card, without waiting for the minute timer.
+      await vi.waitFor(() => expect(g.alerts.slice(before).some((a: any) => a.choices.some((c: any) => c.id.endsWith(":when-idle")))).toBe(true));
     } finally { await f.stop(); }
   });
   it("the second line is Phase 1's best effort: passing P3 → tries to roll back; failing → can't restart itself; none → work continues", async () => {
@@ -574,6 +577,15 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       expect(here[0].choices.map((c: any) => c.label)).toEqual(["Update now", "Update when idle", "Tonight", "Not now"]);
       expect(g.retired.at(-1)).toBe("The update card was posted again where /update was typed.");
       expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: "-200", messageId: "h1", state: "offered" });
+      // The same version's next card (the wait's) follows it there, not back to General.
+      f.fm.adapters.set("tg", other);
+      const idleId = here[0].choices.find((c: any) => c.id.endsWith(":when-idle")).id;
+      await f.fm.handleUpdateCardCallback({ callbackData: idleId, userId: "1", username: "Example owner", chatId: "-200", threadId: "9", messageId: "h1", ack: vi.fn() }, "tg", other);
+      await vi.waitFor(() => expect(here).toHaveLength(2));
+      expect(here[1].choices.map((c: any) => c.label)).toEqual(["Update now", "Cancel"]);
+      expect(other.notifyAlert.mock.calls[1]?.[0]).toBe("-200");
+      f.fm.adapters.delete("tg");
+      await f.fm.ensureUpdateCard().answer("web-cancel-m3967", "Example owner", { action: "cancel" });
       // A Discord slash: its own public reply carries the card.
       const respondButtons = vi.fn(async () => "s1"), respond = vi.fn();
       vi.spyOn(f.fm, "fleetAdminGate").mockReturnValue("ok");
@@ -586,7 +598,7 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       // Nothing offered (current): the words, no card.
       f.fm.recordUpdateCheck("2.3.5-beta.2", { target: "2.3.5-beta.2", fromChannel: true });
       expect(await f.fm.showUpdateCard({ adapter: other, adapterId: "tg", chatId: "-200" })).toBe("AgEnD v2.3.5-beta.2 is already current.");
-      expect(here).toHaveLength(1);
+      expect(here).toHaveLength(2);
     } finally { await f.stop(); }
   });
 

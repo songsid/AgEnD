@@ -154,7 +154,7 @@ export async function openUpdateCard() {
   if (!info || !info.admin) { toast(t("update.adminOnly"), false); return { ok: false }; }
   await checkUpdateNow();
   info = updateStore.get().info || info;
-  if (info.card === undefined || !cardLine(info, { Line, busy: false, deps: cardDeps })) return startUpdate(null);
+  if (info.card === undefined || !cardLine(info, { Line, busy: false, deps: cardDeps, full: true })) return startUpdate(null);
   updateStore.set({ cardOpen: true });
   return { ok: true };
 }
@@ -271,7 +271,7 @@ function LogDialog() {
 /** M-3967: the card opened by a web chat's /update. It closes by itself once the card has nothing to show (updating, done). */
 function CardDialog() {
   const s = useStore(updateStore);
-  const line = s.cardOpen && s.info ? cardLine(s.info, { Line, busy: s.starting, deps: cardDeps }) : null;
+  const line = s.cardOpen && s.info ? cardLine(s.info, { Line, busy: s.starting, deps: cardDeps, full: true }) : null;
   useEffect(() => { if (s.cardOpen && !line) updateStore.set({ cardOpen: false }); }, [s.cardOpen, !line]);
   if (!s.cardOpen || !line) return null;
   const close = () => updateStore.set({ cardOpen: false });

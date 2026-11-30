@@ -390,3 +390,13 @@ it("M-3967: the chat panel's /update line opens the card (not the bare Update qu
   expect(src).toContain('isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }');
   expect(src).not.toContain("openUpdateDialog");
 });
+it("M-3967: the card in /update's dialog is never folded to the phone's one line (full)", async () => {
+  const info = ADMIN({ card: CARD({ state: "waiting-idle", waitingFor: ["Example helper"], waitingSince: Date.now() }) });
+  const Line = (props: any) => h("div", { class: "line" }, props.title, props.children);
+  const folded = uc.cardLine(info, { Line, busy: false, deps: {} });
+  const full = uc.cardLine(info, { Line, busy: false, deps: {}, full: true });
+  expect(folded.type).not.toBe(Line);                                        // the banner's AnsweredLine (folds on a phone)
+  expect(full.type).toBe(Line);
+  const sched = uc.cardLine(ADMIN({ card: CARD({ state: "scheduled", scheduledAt: Date.now() + 3600_000 }) }), { Line, busy: false, deps: {}, full: true });
+  expect(sched.type).toBe(Line);
+});

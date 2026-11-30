@@ -3005,6 +3005,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const list = names.filter(Boolean), sep = t("update.chatcard.names_sep");
     return list.length <= 2 ? list.join(sep) : `${list.slice(0, 2).join(sep)}${t("update.chatcard.names_more", list.length - 2)}`;
   }
+  /** M-3967: where a posted card is, as a place to post its next one; null when its adapter is gone. */
+  private updateChatCardPlaceOf(posted: UpdateChatCardRecord): UpdateChatCardHere | null {
+    const general = this.updateChatCardPlace();
+    const adapter = this.adapters.get(posted.adapterId) ?? this.worlds.get(posted.adapterId)?.adapter ?? (general && general.adapterId === posted.adapterId ? general.adapter : undefined);
+    return adapter && posted.chatId ? { adapter, adapterId: posted.adapterId, chatId: posted.chatId, ...(posted.threadId ? { threadId: posted.threadId } : {}) } : null;
+  }
   /** General's chat place for the card, or null (no General, no chat: a web-only fleet's banner says it). */
   private updateChatCardPlace(): { general: string; adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string } | null {
     if (this.webOnlyPromptPlace()) return null;
@@ -3046,7 +3052,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const confirming = !!this.updateChatCardConfirming && this.pendingNonceButtons.get(this.updateChatCardConfirming)?.prefix === UPDATE_NOW_CALLBACK_PREFIX;
       if (view && view.installable && actions.length > 0 && (here || !confirming)
         && (here || !posted || posted.version !== view.version || posted.state !== state || !live || !sameActions)) {
-        const place = here ?? this.updateChatCardPlace();
+        // M-3967: the same version's next card (a wait's, or the card back after 立即更新's Cancel) goes where the card is
+        // (a typed /update may have moved it); a new version, or one with no known place, goes to General.
+        const place = here ?? (posted && posted.version === view.version ? this.updateChatCardPlaceOf(posted) : null) ?? this.updateChatCardPlace();
         if (!place) return false;
         const general = ("general" in place ? place.general : undefined) ?? this.findGeneralInstance() ?? "general";
         if (posted) {
@@ -3194,6 +3202,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       text = t("update.chatcard.refused", (err as Error).message);
     }
     await this.retireNonceButtons(entry, messageId, text);
+    // M-3967: a wait or a picked time is a card of its own (立即更新 / 取消): posted now, not at the next minute's sync.
+    void this.syncUpdateChatCard();
     return true;
   }
   /**

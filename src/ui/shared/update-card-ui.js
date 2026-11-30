@@ -419,7 +419,7 @@ export function cardActions(info, deps) {
   if (c.state === "scheduled") return [press && now, cancel].filter(Boolean);
   return [];
 }
-export function cardLine(info, { Line, busy, deps }) {
+export function cardLine(info, { Line, busy, deps, full = false }) {
   const c = info && info.card;
   if (!c || !info.admin) return null;
   const press = pressHere(info), fails = failedChecks(info.preflight);
@@ -433,8 +433,11 @@ export function cardLine(info, { Line, busy, deps }) {
   }
   if (c.state === "waiting-idle") {
     const names = Array.isArray(c.waitingFor) && c.waitingFor.length ? tc("waitingFor", namesShown(c.waitingFor)) : null;
+    // M-3967: `full` (the card in /update's dialog) is never folded to the phone's one line.
+    if (full) return html`<${Line} key="waiting-idle" spinner title=${tc("waiting", c.version)} sub=${[names]}>${buttons}</${Line}>`;
     return html`<${AnsweredLine} key="waiting-idle" Line=${Line} spinner title=${tc("waiting", c.version)} short=${tc("waitingShort")} sub=${[names]} buttons=${buttons} />`;
   }
+  if (c.state === "scheduled" && full) return html`<${Line} key="scheduled" icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}>${buttons}</${Line}>`;
   if (c.state === "scheduled") return html`<${AnsweredLine} key="scheduled" Line=${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}
     short=${tc("scheduledShort", fmtShort(c.scheduledAt))} buttons=${buttons} />`;
   if (c.state === "updating" && !(info.progress && info.progress.stage)) return html`<${Line} spinner title=${tc("starting", c.version)} />`;
