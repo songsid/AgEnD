@@ -1,0 +1,96 @@
+{
+  "source": "ce1ecddd7575d81764b2667db9eb65aac4f34a24",
+  "baseline": false,
+  "cases": [
+    {
+      "tag": "desk-light-en",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3132
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "desk-dark-zh-TW",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3126
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "phone-light-zh-TW",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3063
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "phone-dark-en",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3066
+        }
+      },
+      "ok": true
+    }
+  ],
+  "pageErrors": [],
+  "foreign": []
+}

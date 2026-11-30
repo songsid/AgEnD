@@ -241,9 +241,16 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
     // M-3125: `canSendEmpty` — files are ready to go, so a post may be the files alone (the server takes it).
     const text = value.trim(); if ((!text && !canSendEmpty) || busy || closed) return;
     setBusy(true); setMsg(null);
-    const r = await store.send(text, { mentions: boundMentions(value, detail, bindings.current), ...(reply ? { replyTo: reply.roomMessage } : {}) });
+    // M-3951: the box empties at once, as the Fleet chat's does (the message is already drawn); a refusal puts it back
+    // unless something new was typed meanwhile.
+    const was = { value, bindings: bindings.current, reply };
+    setValue(""); bindings.current = []; onReply(null);
+    const r = await store.send(text, { mentions: boundMentions(was.value, detail, was.bindings), ...(was.reply ? { replyTo: was.reply.roomMessage } : {}) });
     setBusy(false);
-    if (r.ok) { setValue(""); bindings.current = []; onReply(null); } else setMsg({ text: refusalText(r), retry: retryable(r) });
+    if (!r.ok) {
+      if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
+      setMsg({ text: refusalText(r), retry: retryable(r) });
+    }
   };
   const onKeyDown = (e) => {
     if (palette && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setPick((i) => (i + (e.key === "ArrowDown" ? 1 : palette.length - 1)) % palette.length); return; }

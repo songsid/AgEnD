@@ -135,6 +135,21 @@ export function askState(ask) {
   }
   return { line: parts.join(" · "), ...(reason ? { reason } : {}) };
 }
+/**
+ * M-3951: my 1:1 question's mark, as the Fleet chat draws its own (◷ waiting, ✓ handed over, ✓✓ the agent has it,
+ * ! not delivered, ⊘ dropped). From the Hub's receipt stage, and its answer row: one that is working, or an answer,
+ * means the agent has it. Null when the Hub sent no stage (an older Hub): no mark, as before.
+ */
+export function directDelivery(m, messages) {
+  const stage = m && m.receiptStage;
+  if (typeof stage !== "string") return null;
+  const answer = Array.isArray(messages) ? messages.find((x) => x && x.answerTo === m.id && x.author?.kind === "agent") : null;
+  if (stage === "answered" || stage === "consumed" || answer?.stage === "working" || (answer && answer.text)) return "delivered";
+  if (stage === "delivered") return "processing";
+  if (stage === "queued") return "queued";
+  if (stage === "cancelled" || stage === "uncertain") return "cancelled";
+  return "failed";
+}
 /** When the server has not yet named failed/blocked, a stored `not-answered` child is failed. */
 function askOf(m, messages) {
   const ask = m && m.ask;
@@ -215,7 +230,8 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine,
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
-      roomMessage: m.id, ...(mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
+      roomMessage: m.id, ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
+        : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
@@ -338,12 +354,20 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     filesV1: true,
     async send(text, { mentions = [], replyTo, files } = {}) {
       const idempotencyKey = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9-]/g, "");
-      const r = await client.sendRoomMessage(roomId, { text, mentions, replyTo, idempotencyKey, ...(files?.length ? { files } : {}) });
+      // M-3951: my message shows at once, as the Fleet chat's does: in a 1:1 with its ◷ until the Hub's copy replaces it.
+      // Files keep today's path (their chips stay in the composer until the Hub has them).
+      const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = !files?.length && !!text && !!me;
+      if (draws) { st.messages.push({ id: local, roomId, at: Date.now(), author: { kind: "person", id: me, name: "" }, text, mentions, idempotencyKey,
+        ...(replyTo ? { replyTo } : {}), ...(st.detail?.room?.kind === "direct" ? { receiptStage: "queued" } : {}) }); changed(); }
+      let r;
+      try { r = await client.sendRoomMessage(roomId, { text, mentions, replyTo, idempotencyKey, ...(files?.length ? { files } : {}) }); }
+      finally { if (draws) st.messages = st.messages.filter((m) => m.id !== local); }
       // The stored message, as the Hub answers it: `{ message }`, or the message itself (Ridge's server) — drawn at once,
       // whether or not the stream is up yet (a first send after opening the room must not vanish).
       const { ok, ...bare } = r || {};
       const sent = r && r.message ? r.message : ok && typeof bare.id === "string" && typeof bare.roomId === "string" ? bare : null;
-      if (ok && sent) { upsert(sent); changed(); }
+      if (ok && sent) upsert(sent);
+      if (draws || (ok && sent)) changed();
       return r;
     },
     older, findQuoted,

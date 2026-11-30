@@ -398,7 +398,8 @@ that has rooms, the list has two groups: **Rooms** (房間: a square avatar, "3 
 mark when someone mentioned you) and **Agents** (one-to-one chats, the agent's status dot, **Hub assistant** last).
 In a one-to-one chat, the bar above the box says what your own question is doing (M-3596): "Notes is working on it" with
 the elapsed time, or "Waiting: …" and why (another question first, busy, paused, offline, or just sent). The waiting count
-never says whose questions they are, and the answer replaces the bar.
+never says whose questions they are, and the answer replaces the bar. Your message shows at once with the Fleet chat's
+marks (M-3951): ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
 A shared agent finishes its current work before taking your Hub question in its own next turn. A delivered line says
 “Notes will see this when it finishes its current work”; it is text, not a working spinner. The usual AgEnD reply guard
 can remind the agent about that exact question once. If it finishes without replying, the chat shows the neutral line
