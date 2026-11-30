@@ -19,10 +19,10 @@ register("hubPeoplePaste", {
     open: "Paste a list", label: "Names, accounts or emails", hint: "Type or paste names, accounts or emails, separated by commas, semicolons or new lines.",
     find: "Find these people", finding: "Looking them up…", cancel: "Cancel", back: "Edit the list",
     tookFirst: "Took the first 50. {0} more were left in the box.",
-    ready: "{0} ready", choose: "{0} to choose", none: "{0} not found", already: "{0} already added", skipped: "Rows that aren't ticked or picked are skipped.",
+    ready: "{0} ready", choose: "{0} to choose", none: "{0} not found", already: "{0} already there", skipped: "Rows that aren't ticked or picked are skipped.",
     add: "Add {0} people", add1: "Add 1 person",
     possible: "1 possible match", many: "{0} people match. Pick one", notFound: "Not found", remove: "Remove this row ({0})", pick: "Pick {0}", inList: "Already in this list", refusedRow: "Couldn't be added.", notTried: "Not tried, because an earlier one was refused.", overLimit: "Over the limit of {0}.",
-    join: "Add {0} people", join1: "Add 1 person", addedNot: "Added {0}. Not added: {1}. They are back in the box to check.", addedAll: "Added {0}.", sep: ", ", saveToFinish: "Press Save to finish.",
+    join: "Add {0} people", join1: "Add 1 person", addedNot: "Added {0}. Not added: {1}. They are back in the box to check.", addedAll: "Added {0}.", sep: ", ", gap: " ", saveToFinish: "Press Save to finish.",
     off: "Pasting a list needs People search. An administrator can turn it on in Administration → People search.",
     failed: "Couldn't look these up. Try again.", limited: "Too many lookups in a minute. Wait a moment, then try again.",
     added: "Added {0}.", notAdded: "{0} not added:", alreadyDefault: "Already added",
@@ -32,10 +32,10 @@ register("hubPeoplePaste", {
     open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號、分號、頓號或換行分隔。",
     find: "查詢這些人", finding: "查詢中…", cancel: "取消", back: "修改名單",
     tookFirst: "先處理前 50 筆，其餘 {0} 筆留在輸入框。",
-    ready: "可新增 {0} 人", choose: "待選擇 {0} 筆", none: "找不到 {0} 筆", already: "已加入 {0} 人", skipped: "沒有勾選或選擇的不會新增。",
+    ready: "可新增 {0} 人", choose: "待選擇 {0} 筆", none: "找不到 {0} 筆", already: "已在其中 {0} 人", skipped: "沒有勾選或選擇的不會新增。",
     add: "新增 {0} 人", add1: "新增 1 人",
     possible: "可能是這位", many: "有 {0} 人符合，請選一位", notFound: "找不到", remove: "移除這一列（{0}）", pick: "選擇 {0}", inList: "已在這份清單中", refusedRow: "無法加入。", notTried: "前一位被拒絕，所以沒有嘗試。", overLimit: "超過 {0} 人的上限。",
-    join: "加入 {0} 人", join1: "加入 1 人", addedNot: "已加入 {0} 人。沒有加入：{1}。已放回輸入框，請確認。", addedAll: "已加入 {0} 人。", sep: "、", saveToFinish: "按「儲存」後才會生效。",
+    join: "加入 {0} 人", join1: "加入 1 人", addedNot: "已加入 {0} 人。沒有加入：{1}。已放回輸入框，請確認。", addedAll: "已加入 {0} 人。", sep: "、", gap: "", saveToFinish: "按「儲存」後才會生效。",
     off: "貼上名單需要開啟「人員搜尋」。管理員可以在「管理」→「人員搜尋」開啟。",
     failed: "無法查詢，請再試一次。", limited: "一分鐘內查詢太多次，請稍候再試。",
     added: "已新增 {0} 人。", notAdded: "{0} 筆沒有新增：", alreadyDefault: "已加入",
@@ -117,7 +117,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
     const left = rows.filter(r => r.already ? false : r.ticked ? failed.has(r.ticked) : true).map(r => r.entry);
     setRows(null); setText(prev => [...left, ...(prev ? [prev] : [])].join("\n"));
     const refused = [...failed.values()][0];
-    setMsg({ err: false, text: `${left.length ? tp("addedNot", added, left.join(tp("sep"))) : tp("addedAll", added)}${refused ? ` ${refused}` : ""}${afterAdd ? ` ${afterAdd}` : ""}` });
+    setMsg({ err: false, text: [left.length ? tp("addedNot", added, left.join(tp("sep"))) : tp("addedAll", added), refused, afterAdd].filter(Boolean).join(tp("gap")) });
   };
   // The name, then its account and department on their own line: a wrapped line never starts with "·".
   const line = (c) => html`<span class="hub-paste-name">${c.name}</span>${c.detail ? html`<small class="note hub-paste-detail">${c.detail}</small>` : null}`;
