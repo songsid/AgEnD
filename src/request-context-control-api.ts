@@ -10,6 +10,9 @@ import type { SettingsExecution } from "./settings-transaction.js";
 
 export const REQUEST_CONTEXT_ENABLE_UNAVAILABLE = "request-context-enable-unavailable";
 const label = z.string().min(1).max(256);
+/** M-3963: what a busy agent is still doing before the first On (display only; the busy test itself is unchanged). */
+export const REQUEST_CONTEXT_BUSY_REASONS = ["not-running", "starting", "stopping", "turn", "unconfirmed-end", "tool-calls", "queued-input", "connected-computer"] as const;
+export type RequestContextBusyReason = typeof REQUEST_CONTEXT_BUSY_REASONS[number];
 export const RequestContextControlViewSchema = z.strictObject({
   revision: z.number().int().nonnegative(), enabled: z.boolean(), everActivated: z.boolean(), attempted: z.boolean(),
   restartCount: z.number().int().positive().max(1000).optional(),
@@ -22,7 +25,9 @@ export const RequestContextControlViewSchema = z.strictObject({
   blockers: z.array(z.strictObject({ id: label, kind: z.enum(["legacy", "peers", "owners", "recovery", "update", "returns", "tickets", "work"]),
     families:z.array(z.enum(REQUEST_CONTEXT_BLOCKER_FAMILIES)).max(11).optional(), unknownEnd:z.boolean().optional(),
     labels: z.array(label).max(64), ownerCause: z.enum(["work", "update"]).optional(),
-    agents: z.array(z.strictObject({ id: label, label })).max(64).optional(), action: z.enum(["inspect", "stop-waiting", "decline", "withdraw", "stop-work", "acknowledge", "retire"]).optional() })).max(128),
+    /** M-3963: a grouped earlier result: how many messages it covers, and when the newest of them ended. */
+    count: z.number().int().positive().max(100_000).optional(), latestAt: z.iso.datetime().optional(),
+    agents: z.array(z.strictObject({ id: label, label, reasons: z.array(z.enum(REQUEST_CONTEXT_BUSY_REASONS)).max(8).optional() })).max(64).optional(), action: z.enum(["inspect", "stop-waiting", "decline", "withdraw", "stop-work", "acknowledge", "retire"]).optional() })).max(128),
 });
 export type RequestContextControlView = z.infer<typeof RequestContextControlViewSchema>;
 export const RequestContextControlDecisionSchema = z.discriminatedUnion("action", [

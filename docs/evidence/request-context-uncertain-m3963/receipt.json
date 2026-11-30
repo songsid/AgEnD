@@ -1,0 +1,362 @@
+{
+  "sourceHead": "9cb83e415aab0380c5518ac4de84da8bb1187e26",
+  "scope": "Real server status from a seeded scratch outbox (59 synthetic earlier uncertain deliveries), rendered by the real web UI; lifecycle and changes refused.",
+  "checks": [
+    {
+      "label": "desk-light-en: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: nothing runs past the card's right edge at any width",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: nothing runs past the card's right edge",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: one Acknowledge all",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: the confirm keeps the result unknown",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "No lifecycle or change port called",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "file": "desk-light-en-locked.png",
+      "sha256": "92ee5d623f9e9b692eff7f2efe6bbbb5d04bf92b8c0a2787889434fc94ab65a2"
+    },
+    {
+      "file": "desk-light-en-settings.png",
+      "sha256": "8b1693e55f5c45c660ddd6722eda917481d651275b13a970bd3c7a64355cf664"
+    },
+    {
+      "file": "desk-light-en-ack-all-confirm.png",
+      "sha256": "8143dea6345d0f1769101d9be60c4cc788cfdfc6af9521d998fb5c4362751ba2"
+    },
+    {
+      "file": "desk-light-en-needs.png",
+      "sha256": "d02503a7750924274af19db326736a27ea2ddab207e8d59fe74fa17c9e6973ff"
+    },
+    {
+      "file": "desk-light-zh-TW-locked.png",
+      "sha256": "15b0a436c3192e2d1e93908efccb55226328eaaa81c4c68526b4c212554f698d"
+    },
+    {
+      "file": "desk-light-zh-TW-settings.png",
+      "sha256": "9ff4d066efeac76742c93f41618d1df587d26459ff941b094efe62c3e3f1a66b"
+    },
+    {
+      "file": "desk-light-zh-TW-ack-all-confirm.png",
+      "sha256": "71fcdd2041f90f6383a3e95bdc47e76935b9fa3b4886f15851e322c00e444e3f"
+    },
+    {
+      "file": "desk-light-zh-TW-needs.png",
+      "sha256": "fc0a8cf18d2a46ea17f56bf32d6fa9fca837ab50a26a0aaf1d6bfbbec5bcf303"
+    },
+    {
+      "file": "desk-dark-en-locked.png",
+      "sha256": "ac85290bd791a7e5bb40fdcf18c3bd70b2aabc6af1472104de2c1d115f4b8365"
+    },
+    {
+      "file": "desk-dark-en-settings.png",
+      "sha256": "0877a6f6a4a886a084beaea1f698c54bca2e60a4a3c1237a257c0d59e908e1f2"
+    },
+    {
+      "file": "desk-dark-en-ack-all-confirm.png",
+      "sha256": "2d77055e66b509c747feeee19ba8e98d1a682496dfc927e0740cb11a15bf5a43"
+    },
+    {
+      "file": "desk-dark-en-needs.png",
+      "sha256": "53dd79ae34b3d82f03a3247974eea310fff01b3d1979c052810af8cb7e9ff885"
+    },
+    {
+      "file": "desk-dark-zh-TW-locked.png",
+      "sha256": "d9548bc5c553b0240aeb625dea2c0608b5a7756df00e11d7f0edc34e238dbb37"
+    },
+    {
+      "file": "desk-dark-zh-TW-settings.png",
+      "sha256": "349ae0559aad69b634efec2d3deb7d985568a511b1757bfb5d18048fb32db0e1"
+    },
+    {
+      "file": "desk-dark-zh-TW-ack-all-confirm.png",
+      "sha256": "a214b90ca5d065f0332c960463492fec39f5555145689359bf8ad1f7455972df"
+    },
+    {
+      "file": "desk-dark-zh-TW-needs.png",
+      "sha256": "1482525bd3d952deb336a1bf451f055b30ba3b80a829b1f4cc7c4d4c34a0ebee"
+    },
+    {
+      "file": "phone-light-en-locked.png",
+      "sha256": "da449fd6df4d1d8dfa8c86512060e0d2f66f54366cb418bf41f7bcaf34cb14e6"
+    },
+    {
+      "file": "phone-light-en-settings.png",
+      "sha256": "c0787b084ebec6f1399afc16b7c5c5b65cc8ca6a9ac0c159e27d0607eda2e67a"
+    },
+    {
+      "file": "phone-light-en-ack-all-confirm.png",
+      "sha256": "a1715d723925d88c7a674dc31fdfc36c6918e8e7bdb96bdd7596f58718413234"
+    },
+    {
+      "file": "phone-light-en-needs.png",
+      "sha256": "7612a3a10689df0205be33d65755453640e6de21775395a8154c3286f21ff36d"
+    },
+    {
+      "file": "phone-light-zh-TW-locked.png",
+      "sha256": "c5789d5c487b10533a2a6e89fda8e4a80186d280c2aa35e42691b09fc89c94dd"
+    },
+    {
+      "file": "phone-light-zh-TW-settings.png",
+      "sha256": "11e6f3b333663793952d1fc82c6cde90ff8aebd57c001a43cace60b4dbf216e1"
+    },
+    {
+      "file": "phone-light-zh-TW-ack-all-confirm.png",
+      "sha256": "11ec29bc86d14cfc74d0a33aed5e1969eb06c8567ae9363666ed73ec2b1971b0"
+    },
+    {
+      "file": "phone-light-zh-TW-needs.png",
+      "sha256": "e60e4eb02a9b8597bbb8c428992aa5150c808d3aef15ae7c04873c4f3df75b4f"
+    },
+    {
+      "file": "phone-dark-en-locked.png",
+      "sha256": "e2a82ba52f3b288af2fbcc1a9c9e323cfb3dd5e34692b3e67bf45bbd47c0964d"
+    },
+    {
+      "file": "phone-dark-en-settings.png",
+      "sha256": "5ece9c4c345db3ffd4a7fe21645000aeafde4c7e8ab654b7c33eab2081009709"
+    },
+    {
+      "file": "phone-dark-en-ack-all-confirm.png",
+      "sha256": "a212001cf93d21c15f9ed4fa1d9ac64985b53d1bdcd79a75c5c261b1f784c5dd"
+    },
+    {
+      "file": "phone-dark-en-needs.png",
+      "sha256": "0583b5aa113c2e077bd07b06ba943793b79ab08c226b5dcbd816acb967a54f1c"
+    },
+    {
+      "file": "phone-dark-zh-TW-locked.png",
+      "sha256": "1eaf88c08e068e854fb650aec7c553e5896512d8e90b63d0e0f3c9dd499c8389"
+    },
+    {
+      "file": "phone-dark-zh-TW-settings.png",
+      "sha256": "405c3f21a53eefdb7005745dc713bba5e885fdf9ebcc79cd5bf446af67dc5f76"
+    },
+    {
+      "file": "phone-dark-zh-TW-ack-all-confirm.png",
+      "sha256": "6814d09f2669ced4128882f1b492f53babe3c31620fbf72230840a2e633c0028"
+    },
+    {
+      "file": "phone-dark-zh-TW-needs.png",
+      "sha256": "0b9046e3d9c38a5cdbda2ec0b01d76a6799bc1fc7b18c38e3cc23d8a4b7973b9"
+    }
+  ],
+  "seeded": 59,
+  "view": {
+    "phase": "blocked",
+    "blockers": 13,
+    "uncertainLines": 12,
+    "counts": [
+      35,
+      2,
+      8,
+      3,
+      2,
+      2,
+      2,
+      3,
+      4,
+      2,
+      3,
+      4
+    ]
+  },
+  "overflow": {
+    "desk-light-en": [],
+    "desk-light-zh-TW": [],
+    "desk-dark-en": [],
+    "desk-dark-zh-TW": [],
+    "phone-light-en": [],
+    "phone-light-zh-TW": [],
+    "phone-dark-en": [],
+    "phone-dark-zh-TW": []
+  }
+}

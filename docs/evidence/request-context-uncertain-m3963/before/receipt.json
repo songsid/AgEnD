@@ -1,0 +1,107 @@
+{
+  "sourceHead": "9cb83e415aab0380c5518ac4de84da8bb1187e26",
+  "scope": "Real server status from a seeded scratch outbox (59 synthetic earlier uncertain deliveries), rendered by the real web UI; lifecycle and changes refused.",
+  "checks": [
+    {
+      "label": "desk-light-en: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: locked lists no prerequisites",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "No lifecycle or change port called",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "file": "desk-light-en-locked.png",
+      "sha256": "485e805df2dc1040e4e1b6f0246cc6042f6e66895a9508b4f54de72dfb40cfbe"
+    },
+    {
+      "file": "phone-dark-zh-TW-locked.png",
+      "sha256": "a02b0deeedd944cf38ee99083b2dfae0d1497ce7956a028dbe1d90870a27dc79"
+    }
+  ],
+  "seeded": 59,
+  "view": {
+    "phase": "blocked",
+    "blockers": 60,
+    "uncertainLines": 59,
+    "counts": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "overflow": {
+    "desk-light-en": [],
+    "phone-dark-zh-TW": []
+  }
+}

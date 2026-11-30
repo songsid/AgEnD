@@ -2,6 +2,7 @@ import {cacheRetainedUnavailable} from "./update-retained.js";
 import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
 import {RequestContextController,type RequestContextBlocker} from "./request-context-controller.js";
+import type {RequestContextBusyReason} from "./request-context-control-api.js";
 import {captureRequestContextEnableOffer} from "./request-context-enable-offer.js";
 import {acquireRequestContextActivationLease,requestContextUpdateSettled} from "./request-context-update-guard.js";
 import {installPrefixOf} from "./home-update-lock.js";
@@ -7065,6 +7066,27 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return box.requestContextMigrationShadow({owner:()=>this.requestContextBoot?.owner.owner??lease?.id??null,
       policyEpoch:()=>requestContextDigest([this.fleetConfig,this.settingsRuntimeRevision]),generation:name=>{try{return this.contactGeneration(name);}catch{return null;}},canManage:(name,actor)=>this.contactAdminOf(name,actor)}).inspect();
   }
+  /**
+   * M-3963: earlier unscoped uncertain deliveries grouped by source → target, newest first. Each group's id binds every
+   * member's exact row image, so the resolve only acknowledges the rows the owner saw; with two or more groups, a first
+   * "all" group binds every member. Ticket-bound ones are settled by their Retire instead.
+   */
+  private requestContextUncertainGroups(box:DeliveryOutbox,shadow:ReturnType<FleetManager["requestContextShadow"]>,deliveries=box.requestContextControlInventory().deliveries){
+    const settledByRetire=new Set(shadow.tickets.filter(row=>["legacy-unconfirmed","missing-receipt","malformed"].includes(row.disposition)).map(row=>`contact:${row.id}`));
+    const pairs=new Map<string,{pair:[string,string];latest:number;members:Array<[string,string]>}>();
+    for(const row of deliveries.filter(row=>!row.root&&row.state==="uncertain")){
+      const delivery=box.get(row.id);if(!delivery||settledByRetire.has(delivery.sourceKey))continue;
+      const key=JSON.stringify([row.source,row.target]),group=pairs.get(key)??{pair:[row.source,row.target],latest:0,members:[]};
+      group.members.push([row.id,box.requestContextLegacyAcknowledgementImage(row.id)]);
+      const at=Date.parse(row.finished??"");if(Number.isFinite(at)&&at>group.latest)group.latest=at;
+      pairs.set(key,group);
+    }
+    const groups=[...pairs.values()].sort((a,b)=>b.latest-a.latest||a.pair.join("\0").localeCompare(b.pair.join("\0"))).map(group=>({
+      id:`legacy-uncertain:${requestContextDigest(group.pair).slice(0,16)}:${requestContextDigest(group.members)}`,pair:group.pair as [string,string]|null,
+      members:group.members,latestAt:group.latest?new Date(group.latest).toISOString():null}));
+    if(groups.length<2)return groups;
+    return [{id:`legacy-uncertain-all:${requestContextDigest(groups.map(group=>group.id))}`,pair:null,members:groups.flatMap(group=>group.members),latestAt:null},...groups];
+  }
   private requestContextBlockers():RequestContextBlocker[]{
     const box=this.deliveryOutbox;if(!box||!this.fleetConfig)return [{id:"owners",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];
     const label=(name:string)=>this.fleetConfig?.instances[name]?.display_name??this.classicChannels?.getAll().find(row=>row.instanceName===name)?.displayName??name;
@@ -7096,19 +7118,28 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for(const row of legacy.filter(row=>["queued","retry_wait"].includes(row.state)).slice(0,32))out.push({id:`legacy-withdraw:${row.id}`,kind:"legacy",labels:[pair(row)],action:"withdraw"});
       const sending=legacy.filter(row=>["delivering","submission_started"].includes(row.state));
       if(sending.length)out.push({id:"legacy-deliveries",kind:"legacy",labels:sending.map(pair).slice(0,64)});
-      const needsTicketRetirement=new Set(shadow.tickets.filter(row=>["legacy-unconfirmed","missing-receipt","malformed"].includes(row.disposition)).map(row=>`contact:${row.id}`));
-      for(const row of legacy.filter(row=>row.state==="uncertain")){
-        const delivery=box.get(row.id);if(!delivery||needsTicketRetirement.has(delivery.sourceKey))continue;
-        out.push({id:`legacy-uncertain:${row.id}:${box.requestContextLegacyAcknowledgementImage(row.id)}`,kind:"legacy",labels:[`${label(row.source)} → ${label(row.target)}`],action:"acknowledge"});
-      }
-      const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation();return row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||this.requestContextPendingWork.count(name);}).map(([name])=>name);
+      // M-3963: one Acknowledge per pair (newest first) and one for all of them, instead of a line per delivery.
+      for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries).slice(0,33))
+        out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
+      // M-3963: the same busy test as before, now also naming what each agent is still doing (display only).
+      const reasons=new Map<string,RequestContextBusyReason[]>();
+      const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation(),pending=this.requestContextPendingWork.count(name);
+        const why:RequestContextBusyReason[]=[];
+        if(row.observation.processStatus!=="running")why.push("not-running");
+        if(row.starting)why.push("starting");if(row.stopping)why.push("stopping");
+        if(row.observation.executionState!=="idle")why.push("turn");else if(row.transcriptOpen)why.push("unconfirmed-end");
+        if(row.pendingCalls||row.responseWaiters)why.push("tool-calls");
+        if(row.queuedInputs||pending)why.push("queued-input");
+        const held=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
+        if(held)reasons.set(name,why);return held;}).map(([name])=>name);
       for(const row of WindowsAgents.requestContextOwnersOnDisk(this.dataDir)){
         const daemon=row.instance?this.daemons.get(row.instance):undefined;
         // An owned idle persistent pane participates in the controlled relaunch. An exec or cold orphan does not.
         if(row.kind==="pane"&&row.instance&&daemon?.usesNativePane()&&nativeAgentId(this.hubAgentConfig(row.instance))===row.agentId)continue;
         const name=row.instance??row.agentId;if(!busy.includes(name))busy.push(name);
+        const why=reasons.get(name)??[];if(!why.includes("connected-computer"))reasons.set(name,[...why,"connected-computer"]);
       }
-      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id)})).slice(0,64),ownerCause:"work",action:"inspect"});
+      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
       const peers=this.captureRequestContextRuntimeSet(),old=peers.advertised();if(old.length)out.push({id:"peers",kind:"peers",labels:peers.labels().filter(row=>old.includes(row.id)).map(row=>row.label).slice(0,64),action:"inspect"});
     }else if(state.mode==="draining"){
       const inventory=box.requestContextControlInventory(box.requestContextInstallation().drainRoots());
@@ -7259,9 +7290,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async resolveRequestContextBlocker(blocker:Readonly<RequestContextBlocker>,actor:RequestContextControlPrincipal,current:()=>boolean):Promise<void>{
     if(blocker.id.startsWith("legacy-retire:")||blocker.id.startsWith("legacy-withdraw:")){this.resolveLegacyBlocker(blocker,actor,current);return;}
     const box=this.deliveryOutbox,modes=this.requestContextModes,state=box?.requestContextInstallation().read();
-    if(box&&!state&&blocker.id.startsWith("legacy-uncertain:")&&blocker.action==="acknowledge"){
-      const match=/^legacy-uncertain:([A-Za-z0-9._:-]{1,128}):([a-f0-9]{64})$/.exec(blocker.id);if(!match||!actor.verified||!actor.execution||!current())throw Error("stale");
-      actor.execution.mutate(()=>box.acknowledgeRequestContextLegacyDelivery(match[1],match[2],actor.binding,current));return;
+    if(box&&!state&&/^legacy-uncertain(?:-all)?:/.test(blocker.id)&&blocker.action==="acknowledge"){
+      if(!actor.verified||!actor.execution||!current())throw Error("stale");
+      const group=this.requestContextUncertainGroups(box,this.requestContextShadow()).find(row=>row.id===blocker.id);if(!group)throw Error("stale");
+      actor.execution.mutate(()=>box.acknowledgeRequestContextLegacyDeliveries(group.members,actor.binding,current));return;
     }
     if(!box||!modes?.current()||state?.mode!=="draining"||!current())throw Error("stale");
     const inventory=box.requestContextControlInventory(box.requestContextInstallation().drainRoots());

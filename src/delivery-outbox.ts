@@ -362,6 +362,13 @@ export const NEEDS_ATTENTION_SQL = `
     AND source_instance <> 'agend-system' AND kind <> 'broadcast'
   ORDER BY finished_at DESC LIMIT ?`;
 
+/**
+ * M-3963: an earlier unscoped uncertain delivery with no second party — an agent's own schedule or a send to itself — or
+ * one from AgEnD itself is no contact between agents, so it never holds the first On of request-based contact approvals.
+ * Scoped rows, schedules aimed at another agent and broadcasts still do. Used against `deliveries d`.
+ */
+export const REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL = "(d.source_instance=d.target_instance OR d.source_instance='agend-system')";
+
 /** A silent schedule's raw paste (fleet-manager admits it as `raw_paste` under a `schedule:` source key). */
 export function isSilentScheduleDelivery(row: { kind: string; sourceKey: string | null }): boolean {
   return row.kind === "raw_paste" && (row.sourceKey ?? "").startsWith("schedule:");
@@ -1321,9 +1328,9 @@ export class DeliveryOutbox extends EventEmitter {
   requestContextControlInventory(roots?:ReadonlySet<string>){
     const has=(name:string)=>hasTable(this.db,name),limit=10001;
     const scoped=has("request_context_operations_v1");new RequestContextStore(this.db).context("00000000-0000-4000-8000-000000000000");
-    const deliveries=this.db.prepare(`SELECT d.delivery_id id,d.source_instance source,d.target_instance target,d.state,${scoped?"o.context_id":"NULL"} root
+    const deliveries=this.db.prepare(`SELECT d.delivery_id id,d.source_instance source,d.target_instance target,d.state,d.finished_at finished,${scoped?"o.context_id":"NULL"} root
       FROM deliveries d ${scoped?"LEFT JOIN request_context_operations_v1 o ON o.delivery_id=d.delivery_id":""}
-      WHERE d.state IN ('queued','delivering','submission_started','retry_wait','uncertain') AND (d.state<>'uncertain' OR d.acknowledged_at IS NULL OR ${scoped?"o.delivery_id IS NOT NULL":"0"}) ORDER BY d.created_seq LIMIT ?`).all(limit)as Array<{id:string;source:string;target:string;state:string;root:string|null}>;
+      WHERE d.state IN ('queued','delivering','submission_started','retry_wait','uncertain') AND (d.state<>'uncertain' OR ${scoped?"o.delivery_id IS NOT NULL":"0"} OR (d.acknowledged_at IS NULL AND NOT ${REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL})) ORDER BY d.created_seq LIMIT ?`).all(limit)as Array<{id:string;source:string;target:string;state:string;finished:string|null;root:string|null}>;
     const recoveries:Array<{instance:string;pointer:import("./request-context-turns.js").RequestContextRecoveryPointer;root:string}>=[];
     if(has("request_context_recovery_v1"))for(const row of this.db.prepare("SELECT instance FROM request_context_recovery_v1 ORDER BY instance LIMIT ?").all(limit)as Array<{instance:string}>){
       const pointer=this.requestContextRecovery.pointer(row.instance);if(!pointer)throw Error("Recovery inventory changed");
@@ -1819,6 +1826,15 @@ export class DeliveryOutbox extends EventEmitter {
       const at=new Date().toISOString();if(!this.acknowledge(id,by,at))throw Error("stale");
       if(!current()||requestContextDigest(this.requestContextLegacyAcknowledgementRow(id))!==requestContextDigest({...row,acknowledged_at:at,acknowledged_by:by}))throw Error("stale");
       return true;
+    })();
+  }
+
+  /** M-3963: a group of exact images acknowledged in one transaction; any changed or settled row refuses them all. */
+  acknowledgeRequestContextLegacyDeliveries(rows:ReadonlyArray<readonly [id:string,imageSha256:string]>,by:string,current:()=>boolean):number {
+    return this.db.transaction(()=>{
+      if(!rows.length)throw Error("stale");
+      let acknowledged=0;for(const [id,image] of rows)if(this.acknowledgeRequestContextLegacyDelivery(id,image,by,current))acknowledged++;
+      if(acknowledged!==rows.length)throw Error("stale");return acknowledged;
     })();
   }
 

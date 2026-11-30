@@ -52,20 +52,57 @@ describe("M-3864 R3: the turn-on's blockers name their agents", () => {
     expect(requestContextBlockerText({ id: "legacy-withdraw:d1", kind: "legacy", labels: ["lead → worker"], action: "withdraw" })).toBe("This earlier message is still waiting to be sent: lead → worker. Withdraw it, or wait until it is delivered.");
     expect(requestContextBlockerText({ id: "legacy-deliveries", kind: "legacy", labels: ["lead → worker"] })).toMatch(/^These earlier messages are being sent right now: lead → worker\. This clears by itself/);
     const uncertain = { id: "legacy-uncertain:d2:" + "a".repeat(64), kind: "legacy", labels: ["lead → worker"], action: "acknowledge" };
-    expect(requestContextBlockerText(uncertain)).toBe("These earlier messages have an unknown result: lead → worker. Please acknowledge them first.");
+    expect(requestContextBlockerText(uncertain)).toBe("Earlier messages AgEnD couldn't confirm: lead → worker.");
     const p = page();
     await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, canChange: true,
       blockers: [{ id: "legacy-retire:R4", kind: "legacy", labels: ["R4"], action: "retire" }, { id: "legacy-withdraw:d1", kind: "legacy", labels: ["lead → worker"], action: "withdraw" }, uncertain] },
       onCheck: () => {}, onResolve: () => {} }));
-    expect([...p.root.querySelectorAll("button")].map((b: any) => b.textContent.trim())).toEqual(["Retire", "Withdraw", "Acknowledge", "Check again"]);
+    expect([...p.root.querySelectorAll("button")].map((b: any) => b.textContent.trim())).toEqual(["Acknowledge", "Retire", "Withdraw", "Check again"]);   // M-3963: the unconfirmed list keeps its button on its row
     await p.unmount();
     setLang("zh-TW");
-    expect(requestContextBlockerText(uncertain)).toBe("這些先前的訊息結果不明：lead → worker。請先確認已看過。");
+    expect(requestContextBlockerText(uncertain)).toBe("無法確認是否送達的先前訊息：lead → worker。");
     await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: true, everActivated: false, canChange: true,
       blockers: [uncertain] }, onCheck: () => {}, onResolve: () => {} }));
     expect([...p.root.querySelectorAll("button")].map((b: any) => b.textContent.trim())).toEqual(["確認已看過", "重新檢查"]);
     await p.unmount();
     expect(requestContextBlockerText({ id: "legacy-retire:R4", kind: "legacy", labels: ["R4"], action: "retire" })).toBe("這筆先前的申請沒有可讀取的送出紀錄，AgEnD 無法判斷是否已經發生：R4。選「不再等候」就不會再等它。");
+    setLang("en");
+  });
+  it("M-3963: a busy agent's line names what it is still doing, and 'previous rules' says what that means", async () => {
+    const busy = { ...working, labels: ["Lead", "Worker"], agents: [{ id: "lead", label: "Lead", reasons: ["turn"] }, { id: "worker", label: "Worker", reasons: ["not-running", "queued-input"] }] };
+    setLang("en");
+    expect(requestContextBlockerText(busy)).toBe("Finish the current work for these agents first: Lead (working on a reply), Worker (not running, has queued messages). Wait for them to finish, or restart an agent that stays busy.");
+    setLang("zh-TW");
+    expect(requestContextBlockerText(busy)).toBe("請先等這些 Agent 完成目前的工作：Lead（正在回覆）、Worker（未在執行、還有排隊中的訊息）。請等它們完成，或重新啟動一直忙碌的 Agent。");
+    const p = page();
+    await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, blockers: [busy] }, onCheck: () => {} }));
+    expect(p.root.textContent).toContain("開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。");
+    await p.unmount();
+    setLang("en");
+  });
+  it("M-3963: earlier unconfirmed results render as one neutral list, a row per pair with its count, and one Acknowledge all", async () => {
+    const all = { id: "legacy-uncertain-all:" + "a".repeat(64), kind: "legacy", labels: [], count: 4, action: "acknowledge" };
+    const pairs = [{ id: "legacy-uncertain:0123456789abcdef:" + "b".repeat(64), kind: "legacy", labels: ["Cairn → Beacon"], count: 1, latestAt: "2026-11-25T00:00:00.000Z", action: "acknowledge" },
+      { id: "legacy-uncertain:fedcba9876543210:" + "c".repeat(64), kind: "legacy", labels: ["Atlas → Beacon"], count: 3, latestAt: "2026-11-20T08:30:00.000Z", action: "acknowledge" }];
+    const resolved: any[] = [];
+    for (const language of ["en", "zh-TW"]) {
+      setLang(language);
+      const p = page();
+      await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, canChange: true, blockers: [all, ...pairs] }, onCheck: () => {}, onResolve: (b: any) => resolved.push(b.id) }));
+      const rows = [...p.root.querySelectorAll(".request-context-uncertain-list > li")].map((li: any) => li.querySelector("span").textContent);
+      expect(rows).toHaveLength(2);   // the count and newest end sit on their own line under the pair
+      expect(p.root.querySelectorAll(".request-context-uncertain-when")).toHaveLength(2);
+      expect(rows[0]).toMatch(language === "en" ? /^Cairn → Beacon1 message · latest / : /^Cairn → Beacon1 則 · 最近 /);
+      expect(rows[1]).toMatch(language === "en" ? /^Atlas → Beacon3 messages · latest / : /^Atlas → Beacon3 則 · 最近 /);
+      expect(p.root.textContent).toContain(language === "en" ? "AgEnD couldn't confirm the agent received them. Nothing is resent" : "AgEnD 無法確認 Agent 已收到。不會重送");
+      expect(p.root.textContent).not.toMatch(/unknown result|結果不明/);
+      expect([...p.root.querySelectorAll("button")].map((b: any) => b.textContent.trim())).toEqual(language === "en"
+        ? ["Acknowledge all (4)", "Acknowledge", "Acknowledge", "Check again"] : ["全部確認已看過（4 則）", "確認已看過", "確認已看過", "重新檢查"]);
+      (p.root.querySelector(".request-context-uncertain .request-context-actions button") as any).click();
+      (p.root.querySelectorAll(".request-context-uncertain-list button")[1] as any).click();
+      await p.unmount();
+    }
+    expect(resolved).toEqual([all.id, pairs[1].id, all.id, pairs[1].id]);
     setLang("en");
   });
   it("the blocked section renders them (it was blank)", async () => {
