@@ -3256,6 +3256,26 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-report table { table-layout: fixed; width: 100%; border-collapse: collapse; }
 .cmd-report td, .cmd-report th { overflow-wrap: anywhere; }
 .cmd-metrics td, .cmd-metrics th { padding: var(--s-2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+/* M-3943: each status column's sort and filter menu — the header itself on a desk, a row of buttons on a phone. */
+.report-col-menu { display: block; }
+.report-col-btn { display: flex; align-items: center; gap: var(--s-1); width: 100%; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; font-weight: inherit; text-align: left; cursor: pointer; border-radius: var(--r-sm); }
+.report-col-btn:hover, .report-col-btn:focus-visible { color: var(--accent); }
+.report-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.report-col-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.report-col-mark { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--text-3); }
+.report-col-mark .icon { display: block; }
+/* Value checkboxes read as boxes, ticked or not (the shared menu draws only the tick). */
+.report-col-menu [role=menuitemcheckbox] .menu-tick { width: 16px; height: 16px; box-sizing: border-box; justify-content: center; align-items: center;
+  border: 1.5px solid var(--text-3); border-radius: 3px; }
+.report-col-menu [role=menuitemcheckbox][aria-checked=true] .menu-tick { border-color: var(--accent); }
+.report-col-menu [role=menuitemcheckbox] .menu-tick .icon { width: 12px; height: 12px; }
+/* A long list ends with room below its last item (Clear filter), not flush against the edge. */
+.report-col-menu > .menu-list { padding-bottom: var(--s-3); }
+.report-col-btn.active .report-col-mark, .report-col-chip.active, .report-col-chip.active .report-col-mark { color: var(--accent); }
+/* Open is not filtered: an open menu's button gets a plain fill; only a sort or filter turns a column the accent colour. */
+.cmd-report .report-col-btn[aria-expanded=true], .cmd-report .report-col-chip[aria-expanded=true] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.report-col-bar { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .cmd-report-body { max-height: 25vh; }
   .cmd-report-tools input, .cmd-report-tools .btn { min-height: var(--tap); }
@@ -3266,6 +3286,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .cmd-report-status .us-table tr { margin-bottom: var(--s-3); padding: var(--s-2); border-bottom: 1px solid var(--border); }
   .cmd-report-status .us-table td { display: flex; justify-content: space-between; gap: var(--s-3); border: 0; }
   .cmd-report-status .us-table td::before { content: attr(data-label); color: var(--text-3); flex-shrink: 0; }
+  .report-col-bar { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-2); }
+  .cmd-report-status .cmd-report-tools .field { flex-basis: 100%; }
+  .report-col-chip { min-height: var(--tap); }
+  .report-col-chip .report-col-label { overflow-wrap: normal; }
 
 }
 .cmd-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-ui); color: var(--text-2); }

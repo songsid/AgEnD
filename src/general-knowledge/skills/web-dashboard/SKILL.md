@@ -299,6 +299,8 @@ backend or version runs with its normal permissions; contact approval still appl
 At 70% context, quick actions **Compact** and **Clear…** appear. `/raw <text>` (an admin session, the public link's too since M-3278; never a guest there) passes text to the CLI
 unwrapped.
 
+**`/status`** column menus (sort, filter by value): see the concepts skill.
+
 **On a phone (M-3115).** Inside an agent's pages (chat, View, Log, Settings) there are no bottom tabs. **‹** at the top
 left goes back to the agents and shows the **Needs you** count, and **⋯** starts with **Go to: Needs you · N / Fleet /
 Settings**, then this chat's items, and ends with **✓ Verified** when this browser is verified (the line under the box no
