@@ -128,6 +128,8 @@ export interface FleetContext {
   guestWebCommand?(ask: { adapterId: string; userId: string; username?: string; arg: string; replyHere: (text: string) => Promise<unknown>; replyPrivately?: (text: string) => Promise<unknown> }): Promise<boolean>;
   /** Bare `/update`: the one card, in words. `/update now` is the immediate path. */
   describeUpdateOffer?(): string;
+  /** M-3964: the same words after a fresh update check (bounded; the stored one if it can't finish in time). */
+  describeFreshUpdateOffer?(): Promise<string>;
   /** A pin refuses the immediate path. Null means it may launch. */
   refuseImmediateUpdate?(): string | null;
   /** `/update now` claimed the machine. The card shows updating; the launch is the caller's. */

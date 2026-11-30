@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { validateFleetConfig } from "../src/config-validator.js";
+import { tForLocale } from "../src/locale.js";
 import { idleUpdateMessageId, NOT_NOW_MS, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateAnswerBody, type UpdateCardDeps, type UpdateOfferInput } from "../src/update-card.js";
 import { beginUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { IDLE_UPDATE_MIGRATION, IDLE_UPDATE_WAIT_MS, IdleUpdateQueue, type IdleUpdate, type IdleUpdateLaunch } from "../src/update-idle.js";
@@ -287,6 +288,16 @@ describe("S-234 one update offer", () => {
     expect(updateAnswerLabel("x".repeat(90)).length).toBe(80);
     expect(updateOfferReply(null, "2.4.0", false)).toEqual({ key: "update.offer.none", args: ["v2.4.0"] });
     expect(updateOfferReply(null, null, true)).toEqual({ key: "update.offer.pinned", args: [] });
+    // M-3964: a wait names who it waits for (five, then how many more); with nobody named, the plain line.
+    const waiting = { version: "2.4.0-beta.34", channel: "beta" as const, installable: true, state: "waiting-idle" as const };
+    expect(updateOfferReply(waiting, "2.4.0-beta.25", false)).toEqual({ key: "update.offer.waiting", args: ["v2.4.0-beta.34"] });
+    expect(updateOfferReply({ ...waiting, waitingFor: ["a", "b"] }, "2.4.0-beta.25", false)).toEqual({ key: "update.offer.waiting_for", args: ["v2.4.0-beta.34", "a, b"] });
+    expect(updateOfferReply({ ...waiting, waitingFor: ["a", "b", "c", "d", "e", "f", "g"] }, null, false).args[1]).toBe("a, b, c, d, e +2");
+    expect(tForLocale("en", "update.offer.waiting_for", "v2.4.0-beta.34", "a, b")).toBe("AgEnD v2.4.0-beta.34 will update when your agents are idle. Waiting for: a, b. /update now updates immediately.");
+    expect(tForLocale("zh-TW", "update.offer.waiting_for", "v2.4.0-beta.34", "a, b")).toBe("AgEnD v2.4.0-beta.34 會在 Agent 閒下來時更新，正在等：a, b。/update now 會立即更新。");
+    for (const locale of ["en", "zh-TW"] as const) {
+      for (const key of ["update.offer.waiting", "update.offer.scheduled"]) expect(tForLocale(locale, key, "v1", "22:00")).toContain("/update now");
+    }
     expect(await answer(h, "nope", { action: "cancel" })).toMatchObject({ ok: false, status: 409, body: { key: "card_changed" } });
   });
 

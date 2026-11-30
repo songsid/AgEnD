@@ -1774,7 +1774,8 @@ export class TopicCommands {
     // Bare `/update` posts the card. `/update now` keeps today's immediate path.
     const immediate = /^\/update(?:@\S+)?\s+now\b/i.test((msg.text ?? "").trim());
     if (!immediate) {
-      await adapter.sendText(chatId, this.ctx.describeUpdateOffer?.() ?? t("update.offer.none", "AgEnD"), { threadId });
+      const words = this.ctx.describeFreshUpdateOffer ? await this.ctx.describeFreshUpdateOffer() : this.ctx.describeUpdateOffer?.();
+      await adapter.sendText(chatId, words ?? t("update.offer.none", "AgEnD"), { threadId });
       return;
     }
     const refused = this.ctx.refuseImmediateUpdate?.();

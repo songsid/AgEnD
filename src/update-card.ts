@@ -137,6 +137,12 @@ function stamp(ms: number | undefined, tz?: string): string {
   return formatFleetTime(ms, tz);
 }
 
+/** At most five names, then how many more. */
+function waitingList(names: string[]): string {
+  const shown = names.slice(0, 5).join(", ");
+  return names.length > 5 ? `${shown} +${names.length - 5}` : shown;
+}
+
 /** Which chat line `/update` (not `/update now`) replies with. */
 export function updateOfferReply(card: UpdateCardView | null, current: string | null, pinned: boolean, tz?: string): { key: string; args: string[] } {
   if (pinned) return { key: "update.offer.pinned", args: [] };
@@ -146,7 +152,10 @@ export function updateOfferReply(card: UpdateCardView | null, current: string | 
   if (!card.installable) return { key: "update.offer.stable", args: [version, have] };
   switch (card.state) {
     case "not-now": return { key: "update.offer.not_now", args: [version, have, stamp(card.notNowUntil, tz)] };
-    case "waiting-idle": return { key: "update.offer.waiting", args: [version] };
+    // M-3964: a wait names who it waits for (the agents still busy) and that /update now goes ahead at once.
+    case "waiting-idle": return card.waitingFor?.length
+      ? { key: "update.offer.waiting_for", args: [version, waitingList(card.waitingFor)] }
+      : { key: "update.offer.waiting", args: [version] };
     case "scheduled": return { key: "update.offer.scheduled", args: [version, stamp(card.scheduledAt, tz)] };
     case "updating": return { key: "update.offer.updating", args: [version] };
     case "done": return { key: "update.offer.done", args: [version] };

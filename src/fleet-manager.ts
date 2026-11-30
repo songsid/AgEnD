@@ -567,6 +567,8 @@ interface ReconcileOutcome {
 
 /** A self-restart is a whole service restart; 120s is the apply budget, not this. */
 const SELF_RESTART_DEADLINE_MS = 300_000;
+/** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
+const FRESH_UPDATE_OFFER_WAIT_MS = 10_000;
 
 import {
   APPLY_FLEET_TARGET,
@@ -9475,7 +9477,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     // Bare slash /update is the card. `/update now` (options.now) keeps today's immediate path.
     if (data.options?.now !== true) {
-      await data.respond(this.describeUpdateOffer());
+      await data.respond(await this.describeFreshUpdateOffer());
       return;
     }
     const refused = this.refuseImmediateUpdate();
@@ -34330,6 +34332,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const pinned = !!resolveUpdates(this.fleetConfig?.updates).pin;
     const reply = updateOfferReply(this.updateOfferView(), current, pinned, this.usageZone());
     return t(reply.key, ...reply.args);
+  }
+
+  /**
+   * M-3964: bare `/update` answers from a fresh check, not one up to a day old (a fleet that last checked before a new
+   * beta offered the older one). One a minute (checkUpdateNow); a slow npm is cut off at 10 s and the stored check answers.
+   */
+  async describeFreshUpdateOffer(): Promise<string> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>(resolve => { timer = setTimeout(resolve, FRESH_UPDATE_OFFER_WAIT_MS); timer.unref?.(); });
+    try { await Promise.race([this.checkUpdateNow().catch(() => undefined), late]); }
+    finally { clearTimeout(timer); }
+    return this.describeUpdateOffer();
   }
 
   refuseImmediateUpdate(): string | null {
