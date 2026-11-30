@@ -78,6 +78,36 @@ it("a read held from before a change can't put the old state back (Prism, #4650:
   expect((p.root.querySelector("input.hub-people-index-toggle") as any).checked).toBe(false);
   expect(text(p)).toContain("Off: searches ask the directory directly");
 }, 10_000);
+it("a held old GET can't cancel a newer operation's poll (Prism, #4650: held GET, Off, On, release)", async () => {
+  let release: (v: any) => void = () => {};
+  const held = new Promise(r => { release = r; });
+  const peopleIndex = vi.fn().mockImplementationOnce(async () => status({ enabled: true, state: "refreshing", count: 0 }))
+    .mockImplementationOnce(() => held)
+    .mockImplementation(async () => status({ enabled: true, state: "ready", count: 6, refreshedAt: 1 }));
+  const save = vi.fn().mockImplementationOnce(async () => status()).mockImplementationOnce(async () => status({ enabled: true, state: "refreshing", count: 0 }));
+  const { p } = await mount("en", { peopleIndex, savePeopleIndex: save });
+  await new Promise(r => setTimeout(r, 3200)); await settle(5);                         // the poll's GET is held
+  const toggle = () => p.root.querySelector("input.hub-people-index-toggle") as any;
+  toggle().checked = false; fire(toggle(), "change"); await settle(10);
+  toggle().checked = true; fire(toggle(), "change"); await settle(10);                   // On answers "refreshing": a new poll
+  release(status({ enabled: true, state: "refreshing", count: 0 })); await settle(10);    // the old GET answers late
+  await new Promise(r => setTimeout(r, 3200)); await settle(10);
+  expect(peopleIndex).toHaveBeenCalledTimes(3);                                          // the new poll still ran
+  expect(text(p)).toContain("· 6 people");
+}, 15_000);
+it("a failed change reads the Hub again and resumes polling while it is still refreshing (Prism, #4650)", async () => {
+  const peopleIndex = vi.fn().mockImplementationOnce(async () => status({ enabled: true, state: "refreshing", count: 0 }))
+    .mockImplementationOnce(async () => status({ enabled: true, state: "refreshing", count: 0 }))
+    .mockImplementation(async () => status({ enabled: true, state: "ready", count: 6, refreshedAt: 1 }));
+  const { p } = await mount("en", { peopleIndex, savePeopleIndex: vi.fn(async () => ({ ok: false, status: 503 })) });
+  const toggle = p.root.querySelector("input.hub-people-index-toggle") as any;
+  toggle.checked = false; fire(toggle, "change"); await settle(10);
+  expect(text(p)).toContain("Couldn't save. Try again.");
+  expect(peopleIndex).toHaveBeenCalledTimes(2);                                          // read again at once
+  expect(text(p)).toContain("Refreshing…");
+  await new Promise(r => setTimeout(r, 3200)); await settle(10);
+  expect(peopleIndex).toHaveBeenCalledTimes(3); expect(text(p)).toContain("· 6 people");  // polling resumed
+}, 15_000);
 it("zh-TW uses the page's clock words, not the browser's locale", async () => {
   const seen: unknown[] = [], original = Date.prototype.toLocaleString;
   vi.spyOn(Date.prototype, "toLocaleString").mockImplementation(function (this: Date, locale?: any, opts?: any) { seen.push(locale); return original.call(this, locale ?? "de-DE", opts); });

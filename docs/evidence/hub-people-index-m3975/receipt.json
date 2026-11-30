@@ -1,5 +1,5 @@
 {
-  "source": "778402fdc5e8f615c169c35503c51e91d4703b3a",
+  "source": "f282970be9aff3f2c443c1481960fadcda8a602a",
   "scope": "Actual sealed production factory, HTTPS, SQLite and shipped UI; inert directory with synthetic people (its readIndexPeople feeds the real index). No live AD, Fleet, CLI, model or deployment claim.",
   "checks": [
     {
@@ -154,11 +154,11 @@
   "pictures": [
     {
       "path": "desktop-en-light-off.png",
-      "sha256": "086f1906aa4bd96614a682b0d3c7ec153c9edc09d16295a237791d3e9dc1efa3"
+      "sha256": "4ba701f729ddce37b855b3227f7e66eba762ce44abe39765cc16a6af17bccec0"
     },
     {
       "path": "desktop-en-light-on.png",
-      "sha256": "20331fd3e6c28991102b6219c6e7a915ad801da774f8ac2812052de62c23aa95"
+      "sha256": "785e7884ef3deca8a0d38a588c3660eac31e02dc468105c1a16c0a3e5b93555a"
     },
     {
       "path": "desktop-en-light-surname-search.png",
@@ -166,59 +166,59 @@
     },
     {
       "path": "desktop-en-dark-off.png",
-      "sha256": "fe785d03ca43ac99f6902b63be326e2b827e14cb1d3bc00ed87753cb468ff73d"
+      "sha256": "f33b7d6c0d61c39256bb7b59fa26d8627e7eed197fccfb2bf09386cd3fb339f9"
     },
     {
       "path": "desktop-en-dark-on.png",
-      "sha256": "2bb62887cc7e70aa1038113d65310edb005e2d190bf27dac39b164fd5eb76118"
+      "sha256": "cb1b1844847a1e813bd782fdabf094782bfe6ca060b586ddddb7cf0c02bae706"
     },
     {
       "path": "desktop-zh-TW-light-off.png",
-      "sha256": "e33ca7c7e063eaea903422f84e33bb7d1981698167ee87f7f5d13d49b651e645"
+      "sha256": "05d4a893f09e5f26adc0e4907d30838940e2338bc28df243ee65daccc9a68a0f"
     },
     {
       "path": "desktop-zh-TW-light-on.png",
-      "sha256": "75ce64ea45d80986c84a2aa2325825a6fccc8402868690c3f649965716cdfae5"
+      "sha256": "52017463e53ca137b6d183e4af74fb7e8afd4815d92acf00d7f63eda573c0c98"
     },
     {
       "path": "desktop-zh-TW-dark-off.png",
-      "sha256": "0e62c51540e9473cc1ab4045f6644e6400440300f09b27d1df0f251348fa705f"
+      "sha256": "e22df5364915440e8f14ab1254d84ea2f210f880e365cac3b118fe83a512c5dd"
     },
     {
       "path": "desktop-zh-TW-dark-on.png",
-      "sha256": "4c46101f24bbf230454aa55332ba6f48f95c3091c4715f0126b5e9933bb6b836"
+      "sha256": "e3c6e2a19cfd71ec64ff29c97d184d89ac25e67b18e488e9545a86383865a122"
     },
     {
       "path": "phone-en-light-off.png",
-      "sha256": "d524284225888796b2083245f63f1d5ba8b4fbf6fbdcf738dc0214e27a08aae8"
+      "sha256": "b030fc9808e797495e1c2f67a33235ecd8ea8f1d596970b81e707dc29b668261"
     },
     {
       "path": "phone-en-light-on.png",
-      "sha256": "349188cd16d8e07fdb1753e4e21d42994021dbabe90559109b08f0306efd28b5"
+      "sha256": "28fc86015112aa6d3e5c23b8d984b2c3682886e076352add9b43f91fe28347a5"
     },
     {
       "path": "phone-en-dark-off.png",
-      "sha256": "6d00aaa9ff799357177b9b4a7f89bf3fd5ab30b9061ba4c5d142896a1db459eb"
+      "sha256": "56deefba11efe4395eb7c497b99b2106ae39f1516de7dd1db47bb2bf8160b1bd"
     },
     {
       "path": "phone-en-dark-on.png",
-      "sha256": "7be56b2e2d7e1b5e6ee583398bf587d6e58afc83c6b7e185658c3c1c4d325333"
+      "sha256": "bfb4609a097cf5cb95e7ba8d791962373e5a6e6d43f5a493adf859c12499d6aa"
     },
     {
       "path": "phone-zh-TW-light-off.png",
-      "sha256": "15ed39b6643d5ecec632374102cae4882cee1a9be5cf8604affc628dae141ca0"
+      "sha256": "abe46fc274266c2dc488edc7cc9eb305cac27d5bc96ca3f6f5ff87ce015775b8"
     },
     {
       "path": "phone-zh-TW-light-on.png",
-      "sha256": "0ceaf139af8029e65d1537e5a208a6c6ad1e7ac7f117d6da4009d65279553f7d"
+      "sha256": "3905d127c16bcd4a89a3670f6e32f35206a6727a8058dabd93d7e640ee697d72"
     },
     {
       "path": "phone-zh-TW-dark-off.png",
-      "sha256": "876c35f8f166a9d0ec0230dfa56ff2efaf52a501d6b0376a87fee8d6ba2c3aef"
+      "sha256": "f96be8dab6fe9a7a05353883238c8b44188d102de7e147370a6ad03c9d1c25ba"
     },
     {
       "path": "phone-zh-TW-dark-on.png",
-      "sha256": "40b41be0254d24f070c00b2032c2c570f6193e654f404983ec100be6f1af18f3"
+      "sha256": "7ec72ddcb8adc7cef4e1b147eb3ca7cf73ea99ef9a256ade3a9870927bfd5b0c"
     }
   ],
   "geometry": [
@@ -386,7 +386,7 @@
     },
     {
       "path": "/assets/app.css",
-      "sha256": "cf18e04ede00c3976c0d129e40595354dcd9b851aba04aec6dba5d4bb08ed0d5"
+      "sha256": "5d521175e7d86ab0cfa80fc103099dfa27c5e94d6d94f3781f628702010ccca0"
     },
     {
       "path": "/assets/app.js",
@@ -750,7 +750,7 @@
     },
     {
       "path": "/ui/js/hub-people-index.js",
-      "sha256": "7d2052eb63d20ec092049a347114d06c4ea65befd62764cb60c0d275cff6697b"
+      "sha256": "eaf59291049080315d5170fe9300a4bbe026d190e81401e98aaad7e1d805c35b"
     },
     {
       "path": "/ui/js/hub-people-query.js",

@@ -1145,7 +1145,8 @@ html.lb-open .scroller { overflow: hidden; }
 .hub-paste-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .hub-paste .note, .hub-paste .err, .hub-paste-choose legend { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 /* M-3975: Administration → People search. zh words stay whole (a line breaks at punctuation), and no lone last word. */
-.hub-people-index .note, .hub-people-index .err { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-people-index p { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-people-index .hub-people-index-lead, .hub-people-index .hub-people-index-status { color: var(--text); }
 /* M-3814: the fixed preview address's Cloudflare step, under the fixed hostname. */
 .fixed-preview { margin-top: var(--s-3); }
 /* No fixed public hostname yet: why there is no preview field — body-size, set apart (the 429 link lands here). */

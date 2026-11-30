@@ -10,7 +10,7 @@ import { dateTimeText, zhClock } from "/assets/clock-text.js";
 register("hubPeopleIndex", {
   en: {
     title: "People search",
-    lead: "Find people by any part of their name, account or email, everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can join: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
+    lead: "When this is on, people are found by any part of their name, account or email everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can join: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
     toggle: "Keep a people list for search",
     ready: "Last refreshed {0} · {1} people", refreshing: "Refreshing…", empty: "Not refreshed yet.",
     failedKept: "The last refresh failed: {0}. Searches still use the list from {1}.", failed: "The refresh failed: {0}.",
@@ -22,7 +22,7 @@ register("hubPeopleIndex", {
   },
   "zh-TW": {
     title: "人員搜尋",
-    lead: "在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以加入的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
+    lead: "開啟後，在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以加入的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
     toggle: "儲存人員名單以便搜尋",
     ready: "上次更新：{0} · {1} 人", refreshing: "更新中…", empty: "尚未更新。",
     failedKept: "上次更新失敗：{0}。搜尋仍使用 {1} 的名單。", failed: "更新失敗：{0}。",
@@ -34,6 +34,7 @@ register("hubPeopleIndex", {
   },
 });
 const tp = (key, ...a) => t(`hubPeopleIndex.${key}`, ...a);
+const STALE = Symbol("stale");
 // The page's own clock words (zh-TW or the English choice), never the browser's locale (Prism, #4650).
 const when = (ms) => dateTimeText(ms);
 const num = (n) => Number(n).toLocaleString(zhClock() ? "zh-TW" : "en-US");
@@ -43,49 +44,48 @@ const reason = (s) => s.failure === "too-many" ? tp("tooMany", num(s.cap ?? 2000
 export function HubPeopleIndexCard({ client }) {
   const [status, setStatus] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
   const live = useRef(true), poll = useRef(0), seq = useRef(0);
-  // Every read and change takes a number; an answer that is no longer the newest is dropped, so a slow read started
-  // before a change can't put the old state back (Prism, #4650).
+  // Every read and change takes a number. An answer that is no longer the newest is STALE and has no effect at all: it
+  // neither sets the status nor touches the poll timer, so a slow read started before a change can't put the old state
+  // back or cancel the newer operation's poll (Prism, #4650).
   const read = async () => {
     const mine = ++seq.current;
     const r = typeof client?.peopleIndex === "function" ? await client.peopleIndex().catch(() => null) : null;
-    if (!live.current || mine !== seq.current) return null;
+    if (!live.current || mine !== seq.current) return STALE;
     const ok = r && r.ok !== false && typeof r.enabled === "boolean";
-    setStatus(ok ? r : { missing: true });
+    setStatus((before) => ok ? r : before && !before.missing ? before : { missing: true });
     return ok ? r : null;
   };
+  /** Poll while refreshing. Only the newest operation's answer arms (or stops) the timer. */
   const follow = (s) => {
     clearTimeout(poll.current);
-    if (s?.state === "refreshing") poll.current = setTimeout(async () => follow(await read()), 3000);
+    if (s?.state === "refreshing") poll.current = setTimeout(recheck, 3000);
   };
-  useEffect(() => { live.current = true; void read().then(follow); return () => { live.current = false; seq.current++; clearTimeout(poll.current); }; }, [client]);
+  const recheck = async () => { const r = await read(); if (r !== STALE) follow(r); };
+  useEffect(() => { live.current = true; void recheck(); return () => { live.current = false; seq.current++; clearTimeout(poll.current); }; }, [client]);
   if (!status || status.missing) return null;
-  const toggle = async (on) => {
+  const change = async (send, failed) => {
     if (busy) return;
     setBusy(true); setMsg(""); clearTimeout(poll.current);
     const mine = ++seq.current;
-    const r = await client.savePeopleIndex({ enabled: on }).catch(() => null);
+    const r = await send().catch(() => null);
     if (!live.current || mine !== seq.current) return;
     setBusy(false);
-    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); } else setMsg(tp("saveFailed"));
+    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); return; }
+    // A change that failed leaves the Hub as it was: read it again, which resumes polling if it is still refreshing.
+    setMsg(failed); void recheck();
   };
-  const refresh = async () => {
-    if (busy) return;
-    setBusy(true); setMsg(""); clearTimeout(poll.current);
-    const mine = ++seq.current;
-    const r = await client.refreshPeopleIndex().catch(() => null);
-    if (!live.current || mine !== seq.current) return;
-    setBusy(false);
-    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); } else setMsg(tp("refreshFailed"));
-  };
+  const toggle = (on) => change(() => client.savePeopleIndex({ enabled: on }), tp("saveFailed"));
+  const refresh = () => change(() => client.refreshPeopleIndex(), tp("refreshFailed"));
   const s = status;
   const line = !s.enabled ? tp("off")
     : s.state === "refreshing" ? tp("refreshing")
     : s.failure ? (s.refreshedAt ? tp("failedKept", reason(s), when(s.refreshedAt)) : tp("failed", reason(s)))
     : s.refreshedAt ? tp("ready", when(s.refreshedAt), num(s.count ?? 0)) : tp("empty");
   return html`<section class="card hub-people-index" id="hub-admin-people-search"><h3>${tp("title")}</h3>
-    <p class="note">${tp("lead")}</p>
-    <label class="check"><input type="checkbox" class="hub-people-index-toggle" checked=${s.enabled} disabled=${busy} onChange=${(e) => toggle(e.target.checked)} /> ${tp("toggle")}</label>
-    <p class=${s.enabled && s.failure ? "err" : "note"} role="status" aria-live="polite">${line}</p>
+    <p class="hub-people-index-lead">${tp("lead")}</p>
+    ${/* The shared switch style (leader's capture check: the plain unchecked box was nearly invisible in dark mode). */ ""}
+    <label class="check"><input type="checkbox" role="switch" class="s-ui-toggle hub-people-index-toggle" checked=${s.enabled} disabled=${busy} onChange=${(e) => toggle(e.target.checked)} /><span>${tp("toggle")}</span></label>
+    <p class=${s.enabled && s.failure ? "err hub-people-index-status" : "hub-people-index-status"} role="status" aria-live="polite">${line}</p>
     ${s.enabled && s.missingGroups > 0 ? html`<p class="note">${tp("missing", s.missingGroups)}</p>` : null}
     ${s.enabled ? html`<p class="note">${tp("note")}</p>
       <button type="button" class="btn hub-people-index-refresh" disabled=${busy || s.state === "refreshing"} onClick=${refresh}>${tp("refresh")}</button>` : null}
