@@ -7,7 +7,7 @@ import { HubRoomsService } from "../src/hub/rooms.js";
 import { HubPolicyService } from "../src/hub/policy.js";
 import { HubSessions } from "../src/hub/sessions.js";
 import { buttonsDigest } from "../src/hub/buttons-model.js";
-import { messageContentDigest } from "../src/hub/identity.js";
+import { messageContentDigest, personKeyString } from "../src/hub/identity.js";
 import type { HubAnswerButtons, HubAttachmentRef } from "../src/hub/types.js";
 import { directMessages } from "../src/hub/rooms/direct-view.js";
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
@@ -107,6 +107,7 @@ it("M3977 real direct answer retains three stored buttons in the current view an
   expect(page.status).toBe(200);
   expect(page.json.entries.find((e:any)=>e.messageId===id).buttons).toMatchObject({id:buttons.id,labels:buttons.labels,state:"open"});
   expect(page.json.messages.find((m:any)=>m.id===`${id}:answer`).buttons).toMatchObject({id:buttons.id,labels:buttons.labels,state:"open"});
+  expect(page.json.messages.find((m:any)=>m.id===`${id}:answer`).buttons.asker.id).toBe(personKeyString(await w.ctx.requirePerson()));
   const input={setId:buttons.id,index:1,idempotencyKey:randomUUID()};
   const clicked=await r!.call(w.a,"POST",`/hub/v1/rooms/${w.roomId}/buttons`,input);expect(clicked.status).toBe(200);
   const replay=await r!.call(w.a,"POST",`/hub/v1/rooms/${w.roomId}/buttons`,input);expect(replay.status).toBe(200);expect(replay.json.receipt.messageId).toBe(clicked.json.receipt.messageId);

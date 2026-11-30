@@ -3,10 +3,11 @@
   "sha256": {
     "src/hub/rooms/direct-view.ts": "0aec1c4d449673e03977440d5f1a09cb8166f1645a4f42694eae1d18a1107afb",
     "src/ui/hub-room-thread.js": "5a5e0a475f5a190b168ebe7a78a9403fd2558dc870339ff3381690ea063c5748",
-    "tests/hub-direct-event-selection-m3915.test.ts": "27537186b715f4d6db62ff3d011fa87007ce7f93f0cff9ec4163d3c8a811b144",
+    "tests/hub-direct-event-selection-m3915.test.ts": "3dc774c22ba39e1f4e0aa0c6ad3d745fed64d2725c2bc40413af69793e13101f",
     "tests/hub-room-thread-3092.test.ts": "bdd629a6b4d9ef9b6a3391527b803d7d60a80a4fde0df66d4a88b9e2a87b260a",
     "tests/hub-representative.test.ts": "9fa934423eae96ccafebc645cc0e516801565295602c12de6cbf6c8741ce05aa",
-    "scripts/manual/hub-answer-buttons-m3977/capture.mts": "5f1eaa79aa8540afb835e3c172bd14ce2e8a6229730d61d08e7bd15d0fdd8728"
+    "scripts/manual/hub-answer-buttons-m3977/capture.mts": "5f1eaa79aa8540afb835e3c172bd14ce2e8a6229730d61d08e7bd15d0fdd8728",
+    "tests/hub-room-buttons-ui-m3127.test.ts": "122e24a401be36ca75f5fb7114f62adc791bd1ca9e60af1bf3d8adef705d9c62"
   },
   "scope": "Only the direct-view and thread UI are changed production source; storage, wire and authority are unchanged."
 }
