@@ -78,22 +78,29 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
     } catch { if (mine === life.current) setError(g("saveFailed")); }
     finally { if (mine === life.current) { writing.current = false; setBusy(false); } }
   };
+  // Every pending subject is allowed: the pasted people and a group, team or person selected afterwards (Prism, #4652).
+  const subjectOf = (k, row) => k === "team" ? { subject: { kind: "team", teamId: row.id } }
+    : k === "group" ? { subject: { kind: "group", group: { realm: row.realm, objectId: row.objectId }, dn: row.dn } }
+    : { subject: { kind: "person", person: { ...row.person } }, login: row.login };
   const submitMany = async () => {
     writing.current = true; setBusy(true); setError(null); const mine = life.current, left = [];
+    const pending = [...many.map(row => ({ k: "person", row })), ...(selected ? [{ k: kind, row: selected, single: true }] : [])];
+    let selectedFailed = false;
     try {
-      for (const row of many) {
-        const input = { exposureId: x.id, exposureRevision: x.revision, days, subject: { kind: "person", person: { ...row.person } }, login: row.login };
+      for (const { k, row, single } of pending) {
+        const input = { exposureId: x.id, exposureRevision: x.revision, days, ...subjectOf(k, row) };
         let ok = true;
         for (const target of targets && grant ? targets : [null]) {
           if (mine !== life.current || client !== hubClient()) return;
           const out = target ? await grant({ ...input, exposureId: target.id, exposureRevision: target.revision }) : await client.grant(input);
           ok &&= !!out?.ok;
         }
-        if (!ok) left.push(row);
+        if (!ok) { if (single) selectedFailed = true; else left.push(row); }
       }
       if (mine !== life.current || client !== hubClient()) return;
-      setMany(left);
-      if (!left.length) onClose(); else setError(g("notAllowed", left.map(row => row.displayName || row.login).join("、")));
+      setMany(left); if (!selectedFailed) setSelected(null);
+      const names = [...left.map(row => row.displayName || row.login), ...(selectedFailed ? [selected.name || selected.displayName || selected.cn || selected.login] : [])];
+      if (!names.length) onClose(); else setError(g("notAllowed", names.join("、")));
     } catch { if (mine === life.current) setError(g("saveFailed")); }
     finally { if (mine === life.current) { writing.current = false; setBusy(false); } }
   };
