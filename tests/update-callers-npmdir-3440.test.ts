@@ -47,7 +47,7 @@ const TAIL = ["sh", "-c", DELAYED_UPDATE_SCRIPT_NPM, "sh", AGEND, NPM_DIR];
 async function slash(): Promise<void> {
   const fm = new FleetManager(scratch());
   try {
-    Object.assign(fm, { fleetAdminGate: () => "ok" });
+    Object.assign(fm, { fleetAdminGate: () => "ok", refreshUpdateOffer: async () => {} });   // M-3964: Update now looks again first; never the real npm here
     await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
   } finally { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
 }

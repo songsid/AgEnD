@@ -76,6 +76,7 @@ vi.mock("../src/update-launch.js", async importOriginal => {
 import { FleetManager } from "../src/fleet-manager.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { DELAYED_UPDATE_SCRIPT } from "../src/update-dispatch.js";
+import { clearUpdateMarker, readUpdateProgress } from "../src/update-marker.js";
 
 const dirs: string[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-update-channel-")); dirs.push(d); return d; };
@@ -123,10 +124,14 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
       dataDir: scratch(),
+      // M-3964: the run looks again before it is labelled.
+      refreshUpdateOffer: async () => { order.push("refresh"); }, beginUpdateRun: () => { order.push("begin"); },
     } as any);
+    const order: string[] = [];
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
     expect(spawned).toEqual([{ cmd: "sh", args: PLAIN(prefix) }]);
+    expect(order).toEqual(["refresh", "begin"]);
   });
 
   it("bare /update and a bare slash do not launch", async () => {
@@ -357,6 +362,24 @@ describe("M-3964: bare /update answers from a fresh check", () => {
       expect(String(respond.mock.calls[0]?.[0])).toContain("/update now updates immediately");
       expect(spawned).toEqual([]);
     } finally { close(); }
+  });
+
+  // The user's fleet: Update now on a card from yesterday's check named beta.31 while `agend update` installed beta.34,
+  // and the card never settled. An unpinned run looks again first, so the card and the marker name what installs.
+  it("Update now (web and slash /update now) looks again first: the run is labelled with the newest on the line", async () => {
+    globalInstall();
+    for (const press of ["web", "slash"] as const) {
+      const { fm, close } = fleet("2.4.0-beta.25");
+      try {
+        registry.tags = { "@songsid/agend": "2.3.4", "@songsid/agend@beta": "2.4.0-beta.31" };
+        await (fm as any).checkForUpdates();
+        registry.tags = { "@songsid/agend": "2.3.4", "@songsid/agend@beta": "2.4.0-beta.34" };
+        if (press === "web") expect(await (fm as any).startWebUpdate("Ada", () => true)).toEqual({ ok: true });
+        else await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
+        expect((fm as any).updateOfferView(), press).toMatchObject({ state: "updating", version: "2.4.0-beta.34" });
+        if (press === "web") expect(readUpdateProgress((fm as any).dataDir)?.progress.version).toBe("2.4.0-beta.34");
+      } finally { clearUpdateMarker((fm as any).dataDir); close(); }
+    }
   });
 
   it("a check that does not finish in 10 s answers from the stored one", async () => {

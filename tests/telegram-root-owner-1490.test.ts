@@ -44,6 +44,7 @@ function rig(twoGenerals: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "agend-root-owner-")); dirs.push(dir);
   const fm = new FleetManager(dir); managers.push(fm);
   const any = fm as any;
+  any.refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   const replies: Array<{ adapter: string; text: string }> = [];
   const adapter = (id: string) => ({ id, type: "telegram",
     sendText: vi.fn(async (_chat: string, text: string) => {

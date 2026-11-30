@@ -130,6 +130,8 @@ export interface FleetContext {
   describeUpdateOffer?(): string;
   /** M-3964: the same words after a fresh update check (bounded; the stored one if it can't finish in time). */
   describeFreshUpdateOffer?(): Promise<string>;
+  /** M-3964: a fresh update check before an unpinned `/update now` (bounded). */
+  refreshUpdateOffer?(): Promise<void>;
   /** A pin refuses the immediate path. Null means it may launch. */
   refuseImmediateUpdate?(): string | null;
   /** `/update now` claimed the machine. The card shows updating; the launch is the caller's. */

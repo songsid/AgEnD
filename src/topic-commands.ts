@@ -1805,6 +1805,7 @@ export class TopicCommands {
       this.ctx.failUpdateProgress?.(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
       return;
     }
+    await this.ctx.refreshUpdateOffer?.();   // M-3964: the run's label is what it installs, not an offer from hours ago
     if (!this.ctx.hasFleetAdmins(msg.adapterId) || !this.ctx.isFleetAdmin(msg.userId, msg.adapterId) || this.ctx.isFleetStopping()) {
       this.ctx.failUpdateProgress?.(t("not_authorized"));
       return;

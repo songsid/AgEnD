@@ -261,12 +261,68 @@ describe("S-234 one update offer", () => {
     h.card.noteMarker(null);
     h.card.noteMarker({ startedAt: runAt, stage: "complete", operation: "full-restart", version: "2.4.0-beta.1" });
     h.card.noteMarker({ startedAt: runAt - 3_000, stage: "complete", version: "2.4.0-beta.1" });
-    h.card.noteMarker({ startedAt: runAt, stage: "complete", version: "2.4.0-beta.9" });
     expect(h.card.view()?.state).toBe("updating");
     h.card.noteMarker({ startedAt: runAt - 1_000, stage: "failed", version: "2.4.0-beta.1", cause: "network" });
     expect(h.card.view()).toMatchObject({ state: "failed", failed: { cause: "network", rolledBack: false } });
     h.offer("2.4.0-beta.2");
     expect(h.card.view()?.state).toBe("offered");
+  });
+
+  // M-3964: Update now on a card labelled from an old check (beta.31) installs the newest on the line (beta.34). The
+  // updater's marker names beta.34; the card used to ignore it and stayed "Starting the update to beta.31…" for good.
+  it("settles this run from its marker when the marker names the version actually installed", () => {
+    const h = harness();
+    h.offer("2.4.0-beta.31");
+    const runAt = h.now();
+    h.card.beginRun("2.4.0-beta.31");
+    h.card.noteMarker({ startedAt: runAt, stage: "complete", version: "2.4.0-beta.34" });
+    expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
+    expect(tForLocale("zh-TW", updateOfferReply(h.card.view(), "2.4.0-beta.34", false).key, "v2.4.0-beta.34")).toBe("AgEnD 已更新到 v2.4.0-beta.34。");
+  });
+
+  // M-3964: the user's fleet ran beta.34 with update-card.json still `updating` beta.31 from the previous process, and
+  // its marker gone. The next process settles it against the running version; Update when idle works again.
+  it("a leftover updating card from a previous process settles against the version that runs", async () => {
+    let running: string | null = "2.4.0-beta.25";
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.setNow(h.now() + 60_000);
+    running = "2.4.0-beta.34";
+    h.reopen();
+    expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
+    h.offer("2.4.0-beta.35");
+    expect((await answer(h, "idle-after", { action: "when-idle" })).ok).toBe(true);
+  });
+
+  it("a leftover run on an older version than the card's is a run that did not finish; unknown leaves it", () => {
+    let running: string | null = null;
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.setNow(h.now() + 60_000);
+    h.reopen();
+    expect(h.card.view()?.state).toBe("updating");                       // the running version unknown: left alone
+    running = "2.4.0-beta.25";
+    h.card.tick();
+    expect(h.card.view()).toMatchObject({ state: "failed", version: "2.4.0-beta.31" });
+  });
+
+  it("this process's own run, or one still in progress, is not settled by the leftover check", () => {
+    let running: string | null = "2.4.0-beta.34";
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.card.tick();
+    expect(h.card.view()?.state).toBe("updating");                       // launched by this process
+    h.setNow(h.now() + 60_000);
+    beginUpdateProgress(h.dir, { adapterId: "web-update", chatId: "web", messageId: "m" }, h.now());
+    setUpdateProgressStage(h.dir, "starting", { version: "2.4.0-beta.34" });
+    h.reopen();
+    expect(h.card.view()?.state).toBe("updating");                       // the restart is still under way
+    setUpdateProgressStage(h.dir, "complete", { version: "2.4.0-beta.34" });
+    h.card.tick();
+    expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
   });
 
   it("stores a bad answer under its key, and a display label is never a bare id", async () => {
