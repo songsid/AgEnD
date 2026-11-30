@@ -6,7 +6,7 @@ import {runtimeEnrollCommand} from "./runtime-commands.js";
 import {hp} from "./hub-personal-agent-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { searchablePeopleQuery } from "./hub-people-query.js";
-import { PeoplePaste } from "./hub-people-paste.js";
+import { PeoplePaste, pasteText } from "./hub-people-paste.js";
 const refused=()=>({ok:false});
 const fields=agent=>({name:agent?.name??"",description:agent?.introBy?agent.intro:introPreview(agent?.description??""),cli:agent?.cli??"",model:agent?.model??"",ifRevision:agent?.revision??0,answerOnly:agent?.answerOnly===true});
 const policy=value=>({enabled:value.enabled===true,people:[...(value.people??[])],teams:[...(value.teams??[])]});
@@ -117,7 +117,7 @@ export function HubPersonalAgentAdmin({client,scope}){
    ${hits.map(p=>html`<div key=${p.id} class="s-row"><span class="hub-row-text"><strong>${p.name}</strong><small class="note">${p.login||""}</small></span><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>pickPerson(p)}>${hp("choose")}</button></div>`)}
    ${typeof client.teamResolve==="function"?html`<${PeoplePaste} resolve=${entries=>client.teamResolve(entries)} disabled=${busy}
      view=${c=>({id:c?.id||"",name:c?.name||"",detail:[c?.login,c?.department].filter(Boolean).join(" · ")})}
-     already=${c=>form.people.includes(c.id)} onAdd=${rows=>{const fresh=rows.filter(r=>!form.people.includes(r.id));edit({people:[...form.people,...fresh.map(r=>r.id)]});setView(value=>({...value,peopleInfo:[...(value.peopleInfo??[]).filter(p=>!fresh.some(r=>r.id===p.id)),...fresh]}));}} />`:null}
+     already=${c=>form.people.includes(c.id)} afterAdd=${pasteText("saveToFinish")} onAdd=${rows=>{const fresh=rows.filter(r=>!form.people.includes(r.id));edit({people:[...form.people,...fresh.map(r=>r.id)]});setView(value=>({...value,peopleInfo:[...(value.peopleInfo??[]).filter(p=>!fresh.some(r=>r.id===p.id)),...fresh]}));}} />`:null}
    <label class="field"><span>${hp("team")}</span><select disabled=${busy} value="" onChange=${e=>{if(e.target.value&&!form.teams.includes(e.target.value))edit({teams:[...form.teams,e.target.value]});}}><option value="">${hp("chooseTeam")}</option>${teams.filter(t=>!form.teams.includes(t.id)).map(t=>html`<option value=${t.id}>${t.name}</option>`)}</select></label>
    <div class="field-row"><button class="btn btn-sm btn-primary" disabled=${busy||!changed}>${hp("saveSettings")}</button>${changed||saved?html`<span class="note" role="status">${hp(changed?"unsaved":"savedSettings")}</span>`:null}</div></form>`:null}
  </section>`;

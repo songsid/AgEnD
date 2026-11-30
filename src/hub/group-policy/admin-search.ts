@@ -6,7 +6,7 @@ import { HubProtocolError, person, uuid, plain, validated } from "../validation.
 import { DIRECTORY_FAILURES } from "../directory/groups.js";
 import { createHubGroupAdminBoundary } from "./admin-context.js";
 import { resolvePeopleRequest, resolveRequest, searchRequest, type GroupAdminContext, type GroupSearchResponse, type AllowedPeopleSearchResponse, type AllowedPeopleResolveResponse } from "./admin-dto.js";
-import { mapResolved } from "../people-resolve.js";
+import { mapResolved, pasteUnits } from "../people-resolve.js";
 import type { GrantPersonResolve } from "../directory/types.js";
 import type { HubGroupPolicyBinding, HubGroupPolicyStore } from "./store.js";
 const groupShape = z.strictObject({ objectId: uuid, cn: plain(1024).refine(s => s.length > 0 && s.length <= 256 && !/[\u0000-\u001f\u007f]/.test(s)), dn: resolveRequest.shape.dn });
@@ -17,13 +17,13 @@ export function createHubGroupAdminSearch(options: {
   const administrator = validated(person, options.administrator), boundary = createHubGroupAdminBoundary(options);
   const { directory, binding, policy } = options;
   const searches = new Map<string, { since: number; count: number }>();
-  const admit = (actor: { person: PersonKey; sessionId: string }): boolean => {
+  const admit = (actor: { person: PersonKey; sessionId: string }, units = 1): boolean => {
     const at = options.now?.() ?? Date.now();
     if (!Number.isSafeInteger(at) || at < 0) throw new HubProtocolError("unavailable");
     for (const [key, row] of searches) if (at < row.since || at - row.since >= 60_000) searches.delete(key);
     const key = JSON.stringify([personKeyString(actor.person), actor.sessionId]), bucket = searches.get(key);
-    if (bucket ? bucket.count >= 30 : searches.size >= 1024) return false;
-    searches.set(key, { since: bucket?.since ?? at, count: (bucket?.count ?? 0) + 1 });
+    if (bucket ? bucket.count + units > 30 : searches.size >= 1024) return false;
+    searches.set(key, { since: bucket?.since ?? at, count: (bucket?.count ?? 0) + units });
     return true;
   };
   const search = async (input: unknown, incoming: GroupAdminContext): Promise<GroupSearchResponse> => {
@@ -90,7 +90,7 @@ export function createHubGroupAdminSearch(options: {
     const request = validated(resolvePeopleRequest, input), { ctx, actor } = await boundary.begin(incoming);
     const lookup = directory.resolveGrantPeople, people = directory.searchGrantPeople;
     if (directory.realm !== administrator.realm || directory.groupPolicy !== "ad-direct-guid" || !people) return { ok: false, reason: "unsupported" };
-    if (!admit(actor)) return { ok: false, reason: "limited" };
+    if (!admit(actor, pasteUnits(request.entries))) return { ok: false, reason: "limited" };
     if (binding().kind !== "ready") return { ok: false, reason: "unknown" };
     let selected: HubGroupPolicyStore, image: string, generation: string;
     try { selected = policy(); image = JSON.stringify(selected.read()); generation = JSON.stringify(binding()); }

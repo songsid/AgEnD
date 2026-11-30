@@ -35,9 +35,10 @@ export function AdminRooms({ client = hubClient() } = {}) {
     const before = creators;
     setCreators(next); setBusy(true); setError(""); setNote("");
     const r = await client.saveRoomCreators({ people: next.filter(x => x.kind === "person").map(x => x.id), teams: next.filter(x => x.kind === "team").map(x => x.id) });
-    if (!live.current) return;
+    if (!live.current) return false;
     setBusy(false);
-    if (!r?.ok) { setCreators(before); setError(ha("saveFailed")); }
+    if (!r?.ok) { setCreators(before); setError(ha("saveFailed")); return false; }
+    return true;
   };
   const act = async (send, after) => {
     setBusy(true); setError(""); setNote("");
@@ -57,7 +58,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
     <section class="form hub-admin-creators"><h3>${hroom("whoCanCreate")}</h3>
       <p class="note">${ha("roleCreators")}</p>
       <${RoomPicker} client=${client} id="hubRoomCreators" alreadyLabel=${pasteText("alreadyListed")} kinds=${["person", "team"]} label=${hroom("addPeopleOrTeams")} placeholder=${hroom("addPeopleOrTeams")}
-        picked=${creators} onChange=${(next) => { if (!busy) void saveCreators(next); }} />
+        picked=${creators} onChange=${(next) => busy ? false : saveCreators(next)} />
       ${creators.length ? null : html`<p class="note">${ha("adminOnly")}</p>`}
       <p class="note">${ha("independentGrants")}</p>
       <p class="note">${hroom("everyoneDirect")}</p>

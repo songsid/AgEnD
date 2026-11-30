@@ -87,8 +87,12 @@ export function RoomPicker({ client, kinds, picked, onChange, placeholder, label
     ${/* M-3975: a pasted list of people, resolved by POST /hub/v1/rooms/candidates; the picked people join the tags like a search pick. */ ""}
     ${paste && kinds.includes("person") && typeof client.roomResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.roomResolve(entries)}
       view=${(c) => ({ id: c?.id || "", name: c?.name || "", detail: c?.detail || "" })}
-      already=${(c) => taken.has(keyOf(c)) ? (alreadyLabel || true) : null}
-      onAdd=${(rows) => { const have = new Set([...exclude, ...latest.current.map(keyOf)]); onChange([...latest.current, ...rows.filter(r => !have.has(keyOf(r)))]); }} />` : null}
+      already=${(c) => taken.has(keyOf(c)) ? (alreadyLabel || true) : null} addWord="join"
+      onAdd=${async (rows) => {
+        // A place that writes at once (room settings, room creators) answers with what wasn't added; false means none was.
+        const have = new Set([...exclude, ...latest.current.map(keyOf)]), fresh = rows.filter(r => !have.has(keyOf(r)));
+        const out = await onChange([...latest.current, ...fresh]);
+        return out === false ? { notAdded: fresh.map(r => ({ id: r.id, reason: pasteText("refusedRow") })) } : out; }} />` : null}
   </div>`;
 }
 

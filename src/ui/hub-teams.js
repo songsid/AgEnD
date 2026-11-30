@@ -90,7 +90,7 @@ export function TeamSuggestions({ client, kind = "person", teamId, disabled, onP
       <button type="button" class="btn hub-team-button" disabled=${disabled} aria-label=${ht("choose", row.name)} onClick=${() => { epoch.current++; controller.current?.abort(); onPick(row); setQuery(""); setAnswer(null); }}>${ht("pick")}</button></li>`)}</ul>` : null}
     ${kind === "person" && onPickMany && typeof client.teamResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.teamResolve(entries, teamId)}
       view=${(c) => ({ id: c?.id || "", name: c?.name || "", detail: [c?.login, c?.department].filter(Boolean).join(" · ") })}
-      already=${already || (() => null)} disabled=${disabled} onAdd=${onPickMany} />` : null}
+      already=${already || (() => null)} disabled=${disabled} onAdd=${onPickMany} closable=${false} addWord="join" afterAdd=${pasteText("saveToFinish")} />` : null}
   </div>`;
 }
 const draftFrom = team => ({ name: team?.name || "", department: team?.department || "", departmentName: team?.departmentName || "", lead: team?.lead || "", leads: leadIds(team),
@@ -141,7 +141,7 @@ function TeamEditor({ client, id, mode, onSaved, onBack }) {
   const pickMany = rows => {
     const room = Math.max(0, 200 - draft.members.length), fresh = rows.filter(row => !draft.members.some(member => member.id === row.id));
     setSaved(false); setDraft(old => ({ ...old, members: [...old.members, ...fresh.slice(0, room).filter(row => !old.members.some(m => m.id === row.id))] }));
-    if (fresh.length <= room) setPicker(null);
+    // The picker stays open: the paste box says who was added and keeps the rest (Lumen, #4652).
     return { notAdded: fresh.slice(room).map(row => ({ id: row.id, reason: ht("limit") })) };
   };
   const pick = row => {

@@ -59,4 +59,12 @@ describe("M-3975 allowed-list pasted list", () => {
     for (let n = 0; n < 29; n++) await service.searchPeople({ q: "alex" }, w.ctx);
     expect(await service.resolvePeople({ entries: ["alex"] }, w.ctx)).toEqual({ ok: false, reason: "limited" });
   });
+  it("a list costs one unit per 10 entries of the shared 30-a-minute bucket (Fable, #4652)", async () => {
+    const w = world(), service = make(w, vi.fn(async (entries: readonly string[]) => rows(entries))), fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
+    for (let n = 0; n < 25; n++) await service.searchPeople({ q: "alex" }, w.ctx);
+    expect((await service.resolvePeople({ entries: fifty }, w.ctx)).ok).toBe(true);           // 25 + 5 = 30
+    const v = world(), again = make(v, vi.fn(async (entries: readonly string[]) => rows(entries)));
+    for (let n = 0; n < 26; n++) await again.searchPeople({ q: "alex" }, v.ctx);
+    expect(await again.resolvePeople({ entries: fifty }, v.ctx)).toEqual({ ok: false, reason: "limited" });   // 26 + 5 > 30
+  });
 });

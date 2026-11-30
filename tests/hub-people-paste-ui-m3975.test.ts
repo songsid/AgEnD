@@ -60,18 +60,98 @@ it("picking the partial and one of several counts them; Add sends only the picke
   expect(p.root.querySelector("button.hub-paste-add")?.textContent).toBe("Add 3 people");
   await click(p, "button.hub-paste-add");
   expect(props.onAdd).toHaveBeenCalledWith([person("p1", "UX7-王小明", "xming"), person("p2", "Alex Wang", "awang"), person("p3", "Dana Lee", "Unit 7")]);
-  expect(p.root.textContent).toContain("Added 2. 2 not added:");
-  expect(p.root.querySelector(".hub-paste-choose")?.textContent).toContain("Up to 200 members");   // the one refused stays, with why
+  // One line says what happened; everything not added is back in the box (Lumen, #4652).
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Added 2. Not added: Lee, nobody. They are back in the box to check. Up to 200 members");
+  expect((p.root.querySelector("textarea.hub-paste-text") as any).value).toBe("Lee\nnobody");
 });
 
 it("says People search is off", async () => {
   const off = await mount("en", { resolve: vi.fn(async () => ({ resolved: null, reason: "people-search-off" })) });
   await click(off.p, "button.hub-paste-open"); await type(off.p, "xming"); await click(off.p, "button.hub-paste-find");
-  expect(off.p.root.textContent).toContain("Pasting a list needs People search. An administrator can turn it on in Administration → People search.");
+  expect(off.p.root.querySelector(".hub-paste-off")?.textContent).toBe("Pasting a list needs People search. An administrator can turn it on in Administration → People search.");
+  expect(off.p.root.querySelector("textarea.hub-paste-text")).toBeNull();                       // no dead-end box
+  expect((off.p.root.querySelector("button.hub-paste-open") as any).disabled).toBe(true);
 });
 it("takes the first 50 and leaves the rest in the box", async () => {
   const many = await mount("en", { resolve: vi.fn(async (entries: string[]) => ({ resolved: entries.map(entry => ({ entry, match: "none", candidates: [] })) })) });
   await click(many.p, "button.hub-paste-open"); await type(many.p, Array.from({ length: 53 }, (_, n) => `user${n}`).join("\n")); await click(many.p, "button.hub-paste-find");
   expect(many.props.resolve.mock.calls[0][0]).toHaveLength(50);
   expect(many.p.root.textContent).toContain("Took the first 50. 3 more were left in the box.");
+});
+
+it("a person already ticked in another row isn't offered again in a pick-one group (Lumen, #4652)", async () => {
+  const { p } = await mount("en", { resolve: vi.fn(async () => ({ resolved: [
+    { entry: "dlee2@example.test", match: "exact", candidates: [person("p4", "Dana Lee", "Sales")] },
+    { entry: "Dana Lee", match: "choose", candidates: [person("p3", "Dana Lee", "Unit 7"), person("p4", "Dana Lee", "Sales")] }] })) });
+  await click(p, "button.hub-paste-open"); await type(p, "dlee2@example.test, Dana Lee"); await click(p, "button.hub-paste-find");
+  const radios = [...p.root.querySelectorAll(".hub-paste-pick input[type=radio]")] as any[];
+  expect(radios.map(r => r.disabled)).toEqual([false, true]);
+  expect(p.root.querySelector(".hub-paste-pick")?.textContent).toContain("Already in this list");
+  expect(p.root.querySelector(".hub-paste-count")?.textContent).toBe("1 ready · 1 to choose");   // still a choice, not an auto-tick
+});
+it("in a team the button reads 加入 N 人, the box has no second Cancel, and the done line says to save (zh-TW)", async () => {
+  const { p } = await mount("zh-TW", { addWord: "join", closable: false, afterAdd: "按「儲存」後才會生效。", already: () => null });
+  await click(p, "button.hub-paste-open");
+  expect([...p.root.querySelectorAll(".hub-paste-actions button")].map((b: any) => b.textContent)).toEqual(["查詢這些人"]);
+  await type(p, "xming"); await click(p, "button.hub-paste-find");
+  expect(p.root.querySelector("button.hub-paste-add")?.textContent).toBe("加入 2 人");
+  await click(p, "button.hub-paste-add");
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("已加入 2 人。沒有加入：wang、Lee、nobody。已放回輸入框，請確認。 按「儲存」後才會生效。".replace("wang、Lee、nobody", "wang, Lee, nobody"));
+});
+
+// Prism's #4652 controls.
+it("a mail client's quoted display name with a comma stays one entry, its address", () => {
+  expect(ui.parsePeopleList('"Lee, Dana" <dana@example.test>, Alex Wang; 「王, 小明」 <xm@example.test>\n"Chen, Alex"')).toEqual({
+    entries: ["dana@example.test", "Alex Wang", "xm@example.test", "Chen Alex"], rest: [] });
+});
+it("after a partial Add the box holds the not-added and the overflow, editable, never the people already added", async () => {
+  const resolve = vi.fn(async (entries: string[]) => ({ resolved: entries.map((entry, n) => n === 0 ? { entry, match: "exact", candidates: [person("p1", "UX7-王小明", "xming")] }
+    : { entry, match: "none", candidates: [] }) }));
+  const { p, props } = await mount("en", { resolve });
+  await click(p, "button.hub-paste-open"); await type(p, ["xming", "nobody", ...Array.from({ length: 50 }, (_, n) => `extra${n}`)].join("\n"));
+  await click(p, "button.hub-paste-find");
+  expect(resolve.mock.calls[0][0]).toHaveLength(50);
+  await click(p, "button.hub-paste-add");
+  expect(props.onAdd).toHaveBeenCalledWith([person("p1", "UX7-王小明", "xming")]);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any;
+  expect(box).not.toBeNull();                                                     // the box, not an empty review
+  expect(box.value.split("\n")).not.toContain("xming");
+  expect(box.value.split("\n").slice(0, 2)).toEqual(["nobody", "extra0"]);
+  expect(box.value.split("\n")).toContain("extra49");                             // the overflow is still there
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toContain("Added 1.");
+});
+it("room settings: a pasted list waits for each write, keeps the refused and the untried with a reason", async () => {
+  const p = page({ url: "http://127.0.0.1/ui/hub/rooms", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+  const settings = await import("/ui/js/hub-room-settings.js");
+  let releaseFirst: (v: any) => void = () => {};
+  const addRoomMember = vi.fn().mockImplementationOnce(() => new Promise(r => { releaseFirst = r; }))
+    .mockImplementationOnce(async () => ({ ok: false, status: 403, code: "denied" }));
+  const client = { addRoomMember, roomCandidates: vi.fn(async () => ({ ok: true, candidates: [] })), roomList: vi.fn(async () => ({ ok: true, me: {} })), updateRoom: vi.fn(),
+    roomResolve: vi.fn(async (entries: string[]) => ({ resolved: entries.map((entry, n) => ({ entry, match: "exact", candidates: [{ kind: "person", id: `p${n}`, name: `Person ${n}`, detail: entry }] })) })) };
+  await p.mount(h(settings.RoomSettings, { client, roomId: "room", detail: { room: { name: "Room" }, settings: {}, me: { id: "me", role: "manager" }, members: [] }, assistant: false })); await settle(10);
+  const picker = p.root.querySelector("#hubRoomAddPeople")!.closest(".hub-room-picker") as any;
+  fire(picker.querySelector(".hub-paste-open"), "click"); await settle(5);
+  const box = picker.querySelector("textarea.hub-paste-text"); box.value = "a\nb\nc"; fire(box, "input"); await settle(5);
+  fire(picker.querySelector(".hub-paste-find"), "click"); await settle(10);
+  fire(picker.querySelector(".hub-paste-add"), "click"); await settle(10);
+  expect(addRoomMember).toHaveBeenCalledTimes(1);
+  expect(picker.querySelector(".hub-paste-done")).toBeNull();                       // nothing reported while the first write is held
+  releaseFirst({ ok: true }); await settle(20);
+  expect(addRoomMember).toHaveBeenCalledTimes(2);                                   // b refused; c never tried
+  expect(picker.querySelector(".hub-paste-done")?.textContent).toBe("Added 1. Not added: b, c. They are back in the box to check. Couldn't be added.");
+  expect(picker.querySelector("textarea.hub-paste-text").value).toBe("b\nc");
+});
+it("roles: a pasted batch takes only the room left in the 50-person selection (49 + 2 adds 1; the other comes back)", async () => {
+  const p = page({ url: "http://127.0.0.1/ui/hub/admin?view=roles", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+  const roles = await import("/ui/js/hub-role-forms.js");
+  const k = (n: number) => ({ realm: "corp", objectId: `00000000-0000-4000-8000-00000000000${n}` });
+  const client = { roleSearch: vi.fn(async () => ({ ok: true, candidates: [] })), roleResolve: vi.fn(async (entries: string[]) => ({ resolved: entries.map((entry, n) => ({ entry, match: "exact", candidates: [{ kind: "person", key: k(n), name: `Person ${n}`, login: entry }] })) })) };
+  const onPick = vi.fn();
+  await p.mount(h(roles.RoleSearch, { client, kind: "person", onPick, id: "roleSubject", multiple: true, room: 1 })); await settle(5);
+  fire(p.root.querySelector(".hub-paste-open") as any, "click"); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "a\nb"; fire(box, "input"); await settle(5);
+  fire(p.root.querySelector(".hub-paste-find") as any, "click"); await settle(10);
+  fire(p.root.querySelector(".hub-paste-add") as any, "click"); await settle(10);
+  expect(onPick).toHaveBeenCalledTimes(1);
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Added 1. Not added: b. They are back in the box to check. Over the limit of 50.");
 });

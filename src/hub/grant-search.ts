@@ -1,6 +1,6 @@
 /** Owner-scoped feedback, never a lookup proxy to the configured-admin boundary or a grant permit. */
 import { validPeopleQuery } from "./people-query.js";
-import { mapResolved, resolveEntries } from "./people-resolve.js";
+import { mapResolved, pasteUnits, resolveEntries } from "./people-resolve.js";
 import type { GrantPersonResolve } from "./directory/types.js";
 import { z } from "zod";
 import type { HubCore } from "./http/core.js";
@@ -32,8 +32,9 @@ export class HubGrantSearch {
     if (!Number.isSafeInteger(at) || at < 0) throw new HubProtocolError("unavailable");
     for (const [key, b] of this.buckets) if (at < b.at || at - b.at >= 60_000) this.buckets.delete(key);
     const key = JSON.stringify([me, session]), bucket = this.buckets.get(key);
-    if (bucket ? bucket.count >= 30 : this.buckets.size >= 1024) return { ok: false as const, reason: "limited" as const };
-    this.buckets.set(key, { at: bucket?.at ?? at, count: (bucket?.count ?? 0) + 1 });
+    const units = pasteUnits(query.entries);
+    if (bucket ? bucket.count + units > 30 : this.buckets.size >= 1024) return { ok: false as const, reason: "limited" as const };
+    this.buckets.set(key, { at: bucket?.at ?? at, count: (bucket?.count ?? 0) + units });
     if (query.kind === "team") {
       const candidates = this.core.deps.roomTeamCandidates;
       if (!candidates) return { ok: false as const, reason: "unsupported" as const };

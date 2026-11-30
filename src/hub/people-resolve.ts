@@ -8,6 +8,11 @@ import { personKeyString } from "./identity.js";
 import { HubProtocolError, person, plain, validated } from "./validation.js";
 import { GRANT_RESOLVE_MAX, type GrantPersonResolve } from "./directory/types.js";
 
+/**
+ * What a pasted list costs in a place's search bucket (Fable, #4652): one unit per 10 entries, so a list can't read more of
+ * the index per minute than ordinary searching. A search is 1; a 50-entry list is 5.
+ */
+export function pasteUnits(entries: readonly unknown[] | undefined): number { return entries ? Math.max(1, Math.ceil(entries.length / 10)) : 1; }
 export const resolveEntries = z.array(z.string().max(256).regex(/^[^\u0000-\u001f\u007f]*$/)).min(1).max(GRANT_RESOLVE_MAX);
 const text = plain(1024).max(256).regex(/^[^\u0000-\u001f\u007f]*$/);
 const row = z.strictObject({

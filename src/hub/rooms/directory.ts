@@ -6,7 +6,7 @@ import { personFromString } from "../http/core.js";
 import { personKeyString } from "../identity.js";
 import type { HubRequestContext } from "../types.js";
 import type { GrantPersonResolve, GrantPersonSearch } from "../directory/types.js";
-import { mapResolved, resolveEntries, type HubResolved } from "../people-resolve.js";
+import { mapResolved, pasteUnits, resolveEntries, type HubResolved } from "../people-resolve.js";
 import type { PolicyGroupSearch } from "../directory/groups.js";
 import { HubProtocolError, person, uuid, validated } from "../validation.js";
 const text = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/);
@@ -83,8 +83,9 @@ export class RoomDirectoryCandidates {
     const at = this.core.now(), key = actor.sessionId;
     for (const [id, b] of this.buckets) if (at < b.at || at - b.at >= 60_000) this.buckets.delete(id);
     const b = this.buckets.get(key);
-    if (b ? b.count >= 30 : this.buckets.size >= 1024) throw new HubProtocolError("backpressure");
-    this.buckets.set(key, { at: b?.at ?? at, count: (b?.count ?? 0) + 1 });
+    const units = pasteUnits(list);
+    if (b ? b.count + units > 30 : this.buckets.size >= 1024) throw new HubProtocolError("backpressure");
+    this.buckets.set(key, { at: b?.at ?? at, count: (b?.count ?? 0) + units });
     let found: GrantPersonResolve;
     try { found = await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, list, { includeDepartment: true })); }
     catch (error) { assert(); if (error instanceof HubProtocolError) throw error; throw new HubProtocolError("unavailable"); }

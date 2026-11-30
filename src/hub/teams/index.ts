@@ -1,5 +1,5 @@
 /** Hub virtual teams: selected rosters, live subjects and snapshot expansion. No routes mount on import. */
-import { mapResolved, resolveEntries, type HubResolved } from "../people-resolve.js";
+import { mapResolved, pasteUnits, resolveEntries, type HubResolved } from "../people-resolve.js";
 import type { GrantPersonResolve } from "../directory/types.js";
 import { validPeopleQuery } from "../people-query.js";
 import { randomUUID } from "node:crypto";
@@ -78,8 +78,9 @@ class Teams implements HubTeams {
     if (!Number.isSafeInteger(at) || at < 0) throw new HubProtocolError("unavailable");
     for (const [key, bucket] of this.feedbackBuckets) if (at < bucket.at || at - bucket.at >= 60_000) this.feedbackBuckets.delete(key);
     const key = JSON.stringify([actor.id, session.sessionId]), bucket = this.feedbackBuckets.get(key);
-    if (bucket ? bucket.count >= 30 : this.feedbackBuckets.size >= 1024) throw new HubProtocolError("backpressure");
-    this.feedbackBuckets.set(key, { at: bucket?.at ?? at, count: (bucket?.count ?? 0) + 1 });
+    const units = pasteUnits(query.entries);
+    if (bucket ? bucket.count + units > 30 : this.feedbackBuckets.size >= 1024) throw new HubProtocolError("backpressure");
+    this.feedbackBuckets.set(key, { at: bucket?.at ?? at, count: (bucket?.count ?? 0) + units });
     const directory = this.core.deps.directory, realm = directory.realm;
     const groups = directory.searchPolicyGroups, people = directory.searchGrantPeople, resolve = directory.resolveGrantPeople;
     const lookup = query.kind === "group" ? groups : people;

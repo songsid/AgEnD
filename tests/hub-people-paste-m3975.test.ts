@@ -107,6 +107,10 @@ describe("the places' routes take a pasted list", () => {
     expect((await r.call(other, "POST", path, { exposureRevision: 1, kind: "person", entries: ["alex"] })).status).not.toBe(200);
     for (const bad of [{ exposureRevision: 1, kind: "group", entries: ["x"] }, { exposureRevision: 1, kind: "person", entries: ["x"], q: "al" }, { exposureRevision: 1, kind: "person" }])
       expect((await r.call(browser, "POST", path, bad)).status, JSON.stringify(bad)).toBe(400);
+    // The directory's resolve changing under a running list is refused (Fable, #4652: the fence was untested).
+    (r.directory as any).resolveGrantPeople = vi.fn(async (entries: readonly string[]) => { (r!.directory as any).resolveGrantPeople = async () => ({ ok: false, reason: "unsupported" });
+      return { ok: true, rows: entries.map(entry => ({ entry, match: "possible", people: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] })) }; });
+    expect((await r.call(browser, "POST", path, { exposureRevision: 1, kind: "person", entries: ["alex"] })).status).not.toBe(200);
     at += 1;
   });
   it("teams: suggestions take entries for an admin or the team's lead, never for others, and count as one search", async () => {
