@@ -46,6 +46,16 @@ it("M3949 a receipt-capable member without Fleet updates gets an encodable produ
   expect(()=>protocol.encodeServerFrame(frame)).not.toThrow();
   expect(protocol.parseServerFrame(protocol.encodeServerFrame(frame))).toEqual(frame);
 });
+it("M3949 an old-shape member keeps its 16-name welcome guard",()=>{
+  const capabilities=hubWelcomeCapabilities(hubFull,protocol.HUB_OPTIONAL_CAPABILITIES);
+  expect(capabilities).not.toContain(HUB_NO_REPLY_RECEIPT_CAPABILITY);
+  expect(capabilities).not.toContain(protocol.HUB_FLEET_UPDATE_CAPABILITY);
+  expect(capabilities.length).toBeLessThanOrEqual(16);
+  const frame={v:1 as const,type:"welcome" as const,requestId:randomUUID(),linkEpoch:1,
+    payload:{selectedVersion:1 as const,hubId:randomUUID(),fleetId:randomUUID(),linkEpoch:1,revocationVersion:1,capabilities}};
+  expect(()=>protocol.encodeServerFrame(frame)).not.toThrow();
+  expect(()=>protocol.encodeServerFrame({...frame,payload:{...frame.payload,capabilities:Array.from({length:17},(_,i)=>`legacy-feature-${i}`)}})).toThrow();
+});
 
 it("the production Hub offer is over 32 names (the case this pins)", () => {
   expect(hubFull.length).toBeGreaterThan(protocol.HUB_WELCOME_MAX);

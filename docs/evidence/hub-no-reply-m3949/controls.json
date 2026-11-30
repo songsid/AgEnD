@@ -124,16 +124,22 @@
     ],
     "fixedValidation": {
       "files": 4,
-      "passed": 49,
+      "passed": 50,
       "command": "vitest run tests/hub-company-join-recovery.test.ts tests/hub-welcome-cap-overflow-m3940.test.ts tests/hub-protocol.test.ts tests/hub-receipt-codec-m3949.test.ts --maxWorkers=2",
-      "overlapEarlierTests": true
+      "overlapEarlierTests": true,
+      "cases": [
+        "minimal receipt-capable member without Fleet updates: welcome >16 encodes",
+        "old-shape member: legacy 16-name guard retained",
+        "unchanged company-join reconstruction online twice"
+      ]
     },
     "isolatedMutant": {
       "name": "legacy-welcome-limit-restored",
       "exit": 1,
       "assertion_red": true,
       "source_restored": true,
-      "sha256": "e93977210013da6db3d791d4fe3845abf58497f9759058d8b342febaacd15b88"
+      "sha256": "e93977210013da6db3d791d4fe3845abf58497f9759058d8b342febaacd15b88",
+      "testedSourceHead": "192a11eab25443bbc7946d4d7df246723bbcbb4d"
     },
     "typecheckExit": 0
   }
