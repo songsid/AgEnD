@@ -392,6 +392,17 @@ export class HubRoomsService {
     return (await this.readPage(ctx, roomId, after, sessionKey)).entries;
   }
 
+  /**
+   * M-3955: one message of the room, for its asker's live event stream. A stream's projection is not a poll: the Hub sends
+   * it when the room changed, one at a time per stream, so it is not charged to the session's polling allowance (a burst
+   * of sends used that up and closed the stream). Every other fence is readPage's: both people and the grant re-checked,
+   * the same single-row selection, nothing retained.
+   */
+  async readStreamMessage(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
+    this.core.check();
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId });
+  }
+
   /** Keep the HTTP room projection under the same physical-work and disclosure fences as its history. */
   async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (!Number.isSafeInteger(after) || after < 0) throw new HubProtocolError("invalid");
