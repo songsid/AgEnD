@@ -69,6 +69,7 @@ try{
    const card=page.locator('.hub-people-index');await card.waitFor();const toggle=card.locator('input.hub-people-index-toggle');
    if(i===0||i===2){
     // People search still off: the entry says so and opens no box (Lumen, #4652); en and zh-TW.
+    if(await toggle.isChecked()){await toggle.click();await card.locator('button.hub-people-index-refresh').waitFor({state:'detached'});}
     await page.goto(origin+'/ui/hub/admin?view=teams');await page.locator('.hub-team-button',{hasText:c.lang==='en'?'New team':'新增團隊'}).first().click();
     await page.locator('.hub-team-head .hub-team-button',{hasText:c.lang==='en'?'Add member':'加入成員'}).click();
     const picker=page.locator('.hub-team-picker');await picker.locator('.hub-paste-open').click();await picker.locator('textarea.hub-paste-text').fill('wxming');await picker.locator('.hub-paste-find').click();
