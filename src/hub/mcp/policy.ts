@@ -1,4 +1,5 @@
 /** Default-off app allowance and default-on room allowance; use existing person/Team/directory identities. */
+import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { personKeyString } from "../identity.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "../http/core.js";
@@ -23,7 +24,7 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
   read() {const row=this.row();return {revision:row.revision,enabled:row.enabled===1,everyone:row.everyone===1,subjects:JSON.parse(row.subjects) as z.infer<typeof subject>[]};}
   async settings(ctx:HubRequestContext) {await ctx.requireAdmin();if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");return this.read();}
   async search(ctx:HubRequestContext,input:unknown) {
-    const query=validated(z.strictObject({kind:z.enum(["person","group"]),q:plain(64).min(2).refine(q=>q===q.trim()&&!/[\u0000-\u001f\u007f]/.test(q))}),input);
+    const query=validated(z.strictObject({kind:z.enum(["person","group"]),q:plain(64).refine(q=>q===q.trim()&&validPeopleQuery(q))}),input);
     await ctx.requireAdmin();const who=await ctx.requirePerson(),directory=this.core.deps.directory,people=directory.searchGrantPeople,groups=directory.searchPolicyGroups;
     const at=this.core.now(),key=personKeyString(who);for(const [id,b]of this.searches)if(at<b.at||at-b.at>=60_000)this.searches.delete(id);
     const bucket=this.searches.get(key);if(bucket?bucket.used>=30:this.searches.size>=1024)throw new HubProtocolError("backpressure");

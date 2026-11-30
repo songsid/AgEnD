@@ -1,4 +1,5 @@
 /** Hub virtual teams: selected rosters, live subjects and snapshot expansion. No routes mount on import. */
+import { validPeopleQuery } from "../people-query.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
@@ -29,7 +30,7 @@ const creatorsInput = z.strictObject({ revision: z.number().int().min(1), creato
 ])).max(100).refine(rows => new Set(rows.map(r => r.kind+":"+r.id)).size === rows.length) });
 const feedbackText = plain(1024).max(256).regex(/^[^\u0000-\u001f\u007f]*$/);
 const suggestionInput = z.strictObject({ kind: z.enum(["person", "group"]), teamId: uuid.optional(),
-  q: plain(256).min(2).max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(value => value === value.trim()) });
+  q: plain(256).max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(value => value === value.trim() && validPeopleQuery(value)) });
 const suggestedPerson = z.strictObject({ person, login: feedbackText.min(1), displayName: feedbackText });
 const suggestedGroup = z.strictObject({ objectId: uuid, cn: feedbackText.min(1), dn: plain(4096).min(1).max(1024) });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

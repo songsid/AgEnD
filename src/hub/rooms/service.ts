@@ -1,4 +1,5 @@
 import {HUB_ROOM_HISTORY_CAPABILITY,ROOM_HISTORY_BYTES,ROOM_HISTORY_NOTE,roomHistorySchema,type HubRoomHistoryResult} from "../room-history-model.js";
+import { validPeopleQuery } from "../people-query.js";
 import {spendRoomHistory,historyBinding,historyCursor,readHistoryCursor} from "./history.js";
 import {boundedRoomText} from "./context.js";
 import {HUB_ROOM_MEMBERS_CAPABILITY} from "../room-members-model.js";
@@ -652,7 +653,7 @@ export class HubGroupRooms {
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
       }, this.fence(ctx)); });
     }
-    if (q.trim().length >= 2 && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
+    if (validPeopleQuery(q.trim()) && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
       }, this.fence(ctx)));

@@ -1,0 +1,86 @@
+/**
+ * M-3975: Administration → People search — the Hub's people list for search (GET/PUT /hub/v1/admin/people-index,
+ * POST …/refresh). Off by default. While it is on, every place that adds people finds them by any part of the name,
+ * account or email; adding someone still checks the directory.
+ */
+import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+
+register("hubPeopleIndex", {
+  en: {
+    title: "People search",
+    lead: "Find people by any part of their name, account or email, everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can join: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
+    toggle: "Keep a people list for search",
+    ready: "Last refreshed {0} · {1} people", refreshing: "Refreshing…", empty: "Not refreshed yet.",
+    failedKept: "The last refresh failed: {0}. Searches still use the list from {1}.", failed: "The refresh failed: {0}.",
+    off: "Off: searches ask the directory directly and match only the start of a name or account.",
+    tooMany: "more than {0} people can join. Allow smaller groups", unsupported: "this directory can't list group members", unknown: "the directory couldn't be read",
+    missing: "{0} of the allowed groups are no longer in the directory.",
+    note: "The list refreshes every night, and when the allowed groups change. Turning this off deletes it.",
+    refresh: "Refresh now", saving: "Saving…", saveFailed: "Couldn't save. Try again.", refreshFailed: "Couldn't start a refresh. Try again.",
+  },
+  "zh-TW": {
+    title: "人員搜尋",
+    lead: "在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以加入的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
+    toggle: "保存人員名單以便搜尋",
+    ready: "上次更新：{0} · {1} 人", refreshing: "更新中…", empty: "尚未更新。",
+    failedKept: "上次更新失敗：{0}。搜尋仍使用 {1} 的名單。", failed: "更新失敗：{0}。",
+    off: "已關閉：搜尋會直接查詢目錄，只比對姓名或帳號的開頭。",
+    tooMany: "可以加入的人超過 {0} 人，請改用較小的群組", unsupported: "這個目錄無法列出群組成員", unknown: "無法讀取目錄",
+    missing: "有 {0} 個允許的群組已不在目錄裡。",
+    note: "名單每晚自動更新，允許的群組改變時也會更新。關閉後會刪除這份名單。",
+    refresh: "立即更新", saving: "儲存中…", saveFailed: "無法儲存，請再試一次。", refreshFailed: "無法開始更新，請再試一次。",
+  },
+});
+const tp = (key, ...a) => t(`hubPeopleIndex.${key}`, ...a);
+const when = (ms) => { try { return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); } catch { return String(ms); } };
+const reason = (s) => s.failure === "too-many" ? tp("tooMany", (s.cap ?? 20000).toLocaleString()) : s.failure === "unsupported" ? tp("unsupported") : tp("unknown");
+
+/** The card; nothing from a Hub without the index (the read fails, or the feature is absent). */
+export function HubPeopleIndexCard({ client }) {
+  const [status, setStatus] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
+  const live = useRef(true), poll = useRef(0);
+  const read = async () => {
+    const r = typeof client?.peopleIndex === "function" ? await client.peopleIndex().catch(() => null) : null;
+    if (!live.current) return null;
+    const ok = r && r.ok !== false && typeof r.enabled === "boolean";
+    setStatus(ok ? r : { missing: true });
+    return ok ? r : null;
+  };
+  const follow = (s) => {
+    clearTimeout(poll.current);
+    if (s?.state === "refreshing") poll.current = setTimeout(async () => follow(await read()), 3000);
+  };
+  useEffect(() => { live.current = true; void read().then(follow); return () => { live.current = false; clearTimeout(poll.current); }; }, [client]);
+  if (!status || status.missing) return null;
+  const toggle = async (on) => {
+    if (busy) return;
+    setBusy(true); setMsg("");
+    const r = await client.savePeopleIndex({ enabled: on }).catch(() => null);
+    if (!live.current) return;
+    setBusy(false);
+    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); } else setMsg(tp("saveFailed"));
+  };
+  const refresh = async () => {
+    if (busy) return;
+    setBusy(true); setMsg("");
+    const r = await client.refreshPeopleIndex().catch(() => null);
+    if (!live.current) return;
+    setBusy(false);
+    if (r && r.ok !== false && typeof r.enabled === "boolean") { setStatus(r); follow(r); } else setMsg(tp("refreshFailed"));
+  };
+  const s = status;
+  const line = !s.enabled ? tp("off")
+    : s.state === "refreshing" ? tp("refreshing")
+    : s.failure ? (s.refreshedAt ? tp("failedKept", reason(s), when(s.refreshedAt)) : tp("failed", reason(s)))
+    : s.refreshedAt ? tp("ready", when(s.refreshedAt), (s.count ?? 0).toLocaleString()) : tp("empty");
+  return html`<section class="card hub-people-index" id="hub-admin-people-search"><h3>${tp("title")}</h3>
+    <p class="note">${tp("lead")}</p>
+    <label class="check"><input type="checkbox" class="hub-people-index-toggle" checked=${s.enabled} disabled=${busy} onChange=${(e) => toggle(e.target.checked)} /> ${tp("toggle")}</label>
+    <p class=${s.enabled && s.failure ? "err" : "note"} role="status" aria-live="polite">${line}</p>
+    ${s.enabled && s.missingGroups > 0 ? html`<p class="note">${tp("missing", s.missingGroups)}</p>` : null}
+    ${s.enabled ? html`<p class="note">${tp("note")}</p>
+      <button type="button" class="btn hub-people-index-refresh" disabled=${busy || s.state === "refreshing"} onClick=${refresh}>${tp("refresh")}</button>` : null}
+    ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
+  </section>`;
+}

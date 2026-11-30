@@ -11,6 +11,7 @@
  * - The welcome (S-89's projection over store.describe) is display only, for any signed-in person: one bounded fresh read, no
  *   audit, no provenance, no permit, and no GUID or DN evidence.
  */
+import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { identifier, person } from "../validation.js";
 import { parseGroupPolicy, type GroupCapability, type HubGroupPolicy } from "./model.js";
@@ -27,7 +28,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const resolveRequest = z.strictObject({ dn });
 export type GroupResolveRequest = z.infer<typeof resolveRequest>;
 export const searchRequest = z.strictObject({ q: z.string().refine(s => !/[\u0000-\u001f\u007f]/.test(s))
-  .transform(s => s.trim()).pipe(z.string().min(2).max(64)) });
+  .transform(s => s.trim()).pipe(z.string().max(64).refine(validPeopleQuery)) });
 export type GroupSearchRequest = z.infer<typeof searchRequest>;
 export type GroupSearchResponse = import("../directory/groups.js").PolicyGroupSearch | { readonly ok: false; readonly reason: "limited" };
 export type AllowedPeopleSearchResponse = import("../directory/types.js").GrantPersonSearch | { readonly ok: false; readonly reason: "unsupported" | "limited" };

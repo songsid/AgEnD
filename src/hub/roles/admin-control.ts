@@ -1,4 +1,5 @@
 /** Mounted role settings use the existing writer and operation authority; no alternate policy writer. */
+import { validPeopleQuery } from "../people-query.js";
 import type Database from "better-sqlite3";
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
@@ -19,7 +20,7 @@ import {rolePersonLabel,roleAuditDetailsSchema,roleAuditValue,assignmentAuditVal
 const digest=uuid;
 const applyInput=z.strictObject({policy:z.unknown(),previewDigest:digest});
 const rootInput=z.strictObject({previewDigest:digest});
-const searchInput=z.strictObject({kind:z.enum(["person","group"]),q:plain(64).trim().min(2).max(64).regex(/^[^\u0000-\u001f\u007f]+$/)});
+const searchInput=z.strictObject({kind:z.enum(["person","group"]),q:plain(64).trim().max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(validPeopleQuery)});
 const auditInput=z.strictObject({cursor:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),from:epoch.optional(),to:epoch.optional(),person:plain(256).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),action:z.string().regex(/^[a-z][a-z0-9.-]{0,79}$/).optional()}).refine(q=>q.from===undefined||q.to===undefined||q.from<=q.to);
 const personHit=z.strictObject({person,displayName:plain(256),login:plain(256)});
 const groupHit=z.strictObject({objectId:uuid,cn:plain(256),dn:plain(4096)});
