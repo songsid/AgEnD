@@ -31,22 +31,25 @@ export function stageMark(stage) {
  * `question`/`answer` are plain strings (an older tab prints them as text); the files, buttons and quote D, E and F add
  * sit beside them (#3226 seams).
  */
-export function hubEntryToMessages(entry, room, { me = "", reason = (code) => code || "" } = {}) {
+export function hubEntryToMessages(entry, room, { me = "", reason = (code) => code || "", progress } = {}) {
   if (!entry || !Number.isSafeInteger(entry.sequence)) return [];
   const stage = entry.receipt ? entry.receipt.stage : "queued", at = entry.receipt ? entry.receipt.at : undefined;
   const id = entry.sequence * 2, out = [];
+  const deliveredLine=progress&&(stage==="delivered"||stage==="consumed")?progress((room&&room.exposureName)||""):null;
+  const noReply=entry.receipt?.reasonCode==="finished-without-answer";
   // D: a Hub file in the shared thread's shape (hub-attachments.js); one the renderer cannot take is left out.
   const files = (list) => { const a = Array.isArray(list) ? list.map(hubFileAttachment).filter(Boolean) : []; return a.length ? { attachments: a } : {}; };
   // A closed poll's tally is already in its widget. Its automatic agent prompt was not typed by the asker.
   if (entry.pollResult !== true && entry.ownPost !== true) out.push({ boot: "hub", id, role: "user", sender: me, ts: iso(entry.askedAt) ?? iso(at),
-    text: entry.expired && entry.question === undefined ? "" : String(entry.question ?? ""), delivery: stageMark(stage),
+    text: entry.expired && entry.question === undefined ? "" : String(entry.question ?? ""), ...(!noReply&&!deliveredLine?{delivery:stageMark(stage)}:{}),
     ...files(entry.questionFiles), ...(entry.quote ? { quote: entry.quote } : {}) });
   if (entry.answer !== undefined) {
     out.push({ boot: "hub", id: id + 1, role: "agent", sender: (room && room.exposureName) || "", ts: iso(at), text: String(entry.answer),
       ...files(entry.answerFiles), ...(entry.buttons ? { buttons: entry.buttons } : {}) });
   } else if (stage === "rejected" || stage === "cancelled" || stage === "failed" || stage === "uncertain") {
-    out.push({ boot: "hub", id: id + 1, role: "status", sender: "", ts: iso(at), text: reason(entry.receipt && entry.receipt.reasonCode, stage) });
+    out.push({ boot: "hub", id: id + 1, role: "status", sender: "", ts: iso(at), text: reason(entry.receipt && entry.receipt.reasonCode, stage, (room&&room.exposureName)||""), ...(noReply?{bare:true}:{}) });
   }
+  if(deliveredLine&&entry.answer===undefined)out.push({boot:"hub",id:id+1,role:"status",sender:"",text:deliveredLine,bare:true});
   return out;
 }
 
@@ -55,7 +58,7 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
  * question being worked on, if any: { since }), `closed()`, `loaded()` (first successful history read); `refresh()` (a read now); `send(text, extras)`;
  * F's `clickButton(setId, index)`, `vote(setId, options)`, `busy(setId)`, `mine(setId)`; `stop()`.
  */
-export function createHubChatStore(room, { client = hubClient(), me = "", reason, timers = globalThis, doc = typeof document !== "undefined" ? document : null } = {}) {
+export function createHubChatStore(room, { client = hubClient(), me = "", reason, progress, timers = globalThis, doc = typeof document !== "undefined" ? document : null } = {}) {
   const subs = new Set();
   const st = { live: true, timer: 0, inflight: false, entries: [], room: { ...room }, closed: false, loaded: false, error: null, accessDenied: false, accessEpoch: 0, availabilityEpoch: 0, pending: [], full: false, reads: 0, farTurn: 0 };
   const emit = () => { for (const fn of subs) { try { fn(); } catch { /* a subscriber's own failure */ } } };
@@ -135,10 +138,10 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     error: () => st.error,
     entries: () => st.entries,
     messages() {
-      const shown = st.entries.flatMap((e) => hubEntryToMessages(e, st.room, { me, reason }));
+      const shown = st.entries.flatMap((e) => hubEntryToMessages(e, st.room, { me, reason, progress }));
       // A question just sent shows at once (the next read brings its entry and replaces it).
       const last = st.entries.length ? st.entries[st.entries.length - 1].sequence : 0;
-      const pend = st.pending.flatMap((p, i) => hubEntryToMessages({ messageId: p.messageId, sequence: last + 1 + i, askedAt: p.at, receipt: { stage: "queued", at: p.at }, question: p.text }, st.room, { me, reason }));
+      const pend = st.pending.flatMap((p, i) => hubEntryToMessages({ messageId: p.messageId, sequence: last + 1 + i, askedAt: p.at, receipt: { stage: "queued", at: p.at }, question: p.text }, st.room, { me, reason, progress }));
       return [...shown, ...pend];
     },
     /** The question the agent is working on now (the oldest "consumed" one), with when it started; null when none. */

@@ -1,0 +1,79 @@
+// M-3940: a Hub with every link feature on built a 33-name welcome. Members up to 2.4.0-beta.31 refuse more than 32
+// (the Hub's own encoder refused it first), so every full member fell back to its legacy offer for the rest of its run:
+// Needs you → Close this question answered "unsupported", and Fleet updates, asker names and direct posts were off.
+import { afterEach, expect, it, vi } from "vitest";
+import { hubRig } from "./helpers/hub-rig.js";
+import * as protocol from "../src/hub/protocol.js";
+import { hubLinkCapabilities } from "../src/hub/compose/server.js";
+import { memberLinkCapabilities } from "../src/hub/compose/member.js";
+import { hubWelcomeCapabilities } from "../src/hub/server.js";
+import { HUB_QUESTION_CLOSE_CAPABILITY } from "../src/hub/question-close-model.js";
+import { HUB_DIRECT_POST_CAPABILITY } from "../src/hub/direct-posts-model.js";
+import { HUB_ROOM_CONTEXT_CAPABILITY } from "../src/hub/room-context-model.js";
+import { HUB_ROOM_BRIEF_CAPABILITY } from "../src/hub/room-brief-model.js";
+import { HUB_ROOM_MEMBERS_CAPABILITY } from "../src/hub/room-members-model.js";
+import { HUB_ROOM_HISTORY_CAPABILITY } from "../src/hub/room-history-model.js";
+import { HUB_ROOM_ANSWER_STATUS_CAPABILITY } from "../src/hub/room-answer-status-model.js";
+import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../src/hub/room-react-ack-model.js";
+
+const rigs: Awaited<ReturnType<typeof hubRig>>[] = [];
+afterEach(async () => { vi.restoreAllMocks(); for (const r of rigs.splice(0)) await r.close(); });
+
+// The Hub's production offer (src/hub/http/compose.ts: personal agents and room asker signing on), and a full member's.
+const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected: () => {}, memberReady: () => {}, agentIntroV1: true, agentCatalogV1: true,
+  agentPicturesV1: true, agentCharactersV1: true, exposureRequestsV1: true,
+  features: ["fleet-update-v1", "room-ask-v1", "room-post-v1", "personal-agents-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY,
+    HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY] });
+const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true });
+const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY);
+
+const helloSizes = () => {
+  const original = protocol.parseMemberFrame, sizes: number[] = [];
+  vi.spyOn(protocol, "parseMemberFrame").mockImplementation(input => { const f = original(input); if (f.type === "hello") sizes.push(f.payload.capabilities.length); return f; });
+  return sizes;
+};
+
+it("the production Hub offer is over 32 names (the case this pins)", () => {
+  expect(hubFull.length).toBeGreaterThan(protocol.HUB_WELCOME_MAX);
+});
+
+it.each([["a fixed member", memberFull], ["a 2.4.0-beta.31 member", memberBeta31]])("%s gets question close from a full Hub on its first hello", async (_label, member) => {
+  const sizes = helloSizes();
+  const r = await hubRig({ serverCapabilities: hubFull, clientCapabilities: member }); rigs.push(r); await r.pair();
+  const c = r.client(); await c.value.start();
+  expect(sizes).toHaveLength(1);                                   // no legacy fallback
+  for (const cap of [HUB_QUESTION_CLOSE_CAPABILITY, protocol.HUB_FLEET_UPDATE_CAPABILITY, protocol.HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY])
+    expect(c.state.link!.features.has(cap)).toBe(true);
+});
+
+it("keeps an older member's welcome at 32 names and gives a fixed member all of them", () => {
+  expect(hubWelcomeCapabilities(hubFull, memberBeta31)).toHaveLength(protocol.HUB_WELCOME_MAX);
+  expect(hubWelcomeCapabilities(hubFull, memberBeta31)).toEqual(hubFull.slice(0, protocol.HUB_WELCOME_MAX));
+  expect(hubWelcomeCapabilities(hubFull, memberFull)).toEqual(hubFull);
+});
+
+it("a fixed member reads a welcome of more than 32 names", async () => {
+  const r = await hubRig({ serverCapabilities: hubFull, clientCapabilities: memberFull }); rigs.push(r); await r.pair();
+  const c = r.client(); await c.value.start();
+  expect(c.state.link!.features.has(HUB_ROOM_HISTORY_CAPABILITY)).toBe(true);   // the 33rd name
+});
+
+it("after a legacy fallback, the next connection once the link drops offers the full list again", async () => {
+  const original = protocol.parseMemberFrame, sizes: number[] = []; let refuse = true;
+  vi.spyOn(protocol, "parseMemberFrame").mockImplementation(input => {
+    const f = original(input);
+    if (f.type === "hello") { sizes.push(f.payload.capabilities.length); if (refuse && f.payload.capabilities.length > 16) throw new Error("older Hub"); }
+    return f;
+  });
+  const r = await hubRig({ serverCapabilities: hubFull, clientCapabilities: memberFull }); rigs.push(r); await r.pair();
+  const c = r.client(); await c.value.start();
+  expect(c.state.link!.features.has(HUB_QUESTION_CLOSE_CAPABILITY)).toBe(false);
+  expect(sizes).toEqual([memberFull.length + protocol.HUB_CAPABILITIES.length, 16]);   // the legacy offer still fits an older Hub
+  refuse = false;                                                   // the Hub is updated and restarts
+  const first = c.state.link!;
+  // An outage, not a replacement: the Hub side of the link ends the way a Hub restart ends it.
+  (r.server as unknown as { connections: Map<string, { link: { end(): void } }> }).connections.get(first.profile.fleetId)!.link.end();
+  await vi.waitFor(() => { expect(c.state.link).not.toBe(first); expect(c.state.link?.current()).toBe(true); }, { timeout: 15_000, interval: 50 });
+  expect(sizes.at(-1)).toBe(memberFull.length + protocol.HUB_CAPABILITIES.length);
+  expect(c.state.link!.features.has(HUB_QUESTION_CLOSE_CAPABILITY)).toBe(true);
+}, 30_000);

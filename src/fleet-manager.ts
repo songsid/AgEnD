@@ -3759,6 +3759,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             attachReports: (handler, failed) => { this.hubReports = handler; this.hubDeliveryFailed = failed; },
             attachPrivateQuestions: read => { this.hubPrivateQuestions = read; },
             attachQuestionEnded: ended => { this.hubQuestionEnded = ended; },
+            attachQuestionDelivered: delivered => { this.hubQuestionDelivered = delivered; },
             attachQuestionSettled: read => { this.hubQuestionSettled = read; },
             attachReacts: handler => { this.hubReacts = handler; },
           },
@@ -4213,6 +4214,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
     if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false); }
+    else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
     else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid);
   }
@@ -4230,6 +4232,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try { this.hubQuestionEnded?.(agent,correlationId); }
     catch (err) { this.logger?.warn({err}, "Hub unanswered completion receipt held"); }
   }
+  private hubQuestionDelivered: ((agent:string,correlationId:string)=>void)|null=null;
   private hubQuestionEnded: ((agent: string, correlationId: string | null) => void) | null = null;
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
@@ -4299,7 +4302,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (input.roomContextGeneration) ipcMeta.hub_room_context_generation = input.roomContextGeneration;
     // M-3660: the share's opt-out travels with the question; its daemon's hub_question_input then opens no window.
     if (input.contactLimit === false) ipcMeta.hub_contact_limit = "off";
-    const result = await this.deliverToInstance(input.agent, { type: "fleet_inbound", targetSession: input.agent, content: this.screenHubText(input.text), meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
+    const replyInputId=input.acceptedHubRequest?randomUUID():undefined;
+    let registeredDaemon:Daemon|undefined;
+    const screenedText=this.screenHubText(input.text);
+    const result = await this.deliverToInstance(input.agent, { ...(replyInputId?{hub_reply_input_id:replyInputId}:{}), type: "fleet_inbound", targetSession: input.agent, content: screenedText, meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
       { isCrossInstance: true, stillCurrent: input.stillCurrent, beforeInput: async () => {
         const classic=this.isClassicInstance(input.agent);
         // A busy Classic room must finish its public turn first; never force a private question into that turn's queue.
@@ -4312,8 +4318,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         // M-3660: the window covers only the turn that answers the question. The agent's daemon (Classic rooms' too)
         // writes it only into an idle pane, as a turn of its own, and says so just before the write (hub_question_input),
         // so a question waiting behind another turn — or never written — opens nothing.
+        if(!input.stillCurrent())return false;
+        if(replyInputId&&input.acceptedHubRequest){
+          const daemon=this.daemons.get(input.agent);if(typeof daemon?.registerHubReplyInput!=="function")return false;
+          registeredDaemon=daemon;daemon.registerHubReplyInput(replyInputId,input.acceptedHubRequest,input.correlationId,screenedText,this.screenHubText(input.replyQuestionBeginning??""));
+        }
         return input.stillCurrent();
-      } });
+      } }).catch(error=>{if(replyInputId)registeredDaemon?.releaseHubReplyInput(replyInputId);throw error;});
+    if(result===false&&replyInputId)registeredDaemon?.releaseHubReplyInput(replyInputId);
     return result !== false;
   }
   private async deliverHubRoomNotification(input: import("./hub/member/room-post-answers.js").RoomPostNotification): Promise<boolean> {
@@ -4418,18 +4430,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   hubReport(input: { correlationId: string; caller: string; text: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope; extras?: import("./hub-report-target.js").HubReportExtras }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
     const result = this.hubReports?.(input) ?? null;
     if (!result) return null;
+    const daemon=this.daemons.get(input.caller);
+    const callerCurrent=()=>typeof input.callerCurrent==="function"&&input.callerCurrent();
+    const settle=callerCurrent()?daemon?.captureHubReplyCompletion?.(input.correlationId):null;
     return result.then(outcome => {
+      if(this.daemons.get(input.caller)===daemon&&callerCurrent())settle?.(outcome);
       // M-3660: an accepted answer inside its own running answer turn does not lift it: the turn's end does.
       if (outcome.ok && this.hubAnswerTurnKnownNone(input.caller, input.correlationId)) {
         try { this.contactWindows().answered(input.caller, input.correlationId); }
         catch (err) { this.logger.warn({ err }, "Hub contact window could not be closed; it will expire"); }
       }
       return outcome;
-    });
+    },error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub outcome unconfirmed"});throw error;});
   }
   /** M-3127 OutboundContext: an agent's `react` on a Hub room question (its correlation id as message_id); null: not one. */
   hubReact(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
-    return this.hubReacts?.(input) ?? null;
+    const result=this.hubReacts?.(input)??null;if(!result)return null;
+    const daemon=this.daemons.get(input.caller),callerCurrent=()=>typeof input.callerCurrent==="function"&&input.callerCurrent(),settle=callerCurrent()?daemon?.captureHubReplyCompletion?.(input.correlationId,false):null;
+    return result.then(outcome=>{if(this.daemons.get(input.caller)===daemon&&callerCurrent())settle?.(outcome);return outcome;},error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub acknowledgement unconfirmed"});throw error;});
   }
   private hubReacts: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope }) => Promise<import("./hub-report-target.js").HubReportOutcome> | null) | null = null;
   /** The member side's pane-failure hook for a Hub-issued correlation id (else null). */
@@ -11076,7 +11094,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(!owned())throw Error("Request work identity is no longer current");
       const before=identity();work.fresh();const after=identity();
       if(!owned()||after.incarnation!==before.incarnation||after.workGeneration===before.workGeneration)throw Error("Fresh request work identity did not rotate");
-    },snapshot=>requestHumanReplyTarget(box,snapshot,()=>owned()&&daemon.requestContextTurnCurrent(snapshot),root=>this.requestContextNativeAdmissionCurrent(root)),(id,recovery)=>{
+    },snapshot=>requestHumanReplyTarget(box,snapshot,()=>owned()&&daemon.requestContextTurnCurrent(snapshot),root=>this.requestContextNativeAdmissionCurrent(root))??(owned()&&daemon.requestContextTurnCurrent(snapshot)?daemon.hubReplyTarget?.(snapshot)??null:null),(id,recovery)=>{
       const publication=this.requestContextBoot?.publication;if(!publication)return;
       if(recovery){
         const parent=recovery.parent,owner=daemon.captureRequestContextOwner(),stored=box.requestContext(parent.context.ref.contextId);
@@ -16472,7 +16490,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           this.cacheInstanceProgress(name, (msg.progress as string) || null);
         } else if(msg.type==="hub_room_turn_ended"){
           if(this.instanceIpcClients.get(name)===ipc&&typeof msg.generation==="string"&&typeof msg.turn==="string")void this.hubRoomOwed?.turnEnded(name,msg.generation,msg.turn).catch(err=>this.logger.warn({err},"Hub room completion notice held"));
-        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state") {
+        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered") {
           // M-3660: only the instance's current daemon speaks for its pane's turns.
           if (this.instanceIpcClients.get(name) === ipc) this.hubTurnSignal(name, msg);
         } else if (msg.type === "hub_room_input") {

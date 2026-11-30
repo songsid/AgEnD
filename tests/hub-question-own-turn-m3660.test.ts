@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { createBackend } from "../src/backend/factory.js";
+import { freezeHubRequestSnapshot } from "../src/request-hub-context.js";
 import { Daemon, isHubQuestionMeta } from "../src/daemon.js";
 
 const BUSY = readFileSync(join(__dirname, "fixtures", "claude-2.1.293-busy-empty.pane.txt"), "utf8");
@@ -293,4 +294,37 @@ it("M3935 an earlier transcript error cannot finish the next question",()=>{
  expect(d.hubAnswerTurnState.failed).not.toBe(true);
  d.noteHubAnswerFailure(d.hubAnswerTurnState.startedAt);
  expect(d.hubAnswerTurnState.failed).toBe(true);
+});
+
+
+describe("M3938 real recovery delivery preserves its exact Hub turn", () => {
+  function recoveryRig() {
+    const r = rig(); r.setQuiet(true);
+    const cid = `hub-${randomUUID()}`, id = randomUUID(), body = "Compile November into a sheet.";
+    const accepted = freezeHubRequestSnapshot({ version: 1, kind: "direct", messageId: randomUUID(), roomId: randomUUID(),
+      exposureId: "12345678-1234-4234-8234-123456789012", actor: { kind: "person", platform: "hub", hubId: randomUUID(), id: "directory/person" },
+      destination: { agent: "rep", exposureId: "12345678-1234-4234-8234-123456789012", incarnation: "a".repeat(64) }, questionSha256: "b".repeat(64) });
+    // Register only through the accepted owner; no payload metadata can create this route.
+    r.d.registerHubReplyInput(id, accepted, cid, body, body);
+    const route = r.d.hubReplyInputs.capture(id, body, r.hub(cid));
+    r.d.turnReplyGuard.arm(r.d.hubReplyInputs.target(route));
+    r.d.hubAnswerTurnBegins(cid); r.events.length = 0;
+    return { ...r, cid };
+  }
+  it("M3938 the real reminder write keeps the original marker and obligation open", async () => {
+    const r = recoveryRig(), generation = r.d.turnReplyGuard.snapshot().generation;
+    r.d.startReplyRecovery(r.d.turnReplyGuard.snapshot(), "malformed_call");
+    await vi.advanceTimersByTimeAsync(3_000); await r.d.pasteLock;
+    expect(r.events).toEqual(["write:hub:idle"]);
+    expect(r.d.hubAnswerTurnStateMessage()).toMatchObject({ correlationId: r.cid });
+    expect(r.d.turnReplyGuard.snapshot()).toMatchObject({ generation, phase: "recovering", completionDelivered: false });
+    expect(r.d.writeMessageToPane.mock.calls[0][0]).toContain(r.cid);
+  });
+  it("M3938 a recovery invalidated during an awaited pane probe never writes", async () => {
+    const r = recoveryRig();
+    r.d.paneReadinessForDelivery.mockImplementation(async () => { r.d.turnReplyGuard.complete(r.d.turnReplyGuard.snapshot().generation); return "ready"; });
+    r.d.startReplyRecovery(r.d.turnReplyGuard.snapshot(), "malformed_call");
+    await vi.advanceTimersByTimeAsync(3_000); await r.d.pasteLock;
+    expect(r.d.writeMessageToPane).not.toHaveBeenCalled();
+  });
 });

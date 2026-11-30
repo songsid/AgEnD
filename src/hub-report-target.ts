@@ -6,7 +6,7 @@ import { parseReplyButtons } from "./reply-buttons.js";
 import { parsePoll } from "./reply-polls.js";
 
 export const HUB_REPORT_TARGET = "agend-hub";
-export type HubReportOutcome = { ok: true; message: string } | { ok: false; message: string };
+export type HubReportOutcome = { ok: true; message: string; confirmed?:Readonly<{messageId:string;correlationId:string}> } | { ok: false; message: string };
 /** M-3637: what an agent is told when it answers a Hub question that no longer takes an answer. */
 export const HUB_ANSWER_USED = "Not sent: this Hub question already has its answer. Each Hub question takes exactly one answer, and the asker sees more from you only after they write again. Put everything in your one answer.";
 export const HUB_ANSWER_SENDING = "Not sent: your answer to this Hub question is already being sent. Each Hub question takes exactly one answer.";
