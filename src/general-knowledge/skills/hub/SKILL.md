@@ -696,9 +696,11 @@ are supplied by the rooms-server integration; these admin cards alone do not add
 
 A Fleet offering newer update support may retry once with its older capability list if an older Hub closes before
 welcome. It uses the same authenticated pairing and removes only the new update offer; it does not ask the user to pair
-again. The log says `Retrying Hub connection with a legacy capability offer` once. Ordinary Hub features remain usable;
-new remote-update support stays unavailable on that legacy connection. Authentication refusals and failures after welcome
-do not trigger this retry. Updating the Hub and restarting the Fleet's Hub connection lets them negotiate newer support.
+again. The log says `Retrying Hub connection with a legacy capability offer` once, then the warning `Hub link is on a
+legacy capability offer` once that connection is up. Ordinary Hub features remain usable; remote updates, Needs you →
+Close this question, asker names and direct posts stay unavailable on that legacy connection. Authentication refusals and
+failures after welcome do not trigger this retry. When a legacy connection drops (for example, the Hub restarts after an
+update), the Fleet offers its full list again on the next connection.
 
 ## Fleet version reports
 

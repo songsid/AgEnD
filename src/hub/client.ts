@@ -15,7 +15,7 @@ import { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
 /** Outbound-only pinned member connection. Reconnect reconciles; it never repeats an input/tool operation. */
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
-import { HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_CAPABILITIES, HUB_LIMITS, HUB_REVOCATION_FLOOR_HEADER, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, HUB_PATHS, parseServerFrame, encodeMemberFrame } from "./protocol.js";
+import { HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_HELLO_MAX, HUB_CAPABILITIES, HUB_LIMITS, HUB_REVOCATION_FLOOR_HEADER, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, HUB_PATHS, parseServerFrame, encodeMemberFrame } from "./protocol.js";
 import { HubSocket } from "./socket.js";
 import { HUB_RECOMMENDATION_CAPABILITY } from "./recommendation-model.js";
 import { HUB_FLEET_INFO_CAPABILITY } from "./fleet-info.js";
@@ -110,7 +110,11 @@ export class HubMemberClient implements HubMemberTransport {
   private legacyHello = false;
   private legacyTried = false;
   readonly bootId = randomUUID();
-  constructor(private readonly options: HubClientOptions) {}
+  constructor(private readonly options: HubClientOptions) {
+    // M-3942: the hello carries at most 32 names (protocol.ts); a longer offer would fail every connect, so fail at mount.
+    const hello = HUB_CAPABILITIES.length + (options.capabilities ?? HUB_OPTIONAL_CAPABILITIES).length;
+    if (hello > HUB_HELLO_MAX) throw new Error(`Hub hello capabilities: ${hello} names, a Hub reads at most ${HUB_HELLO_MAX}`);
+  }
   private current(): boolean { return !this.stopped && this.options.current(); }
   async start(): Promise<void> {
     if (!this.current() || this.profile) throw new HubAuthorizationError("unavailable", "unavailable");
@@ -171,7 +175,14 @@ export class HubMemberClient implements HubMemberTransport {
       let welcomed = false;
       const handshakeTimer = setTimeout(() => link.end(), HUB_LIMITS.rpcTimeout); handshakeTimer.unref();
       link = new HubSocket(ws, { current: () => this.current() && this.link === link, parse: parseServerFrame, encode: encodeMemberFrame,
-        receive: frame => { if (frame.type === "welcome") welcomed = true; return this.receive(frame, link, handshake, handshakeTimer, origin, offered); }, closed: code => {
+        receive: frame => {
+          if (frame.type === "welcome" && !welcomed) {
+            welcomed = true;
+            // M-3942: one fixed-label line per link that runs on the reduced offer (no question close, Fleet updates, asker
+            // names, asker identity or direct posts) until it drops; the retry line above says only that it was tried.
+            if (this.legacyHello) try { this.options.log?.("warn", "Hub link is on a legacy capability offer", { phase: "legacy-link" }); } catch { /* diagnostics only */ }
+          }
+          return this.receive(frame, link, handshake, handshakeTimer, origin, offered); }, closed: code => {
           clearTimeout(handshakeTimer); const wasStopped = this.stopped, usable = this.ready;
           if (code === "replaced" || code === "revoked") this.stopped = true;
           if (this.link !== link) return;

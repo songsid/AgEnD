@@ -39,6 +39,8 @@ export const HUB_REVOCATION_CATCH_UP_MAX = 1_000_000;
 /** At most one catch-up per this interval, Hub-wide: each one reconnects every Fleet (Fable #4081 F1). */
 export const HUB_REVOCATION_CATCH_UP_INTERVAL_MS = 5 * 60_000;
 export const HUB_CAPABILITIES = ["identity-v1", "receipts-v1", "reconcile-v1"] as const;
+/** The member hello's capability cap (HUB_CAPABILITIES included). */
+export const HUB_HELLO_MAX = 32;
 /** Track C's injectable adapter uses these frames; advertised only when live dispatch is composed (R2). */
 export const HUB_ROOM_ASK_CAPABILITY = "room-ask-v1";
 /** Opted into by the mounted agent room-post adapter, never by an uncomposed member. */
@@ -178,7 +180,7 @@ export const relocationStatementSchema = z.strictObject({ v: z.literal(1), from:
 const frame = <T extends string, P extends z.ZodType>(type: T, payload: P) => z.strictObject({ v: z.literal(1), type: z.literal(type), requestId: uuid, linkEpoch: epoch, payload });
 /** Members can offer 32 names. The client retries a rejected pre-welcome offer once without fleet-update-v1. */
 const memberHelloCapabilities = z.array(identifier).max(32);
-const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(32), memberBootId: uuid });
+const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(HUB_HELLO_MAX), memberBootId: uuid });
 /** Members accept 32 welcome names; Hubs keep at most 16 unless the peer offered fleet-update-v1. */
 const hubWelcomeCapabilities = z.array(identifier).max(16).optional();
 /**
