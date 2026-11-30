@@ -16,10 +16,10 @@ import { register, t } from "/assets/app-i18n.js";
 
 register("hubPeoplePaste", {
   en: {
-    open: "Paste a list", label: "Names, accounts or emails", hint: "Type or paste names, accounts or emails, separated by commas or new lines.",
-    find: "Find these people", finding: "Looking them up…", cancel: "Cancel", back: "Edit the list",
+    open: "Paste a list", label: "Names, accounts or emails", hint: "Type or paste names, accounts or emails, separated by commas, semicolons or new lines.",
+    find: "Find these people", finding: "Looking them up…", cancel: "Close", back: "Edit the list",
     tookFirst: "Took the first 50. {0} more were left in the box.",
-    ready: "{0} ready", choose: "{0} need a choice", none: "{0} not found", already: "{0} already added",
+    ready: "{0} ready", choose: "{0} to choose", none: "{0} not found", already: "{0} already added", skipped: "Rows that aren't ticked or picked are skipped.",
     add: "Add {0} people", add1: "Add 1 person",
     possible: "1 possible match", many: "{0} people match. Pick one", notFound: "Not found", remove: "Remove {0}", pick: "Pick {0}",
     off: "Pasting a list needs People search. An administrator can turn it on in Administration → People search.",
@@ -28,10 +28,10 @@ register("hubPeoplePaste", {
     alreadyRoom: "Already in this room", alreadyTeam: "Already in this team", alreadyListed: "Already on the list",
   },
   "zh-TW": {
-    open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號或換行分隔。",
-    find: "查詢這些人", finding: "查詢中…", cancel: "取消", back: "修改名單",
+    open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號、分號、頓號或換行分隔。",
+    find: "查詢這些人", finding: "查詢中…", cancel: "關閉", back: "修改名單",
     tookFirst: "先處理前 50 筆，其餘 {0} 筆留在輸入框。",
-    ready: "{0} 位可新增", choose: "{0} 位需要選擇", none: "{0} 筆找不到", already: "{0} 位已加入",
+    ready: "可新增 {0} 人", choose: "待選擇 {0} 筆", none: "找不到 {0} 筆", already: "已加入 {0} 人", skipped: "沒有勾選或選擇的不會新增。",
     add: "新增 {0} 人", add1: "新增 1 人",
     possible: "可能是這位", many: "有 {0} 人符合，請選一位", notFound: "找不到", remove: "移除 {0}", pick: "選擇 {0}",
     off: "貼上名單需要開啟「人員搜尋」。管理員可以在「管理」→「人員搜尋」開啟。",
@@ -120,7 +120,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
       <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-find" disabled=${disabled || busy || !parsePeopleList(text).entries.length} onClick=${find}>${busy ? tp("finding") : tp("find")}</button>
         <button type="button" class="btn" disabled=${busy} onClick=${() => { asked.current++; setOpen(false); setText(""); setMsg(null); setNote(""); }}>${tp("cancel")}</button></div>`
     : html`<span id=${`${id}Label`} class="sr-only">${tp("label")}</span>
-      <ul class="hub-paste-rows" role="list">${rows.map(r => html`<li key=${r.key} class=${`hub-paste-row hub-paste-${r.already ? "already" : r.match}`}>
+      <ul class="hub-paste-rows" role="list">${rows.map(r => html`<li key=${r.key} class=${`hub-paste-row hub-paste-${r.already ? "already" : r.match}`}><div class="hub-paste-main">
         ${r.already ? html`<span class="hub-paste-person"><span>${line(r.candidates[0])}</span><small class="note">${r.already}</small></span>`
         : r.match === "exact" || r.match === "possible" ? html`<label class="check hub-paste-person"><input type="checkbox" checked=${r.ticked === r.candidates[0].id} disabled=${disabled || busy}
             onChange=${e => set(r.key, e.target.checked ? r.candidates[0].id : null)} />
@@ -130,11 +130,12 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
             ${r.candidates.map(c => html`<label class="check" key=${c.id}><input type="radio" name=${`${id}-${r.key}`} checked=${r.ticked === c.id} disabled=${disabled || busy}
               aria-label=${tp("pick", line(c))} onChange=${() => set(r.key, c.id)} /> ${line(c)}</label>`)}</fieldset>`
         : html`<span class="hub-paste-person"><span class="hub-paste-entry">${r.entry}</span> · <span class="note">${tp("notFound")}</span></span>`}
-        ${r.failure ? html`<small class="err">${r.failure}</small>` : null}
+        ${r.failure ? html`<small class="err">${r.failure}</small>` : null}</div>
         ${!r.already ? html`<button type="button" class="chip-btn" aria-label=${tp("remove", r.entry)} disabled=${busy} onClick=${() => drop(r.key)}>×</button>` : null}
       </li>`)}</ul>
       ${note ? html`<p class="note" role="status">${note}</p>` : null}
       <p class="note hub-paste-count" role="status">${parts.join(" · ")}</p>
+      ${rows.some(r => !r.already && !r.ticked && r.match !== "none") ? html`<p class="note">${tp("skipped")}</p>` : null}
       <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-add" disabled=${disabled || busy || !unique.length} onClick=${add}>${unique.length === 1 ? tp("add1") : tp("add", unique.length)}</button>
         <button type="button" class="btn" disabled=${busy} onClick=${() => { setRows(null); setMsg(null); setNote(""); setText(source); }}>${tp("back")}</button></div>`}
     ${msg ? html`<p class=${msg.err ? "err" : "note"} role=${msg.err ? "alert" : "status"}>${msg.text}</p>` : null}

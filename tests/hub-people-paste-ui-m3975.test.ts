@@ -34,7 +34,7 @@ it("parses commas, semicolons, 、, tabs and new lines (full-width too), takes a
   expect([many.entries.length, many.rest.length, many.rest[0]]).toEqual([50, 7, "user50"]);
 });
 
-it.each([["en", "1 ready · 2 need a choice · 1 not found · 1 already added", "Add 1 person"], ["zh-TW", "1 位可新增 · 2 位需要選擇 · 1 筆找不到 · 1 位已加入", "新增 1 人"]])(
+it.each([["en", "1 ready · 2 to choose · 1 not found · 1 already added", "Add 1 person"], ["zh-TW", "可新增 1 人 · 待選擇 2 筆 · 找不到 1 筆 · 已加入 1 人", "新增 1 人"]])(
   "%s: the review list ticks only the exact match, and nothing is added before the one button", async (lang, count, add) => {
     const { p, props } = await mount(lang);
     await click(p, "button.hub-paste-open");

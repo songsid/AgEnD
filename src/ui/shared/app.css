@@ -1137,7 +1137,11 @@ html.lb-open .scroller { overflow: hidden; }
 .hub-paste-text { width: 100%; box-sizing: border-box; resize: vertical; }
 .hub-paste-rows { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
 .hub-paste-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
-.hub-paste-row > :first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hub-paste-row > .hub-paste-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hub-paste-row > .chip-btn { flex: 0 0 auto; align-self: flex-start; }
+.hub-paste input[type=checkbox], .hub-paste input[type=radio] { width: 18px; height: 18px; flex: 0 0 auto; margin: 2px 6px 0 0; accent-color: var(--accent); }
+.hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
+:lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .hub-paste-already { opacity: .65; }
 .hub-paste-entry { color: var(--text-3); }
 .hub-paste-choose { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; min-width: 0; }
