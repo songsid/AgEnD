@@ -97,3 +97,24 @@ it("keeps files, buttons, generated poll results and standalone agent posts iden
     expect(directMessages(exact.room, exact.entries, "Alex")).toEqual(directMessages(page.room, [expected], "Alex"));
   }
 });
+
+it("M3977 real direct answer retains three stored buttons in the current view and clicks back exactly once", async () => {
+  const w = await world(true), id = await w.ask("Choose a synthetic result");
+  const buttons: HubAnswerButtons = { id: randomUUID().replaceAll("-", ""), labels: ["Keep", "Revise", "Stop"], values: ["Keep", "Revise", "Stop"] };
+  await w.answer(id, "Pick the next step", buttons);
+  expect(r!.db.prepare("SELECT count(*) n FROM hub_answer_buttons WHERE message_id=?").get(id)).toEqual({n:1});
+  const page = await r!.call(w.a,"GET",`/hub/v1/rooms/${w.roomId}/messages`);
+  expect(page.status).toBe(200);
+  expect(page.json.entries.find((e:any)=>e.messageId===id).buttons).toMatchObject({id:buttons.id,labels:buttons.labels,state:"open"});
+  expect(page.json.messages.find((m:any)=>m.id===`${id}:answer`).buttons).toMatchObject({id:buttons.id,labels:buttons.labels,state:"open"});
+  const input={setId:buttons.id,index:1,idempotencyKey:randomUUID()};
+  const clicked=await r!.call(w.a,"POST",`/hub/v1/rooms/${w.roomId}/buttons`,input);expect(clicked.status).toBe(200);
+  const replay=await r!.call(w.a,"POST",`/hub/v1/rooms/${w.roomId}/buttons`,input);expect(replay.status).toBe(200);expect(replay.json.receipt.messageId).toBe(clicked.json.receipt.messageId);
+  const row=r!.db.prepare("SELECT question_ref FROM hub_messages WHERE id=?").get(clicked.json.receipt.messageId) as {question_ref:string};
+  expect(r!.httpDeps.content.get(row.question_ref)?.question).toBe("[button] Revise");
+  const deliveryText=()=>r!.sent.filter(({frame})=>frame.type==="question"&&frame.payload.identity.messageId===clicked.json.receipt.messageId).map(({frame})=>frame.type==="question"?frame.payload.text:"");
+  for(let i=0;i<100&&!deliveryText().length;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  expect(deliveryText()).toEqual(["[button] Revise"]);
+  const refreshed=await r!.call(w.a,"GET",`/hub/v1/rooms/${w.roomId}/messages`);
+  expect(refreshed.json.messages.find((m:any)=>m.id===`${id}:answer`).buttons).toMatchObject({state:"chosen",chosen:1});
+});
