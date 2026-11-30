@@ -1155,11 +1155,12 @@ html.lb-open .scroller { overflow: hidden; }
 .hub-paste-pick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
 :lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
-.hub-paste-already { opacity: .65; }
+.hub-paste-already { color: var(--text-2); }
+.hub-paste-already .note { color: var(--text-2); }
 .hub-paste-status { color: var(--text-2); font-weight: 600; }
 .hub-paste-missing { color: var(--text); }
 .hub-paste .chip-btn { color: var(--text-2); }
-.hub-paste-done { color: var(--text); margin: 6px 0 0; }
+.hub-paste-done { color: var(--text); margin: 6px 0 0; word-break: keep-all; overflow-wrap: anywhere; }
 .hub-paste-entry { color: var(--text-3); }
 .hub-paste-pick { display: grid; gap: 4px; min-width: 0; }
 .hub-paste-rows { font-size: var(--fs-sm); }

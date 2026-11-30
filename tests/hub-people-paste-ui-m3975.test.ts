@@ -34,7 +34,7 @@ it("parses commas, semicolons, 、, tabs and new lines (full-width too), takes a
   expect([many.entries.length, many.rest.length, many.rest[0]]).toEqual([50, 7, "user50"]);
 });
 
-it.each([["en", "1 ready · 2 to choose · 1 not found · 1 already there", "Add 1 person"], ["zh-TW", "可新增 1 人 · 待選擇 2 筆 · 找不到 1 筆 · 已在其中 1 人", "新增 1 人"]])(
+it.each([["en", "1 ready · 2 to choose · 1 not found · Already in this team: 1", "Add 1 person"], ["zh-TW", "可新增 1 人 · 待選擇 2 筆 · 找不到 1 筆 · Already in this team：1 人", "新增 1 人"]])(
   "%s: the review list ticks only the exact match, and nothing is added before the one button", async (lang, count, add) => {
     const { p, props } = await mount(lang);
     await click(p, "button.hub-paste-open");
@@ -56,12 +56,12 @@ it("picking the partial and one of several counts them; Add sends only the picke
   await click(p, "button.hub-paste-open"); await type(p, "xming, wang, Lee, nobody, morgan"); await click(p, "button.hub-paste-find");
   const possible = p.root.querySelector(".hub-paste-possible input[type=checkbox]") as any; possible.checked = true; fire(possible, "change"); await settle(5);
   const radio = p.root.querySelector(".hub-paste-choose input[type=radio]") as any; radio.checked = true; fire(radio, "change"); await settle(5);
-  expect(p.root.querySelector(".hub-paste-count")?.textContent).toBe("3 ready · 1 not found · 1 already there");
+  expect(p.root.querySelector(".hub-paste-count")?.textContent).toBe("3 ready · 1 not found · Already in this team: 1");
   expect(p.root.querySelector("button.hub-paste-add")?.textContent).toBe("Add 3 people");
   await click(p, "button.hub-paste-add");
   expect(props.onAdd).toHaveBeenCalledWith([person("p1", "UX7-王小明", "xming"), person("p2", "Alex Wang", "awang"), person("p3", "Dana Lee", "Unit 7")]);
   // One line says what happened; everything not added is back in the box (Lumen, #4652).
-  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Added 2. Not added: Lee, nobody. They are back in the box to check. Up to 200 members");
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Not added: Lee, nobody (back in the box). Up to 200 members Added 2.");
   expect((p.root.querySelector("textarea.hub-paste-text") as any).value).toBe("Lee\nnobody");
 });
 
@@ -96,7 +96,7 @@ it("in a team the button reads 加入 N 人, the box has no second Cancel, and t
   await type(p, "xming"); await click(p, "button.hub-paste-find");
   expect(p.root.querySelector("button.hub-paste-add")?.textContent).toBe("加入 2 人");
   await click(p, "button.hub-paste-add");
-  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("已加入 2 人。沒有加入：wang、Lee、nobody。已放回輸入框，請確認。按「儲存」後才會生效。");
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("沒有加入：wang、Lee、nobody（已放回輸入框）。已加入 2 人。按「儲存」後才會生效。");
 });
 
 // Prism's #4652 controls.
@@ -138,7 +138,7 @@ it("room settings: a pasted list waits for each write, keeps the refused and the
   expect(picker.querySelector(".hub-paste-done")).toBeNull();                       // nothing reported while the first write is held
   releaseFirst({ ok: true }); await settle(20);
   expect(addRoomMember).toHaveBeenCalledTimes(2);                                   // b refused; c never tried
-  expect(picker.querySelector(".hub-paste-done")?.textContent).toBe("Added 1. Not added: b, c. They are back in the box to check. Couldn't be added.");
+  expect(picker.querySelector(".hub-paste-done")?.textContent).toBe("Not added: b, c (back in the box). Couldn't be added. Added 1.");
   expect(picker.querySelector("textarea.hub-paste-text").value).toBe("b\nc");
 });
 it("roles: a pasted batch takes only the room left in the 50-person selection (49 + 2 adds 1; the other comes back)", async () => {
@@ -153,5 +153,5 @@ it("roles: a pasted batch takes only the room left in the 50-person selection (4
   fire(p.root.querySelector(".hub-paste-find") as any, "click"); await settle(10);
   fire(p.root.querySelector(".hub-paste-add") as any, "click"); await settle(10);
   expect(onPick).toHaveBeenCalledTimes(1);
-  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Added 1. Not added: b. They are back in the box to check. Over the limit of 50.");
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Not added: b (back in the box). Over the limit of 50. Added 1.");
 });

@@ -19,26 +19,26 @@ register("hubPeoplePaste", {
     open: "Paste a list", label: "Names, accounts or emails", hint: "Type or paste names, accounts or emails, separated by commas, semicolons or new lines.",
     find: "Find these people", finding: "Looking them up…", cancel: "Cancel", back: "Edit the list",
     tookFirst: "Took the first 50. {0} more were left in the box.",
-    ready: "{0} ready", choose: "{0} to choose", none: "{0} not found", already: "{0} already there", skipped: "Rows that aren't ticked or picked are skipped.",
+    ready: "{0} ready", choose: "{0} to choose", none: "{0} not found", already: "{0}: {1}", skipped: "Rows that aren't ticked or picked are skipped.",
     add: "Add {0} people", add1: "Add 1 person",
     possible: "1 possible match", many: "{0} people match. Pick one", notFound: "Not found", remove: "Remove this row ({0})", pick: "Pick {0}", inList: "Already in this list", refusedRow: "Couldn't be added.", notTried: "Not tried, because an earlier one was refused.", overLimit: "Over the limit of {0}.",
     join: "Add {0} people", join1: "Add 1 person", addedNot: "Added {0}. Not added: {1}. They are back in the box to check.", addedAll: "Added {0}.", sep: ", ", gap: " ", saveToFinish: "Press Save to finish.",
     off: "Pasting a list needs People search. An administrator can turn it on in Administration → People search.",
     failed: "Couldn't look these up. Try again.", limited: "Too many lookups in a minute. Wait a moment, then try again.",
-    added: "Added {0}.", notAdded: "{0} not added:", alreadyDefault: "Already added",
+    added: "Added {0}.", notAdded: "{0} not added:", alreadyDefault: "Already there", nothing: "Nothing to add", notAddedFirst: "Not added: {0} (back in the box).",
     alreadyRoom: "Already in this room", alreadyTeam: "Already in this team", alreadyListed: "Already on the list",
   },
   "zh-TW": {
     open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號、分號、頓號或換行分隔。",
     find: "查詢這些人", finding: "查詢中…", cancel: "取消", back: "修改名單",
     tookFirst: "先處理前 50 筆，其餘 {0} 筆留在輸入框。",
-    ready: "可新增 {0} 人", choose: "待選擇 {0} 筆", none: "找不到 {0} 筆", already: "已在其中 {0} 人", skipped: "沒有勾選或選擇的不會新增。",
+    ready: "可新增 {0} 人", choose: "待選擇 {0} 筆", none: "找不到 {0} 筆", already: "{0}：{1} 人", skipped: "沒有勾選或選擇的不會新增。",
     add: "新增 {0} 人", add1: "新增 1 人",
     possible: "可能是這位", many: "有 {0} 人符合，請選一位", notFound: "找不到", remove: "移除這一列（{0}）", pick: "選擇 {0}", inList: "已在這份清單中", refusedRow: "無法加入。", notTried: "前一位被拒絕，所以沒有嘗試。", overLimit: "超過 {0} 人的上限。",
     join: "加入 {0} 人", join1: "加入 1 人", addedNot: "已加入 {0} 人。沒有加入：{1}。已放回輸入框，請確認。", addedAll: "已加入 {0} 人。", sep: "、", gap: "", saveToFinish: "按「儲存」後才會生效。",
     off: "貼上名單需要開啟「人員搜尋」。管理員可以在「管理」→「人員搜尋」開啟。",
     failed: "無法查詢，請再試一次。", limited: "一分鐘內查詢太多次，請稍候再試。",
-    added: "已新增 {0} 人。", notAdded: "{0} 筆沒有新增：", alreadyDefault: "已加入",
+    added: "已新增 {0} 人。", notAdded: "{0} 筆沒有新增：", alreadyDefault: "已在其中", nothing: "沒有可加入的人", notAddedFirst: "沒有加入：{0}（已放回輸入框）。",
     alreadyRoom: "已在這個房間", alreadyTeam: "已在這個團隊", alreadyListed: "已在名單上",
   },
 });
@@ -103,8 +103,10 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
   const count = (m) => (rows || []).filter(m).length;
   const parts = rows ? [
     [count(r => !r.already && r.ticked), "ready"], [count(r => !r.already && !r.ticked && r.match !== "none"), "choose"],
-    [count(r => r.match === "none"), "none"], [count(r => !!r.already), "already"],
+    [count(r => r.match === "none"), "none"],
   ].filter(([n]) => n > 0).map(([n, k]) => tp(k, n)) : [];
+  // People already in the place are counted with the place's own word ("Already in this team: 1"), never "added" (Lumen, #4652).
+  if (rows) for (const [word, n] of (rows || []).filter(r => r.already).reduce((m, r) => m.set(r.already, (m.get(r.already) || 0) + 1), new Map())) parts.push(tp("already", word, n));
   const add = async () => {
     if (!unique.length || busy) return;
     setBusy(true); setMsg(null);
@@ -117,7 +119,8 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
     const left = rows.filter(r => r.already ? false : r.ticked ? failed.has(r.ticked) : true).map(r => r.entry);
     setRows(null); setText(prev => [...left, ...(prev ? [prev] : [])].join("\n"));
     const refused = [...failed.values()][0];
-    setMsg({ err: false, text: [left.length ? tp("addedNot", added, left.join(tp("sep"))) : tp("addedAll", added), refused, afterAdd].filter(Boolean).join(tp("gap")) });
+    // What needs action comes first (Lumen, #4652): who wasn't added (and why), then how many were, then what is left to do.
+    setMsg({ err: false, text: [left.length ? tp("notAddedFirst", left.join(tp("sep"))) : "", refused, tp("addedAll", added), afterAdd].filter(Boolean).join(tp("gap")) });
   };
   // The name, then its account and department on their own line: a wrapped line never starts with "·".
   const line = (c) => html`<span class="hub-paste-name">${c.name}</span>${c.detail ? html`<small class="note hub-paste-detail">${c.detail}</small>` : null}`;
@@ -150,9 +153,9 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
       ${note ? html`<p class="note" role="status">${note}</p>` : null}
       <p class="note hub-paste-count" role="status">${parts.join(" · ")}</p>
       ${rows.some(r => !r.already && !r.ticked && r.match !== "none") ? html`<p class="note">${tp("skipped")}</p>` : null}
-      <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-add" disabled=${disabled || busy || !unique.length} onClick=${add}>${addWord === "join" ? unique.length === 1 ? tp("join1") : tp("join", unique.length) : unique.length === 1 ? tp("add1") : tp("add", unique.length)}</button>
+      <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-add" disabled=${disabled || busy || !unique.length} onClick=${add}>${!unique.length ? tp("nothing") : addWord === "join" ? unique.length === 1 ? tp("join1") : tp("join", unique.length) : unique.length === 1 ? tp("add1") : tp("add", unique.length)}</button>
         <button type="button" class="btn" disabled=${busy} onClick=${() => { setRows(null); setMsg(null); setNote(""); setText(source); }}>${tp("back")}</button>
         ${closable ? html`<button type="button" class="btn" disabled=${busy} onClick=${() => { asked.current++; setRows(null); setOpen(false); setText(""); setMsg(null); setNote(""); }}>${tp("cancel")}</button>` : null}</div>`}
-    ${msg ? html`<p class=${msg.err ? "err" : "hub-paste-done"} role=${msg.err ? "alert" : "status"}>${msg.text}</p>` : null}
+    ${msg ? html`<p class=${msg.err ? "err" : "s-info hub-paste-done"} role=${msg.err ? "alert" : "status"}>${msg.text}</p>` : null}
   </div>`;
 }

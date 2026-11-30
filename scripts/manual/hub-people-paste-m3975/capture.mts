@@ -57,7 +57,7 @@ try{
  const cases:any[]=[];for(const device of ['desktop','phone'])for(const lang of ['en','zh-TW'])for(const theme of ['light','dark'])cases.push({device,lang,theme});
  const LIST=`wxming, 王大同\nAlex; Dana Lee\ndlee2@example.test 、nobody-here\nUX7-林晨`;
  for(const [i,c] of cases.entries()){
-  const tag=`${c.device}-${c.lang}-${c.theme}`,phone=c.device==='phone',context=await browser.newContext({viewport:phone?{width:390,height:3400}:{width:1280,height:1800},isMobile:phone,hasTouch:phone,locale:'en-US',timezoneId:'Asia/Taipei',ignoreHTTPSErrors:true,colorScheme:c.theme});
+  const tag=`${c.device}-${c.lang}-${c.theme}`,phone=c.device==='phone',context=await browser.newContext({viewport:phone?{width:390,height:3400}:{width:1280,height:2600},isMobile:phone,hasTouch:phone,locale:'en-US',timezoneId:'Asia/Taipei',ignoreHTTPSErrors:true,colorScheme:c.theme});
   try{
    await context.addInitScript({content:'window.__name=fn=>fn;'});
    await context.addInitScript(({lang,theme}:any)=>{localStorage.setItem('agend_lang',lang);localStorage.setItem('agend_theme',theme);localStorage.setItem('agend_tour_done','1');},c);
@@ -106,13 +106,14 @@ try{
    const editor=page.locator('.hub-team-editor');await page.locator('.hub-team-table').waitFor();await page.waitForTimeout(300);
    const table=await page.locator('.hub-team-table').innerText();check(`${tag} the picked people joined the draft, nothing saved yet`,['UX7-王小明','UX8-王大同','Dana Lee','UX7-林晨'].every(n=>table.includes(n))&&!table.includes('Alex Wang'));
    const done=await picker.locator('.hub-paste-done').innerText();receipt.done=receipt.done??{};receipt.done[tag]=done;
-   check(`${tag} one line says who was and wasn't added, and to save`,c.lang==='en'?done.startsWith('Added 5. Not added: Alex, nobody-here.')&&done.endsWith('Press Save to finish.'):done.startsWith('已加入 5 人。沒有加入：Alex、nobody-here。')&&done.endsWith('。按「儲存」後才會生效。')&&!done.includes('。 '));
+   check(`${tag} one line says who was and wasn't added, and to save`,c.lang==='en'?done==='Not added: Alex, nobody-here (back in the box). Added 5. Press Save to finish.':done==='沒有加入：Alex、nobody-here（已放回輸入框）。已加入 5 人。按「儲存」後才會生效。');
    check(`${tag} the not-added are back in the box`,(await picker.locator('textarea.hub-paste-text').inputValue())==='Alex\nnobody-here');
    check(`${tag} the after-add frame reaches the Save row`,await editor.evaluate((el:HTMLElement)=>{const b=[...el.querySelectorAll('button')].find(x=>/^(Save|儲存)$/.test(x.textContent!.trim()));if(!b)return false;const r=b.getBoundingClientRect(),e=el.getBoundingClientRect();return r.bottom<=e.bottom&&r.bottom<=innerHeight;}));
    await fits('team-after-add',editor);await shot('team-after-add',editor);
    // The same list again: the people now in the draft are greyed with the team's word (Lumen, #4652).
    await picker.locator('textarea.hub-paste-text').fill('wxming\nAlex');await picker.locator('.hub-paste-find').click();await picker.locator('.hub-paste-already').waitFor();
    check(`${tag} already in this team`,(await picker.locator('.hub-paste-already').innerText()).includes(c.lang==='en'?'Already in this team':'已在這個團隊'));
+   check(`${tag} the count says already in this team, not added`,(await picker.locator('.hub-paste-count').innerText()).includes(c.lang==='en'?'Already in this team: 1':'已在這個團隊：1 人'));
    await fits('team-paste-already',picker);await shot('team-paste-already',picker);
    if(c.device==='desktop'&&c.theme==='light'){
     // The same box in "Let colleagues join" (the allowed list) and in a new room.
