@@ -77,7 +77,7 @@ describe("the switch", () => {
     expect(card.previousElementSibling?.id ?? card.previousSibling?.id).toBe("g-archive");
     expect(text(card.querySelector(".s-lab-text"))).toBe("Main tasks wait for you to confirm them");
     expect([$("#g-confirm-main").getAttribute("role"), $("#g-confirm-main").checked]).toEqual(["switch", false]);
-    expect(text(card.querySelector(".s-info"))).toContain("the main task goes to Review and waits under Waiting for you, instead of finishing by itself");
+    expect(text(card.querySelector(".s-info"))).toContain("the main task goes to To confirm and waits under Waiting for you, instead of finishing by itself");
   });
 
   it("an untouched page has nothing to save and shows the 'default' mark", async () => {

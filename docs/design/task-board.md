@@ -66,7 +66,8 @@ or the board itself.
   questions answered and confirmed by the instance that opened them, a blocked main task is still no question for the person, and
   nobody is woken to confirm it (`to_confirm`, `confirm_own`) — its owner still gets the wrap-up notice. An agent cannot clear its
   review (`personReviews`, like `personConfirms` for one the person handed out), nor take the mark off, and cannot cancel it while it waits in
-  review (`checkNotWaitingForPerson`: that would take it out of the person's queue; before review its opener may cancel it as ever); the person can turn the
+  review (`checkNotWaitingForPerson`: that would take it out of the person's queue; before review its opener may cancel it as ever; only
+  `person_review`, so a card the person handed out is cancelled by its opener as before); the person can turn the
   review off on the card (it then finishes by itself) and on again. A card keeps what it was opened with when the switch is
   turned off, and one opened before it is turned on is never touched (the switch is not retroactive). A main task the person opens, a sub task and the task tool's plain
   tasks are not marked.

@@ -97,6 +97,22 @@ describe("1. off (the default): an agent's main task finishes by itself, as befo
     expect(check(false)).not.toContain("defaults.task_board.person_confirms_main");
     expect(check("on")).toContain("defaults.task_board.person_confirms_main");
   });
+
+  it("an agent still cancels a card it opened that the person handed out while it waits in review, as before the switch", () => {
+    const { board } = open(false);
+    const main = board.createCards(ANN, { cards: [{ title: "Ship it", assignee: "lead" }] }).cards[0]!;
+    const sub = board.createCards(LEAD, { parent: main.code, cards: [{ title: "Check it", assignee: "dev-a", needsReview: true }] }).cards[0]!;
+    expect(board.getCard(sub.code).dispatcher).toEqual({ kind: "person", name: "Ann" });
+    expect(board.getCard(sub.code).personReview).toBe(false);
+    board.moveCard(DEV, sub.code, "claimed");
+    board.updateCard(DEV, sub.code, { result: "checked" });
+    board.moveCard(DEV, sub.code, "review");
+    expect(board.getCard(sub.code).status).toBe("review");
+    expect(waitsForPerson(board.getCard(sub.code))).toBe(true);
+    expect(() => board.moveCard(LEAD, sub.code, "cancelled")).toThrow(/needs a reason/);
+    board.moveCard(LEAD, sub.code, "cancelled", { reason: "no longer needed" });
+    expect(board.getCard(sub.code).status).toBe("cancelled");
+  });
 });
 
 describe("2. on: a main task an instance opens is the person's to confirm", () => {

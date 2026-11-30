@@ -64,7 +64,7 @@ register("settings", {
     archiveHint: "A finished or cancelled main task leaves its project's board this many days after it finished. It waits in the project's Archive list, search still finds it, and moving it to To do brings it back. Nothing is deleted. 0 keeps every finished card on the board.",
     archiveRange: "A whole number of days from 0 to 3650.",
     confirmMainTitle: "Main tasks wait for you to confirm them",
-    confirmMainHint: "On: when the last sub task of a main task an agent opened is done, the main task goes to Review and waits under Waiting for you, instead of finishing by itself. Off: an agent's main task finishes by itself (the ones you open yourself always wait for you). It applies only to main tasks opened after you turn it on: cards that are already open are not changed and still finish by themselves.",
+    confirmMainHint: "On: when the last sub task of a main task an agent opened is done, the main task goes to To confirm and waits under Waiting for you, instead of finishing by itself. Off: an agent's main task finishes by itself (the ones you open yourself always wait for you). It applies only to main tasks opened after you turn it on: cards that are already open are not changed and still finish by themselves.",
     wakesLeaderHint: "Hears the progress of cards that are in no project, and of cards whose project has no lead of its own. No leader: only such a card's dispatcher and watchers hear it.",
     hostTag: "this host", switchOn: "On", switchOff: "Off", hangUnit: "minutes without output → alert", tipLabel: "About \u201c{0}\u201d",
     usageCount: "{0}/{1} in use", usageOwn: "{0} custom", usagePartly: "{0} partly custom", usageMany: "{0} agents",

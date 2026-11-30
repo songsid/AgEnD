@@ -2561,12 +2561,13 @@ export class TaskBoard {
   }
 
   /**
-   * A card in review that waits for the person (their confirmation, whether they handed it out or the fleet asked them to confirm what its
-   * agent opened) is theirs to cancel as much as to confirm: an agent that opened it cancelling it would take it out of their queue, the
-   * confirmation it cannot give by any other move. Before it is in review (still being worked on), the opener may cancel it as ever.
+   * A main task the fleet asked the person to confirm (`person_review`), in review, is theirs to cancel as much as to confirm: the agent
+   * that opened it cancelling it would take it out of their queue, the confirmation it cannot give by any other move. Before it is in
+   * review (still being worked on), the opener may cancel it as ever. Only `person_review`: a card the person handed out
+   * (`personConfirms`) is cancelled by the agent that opened it as before, so with the switch off nothing changes.
    */
   private checkNotWaitingForPerson(card: Card): void {
-    if (card.status === "review" && card.needsReview && personReviews(card)) {
+    if (card.status === "review" && card.needsReview && card.personReview) {
       throw new TaskBoardError("forbidden", `${card.code} is waiting for the person's confirmation: only they cancel it`);
     }
   }
