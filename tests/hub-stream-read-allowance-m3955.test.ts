@@ -10,6 +10,7 @@ import { afterEach, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { messageContentDigest } from "../src/hub/identity.js";
+import { STREAMS_PER_SESSION } from "../src/hub/http/compose.js";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
@@ -38,7 +39,7 @@ async function world() {
     await frame("answer", { messageId, answerId, text: answerText, contentDigest, releaseLease: lease.payload.lease });
     return messageId;
   };
-  return { a, roomId, send };
+  return { a, o, roomId, send };
 }
 
 async function stream(cookie: string) {
@@ -77,4 +78,42 @@ it("the page's own reads stay paced: a burst past the allowance is refused, as b
   const statuses = (await Promise.all(reads)).map((x) => x.status);
   expect(statuses.filter((x) => x === 200).length).toBeLessThan(12);
   expect(statuses.some((x) => x === 429 || x === 503)).toBe(true);
+});
+
+/** Open an event stream (rooms or notices) for a cookie: its status, and a way to close it. */
+async function open(cookie: string, path = "/hub/v1/rooms/events") {
+  const stop = new AbortController(), response = await fetch(`${r!.base}${path}`, { headers: { Cookie: cookie }, signal: stop.signal });
+  if (response.status === 200) { const reader = response.body!.getReader(); await reader.read(); }
+  else await response.text();
+  return { status: response.status, close: () => stop.abort() };
+}
+
+it(`Fable #4633: at most ${STREAMS_PER_SESSION} event streams per session; the next is refused, another person's still opens, and a closed one frees its place`, async () => {
+  expect(STREAMS_PER_SESSION).toBe(4);
+  const w = await world(), held: Awaited<ReturnType<typeof open>>[] = [];
+  try {
+    // (The notices stream shares the same count in compose.ts; this rig does not serve that route.)
+    for (let i = 0; i < STREAMS_PER_SESSION; i++) held.push(await open(w.a.cookie));
+    expect(held.map((x) => x.status)).toEqual(Array(STREAMS_PER_SESSION).fill(200));
+    const refused = await open(w.a.cookie); held.push(refused);
+    expect(refused.status).toBe(429);
+    const other = await open(w.o.cookie); held.push(other);
+    expect(other.status, "another person's stream").toBe(200);
+    held[0]!.close();
+    let again = 0;
+    for (let i = 0; i < 100 && again !== 200; i++) { await new Promise((d) => setTimeout(d, 10)); const x = await open(w.a.cookie); held.push(x); again = x.status; }
+    expect(again, "a closed stream frees its place").toBe(200);
+  } finally { for (const x of held) x.close(); }
+});
+
+it(`three back-to-back sends with ${STREAMS_PER_SESSION} streams open: every stream stays open and gets every answer`, async () => {
+  const w = await world(), streams = [] as Awaited<ReturnType<typeof stream>>[];
+  try {
+    for (let i = 0; i < STREAMS_PER_SESSION; i++) streams.push(await stream(w.a.cookie));
+    await new Promise((d) => setTimeout(d, 50));
+    const ids = [await w.send(1), await w.send(2), await w.send(3)];
+    const answered = (s: Awaited<ReturnType<typeof stream>>, id: string) => s.events.some((e) => e.type === "message.added" && e.data.message?.id === `${id}:answer`);
+    await until(() => streams.every((s) => ids.every((id) => answered(s, id))));
+    for (const s of streams) { expect(s.ended()).toBe(false); for (const id of ids) expect(answered(s, id)).toBe(true); }
+  } finally { for (const s of streams) s.stop(); }
 });

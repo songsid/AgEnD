@@ -194,6 +194,9 @@ const uuid = (v: unknown): string => { if (typeof v !== "string" || !UUID.test(v
 const int = (v: unknown): number => { const n = typeof v === "string" && /^\d{1,15}$/.test(v) ? Number(v) : v; if (!Number.isSafeInteger(n) || (n as number) < 0) throw new HubProtocolError("invalid"); return n as number; };
 
 /** Build S3's HTTP handler and member receiver over S5's deps. `sql` is S5's `hubTxDatabase`. */
+/** M-3955: open event streams per sign-in session (see streamSlot). */
+export const STREAMS_PER_SESSION = 4;
+
 export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   let closed = false;
   const teamFactory = deps.teams;
@@ -276,6 +279,22 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   /** Upload bodies being read now, per session and in all (each up to the file limit in memory). */
   const uploading = new Map<string, number>(); let uploadingTotal = 0;
   const streams = new Set<() => void>();
+  // M-3955 (Fable): at most STREAMS_PER_SESSION open event streams (rooms and notices alike) per sign-in session. A page
+  // opens one per tab. A stream's message projection is not charged to the session's polling allowance, so this bounds
+  // how far one session's events fan out, and keeps one person from taking the Hub-wide 64. Past it a new stream is
+  // refused (backpressure; the page retries), never by closing an older one (two tabs would take turns closing each other).
+  const sessionStreams = new Map<string, number>();
+  const streamSlot = (sessionId: string): (() => void) => {
+    const open = sessionStreams.get(sessionId) ?? 0;
+    if (open >= STREAMS_PER_SESSION) throw new HubProtocolError("backpressure");
+    sessionStreams.set(sessionId, open + 1);
+    let released = false;
+    return () => {
+      if (released) return; released = true;
+      const left = (sessionStreams.get(sessionId) ?? 1) - 1;
+      if (left > 0) sessionStreams.set(sessionId, left); else sessionStreams.delete(sessionId);
+    };
+  };
 
   /** One API request: method and path enumerated, mutations same-origin with the session's CSRF token. */
   async function api(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams): Promise<void> {
@@ -518,12 +537,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       if (path === "/hub/v1/notices/events") {
         if (method !== "GET") throw new HttpError(405, "method");
-        signedIn(); if (streams.size >= 64) throw new HubProtocolError("backpressure");
+        const noticeSession = signedIn(); if (streams.size >= 64) throw new HubProtocolError("backpressure");
         const initial = await guard(() => notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1));
         if (streams.size >= 64 || !live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("backpressure");
+        const releaseSlot = streamSlot(noticeSession.sessionId);
         res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         let ended = false, running = false, dirty = false;
-        const close = () => { if (ended) return; ended = true; off(); clearInterval(heartbeat); streams.delete(close); res.end(); };
+        const close = () => { if (ended) return; ended = true; off(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
         const push = async () => {
           if (ended) return;
           if (running) { dirty = true; return; }
@@ -793,10 +813,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const noticeVersion = requestedNotices === "3" && deps.companyJoin ? 3 : requestedNotices === "2" || requestedNotices === "3" ? 2 : null;
       const initialNotices = notices && noticeVersion ? await guard(() => notices.forSession(ctx, noticeVersion)) : null;
       if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
+      const releaseSlot = streamSlot(streamSession.sessionId);
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
-      const close = () => { if (ended) return; ended = true; off(); offNotices(); clearInterval(heartbeat); streams.delete(close); res.end(); };
+      const close = () => { if (ended) return; ended = true; off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
       const off = groupRooms.subscribe(event => {
         if (ended) return;
         if (event.audiencePerson && event.audiencePerson !== streamPerson) return;
