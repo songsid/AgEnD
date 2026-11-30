@@ -19,6 +19,9 @@ const OUT = process.env.OUT!, REPO = process.env.REPO!;
 mkdirSync(OUT, { recursive: true });
 const git = (...a: string[]) => execFileSync("git", ["-C", REPO, "-c", "gc.auto=0", ...a], { encoding: "utf8" }).trim();
 const receipt: any = { sourceHead: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain", "--", "src").split("\n").filter(Boolean), checks: [], pictures: [] };
+// The bytes the pictures were taken from (a dirty tree is named by its files, not only by HEAD).
+const SOURCES = ["src/fleet-manager.ts", "src/locale.ts", "src/ui/shared/app-update.js", "src/ui/shared/update-card-ui.js", "scripts/manual/update-banner-s277/web.mts"];
+receipt.sources = SOURCES.map((file) => ({ file, sha256: createHash("sha256").update(readFileSync(join(REPO, file))).digest("hex") }));
 const check = (name: string, ok: unknown, detail?: unknown) => { receipt.checks.push({ name, ok: !!ok, ...(ok ? {} : { detail }) }); console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(detail)}`}`); };
 const shot = async (page: any, name: string) => {
   await page.waitForTimeout(500);

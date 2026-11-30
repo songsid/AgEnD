@@ -6,6 +6,25 @@
     " M src/ui/shared/app-update.js",
     " M src/ui/shared/update-card-ui.js"
   ],
+  "sources": [
+    {
+      "file": "src/fleet-manager.ts",
+      "sha256": "4d30884eb816532c162795c74821af68a48c2f0160196c145cf524996b57762f"
+    },
+    {
+      "file": "src/locale.ts",
+      "sha256": "b0931f6bf6562c475ce06a14b9eec30315b5ac74cca0b27514ac3e911264dee0"
+    },
+    {
+      "file": "src/ui/shared/app-update.js",
+      "sha256": "a6f6ef6285ed90428aeb39ddde297349ce9c75397526b7012de9e3a12a43be11"
+    },
+    {
+      "file": "src/ui/shared/update-card-ui.js",
+      "sha256": "54d965770e06a8df999bb4979cde40888570e10511dd0534aa80536c77a22d25"
+    }
+  ],
+  "sourcesNote": "Captured from the dirty tree listed above; those files were committed unchanged as f3fed044db53761cc0cb9763a31cfdfc2807152f (no edit between the run and the commit), and the hashes are of the files in that commit, equal to the PR head's.",
   "checks": [
     {
       "name": "desk-light-en: mounted",
