@@ -1,0 +1,140 @@
+[
+  {
+    "chat_id": -1001234567890,
+    "text": "🆕 AgEnD 1.22.1 可以更新了。\n工作不會中斷；新版起不來時，AgEnD 會嘗試退回 1.22.0。",
+    "message_thread_id": 7,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "立即更新",
+            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:now"
+          },
+          {
+            "text": "閒置時更新",
+            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:when-idle"
+          },
+          {
+            "text": "今晚",
+            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:tonight"
+          },
+          {
+            "text": "先不要",
+            "callback_data": "update-card:79b7c27d9bb90fbae1408e069b258074:not-now"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "🆕 AgEnD 1.22.1 可以更新了。\n工作不會中斷；新版起不來時，AgEnD 會嘗試退回 1.22.0。",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "立即更新",
+            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:now"
+          },
+          {
+            "text": "閒置時更新",
+            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:when-idle"
+          },
+          {
+            "text": "今晚",
+            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:tonight"
+          },
+          {
+            "text": "先不要",
+            "callback_data": "update-card:7ce8260985d1fc02c4c9f17b5307c0a9:not-now"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "現在就把 AgEnD 更新到 1.22.1？\n有 3 個 Agent 正在工作（Example helper、Sample writer，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "立即更新",
+            "callback_data": "update-now:c883be5701627c0ced28881a7de0818d:go"
+          },
+          {
+            "text": "取消",
+            "callback_data": "update-now:c883be5701627c0ced28881a7de0818d:keep"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "🆕 AgEnD 1.22.1 可以更新了。\n工作不會中斷；新版起不來時，AgEnD 會嘗試退回 1.22.0。",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "立即更新",
+            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:now"
+          },
+          {
+            "text": "閒置時更新",
+            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:when-idle"
+          },
+          {
+            "text": "今晚",
+            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:tonight"
+          },
+          {
+            "text": "先不要",
+            "callback_data": "update-card:91ff058c852f469bbe76013742c4e3b4:not-now"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "Agent 一閒置就更新到 1.22.1。\n正在等：Example helper、Sample writer，另有 1 個",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "立即更新",
+            "callback_data": "update-card:3058785be8038699ac454c1cb3889b80:now"
+          },
+          {
+            "text": "取消",
+            "callback_data": "update-card:3058785be8038699ac454c1cb3889b80:cancel"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "現在就把 AgEnD 更新到 1.22.1？\n有 3 個 Agent 正在工作（Example helper、Sample writer，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "立即更新",
+            "callback_data": "update-now:21bba7f89e3bba069722845d1ad5b08b:go"
+          },
+          {
+            "text": "取消",
+            "callback_data": "update-now:21bba7f89e3bba069722845d1ad5b08b:keep"
+          }
+        ]
+      ]
+    }
+  }
+]

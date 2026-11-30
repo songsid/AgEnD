@@ -1,0 +1,229 @@
+{
+  "sourceHead": "4a32c64d62d6f1f3f5a5e4b642b6b7cebfb3e615",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: the card's words and its buttons",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: Update now asks once, naming how many work",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: the card's words and its buttons",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 3: Update now asks once, naming how many work",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: the card's words and its buttons",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: 44 px buttons",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: Update now asks once, naming how many work",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: the card's words and its buttons",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: 44 px buttons",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: Update now asks once, naming how many work",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "nothing was installed: no launch reached",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m3967-desk-light-en-1-card.png",
+      "sha256": "3af22cac3b4706ce5f7d37c647b55151de2bdedb96d7745c27beb864b36dcca3"
+    },
+    {
+      "path": "m3967-desk-light-en-2-waiting.png",
+      "sha256": "ace4245201adc1d0f91e34a7a421eddfb1fc55b4a107fe0c4ffb1a256125700a"
+    },
+    {
+      "path": "m3967-desk-light-en-3-update-now.png",
+      "sha256": "7d44e49679fd260e707ce358e0e38b3011966fbb05e53e30155609001c9368c1"
+    },
+    {
+      "path": "m3967-desk-dark-zh-TW-1-card.png",
+      "sha256": "fdb4c0638d639b79f6b78a6f99938819af55c04d36c47d4c689a523255f11416"
+    },
+    {
+      "path": "m3967-desk-dark-zh-TW-2-waiting.png",
+      "sha256": "0b2a831cfa542998d7271c6524db23f54efbb86d6443d9c297f998f34d3f2127"
+    },
+    {
+      "path": "m3967-desk-dark-zh-TW-3-update-now.png",
+      "sha256": "1482d07f76a2c5ede81ff3c3cb3e549c4ec43508d7ac16a4f253109693a607a4"
+    },
+    {
+      "path": "m3967-phone-light-en-1-card.png",
+      "sha256": "0b8fe5a22a0417e5c2522c78db03687d1407997d636bcf739522e76cdf1d3b20"
+    },
+    {
+      "path": "m3967-phone-light-en-2-waiting.png",
+      "sha256": "c64dbcb5b0a811f35310385f1a2c70a0092e81a604b0a269c52d32ab59094d37"
+    },
+    {
+      "path": "m3967-phone-light-en-3-update-now.png",
+      "sha256": "a554d6d1d698fc9b8e0e7051aafec15ddee5eaa3f72bc71c94f203b9331a449e"
+    },
+    {
+      "path": "m3967-phone-dark-zh-TW-1-card.png",
+      "sha256": "b80cdbe7fab5c0945d7b06cda9593af50bd2af7174075d54fe776d8d8361c0ad"
+    },
+    {
+      "path": "m3967-phone-dark-zh-TW-2-waiting.png",
+      "sha256": "c47428c74bdc44872e91fe2409e184044128b58b05fa1f03fb4dd2ec9a86dfe4"
+    },
+    {
+      "path": "m3967-phone-dark-zh-TW-3-update-now.png",
+      "sha256": "748693a7ac5e153a29051bd1c9e4122769408f5411eb2a93a3c6f7b31f57c432"
+    }
+  ],
+  "summary": "43/43"
+}
