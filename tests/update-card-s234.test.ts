@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { validateFleetConfig } from "../src/config-validator.js";
 import { tForLocale } from "../src/locale.js";
-import { idleUpdateMessageId, NOT_NOW_MS, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateAnswerBody, type UpdateCardDeps, type UpdateOfferInput } from "../src/update-card.js";
+import { idleUpdateMessageId, LEFTOVER_RUN_GRACE_MS, NOT_NOW_MS, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateAnswerBody, type UpdateCardDeps, type UpdateOfferInput } from "../src/update-card.js";
 import { beginUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { IDLE_UPDATE_MIGRATION, IDLE_UPDATE_WAIT_MS, IdleUpdateQueue, type IdleUpdate, type IdleUpdateLaunch } from "../src/update-idle.js";
 import { updatesFromRaw, updatesProblems, type UpdatesSettings } from "../src/update-settings.js";
@@ -287,7 +287,7 @@ describe("S-234 one update offer", () => {
     const h = harness({ currentVersion: () => running });
     h.offer("2.4.0-beta.31");
     h.card.beginRun("2.4.0-beta.31");
-    h.setNow(h.now() + 60_000);
+    h.setNow(h.now() + LEFTOVER_RUN_GRACE_MS);
     running = "2.4.0-beta.34";
     h.reopen();
     expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
@@ -300,7 +300,7 @@ describe("S-234 one update offer", () => {
     const h = harness({ currentVersion: () => running });
     h.offer("2.4.0-beta.31");
     h.card.beginRun("2.4.0-beta.31");
-    h.setNow(h.now() + 60_000);
+    h.setNow(h.now() + LEFTOVER_RUN_GRACE_MS);
     h.reopen();
     expect(h.card.view()?.state).toBe("updating");                       // the running version unknown: left alone
     running = "2.4.0-beta.25";
@@ -315,7 +315,7 @@ describe("S-234 one update offer", () => {
     h.card.beginRun("2.4.0-beta.31");
     h.card.tick();
     expect(h.card.view()?.state).toBe("updating");                       // launched by this process
-    h.setNow(h.now() + 60_000);
+    h.setNow(h.now() + LEFTOVER_RUN_GRACE_MS);
     beginUpdateProgress(h.dir, { adapterId: "web-update", chatId: "web", messageId: "m" }, h.now());
     setUpdateProgressStage(h.dir, "starting", { version: "2.4.0-beta.34" });
     h.reopen();
@@ -323,6 +323,34 @@ describe("S-234 one update offer", () => {
     setUpdateProgressStage(h.dir, "complete", { version: "2.4.0-beta.34" });
     h.card.tick();
     expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
+  });
+
+  // M-3970 (Fable, #4637): the previous process died right after launching, before the updater wrote its first marker.
+  // Settling then would mark the run failed for good; a run younger than the grace is left for a later tick.
+  it("a leftover run younger than the grace waits for the updater's first marker before it is settled", () => {
+    const running: string | null = "2.4.0-beta.25";
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.setNow(h.now() + 5_000);
+    h.reopen();
+    expect(h.card.view()?.state).toBe("updating");                       // no marker yet, but within the grace
+    h.setNow(h.now() + LEFTOVER_RUN_GRACE_MS - 5_001);
+    h.card.tick();
+    expect(h.card.view()?.state).toBe("updating");                       // one ms short of the grace
+    h.setNow(h.now() + 1);
+    h.card.tick();
+    expect(h.card.view()).toMatchObject({ state: "failed", version: "2.4.0-beta.31" });
+
+    const late = harness({ currentVersion: () => running });
+    late.offer("2.4.0-beta.31");
+    late.card.beginRun("2.4.0-beta.31");
+    late.setNow(late.now() + 5_000);
+    late.reopen();
+    beginUpdateProgress(late.dir, { adapterId: "web-update", chatId: "web", messageId: "m" }, late.now());
+    late.setNow(late.now() + LEFTOVER_RUN_GRACE_MS);
+    late.card.tick();
+    expect(late.card.view()?.state).toBe("updating");                    // the updater started meanwhile: not settled
   });
 
   // M-3967: Update now's question names who works while nothing waits (offered, scheduled); a wait names them as waitingFor.
