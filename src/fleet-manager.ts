@@ -32150,7 +32150,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     for (const timer of this.cancelButtonIdleRetireTimers.values()) clearTimeout(timer);
     this.cancelButtonIdleRetireTimers.clear();
     // #2897: notices still being retired stay in the ledger; the next fleet's sweep finishes them.
-    await this.parkedNoticesStore?.dispose();
+    await this.parkedNoticesStore?.dispose().catch(err => {
+      this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");
+    });
 
     if (this.topicCleanupTimer) {
       clearInterval(this.topicCleanupTimer);

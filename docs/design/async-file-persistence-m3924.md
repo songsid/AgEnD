@@ -42,7 +42,7 @@ Telegram fences receive admission synchronously. Its existing API transformer su
 
 Notice disposal closes admission and retry timers, waits for accepted per-place operations and retirements, retries dirty state, and closes the writer. Fleet shutdown awaits this disposal.
 
-Both shutdown waits have a five-second budget and a named failure log. A timeout rejects shutdown; it is **not** cancellation, successful flush, or evidence that a kernel operation retired. Filesystem operations already in progress are not forcibly terminated. Telegram retains the rejected stop so an in-process `start()` cannot adopt a new writer while the old one could still be running. Notice disposal remains rejected and the disposed store accepts no new operations. A failed shutdown must not be treated as an ownership handoff; replacing that process still needs its ordinary positive retirement/lock protocol.
+Both shutdown waits have a five-second budget and a named failure log. A timeout rejects shutdown; it is **not** cancellation, successful flush, or evidence that a kernel operation retired. Filesystem operations already in progress are not forcibly terminated. Telegram retains the real drain separately: an in-process `start()` refuses while that drain is unsettled, and becomes usable again once it completes successfully. Notice disposal remains rejected and the disposed store accepts no new operations; Fleet shutdown logs that unconfirmed ledger result and continues the remaining teardown. Neither the timeout nor that log is evidence that the snapshot was saved. The ledger is notice metadata, never authorization or recovery evidence.
 
 ## Offline proof
 

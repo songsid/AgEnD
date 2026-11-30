@@ -69,7 +69,7 @@ it("a notice persistence failure reaches its mutation and the same-text retry re
   await notices.dispose();
 });
 
-it("a blocked Telegram flush times out visibly and cannot be replaced by start", async () => {
+it("a blocked Telegram flush times out visibly; reuse refuses until its real drain finishes", async () => {
   const file = target(), blocked = gate(), entered = gate();
   const writer = new OrderedAtomicFileWriter(file, { sync: async handle => {
     if ((await handle.stat()).isFile()) { entered.release(); await blocked.promise; } await handle.sync();
@@ -80,7 +80,28 @@ it("a blocked Telegram flush times out visibly and cannot be replaced by start",
   vi.useFakeTimers(); const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const stopping = adapter.stopReceiving(); const rejected = expect(stopping).rejects.toThrow("shutdown is unconfirmed");
   await entered.promise; await vi.advanceTimersByTimeAsync(5_000); await rejected;
-  await expect(adapter.start()).rejects.toThrow("shutdown is unconfirmed");
+  await expect(adapter.start()).rejects.toThrow("previous stop is still draining");
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("persistence drain timed out"));
-  blocked.release(); await writer.drain();
+  blocked.release(); await adapter.receiveDrain;
+  adapter.backlogUpdateIds = new Set<number>();
+  adapter.queue = { start: vi.fn() };
+  // Stop at the next inert startup boundary: passing the drain gate must not start any network or process.
+  adapter._pruneInbox = () => { throw Error("reached fresh startup"); };
+  await expect(adapter.start()).rejects.toThrow("reached fresh startup");
+  expect(adapter.queue.start).toHaveBeenCalledOnce(); expect(adapter.floorWriter).toBeUndefined();
+});
+
+it("a successful platform edit retries a dirty ledger without posting a duplicate", async () => {
+  const file = target(); let files = 0;
+  const post = vi.fn(async () => ({ adapterId: "fixture", chatId: "chat", messageId: "1" }));
+  const editMessage = vi.fn(async () => {});
+  const notices = new ParkedNotices({ file, logger: { debug() {}, warn() {} } as any, post,
+    adapterFor: () => ({ editMessage } as any), resolvedText: () => "resolved", render: (_row, text) => text });
+  (notices as any).writes = new OrderedAtomicFileWriter(file, { sync: async handle => {
+    if ((await handle.stat()).isFile() && ++files === 1) throw Error("disk failed"); await handle.sync();
+  } });
+  await expect(notices.show("agent", "topic", "held")).rejects.toThrow("disk failed");
+  await notices.show("agent", "topic", "held with new detail");
+  expect(post).toHaveBeenCalledOnce(); expect(editMessage).toHaveBeenCalledOnce();
+  expect(JSON.parse(readFileSync(file, "utf8"))).toHaveLength(1); await notices.dispose();
 });

@@ -785,6 +785,8 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private stopped = false;
   private pollingGeneration = 0;
   private receiveStop: Promise<void> | null = null;
+  private receiveDrain: Promise<void> | null = null;
+  private receiveDrainComplete = false;
   connectionEvidence(): { ready: boolean; authRejected: boolean; stopped: boolean } {
     return { ready: this.pollingReady, authRejected: this.authRejected, stopped: this.stopped };
   }
@@ -792,11 +794,13 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   async start(): Promise<void> {
     // A reused adapter must not let the old generation's queued rename overtake its new floor.
     if (this.receiveStop) {
-      await this.receiveStop;
+      if (this.receiveDrain && !this.receiveDrainComplete) throw new Error("Telegram's previous stop is still draining");
+      await (this.receiveDrain ?? this.receiveStop);
       this.floorWriter = undefined;
     }
     // #1537 review: a new start borrows nothing from the last one — not ready until its own onStart, and not stopped.
     this.pollingReady = false; this.stopped = false; this.receiveStop = null;
+    this.receiveDrain = null; this.receiveDrainComplete = false;
     const generation = ++this.pollingGeneration, current = () => !this.stopped && this.pollingGeneration === generation;
     this.backlogDrained = false;
     this.backlogUpdateIds.clear();
@@ -887,12 +891,15 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     // The stopped API transformer suppresses even grammY's final getUpdates ACK. Stop polling NOW:
     // awaiting disk first would spin on synthetic empty batches while async IO is still pending.
     const pollingStopped = this.bot.stop();
-    this.receiveStop = persistenceWithin((async () => {
+    this.receiveDrainComplete = false;
+    this.receiveDrain = (async () => {
       await Promise.all([pollingStopped, this.flushPersistFloor()]);
       await this.floorWriter?.close();
-    })(), `telegram:${this.id}`).catch(error => {
+    })();
+    void this.receiveDrain.then(() => { this.receiveDrainComplete = true; }, () => {});
+    this.receiveStop = persistenceWithin(this.receiveDrain, `telegram:${this.id}`).catch(error => {
       console.warn(`[telegram:${this.id}] ${errorMessage(error)}`);
-      // Keep the rejected stop: start() cannot replace this generation's writer after an unconfirmed stop.
+      // A timeout is not retirement. start() refuses until the real drain, retained separately, completes.
       throw error;
     });
     return this.receiveStop;

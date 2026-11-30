@@ -23,7 +23,14 @@ cases = [
     ("notice-dirty-retry", notice_file, "if (this.durableRevision < this.requestedRevision) await this.persist();", "/* missing dirty retry */", "tests/async-persistence-callers-m3924.test.ts", "notice persistence failure"),
     ("shutdown-budget", async_file, "timer = setTimeout(() => reject", "if (false) timer = setTimeout(() => reject", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
     ("sync-attribution", "src/atomic-write.ts", "return measureSyncWork(writeLabel(path), () => writeFileSyncBody(path, data, opts));", "return writeFileSyncBody(path, data, opts);", "tests/atomic-write-attribution-m3924.test.ts", "labels a slow remaining"),
+    ("continue-teardown", "src/fleet-manager.ts", 'await this.parkedNoticesStore?.dispose().catch(err => {\n      this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");\n    });', "await this.parkedNoticesStore?.dispose();", "tests/parked-notice-shutdown-m3978.test.ts", "unconfirmed notice drain"),
+    ("restart-after-real-drain", telegram_file, "await (this.receiveDrain ?? this.receiveStop);", "await this.receiveStop;", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
+    ("no-premature-reuse", telegram_file, 'if (this.receiveDrain && !this.receiveDrainComplete) throw new Error("Telegram\'s previous stop is still draining");', "/* removed live-drain fence */", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
 ]
+selected = set(sys.argv[1:])
+if selected:
+    cases = [case for case in cases if case[0] in selected]
+    assert len(cases) == len(selected), "unknown control name"
 results = []
 for name, source, old, new, test, title in cases:
     path = root / source
@@ -44,6 +51,8 @@ for name, source, old, new, test, title in cases:
             break
     finally:
         path.write_bytes(original)
-(out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+previous = json.loads((out / "results.json").read_text()) if selected and (out / "results.json").exists() else []
+combined = {row["name"]: row for row in previous + results}
+(out / "results.json").write_text(json.dumps(list(combined.values()), indent=2) + "\n")
 assert results and len(results) == len(cases), "not every control ran"
 sys.exit(0 if all(row["killed"] for row in results) else 1)

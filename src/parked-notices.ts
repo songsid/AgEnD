@@ -112,11 +112,15 @@ export class ParkedNotices {
           if (!adapter) throw new Error("adapter gone");
           await adapter.editMessage(current.chatId, current.messageId, this.deps.render(current, text), current.threadId);
           this.shown.set(current, text);
-          return;
         } catch (err) {
           this.deps.logger.debug({ err, instanceName, place }, "Parked-dialog notice edit failed — posting a fresh one");
           this.live.delete(key);
           void this.retire(current).catch(err => this.deps.logger.warn({ err }, "Parked-dialog notice retirement failed"));
+        }
+        if (this.live.get(key) === current) {
+          // A ledger failure is not a failed platform edit; retry it outside the edit fallback catch.
+          if (this.durableRevision < this.requestedRevision) await this.persist();
+          return;
         }
       }
       let posted: Awaited<ReturnType<ParkedNoticeDeps["post"]>>;
