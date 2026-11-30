@@ -45,9 +45,23 @@ export interface HubLinkContext { fleetId: string; owner: PersonKey; linkEpoch: 
 export function hubWelcomeCapabilities(configured:readonly string[],member:readonly string[]):string[]{
   const offered = configured.filter(c=>(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_EXPOSURE_REQUEST_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
   // M-3940: a member up to 2.4.0-beta.31 refuses a welcome over 32 names and falls back to its legacy offer for the rest of
-  // its run (no question close, Fleet updates, asker names or direct posts). Keep its welcome at 32: the list's tail holds
-  // the newest features, after the ones they depend on.
-  return member.includes(HUB_WELCOME_WIDE_CAPABILITY) ? offered.slice(0, HUB_WELCOME_WIDE_MAX) : offered.slice(0, HUB_WELCOME_MAX);
+  // its run (no question close, Fleet updates, asker names or direct posts). Keep its welcome at 32.
+  // M-3942: the trim never drops a protected name; the rest keep the list's order, its tail (the newest features) goes first.
+  const max = member.includes(HUB_WELCOME_WIDE_CAPABILITY) ? HUB_WELCOME_WIDE_MAX : HUB_WELCOME_MAX;
+  if (offered.length <= max) return offered;
+  let room = max - offered.filter(c => HUB_WELCOME_PROTECTED.includes(c)).length;
+  return offered.filter(c => HUB_WELCOME_PROTECTED.includes(c) || room-- > 0);
+}
+/** M-3942: names the welcome trim never drops: attribution (asker identity, asker name) and owner control (question close,
+ *  Fleet update, direct posts). Losing one silently weakens attribution or takes a control away. Asker identity counts only
+ *  with room asks and the welcome list (the filter above and client.ts drop it without them), so those are kept too.
+ *  The no-reply receipt marker (M-3949) is the welcome's proof that the member reads 64 names, and gates a receipt reason. */
+export const HUB_WELCOME_PROTECTED: readonly string[] = Object.freeze([HUB_ROOM_ASKER_IDENTITY_CAPABILITY, HUB_ROOM_ASK_CAPABILITY, "welcome-caps-v1",
+  HUB_QUESTION_CLOSE_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY]);
+/** M-3942: a Hub list members cannot read fails at mount, not as a link held "invalid" on every connect. */
+export function assertHubLinkCapabilities(list: readonly string[]): void {
+  if (list.length > HUB_WELCOME_WIDE_MAX) throw new Error(`Hub link capabilities: ${list.length} names, members read at most ${HUB_WELCOME_WIDE_MAX}`);
+  if (HUB_WELCOME_PROTECTED.length > HUB_WELCOME_MAX) throw new Error(`Hub link capabilities: the protected set has more than ${HUB_WELCOME_MAX} names`);
 }
 interface Connection { link: HubSocket<HubMemberFrame, HubServerFrame>; context: HubLinkContext; ready: boolean; hello: boolean; timer: NodeJS.Timeout;
   introOffered?: boolean;
@@ -89,7 +103,7 @@ export class HubServer {
   private stopped = false;
   private accepting = 0;
   private handshakes = 0;
-  constructor(private readonly options: HubServerOptions) {}
+  constructor(private readonly options: HubServerOptions) { if (options.capabilities) assertHubLinkCapabilities(options.capabilities); }
   private current(): boolean { return !this.stopped && this.options.current(); }
   address(): AddressInfo | null { const x = this.server?.address(); return x && typeof x !== "string" ? x : null; }
   async start(): Promise<void> {
