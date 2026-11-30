@@ -30,7 +30,7 @@ const assets=new Map<string,string>(),pending:Promise<void>[]=[];
 try{
  const memberPort=await reserve(),webPort=await reserve(),origin=`https://hub.example.test:${webPort}`;
  home=mkdtempSync(join(out,'private-home-'));certs=makeTestCerts();
- const group=randomUUID(),other=randomUUID(),team=randomUUID(),dn='CN=Hub Members - Platform Reliability Engineering (Taipei),OU=Security Groups,OU=Corporate,DC=example,DC=test';
+ const group=randomUUID(),other=randomUUID(),team=randomUUID(),dn='CN=Hub Members - Example Group With A Long Synthetic Name,OU=Example Unit A,OU=Example Unit B,DC=example,DC=test';
  const people=[ADMIN,...[['morgan','Morgan Example'],['riley','Riley Example']].map(([login,displayName])=>({key:{realm:'corp',objectId:randomUUID()},login,displayName,dn:`CN=${displayName},DC=example,DC=test`,groups:[]}))];
  const directory:any={realm:'corp',groupPolicy:'ad-direct-guid',async signIn(login:string,password:string){const person=people.find(p=>p.login===login);return person&&password===`test-${login}`?{ok:true,person}:{ok:false,reason:'invalid-credentials'}},
  async checkEligibility(key:any){const person=people.find(p=>p.key.realm===key.realm&&p.key.objectId===key.objectId);return person?{eligible:true,person}:{eligible:false,reason:'disabled'}},
@@ -71,7 +71,7 @@ try{
     const put=page.waitForResponse((r:any)=>r.url().endsWith('/hub/v1/admin/group-policy')&&r.request().method()==='PUT');await page.locator('.hub-join-preview .btn-primary').click();check('policy saved',(await put).status()===200);await page.locator('.hub-join-preview').waitFor({state:'detached'});
    }
    const item=page.locator(`.hub-join-step2 ${row}`);await item.waitFor();
-   check(tag+' row shows the DN',(await item.innerText()).includes('Platform Reliability'));
+   check(tag+' row shows the DN',(await item.innerText()).includes('Long Synthetic Name'));
    const overlap=await item.evaluate((li:HTMLElement)=>{const dn=li.querySelector('.hub-group-dn')!.getBoundingClientRect(),rowBox=li.getBoundingClientRect();const ctl=[...li.querySelectorAll('label,button')].map(e=>e.getBoundingClientRect());
     return {dnInside:dn.right<=rowBox.right+0.5&&dn.left>=rowBox.left-0.5,hits:ctl.filter(b=>b.left<dn.right&&b.right>dn.left&&b.top<dn.bottom&&b.bottom>dn.top).length,dnScroll:(li.querySelector('.hub-group-dn') as HTMLElement).scrollWidth-(li.querySelector('.hub-group-dn') as HTMLElement).clientWidth}});
    receipt.geometry.push({tag,row:overlap});
@@ -79,7 +79,7 @@ try{
    check(tag+' page fits',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    for(const v of ['unused','used'] as const){
     variant=v;await page.reload();const card=page.getByRole('region',{name:c.lang==='en'?/usage/i:/用量/});await card.waitFor();await card.locator('.err,[role=alert]').count();
-    await page.waitForTimeout(400);receipt.geometry.push({tag,variant:v,cardText:(await card.innerText()).slice(0,400),cardFits:await card.evaluate((el:HTMLElement)=>el.scrollWidth<=el.clientWidth+1)});
+    await page.waitForTimeout(400);const tableWidth=await card.evaluate((el:HTMLElement)=>el.querySelector('table')?.getBoundingClientRect().width??0);if(tableWidth)check(tag+' '+v+' day table is compact',tableWidth<=320);receipt.geometry.push({tag,variant:v,tableWidth,cardText:(await card.innerText()).slice(0,400),cardFits:await card.evaluate((el:HTMLElement)=>el.scrollWidth<=el.clientWidth+1)});
     await shot(`usage-${v}`,card);
    }
   }catch(e){try{const pg=context.pages()[0];if(pg){await pg.screenshot({path:join(out,`${tag}-FAIL.png`),fullPage:true});receipt.failText=(await pg.locator('body').innerText()).slice(0,1500)}}catch{}throw e}finally{await context.close()}

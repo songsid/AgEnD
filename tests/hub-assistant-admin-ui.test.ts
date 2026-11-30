@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -88,15 +90,32 @@ describe("Hub room-assistant administration with the real shared UI", () => {
     const off = await fixture(language, { assistantSettings: async () => ({ ok: true, ...view(), enabled: false }), assistantUsage: async () => ({ ok: true, ...zero }) });
     const card = off.p.root.querySelector("section.hub-assistant-usage") as any;
     expect(card.querySelector("table")).toBeNull(); expect(card.querySelectorAll("time")).toHaveLength(0);
-    expect(card.textContent).toContain(language === "en" ? "The room assistant is off and has not answered anything yet." : "房間助理沒有開啟，還沒有回答過。");
+    expect(card.textContent).toContain(language === "en" ? "The room assistant is off and has not answered in the last 7 days." : "房間助理沒有開啟，近 7 天也沒有回答。");
     expect(card.textContent).not.toContain(language === "en" ? "Quota status" : "額度");
+    expect(card.textContent).not.toMatch(/hubAssistant(Usage|Admin)\./);
+  });
+  it("keeps the unsaved-counts warning while the assistant is off with no answers (Prism #4632)", async () => {
+    const zero = { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" }, note: "usage-not-saved" };
+    const { p } = await fixture("en", { assistantSettings: async () => ({ ok: true, ...view(), enabled: false }), assistantUsage: async () => ({ ok: true, ...zero }) });
+    const card = p.root.querySelector("section.hub-assistant-usage") as any;
+    expect(card.textContent).toContain("The room assistant is off and has not answered in the last 7 days.");
+    expect(card.textContent).toContain("Some answer counts could not be saved.");
+  });
+  // Upgrade skew (Prism #4632): a tab holding the older shared hubAssistantAdmin dictionary still has the card's new words,
+  // because they live in the card's own module, never in the shared one.
+  it("keeps the card's new words out of the older shared dictionary", async () => {
+    const shared = readFileSync(join(process.cwd(), "src/ui/hub-assistant-admin-strings.js"), "utf8");
+    const own = readFileSync(join(process.cwd(), "src/ui/hub-assistant-usage-strings.js"), "utf8");
+    expect(shared).not.toMatch(/\boff:|usageOff/);
+    expect(own).toMatch(/register\("hubAssistantUsage"/);
+    expect(readFileSync(join(process.cwd(), "src/ui/hub-assistant-admin.js"), "utf8")).toContain('from "./hub-assistant-usage-strings.js"');
   });
   // Off with answers from before it was turned off, or on with none yet: the daily counts stay.
   it.each([["off with earlier answers", false, true], ["on with no answers yet", true, false]])("keeps the daily counts when the assistant is %s", async (_label, enabled, answered) => {
     const counts = answered ? usage() : { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" } };
     const { p } = await fixture("en", { assistantSettings: async () => ({ ok: true, ...view(), enabled }), assistantUsage: async () => ({ ok: true, ...counts }) });
     expect(p.root.querySelectorAll("section.hub-assistant-usage td.n")).toHaveLength(7);
-    expect(p.root.textContent).not.toContain("The room assistant is off and has not answered anything yet.");
+    expect(p.root.textContent).not.toContain("The room assistant is off and has not answered in the last 7 days.");
   });
 
   it("saves the explicitly selected account and limits, without extra backend fields", async () => {

@@ -1,5 +1,5 @@
 {
-  "source": "76db2d922ab7341127fe9ad4936838270c4f78b9",
+  "source": "373b464f35a5e59d501165962c97888f440f45d7",
   "scope": "Actual sealed production factory, HTTPS, SQLite and shipped UI; inert directory; room-assistant admin reads routed. No live AD, Fleet, CLI, model or deployment claim.",
   "checks": [
     {
@@ -19,11 +19,19 @@
       "ok": true
     },
     {
+      "name": "desktop-en-light used day table is compact",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-dark row shows the DN",
       "ok": true
     },
     {
       "name": "desktop-zh-TW-dark page fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark used day table is compact",
       "ok": true
     },
     {
@@ -35,11 +43,19 @@
       "ok": true
     },
     {
+      "name": "phone-en-dark used day table is compact",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-light row shows the DN",
       "ok": true
     },
     {
       "name": "phone-zh-TW-light page fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light used day table is compact",
       "ok": true
     },
     {
@@ -54,51 +70,51 @@
   "pictures": [
     {
       "path": "desktop-en-light-group-row.png",
-      "sha256": "3d3c8ae440422b390189f80be8053c5c0b40fa71cd89b360033b4200710bb9e7"
+      "sha256": "63a7ddb7d62d31ff8f83ddf6e2bfb73261658d5f7ced1c984ca2a0fc726a6bf8"
     },
     {
       "path": "desktop-en-light-usage-unused.png",
-      "sha256": "6a7438077333423cf69b731a5998a9b758ff05880b31c878614846430cd3b73e"
+      "sha256": "69b219b3781a1b8b1230b8cc6a66197f15f6432bce7fa359cf47b0a876b700eb"
     },
     {
       "path": "desktop-en-light-usage-used.png",
-      "sha256": "0d7f5da2bd37172c87aad3a4a715700c10953e5cff76a56f96854d055b6e32da"
+      "sha256": "38760adcdf8dd236f393d8d863bfacb83c9d6073a1abf974af6053786969eca9"
     },
     {
       "path": "desktop-zh-TW-dark-group-row.png",
-      "sha256": "2cbf4ec4a5ee9b2b744b6229ef866eb3e6cd857e4df3080c36c8405d903777c6"
+      "sha256": "2d9bc639b7ec8e9991046b171a543884a0040bf51c2b13ec90e89467dc5df041"
     },
     {
       "path": "desktop-zh-TW-dark-usage-unused.png",
-      "sha256": "6ff5b937ad31b3735c975cab62c59498a222f1e201f33e61a98863bd23400f97"
+      "sha256": "3b09af2ae77d2149a309e8d1c59a4af737ba9f86631be1e464f4eb05aa4341fe"
     },
     {
       "path": "desktop-zh-TW-dark-usage-used.png",
-      "sha256": "5f3960e8f520fcecaabe3b96a5e795d94b9c22f3c156d65c80203ff5000635c8"
+      "sha256": "8659a7498c82df0b09980a8f59183263474c68e273a597fa57deaaf3a6cbe7a4"
     },
     {
       "path": "phone-en-dark-group-row.png",
-      "sha256": "5ddec4131ef5acac8f3686f518ac98c38b0346add25fea72b3679ca962875515"
+      "sha256": "25010010db882291819441bbadf38bf7358b40e52785dcf738b92bffe2bf74f8"
     },
     {
       "path": "phone-en-dark-usage-unused.png",
-      "sha256": "8dd4d318f66c6d3d7d6e06ea4dcf81a7507ea3a736800fd8a11d299391c8460d"
+      "sha256": "792593a9de307e9550f41e95f4c094851a7a25d6cf5f8152c5d72f7c1bde7a3f"
     },
     {
       "path": "phone-en-dark-usage-used.png",
-      "sha256": "58c3362fae142b54ebc3d71f646ba61bd0e1ab73119be6ff4a45fefe452c3739"
+      "sha256": "9378508d8c7ea6f2ee9154ab18b0d437ec2e54617f3fc3b8896600acdd8e7382"
     },
     {
       "path": "phone-zh-TW-light-group-row.png",
-      "sha256": "b42e393138f2aff6d85a1dbf005fe18eb2793af4e6c9fd78a321db2d3fae0c66"
+      "sha256": "bc932b9fe718d587b12c2285e9df06950fb06f88b5e163e1a55969ea8d3a46eb"
     },
     {
       "path": "phone-zh-TW-light-usage-unused.png",
-      "sha256": "347436433ca1ec32c55b51b9e2b772c112dea9670d870c89cac85cbab9785f24"
+      "sha256": "829e1e52b829b1fb3ef7f0acea5b5662a72dd13a17169c5d8eb76c70a545ceff"
     },
     {
       "path": "phone-zh-TW-light-usage-used.png",
-      "sha256": "95f4c926557943e8e7c86756acac3822e2e12090af60c71d427baa3edf6b922b"
+      "sha256": "41bd0bd118ede8ec328c488640cdedd7177a8c86ef0e61cf8073ff51d67b1afe"
     }
   ],
   "geometry": [
@@ -113,12 +129,14 @@
     {
       "tag": "desktop-en-light",
       "variant": "unused",
-      "cardText": "Room assistant usage\n\nHow many times the Hub's room assistant answered each day, last 7 days. Questions to shared agents are counted on Overview.\n\nThe room assistant is off and has not answered anything yet.",
+      "tableWidth": 0,
+      "cardText": "Room assistant usage\n\nHow many times the Hub's room assistant answered each day, last 7 days. Questions to shared agents are counted on Overview.\n\nThe room assistant is off and has not answered in the last 7 days.",
       "cardFits": true
     },
     {
       "tag": "desktop-en-light",
       "variant": "used",
+      "tableWidth": 192,
       "cardText": "Room assistant usage\n\nHow many times the Hub's room assistant answered each day, last 7 days. Questions to shared agents are counted on Overview.\n\nDate (UTC)\tAnswers\n11/24\t0\n11/25\t3\n11/26\t12\n11/27\t7\n11/28\t0\n11/29\t21\n11/30\t4\n\nAI account · Running low",
       "cardFits": true
     },
@@ -133,12 +151,14 @@
     {
       "tag": "desktop-zh-TW-dark",
       "variant": "unused",
-      "cardText": "房間助理用量\n\nHub 房間助理近 7 天每天回答的次數。分享的 Agent 收到的提問算在「總覽」。\n\n房間助理沒有開啟，還沒有回答過。",
+      "tableWidth": 0,
+      "cardText": "房間助理用量\n\nHub 房間助理近 7 天每天回答的次數。分享的 Agent 收到的提問算在「總覽」。\n\n房間助理沒有開啟，近 7 天也沒有回答。",
       "cardFits": true
     },
     {
       "tag": "desktop-zh-TW-dark",
       "variant": "used",
+      "tableWidth": 192,
       "cardText": "房間助理用量\n\nHub 房間助理近 7 天每天回答的次數。分享的 Agent 收到的提問算在「總覽」。\n\n日期（UTC）\t回答次數\n11/24\t0\n11/25\t3\n11/26\t12\n11/27\t7\n11/28\t0\n11/29\t21\n11/30\t4\n\nAI 帳號 · 快用完",
       "cardFits": true
     },
@@ -153,12 +173,14 @@
     {
       "tag": "phone-en-dark",
       "variant": "unused",
-      "cardText": "Room assistant usage\n\nHow many times the Hub's room assistant answered each day, last 7 days. Questions to shared agents are counted on Overview.\n\nThe room assistant is off and has not answered anything yet.",
+      "tableWidth": 0,
+      "cardText": "Room assistant usage\n\nHow many times the Hub's room assistant answered each day, last 7 days. Questions to shared agents are counted on Overview.\n\nThe room assistant is off and has not answered in the last 7 days.",
       "cardFits": true
     },
     {
       "tag": "phone-en-dark",
       "variant": "used",
+      "tableWidth": 192,
       "cardText": "Room assistant usage\n\nHow many times the Hub's room assistant answered each day, last 7 days. Questions to shared agents are counted on Overview.\n\nDate (UTC)\tAnswers\n11/24\t0\n11/25\t3\n11/26\t12\n11/27\t7\n11/28\t0\n11/29\t21\n11/30\t4\n\nAI account · Running low",
       "cardFits": true
     },
@@ -173,12 +195,14 @@
     {
       "tag": "phone-zh-TW-light",
       "variant": "unused",
-      "cardText": "房間助理用量\n\nHub 房間助理近 7 天每天回答的次數。分享的 Agent 收到的提問算在「總覽」。\n\n房間助理沒有開啟，還沒有回答過。",
+      "tableWidth": 0,
+      "cardText": "房間助理用量\n\nHub 房間助理近 7 天每天回答的次數。分享的 Agent 收到的提問算在「總覽」。\n\n房間助理沒有開啟，近 7 天也沒有回答。",
       "cardFits": true
     },
     {
       "tag": "phone-zh-TW-light",
       "variant": "used",
+      "tableWidth": 192,
       "cardText": "房間助理用量\n\nHub 房間助理近 7 天每天回答的次數。分享的 Agent 收到的提問算在「總覽」。\n\n日期（UTC）\t回答次數\n11/24\t0\n11/25\t3\n11/26\t12\n11/27\t7\n11/28\t0\n11/29\t21\n11/30\t4\n\nAI 帳號 · 快用完",
       "cardFits": true
     }
@@ -326,7 +350,7 @@
     },
     {
       "path": "/assets/hub-owner.css",
-      "sha256": "95ca70a4644b6b4372f64917a91005307334c59e8313157182f2d6c81c8e3781"
+      "sha256": "79e100a0a12dc9a6f551161bd223d86934c11593b0317a9aca5605a3af7bc9e9"
     },
     {
       "path": "/assets/hub-quota.css",
@@ -530,11 +554,15 @@
     },
     {
       "path": "/ui/js/hub-assistant-admin-strings.js",
-      "sha256": "70dfe60d86b9e821047e39a9af889e8e729ac9b07c1b77e6f6916bb2eec5dbea"
+      "sha256": "13e273fc032ee0f02950c0396ed76e8f4f81a6e42f182ef5a254f9a83e4c6967"
     },
     {
       "path": "/ui/js/hub-assistant-admin.js",
-      "sha256": "ad2fb00607153a76d44a47b35621d6866392086933a32053ee37af736947a50c"
+      "sha256": "6c99e7b251c371bb5ec7b5cae705075fbf971725b4d6fa038fde826253eb7e54"
+    },
+    {
+      "path": "/ui/js/hub-assistant-usage-strings.js",
+      "sha256": "52255088aa3083cf97f3259f11f176bb7a6b1ee595932dc220f062408406ab7b"
     },
     {
       "path": "/ui/js/hub-attachments.js",

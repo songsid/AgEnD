@@ -75,7 +75,7 @@
 .hub-join-groups .check { display: inline-flex; align-items: center; gap: var(--s-1); margin: 0; }
 .hub-join-groups > .s-row > .btn { margin-inline-start: auto; }
 /* M-3957: the room assistant's daily answers — a compact two-column table, numbers right-aligned under their heading. */
-.hub-assistant-usage table { border-collapse: collapse; font-size: var(--fs-sm); min-width: 12rem; margin-top: var(--s-2); }
+.hub-assistant-usage table { width: auto; align-self: flex-start; border-collapse: collapse; font-size: var(--fs-sm); min-width: 12rem; margin-top: var(--s-2); }
 .hub-assistant-usage th { text-align: left; font-weight: normal; color: var(--text-2); padding: var(--s-1) var(--s-5) var(--s-1) 0; border-bottom: 1px solid var(--border); }
 .hub-assistant-usage td { padding: var(--s-1) var(--s-5) var(--s-1) 0; border-bottom: 1px solid var(--border); }
 .hub-assistant-usage tr:last-child td { border-bottom: 0; }

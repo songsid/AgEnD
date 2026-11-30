@@ -2,6 +2,7 @@ import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha } from "./hub-assistant-admin-strings.js";
+import { hu } from "./hub-assistant-usage-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
 const fields = value => ({ enabled: value.enabled === true, backend: value.backend, account: value.account ?? null, cap: Number(value.cap), idleMinutes: Number(value.idleMinutes) });
@@ -81,11 +82,12 @@ export function HubAssistantAdmin({ client }) {
   </section>
   <section class="card hub-assistant-usage" aria-label=${hroom("usage")}><h3>${hroom("usage")}</h3><p class="note">${hroom("usageLead")}</p>
     ${!usage?.ok ? html`<${ErrorState} message=${ha("usageFailed")} onRetry=${() => load(false)} />`
-      // M-3957: an assistant that is off and never answered has nothing to count; seven 0 rows read as "the Hub is unused".
-      : !view.enabled && usage.days.every(row => !row.count) ? html`<p class="note" role="status">${ha("usageOff")}</p>`
+      // M-3957: an assistant that is off with no answer in the window has nothing to count; seven 0 rows read as "the Hub is
+      // unused". The unsaved-counts warning below stays in both branches.
+      : html`${!view.enabled && usage.days.every(row => !row.count) ? html`<p class="note" role="status">${hu("off")}</p>`
       : html`<table><thead><tr><th scope="col">${ha("day")}</th><th scope="col" class="n">${ha("answers")}</th></tr></thead>
         <tbody>${usage.days.map(row => html`<tr key=${row.day}><td><time datetime=${row.day}>${new Date(`${row.day}T00:00:00Z`).toLocaleDateString(undefined, { month: "numeric", day: "numeric", timeZone: "UTC" })}</time></td><td class="n">${row.count}</td></tr>`)}</tbody></table>
-      <p class="note">${hroom("aiAccount")} · <span class="tag">${quotaWord(usage.quota?.band)}</span></p>
+      <p class="note">${hroom("aiAccount")} · <span class="tag">${quotaWord(usage.quota?.band)}</span></p>`}
       ${usage.note === "usage-not-saved" ? html`<p class="note" role="status">${ha("usageNotSaved")}</p>` : null}`}
   </section>`;
 }

@@ -653,8 +653,11 @@ On a Hub that offers the room-assistant pilot, a Hub administrator opens **Admin
   controller may be retired to free capacity. A fresh worker answers each ask and then closes.
 - **Now** (現在) lists answering or idle room controllers and their last use. **Stop** stops that room's current
   assistant; a later ask can start it again. It does not remove the assistant from the room.
-- **Usage** (用量) shows seven UTC calendar days of answer counts and the selected account's coarse quota band.
-  It is not a per-person billing report. A counter-storage warning does not mean an answer was lost.
+- **Room assistant usage** (房間助理用量) shows seven UTC calendar days of the room assistant's own answer counts and
+  the selected account's coarse quota band. It never counts questions to shared agents: those are on **Overview**
+  (總覽), so the two can differ and a Hub that does not use the room assistant shows 0 here. While the assistant is off
+  and has not answered in those seven days, the card shows one note instead of the counts. It is not a per-person
+  billing report. A counter-storage warning does not mean an answer was lost.
 - **Save** applies changed settings after old workers stop; saving unchanged settings leaves current answers alone.
   A failed save leaves the form's edits in place for another try.
 

@@ -54,7 +54,7 @@
   "pictures": [
     {
       "path": "desktop-en-light-group-row.png",
-      "sha256": "3c85e80e36deaa2da0fdfd109de2ecfefafb28c9a63e74f9d5c39b115bdc3f70"
+      "sha256": "e0743d8a1c391aae99fecc71fb9372012a75450448f9205cf0ac438f677a641c"
     },
     {
       "path": "desktop-en-light-usage-unused.png",
@@ -66,7 +66,7 @@
     },
     {
       "path": "desktop-zh-TW-dark-group-row.png",
-      "sha256": "49bacc38cae32cdd63ff7a7fa8faeb30822afeb20690c35861c7caa716e74d23"
+      "sha256": "24460cc3f2d839ed0f5e1457ccf133c28d05447e637470d590cc20d8f2e28ad1"
     },
     {
       "path": "desktop-zh-TW-dark-usage-unused.png",
@@ -78,19 +78,19 @@
     },
     {
       "path": "phone-en-dark-group-row.png",
-      "sha256": "0ff90612767e31702c4df43383de24ec4acbdf39152895e0a5ca8362b9b0d047"
+      "sha256": "3418c0dbb2248b40a7b05c0d552a7e047f163d19509b513088f7590ae1407089"
     },
     {
       "path": "phone-en-dark-usage-unused.png",
-      "sha256": "313f87ee6cc2a1f886c392fca715889a42fe69d56e3cb78c955ae524dd10c29f"
+      "sha256": "16c9b2f79fbc16265beed49d75a82bba668b0fed13d4ee0a5b5f73f2f83f3252"
     },
     {
       "path": "phone-en-dark-usage-used.png",
-      "sha256": "fb440a5ffef5ba8d11ed9fb6126dee4e33fd005b284116b47faa6108fe13a4fc"
+      "sha256": "4595001fdf6debcc14339a18faf85f0e8c24eb24296b150b4c21e24d0a896b8a"
     },
     {
       "path": "phone-zh-TW-light-group-row.png",
-      "sha256": "387366660aa426f9d7c1d104d9d42c6b65b6de19f7440a5e62ed5ccfcc5c8b84"
+      "sha256": "1f360dee1bee0bbcebffd28027eab4a3ca0d4d1e8a73dc24a03367ce316e3e38"
     },
     {
       "path": "phone-zh-TW-light-usage-unused.png",
@@ -98,7 +98,7 @@
     },
     {
       "path": "phone-zh-TW-light-usage-used.png",
-      "sha256": "089b657260bdb613ff770fc3517dcae517fd7cdf869a17424a7ed95e8aaf3904"
+      "sha256": "b65465091ef86a551c1c3562d75842ce868dc2e75ebf7b187137fc0582df50a4"
     }
   ],
   "geometry": [
@@ -107,18 +107,20 @@
       "row": {
         "dnInside": true,
         "hits": 0,
-        "dnScroll": 85
+        "dnScroll": 0
       }
     },
     {
       "tag": "desktop-en-light",
       "variant": "unused",
+      "tableWidth": 0,
       "cardText": "Usage\n\nAnswers per day for the last 7 days\n\nDate (UTC)\nAnswers\n11/24\n0\n11/25\n0\n11/26\n0\n11/27\n0\n11/28\n0\n11/29\n0\n11/30\n0\n\nAI account · Quota status not available yet",
       "cardFits": true
     },
     {
       "tag": "desktop-en-light",
       "variant": "used",
+      "tableWidth": 0,
       "cardText": "Usage\n\nAnswers per day for the last 7 days\n\nDate (UTC)\nAnswers\n11/24\n0\n11/25\n3\n11/26\n12\n11/27\n7\n11/28\n0\n11/29\n21\n11/30\n4\n\nAI account · Running low",
       "cardFits": true
     },
@@ -127,18 +129,20 @@
       "row": {
         "dnInside": true,
         "hits": 0,
-        "dnScroll": 27
+        "dnScroll": 0
       }
     },
     {
       "tag": "desktop-zh-TW-dark",
       "variant": "unused",
+      "tableWidth": 0,
       "cardText": "用量\n\n近 7 天每天的回答次數\n\n日期（UTC）\n回答次數\n11/24\n0\n11/25\n0\n11/26\n0\n11/27\n0\n11/28\n0\n11/29\n0\n11/30\n0\n\nAI 帳號 · 尚未取得額度狀態",
       "cardFits": true
     },
     {
       "tag": "desktop-zh-TW-dark",
       "variant": "used",
+      "tableWidth": 0,
       "cardText": "用量\n\n近 7 天每天的回答次數\n\n日期（UTC）\n回答次數\n11/24\n0\n11/25\n3\n11/26\n12\n11/27\n7\n11/28\n0\n11/29\n21\n11/30\n4\n\nAI 帳號 · 快用完",
       "cardFits": true
     },
@@ -147,18 +151,20 @@
       "row": {
         "dnInside": true,
         "hits": 0,
-        "dnScroll": 79
+        "dnScroll": 0
       }
     },
     {
       "tag": "phone-en-dark",
       "variant": "unused",
+      "tableWidth": 0,
       "cardText": "Usage\n\nAnswers per day for the last 7 days\n\nDate (UTC)\nAnswers\n11/24\n0\n11/25\n0\n11/26\n0\n11/27\n0\n11/28\n0\n11/29\n0\n11/30\n0\n\nAI account · Quota status not available yet",
       "cardFits": true
     },
     {
       "tag": "phone-en-dark",
       "variant": "used",
+      "tableWidth": 0,
       "cardText": "Usage\n\nAnswers per day for the last 7 days\n\nDate (UTC)\nAnswers\n11/24\n0\n11/25\n3\n11/26\n12\n11/27\n7\n11/28\n0\n11/29\n21\n11/30\n4\n\nAI account · Running low",
       "cardFits": true
     },
@@ -167,18 +173,20 @@
       "row": {
         "dnInside": true,
         "hits": 0,
-        "dnScroll": 79
+        "dnScroll": 0
       }
     },
     {
       "tag": "phone-zh-TW-light",
       "variant": "unused",
+      "tableWidth": 0,
       "cardText": "用量\n\n近 7 天每天的回答次數\n\n日期（UTC）\n回答次數\n11/24\n0\n11/25\n0\n11/26\n0\n11/27\n0\n11/28\n0\n11/29\n0\n11/30\n0\n\nAI 帳號 · 尚未取得額度狀態",
       "cardFits": true
     },
     {
       "tag": "phone-zh-TW-light",
       "variant": "used",
+      "tableWidth": 0,
       "cardText": "用量\n\n近 7 天每天的回答次數\n\n日期（UTC）\n回答次數\n11/24\n0\n11/25\n3\n11/26\n12\n11/27\n7\n11/28\n0\n11/29\n21\n11/30\n4\n\nAI 帳號 · 快用完",
       "cardFits": true
     }
