@@ -544,6 +544,8 @@ export interface BoardChange {
  */
 export interface PersonNews {
   kind: "done" | "review";
+  /** The board moved it (its last sub task was done); false: moved by hand (its owner sent it to review). */
+  auto: boolean;
   uuid: string;
   code: string;
   title: string;
@@ -3238,9 +3240,10 @@ export class TaskBoard {
       const card = this.byUuid(e.uuid);
       if (!card || card.kind !== "main" || !this.isOnBoard(card)) continue;
       // Done is told only when it was the board that did it (the last sub task): a main task nobody has sub tasks for is moved by hand.
-      if (to === "done" && !(e.data as { auto?: boolean }).auto) continue;
+      const auto = (e.data as { auto?: boolean }).auto === true;
+      if (to === "done" && !auto) continue;
       const kind = to;
-      out.set(card.uuid, { kind, uuid: card.uuid, code: card.code, title: card.title, assignee: card.assignee, by: e.actor.name, gap: wrapUpGap(card),
+      out.set(card.uuid, { kind, auto, uuid: card.uuid, code: card.code, title: card.title, assignee: card.assignee, by: e.actor.name, gap: wrapUpGap(card),
         checked: card.acceptance.filter((a) => a.done).length, total: card.acceptance.length });
     }
     return [...out.values()].filter((n) => {

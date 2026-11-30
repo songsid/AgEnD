@@ -61,7 +61,7 @@ describe("1. what the board says the person is to be told", () => {
     const { board, news } = open();
     const p = plan(board);
     finishBoth(board, p);
-    expect(news).toEqual([{ kind: "done", uuid: p.main.uuid, code: p.main.code, title: "Publish the report", assignee: "lead", by: "qa",
+    expect(news).toEqual([{ kind: "done", auto: true, uuid: p.main.uuid, code: p.main.code, title: "Publish the report", assignee: "lead", by: "qa",
       gap: { unchecked: 2, noResult: true }, checked: 0, total: 2 }]);
   });
 
@@ -77,7 +77,7 @@ describe("1. what the board says the person is to be told", () => {
     const { board, news } = open();
     const a = plan(board, ANN);
     finishBoth(board, a);
-    expect(news.map((n) => [n.kind, n.code])).toEqual([["review", a.main.code]]);
+    expect(news.map((n) => [n.kind, n.code, n.auto])).toEqual([["review", a.main.code, true]]);
     expect(news[0]!.gap).toEqual({ unchecked: 2, noResult: true });
   });
 
@@ -116,7 +116,7 @@ describe("1. what the board says the person is to be told", () => {
     board.moveCard(LEAD, main.code, "claimed");
     board.updateCard(LEAD, main.code, { result: "ok" });
     board.moveCard(LEAD, main.code, "review");
-    expect(news.map((n) => [n.kind, n.code, n.by])).toEqual([["review", main.code, "lead"]]);
+    expect(news.map((n) => [n.kind, n.code, n.by, n.auto])).toEqual([["review", main.code, "lead", false]]);
   });
 
   it("a main task that waits for the person, is sent back and waits again is told each time it waits", () => {
@@ -206,6 +206,18 @@ describe("2. a web-only fleet: a Notice about the card", () => {
     const p = plan(f.board, ANN);
     finishBoth(f.board, p);
     expect(f.notices().map((n) => [n.kind, n.card, n.text.startsWith(`🔔 ${p.main.code} "Publish the report" waits for your confirmation: every sub task is done.`)])).toEqual([["task", p.main.code, true]]);
+  });
+
+  it("one its owner sent to review by hand does not say its sub tasks are done (it may have none)", () => {
+    const f = fleet();
+    const main = f.board.createCards(ANN, { cards: [{ title: "Alone", assignee: "lead" }] }).cards[0]!;
+    f.board.moveCard(LEAD, main.code, "claimed");
+    f.board.updateCard(LEAD, main.code, { result: "ok" });
+    f.board.moveCard(LEAD, main.code, "review");
+    expect(f.notices().map((n) => [n.kind, n.card, n.text])).toEqual([["task", main.code, `🔔 ${main.code} "Alone" waits for your confirmation.`]]);
+    setLocale("zh-TW");
+    expect(f.any.taskNewsText({ kind: "review", auto: false, uuid: main.uuid, code: main.code, title: "Alone", assignee: "lead", by: "lead", gap: null, checked: 0, total: 0 })).toBe(`🔔 ${main.code}「Alone」等你確認。`);
+    expect(f.any.taskNewsText({ kind: "review", auto: true, uuid: main.uuid, code: main.code, title: "Alone", assignee: "lead", by: "qa", gap: null, checked: 0, total: 0 })).toBe(`🔔 ${main.code}「Alone」等你確認：子任務都完成了。`);
   });
 
   it("in 繁體中文 when the fleet speaks it, and a long title is cut", () => {

@@ -28122,7 +28122,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** One notice's words: the card, what happened, and what is still missing and who is asked to fill it in. */
   private taskNewsText(n: PersonNews): string {
     const title = n.title.length > 80 ? `${n.title.slice(0, 79)}…` : n.title;
-    const head = t(n.kind === "done" ? "tasks.news_done" : "tasks.news_review", n.code, title);
+    // Only the board's own move says why (its sub tasks are done); a main task its owner sent to review by hand may have none.
+    const head = t(n.kind === "done" ? "tasks.news_done" : n.auto ? "tasks.news_review" : "tasks.news_review_sent", n.code, title);
     if (!n.gap) return head;
     const missing = [n.gap.unchecked ? t("tasks.news_checked", n.checked, n.total) : "", n.gap.noResult ? t("tasks.news_no_result") : ""].filter(Boolean).join(t("tasks.news_join"));
     const sep = t("tasks.news_sep");
