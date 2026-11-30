@@ -152,6 +152,16 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // this line's next beta (2.4.0-beta.26 is published without it).
   { id: "2.4-update-card", since: "2.4.0-beta.27", audience: ["general"],
     text: "AgEnD updates: one update card per fleet, in your chat topic, on the web's top line and in Settings → Advanced → Version and update, with Update when idle, Pick a time and Not now; and \"Updates on this machine\" says whether AgEnD can update itself here, with Keep AgEnD running after sign-out and Install as a service where AgEnD can fix that. Load the `web-dashboard` skill's Updating AgEnD section before answering an update question." },
+  // M-3973: agents were not told what changed for them in beta.28–35 (General said list_instances could not show an agent's
+  // account, without trying it). Topic lines naming the skill; `since` is this line's next beta (beta.35 is published without them).
+  { id: "2.4-instance-profile", since: "2.4.0-beta.36", tools: ["list_instances", "describe_instance"],
+    text: "Credential profiles: `list_instances` and `describe_instance` return each agent's `credential_profile` (`default` = the backend's shared login, null where the backend has none), and `list_instances({ credential_profile })` lists the agents on one account. Call the tool before saying which account an agent uses; the `credential-profiles` skill (or `concepts`) has the details." },
+  { id: "2.4-update-chat-card", since: "2.4.0-beta.36", audience: ["general"],
+    text: "AgEnD updates: `/update` in a chat now shows the update card with its buttons (Update now, Update when idle, Tonight, Not now); Update now asks once, naming the agents at work, and a wait names who it waits for, with Update now and Cancel. `/update now` updates at once. Load the `web-dashboard` skill's Updating AgEnD section before answering an update question." },
+  { id: "2.4-hub-question-turn", since: "2.4.0-beta.36",
+    text: "Hub questions to a shared agent: one reaches you only when you are idle, as a turn of its own (other messages wait for it). If that turn ends without your answer, one reminder names the question (its `correlation_id` and how it begins): answer with `report_result` to `agend-hub`; `reply` does not reach the asker. The `hub` skill has the details." },
+  { id: "2.4-task-comment-threads", since: "2.4.0-beta.36", tools: ["task"],
+    text: "Task cards: answer a particular comment with `update` + `comment` + `reply_to: \"c12\"`, and fix your own with `edit_comment`. A main task that finishes by itself with its last sub task needs a wrap-up `update` (`check` the met definition-of-done items, a `result`, a `comment`); its owner gets a notice for it. The `task-board` skill has the details." },
 ];
 
 /** #2799: the entries as every session is told them (Canvas Worker effects were removed: their guidance is gone). */

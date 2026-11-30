@@ -1,3 +1,4 @@
+import { outboundHandlers } from "../src/outbound-handlers.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import {RequestContextInputDeferred} from "../src/request-context-turns.js";
 import {hubRequestInputKey,prepareHubRequestInput,labelHubRequest} from "../src/request-hub-context.js";
@@ -1024,4 +1025,13 @@ it.each([true,false])("M3949 a stuck terminal receipt reconnects with the same s
  expect(receipt).toMatchObject({messageId:q.identity.messageId,stage:"failed"});
  expect(receipt.reasonCode).toBe(supported?"finished-without-answer":undefined);
  expect(f.journal.unackedReceipts({}).receipts).toEqual([]);
+});
+
+it.each([true,false])("M3977 real report_result preserves buttons or explicitly refuses unsupported Hub (%s)",async supported=>{
+  const f=fixture({buttons:supported});f.publish();await f.admission.admit(f.question());await until(()=>f.handed.length===1,"question handed");
+  const ctx:any={hubReport:(input:any)=>f.rep.report(input),logger:{warn:()=>{},info:()=>{},error:()=>{},debug:()=>{}},instanceIpcClients:new Map(),fleetConfig:{instances:{}}};
+  let result:any,error:string|undefined;
+  await outboundHandlers.get("report_result")!(ctx,{target_instance:"agend-hub",correlation_id:f.deliveries[0]!.correlationId,summary:"Choose",buttons:[{label:"Keep"},{label:"Revise"},{label:"Stop"}]},(r,e)=>{result=r;error=e;},{instanceName:"rep",requestId:1} as any);
+  if(supported){expect(error).toBeUndefined();expect(result.message).toBe("Delivered to the Hub asker.");expect(f.frames.find(frame=>frame.type==="answer").payload.buttons.labels).toEqual(["Keep","Revise","Stop"]);}
+  else{expect(result).toBeNull();expect(error).toContain("can't send buttons yet");expect(f.frames.filter(frame=>frame.type==="answer")).toEqual([]);}
 });
