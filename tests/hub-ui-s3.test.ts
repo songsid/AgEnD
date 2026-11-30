@@ -415,7 +415,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     (pg.root.querySelector("#sendBtn") as any).click();
     await until(() => pg.root.querySelector(".msg.user .tick"));
     expect(pg.root.querySelector(".msg.user .body")!.textContent).toContain("Q3?");
-    expect(pg.root.querySelector(".msg.user .tick")!.getAttribute("aria-label")).toBe("Waiting for the owner's fleet");
+    expect(pg.root.querySelector(".msg.user .tick")!.getAttribute("aria-label")).toBe("Sent");
     const ask = calls.find((x) => x.method === "POST" && x.path === `/hub/v1/rooms/${R1}/messages`)!;
     expect(ask.body.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(ask.body.text).toBe("Q3?");

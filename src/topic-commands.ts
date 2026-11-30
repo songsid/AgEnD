@@ -1601,7 +1601,9 @@ export class TopicCommands {
       // "-" distinguishes "backend has no effort setting" from an unset one:
       // an empty cell would read as missing data rather than not-applicable.
       const effort = this.ctx.resolveInstanceEffort?.(name).effort ?? "-";
-      rows.push([displayName, backend, model, contextStr, effort, stateLabel]);
+      // M-3943: the account it signs in with — "default" for the shared login, "-" where the backend has no profiles.
+      const profile = backend === "-" ? "-" : this.ctx.credentialProfileLabel?.(name, backend) ?? "-";
+      rows.push([displayName, backend, profile, model, contextStr, effort, stateLabel]);
     }
 
     if (rows.length === 0) return { rows: [], notes: [], empty: translate("status.no_instances") };
@@ -1634,7 +1636,7 @@ export class TopicCommands {
     if (data.empty) return data.empty;
     return [
       `## ${t("status.title")}`, "", t("status.table_header"),
-      "|----------|---------|-------|-----|--------|-------|",
+      "|----------|---------|---------|-------|-----|--------|-------|",
       ...data.rows.map(row => `| ${row.join(" | ")} |`), "", ...data.notes,
     ].join("\n");
   }
@@ -1648,8 +1650,8 @@ export class TopicCommands {
       const headers = say("status.table_header").split("|").map(x => x.trim()).filter(Boolean);
       report = {
         title: say("status.title"),
-        columns: [...headers.slice(0, 5), headers[headers.length - 1]],
-        rows: data.rows.map(row => [...row.slice(0, 5), row[row.length - 1].replace(/^[⏸✗🔴🟢🔵]\s*/u, "")]),
+        columns: headers,
+        rows: data.rows.map(row => [...row.slice(0, -1), row[row.length - 1].replace(/^[⏸✗🔴🟢🔵]\s*/u, "")]),
         notes: data.empty ? [data.empty] : data.notes.map(line => line.replace(/\*\*/g, "")),
       };
     } else {
@@ -1772,7 +1774,14 @@ export class TopicCommands {
     // Bare `/update` posts the card. `/update now` keeps today's immediate path.
     const immediate = /^\/update(?:@\S+)?\s+now\b/i.test((msg.text ?? "").trim());
     if (!immediate) {
-      await adapter.sendText(chatId, this.ctx.describeUpdateOffer?.() ?? t("update.offer.none", "AgEnD"), { threadId });
+      // M-3967: the card itself, with its buttons, where it was typed (the fresh check first).
+      if (this.ctx.showUpdateCard) {
+        const words = await this.ctx.showUpdateCard({ adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) });
+        if (words !== null) await adapter.sendText(chatId, words, { threadId });
+        return;
+      }
+      const words = this.ctx.describeFreshUpdateOffer ? await this.ctx.describeFreshUpdateOffer() : this.ctx.describeUpdateOffer?.();
+      await adapter.sendText(chatId, words ?? t("update.offer.none", "AgEnD"), { threadId });
       return;
     }
     const refused = this.ctx.refuseImmediateUpdate?.();
@@ -1802,6 +1811,7 @@ export class TopicCommands {
       this.ctx.failUpdateProgress?.(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
       return;
     }
+    await this.ctx.refreshUpdateOffer?.();   // M-3964: the run's label is what it installs, not an offer from hours ago
     if (!this.ctx.hasFleetAdmins(msg.adapterId) || !this.ctx.isFleetAdmin(msg.userId, msg.adapterId) || this.ctx.isFleetStopping()) {
       this.ctx.failUpdateProgress?.(t("not_authorized"));
       return;

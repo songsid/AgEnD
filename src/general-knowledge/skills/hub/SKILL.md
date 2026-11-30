@@ -375,7 +375,8 @@ Sharing lets nobody ask yet. The owner allows a person, an AD security group, or
 - Each row shows the person or group and "until *date*"; a group has an **AD group** tag. A person allowed before they ever used the Hub is tagged **Hasn't
   signed in to Hub yet** (還沒登入過 Hub).
 - **Revoke…** on a row: "Revoke *name*'s access? Their conversation closes."
-- **Recent questions**: who asked, when, and whether it was answered. What they asked stays in the Fleet's chat.
+- **Recent questions**: who asked, when, and whether it was answered. What they asked goes only to the shared agent's own
+  conversation (its terminal); Hub questions and answers are not posted in the Fleet chat or the agent's Discord/Telegram topic.
 - **Subscription quota** → **Show quota to people asking**: shares only a broad band (Available, Near limit,
   Exhausted, Unknown). Exact usage stays in the Fleet.
 
@@ -398,7 +399,15 @@ that has rooms, the list has two groups: **Rooms** (房間: a square avatar, "3 
 mark when someone mentioned you) and **Agents** (one-to-one chats, the agent's status dot, **Hub assistant** last).
 In a one-to-one chat, the bar above the box says what your own question is doing (M-3596): "Notes is working on it" with
 the elapsed time, or "Waiting: …" and why (another question first, busy, paused, offline, or just sent). The waiting count
-never says whose questions they are, and the answer replaces the bar.
+never says whose questions they are, and the answer replaces the bar. Your message shows at once with the Fleet chat's
+marks (M-3951): ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
+A shared agent finishes its current work before taking your Hub question in its own next turn. A delivered line says
+“Notes will see this when it finishes its current work”; it is text, not a working spinner. The usual AgEnD reply guard
+can remind the agent about that exact question once. If it finishes without replying, the chat shows the neutral line
+“Notes finished without replying to this. You can ask again.” There is no automatic retry: you can type another message.
+An older Hub may show its existing generic failure instead of that neutral line; this alone does not mean the agent is offline.
+A failed question does not make the agent offline. Revocation, pause and Owner Stop still refuse or end work as before.
+
 Unread chats come first, then the most recent.
 
 Favorites work as in AgEnD's own sidebar: a row's **⋯** menu has **Add to favorites** (加入最愛) and **Remove from
@@ -645,8 +654,11 @@ On a Hub that offers the room-assistant pilot, a Hub administrator opens **Admin
   controller may be retired to free capacity. A fresh worker answers each ask and then closes.
 - **Now** (現在) lists answering or idle room controllers and their last use. **Stop** stops that room's current
   assistant; a later ask can start it again. It does not remove the assistant from the room.
-- **Usage** (用量) shows seven UTC calendar days of answer counts and the selected account's coarse quota band.
-  It is not a per-person billing report. A counter-storage warning does not mean an answer was lost.
+- **Room assistant usage** (房間助理用量) shows seven UTC calendar days of the room assistant's own answer counts and
+  the selected account's coarse quota band. It never counts questions to shared agents: those are on **Overview**
+  (總覽), so the two can differ and a Hub that does not use the room assistant shows 0 here. While the assistant is off
+  and has not answered in those seven days, the card shows one note instead of the counts. It is not a per-person
+  billing report. A counter-storage warning does not mean an answer was lost.
 - **Save** applies changed settings after old workers stop; saving unchanged settings leaves current answers alone.
   A failed save leaves the form's edits in place for another try.
 

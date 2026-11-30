@@ -1,0 +1,22 @@
+{
+  "base": "ce1ecddd7575d81764b2667db9eb65aac4f34a24",
+  "sha256": {
+    "src/general-knowledge/skills/hub/SKILL.md": "4c29f84134cb23a03508c2f423b5c6ee9754ce66236ff52d93cec1e69d49e63a",
+    "src/hub/client.ts": "883d3d6e487e76b834a9a8309a3df6457b26e6deb02ea37d5f5cc8cd06076866",
+    "src/hub/compose/member.ts": "827536420cc36fd37b4b496e159e35eb11a256d88a327b6064805025c3d343df",
+    "src/hub/compose/server.ts": "cbf8d379836ff3b30bb8be5ef2e47ccce43bbf5f9e913f49d5775dd7e7de0d14",
+    "src/hub/member-reconciliation.ts": "a0165bb911113e8211e5379117fcbe88ca31e186ab5073719ee06ff00d62c7cb",
+    "src/hub/protocol.ts": "4b8b64661881341785f47d31347bd41414bc7dd77b046beb6b25f1a1f7efb7e8",
+    "src/hub/receipt-reason.ts": "f8c3495da7329b6ec269ff5c7ff85e23c26abdeeddaa27182f45c57a28033694",
+    "src/hub/representative.ts": "be99896b1a20fd0acf045ada47c8c31c722cc5474495a21bf22548039f4c2368",
+    "src/hub/rooms.ts": "3eaeae9b5ee6d1f51fdfe54426ec2efff1f771b7de30293208ab3963de66cb59",
+    "src/hub/server.ts": "00ca22689eff75a0e7455b8b463ef4af2d80dffa28c14f334fad59628a254858",
+    "src/turn-reply-guard.ts": "6bea74dd79bdcebbede66f0667b06988cb156f77d208601a483f2f4d61d84097",
+    "tests/hub-mid-session-receipts-m3949.test.ts": "0a780fb9aa815263881b563f0536fe9319a07cd27f1a4b81cecf4f1187790352",
+    "tests/hub-no-reply-http-m3949.test.ts": "a7f749a994f776b957e77cd325a469c0173de3c0d403a876a81360d1f5f3e8ee",
+    "tests/hub-receipt-codec-m3949.test.ts": "5d505a3fa913ca892eb1e4fc86509d0ff3fc35861d0eaf124363debb67ad51cd",
+    "tests/hub-reply-guard-m3938.test.ts": "4492c05481543ae40d069b046720eacf01e6b41d6d96e342cb3675cb10863514",
+    "tests/hub-representative.test.ts": "751765516ed5ca06bad27c0ec7c09e57050557085b2c6c90b275db377ff391ed",
+    "tests/hub-welcome-cap-overflow-m3940.test.ts": "79923ccee7fa0a2122ed2ec8acc1f7ec1536cd46a791323ef540eeab1ca5a63e"
+  }
+}

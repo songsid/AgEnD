@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
@@ -73,4 +73,40 @@ it("clears with its owner and cannot follow a closed file handle into a reopened
     expect(readHubSqlRow(second, sql)).toEqual({ value: "after" });
     second.close();
   } finally { if (first.open) first.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
+it("M3932 retains at most 64 prepared reads and executes every overflow query freshly", () => {
+  const db = database(), prepare = vi.spyOn(db, "prepare");
+  for (let i = 0; i < 80; i++) {
+    for (let n = 0; n < 2; n++) {
+      let result: unknown;
+      expect(() => { result = readHubSqlRow(db, `SELECT ${i} value`); }).not.toThrow();
+      expect(result).toEqual({ value: i });
+    }
+  }
+  const counts = Array.from({ length: 80 }, (_, i) => prepare.mock.calls.filter(([sql]) => sql === `SELECT ${i} value`).length);
+  expect(counts.filter(n => n === 1)).toHaveLength(64);
+  expect(counts.slice(64)).toEqual(Array(16).fill(2));
+});
+
+it("M3932 cached reads observe writes from another connection with new parameters", () => {
+  const home = mkdtempSync(join(tmpdir(), "hub-read-external-")), path = join(home, "state.db");
+  const a = new Database(path), b = new Database(path); databases.push(a, b);
+  try {
+    a.exec("CREATE TABLE t(id INTEGER PRIMARY KEY,value); INSERT INTO t VALUES(1,'a'),(2,'b')");
+    const sql = "SELECT value FROM t WHERE id=?";
+    expect(readHubSqlRow(a, sql, 1)).toEqual({ value: "a" });
+    expect(readHubSqlRow(a, sql, 2)).toEqual({ value: "b" });
+    b.prepare("UPDATE t SET value=? WHERE id=?").run("external", 2);
+    expect(readHubSqlRow(a, sql, 2)).toEqual({ value: "external" });
+    a.prepare("UPDATE t SET value=? WHERE id=?").run("local", 1);
+    expect(readHubSqlRow(a, sql, 1)).toEqual({ value: "local" });
+  } finally { clearHubReadStatements(a); clearHubReadStatements(b); a.close(); b.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
+it("M3932 new operation and selector readers never share an iterate cursor", () => {
+  for (const name of ["settings-member-address-decision.ts", "settings-web-address-decision.ts"]) {
+    const source = readFileSync(new URL(`../src/hub/${name}`, import.meta.url), "utf8");
+    expect(source).not.toMatch(/\.iterate\s*\(/);
+  }
 });

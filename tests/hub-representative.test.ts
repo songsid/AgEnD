@@ -18,7 +18,7 @@ import { HubMemberJournal, migrateHubMemberJournal } from "../src/hub/member-jou
 import { HubMemberAdmissionAdapter } from "../src/hub/admission.js";
 import { signAsker, sha256, issuerKeyId, operationDigest, messageContentDigest } from "../src/hub/identity.js";
 import { HubMemberFiles } from "../src/hub/member/attachments.js";
-import { HUB_ATTACHMENT_CHUNK } from "../src/hub/protocol.js";
+import { HUB_ATTACHMENT_CHUNK, encodeMemberFrame, encodeServerFrame, parseMemberFrame, parseServerFrame } from "../src/hub/protocol.js";
 import { HubRepresentativeExecution, HUB_REPORT_TARGET, agentPolicyDigest, isAgentTuple, migrateHubRepresentative, type HubRepresentativeDelivery } from "../src/hub/representative.js";
 import { listHandback, newAttemptId, openAttempt } from "../src/update-journal.js";
 import { QuiescenceBarrier, type BarrierSnapshot } from "../src/update-quiescence.js";
@@ -27,6 +27,8 @@ import type { HubMemberProfile } from "../src/hub/profile.js";
 import type { HubLocalExposure } from "../src/hub/execution/service.js";
 import { buttonsDigest } from "../src/hub/buttons-model.js";
 import { HubAuthorizationError } from "../src/hub/client.js";
+import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
+import { createHubMemberHandshake } from "../src/hub/member-reconciliation.js";
 import { HUB_BEGIN_RETRY_MS } from "../src/hub/representative.js";
 import { HUB_ANSWER_HELD, HUB_ANSWER_USED } from "../src/hub-report-target.js";
 
@@ -43,7 +45,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
@@ -65,8 +67,14 @@ function fixture(opts: { beforeDelivery?: (input:HubRepresentativeDelivery)=>Pro
   const link = {
     linkEpoch: 1,
     current: () => true,
-    features: new Set(opts.features ?? (opts.buttons ? ["buttons-v1"] : [])),
+    features: new Set(opts.features ?? [HUB_NO_REPLY_RECEIPT_CAPABILITY,...(opts.buttons ? ["buttons-v1"] : [])]),
     exchange: vi.fn(async (frame: any) => {
+      if(opts.wireReceipts&&frame.type==="receipt") {
+        frame=parseMemberFrame(encodeMemberFrame(frame));
+        const response={...frame};
+        const ack=parseServerFrame(encodeServerFrame(response));
+        frames.push(frame);return ack;
+      }
       frames.push(frame);
       if (frame.type === "question.close") return { v: 1, type: "question.close-result", requestId: frame.requestId, linkEpoch: 1, payload: { messageId: frame.payload.messageId, outcome: "closed" } };
       if (frame.type === "attachment.get") {
@@ -309,7 +317,7 @@ describe("Hub representative adapter (#3145)", () => {
     expect(f.rep.report({ correlationId: "cid-123", caller: "rep", text: "x" })).toBeNull();
 
     const outcome = await f.rep.report({ correlationId: d.correlationId, caller: "rep", text: "Three files." })!;
-    expect(outcome).toEqual({ ok: true, message: expect.any(String) });
+    expect(outcome).toEqual({ ok: true, message: expect.any(String),confirmed:{messageId:q.identity.messageId,correlationId:d.correlationId} });
     // Consumed once: the same id again is refused with the reason (M-3637), never taken as a second answer.
     expect(await f.rep.report({ correlationId: d.correlationId, caller: "rep", text: "again" })).toEqual({ ok: false, message: HUB_ANSWER_USED });
     const release = f.authorize.mock.calls.map(([r]) => r).find((r) => r.phase === "release-answer")!;
@@ -959,4 +967,61 @@ it("M3935 Stop fails both the running question and an accepted pending question 
  const receipts=f.journal.reconcile(0,[q1,q2].map(q=>({messageId:q.identity.messageId,contentDigest:q.identity.contentDigest})));
  expect(receipts.map(r=>r.stage)).toEqual(["failed","failed"]);
  f.rep.pump();await tick();expect(f.deliveries).toHaveLength(2);
+});
+
+it("M3938 pane confirmation reflects delivered once, then answer still releases",async()=>{
+ const f=fixture();f.publish();const q=f.question("Exact delivered question");await f.admission.admit(q);
+ await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");const cid=f.deliveries[0]!.correlationId;
+ const evidence=()=>f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0];
+ expect(evidence()?.stage).toBe("queued");
+ f.rep.delivered?.("someone-else",cid);expect(evidence()?.stage).toBe("queued");
+ f.rep.delivered?.("rep",cid);expect(evidence()?.stage).toBe("delivered");const sequence=evidence()!.sequence;
+ f.rep.delivered?.("rep",cid);expect(evidence()!.sequence).toBe(sequence);
+ expect(await f.rep.report({correlationId:cid,caller:"rep",text:"Exactly answered"})).toMatchObject({ok:true});
+ f.rep.delivered?.("rep",cid);expect(evidence()?.stage).toBe("answered");
+});
+
+it("M3938 no-reply reflection preserves its existing reason and duplicate end emits no new receipt",async()=>{
+ const f=fixture();f.publish();const q=f.question();await f.admission.admit(q);await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");
+ const cid=f.deliveries[0]!.correlationId;f.rep.turnEnded("rep",cid);
+ await until(()=>f.frames.some(frame=>frame.type==="receipt"&&frame.payload.stage==="failed"),"failed receipt sent");
+ const sent=f.frames.find(frame=>frame.type==="receipt"&&frame.payload.stage==="failed")!;
+ expect(sent.payload).toMatchObject({reasonCode:"finished-without-answer"});
+ const sequence=f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0]!.sequence;
+ expect(f.journal.confirmDelivery(q.identity.messageId)).toBeNull();
+ f.rep.turnEnded("rep",cid);expect(f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0]!.sequence).toBe(sequence);
+});
+
+it("M3949 a no-reply receipt crosses the real codecs without blocking later questions on the same link",async()=>{
+ const f=fixture({wireReceipts:true});f.publish();
+ const first=f.question("Shared during this session");await f.admission.admit(first);
+ await until(()=>f.state(first.identity.messageId)?.state==="delivered","accepted handoff");
+ f.rep.turnEnded("rep",f.deliveries[0]!.correlationId);
+ await until(()=>f.frames.some(frame=>frame.type==="receipt"&&frame.payload.stage==="failed"),"wire-encoded terminal receipt ACK");
+ expect(f.frames.find(frame=>frame.payload.stage==="failed")?.payload.reasonCode).toBe("finished-without-answer");
+ expect(f.journal.unackedReceipts({}).receipts).toEqual([]);
+ const later=f.question("Later question on the same connection");await f.admission.admit(later);
+ await until(()=>f.state(later.identity.messageId)?.state==="delivered","later handoff");
+ f.rep.delivered("rep",f.deliveries[1]!.correlationId);
+ await until(()=>f.frames.some(frame=>frame.payload.messageId===later.identity.messageId&&frame.payload.stage==="delivered"),"later delivery ACK");
+ expect(f.journal.unackedReceipts({}).receipts).toEqual([]);
+});
+
+it.each([true,false])("M3949 a stuck terminal receipt reconnects with the same send-time decoration (supported=%s)",async supported=>{
+ const f=fixture();f.publish();const q=f.question();await f.admission.admit(q);
+ await until(()=>f.state(q.identity.messageId)?.state==="delivered","accepted input");
+ f.offline();f.rep.turnEnded("rep",f.deliveries[0]!.correlationId);await tick();
+ const raw=f.db.prepare("SELECT value FROM hub_member_messages WHERE message_id=?").get(q.identity.messageId) as{value:string};
+ expect(JSON.parse(raw.value).reasonCode).toBeUndefined();
+ const sent:any[]=[];
+ const link={...f.link,features:new Set(supported?[HUB_NO_REPLY_RECEIPT_CAPABILITY]:[]),revocationVersion:1,exchange:async(frame:any)=>{
+  const parsed=parseMemberFrame(encodeMemberFrame(frame));sent.push(parsed);
+  const reply=parsed.type==="reconcile"?{...parsed,payload:{receipts:[],nextReceiptSequence:0,more:false}}:parsed;
+  return parseServerFrame(encodeServerFrame(reply as any));
+ }};
+ await createHubMemberHandshake({journal:f.journal,publishSnapshot:async()=>{},finishedWithoutAnswer:id=>f.rep.finishedWithoutAnswer(id)})(link as any);
+ const receipt=sent.find(frame=>frame.type==="receipt")?.payload;
+ expect(receipt).toMatchObject({messageId:q.identity.messageId,stage:"failed"});
+ expect(receipt.reasonCode).toBe(supported?"finished-without-answer":undefined);
+ expect(f.journal.unackedReceipts({}).receipts).toEqual([]);
 });

@@ -18,6 +18,7 @@ import { canonicalArguments, messageContentDigest, personKeyString, sha256 } fro
 import { HubFileRefusal, type HubMemberFiles } from "./member/attachments.js";
 import { questionContextDigest, type HubMemberJournal, type HubRestrictedOutbox } from "./member-journal.js";
 import { answerSchema, questionSchema } from "./protocol.js";
+import { receiptForPeer } from "./receipt-reason.js";
 import { buttonsDigest, prepareHubAnswerButtons } from "./buttons-model.js";
 import { HubProtocolError, plain, validated } from "./validation.js";
 import type { HubAnswer, HubAuthorizationLease, HubAuthorizationRequest, HubQuestion, HubReceipt, HubServerFrame, HubMemberFrame } from "./types.js";
@@ -80,6 +81,8 @@ export interface HubRepresentativeLink {
 export interface HubRepresentativeDelivery {
   agent: string; correlationId: string; text: string;
   contactLimit?: boolean;
+  /** Original question prefix for the existing reply guard reminder, never a routing proof. */
+  replyQuestionBeginning?: string;
   /** G: immutable accepted identity only; never a live turn or permission. */
   acceptedHubRequest?: HubRequestSnapshotV1;
   /** M-3122: internal room-only generation; a daemon confirms the actual input independently of IPC acceptance. */
@@ -343,7 +346,7 @@ export class HubRepresentativeExecution {
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
       handed = await this.options.deliver({
-        agent: row.agent, correlationId: cid, text,
+        agent: row.agent, correlationId: cid, text, replyQuestionBeginning: question.text.slice(0,320),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         contactLimit: this.options.localExposure(row.exposure_id)?.contactLimit !== false,
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
@@ -472,7 +475,7 @@ export class HubRepresentativeExecution {
       evidenced = true;
       const journal = this.options.journal;
       // The agent's own report is the evidence that the question reached it and was taken up.
-      journal.recordEvidence(row.message_id, "delivered");
+      journal.confirmDelivery(row.message_id);
       journal.recordEvidence(row.message_id, "consumed");
       // F: buttons/poll join here (their payload field and buttonsDigest into messageContentDigest).
       // Freeze the answer's id, bytes and digest before asking for the release lease for exactly them.
@@ -502,7 +505,7 @@ export class HubRepresentativeExecution {
         this.options.audit({ action: "representative.answered", result: "completed", messageId: row.message_id, exposureId: row.exposure_id }, this.options.db);
       }).immediate();
       this.pushReceipts();
-      return { ok: true, message: "Delivered to the Hub asker." };
+      return { ok: true, message: "Delivered to the Hub asker.",confirmed:{messageId:row.message_id,correlationId:row.cid!} };
     } catch (err) {
       const code = err instanceof HubProtocolError ? err.code : "uncertain";
       if (!saved && !evidenced && err instanceof HubButtonRefusal) {
@@ -534,13 +537,20 @@ export class HubRepresentativeExecution {
       for (;;) {
         const page = this.options.journal.unackedReceipts({});
         if (!page.receipts.length) return;
-        for (const receipt of page.receipts) {
+        for (const savedReceipt of page.receipts) {
+          const receipt=receiptForPeer(savedReceipt,link.features??new Set(),this.finishedWithoutAnswer(savedReceipt.messageId));
           const reply = await link.exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: receipt }, "receipt");
           if (reply.type !== "receipt" || canonicalArguments(reply.payload) !== canonicalArguments(receipt)) throw new HubProtocolError("conflict");
           this.options.journal.acknowledge(receipt as HubReceipt);
         }
       }
     }).catch((err: unknown) => this.options.log("info", "Hub receipts wait for the next handshake", { err: String(err) }));
+  }
+
+  /** Durable local outcome only, also used when replaying receipt metadata at the reconnect barrier. */
+  finishedWithoutAnswer(messageId:string):boolean {
+    const row=this.row("message_id",messageId);
+    return row?.reason==="finished-without-answer";
   }
 
   private question(row: Row): HubQuestion {
@@ -575,6 +585,13 @@ export class HubRepresentativeExecution {
     const row = correlationId.startsWith("hub-") ? this.row("cid", correlationId) : null;
     if (!row || row.agent !== agent || !["input", "delivered"].includes(row.state)) return;
     this.uncertain(row, new Error("the agent's pane did not take the question"));
+  }
+
+  /** Current daemon confirmed pane submission, not merely IPC queue acceptance. */
+  delivered(agent:string,correlationId:string):void {
+    if(this.closed)return;const row=this.row("cid",correlationId);
+    if(!row||row.agent!==agent||!["input","delivered"].includes(row.state)||!this.currentFor(row))return;
+    if(this.options.journal.confirmDelivery(row.message_id))this.pushReceipts();
   }
 
   /** Current daemon proved this turn ended (or proved no turn survives a restart). No answer is fabricated or replayed. */
