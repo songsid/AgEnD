@@ -26,6 +26,7 @@ cases = [
     ("continue-teardown", "src/fleet-manager.ts", 'await this.parkedNoticesStore?.dispose().catch(err => {\n      this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");\n    });', "await this.parkedNoticesStore?.dispose();", "tests/parked-notice-shutdown-m3978.test.ts", "unconfirmed notice drain"),
     ("restart-after-real-drain", telegram_file, "await (this.receiveDrain ?? this.receiveStop);", "await this.receiveStop;", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
     ("no-premature-reuse", telegram_file, 'if (this.receiveDrain && !this.receiveDrainComplete) throw new Error("Telegram\'s previous stop is still draining");', "/* removed live-drain fence */", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
+    ("temp-ownership", async_file, "if (created) await unlink(temp)", "await unlink(temp)", "tests/atomic-write-async-m3924.test.ts", "a failed exclusive create"),
 ]
 selected = set(sys.argv[1:])
 if selected:

@@ -24,8 +24,10 @@ export async function atomicWriteFile(path: string, data: string, options: Async
   const temp = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
   const sync = options.sync ?? (file => file.sync());
   let file: FileHandle | undefined;
+  let created = false;
   try {
     file = await open(temp, "wx", options.mode ?? 0o644);
+    created = true;
     await file.writeFile(data, "utf8");
     await sync(file);
     await file.close();
@@ -33,7 +35,7 @@ export async function atomicWriteFile(path: string, data: string, options: Async
     await rename(temp, path);
   } catch (error) {
     if (file) await file.close().catch(() => {});
-    await unlink(temp).catch(() => {});
+    if (created) await unlink(temp).catch(() => {});
     throw error;
   }
   let directory: FileHandle | undefined;

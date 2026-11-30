@@ -1,13 +1,19 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFile, OrderedAtomicFileWriter } from "../src/atomic-write-async.js";
 
+const nonce = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("node:crypto", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return { ...actual, randomBytes: (size: number) => nonce.value ? Buffer.from(nonce.value, "hex") : actual.randomBytes(size) };
+});
+
 const roots: string[] = [];
 function target() { const root = mkdtempSync(join(tmpdir(), "agend-async-atomic-")); roots.push(root); return join(root, "state.json"); }
 function gate() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { nonce.value = undefined; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("async atomic durability and owned FIFO", () => {
   it("keeps old bytes until the file sync completes; waits for directory sync too", async () => {
@@ -87,6 +93,14 @@ describe("async atomic durability and owned FIFO", () => {
     await atomicWriteFile(path, "committed");
     expect(readFileSync(path, "utf8")).toBe("committed");
     expect(readFileSync(leftover, "utf8")).toBe("uncommitted");
+  });
+
+  it("a failed exclusive create never deletes the pre-existing temp it did not create", async () => {
+    const path = target(); nonce.value = "1122334455667788";
+    const collision = `${path}.${process.pid}.${nonce.value}.tmp`;
+    writeFileSync(collision, "another operation owns this");
+    await expect(atomicWriteFile(path, "new")).rejects.toMatchObject({ code: "EEXIST" });
+    expect(readFileSync(collision, "utf8")).toBe("another operation owns this");
   });
 
   it("refuses excess queued bytes without disturbing accepted writes", async () => {
