@@ -53,11 +53,12 @@ describe("roomButtons (the thread's shape)", () => {
     expect(thread.roomButtons(poll, "other")).not.toHaveProperty("asker");
     expect(thread.roomButtons(undefined)).toBeUndefined();
   });
-  it("toThreadMessages gives an agent's answer its buttons, never a person's message or a direct chat's", () => {
+  it("toThreadMessages gives an agent's answer its buttons, in group and direct chats, never a person's message", () => {
     const m = (kind: string) => ({ id: `m-${kind}`, roomId: "g", at: 1, author: { kind, id: "x", name: "X" }, text: "t", mentions: [], buttons: set });
     expect(thread.toThreadMessages([m("agent")], { meId: "me", ids: new Map() })[0].buttons).toMatchObject({ state: "open" });
     expect(thread.toThreadMessages([m("person")], { meId: "me", ids: new Map() })[0]).not.toHaveProperty("buttons");
-    expect(thread.toThreadMessages([m("agent")], { meId: "me", ids: new Map(), direct: true })[0]).not.toHaveProperty("buttons");
+    expect(thread.toThreadMessages([m("agent")], { meId: "me", ids: new Map(), direct: true })[0].buttons).toMatchObject({ state: "open" });
+    expect(thread.toThreadMessages([m("person")], { meId: "me", ids: new Map(), direct: true })[0]).not.toHaveProperty("buttons");
   });
   it("a closed poll's room line is in the viewer's words", () => {
     i18n.setLang("zh-TW", { store: false });
