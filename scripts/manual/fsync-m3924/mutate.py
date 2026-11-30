@@ -27,6 +27,9 @@ cases = [
     ("restart-after-real-drain", telegram_file, "await (this.receiveDrain ?? this.receiveStop);", "await this.receiveStop;", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
     ("no-premature-reuse", telegram_file, 'if (this.receiveDrain && !this.receiveDrainComplete) throw new Error("Telegram\'s previous stop is still draining");', "/* removed live-drain fence */", "tests/async-persistence-callers-m3924.test.ts", "blocked Telegram flush times out"),
     ("temp-ownership", async_file, "if (created) await unlink(temp)", "await unlink(temp)", "tests/atomic-write-async-m3924.test.ts", "a failed exclusive create"),
+    ("no-premature-notice-retirement", notice_file, "this.disposed = true;", "this.disposed = true; this.writerRetired = true;", "tests/parked-notice-shutdown-m3978.test.ts", "same-process restart replaces"),
+    ("renew-retired-notice-writer", "src/fleet-manager.ts", "if (!this.shuttingDown && this.parkedNoticesStore?.retired()) this.parkedNoticesStore = null;", "/* never renew retired store */", "tests/parked-notice-shutdown-m3978.test.ts", "same-process restart replaces"),
+    ("allow-final-notice-retirement", "src/fleet-manager.ts", "const notices = this.shuttingDown ? this.parkedNoticesStore : this.parkedNotices;", "if (this.shuttingDown) return; const notices = this.parkedNotices;", "tests/parked-notice-shutdown-m3978.test.ts", "owned daemon stop can retire"),
 ]
 selected = set(sys.argv[1:])
 if selected:

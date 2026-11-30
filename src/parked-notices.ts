@@ -66,6 +66,7 @@ export class ParkedNotices {
   private readonly writes: OrderedAtomicFileWriter;
   private readonly activities = new Set<Promise<void>>();
   private disposal: Promise<void> | undefined;
+  private writerRetired = false;
   private requestedRevision = 0;
   private durableRevision = 0;
 
@@ -155,6 +156,9 @@ export class ParkedNotices {
     return this.live.has(keyOf(instanceName, "topic")) || this.live.has(keyOf(instanceName, "general"));
   }
 
+  /** Positive completion of the real drain, not its timeout; safe for a later owner to replace this store. */
+  retired(): boolean { return this.writerRetired; }
+
   /**
    * Retire every notice the previous process left — only those: nothing it posted can still be live from this
    * process's point of view (the daemons start with fresh state and re-report a dialog that is still there), while
@@ -182,6 +186,7 @@ export class ParkedNotices {
       while (this.activities.size) await Promise.allSettled([...this.activities]);
       if (this.durableRevision < this.requestedRevision) await this.persist();
       await this.writes.close();
+      this.writerRetired = true;
     })(), "parked-notices").catch(err => {
       this.deps.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed");
       throw err;
