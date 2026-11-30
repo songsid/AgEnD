@@ -26,11 +26,11 @@
   "pictures": [
     {
       "file": "desk-light-en-locked.png",
-      "sha256": "485e805df2dc1040e4e1b6f0246cc6042f6e66895a9508b4f54de72dfb40cfbe"
+      "sha256": "b25f2bf798c057e32a72c8d4af8847066971d138c00ea375051abc0e55c599b6"
     },
     {
       "file": "phone-dark-zh-TW-locked.png",
-      "sha256": "a02b0deeedd944cf38ee99083b2dfae0d1497ce7956a028dbe1d90870a27dc79"
+      "sha256": "98fb0ca4ec7fd746a292878690d3b8cd7a9966d58b297b8ba0bbcd6212de3656"
     }
   ],
   "seeded": 59,

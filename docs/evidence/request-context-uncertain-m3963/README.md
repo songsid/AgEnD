@@ -26,7 +26,7 @@ Agent names are synthetic. Lifecycle and change ports refuse. Nothing is started
   - busy agents with what they're doing;
   - the explained "previous rules" line.
   - Self-sends and `agend-system` rows no longer appear or hold the On.
-- `*-ack-all-confirm.png`: the confirm, which keeps the result unknown.
+- `*-ack-all-confirm.png`: the confirm: AgEnD couldn't confirm these were received; acknowledging only records that you've seen them.
 - `*-needs.png`: the Needs-you card after an attempt.
 
 ## Coverage and checks

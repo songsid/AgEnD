@@ -20,7 +20,7 @@ it.each(["en","zh-TW"] as const)("legacy acknowledgement explicitly keeps the re
  const view:RequestContextControlView={revision:1,enabled:false,everActivated:false,attempted:true,phase:"blocked",canChange:true,
  blockers:[{id:"legacy-uncertain:fixture",kind:"legacy",labels:["Atlas → Beacon"],action:"acknowledge"}]};
  const diff=prepareSettingsEffect("POST","/api/settings/request-context",{revision:1,action:"resolve",blockerId:"legacy-uncertain:fixture",resolution:"acknowledge"},{config:null,classic:{},requestContextControl:()=>view}).diff!;
- expect(diff.summary).toContain(locale==="en"?"The result is still unknown. This marks the message as reviewed; it won't send it again.":"結果仍不明。這只會記錄你已看過，不會再次傳送。");
+ expect(diff.summary).toContain(locale==="en"?"AgEnD couldn't confirm this message was received. This only records that you've seen it; nothing is resent.":"AgEnD 無法確認這則訊息是否已收到。這只會記下你看過了，不會重送。");
 });
 it.each(["en","zh-TW"] as const)("M-3963: a grouped acknowledgement names how many messages it covers in %s",locale=>{
  setLocale(locale);
@@ -30,5 +30,5 @@ it.each(["en","zh-TW"] as const)("M-3963: a grouped acknowledgement names how ma
  const summary=(id:string)=>prepareSettingsEffect("POST","/api/settings/request-context",{revision:1,action:"resolve",blockerId:id,resolution:"acknowledge"},{config:null,classic:{},requestContextControl:()=>view}).diff!.summary;
  expect(summary(all.id)).toContain(locale==="en"?"Acknowledge all 6 messages?":"全部確認已看過（6 則）？");
  expect(summary(pair.id)).toContain(locale==="en"?"Acknowledge these 3 messages?":"確認已看過這 3 則訊息？");
- expect(summary(pair.id)).toContain(locale==="en"?"Their results are still unknown. This marks them as reviewed; nothing is sent again.":"結果仍不明。這只會記錄你已看過，不會再次傳送。");
+ expect(summary(pair.id)).toContain(locale==="en"?"AgEnD couldn't confirm these messages were received. This only records that you've seen them; nothing is resent.":"AgEnD 無法確認這些訊息是否已收到。這只會記下你看過了，不會重送。");
 });

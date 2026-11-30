@@ -32,16 +32,17 @@ register("requestContextControl", {
     previous: "Until this is on, nothing changes: contacts between agents keep following your current contact settings.",
     "busy-not-running": "not running", "busy-starting": "starting", "busy-stopping": "stopping", "busy-turn": "working on a reply",
     "busy-unconfirmed-end": "its last conversation's end isn't confirmed", "busy-tool-calls": "waiting on tool results", "busy-queued-input": "has queued messages",
-    "busy-connected-computer": "work on a connected computer", floor: "You can no longer downgrade to older AgEnD versions.",
+    "busy-connected-computer": "work on a connected computer",
+    notRunning: "Not running: {0}. Start it, or confirm you don't need it.", floor: "You can no longer downgrade to older AgEnD versions.",
     floorBefore: "Note: once on, you can't go back to an older AgEnD, even if you turn this off later.",
     check: "Check again", error: "Couldn't read the current state. Try again.", failed: "Couldn't confirm whether anything changed. Press Check again.",
     notice: "Request-based contact approvals are on: approval applies only to this request. Earlier conversations won't block an administrator's new request. The switch is in Settings → Access & security. Warning: you can no longer downgrade to older AgEnD versions.",
     open: "Open settings", loading: "Checking the current state…",
-    acknowledge: "Acknowledge", ackConfirm: "Acknowledge", unknownHint: "Open the agent to inspect this work, then press Check again.", ackTitle: "Acknowledge this message?", ackBody: "The result is still unknown. This marks the message as reviewed; it won't send it again.",
+    acknowledge: "Acknowledge", ackConfirm: "Acknowledge", unknownHint: "Open the agent to inspect this work, then press Check again.", ackTitle: "Acknowledge this message?", ackBody: "AgEnD couldn't confirm this message was received. This only records that you've seen it; nothing is resent.",
     legacyUncertain: "Earlier messages AgEnD couldn't confirm: {0}.",
     uncertainIntro: "Some earlier messages were sent, but AgEnD couldn't confirm the agent received them. Nothing is resent; acknowledging only records that you've seen them.",
     uncertainOne: "1 message", uncertainMany: "{0} messages", uncertainLatest: "latest {0}", acknowledgeAll: "Acknowledge all ({0})",
-    ackManyTitle: "Acknowledge these {0} messages?", ackAllTitle: "Acknowledge all {0} messages?", ackManyBody: "Their results are still unknown. This marks them as reviewed; nothing is sent again.",
+    ackManyTitle: "Acknowledge these {0} messages?", ackAllTitle: "Acknowledge all {0} messages?", ackManyBody: "AgEnD couldn't confirm these messages were received. This only records that you've seen them; nothing is resent.",
     stopGoBack: "After you stop this work, this update can no longer be rolled back with Go back.",
     workFamilies: "Waiting on {0}: {1}.", unknownEnd: "The conversation's end isn't confirmed.",
     "family-turns": "an active conversation", "family-daemon-calls": "agent tool calls", "family-fleet-calls": "pending tool results",
@@ -71,16 +72,17 @@ register("requestContextControl", {
     previous: "開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。",
     "busy-not-running": "未在執行", "busy-starting": "啟動中", "busy-stopping": "停止中", "busy-turn": "正在回覆",
     "busy-unconfirmed-end": "無法確認上一段對話已結束", "busy-tool-calls": "等待工具結果", "busy-queued-input": "還有排隊中的訊息",
-    "busy-connected-computer": "連線電腦上的工作", floor: "已不能再降回舊版 AgEnD。",
+    "busy-connected-computer": "連線電腦上的工作",
+    notRunning: "未在執行：{0}（啟動它，或確認不需要它）。", floor: "已不能再降回舊版 AgEnD。",
     floorBefore: "注意：開啟後就不能再降回舊版 AgEnD，之後關閉也一樣。",
     check: "重新檢查", error: "無法讀取目前狀態，請再試一次。", failed: "無法確認是否已變更，請按「重新檢查」。",
     notice: "依請求核准聯絡已開啟：核准只對這一次請求有效，先前的對話不會再擋住管理員的新請求。開關在「設定」→「存取與安全」。注意：已不能再降回舊版 AgEnD。",
     open: "開啟設定", loading: "正在確認目前狀態…",
-    acknowledge: "確認已看過", ackConfirm: "確認", unknownHint: "請開啟 Agent 檢查這項工作，再按「重新檢查」。", ackTitle: "確認已看過這則訊息？", ackBody: "結果仍不明。這只會記錄你已看過，不會再次傳送。",
+    acknowledge: "確認已看過", ackConfirm: "確認", unknownHint: "請開啟 Agent 檢查這項工作，再按「重新檢查」。", ackTitle: "確認已看過這則訊息？", ackBody: "AgEnD 無法確認這則訊息是否已收到。這只會記下你看過了，不會重送。",
     legacyUncertain: "無法確認是否送達的先前訊息：{0}。",
     uncertainIntro: "有些先前的訊息已送出，但 AgEnD 無法確認 Agent 已收到。不會重送；確認已看過只是記錄你看過了。",
     uncertainOne: "1 則", uncertainMany: "{0} 則", uncertainLatest: "最近 {0}", acknowledgeAll: "全部確認已看過（{0} 則）",
-    ackManyTitle: "確認已看過這 {0} 則訊息？", ackAllTitle: "全部確認已看過（{0} 則）？", ackManyBody: "結果仍不明。這只會記錄你已看過，不會再次傳送。",
+    ackManyTitle: "確認已看過這 {0} 則訊息？", ackAllTitle: "全部確認已看過（{0} 則）？", ackManyBody: "AgEnD 無法確認這些訊息是否已收到。這只會記下你看過了，不會重送。",
     stopGoBack: "結束這項工作後，這次更新就不能再退回。",
     workFamilies: "正在等候 {0}：{1}。", unknownEnd: "無法確認這次對話是否已結束。",
     "family-turns": "尚未結束的對話", "family-daemon-calls": "Agent 的工具操作", "family-fleet-calls": "尚未回傳的操作結果",
@@ -108,7 +110,27 @@ function confirmAcknowledge(blocker) {
   return confirmDialog({ title: isUncertainAll(blocker) ? requestContextControlText("ackAllTitle", blocker.count) : many ? requestContextControlText("ackManyTitle", blocker.count) : requestContextControlText("ackTitle"),
     message: requestContextControlText(many ? "ackManyBody" : "ackBody"), confirmLabel: requestContextControlText("ackConfirm"), danger: false });
 }
+/**
+ * M-3963: a busy agent says what it is still doing, e.g. 「AgEnD Leader（正在回覆）」. One that isn't running (and isn't
+ * starting or stopping) has nothing to finish, so it gets its own line instead of "wait for these agents" (M-3965 decides
+ * whether it should hold the On at all).
+ */
+function requestContextBusyLines(blocker) {
+  const zh = lang() === "zh-TW", separator = zh ? "、" : ", ";
+  const stopped = (agent) => agent.reasons?.includes("not-running") && !agent.reasons.some(reason => reason === "starting" || reason === "stopping");
+  const agents = blocker.agents || [], idle = agents.filter(stopped), working = agents.filter(agent => !stopped(agent));
+  const lines = [];
+  if (working.length) lines.push(requestContextControlText("ownersWork", working.map(agent => agent.reasons?.length
+    ? `${agent.label}${zh ? "（" : " ("}${agent.reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(separator)}${zh ? "）" : ")"}` : agent.label).join(separator)));
+  if (idle.length) lines.push(requestContextControlText("notRunning", idle.map(agent => agent.label).join(separator)));
+  return lines;
+}
+export function requestContextBlockerLines(blocker) {
+  if (blocker.kind === "owners" && blocker.ownerCause === "work" && blocker.agents?.some(agent => agent.reasons?.length)) return requestContextBusyLines(blocker);
+  return [requestContextBlockerText(blocker)];
+}
 export function requestContextBlockerText(blocker) {
+  if (blocker.kind === "owners" && blocker.ownerCause === "work" && blocker.agents?.some(agent => agent.reasons?.length)) return requestContextBusyLines(blocker).join(lang() === "zh-TW" ? "" : " ");
   if (isUncertain(blocker)) return isUncertainAll(blocker) ? requestContextControlText("acknowledgeAll", blocker.count) : requestContextControlText("legacyUncertain", uncertainGroupText(blocker));
   // S-272: an earlier ticket says what settles it (its own sentence by blocker id); an older server's "legacy" keeps its line.
   const legacyKey = blocker.kind === "legacy" && legacyKeyOf(blocker.id);
@@ -119,11 +141,7 @@ export function requestContextBlockerText(blocker) {
     return text+(blocker.unknownEnd?joiner+requestContextControlText("unknownEnd"):"")
       +(blocker.families.includes("unknown")?joiner+requestContextControlText("unknownHint"):"");
   }
-  // M-3963: a busy agent says what it is still doing, e.g. 「AgEnD Leader（正在回覆）」.
-  const zh = lang() === "zh-TW", named = blocker.kind === "owners" && blocker.ownerCause === "work" && blocker.agents?.some(agent => agent.reasons?.length)
-    ? blocker.agents.map(agent => agent.reasons?.length ? `${agent.label}${zh ? "（" : " ("}${agent.reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(zh ? "、" : ", ")}${zh ? "）" : ")"}` : agent.label)
-    : blocker.labels || [];
-  return requestContextControlText(legacyKey || (blocker.kind === "owners" && blocker.ownerCause ? blocker.ownerCause === "work" ? "ownersWork" : "ownersUpdate" : blocker.kind), named.join(zh ? "、" : ", "));
+  return requestContextControlText(legacyKey || (blocker.kind === "owners" && blocker.ownerCause ? blocker.ownerCause === "work" ? "ownersWork" : "ownersUpdate" : blocker.kind), (blocker.labels || []).join(lang() === "zh-TW" ? "、" : ", "));
 }
 export function RequestContextBlocked({ state, onCheck, onResolve, busy = false, settingsLink = false }) {
   // S-272: before the first attempt it shows what an On would wait for (Check runs the same inspection as the attempt).
@@ -135,7 +153,7 @@ export function RequestContextBlocked({ state, onCheck, onResolve, busy = false,
   return html`<div class="request-context-blocked">
     <p>${requestContextControlText(state.phase === "draining" ? "draining" : state.everActivated ? "recoveryBlocked" : before ? "blockedBefore" : "blocked")}</p>
     ${state.enableFailed ? html`<p class="notice warn" role="alert">${requestContextControlText("failed")}</p>` : null}
-    ${listed.map(blocker => html`<div key=${blocker.id}><p>${requestContextBlockerText(blocker)}</p>
+    ${listed.map(blocker => html`<div key=${blocker.id}>${requestContextBlockerLines(blocker).map(line => html`<p>${line}</p>`)}
       ${blocker.action === "stop-waiting" ? html`<p>${requestContextControlText("waitBody")}</p>` : null}</div>`)}
     ${groups.length ? html`<div class="request-context-uncertain"><p>${requestContextControlText("uncertainIntro")}</p>
       ${all && canAcknowledge ? html`<div class="request-context-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => onResolve(all)}>${requestContextControlText("acknowledgeAll", all.count)}</button></div>` : null}

@@ -22,7 +22,7 @@ const STATES=new Set((process.env.STATES??"locked,settings,ack-all,needs").split
 const receipt:any={sourceHead:execFileSync("git",["-C",REPO,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),
  scope:"Real server status from a seeded scratch outbox (59 synthetic earlier uncertain deliveries), rendered by the real web UI; lifecycle and changes refused.",checks:[],pictures:[]};
 const check=(label:string,ok:boolean)=>{receipt.checks.push({label,ok});if(!ok)throw Error(label);};
-const NAMES:Record<string,string>={atlas:"Atlas Lead Agent",beacon:"Beacon",cairn:"Cairn",delta:"Delta",ember:"Ember"};
+const NAMES:Record<string,string>={atlas:"Atlas Lead Agent",beacon:"Beacon",juniper:"Juniper",delta:"Delta",ember:"Ember"};
 // The fixture sets its scratch AGEND_HOME before the product is imported; the product is imported only after it.
 const fx=await bootFixture({port:0,classic:false,host:true,roster:[{name:"general",displayName:"General",backend:"mock"},...Object.entries(NAMES).map(([name,displayName])=>({name,displayName,backend:"claude-code"}))]});
 
@@ -50,10 +50,10 @@ async function realView(){
   const seed=(source:string,target:string,count:number,kind:string,schedule=false)=>{for(let i=0;i<count;i++){
    const op=`capture-${++n}`,row=box.admit({operationId:op,sourceKey:schedule?`schedule:${op}`:op,sourceInstance:source,sourceDaemonBootId:"old-boot",targetInstance:target,kind,payload:{content:"Synthetic earlier message"}}).delivery;
    db.prepare("UPDATE deliveries SET state='uncertain',finished_at=? WHERE delivery_id=?").run(new Date(Date.UTC(2026,8,29,6)+n*86400_000).toISOString(),row.deliveryId);}};
-  seed("atlas","atlas",8,"raw_paste",true);seed("beacon","beacon",7,"raw_paste",true);seed("cairn","cairn",6,"raw_paste",true);seed("delta","delta",1,"fleet_inbound");
+  seed("atlas","atlas",8,"raw_paste",true);seed("beacon","beacon",7,"raw_paste",true);seed("juniper","juniper",6,"raw_paste",true);seed("delta","delta",1,"fleet_inbound");
   seed("agend-system","atlas",1,"delivery_outcome_notice");seed("agend-system","beacon",1,"system_notice");
-  seed("atlas","beacon",5,"steer");seed("beacon","cairn",4,"steer");seed("cairn","atlas",3,"steer");seed("delta","atlas",2,"steer");
-  seed("atlas","cairn",4,"fleet_inbound");seed("beacon","atlas",3,"fleet_inbound");seed("cairn","delta",2,"fleet_inbound");seed("ember","atlas",2,"fleet_inbound");seed("delta","beacon",2,"fleet_inbound");
+  seed("atlas","beacon",5,"steer");seed("beacon","juniper",4,"steer");seed("juniper","atlas",3,"steer");seed("delta","atlas",2,"steer");
+  seed("atlas","juniper",4,"fleet_inbound");seed("beacon","atlas",3,"fleet_inbound");seed("juniper","delta",2,"fleet_inbound");seed("ember","atlas",2,"fleet_inbound");seed("delta","beacon",2,"fleet_inbound");
   seed("atlas","ember",3,"broadcast");seed("atlas","beacon",3,"raw_paste",true);seed("beacon","delta",2,"raw_paste",true);
   receipt.seeded=n;
   const execution=new SettingsExecution({current:()=>true,snapshot:()=>"stable"});
@@ -114,7 +114,7 @@ try{
     const all=card.getByRole("button",{name:c.lang==="en"?/^Acknowledge all \(\d+\)$/:/^全部確認已看過（\d+ 則）$/});
     check(`${tag}: one Acknowledge all`,await all.count()===1);
     await all.click();const dialog=page.getByRole("dialog");await dialog.waitFor();
-    check(`${tag}: the confirm keeps the result unknown`,(await dialog.innerText()).includes(c.lang==="en"?"Their results are still unknown.":"結果仍不明。"));
+    check(`${tag}: the confirm keeps the result unknown`,(await dialog.innerText()).includes(c.lang==="en"?"AgEnD couldn't confirm these messages were received.":"AgEnD 無法確認這些訊息是否已收到。"));
     await take(page,dialog,c,"ack-all-confirm");await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});
    }
    if(STATES.has("needs")){

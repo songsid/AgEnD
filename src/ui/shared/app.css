@@ -822,7 +822,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .request-context-uncertain-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 6px 10px; }
 .request-context-uncertain-list > li + li { border-top: 1px solid var(--border); }
 .request-context-uncertain-list > li > span { min-width: 0; }
-.request-context-uncertain-list .btn { width: auto; flex: 0 0 auto; }
+.request-context-uncertain-list .btn { width: auto; flex: 0 0 auto; border-color: var(--border-strong); }
 .request-context-nowrap { white-space: nowrap; }
 .request-context-uncertain-when { display: block; color: var(--text-2); font-size: 0.92em; }
 .p-settings .request-context-toggle input.s-ui-toggle:not(:checked) { border-color: var(--text-2); background: var(--surface-3, var(--surface-2)); }

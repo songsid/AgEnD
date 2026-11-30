@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { h, page } from "./helpers/app-harness.js";
 
 const { setLang } = await import("/assets/app-i18n.js") as any;
-const { RequestContextBlocked, requestContextBlockerText } = await import("/ui/js/request-context-control.js") as any;
+const { RequestContextBlocked, requestContextBlockerText, requestContextBlockerLines } = await import("/ui/js/request-context-control.js") as any;
 
 const working = { id: "busy", kind: "owners", ownerCause: "work", labels: ["m1", "m2"], agents: [{ id: "m1", label: "m1" }, { id: "m2", label: "m2" }], action: "inspect" };
 
@@ -71,18 +71,25 @@ describe("M-3864 R3: the turn-on's blockers name their agents", () => {
   it("M-3963: a busy agent's line names what it is still doing, and 'previous rules' says what that means", async () => {
     const busy = { ...working, labels: ["Lead", "Worker"], agents: [{ id: "lead", label: "Lead", reasons: ["turn"] }, { id: "worker", label: "Worker", reasons: ["not-running", "queued-input"] }] };
     setLang("en");
-    expect(requestContextBlockerText(busy)).toBe("Finish the current work for these agents first: Lead (working on a reply), Worker (not running, has queued messages). Wait for them to finish, or restart an agent that stays busy.");
+    // A stopped agent has nothing to finish: its own line, not "wait for these agents to finish".
+    setLang("en");
+    expect(requestContextBlockerLines(busy)).toEqual(["Finish the current work for these agents first: Lead (working on a reply). Wait for them to finish, or restart an agent that stays busy.",
+      "Not running: Worker. Start it, or confirm you don't need it."]);
     setLang("zh-TW");
-    expect(requestContextBlockerText(busy)).toBe("請先等這些 Agent 完成目前的工作：Lead（正在回覆）、Worker（未在執行、還有排隊中的訊息）。請等它們完成，或重新啟動一直忙碌的 Agent。");
+    expect(requestContextBlockerLines(busy)).toEqual(["請先等這些 Agent 完成目前的工作：Lead（正在回覆）。請等它們完成，或重新啟動一直忙碌的 Agent。", "未在執行：Worker（啟動它，或確認不需要它）。"]);
+    // Only stopped agents: no "wait for these agents" line at all; one starting up still waits.
+    expect(requestContextBlockerLines({ ...busy, agents: [busy.agents[1]] })).toEqual(["未在執行：Worker（啟動它，或確認不需要它）。"]);
+    expect(requestContextBlockerLines({ ...busy, agents: [{ id: "w", label: "Worker", reasons: ["not-running", "starting"] }] })).toEqual(["請先等這些 Agent 完成目前的工作：Worker（未在執行、啟動中）。請等它們完成，或重新啟動一直忙碌的 Agent。"]);
     const p = page();
     await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, blockers: [busy] }, onCheck: () => {} }));
+    expect(p.root.textContent).toContain("未在執行：Worker（啟動它，或確認不需要它）。");
     expect(p.root.textContent).toContain("開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。");
     await p.unmount();
     setLang("en");
   });
   it("M-3963: earlier unconfirmed results render as one neutral list, a row per pair with its count, and one Acknowledge all", async () => {
     const all = { id: "legacy-uncertain-all:" + "a".repeat(64), kind: "legacy", labels: [], count: 4, action: "acknowledge" };
-    const pairs = [{ id: "legacy-uncertain:0123456789abcdef:" + "b".repeat(64), kind: "legacy", labels: ["Cairn → Beacon"], count: 1, latestAt: "2026-11-25T00:00:00.000Z", action: "acknowledge" },
+    const pairs = [{ id: "legacy-uncertain:0123456789abcdef:" + "b".repeat(64), kind: "legacy", labels: ["Juniper → Beacon"], count: 1, latestAt: "2026-11-25T00:00:00.000Z", action: "acknowledge" },
       { id: "legacy-uncertain:fedcba9876543210:" + "c".repeat(64), kind: "legacy", labels: ["Atlas → Beacon"], count: 3, latestAt: "2026-11-20T08:30:00.000Z", action: "acknowledge" }];
     const resolved: any[] = [];
     for (const language of ["en", "zh-TW"]) {
@@ -92,7 +99,7 @@ describe("M-3864 R3: the turn-on's blockers name their agents", () => {
       const rows = [...p.root.querySelectorAll(".request-context-uncertain-list > li")].map((li: any) => li.querySelector("span").textContent);
       expect(rows).toHaveLength(2);   // the count and newest end sit on their own line under the pair
       expect(p.root.querySelectorAll(".request-context-uncertain-when")).toHaveLength(2);
-      expect(rows[0]).toMatch(language === "en" ? /^Cairn → Beacon1 message · latest / : /^Cairn → Beacon1 則 · 最近 /);
+      expect(rows[0]).toMatch(language === "en" ? /^Juniper → Beacon1 message · latest / : /^Juniper → Beacon1 則 · 最近 /);
       expect(rows[1]).toMatch(language === "en" ? /^Atlas → Beacon3 messages · latest / : /^Atlas → Beacon3 則 · 最近 /);
       expect(p.root.textContent).toContain(language === "en" ? "AgEnD couldn't confirm the agent received them. Nothing is resent" : "AgEnD 無法確認 Agent 已收到。不會重送");
       expect(p.root.textContent).not.toMatch(/unknown result|結果不明/);

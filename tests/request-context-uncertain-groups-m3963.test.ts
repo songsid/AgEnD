@@ -44,17 +44,17 @@ const pairId=(source:string,target:string)=>`legacy-uncertain:${requestContextDi
 it("groups earlier unconfirmed results by pair, newest first, with one Acknowledge for all; self-sends and AgEnD's own rows don't block",()=>{
  const r=rig();
  const atlas=[r.uncertain("atlas","beacon","2026-11-01T00:00:00.000Z"),r.uncertain("atlas","beacon","2026-11-20T08:30:00.000Z"),r.uncertain("atlas","beacon","2026-11-05T00:00:00.000Z")];
- const cairn=r.uncertain("cairn","beacon","2026-11-25T00:00:00.000Z");
- const scheduleOther=r.uncertain("atlas","cairn","2026-10-01T00:00:00.000Z","raw_paste","schedule:other");   // a schedule aimed at another agent: still a contact
+ const juniper=r.uncertain("juniper","beacon","2026-11-25T00:00:00.000Z");
+ const scheduleOther=r.uncertain("atlas","juniper","2026-10-01T00:00:00.000Z","raw_paste","schedule:other");   // a schedule aimed at another agent: still a contact
  const broadcast=r.uncertain("atlas","delta","2026-09-30T00:00:00.000Z","broadcast");                         // agent-to-agent: still a contact
  const exempt=[r.uncertain("atlas","atlas","2026-11-27T00:00:00.000Z","raw_paste","schedule:own"),r.uncertain("beacon","beacon","2026-11-28T00:00:00.000Z"),
   r.uncertain("agend-system","beacon","2026-11-29T00:00:00.000Z","system_notice","task-board:x")];
  const view=r.host.read(r.actor()),found=r.groups(view);
  expect(found.map((b:any)=>[b.labels,b.count,b.latestAt??null])).toEqual([
   [[],6,null],
-  [["cairn → beacon"],1,"2026-11-25T00:00:00.000Z"],
+  [["juniper → beacon"],1,"2026-11-25T00:00:00.000Z"],
   [["atlas → beacon"],3,"2026-11-20T08:30:00.000Z"],
-  [["atlas → cairn"],1,"2026-10-01T00:00:00.000Z"],
+  [["atlas → juniper"],1,"2026-10-01T00:00:00.000Z"],
   [["atlas → delta"],1,"2026-09-30T00:00:00.000Z"],
  ]);
  expect(found[0].id).toMatch(/^legacy-uncertain-all:[a-f0-9]{64}$/);
@@ -63,7 +63,7 @@ it("groups earlier unconfirmed results by pair, newest first, with one Acknowled
  // The actual On's drained() check reads the same inventory: the exempt rows no longer hold it, the rest still do.
  const held=new Set(r.box.requestContextControlInventory().deliveries.filter((row:any)=>!row.root).map((row:any)=>row.id));
  for(const id of exempt)expect(held.has(id)).toBe(false);
- for(const id of [...atlas,cairn,scheduleOther,broadcast])expect(held.has(id)).toBe(true);
+ for(const id of [...atlas,juniper,scheduleOther,broadcast])expect(held.has(id)).toBe(true);
 });
 
 it("only self-sends and agend-system rows: nothing blocks and the inventory is empty",()=>{
@@ -80,7 +80,7 @@ it("one pair: a single group and no separate 'all'",()=>{
 
 it("Acknowledge all records every member in one step; nothing is delivered, resent or touched beyond them",async()=>{
  const r=rig();
- const members=[r.uncertain("atlas","beacon","2026-11-01T00:00:00.000Z"),r.uncertain("atlas","beacon","2026-11-02T00:00:00.000Z"),r.uncertain("cairn","beacon","2026-11-03T00:00:00.000Z")];
+ const members=[r.uncertain("atlas","beacon","2026-11-01T00:00:00.000Z"),r.uncertain("atlas","beacon","2026-11-02T00:00:00.000Z"),r.uncertain("juniper","beacon","2026-11-03T00:00:00.000Z")];
  const own=r.uncertain("atlas","atlas","2026-11-04T00:00:00.000Z","raw_paste","schedule:own");
  const actor=r.actor(),view=r.host.read(actor),all=r.groups(view)[0];
  const resolved=await r.host.change({revision:view.revision,action:"resolve",blockerId:all.id,resolution:"acknowledge"},actor);
@@ -93,11 +93,11 @@ it("Acknowledge all records every member in one step; nothing is delivered, rese
 it("one pair's Acknowledge covers only that pair; the rest stay listed",async()=>{
  const r=rig();
  const atlas=[r.uncertain("atlas","beacon","2026-11-01T00:00:00.000Z"),r.uncertain("atlas","beacon","2026-11-02T00:00:00.000Z")];
- const cairn=r.uncertain("cairn","beacon","2026-11-03T00:00:00.000Z");
+ const juniper=r.uncertain("juniper","beacon","2026-11-03T00:00:00.000Z");
  const actor=r.actor(),view=r.host.read(actor),group=r.groups(view).find((b:any)=>b.id.startsWith(pairId("atlas","beacon")));
  const resolved=await r.host.change({revision:view.revision,action:"resolve",blockerId:group.id,resolution:"acknowledge"},actor);
- expect(atlas.map(r.acked)).toEqual([true,true]);expect(r.acked(cairn)).toBe(false);
- expect(r.groups(resolved).map((b:any)=>[b.labels,b.count])).toEqual([[["cairn → beacon"],1]]);
+ expect(atlas.map(r.acked)).toEqual([true,true]);expect(r.acked(juniper)).toBe(false);
+ expect(r.groups(resolved).map((b:any)=>[b.labels,b.count])).toEqual([[["juniper → beacon"],1]]);
 });
 
 it("a group whose member changed after the view refuses, and acknowledges none of them",async()=>{
@@ -117,7 +117,7 @@ it("a group whose member changed after the view refuses, and acknowledges none o
 
 it("a large backlog stays readable: one line per pair, well under the view's 128-blocker cap",()=>{
  const r=rig();
- for(let i=0;i<200;i++)r.uncertain(["atlas","cairn","delta"][i%3],"beacon",new Date(Date.UTC(2026,9,1,0,i)).toISOString());
+ for(let i=0;i<200;i++)r.uncertain(["atlas","juniper","delta"][i%3],"beacon",new Date(Date.UTC(2026,9,1,0,i)).toISOString());
  const found=r.groups(r.host.read(r.actor()));
  expect(found.map((b:any)=>b.count)).toEqual([200,67,67,66]);
 });
