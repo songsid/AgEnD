@@ -375,7 +375,8 @@ Sharing lets nobody ask yet. The owner allows a person, an AD security group, or
 - Each row shows the person or group and "until *date*"; a group has an **AD group** tag. A person allowed before they ever used the Hub is tagged **Hasn't
   signed in to Hub yet** (還沒登入過 Hub).
 - **Revoke…** on a row: "Revoke *name*'s access? Their conversation closes."
-- **Recent questions**: who asked, when, and whether it was answered. What they asked stays in the Fleet's chat.
+- **Recent questions**: who asked, when, and whether it was answered. What they asked goes only to the shared agent's own
+  conversation (its terminal); Hub questions and answers are not posted in the Fleet chat or the agent's Discord/Telegram topic.
 - **Subscription quota** → **Show quota to people asking**: shares only a broad band (Available, Near limit,
   Exhausted, Unknown). Exact usage stays in the Fleet.
 
