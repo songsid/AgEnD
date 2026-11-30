@@ -67,12 +67,16 @@ try{
    const fits=async(name:string,el:any)=>{const g=await el.evaluate((n:HTMLElement)=>({fits:n.scrollWidth<=n.clientWidth+1,page:document.documentElement.scrollWidth<=innerWidth+1}));receipt.geometry.push({tag,name,...g});check(`${tag} ${name} fits`,g.fits&&g.page)};
    await page.goto(origin+'/ui/hub/admin?view=manage');await page.fill('#hubLogin',ADMIN.login);await page.fill('#hubPassword',`test-${ADMIN.login}`);await page.locator('.hub-signin button[type=submit]').click();
    const card=page.locator('.hub-people-index');await card.waitFor();const toggle=card.locator('input.hub-people-index-toggle');
-   if(i===0){
-    // People search still off: the box says so.
+   if(i===0||i===2){
+    // People search still off: the entry says so and opens no box (Lumen, #4652); en and zh-TW.
     await page.goto(origin+'/ui/hub/admin?view=teams');await page.locator('.hub-team-button',{hasText:c.lang==='en'?'New team':'新增團隊'}).first().click();
     await page.locator('.hub-team-head .hub-team-button',{hasText:c.lang==='en'?'Add member':'加入成員'}).click();
     const picker=page.locator('.hub-team-picker');await picker.locator('.hub-paste-open').click();await picker.locator('textarea.hub-paste-text').fill('wxming');await picker.locator('.hub-paste-find').click();
-    await picker.getByText(c.lang==='en'?/needs People search/:/需要開啟「人員搜尋」/).waitFor();await shot('paste-off',picker);
+    const offLine=picker.locator('.hub-paste-off');await offLine.waitFor();const offText=await offLine.innerText();
+    check(`${tag} off says so at the entry`,c.lang==='en'?offText.includes('needs People search')&&offText.includes('administrator'):offText.includes('需要開啟「人員搜尋」')&&offText.includes('管理員'));
+    check(`${tag} off opens no box`,!(await picker.locator('textarea.hub-paste-text').count())&&await picker.locator('.hub-paste-open').isDisabled());
+    await shot('paste-off',picker);
+    // The switch goes on later in this case; a fresh page shows the box again.
     await page.goto(origin+'/ui/hub/admin?view=manage');await card.waitFor();
    }
    if(!(await toggle.isChecked())){await toggle.click();await card.getByText(c.lang==='en'?/Last refreshed .* · 8 people/:/上次更新：.* · 8 人/).waitFor();}
@@ -96,10 +100,18 @@ try{
    receipt.geometry.push({tag,name:'radio-contrast',ratio:Math.round(ratio*100)/100});check(`${tag} an unticked radio is at least 3:1`,ratio>=3);
    await fits('team-paste-review',picker);await shot('team-paste-review',picker);
    await picker.locator('.hub-paste-possible input[type=checkbox]').first().check();await picker.locator('.hub-paste-choose input[type=radio]').first().check();
+   check(`${tag} the add button reads as joining the team`,(await picker.locator('.hub-paste-add').innerText())===(c.lang==='en'?'Add 5 people':'加入 5 人'));
    await picker.locator('.hub-paste-add').click();
    const editor=page.locator('.hub-team-editor');await page.locator('.hub-team-table').waitFor();await page.waitForTimeout(300);
    const table=await page.locator('.hub-team-table').innerText();check(`${tag} the picked people joined the draft, nothing saved yet`,['UX7-王小明','UX8-王大同','Dana Lee','UX7-林晨'].every(n=>table.includes(n))&&!table.includes('Alex Wang'));
+   const done=await picker.locator('.hub-paste-done').innerText();receipt.done=receipt.done??{};receipt.done[tag]=done;
+   check(`${tag} one line says who was and wasn't added, and to save`,c.lang==='en'?done.startsWith('Added 5. Not added: Alex, nobody-here.')&&done.endsWith('Press Save to finish.'):done.startsWith('已加入 5 人。沒有加入：Alex、nobody-here。')&&done.endsWith('按「儲存」後才會生效。'));
+   check(`${tag} the not-added are back in the box`,(await picker.locator('textarea.hub-paste-text').inputValue())==='Alex\nnobody-here');
    await fits('team-after-add',editor);await shot('team-after-add',editor);
+   // The same list again: the people now in the draft are greyed with the team's word (Lumen, #4652).
+   await picker.locator('textarea.hub-paste-text').fill('wxming\nAlex');await picker.locator('.hub-paste-find').click();await picker.locator('.hub-paste-already').waitFor();
+   check(`${tag} already in this team`,(await picker.locator('.hub-paste-already').innerText()).includes(c.lang==='en'?'Already in this team':'已在這個團隊'));
+   await fits('team-paste-already',picker);await shot('team-paste-already',picker);
    if(c.device==='desktop'&&c.theme==='light'){
     // The same box in "Let colleagues join" (the allowed list) and in a new room.
     await page.goto(origin+'/ui/hub/admin?view=manage');const step=page.locator('.hub-join-step2');await step.waitFor();

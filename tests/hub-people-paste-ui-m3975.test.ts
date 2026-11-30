@@ -96,7 +96,7 @@ it("in a team the button reads 加入 N 人, the box has no second Cancel, and t
   await type(p, "xming"); await click(p, "button.hub-paste-find");
   expect(p.root.querySelector("button.hub-paste-add")?.textContent).toBe("加入 2 人");
   await click(p, "button.hub-paste-add");
-  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("已加入 2 人。沒有加入：wang、Lee、nobody。已放回輸入框，請確認。 按「儲存」後才會生效。".replace("wang、Lee、nobody", "wang, Lee, nobody"));
+  expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("已加入 2 人。沒有加入：wang、Lee、nobody。已放回輸入框，請確認。 按「儲存」後才會生效。");
 });
 
 // Prism's #4652 controls.
