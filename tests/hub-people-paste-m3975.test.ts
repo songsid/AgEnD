@@ -87,6 +87,16 @@ describe("the places' routes take a pasted list", () => {
     (r.directory as any).resolveGrantPeople = async () => ({ ok: false, reason: "unsupported" }); await r.restartHttp();
     expect((await r.call(admin, "POST", "/hub/v1/rooms/candidates", { entries: ["x"] })).json).toEqual({ resolved: null, reason: "people-search-off" });
   });
+  it("rooms: a list costs one unit per 10 entries of the 30-a-minute bucket (Fable, #4652)", async () => {
+    r = await s3bRig(); const admin = await r.signIn("admin");
+    r.directory.searchGrantPeople = async () => ({ ok: true, people: [], truncated: false });
+    (r.directory as any).resolveGrantPeople = async (entries: readonly string[]) => ({ ok: true, rows: entries.map(entry => ({ entry, match: "none", people: [] })) });
+    await r.restartHttp();
+    const fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
+    for (let n = 0; n < 25; n++) expect((await r.call(admin, "GET", "/hub/v1/rooms/candidates?kind=person&q=Ne")).status).toBe(200);
+    expect((await r.call(admin, "POST", "/hub/v1/rooms/candidates", { entries: fifty })).status).toBe(200);   // 25 + 5 = 30
+    expect((await r.call(admin, "POST", "/hub/v1/rooms/candidates", { entries: ["one"] })).status).not.toBe(200); // 31
+  });
   it("who may ask: the owner's grant-subject search takes entries (people only); an outsider can't", async () => {
     let at = Date.now();
     r = await s3bRig({ now: () => at }); const owner = r.addPerson("olivia"), recipient = r.addPerson("alex", "Alex Chen"); r.addPerson("outsider");
@@ -111,6 +121,12 @@ describe("the places' routes take a pasted list", () => {
     (r.directory as any).resolveGrantPeople = vi.fn(async (entries: readonly string[]) => { (r!.directory as any).resolveGrantPeople = async () => ({ ok: false, reason: "unsupported" });
       return { ok: true, rows: entries.map(entry => ({ entry, match: "possible", people: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] })) }; });
     expect((await r.call(browser, "POST", path, { exposureRevision: 1, kind: "person", entries: ["alex"] })).status).not.toBe(200);
+    // Units on a fresh session: 25 searches + a 50-entry list = 30; one more is limited (Fable, #4652).
+    (r.directory as any).resolveGrantPeople = async (entries: readonly string[]) => ({ ok: true, rows: entries.map(entry => ({ entry, match: "none", people: [] })) });
+    const fresh = await r.signIn("olivia"), fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
+    for (let n = 0; n < 25; n++) expect((await r.call(fresh, "POST", path, { exposureRevision: 1, kind: "person", q: "Al" })).status).toBe(200);
+    expect((await r.call(fresh, "POST", path, { exposureRevision: 1, kind: "person", entries: fifty })).json.ok).toBe(true);
+    expect((await r.call(fresh, "POST", path, { exposureRevision: 1, kind: "person", entries: ["one"] })).status).toBe(429);
     at += 1;
   });
   it("teams: suggestions take entries for an admin or the team's lead, never for others, and count as one search", async () => {
@@ -132,5 +148,10 @@ describe("the places' routes take a pasted list", () => {
     await expect(teams.suggestions(admin, { kind: "group", entries: ["x"] })).rejects.toBeTruthy();
     await expect(teams.suggestions(admin, { kind: "person", entries: ["x"], q: "al" })).rejects.toBeTruthy();
     expect(resolve).toHaveBeenCalledTimes(2);
+    // Units for the admin: 1 so far (a 1-entry list); 2 lists of 50 (10) and 19 searches make 30; one more entry is refused.
+    const fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
+    await teams.suggestions(admin, { kind: "person", entries: fifty }); await teams.suggestions(admin, { kind: "person", entries: fifty });
+    for (let n = 0; n < 19; n++) await teams.suggestions(admin, { kind: "person", q: "Ri" });
+    await expect(teams.suggestions(admin, { kind: "person", entries: ["one"] })).rejects.toMatchObject({ code: "backpressure" });
   });
 });
