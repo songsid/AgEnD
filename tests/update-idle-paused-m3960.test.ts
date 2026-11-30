@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
-import { hasPausedMarker, writePausedMarker } from "../src/pause-marker.js";
+import { clearPausedMarker, hasPausedMarker, writePausedMarker } from "../src/pause-marker.js";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); vi.restoreAllMocks(); });
@@ -56,6 +56,28 @@ it("still counts the paused instance as busy while a wake is on its way", async 
   expect(fm.updateBusyNames()).toEqual(["sleeper"]);
   fm.wakeCoordinator = null;
   expect(fm.hubUpdateIdle()).toBe(true);
+});
+
+// Prism #4634: a cold wake clears the pause marker before its daemon exists (binary resolution, then registration), so in
+// that window the status reads stopped. The wake must still hold both checks, ahead of the stopped/crashed skip.
+it("counts a cold wake as busy in the window after it cleared the pause marker and before its daemon exists", async () => {
+  const fm = await startedFleet();
+  let finish!: () => void;
+  fm.lifecycle.wakeFlights.set("sleeper", new Promise<void>(resolve => { finish = resolve; }));
+  clearPausedMarker(fm.getInstanceDir("sleeper"));
+  expect(fm.daemons.has("sleeper")).toBe(false);
+  expect(fm.getInstanceStatus("sleeper")).toBe("stopped");
+  expect(fm.hubUpdateIdle()).toBe(false);
+  expect(fm.updateBusyNames()).toEqual(["sleeper"]);
+  // The coordinator's admission alone holds them too.
+  fm.lifecycle.wakeFlights.delete("sleeper"); finish();
+  fm.wakeCoordinator = { isWaking: (name: string) => name === "sleeper" };
+  expect(fm.hubUpdateIdle()).toBe(false);
+  expect(fm.updateBusyNames()).toEqual(["sleeper"]);
+  // Settled with no daemon (a wake that failed): stopped, not busy.
+  fm.wakeCoordinator = null;
+  expect(fm.hubUpdateIdle()).toBe(true);
+  expect(fm.updateBusyNames()).toEqual([]);
 });
 
 it("keeps a paused instance whose daemon is still live as busy until its process stops", async () => {

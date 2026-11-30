@@ -3161,6 +3161,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         || this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name) || this.hasPendingIdleGatedDelivery(name)
         || this.webChannelEchoTails.has(name)) return false;
       const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
+      // M-3960 (Prism #4634): a wake on its way is busy whatever the status reads; a cold wake clears the pause marker
+      // before its daemon exists, so the status reads stopped for that window.
+      if (this.wakeOnItsWay(name)) return false;
       const process = this.getInstanceStatus(name);
       if (process === "stopped" || process === "crashed") continue;
       if (process === "paused" && this.pausedAndAsleep(name)) continue;
@@ -3172,15 +3175,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /**
    * M-3960: a paused instance that is doing no work, for both idle checks (the Hub-requested update and Update when idle).
    * A pause persisted across a restart starts no daemon at all ("Persisted paused instance — skipping startup"): before,
-   * that read as an unknown process, counted as busy and held every idle update until it expired. A wake on its way (its
-   * lifecycle flight or the wake coordinator's) is still busy; a live daemon is asleep only once its process has stopped.
+   * that read as an unknown process, counted as busy and held every idle update until it expired. A live daemon is
+   * asleep only once its process has stopped. A wake on its way is checked first, by wakeOnItsWay().
    */
   private pausedAndAsleep(name: string): boolean {
-    if (this.lifecycle.wakeInFlight(name) || this.wakeCoordinator?.isWaking(name)) return false;
     const daemon = this.daemons.get(name);
     if (!daemon) return true;
     return ["stopped", "crashed"].includes(daemon.getProcessStatus?.() ?? "unknown");
   }
+  /** M-3960: a wake of `name` is under way: its lifecycle flight, or the wake coordinator's admission. Busy for both idle checks. */
+  private wakeOnItsWay(name: string): boolean {
+    return this.lifecycle.wakeInFlight(name) || this.wakeCoordinator?.isWaking(name) === true;
+  }
+
   private async hubUpdateCanInstall(): Promise<boolean> {
     const found = await npmForRunningInstall(); if ("reason" in found) return false;
     const { access } = await import("node:fs/promises"), { constants } = await import("node:fs");
@@ -34277,6 +34284,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if (this.restartsInFlight.has(name) || this.stopsInFlight.has(name) || this.handOffsInFlight.has(name)
           || this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name) || this.hasPendingIdleGatedDelivery(name)
           || this.webChannelEchoTails.has(name)) { out.push(this.shownInstanceName(name)); continue; }
+        if (this.wakeOnItsWay(name)) { out.push(this.shownInstanceName(name)); continue; }   // M-3960: before any status skip
         const process = this.getInstanceStatus(name);
         if (process === "stopped" || process === "crashed") continue;
         if (process === "paused" && this.pausedAndAsleep(name)) continue;
