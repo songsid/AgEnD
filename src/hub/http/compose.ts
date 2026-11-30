@@ -797,12 +797,21 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
       const close = () => { if (ended) return; ended = true; off(); offNotices(); clearInterval(heartbeat); streams.delete(close); res.end(); };
+      // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
+      // it runs. One such event still waiting in this stream's queue therefore already covers a later identical one: the
+      // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
+      // as its projection starts, so a change made during a projection is always read again.
+      const waiting = new Set<string>();
       const off = groupRooms.subscribe(event => {
         if (ended) return;
         if (event.audiencePerson && event.audiencePerson !== streamPerson) return;
         if (!event.audiencePerson && !groupRooms.interested(streamPerson, event)) return;
+        const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
+        if (key !== null && waiting.has(key)) return;
         if (++queued > 64) { close(); return; }
+        if (key !== null) waiting.add(key);
         tail = tail.then(async () => {
+          if (key !== null) waiting.delete(key);
           if (ended) return;
           const finishTiming = core.sendTiming?.start("sse.project");
           try {
