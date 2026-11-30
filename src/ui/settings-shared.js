@@ -87,9 +87,9 @@ export const FIELDS = Object.freeze({
   liveness: { keys: ["liveOn", "liveQuiet", "livePrompt", "liveCrash"], path: "defaults.task_board" },
   // Which task board news wakes an agent (fleet-level; no agent overrides it; read at every card write, so it applies at once).
   taskWakes: { keys: ["wakeComment", "wakeProgress", "wakeLeader"], path: "defaults.task_board" },
-  // M-3668: how many days after it finished a main task leaves the board (fleet-level; read at every board read).
   // Whether the person is told when a main task finishes by itself or waits for them (fleet-level; read at each write).
   taskNews: { keys: ["personNews"], path: "defaults.task_board" },
+  // M-3668: how many days after it finished a main task leaves the board (fleet-level; read at every board read).
   taskArchive: { keys: ["archiveDays"], path: "defaults.task_board" },
   concurrency: { keys: ["concurrency"], path: "fleet.spawn_concurrency" },
   stagger: { keys: ["stagger"], path: "fleet.spawn_stagger_ms" },
