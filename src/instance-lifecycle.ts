@@ -2279,6 +2279,11 @@ export class InstanceLifecycle {
     }
   }
 
+  /** M-3960: a wake of `name` is under way (joined by any later wake until it settles). */
+  wakeInFlight(name: string): boolean {
+    return this.wakeFlights.has(name);
+  }
+
   isPaused(name: string): boolean {
     return this.daemons.get(name)?.isPaused ?? hasPausedMarker(this.ctx.getInstanceDir(name));
   }

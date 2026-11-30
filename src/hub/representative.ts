@@ -18,6 +18,7 @@ import { canonicalArguments, messageContentDigest, personKeyString, sha256 } fro
 import { HubFileRefusal, type HubMemberFiles } from "./member/attachments.js";
 import { questionContextDigest, type HubMemberJournal, type HubRestrictedOutbox } from "./member-journal.js";
 import { answerSchema, questionSchema } from "./protocol.js";
+import { receiptForPeer } from "./receipt-reason.js";
 import { buttonsDigest, prepareHubAnswerButtons } from "./buttons-model.js";
 import { HubProtocolError, plain, validated } from "./validation.js";
 import type { HubAnswer, HubAuthorizationLease, HubAuthorizationRequest, HubQuestion, HubReceipt, HubServerFrame, HubMemberFrame } from "./types.js";
@@ -80,6 +81,8 @@ export interface HubRepresentativeLink {
 export interface HubRepresentativeDelivery {
   agent: string; correlationId: string; text: string;
   contactLimit?: boolean;
+  /** Original question prefix for the existing reply guard reminder, never a routing proof. */
+  replyQuestionBeginning?: string;
   /** G: immutable accepted identity only; never a live turn or permission. */
   acceptedHubRequest?: HubRequestSnapshotV1;
   /** M-3122: internal room-only generation; a daemon confirms the actual input independently of IPC acceptance. */
@@ -343,7 +346,7 @@ export class HubRepresentativeExecution {
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
       handed = await this.options.deliver({
-        agent: row.agent, correlationId: cid, text,
+        agent: row.agent, correlationId: cid, text, replyQuestionBeginning: question.text.slice(0,320),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         contactLimit: this.options.localExposure(row.exposure_id)?.contactLimit !== false,
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
@@ -368,7 +371,10 @@ export class HubRepresentativeExecution {
     }
     if (handed) return; // already answering (the report overtook the hand-off result)
     if (state === "input") this.uncertain(row, new Error("the hand-off after the input intent did not complete"));
-    else if (state === "dispatching") this.hold(row, "unavailable");
+    else if (state === "dispatching") {
+      this.options.journal.failBeforeInput(row.message_id);
+      this.hold(row, "unavailable"); this.pushReceipts();
+    }
   }
 
   /** The fleet's last step before input (at the connected hand-off): consent and lifecycle again, the begin lease, spent at once. */
@@ -469,7 +475,7 @@ export class HubRepresentativeExecution {
       evidenced = true;
       const journal = this.options.journal;
       // The agent's own report is the evidence that the question reached it and was taken up.
-      journal.recordEvidence(row.message_id, "delivered");
+      journal.confirmDelivery(row.message_id);
       journal.recordEvidence(row.message_id, "consumed");
       // F: buttons/poll join here (their payload field and buttonsDigest into messageContentDigest).
       // Freeze the answer's id, bytes and digest before asking for the release lease for exactly them.
@@ -499,7 +505,7 @@ export class HubRepresentativeExecution {
         this.options.audit({ action: "representative.answered", result: "completed", messageId: row.message_id, exposureId: row.exposure_id }, this.options.db);
       }).immediate();
       this.pushReceipts();
-      return { ok: true, message: "Delivered to the Hub asker." };
+      return { ok: true, message: "Delivered to the Hub asker.",confirmed:{messageId:row.message_id,correlationId:row.cid!} };
     } catch (err) {
       const code = err instanceof HubProtocolError ? err.code : "uncertain";
       if (!saved && !evidenced && err instanceof HubButtonRefusal) {
@@ -531,13 +537,20 @@ export class HubRepresentativeExecution {
       for (;;) {
         const page = this.options.journal.unackedReceipts({});
         if (!page.receipts.length) return;
-        for (const receipt of page.receipts) {
+        for (const savedReceipt of page.receipts) {
+          const receipt=receiptForPeer(savedReceipt,link.features??new Set(),this.finishedWithoutAnswer(savedReceipt.messageId));
           const reply = await link.exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: receipt }, "receipt");
           if (reply.type !== "receipt" || canonicalArguments(reply.payload) !== canonicalArguments(receipt)) throw new HubProtocolError("conflict");
           this.options.journal.acknowledge(receipt as HubReceipt);
         }
       }
     }).catch((err: unknown) => this.options.log("info", "Hub receipts wait for the next handshake", { err: String(err) }));
+  }
+
+  /** Durable local outcome only, also used when replaying receipt metadata at the reconnect barrier. */
+  finishedWithoutAnswer(messageId:string):boolean {
+    const row=this.row("message_id",messageId);
+    return row?.reason==="finished-without-answer";
   }
 
   private question(row: Row): HubQuestion {
@@ -574,6 +587,27 @@ export class HubRepresentativeExecution {
     this.uncertain(row, new Error("the agent's pane did not take the question"));
   }
 
+  /** Current daemon confirmed pane submission, not merely IPC queue acceptance. */
+  delivered(agent:string,correlationId:string):void {
+    if(this.closed)return;const row=this.row("cid",correlationId);
+    if(!row||row.agent!==agent||!["input","delivered"].includes(row.state)||!this.currentFor(row))return;
+    if(this.options.journal.confirmDelivery(row.message_id))this.pushReceipts();
+  }
+
+  /** Current daemon proved this turn ended (or proved no turn survives a restart). No answer is fabricated or replayed. */
+  turnEnded(agent: string, correlationId: string | null): void {
+    if (this.closed) return;
+    const rows = correlationId ? [this.row("cid", correlationId)].filter((r): r is Row => !!r)
+      : this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE agent=? AND state IN ('input','delivered','held')").all(agent) as Row[];
+    for (const row of rows) {
+      if (row.agent !== agent || !["input", "delivered", "held"].includes(row.state) || row.answer
+        || row.state === "held" && row.reason !== "uncertain") continue;
+      const receipt = this.options.journal.finishWithoutAnswer(row.message_id);
+      if (!receipt) continue;
+      this.hold(row, "finished-without-answer");
+    }
+    this.pushReceipts(); this.pump();
+  }
   /** Off / withdraw / revoke / link replacement for one message: its correlation id stops being live at once. */
   fence(messageId: string, reasonCode = "revoked"): void {
     const row = this.row("message_id", messageId);

@@ -20,6 +20,7 @@ import type { HubTx } from "./types.js";
 import { HubProtocolError, scalarString, validated } from "./validation.js";
 import { messageContentDigest, personKeyString } from "./identity.js";
 import { HUB_ASKER_NAME_CAPABILITY, HUB_LIMITS, answerSchema } from "./protocol.js";
+import { receiptForPeer } from "./receipt-reason.js";
 import type { HubAttachmentChunk, HubAttachmentRef } from "./types.js";
 import type { HubAttachmentStore } from "./attachments/store.js";
 import { isInlineImage } from "./attachments/limits.js";
@@ -391,6 +392,17 @@ export class HubRoomsService {
     return (await this.readPage(ctx, roomId, after, sessionKey)).entries;
   }
 
+  /**
+   * M-3955: one message of the room, for its asker's live event stream. A stream's projection is not a poll: the Hub sends
+   * it when the room changed, one at a time per stream, so it is not charged to the session's polling allowance (a burst
+   * of sends used that up and closed the stream). Every other fence is readPage's: both people and the grant re-checked,
+   * the same single-row selection, nothing retained.
+   */
+  async readStreamMessage(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
+    this.core.check();
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId });
+  }
+
   /** Keep the HTTP room projection under the same physical-work and disclosure fences as its history. */
   async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (!Number.isSafeInteger(after) || after < 0) throw new HubProtocolError("invalid");
@@ -618,7 +630,7 @@ export class HubRoomsService {
     if (first.reason_code === "owner-declined") throw new HubProtocolError("denied");
     if (first.answer_id) {
       if (first.answer_id !== a.answerId || first.answer_digest !== a.contentDigest) throw new HubProtocolError("conflict");
-      return { ...receiptOf(first), contentDigest: first.content_digest, stage: "answered", sequence: Math.max(1, first.member_sequence) };
+      return receiptForPeer({ ...receiptOf(first), contentDigest: first.content_digest, stage: "answered", sequence: Math.max(1, first.member_sequence) },link.features);
     }
     const permit = await this.policy.operation(first, link);
     if (!link.current()) throw new HubProtocolError("stale");
@@ -697,8 +709,8 @@ export class HubRoomsService {
       const rows = db.prepare("SELECT * FROM hub_receipts WHERE fleet_id=? AND sequence>? ORDER BY sequence LIMIT 129").all(link.fleetId, input.afterReceiptSequence) as
         { sequence: number; message_id: string; content_digest: string; stage: HubReceipt["stage"]; at: number; member_delivery_id: string | null; reason_code: string | null }[];
       const page = rows.slice(0, 128);
-      return { receipts: page.map((r) => ({ messageId: r.message_id, contentDigest: r.content_digest, stage: r.stage, sequence: r.sequence, at: r.at,
-        ...(r.member_delivery_id ? { memberDeliveryId: r.member_delivery_id } : {}), ...(r.reason_code ? { reasonCode: r.reason_code } : {}) })),
+      return { receipts: page.map((r) => receiptForPeer({ messageId: r.message_id, contentDigest: r.content_digest, stage: r.stage, sequence: r.sequence, at: r.at,
+        ...(r.member_delivery_id ? { memberDeliveryId: r.member_delivery_id } : {}), ...(r.reason_code ? { reasonCode: r.reason_code } : {}) },link.features)),
         nextReceiptSequence: page.length ? page[page.length - 1]!.sequence : input.afterReceiptSequence, more: rows.length > 128 };
     });
   }

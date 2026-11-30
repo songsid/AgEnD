@@ -1,3 +1,4 @@
+import { HubReplyInputs, hubReplyRecoveryPrompt, type HubReplyRoute } from "./hub-reply-route.js";
 import {RequestContextPendingReplies, type PendingReplyDelivery} from "./request-context-reply-pending.js";
 import {expandCompositeCall as expandReplyWaitCall} from "./channel/mcp-tools.js";
 import { RequestContextHelperAdmission } from "./request-context-helper.js";
@@ -1470,7 +1471,7 @@ const FLEET_RESPONSE_TYPES = new Set([
 ]);
 
 /** M-3660: the Hub question a pane is answering as its own turn. `restored`: taken up again after a daemon restart. */
-interface HubAnswerTurn { correlationId: string; contactLimit: boolean; sawWorking: boolean; restored: boolean }
+interface HubAnswerTurn { correlationId: string; contactLimit: boolean; sawWorking: boolean; restored: boolean; failed?: boolean; startedAt?: number }
 /** null: no record (no turn). "unknown": a record that cannot be read or makes no sense — a turn may be running. */
 function readHubAnswerTurn(file: string): HubAnswerTurn | null | "unknown" {
   let text: string;
@@ -1832,6 +1833,28 @@ export class Daemon extends EventEmitter {
   // It also supplies the older dead-MCP/malformed-call recovery paths, so those
   // paths cannot disagree about whether the turn already spoke to the channel.
   private turnReplyGuard = new TurnReplyGuard();
+  private _hubReplyInputs?: HubReplyInputs;
+  private get hubReplyInputs():HubReplyInputs {return this._hubReplyInputs??=new HubReplyInputs(()=>JSON.stringify([this.bootId,this.spawnGeneration,this.launchFenceEpoch,this.deliveryEpoch]));}
+  /** Same-process accepted Hub delivery owner only; never dispatched as a tool or metadata command. */
+  registerHubReplyInput(id:string,accepted:import("./request-hub-context.js").HubRequestSnapshotV1,cid:string,body:string,questionBeginning:string):void {
+    if(accepted.destination.agent!==this.name)throw Error("Hub reply destination changed");
+    this.hubReplyInputs.register(id,accepted,cid,body,questionBeginning);
+  }
+  releaseHubReplyInput(id:string):void {this.hubReplyInputs.release(id);}
+  hubReplyTarget(snapshot:RequestContextTurnSnapshot):Readonly<TurnReplyTarget>|null {return this.hubReplyInputs.targetForContext(snapshot);}
+  /** Capture the exact obligation before awaiting the Hub's answer ACK. */
+  captureHubReplyCompletion(cid:string,recordsAttempt=true):((outcome:import("./hub-report-target.js").HubReportOutcome)=>void)|null {
+    const route=this.hubReplyInputs.routeForCid(cid);if(!route)return null;
+    if(recordsAttempt)this.hubReplyInputs.attempt(route);
+    const turn=this.turnReplyGuard.snapshot();
+    const attempt=turn?.target.hubRoute?.binding===route.binding?this.turnReplyGuard.beginToolAttempt(recordsAttempt,recordsAttempt):null;
+    return outcome=>{if(this.hubReplyInputs.current(route)){
+      const confirmed=outcome.ok&&outcome.confirmed?.messageId===route.messageId&&outcome.confirmed.correlationId===route.correlationId;
+      if(confirmed){this.hubReplyInputs.attempt(route);this.hubReplyInputs.confirm(route);}else if(!outcome.ok&&recordsAttempt)this.hubReplyInputs.fail(route);
+      if(attempt&&(confirmed||!outcome.ok&&recordsAttempt))this.turnReplyGuard.settleToolAttempt(confirmed?{...attempt,reply:true,completionAction:true}:attempt,confirmed);
+    }};
+  }
+
   /** #1510: turn boundaries from the CLI's transcript, for a backend whose guard reads its turn end there. */
   private transcriptTurns = new TranscriptTurnLedger();
   /** #1641: when this launch's transcript monitor last read anything (a turn boundary, a tool, assistant text); performance.now(). */
@@ -3023,7 +3046,9 @@ export class Daemon extends EventEmitter {
     // finished turn can never resume after a later restart. reset() is
     // deliberately NOT hooked: stop/spawn abandon the in-memory turn while
     // the on-disk interruption must survive for the resume gate.
-    this.turnReplyGuard.onComplete = () => {
+    this.turnReplyGuard.onComplete = completed => {
+      const route=completed?.target?.hubRoute;
+      if(route){this.hubReplyInputs.release(route.binding);this.endHubAnswerTurn(route.correlationId);}
       this.replyDraft.reset();
       clearInFlightTurnMarker(this.instanceDir);
       this.publishWorkingState("turn_closed");
@@ -5594,6 +5619,7 @@ export class Daemon extends EventEmitter {
     const message = this.resolveErrorMessage(pane, ep);
     this.logger.warn({ errorType: ep.type, action: ep.action }, `PTY error detected: ${message}`);
     this.lastErrorEpisode = { key, pattern: ep.pattern, pane, spawn: this.spawnGeneration, fence: this.launchFenceEpoch };
+    this.noteHubAnswerFailure();
     const { notice: noticeOf, ...rest } = ep;
     const notice = noticeOf ? this.resolveErrorNotice(pane, ep, noticeOf) : undefined;
     this.emit("pty_error", { name: this.name, ...rest, message, ...(notice ? { notice } : {}) });
@@ -5670,6 +5696,7 @@ export class Daemon extends EventEmitter {
     // FleetManager calls this synchronously before sendEscape. Cancel only the
     // current human turn; leave already-forwarded tool requests to settle.
     this.recoveryCancelled = true;
+    this.noteHubAnswerFailure();
     this.turnReplyGuard.cancelByUser();
     this.replyDraft.reset();
     // #1241: a cancelled turn never confirms — its next edge completes it as
@@ -6742,7 +6769,9 @@ export class Daemon extends EventEmitter {
       void this.wake().then(() => {
         if (!current()) { this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
         const inputId=this.requestContextLifecycle&&isHubQuestionMeta(meta)&&typeof msg.request_context_input_id==="string"?msg.request_context_input_id:undefined;
-        if(inputId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId);
+        const hubReplyId=typeof msg.hub_reply_input_id==="string"?msg.hub_reply_input_id:undefined;
+        if(hubReplyId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId);
+        else if(inputId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId);
         else this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch);
       }).catch(err => {
         this.deferDurableDelivery(meta, `target wake failed before pane submission: ${(err as Error).message}`);
@@ -7275,7 +7304,7 @@ export class Daemon extends EventEmitter {
    * message can arrive mid-turn and sit queued, and marking at arrival would let
    * the PREVIOUS turn's idle edge consume (and reset) the new turn's state.
    */
-  private markTurnStarted(meta: Record<string, string>, deliveredText: string, deliveryEpoch = this.deliveryEpoch, queuedHandoff = false, verdict?:DeliveryVerdict): void {
+  private markTurnStarted(meta: Record<string, string>, deliveredText: string, deliveryEpoch = this.deliveryEpoch, queuedHandoff = false, verdict?:DeliveryVerdict, hubReply?:Readonly<HubReplyRoute>): void {
     // Cancel may have interrupted an in-flight paste before its promise settled.
     // Its late success must not re-arm the turn that the user just cancelled.
     if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
@@ -7290,7 +7319,9 @@ export class Daemon extends EventEmitter {
     // fleet's web-only sink), but it is a person waiting for an answer all the
     // same: the guard arms for it (alpha.2).
     const requestContext = this.requestContextTurnSnapshot();
-    const ownedReplyTarget=requestContext?this.requestContextLifecycle?.replyTarget?.(requestContext):null;
+    const ownedReplyTarget=hubReply&&!queuedHandoff?this.hubReplyInputs.target(hubReply):requestContext?this.requestContextLifecycle?.replyTarget?.(requestContext):null;
+    const prior=this.turnReplyGuard?.snapshot();
+    if(prior&&(ownedReplyTarget?.hubRoute||prior.target?.hubRoute)&&prior.target?.hubRoute?.binding!==ownedReplyTarget?.hubRoute?.binding)this.turnReplyGuard.complete(prior.generation);
     if (!turnExpectsPersonReply(meta) && !ownedReplyTarget) {
       this.logger.debug({
         source: meta.source || null,
@@ -7320,7 +7351,12 @@ export class Daemon extends EventEmitter {
       const route=this.captureRequestContextReplyRoute(requestContext);
       if(route)verdict.pendingReply.arm(route);else verdict.pendingReply.refuse();
     }
+    if(hubReply&&this.hubReplyInputs.attempted(hubReply)){
+      const attempt=this.turnReplyGuard.beginToolAttempt(true,true);
+      if(this.hubReplyInputs.answered(hubReply)||this.hubReplyInputs.failed(hubReply))this.turnReplyGuard.settleToolAttempt(attempt,this.hubReplyInputs.answered(hubReply));
+    }
     const armed = this.turnReplyGuard.snapshot()!;
+    if(hubReply&&this.hubReplyInputs.current(hubReply))this.broadcastFleetMessage({type:"hub_question_delivered",correlationId:hubReply.correlationId});
     this.workingTurnDelivery = { generation: armed.generation, deliveryId: meta.delivery_id || null };
     this.workingTurnRequestContext = requestContext ? { generation: armed.generation, snapshot: requestContext } : null;
     this.publishWorkingState("turn_started");
@@ -7335,7 +7371,7 @@ export class Daemon extends EventEmitter {
     // writing a marker would re-inject a continuation for a finished turn.
     // #3030: a message only queued in the busy CLI has not started a turn: the interrupted turn is still the running one,
     // and a queued message lost to a restart is the hand-off record's to redeliver, not a continuation's.
-    if (!this.nativePaneLifecycle && !meta.resumedContinuationOf && !armed.completionDelivered && !queuedHandoff) {
+    if (!armed.target.hubRoute && !this.nativePaneLifecycle && !meta.resumedContinuationOf && !armed.completionDelivered && !queuedHandoff) {
       const resumeBackend = this.config.backend ?? this.backend?.binaryName ?? this.runtimeIdentity?.backend;
       const resumeCwd = this.config.working_directory ?? "";
       writeInFlightTurnMarker(this.instanceDir, {
@@ -7540,7 +7576,7 @@ export class Daemon extends EventEmitter {
     // Claude sometimes prints a broken XML tool call as plain text and returns
     // idle without ever invoking `reply`. This is independent of MCP liveness:
     // the model malformed the call before the server could receive it.
-    if (this.isClaudeCodeBackend() && pane) {
+    if (!turn.target.hubRoute && this.isClaudeCodeBackend() && pane) {
       const malformed = detectMalformedClaudeToolCall(pane, { inboundMarker: turn.target.inboundMarker });
       if (malformed) {
         const stale = malformed.signature === this.lastMalformedToolCallSignature;
@@ -7579,7 +7615,7 @@ export class Daemon extends EventEmitter {
     // Preserve the dead-MCP proxy path and its explicit opt-in. Any verified
     // outbound action suppresses a duplicate proxy; only a delivered
     // human-facing channel action satisfies the completion guard below.
-    if (!turn.outboundDelivered && this.config.mcp_proxy_reply === true
+    if (!turn.target.hubRoute && !turn.outboundDelivered && this.config.mcp_proxy_reply === true
       && (this.nativePaneLifecycle ? this.nativePaneLifecycle.mcpProof() === "dead" : mcpServerState(this.instanceDir).state === "dead")) {
       this.turnReplyGuard.complete(turn.generation);
       void this.sendProxyReply(pane, turn.target);
@@ -7750,12 +7786,18 @@ export class Daemon extends EventEmitter {
     this.endHubAnswerTurn();
     if (correlationId === undefined) return;
     // Throws when the turn cannot be recorded: the question is then not written, and its delivery fails (reported).
-    this.setHubAnswerTurn({ correlationId, contactLimit, sawWorking: false, restored: false });
+    this.setHubAnswerTurn({ correlationId, contactLimit, sawWorking: false, restored: false, startedAt: Date.now() });
     this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit });
   }
-  private endHubAnswerTurn(): void {
+  /** Fresh current-source error or explicit cancel is turn evidence, but the next input still needs a proven idle pane. */
+  private noteHubAnswerFailure(at?: number): void {
     const turn = this.hubAnswerTurn;
-    if (!turn) return;
+    if (at !== undefined && (!Number.isFinite(at) || turn?.startedAt === undefined || at < turn.startedAt)) return;
+    if (turn) { turn.failed = true; turn.sawWorking = true; if(this.instanceState==="idle")this.noteTurnEdge("idle"); }
+  }
+  private endHubAnswerTurn(expectedCid?:string): void {
+    const turn = this.hubAnswerTurn;
+    if (!turn || expectedCid!==undefined&&turn.correlationId!==expectedCid) return;
     this.setHubAnswerTurn(null);
     this.broadcastFleetMessage({ type: "hub_question_turn_ended", correlationId: turn.correlationId });
   }
@@ -7814,9 +7856,10 @@ export class Daemon extends EventEmitter {
       // working edge AND transcript activity since it, so a flicker leaves the turn running until real work then idle) —
       // or, taken up again after a daemon restart, on the first idle edge.
       const hubTurn = this.hubAnswerTurn;
-      if (hubTurn?.sawWorking && (realWork || hubTurn.restored)) this.endHubAnswerTurn();
+      const guardedHub=this.turnReplyGuard?.snapshot()?.target?.hubRoute;
+      if (hubTurn?.sawWorking && (realWork || hubTurn.restored || hubTurn.failed) && guardedHub?.correlationId!==hubTurn.correlationId) this.endHubAnswerTurn();
       else if (!hubTurn) this.resolveUnknownHubAnswerTurn();   // an unreadable record: the pane is idle now, nothing runs
-      if(turn&&realWork&&roomGeneration&&roomGeneration===this.roomConversationGeneration()&&roomInputEpoch===this.hubRoomInputEpoch)
+      if(!guardedHub&&turn&&realWork&&roomGeneration&&roomGeneration===this.roomConversationGeneration()&&roomInputEpoch===this.hubRoomInputEpoch)
         this.broadcastFleetMessage({type:"hub_room_turn_ended",generation:roomGeneration,turn:`${this.hubRoomTurnBoot}:${++this.hubRoomTurnSequence}`});
       if (!turn || turn.messaged || !turn.text.trim() || !this.turnEvidence()) return;
       this.broadcastFleetMessage({ type: "turn_ended", instanceName: this.name, startedAt: turn.startedAt, text: turn.text.slice(-4000) });
@@ -7905,6 +7948,7 @@ export class Daemon extends EventEmitter {
       if (this.transcriptMonitor === monitor && owner === launchIdentity(this.interactionOwner())) this.resetInboundPresentation();
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
+    monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&owner===launchIdentity(this.interactionOwner()))this.noteHubAnswerFailure(at);});
     // M-3239: the turn as the transcript tells it — progress for the board's quiet clock, and the question a turn ends on.
     const mine = () => this.transcriptMonitor === monitor;
     monitor.on("tool_use", (name: string, input: unknown) => { if (mine()) { this.hubRoomTranscriptActivity++;this.turnWatch.tool(name, input, Date.now()); this.reportTurnActivity(); } });
@@ -8027,16 +8071,24 @@ export class Daemon extends EventEmitter {
           });
           return;
         }
-        let prompt = REPLY_RECOVERY_PROMPT;
-        try { prompt = this.replyDraft.recoveryPrompt(current, REPLY_RECOVERY_PROMPT); }
+        let prompt = current.target?.hubRoute?hubReplyRecoveryPrompt(current.target.hubRoute):REPLY_RECOVERY_PROMPT;
+        try { if(!current.target?.hubRoute)prompt = this.replyDraft.recoveryPrompt(current, REPLY_RECOVERY_PROMPT); }
         catch { /* Draft evidence is best-effort; keep the existing generic recovery. */ }
+        const recoveryRoute = current.target?.hubRoute;
         const recoveryText = parent && this.requestContextLifecycle ? `[agend-request-input:${recoveryInputId}]\n${prompt}` : prompt;
         const delivered = await this.deliverMessage(recoveryText, undefined, {
           deliveryEpoch,
+          ...(recoveryRoute ? { hubReplyRecovery: () => {
+            const latest = this.currentReplyRecovery(turn.generation, deliveryEpoch);
+            return !!latest && !latest.completionDelivered && latest.target?.hubRoute === recoveryRoute
+              && this.hubReplyInputs.current(recoveryRoute);
+          } } : {}),
           ...(parent ? { requestContextRecovery: { inputId: recoveryInputId, parent,
             current: () => !!this.currentReplyRecovery(turn.generation, deliveryEpoch) } } : {}),
         });
-        if (!this.currentReplyRecovery(turn.generation, deliveryEpoch)) return;
+        const after = this.currentReplyRecovery(turn.generation, deliveryEpoch);
+        if (!after) return;
+        if (after.completionDelivered) { this.turnReplyGuard.complete(turn.generation); return; }
         if (!delivered) {
           this.turnReplyGuard.complete(turn.generation);
           this.reportUnrecoveredReplyDrop(turn, "recovery_prompt_delivery_failed");
@@ -8152,7 +8204,7 @@ export class Daemon extends EventEmitter {
   ): Promise<boolean> {
     // System proxy text has no originating call lease. Until its final-output generation proof is
     // installed, it cannot borrow a live turn or lastChat; proven-parent model recovery uses C instead.
-    if(this.requestContextLifecycle)return Promise.resolve(false);
+    if(target?.hubRoute||this.requestContextLifecycle)return Promise.resolve(false);
     const args: Record<string, unknown> = { text: body };
     const chatId = target?.chatId ?? this.lastChatId;
     const threadId = target?.threadId ?? this.lastThreadId;
@@ -9377,7 +9429,10 @@ export class Daemon extends EventEmitter {
     _targetSession?: string,
     deliveryEpoch = this.deliveryEpoch,
     requestContextInputId?:string,
+    hubReplyInputId?:string,
   ): void {
+    const ownedHubReply=this.hubReplyInputs.capture(hubReplyInputId,content,meta);
+    if(hubReplyInputId&&!ownedHubReply){this.logger.warn("Hub reply input unavailable or already submitted");return;}
     if(requestContextInputId&&!/^hub-input:[a-f0-9-]{36}$/.test(requestContextInputId))throw Error("Hub request input id is unavailable");
     if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
       this.logger.info("Pending channel delivery dropped by user cancel");
@@ -9512,7 +9567,7 @@ export class Daemon extends EventEmitter {
         if (sent) {
           delivered = true;
           this.finishDurableSubmission(durable, verdict);
-          this.markTurnStarted(meta, formatted, deliveryEpoch, !!verdict.handoff, verdict);
+          this.markTurnStarted(meta, formatted, deliveryEpoch, !!verdict.handoff, verdict, ownedHubReply??undefined);
         } else if (durableAttempt && verdict.paneWriteStarted) {
           this.finishDurableDelivery(durable, "uncertain", `${verdict.phase ?? "post-submit"}:${verdict.proof ?? "unproven"}`, verdict);
         } else if (durableAttempt && verdict.durableBeginCommitted) {
@@ -9542,6 +9597,7 @@ export class Daemon extends EventEmitter {
         else throw err;
         this.logger.warn({ err: (err as Error).message }, "Durable pane delivery deferred after exception");
       } finally {
+        if(ownedHubReply&&!delivered)this.hubReplyInputs.release(ownedHubReply.binding);
         this.finishHumanReceipt(meta, verdict);
         if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--;
@@ -9595,6 +9651,8 @@ export class Daemon extends EventEmitter {
       /** Server-owned registered recovery/input key only; never derived from the text or correlation. */
       requestContextInputId?: string;
       requestContextRecovery?: { inputId: string; parent: RequestContextTurnSnapshot; current: () => boolean };
+      /** Internal exact-guard continuation; never supplied by inbound metadata. Keeps its existing Hub turn marker. */
+      hubReplyRecovery?: () => boolean;
       /** Board 003648ac: just before each paste of this message (after every wait and fence), synchronously. */
       beforePaneWrite?: () => void;
       /**
@@ -9609,7 +9667,8 @@ export class Daemon extends EventEmitter {
     const verdict = opts?.verdict ?? { reached: false };
     if (opts?.durableAttempt) verdict.durableAttempt = true;
     const cancelled = () => (opts?.deliveryEpoch !== undefined && !this.isDeliveryEpochCurrent(opts.deliveryEpoch))
-      || (!!opts?.roomContextGeneration && opts.roomContextGeneration !== this.roomConversationGeneration());
+      || (!!opts?.roomContextGeneration && opts.roomContextGeneration !== this.roomConversationGeneration())
+      || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery());
     if (cancelled() || this.stormWindow?.isStopped()) return false;
     const admittedReceiptId=opts?.humanMeta?.verification_id??opts?.humanVerificationId;
     const admittedInputId=opts?.requestContextInputId??(admittedReceiptId?`human:${admittedReceiptId}`:opts?.durableAttempt?`delivery:${opts.durableAttempt.deliveryId}:${opts.durableAttempt.attemptNo}`:null);
@@ -9843,6 +9902,7 @@ export class Daemon extends EventEmitter {
           opts?.humanVerificationId,
           // M-3660: written into an idle pane, so whatever Hub answer turn ran is over; a Hub question begins its own.
           (wireText) => {
+            if (cancelled()) throw new Error("Delivery continuation is no longer current");
             const receiptId = opts?.humanMeta?.verification_id ?? opts?.humanVerificationId;
             const inputId = opts?.requestContextInputId ?? (receiptId ? `human:${receiptId}` : opts?.durableAttempt
               ? `delivery:${opts.durableAttempt.deliveryId}:${opts.durableAttempt.attemptNo}` : null);
@@ -9855,11 +9915,12 @@ export class Daemon extends EventEmitter {
               const humanId=opts?.humanMeta?.human_receipt_id;
               if(humanId && verdict.pendingReply)this.requestContextHumanReplies.set(humanId,{pending:verdict.pendingReply,accepted:false});
             }
-            if (!handingOffToNativeQueue) this.hubAnswerTurnBegins(opts?.hubQuestion, opts?.hubContactLimit !== false);
+            if (!handingOffToNativeQueue && !opts?.hubReplyRecovery) this.hubAnswerTurnBegins(opts?.hubQuestion, opts?.hubContactLimit !== false);
             opts?.beforePaneWrite?.();
           },
           opts?.lookBeforePaneWrite,
           opts?.humanMeta,
+          !!opts?.hubReplyRecovery,
         );
         if (written === false && newlyBound && this.nativePaneLifecycle?.lastInputWasNotSent?.()) {
           const owner = this.requestContextOwner();
@@ -11828,6 +11889,8 @@ export class Daemon extends EventEmitter {
     // Board 907c7899: awaited each attempt after its last capture, begin and fence; the fence is asked again after it.
     lookBeforePaste?: () => Promise<void>,
     humanMeta?: Record<string, string>,
+    /** Carry this internal continuation's currentness through every Enter, including on tmux. */
+    hubReplyRecovery = false,
     // "handoff-box-unread": a hand-off's last capture had no readable box — nothing begun or written (#1169).
   ): Promise<boolean | KiroPendingDelivery | "handoff-box-unread" | "pane-in-mode"> {
     if (humanMeta?.human_prepare_token) {
@@ -11886,8 +11949,9 @@ export class Daemon extends EventEmitter {
     const steerCurrent = () => (!stillCurrent || stillCurrent()) && !this.deliveryWritesStopping
       && this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite;
     // Alpha (S-36, Prism #2989 P2): a NATIVE pane keeps #2958's pre-paste owner fence through the initial Enter and every
-    // retry Enter (a pane replaced while the paste awaits never takes this delivery's Enter); a tmux pane follows main.
-    const nativeOwner = this.nativePaneLifecycle ? steerCurrent : undefined;
+    // retry Enter (a pane replaced while the paste awaits never takes this delivery's Enter). An exact Hub reply
+    // recovery keeps that same caller fence on tmux too: an ACK or cancellation during paste-settle retires its Enter.
+    const nativeOwner = this.nativePaneLifecycle || hubReplyRecovery ? steerCurrent : undefined;
     // Bug A: paste with backoff. Transient failures are usually a stale window id
     // after a crash/respawn — recover by name and retry (max 3 attempts, 2s apart).
     const maxAttempts = 3;
@@ -12140,7 +12204,7 @@ export class Daemon extends EventEmitter {
           verdict.phase = "submit-enter";
           // The merge of #2957/M-2290 (main) and the alpha's native holds: a tmux mode, a recognised dialog on a Linux pane,
           // and each native safety check say which.
-          verdict.proof = inputHeld === "pane-in-mode" ? "pane-in-mode-held" : nativeOwner ? `native-input-${inputHeld}`
+          verdict.proof = inputHeld === "pane-in-mode" ? "pane-in-mode-held" : this.nativePaneLifecycle ? `native-input-${inputHeld}`
             : inputHeld === "dialog" ? "dialog-on-pane" : `input-held-${inputHeld}`;
           return false;
         }
@@ -13337,8 +13401,9 @@ export class Daemon extends EventEmitter {
     // an unmapped socket is retained for legacy/tests where mcp_ready was not
     // observed before the first tool call.
     const sourceSession = peer ? this.name : socket ? this.socketSessionNames.get(socket) : undefined;
+    const hubObligation=!!this.turnReplyGuard?.snapshot()?.target?.hubRoute;
     const replyAttempt = TURN_OUTBOUND_TOOLS.has(tool) && (!sourceSession || sourceSession === this.name)
-      ? this.turnReplyGuard.beginToolAttempt(tool === "reply", TURN_COMPLETION_TOOLS.has(tool))
+      ? this.turnReplyGuard.beginToolAttempt(!hubObligation && tool === "reply", !hubObligation && TURN_COMPLETION_TOOLS.has(tool))
       : null;
 
     // For now, log and respond. Full adapter routing will be wired in fleet manager.

@@ -144,6 +144,19 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 - 程式碼：`src/config.ts:284-293`；`src/web-api.ts`（`/ui/needs/ack`）；`src/daemon.ts:1564`、`:2071`、`:9888`。
 - 相關決議與議題：—
 
+## 依請求核准聯絡（設定 →「存取與安全」）
+
+「依請求核准聯絡」卡片：一次核准只涵蓋這個請求接下來的聯絡。在還不能開啟的版本（2.4.0），從未開啟過的卡片只顯示這件事，以及「開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。」沒有清單、沒有按鈕，不需要做任何事。
+
+等到可以開啟的版本，卡片會列出開啟前要等的項目：
+- **AgEnD 無法確認是否送達的先前訊息**（結果為「不明」的送達：文字已到 Agent 的視窗，但無法證明 Agent 已接收；不會重送）。每組 `A → B` 一列，顯示則數和最近時間，最新的在前；有「全部確認已看過（N 則）」和每組的「確認已看過」；超過 32 組時另有「另外 N 組」一列。確認已看過只是記錄你看過了，不會把訊息標成已送達，也不會重送。同一組的訊息一起確認；期間有任何變動就一則都不確認。Agent 傳給自己的訊息（例如自己的排程）和 AgEnD 自己的運作通知（送達結果、工作復原、Kiro／MCP 問題）不算在內；任務板通知和 Agent 之間的訊息仍算。
+- **忙碌的 Agent**，並說明各自在做什麼（正在回覆、無法確認上一段對話已結束、等待工具結果、還有排隊中的訊息、啟動中／停止中）；未在執行的 Agent 另列一行：啟動它，或確認不需要它。
+
+- 能做什麼：確認已看過先前的結果（擁有者，經設定確認）；重新檢查。
+- 不能做什麼：在 2.4.0 開啟；由擁有者以外的人確認；重送。
+- 程式碼：`src/fleet-manager.ts`（`requestContextBlockers`、`requestContextUncertainGroups`）；`src/delivery-outbox.ts`（`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`、`acknowledgeRequestContextLegacyDeliveries`）；`src/ui/request-context-control.js`。
+- 相關決議與議題：M-3963（#4638）、M-3896、S-274。
+
 ## Notices（通知）
 
 純網頁艦隊的 Notices 動態（`/ui/notices`）——General 本來會在聊天裡說的話，留存、推送、列出。只有管理員看得到，訪客不行。
@@ -196,7 +209,9 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 `get_usage`（或 `agend-agent usage`）預設是精簡的帳號列：方案、用量百分比與相對重置時間、廠商回報的綁定區間、快取／過期提示，以及 Codex 的重置票券／點數。沒有綁定證據就不猜。用 `detail: true`（CLI `--detail`）拿包含容量與在地化 metadata 的完整 JSON；平常不要拿。共用容量的註腳只寫一次。`get_usage_report` 開頭保留一次 API-equivalent 基準，預設不附速度數字；`detail: true` 回到完整舊格式。金額一律是 API-equivalent，不是真的花掉的錢。兩種模式都保留呼叫者範圍與 estimated／not-priced 標記。網頁用量與 `/usage` 不變。
 
-管理員的 `/status` 表列出 instance、backend、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
+管理員的 `/status` 表列出 instance、backend、帳號設定檔、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
+
+在網頁聊天裡，`/status` 表的每一欄都有選單，從欄標題打開（手機上從卡片上方那排欄位按鈕打開）：「從 A 到 Z 排序」／「從 Z 到 A 排序」（再選一次取消排序；數字依數值、空白排最後、兩種語言都是拉丁字母排在中日韓文字前）、「依值篩選」（含「全選」與每個值一個勾選框），以及「清除篩選」。多欄的篩選會疊加；排序中的欄顯示箭頭，篩選中的欄顯示滑桿標記，計數顯示「顯示 N / M 筆」。「清除排序與篩選」全部還原。選擇存在這個瀏覽器（`agend.reportColumns.status`），重新整理或下一次 `/status` 都保留；欄位變了就從頭開始。
 
 ## credential profile（憑證設定檔）
 
@@ -204,6 +219,8 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 - 能做什麼：按 instance 或 backend 分開帳號。
 - 不能做什麼：不能跨 backend 共用——設定檔屬於它 backend 的家。
+- 顯示在哪：`/status`（每個平台與網頁報告）有「帳號設定檔」欄，Fleet 的 Agent 與 ClassicBot 房間都算：設定檔名稱；`default` 是該 backend 的共用登入；`invalid` 是設定的名稱不是合法的設定檔名稱；`-` 是沒有設定檔的 backend。
+- MCP：`list_instances` 與 `describe_instance` 回傳 `credential_profile`，值相同；沒有設定檔的 backend 為 null。`list_instances({ credential_profile })` 依完全相同的值篩選（`"default"` 即共用登入），摘要層以 `by_profile` 計數。
 - 程式碼：`src/backend/credential-profile.ts:5-13`、`:266-295`。
 - 相關決議與議題：—
 

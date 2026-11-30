@@ -432,3 +432,19 @@ describe("Hub administration and pairing (S3b)", () => {
     void owner; void WEB_ORIGIN;
   });
 });
+
+
+it("M3935 the Hub refuses a byte-identical release lease at its stored expiry",async()=>{
+  let now=Date.now();rig=await s3bRig({now:()=>now});
+  const {a,roomId,link}=await world(rig);rig.setTransport(false);
+  const ask=await rig.call(a,"POST",`/hub/v1/rooms/${roomId}/messages`,{idempotencyKey:randomUUID(),text:"Synthetic expiry"});
+  const messageId=ask.json.receipt.messageId,answerId=randomUUID(),text="Synthetic final";
+  const decision=await rig.http.receive(rig.frame("authorize.request",{messageId,operationId:randomUUID(),exposureRevision:1,phase:"release-answer",answer:{answerId,contentDigest:sha(text)}},link) as never,link) as any;
+  expect(decision.payload.ok).toBe(true);const lease=decision.payload.lease,bytes=JSON.stringify(lease);
+  expect(lease.expiresAt-now).toBe(4000);
+  now=lease.expiresAt;
+  await expect(rig.http.receive(rig.frame("answer",{messageId,answerId,text,contentDigest:sha(text),releaseLease:JSON.parse(bytes)},link) as never,link)).rejects.toMatchObject({code:"expired"});
+  expect(JSON.stringify(lease)).toBe(bytes);
+  expect(rig.db.prepare("SELECT consumed FROM hub_leases WHERE decision_id=?").get(lease.decisionId)).toEqual({consumed:0});
+  expect(rig.db.prepare("SELECT answer_id FROM hub_messages WHERE id=?").get(messageId)).toEqual({answer_id:null});
+});

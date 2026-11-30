@@ -8,6 +8,7 @@ import { agentPicturesSchema, agentPicturesResultSchema, agentPictureChunkSchema
 import { agentCatalogSchema, agentCatalogRefreshSchema, exposureRequestSchema, exposureRequestResultSchema, exposureRequestAckSchema, exposureUndoSchema, exposureUndoResultSchema } from "./agent-catalog-model.js";
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
+import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
 export { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
@@ -95,7 +96,8 @@ export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question),
   askerName: plain(256).refine(s => s.trim().length > 0).optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
-  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: reason.optional() });
+  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.literal("finished-without-answer")]).optional() })
+  .refine(r=>r.reasonCode!=="finished-without-answer"||r.stage==="failed");
 const scope = { messageId: uuid, operationId: uuid, exposureRevision: epoch };
 export const authorizationSchema = z.union([
   z.strictObject({ ...scope, phase: z.enum(["admit", "begin"]) }),
@@ -178,9 +180,16 @@ const memberHelloCapabilities = z.array(identifier).max(32);
 const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(32), memberBootId: uuid });
 /** Members accept 32 welcome names; Hubs keep at most 16 unless the peer offered fleet-update-v1. */
 const hubWelcomeCapabilities = z.array(identifier).max(16).optional();
+/**
+ * M-3940: a member that offers this accepts up to HUB_WELCOME_WIDE_MAX welcome names. Older members (up to 2.4.0-beta.31)
+ * refuse more than HUB_WELCOME_MAX, so the Hub keeps their welcome at that size (hubWelcomeCapabilities in server.ts).
+ */
+export const HUB_WELCOME_WIDE_CAPABILITY = "welcome-caps-v2";
+export const HUB_WELCOME_MAX = 32;
+export const HUB_WELCOME_WIDE_MAX = 64;
 const welcome = z.strictObject({ selectedVersion: z.literal(1), hubId: uuid, fleetId: uuid, linkEpoch: epoch.min(1), revocationVersion: epoch,
   /** Sent only when the hello offered welcome-caps-v1: the Hub's own optional features. */
-  capabilities: z.array(identifier).max(32).optional(),
+  capabilities: z.array(identifier).max(HUB_WELCOME_WIDE_MAX).optional(),
   /** web-origin-v1 (M-2901): the Hub's current web address, signed with its issuer key (web-origin.ts). Only to a member that asked. */
   webOrigin: webOriginStatementSchema.optional() });
 const chunkData = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).max(Math.ceil(HUB_ATTACHMENT_CHUNK / 3) * 4);
@@ -235,7 +244,10 @@ export function encodeMemberFrame(value: HubMemberFrame): string {
 }
 export function encodeServerFrame(value: HubServerFrame): string {
   const frame = parseServerFrame(JSON.stringify(value));
-  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
+  // The Hub echoes receipt-no-reply-v1 only to a member that offered it; only 64-name-parser builds offer it.
+  // Like fleet-update-v1, that negotiated marker proves this is not a legacy 16-name welcome reader.
+  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)
+    && !frame.payload.capabilities?.includes(HUB_NO_REPLY_RECEIPT_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
   return JSON.stringify(frame);
 }
 export const validateAsker = (input: unknown): HubAskerEnvelope => validated(askerSchema, input);

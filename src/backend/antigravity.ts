@@ -118,6 +118,29 @@ const AGY_WORKING_ROW_ABOVE_COMPOSER = new RegExp(
   "mu",
 );
 
+// M-3933: agy 1.5.20 added an error-retry prompt; this is its exact text in the 1.5.20 binary's string table. Its live
+// layout has not been captured (an isolated gateway rig never shows it), so the hold below is deliberately narrow: the
+// exact line, on its own row at column 0-1 (agy indents reply text two columns; a ">" row is the prompt echo or a draft),
+// optionally after one glyph, among the last rows of the screen and outside any code fence.
+const AGY_RETRY_PROMPT = "Press enter to retry your last message, or esc to dismiss";
+const AGY_RETRY_PROMPT_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>]\\s+)?${AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+const AGY_RETRY_PROMPT_TAIL_ROWS = 8;
+function agyRetryPromptActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_RETRY_PROMPT_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const at = nonBlank.find(i => AGY_RETRY_PROMPT_ROW.test(rows[i]!));
+  if (at === undefined) return false;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, at)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
 // M-3143: exact title and option arguments recovered offline from agy 1.5.9.
 // A narrow pane can split any label across physical rows; capture-pane can also
 // trim whitespace at a wrap. Preserve the original row structure for quote and
@@ -741,6 +764,17 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       },
       ...agyOnboardingDialogs(),
       this.trustHoldDialog(),
+      {
+        // M-3933: agy 1.5.20's error-retry prompt. Enter would resend the failed message (a pasted message would be lost
+        // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.
+        pattern: new RegExp(AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        isActive: agyRetryPromptActive,
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        description: `Antigravity is asking to retry its last message ("${AGY_RETRY_PROMPT}") — waiting for a person`,
+      },
     ];
   }
 }

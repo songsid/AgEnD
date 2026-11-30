@@ -153,6 +153,7 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
   dirs.push(dir);
   vi.stubEnv("TEST_BOT_TOKEN", "x");
   const fm = new FleetManager(dir);
+  (fm as any).refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   const primary = { id: "discord", type: "discord", bot_token_env: "TEST_BOT_TOKEN", group_id: "G1", access: o.primary ?? { mode: "locked", allowed_users: ["admin"] } };
   const second = { id: "second", type: "discord", bot_token_env: "TEST_BOT_TOKEN", group_id: "G2", access: o.second ?? { mode: "locked", allowed_users: ["ops"] } };
   const channels = o.second !== undefined ? [primary, second] : [primary];

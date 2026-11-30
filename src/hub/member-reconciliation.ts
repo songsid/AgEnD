@@ -5,6 +5,7 @@ import { serverFrameSchema } from "./protocol.js";
 import { HubProtocolError, validated } from "./validation.js";
 import type { HubMemberLink } from "./client.js";
 import type { HubMemberJournal } from "./member-journal.js";
+import { receiptForPeer } from "./receipt-reason.js";
 import type { HubMemberFrame, HubServerFrame } from "./types.js";
 // The journal holds at most 4096 messages. Allow one receipt per row plus bounded history paging;
 // a peer with excessive history or a changing local journal must retry rather than hang startup.
@@ -13,6 +14,8 @@ export interface HubMemberHandshakeOptions {
   journal: HubMemberJournal;
   /** S3c's complete current consent-ready snapshot. Use this link, not the ready-gated client. */
   publishSnapshot(link: HubMemberLink): Promise<void>;
+  /** Existing representative outcome; no question text or new journal state. */
+  finishedWithoutAnswer?(messageId:string):boolean;
   /** Monotonic clock, injectable for inert deadline tests. */
   now?: () => number;
 }
@@ -66,7 +69,8 @@ export function createHubMemberHandshake(options: HubMemberHandshakeOptions): (l
     for (;;) {
       check(); const page = options.journal.unackedReceipts({ afterSequence });
       if (!page.receipts.length) break;
-      for (const receipt of page.receipts) {
+      for (const saved of page.receipts) {
+        const receipt=receiptForPeer(saved,link.features,options.finishedWithoutAnswer?.(saved.messageId));
         const response = await exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: epoch, payload: receipt }, "receipt");
         if (response.type !== "receipt" || canonicalArguments(response.payload) !== canonicalArguments(receipt)) throw new HubProtocolError("conflict");
         check(); options.journal.acknowledge(receipt);

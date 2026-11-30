@@ -77,7 +77,7 @@ export const HUB_MEMBER_ADDRESS_MIGRATION: HubMigration = Object.freeze({ compon
 } });
 function readOperation(db: Database.Database, id: string): HubMemberAddressOperation {
   try {
-    const row = db.prepare("SELECT body FROM hub_member_address_operations WHERE id=?").get(id) as { body: string } | undefined;
+    const row = readHubSqlRow(db, "SELECT body FROM hub_member_address_operations WHERE id=?", id) as { body: string } | undefined;
     if (!row) return refuse();
     const op = operationSchema.parse(parseStrictJson(row.body, 256 * 1024));
     if (op.id !== id || op.revision !== op.expected.revision + 1 || op.before.identitySha !== op.expected.identitySha || hubOrigin(op.webOrigin) !== op.webOrigin

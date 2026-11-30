@@ -1,6 +1,7 @@
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
+import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
 import { HubDirectRooms } from "../member/direct-rooms.js";
@@ -43,7 +44,7 @@ import {
 import type { HubMountedService } from "../mount.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
 import { HubMemberAdmissionAdapter } from "../admission.js";
-import { HubMemberClient, type HubMemberLink } from "../client.js";
+import { HubMemberClient, HubAuthorizationError, HubQuestionAdmissionError, type HubMemberLink } from "../client.js";
 import { HUB_MEMBER_JOURNAL_MIGRATION, HubMemberJournal, type HubRestrictedOutbox } from "../member-journal.js";
 import { createHubMemberHandshake } from "../member-reconciliation.js";
 import { HubMemberProfileStore, type HubMemberProfile } from "../profile.js";
@@ -64,7 +65,7 @@ import { readHubDisplayName } from "../display-name.js";
 import { refreshHubDisplayName } from "../member/display-name.js";
 import { HubMemberFiles } from "../member/attachments.js";
 import { createHubPairingNoticeInbox, HUB_PAIRING_INBOX_MIGRATION } from "../member/pairing-notices.js";
-import { HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
+import { HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY } from "../protocol.js";
 import { createRoomStatePublisher, HubRoomAskAdapter, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, verifyRoomAskJournal,
   type AgentStateInput, type RoomAskLink, type RoomStateLink } from "../member/room-ask.js";
 import { HubRoomPostAdapter, isShareLapsed, verifyRoomPostJournal } from "../member/room-post.js";
@@ -179,6 +180,8 @@ export interface HubRepresentativeHost {
   /** Private Classic input may reopen room output only after its Hub work has ended and a fresh idle proof. */
   attachPrivateQuestions?(read: ((agent: string) => boolean) | null): void;
   /** M-3660: whether a Hub question is no longer being answered, so its contact window ends (null: detached). */
+  attachQuestionEnded?(ended: ((agent: string, correlationId: string | null) => void) | null): void;
+  attachQuestionDelivered?(delivered:((agent:string,correlationId:string)=>void)|null):void;
   attachQuestionSettled?(read: ((agent: string, correlationId: string) => boolean) | null): void;
   /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
@@ -320,7 +323,7 @@ function seen(saw: ((text: string) => void) | undefined, payload: unknown): void
 }
 
 export function createMemberReceive(deps: {
-  admission: Pick<HubMemberAdmissionAdapter, "admit" | "fence">;
+  admission: Pick<HubMemberAdmissionAdapter, "admit" | "fence" | "rejectAdmission">;
   journal: Pick<HubMemberJournal, "acknowledge">;
   live(): boolean;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
@@ -342,7 +345,19 @@ export function createMemberReceive(deps: {
       // build parses it (its strict schema would refuse the field after a rollback).
       const { askerName, ...question } = frame.payload;
       if (askerName !== undefined) deps.askerNames?.remember(question.identity.messageId, askerName);
-      const receipt = await deps.admission.admit(question);
+      let receipt: import("../types.js").HubReceipt;
+      try { receipt = await deps.admission.admit(question); }
+      catch (error) {
+        const code = error instanceof HubAuthorizationError ? error.reasonCode
+          : error instanceof HubProtocolError ? error.code : "uncertain";
+        const retryable = ["unavailable", "backpressure", "timeout", "stale"].includes(code)
+          || error instanceof HubAuthorizationError && error.code === "unavailable" && error.reasonCode === "uncertain";
+        throw new HubQuestionAdmissionError(code, retryable, async () => {
+          if (!deps.live() || !l.current()) return;
+          const rejected = deps.admission.rejectAdmission(question, retryable ? "failed" : "rejected");
+          if (l.current()) await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: rejected });
+        });
+      }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
       return;
@@ -720,7 +735,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         now,
       });
       teardown.add("quota updates", () => quota.stop());
-      const handshake = createHubMemberHandshake({ journal, publishSnapshot: (l) => sender.publishSnapshot(l) });
+      const handshake = createHubMemberHandshake({ journal, publishSnapshot: (l) => sender.publishSnapshot(l),finishedWithoutAnswer:id=>service.finishedWithoutAnswer(id) });
       const admission = new HubMemberAdmissionAdapter({
         journal,
         transport: { start: async () => {}, send: (f) => client!.send(f), authorize: (r) => client!.authorize(r), close: async () => {} },
@@ -850,8 +865,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         roomMentionFeedback:!!options.roomNotify,
         home: options.home,
         hubId,
-        capabilities: [...HUB_OPTIONAL_CAPABILITIES, ...(updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY,...(askerStore?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(options.representative.readState&&options.attachAgentRooms&&options.roomNotify?[HUB_DIRECT_POST_CAPABILITY]:[])] : []),
-          ...(options.representative.readState ? [HUB_ROOM_ASK_CAPABILITY, ...(options.attachAgentRooms && options.roomNotify ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])],
+        capabilities: memberLinkCapabilities({ updates: !!updates, askerIdentity: !!askerStore, roomAsk: !!options.representative.readState, roomPost: !!(options.attachAgentRooms && options.roomNotify) }),
         memberOrigin: profile.hub.memberOrigin,
         revocationFloor: () => journal.revocationVersion(),
         // #3429 B: a pending relocation's `to` first, then the anchor; a relocation state that does not verify: none.
@@ -969,6 +983,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             if(cid.startsWith("hub-room-mention-feedback-"))feedback.deliveryFailed(cid.slice("hub-room-mention-feedback-".length),agent);
             room.deliveryFailed(cid, agent); service.deliveryFailed(cid, agent);
           });
+          options.representative.attachQuestionEnded?.((agent,cid)=>{service.turnEnded(agent,cid);void room.replyGuardEnded(agent,cid).catch(()=>{});});
+          options.representative.attachQuestionDelivered?.((agent,cid)=>service.delivered(agent,cid));
           options.representative.attachPrivateQuestions?.(agent => service.hasOpenQuestion(agent) || room.hasOpenQuestion(agent));
           options.representative.attachQuestionSettled?.((agent, cid) => (service.questionSettled(cid, agent) ?? room.questionSettled(cid, agent)) === true);
           options.representative.attachReacts?.(input => room.react(input));
@@ -979,6 +995,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachReports(null, null);
             options.representative.attachPrivateQuestions?.(null);
             options.representative.attachQuestionSettled?.(null);
+            options.representative.attachQuestionEnded?.(null);
+            options.representative.attachQuestionDelivered?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
             options.attachExposures(null);
           options.attachSharing?.(null);
@@ -1004,6 +1022,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           links.fence();
           client?.fence();
           options.representative.attachReports(null, null);
+          options.representative.attachQuestionDelivered?.(null);
           options.representative.attachPrivateQuestions?.(null);
           options.representative.attachQuestionSettled?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
@@ -1033,4 +1052,14 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
     unconfirmed = null;
   };
   return Object.assign(createMember, { drain });
+}
+
+/**
+ * The optional link features this member offers in its hello (exported so M-3940's negotiation test uses the real list).
+ * welcome-caps-v2: this member reads a welcome longer than 32 names.
+ */
+export function memberLinkCapabilities(f: { updates: boolean; askerIdentity: boolean; roomAsk: boolean; roomPost: boolean }): string[] {
+  return [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY,
+    ...(f.updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...(f.askerIdentity ? [HUB_ROOM_ASKER_IDENTITY_CAPABILITY] : []), ...(f.roomAsk && f.roomPost ? [HUB_DIRECT_POST_CAPABILITY] : [])] : []),
+    ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
 }

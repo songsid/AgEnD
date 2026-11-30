@@ -23,6 +23,8 @@ export const WEB_ORIGIN = "https://hub.example.test";
 export const person = (): PersonKey => ({ realm: "corp", objectId: randomUUID() });
 
 export async function s3bRig(opts: { directory?: HubDirectory; now?: () => number; webOrigin?: string; administrator?: PersonKey; attachments?: boolean; realAudit?: boolean;
+  /** M-3951: the Hub's diagnostics log (with AGEND_HUB_SEND_TIMING=1, its send-phase timings). */
+  log?: (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void;
   versionRegistry?: import("../../src/hub/published-version.js").PublishedVersionLookup;
   /** #3226 E: what the Hub shell says about previews (hubPreviewView); the smoke serves the /frame listener itself. */
   preview?: Readonly<import("../../src/hub/preview.js").HubPreviewView>;
@@ -113,7 +115,7 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   const config = Object.freeze({ hubId, name: "Team Hub", memberOrigin: "https://127.0.0.1:9", webOrigin, administrator: admin });
   const httpDeps: Parameters<typeof createHubHttp>[0] = { versionRegistry: opts.versionRegistry, uow, audit, directory, pairing, store, config, issuer, content, ...(attachments ? { attachments } : {}), ...(opts.preview ? { preview: opts.preview } : {}), ...(opts.groupHttp ? { groupHttp: opts.groupHttp } : {}), ...(opts.hubSettings ? { hubSettings: opts.hubSettings } : {}), ...(opts.roomOffice ? { roomOffice: true } : {}),
     transport: () => (transportOn && enabled ? transport : null), refreshAuthorization: () => {},
-    current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), now: opts.now };
+    current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), now: opts.now, ...(opts.log ? { log: opts.log } : {}) };
   let http = createHubHttp(httpDeps, sql);
 
   const server: Server = createServer((req, res) => { if (!http.handle(req, res)) { res.writeHead(404); res.end("fleet-404"); } });

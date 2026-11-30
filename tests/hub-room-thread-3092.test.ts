@@ -757,7 +757,7 @@ it.each(["en","zh-TW"])("H6 missing-answer notice has locale-specific punctuatio
   i18n.setLang(lang,{store:false});
   const input={id:"missing",roomId:"room",at:1,sequence:1,author:{kind:"agent",id:"notes",name:"Notes"},text:"",mentions:[],stage:"not-answered",reasonCode:"finished-without-answer"};
   const rows=thread.toThreadMessages([input],{meId:"reader",ids:new Map()});
-  expect(rows[0].text).toBe(lang==="en"?"No answer: The agent finished without answering here":"沒有回答：Agent 已結束處理，但沒有在這裡回答。");
+  expect(rows[0].text).toBe(lang==="en"?"Notes finished without replying to this. You can ask again.":"Notes 處理完了，但沒有回覆這則。可以再問一次。");
 });
 
 it.each(["en","zh-TW"])("M-3639: muted direct chat keeps old posts and shows a named persistent notice (%s)",async lang=>{
@@ -769,4 +769,12 @@ it.each(["en","zh-TW"])("M-3639: muted direct chat keeps old posts and shows a n
   expect(line.textContent).toContain(room.name);expect(line.textContent).toContain(lang==="en"?"your questions still get answers":"主動發來的訊息；你問的問題仍會回答");expect(msgs(pg).length).toBe(before);
   fx.emit("room.changed",{roomId:room.id,room:{directMessagesMuted:false}});await until(()=>!pg.root.querySelector('.hub-dock .note[role="status"]'));expect(pg.root.querySelector('.hub-dock .note[role="status"]')).toBeNull();
  }finally{restore();}
+});
+it("M3938 current direct threads show delivered text and neutral no-reply without error ticks",()=>{
+ i18n.setLang("en",{store:false});const person={kind:"person",id:"me",name:"Reader"},agent={kind:"agent",id:"notes",name:"Notes"};
+ const q={id:"q",roomId:"r",at:1,author:person,text:"Example question",mentions:["notes"],ask:{total:1,answered:0,working:1,later:0}};
+ const waiting={id:"a",roomId:"r",at:2,author:agent,text:"",mentions:[],answerTo:"q",stage:"working"};
+ const delivered=thread.toThreadMessages([q,waiting],{meId:"me",ids:new Map(),direct:true});expect(delivered[0]).not.toHaveProperty("delivery");expect(delivered.find((m:any)=>m.role==="status")?.text).toBe("Notes will see this when it finishes its current work");
+ const ended=thread.toThreadMessages([{...q,ask:{total:1,answered:0,working:0,later:0,failed:1,reason:"finished-without-answer"}},{...waiting,stage:"not-answered",reasonCode:"finished-without-answer"}],{meId:"me",ids:new Map(),direct:true});
+ expect(ended[0]).not.toHaveProperty("delivery");expect(ended.filter((m:any)=>m.role==="status")).toMatchObject([{bare:true,text:"Notes finished without replying to this. You can ask again."}]);expect(ended.find((m:any)=>m.action)).toBeUndefined();
 });

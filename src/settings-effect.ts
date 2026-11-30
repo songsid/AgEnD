@@ -136,7 +136,10 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     const suffix = input.action === "resolve" ? input.resolution : input.action;
     const keys = { enable: "enableTitle", disable: "confirmTitle", "stop-waiting": "waitTitle", "stop-work": "stopTitle", decline: "decline", withdraw: "withdraw", acknowledge:"ackTitle", retire:"retireTitle" } as const;
     const line = (backend: string, ui: string, ...args: (string | number)[]) => summaryLine(t(`request_context_control.${backend}`, ...args), summaryMessage(`requestContextControl.${ui}`, ...args));
-    const summary = [line(suffix, keys[suffix])];
+    // M-3963: a grouped earlier result names how many messages the one Acknowledge covers.
+    const group = input.action === "resolve" && input.resolution === "acknowledge" ? view.data.blockers.find(b => b.id === input.blockerId && (b.count ?? 1) > 1) : undefined;
+    const groupTitle = group?.id.startsWith("legacy-uncertain-all:") ? "ackAllTitle" : "ackManyTitle";
+    const summary = [group ? line(groupTitle, groupTitle, group.count!) : line(suffix, keys[suffix])];
     if (input.action === "enable") {
       summary.push(line("floor", "floorBefore"));
       if (view.data.goBack) {
@@ -152,7 +155,7 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
       if(view.data.goBack)summary.push(line("stopGoBack","stopGoBack"));
     }
     else if (input.action === "resolve" && input.resolution === "stop-waiting") summary.push(line("waitBody", "waitBody"));
-    else if (input.action === "resolve" && input.resolution === "acknowledge")summary.push(line("ackBody","ackBody"));
+    else if (input.action === "resolve" && input.resolution === "acknowledge")summary.push(group ? line("ackManyBody", "ackManyBody") : line("ackBody","ackBody"));
     else if (input.action === "resolve" && input.resolution === "retire") {
       summary.push(line("retireBody", "retireBody"));
       // M-3897 (Sentinel's Go back contract): a retirement ends Go back for the latest update; say so when it is offered.

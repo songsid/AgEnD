@@ -1106,7 +1106,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/daemon.ts",
-     "line": 1266,
+     "line": 1278,
      "symbol": "detectMalformedClaudeToolCall.closingTags"
     },
     {
@@ -2414,7 +2414,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -2422,7 +2422,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -2430,7 +2430,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -2438,7 +2438,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 5951,
+     "line": 6239,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -2570,7 +2570,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -2578,7 +2578,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -2586,7 +2586,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -2594,7 +2594,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14849,
+     "line": 15346,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2602,7 +2602,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14850,
+     "line": 15347,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2610,7 +2610,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14850,
+     "line": 15347,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2618,7 +2618,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14850,
+     "line": 15347,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2626,7 +2626,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14850,
+     "line": 15347,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2634,7 +2634,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14850,
+     "line": 15347,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2642,7 +2642,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14850,
+     "line": 15347,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2650,7 +2650,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14851,
+     "line": 15348,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -2658,7 +2658,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 14953,
+     "line": 15450,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -2666,7 +2666,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15084,
+     "line": 15581,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -2674,7 +2674,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15084,
+     "line": 15581,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]
@@ -4236,7 +4236,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4244,7 +4244,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4252,7 +4252,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4608,7 +4608,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4616,7 +4616,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4624,7 +4624,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4856,11 +4856,19 @@
      "symbol": "AGY_LEGACY_BUSY_ROW"
     },
     {
+     "text": "Press enter to retry your last message, or esc to dismiss",
+     "kind": "string",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 125,
+     "symbol": "AGY_RETRY_PROMPT"
+    },
+    {
      "text": "How's the CLI experience so far? Help us improve:",
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 125,
+     "line": 148,
      "symbol": "AGY_FEEDBACK_SURVEY_TITLE"
     },
     {
@@ -4868,7 +4876,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 144,
+     "line": 167,
      "symbol": "agyFeedbackSurveyActive.tailStart"
     },
     {
@@ -4876,7 +4884,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 166,
+     "line": 189,
      "symbol": "AGY_AUTO_MODE_COMPOSER"
     },
     {
@@ -4884,7 +4892,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 189,
+     "line": 212,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -4892,7 +4900,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 192,
+     "line": 215,
      "symbol": "agyTrustDialogState.yes"
     },
     {
@@ -4900,7 +4908,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 193,
+     "line": 216,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -4908,7 +4916,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 674,
+     "line": 699,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -4916,7 +4924,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 680,
+     "line": 705,
      "symbol": "AntigravityBackend.getErrorPatterns.notice.resets"
     },
     {
@@ -4924,7 +4932,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 685,
+     "line": 710,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -4932,7 +4940,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 686,
+     "line": 711,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -4940,7 +4948,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 686,
+     "line": 711,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -4948,7 +4956,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 692,
+     "line": 717,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -4956,7 +4964,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 692,
+     "line": 717,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -4964,7 +4972,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 692,
+     "line": 717,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -4972,7 +4980,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 734,
+     "line": 759,
      "symbol": "AntigravityBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -4980,7 +4988,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4988,7 +4996,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -4996,7 +5004,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 894,
+     "line": 905,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {

@@ -100,7 +100,7 @@ export function installMessageActions(list, deps) {
   function openMenu(row, x, y) {
     closeMenu();
     const items = [];
-    if (deps.canReply?.() !== false) items.push(["reply", deps.t("chat.reply"), () => deps.reply(row)]);
+    if (deps.canReply?.(row) !== false) items.push(["reply", deps.t("chat.reply"), () => deps.reply(row)]);
     if (typeof deps.pin === "function" && deps.canPin?.(row) !== false) {
       const on = deps.pinned?.(row) === true;
       items.push([on ? "unpin" : "pin", deps.t(on ? "chat.unpin" : "chat.pin"), () => deps.pin(row)]);

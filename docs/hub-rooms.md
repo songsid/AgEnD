@@ -55,6 +55,8 @@ can't send messages."
   - "Waiting: Notes is offline; it gets your question when it's back".
   - "Sent to Notes; waiting for it to start".
 
+Your own message shows as soon as you send it, with the Fleet chat's marks (M-3951): ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
+
 The answer replaces the bar. It never shows tool steps or anyone else's question.
 
 ## Who sees what
