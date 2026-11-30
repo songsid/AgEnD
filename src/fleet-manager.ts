@@ -3163,11 +3163,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
       const process = this.getInstanceStatus(name);
       if (process === "stopped" || process === "crashed") continue;
-      if (process === "paused" && ["stopped", "crashed"].includes(this.daemons.get(name)?.getProcessStatus?.() ?? "unknown")) continue;
+      if (process === "paused" && this.pausedAndAsleep(name)) continue;
       if (process !== "running" || this.getInstanceExecutionState(name) !== "idle") return false;
       if (this.getInstanceInteraction(name)?.phase === "waiting") return false;
     }
     return true;
+  }
+  /**
+   * M-3960: a paused instance that is doing no work, for both idle checks (the Hub-requested update and Update when idle).
+   * A pause persisted across a restart starts no daemon at all ("Persisted paused instance — skipping startup"): before,
+   * that read as an unknown process, counted as busy and held every idle update until it expired. A wake on its way (its
+   * lifecycle flight or the wake coordinator's) is still busy; a live daemon is asleep only once its process has stopped.
+   */
+  private pausedAndAsleep(name: string): boolean {
+    if (this.lifecycle.wakeInFlight(name) || this.wakeCoordinator?.isWaking(name)) return false;
+    const daemon = this.daemons.get(name);
+    if (!daemon) return true;
+    return ["stopped", "crashed"].includes(daemon.getProcessStatus?.() ?? "unknown");
   }
   private async hubUpdateCanInstall(): Promise<boolean> {
     const found = await npmForRunningInstall(); if ("reason" in found) return false;
@@ -34267,7 +34279,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           || this.webChannelEchoTails.has(name)) { out.push(this.shownInstanceName(name)); continue; }
         const process = this.getInstanceStatus(name);
         if (process === "stopped" || process === "crashed") continue;
-        if (process === "paused" && ["stopped", "crashed"].includes(this.daemons.get(name)?.getProcessStatus?.() ?? "unknown")) continue;
+        if (process === "paused" && this.pausedAndAsleep(name)) continue;
         if (process !== "running" || this.getInstanceExecutionState(name) !== "idle" || this.getInstanceInteraction(name)?.phase === "waiting") {
           out.push(this.shownInstanceName(name));
         }
