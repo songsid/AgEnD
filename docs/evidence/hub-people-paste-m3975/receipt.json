@@ -1,5 +1,5 @@
 {
-  "source": "3d5a94d8e189d2af1e27a877cc909d55e6e51a85",
+  "source": "a237fe17c98099906df962f83f165dd8d2db574a",
   "scope": "Actual sealed production factory, HTTPS, SQLite and shipped UI; inert directory with synthetic people (its readIndexPeople feeds the real index). No live AD, Fleet, CLI, model or deployment claim.",
   "checks": [
     {
@@ -55,11 +55,19 @@
       "ok": true
     },
     {
+      "name": "desktop-en-light the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "desktop-en-light team-after-add fits",
       "ok": true
     },
     {
       "name": "desktop-en-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light the count says already in this team, not added",
       "ok": true
     },
     {
@@ -111,11 +119,19 @@
       "ok": true
     },
     {
+      "name": "desktop-en-dark the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "desktop-en-dark team-after-add fits",
       "ok": true
     },
     {
       "name": "desktop-en-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark the count says already in this team, not added",
       "ok": true
     },
     {
@@ -171,11 +187,19 @@
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-light the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-light team-after-add fits",
       "ok": true
     },
     {
       "name": "desktop-zh-TW-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light the count says already in this team, not added",
       "ok": true
     },
     {
@@ -227,11 +251,19 @@
       "ok": true
     },
     {
+      "name": "desktop-zh-TW-dark the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "desktop-zh-TW-dark team-after-add fits",
       "ok": true
     },
     {
       "name": "desktop-zh-TW-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark the count says already in this team, not added",
       "ok": true
     },
     {
@@ -279,11 +311,19 @@
       "ok": true
     },
     {
+      "name": "phone-en-light the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "phone-en-light team-after-add fits",
       "ok": true
     },
     {
       "name": "phone-en-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light the count says already in this team, not added",
       "ok": true
     },
     {
@@ -331,11 +371,19 @@
       "ok": true
     },
     {
+      "name": "phone-en-dark the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "phone-en-dark team-after-add fits",
       "ok": true
     },
     {
       "name": "phone-en-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark the count says already in this team, not added",
       "ok": true
     },
     {
@@ -383,11 +431,19 @@
       "ok": true
     },
     {
+      "name": "phone-zh-TW-light the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-light team-after-add fits",
       "ok": true
     },
     {
       "name": "phone-zh-TW-light already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light the count says already in this team, not added",
       "ok": true
     },
     {
@@ -435,11 +491,19 @@
       "ok": true
     },
     {
+      "name": "phone-zh-TW-dark the after-add frame reaches the Save row",
+      "ok": true
+    },
+    {
       "name": "phone-zh-TW-dark team-after-add fits",
       "ok": true
     },
     {
       "name": "phone-zh-TW-dark already in this team",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark the count says already in this team, not added",
       "ok": true
     },
     {
@@ -474,11 +538,11 @@
     },
     {
       "path": "desktop-en-light-team-after-add.png",
-      "sha256": "d08d0d398551bfd4725a6449772e3bdf8f057a0ba13bf326c7bfca6c128fde11"
+      "sha256": "29b7b4722aa03c72ef7aed39c5866b6b0c474136bba4bc71bb4b4138d84d7ada"
     },
     {
       "path": "desktop-en-light-team-paste-already.png",
-      "sha256": "54f8fa7116945cf9205feec0a84d36caeb2b185825869f5e9cd64c382a8ef159"
+      "sha256": "d8837257913dc9d84cec7e1b8a5904836f4d8ece4e92b7628ad9068f055471c3"
     },
     {
       "path": "desktop-en-light-allowed-list-review.png",
@@ -494,11 +558,11 @@
     },
     {
       "path": "desktop-en-dark-team-after-add.png",
-      "sha256": "a2d525fed742594841948177432a91b709c28139449a4863438b5f5df3fb1c5a"
+      "sha256": "cefbf8196e3f442f720abe61629707957d537b5dfe22fdeb21e2cb916977b307"
     },
     {
       "path": "desktop-en-dark-team-paste-already.png",
-      "sha256": "19c80b4b31fe5d2481b181cdc9cf139549fb85d83e384f2256e0b264d8147d80"
+      "sha256": "49a8c9011ddbddf76f7d7a566ff43805cd310727054ea95bd9e1bc1cecb080be"
     },
     {
       "path": "desktop-zh-TW-light-paste-off.png",
@@ -514,11 +578,11 @@
     },
     {
       "path": "desktop-zh-TW-light-team-after-add.png",
-      "sha256": "733db6aa62d9ae01f692cc9d35b01ff01e2c0970a2ed3251b3544e8d2dd54aec"
+      "sha256": "d33bfbf2eb17e3caab2528bd015a28105628439a213fb0a5a1e9c7e226ef64fb"
     },
     {
       "path": "desktop-zh-TW-light-team-paste-already.png",
-      "sha256": "e74bbed9c06b7d31e18187daabca91d3b18542957e30640d56f65f44b09d4265"
+      "sha256": "2af7d2b1c0a6fcfe0714b5c517b3eebcc12b8426005928cfbca609a75bae4f36"
     },
     {
       "path": "desktop-zh-TW-light-allowed-list-review.png",
@@ -534,11 +598,11 @@
     },
     {
       "path": "desktop-zh-TW-dark-team-after-add.png",
-      "sha256": "992addb6f6092862f9f0780b03b218742b169fa151a3c7f68c6142b27ad3e3f9"
+      "sha256": "a89308cea15c9a27d7b976f236821b350ed61e3fb357b2799e36c7cca2cae330"
     },
     {
       "path": "desktop-zh-TW-dark-team-paste-already.png",
-      "sha256": "621512d854911d20c80af59bbbde7cfb17279e14bdf2b67d37523985eeea085a"
+      "sha256": "04901d7c2c59c0365b29b86899a0bec0ba77685900d749b66249a394cfd530b6"
     },
     {
       "path": "phone-en-light-team-paste-box.png",
@@ -550,11 +614,11 @@
     },
     {
       "path": "phone-en-light-team-after-add.png",
-      "sha256": "9bbddbc8738fe7002ef88c872cbcb03293a259d5e40236d26fe9a16082f034de"
+      "sha256": "bb21e12383f2a329fd01269ec8ccb997f2c93910cdff06175e8910f834828ace"
     },
     {
       "path": "phone-en-light-team-paste-already.png",
-      "sha256": "23b33eb2849ab48a30db6a417991c34fda5ad4717fe35c3956605adfc8fd61f8"
+      "sha256": "8f6966f77bdd9d1906e743e8d9fa24acbc00ad012f626063552651c0541910e8"
     },
     {
       "path": "phone-en-dark-team-paste-box.png",
@@ -566,11 +630,11 @@
     },
     {
       "path": "phone-en-dark-team-after-add.png",
-      "sha256": "98e67022e883776d42ef38a48602fd39e4e447f825e6df730ef43e3c16e23a85"
+      "sha256": "8e3d8671dd9df65323716abb4cf97e73fd8ddeb0857d840e9e00ad732b5fd054"
     },
     {
       "path": "phone-en-dark-team-paste-already.png",
-      "sha256": "ed7fdb652432c848e63b808dc195260884ed6cf804cc4e9caaa687036a9b053a"
+      "sha256": "3c000c94962480b3cfde30609e708a00b90aac9674f580cd9a01b9cfc12f9f41"
     },
     {
       "path": "phone-zh-TW-light-team-paste-box.png",
@@ -582,11 +646,11 @@
     },
     {
       "path": "phone-zh-TW-light-team-after-add.png",
-      "sha256": "c9890ba1120719c5196fb74c921c3d2593f31941c81bb934c5bf487f6b5df365"
+      "sha256": "6e0325c845865694374d73624ad6d37e2ad659b550919629a6c048dae23b7de4"
     },
     {
       "path": "phone-zh-TW-light-team-paste-already.png",
-      "sha256": "db54605b43a03539a0a93884c55822eaa3937e407e6f12b6dcd70deccd906c0b"
+      "sha256": "5af72ae2e663f21ac0563354135f136409c0ab32a957671c1bbf4fc3ac1b8036"
     },
     {
       "path": "phone-zh-TW-dark-team-paste-box.png",
@@ -598,11 +662,11 @@
     },
     {
       "path": "phone-zh-TW-dark-team-after-add.png",
-      "sha256": "5d93c0748fc9a1803d46d8fd4aab153a6383c791e12f5fc519fa5759467fc67f"
+      "sha256": "3af2ef70800b0575b4d52b4584473a22311859e4d09701484ec527d316002b00"
     },
     {
       "path": "phone-zh-TW-dark-team-paste-already.png",
-      "sha256": "4f2e4577d15083a2dc067a93cfeb1ef3d1657f36388fda543a078720febe2db4"
+      "sha256": "f878ebac538f4030638527e65c9098df53be3254451ea347db9ce4586055e3bf"
     }
   ],
   "geometry": [
@@ -966,7 +1030,7 @@
     },
     {
       "path": "/assets/app.css",
-      "sha256": "9dd3eb26f8df199eef3d43581bd48370dc1c2d9bd119ab5d76dd68772fa45f88"
+      "sha256": "0d39a1df9a963c3f97cf5363bb1e685b3d7ae8d684a404c915f937eef57ba3cf"
     },
     {
       "path": "/assets/app.js",
@@ -1334,7 +1398,7 @@
     },
     {
       "path": "/ui/js/hub-people-paste.js",
-      "sha256": "73ec11eae85e1734595d2403b0aa6bb9019838695c60da7066824e2953583feb"
+      "sha256": "4e51b5e30cb5dba5406489d81e580986eec242d73991043d628e35337511f750"
     },
     {
       "path": "/ui/js/hub-people-query.js",
@@ -1504,14 +1568,14 @@
     "phone-zh-TW-dark": "可新增 3 人 · 待選擇 3 筆 · 找不到 1 筆"
   },
   "done": {
-    "desktop-en-light": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
-    "desktop-en-dark": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
-    "desktop-zh-TW-light": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。",
-    "desktop-zh-TW-dark": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。",
-    "phone-en-light": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
-    "phone-en-dark": "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.",
-    "phone-zh-TW-light": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。",
-    "phone-zh-TW-dark": "已加入 5 人。沒有加入：Alex、nobody-here。已放回輸入框，請確認。 按「儲存」後才會生效。"
+    "desktop-en-light": "Not added: Alex, nobody-here (back in the box). Added 5. Press Save to finish.",
+    "desktop-en-dark": "Not added: Alex, nobody-here (back in the box). Added 5. Press Save to finish.",
+    "desktop-zh-TW-light": "沒有加入：Alex、nobody-here（已放回輸入框）。已加入 5 人。按「儲存」後才會生效。",
+    "desktop-zh-TW-dark": "沒有加入：Alex、nobody-here（已放回輸入框）。已加入 5 人。按「儲存」後才會生效。",
+    "phone-en-light": "Not added: Alex, nobody-here (back in the box). Added 5. Press Save to finish.",
+    "phone-en-dark": "Not added: Alex, nobody-here (back in the box). Added 5. Press Save to finish.",
+    "phone-zh-TW-light": "沒有加入：Alex、nobody-here（已放回輸入框）。已加入 5 人。按「儲存」後才會生效。",
+    "phone-zh-TW-dark": "沒有加入：Alex、nobody-here（已放回輸入框）。已加入 5 人。按「儲存」後才會生效。"
   },
   "status": "PASS"
 }

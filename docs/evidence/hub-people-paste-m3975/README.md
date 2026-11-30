@@ -23,8 +23,8 @@ Each frame is named `<device>-<language>-<theme>-<state>.png`. There are 8 cases
 
   The count line reads "3 ready · 3 to choose · 1 not found" (en) or 「可新增 3 人 · 待選擇 3 筆 · 找不到 1 筆」 (zh-TW). Nothing is added yet.
   The second Dana Lee is the person already ticked through the email address; in the pick-one group that radio is disabled and marked "Already in this list".
-- **`team-after-add`**: one partial is ticked and one Dana Lee is picked, then **Add 5 people** (zh-TW 「加入 5 人」) is pressed. The people join the team's draft (Save is still to come). One line under the box says "Added 5. Not added: Alex, nobody-here. They are back in the box to check. Press Save to finish.", and those two entries are back in the box.
-- **`team-paste-already`**: the same people pasted again. Anyone already in the draft is greyed with "Already in this team" / 「已在這個團隊」.
+- **`team-after-add`**: one partial is ticked and one Dana Lee is picked, then **Add 5 people** (zh-TW 「加入 5 人」) is pressed. The people join the team's draft (Save is still to come). One line under the box says "Not added: Alex, nobody-here (back in the box). Added 5. Press Save to finish." (zh-TW 「沒有加入：Alex、nobody-here（已放回輸入框）。已加入 5 人。按「儲存」後才會生效。」), and those two entries are back in the box. The frame reaches the team's Save row.
+- **`team-paste-already`**: the same people pasted again. Anyone already in the draft is marked "Already in this team" / 「已在這個團隊」, and the count line says "Already in this team: 1" / 「已在這個團隊：1 人」.
 - **`desktop-en-light-paste-off.png`** and **`desktop-zh-TW-light-paste-off.png`**: while People search is off, the "Paste a list" entry is disabled and says why (it opens no box); the zh-TW text names 管理員.
 - **`desktop-en-light-allowed-list-review.png`**: the same box in "Let colleagues join".
 
