@@ -80,12 +80,20 @@ try{
    await page.goto(origin+'/ui/hub/admin?view=teams');await page.locator('.hub-team-button',{hasText:c.lang==='en'?'New team':'新增團隊'}).first().click();
    await page.locator('.hub-team-head .hub-team-button',{hasText:c.lang==='en'?'Add member':'加入成員'}).click();
    const picker=page.locator('.hub-team-picker');await picker.locator('.hub-paste-open').click();
-   await picker.locator('textarea.hub-paste-text').fill(LIST);await fits('team-paste-box',picker);await shot('team-paste-box',picker);
+   await picker.locator('textarea.hub-paste-text').fill(LIST);await picker.locator('textarea.hub-paste-text').evaluate((t:HTMLTextAreaElement)=>{t.scrollTop=0;t.setSelectionRange(0,0);});
+   check(`${tag} the whole sample shows in the box`,await picker.locator('textarea.hub-paste-text').evaluate((t:HTMLTextAreaElement)=>t.scrollHeight<=t.clientHeight+1));await fits('team-paste-box',picker);await shot('team-paste-box',picker);
    await picker.locator('.hub-paste-find').click();await picker.locator('.hub-paste-add').waitFor();
    const count=await picker.locator('.hub-paste-count').innerText();receipt.counts=receipt.counts??{};receipt.counts[tag]=count;
    check(`${tag} the review counts`,c.lang==='en'?count==='3 ready · 3 to choose · 1 not found':count==='可新增 3 人 · 待選擇 3 筆 · 找不到 1 筆');
    const xs=await picker.evaluate((el:HTMLElement)=>({pick:el.querySelector('.hub-paste-pick-head .chip-btn')?.getBoundingClientRect().right,row:el.querySelector('.hub-paste-none > .chip-btn')?.getBoundingClientRect().right}));
    receipt.geometry.push({tag,name:'remove-buttons',...xs});check(`${tag} every × lines up at the right`,!!xs.pick&&!!xs.row&&Math.abs(xs.pick-xs.row)<=2);
+   // The leader's capture check: an unticked radio's outline is at least 3:1 against what is behind it.
+   const ratio=await picker.locator('.hub-paste-pick input[type=radio]').first().evaluate((el:HTMLElement)=>{
+    const rgb=(c:string)=>(c.match(/[\d.]+/g)||[]).slice(0,4).map(Number);
+    const lum=(c:number[])=>{const f=(v:number)=>{v/=255;return v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4};return 0.2126*f(c[0]!)+0.7152*f(c[1]!)+0.0722*f(c[2]!)};
+    let bg:number[]|null=null;for(let n:HTMLElement|null=el.parentElement;n&&!bg;n=n.parentElement){const c=rgb(getComputedStyle(n).backgroundColor);if(c.length>=3&&(c[3]===undefined||c[3]>0.5))bg=c;}
+    const a=lum(rgb(getComputedStyle(el).borderTopColor)),b=lum(bg??[255,255,255]);return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);});
+   receipt.geometry.push({tag,name:'radio-contrast',ratio:Math.round(ratio*100)/100});check(`${tag} an unticked radio is at least 3:1`,ratio>=3);
    await fits('team-paste-review',picker);await shot('team-paste-review',picker);
    await picker.locator('.hub-paste-possible input[type=checkbox]').first().check();await picker.locator('.hub-paste-choose input[type=radio]').first().check();
    await picker.locator('.hub-paste-add').click();

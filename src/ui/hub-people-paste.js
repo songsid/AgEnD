@@ -117,7 +117,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
   const remove = (r) => html`<button type="button" class="chip-btn" aria-label=${tp("remove", r.entry)} disabled=${busy} onClick=${() => drop(r.key)}>×</button>`;
   return html`<div class="hub-paste" role="group" aria-labelledby=${`${id}Label`}>
     ${!rows ? html`<label class="field" for=${id}><span id=${`${id}Label`}>${tp("label")}</span>
-        <textarea id=${id} class="hub-paste-text" rows="4" disabled=${disabled || busy} value=${text} onInput=${e => setText(e.target.value)} aria-describedby=${`${id}Hint`}></textarea></label>
+        <textarea id=${id} class="hub-paste-text" rows="6" disabled=${disabled || busy} value=${text} onInput=${e => setText(e.target.value)} aria-describedby=${`${id}Hint`}></textarea></label>
       <p id=${`${id}Hint`} class="note">${tp("hint")}</p>
       ${note ? html`<p class="note" role="status">${note}</p>` : null}
       <div class="row hub-paste-actions"><button type="button" class="btn btn-primary hub-paste-find" disabled=${disabled || busy || !parsePeopleList(text).entries.length} onClick=${find}>${busy ? tp("finding") : tp("find")}</button>
