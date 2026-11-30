@@ -101,7 +101,7 @@ describe("M-3965: the card's lines and buttons",()=>{
    "Stopped unexpectedly: Fallen. Start it again, or stop it.",
    "Stale: the end of its last conversation hasn't been confirmed for a while. Restarting it ends a turn that may still be running; nothing is resent."]);
   setLang("zh-TW");
-  expect(requestContextBlockerLines(busyBlocker).slice(1)).toEqual(["已暫停：Napper（喚醒它，或把它停止）。","意外停止：Fallen（重新啟動它，或把它停止）。",
+  expect(requestContextBlockerLines(busyBlocker).slice(1)).toEqual(["已暫停：Napper（可喚醒，或停止）。","意外停止：Fallen（可再次啟動，或停止）。",
    "Stale：上一段對話已有一段時間無法確認是否結束。重新啟動會結束可能仍在進行的對話，不會重送任何訊息。"]);
   setLang("en");
  });
