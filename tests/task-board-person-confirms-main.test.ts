@@ -13,6 +13,9 @@
  *      a blocked main task is not a question for the person.
  *   5. The switch is read as a card is opened: a card keeps what it was opened with when it is switched off.
  *   6. Additive: a database from before the column gains it as 0, and every card in it reads as it did.
+ *   7. Once it has gone to the person, only the person sends it back or cancels it (#4625 review): its owner cannot take it back
+ *      from review, and no agent cancels it — not even after a sub task reopened or added has put it back in progress.
+ *   8. The `task` tool's plain main task (a board without projects: no project to put it in) is marked too (#4625 review).
  *
  * Isolation: every database is a temp file.
  */
@@ -24,7 +27,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SchedulerDb } from "../src/scheduler/db.js";
 import { personReviews, waitsForPerson, type Actor, type TaskBoard, type Wake } from "../src/scheduler/task-board.js";
 import { cardText } from "../src/scheduler/task-board-text.js";
-import { boardPersonConfirmsMain } from "../src/task-board-tool.js";
+import { boardPersonConfirmsMain, boardToolAction } from "../src/task-board-tool.js";
 import { TaskBoardWaker, wakeMessage } from "../src/task-board-waker.js";
 import { validateFleetConfig } from "../src/config-validator.js";
 
@@ -40,12 +43,12 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 function tmp(): string { const d = mkdtempSync(join(tmpdir(), "task-board-person-confirms-")); dirs.push(d); return join(d, "scheduler.db"); }
-function open(on: boolean | { value: boolean } = true, path = tmp()): { board: TaskBoard; path: string; flag: { value: boolean } } {
+function open(on: boolean | { value: boolean } = true, path = tmp()): { board: TaskBoard; db: SchedulerDb; path: string; flag: { value: boolean } } {
   const flag = typeof on === "boolean" ? { value: on } : on;
   const db = new SchedulerDb(path); dbs.push(db);
   db.board.setCommentRouting({ instances: () => INSTANCES, enabled: () => true });
   db.board.setPersonConfirmsMain(() => flag.value);
-  return { board: db.board, path, flag };
+  return { board: db.board, db, path, flag };
 }
 function heard(board: TaskBoard) {
   const wakes: Wake[] = [];
@@ -265,7 +268,7 @@ describe("3. on: the last sub task sends it to the person, not to the instance t
     const p = plan(board);
     finishBoth(board, p);
     expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([p.main.code]);
-    expect(() => board.moveCard(LEAD, p.main.code, "cancelled", { reason: "no longer needed" })).toThrow(/waiting for the person's confirmation: only they cancel it/);
+    expect(() => board.moveCard(LEAD, p.main.code, "cancelled", { reason: "no longer needed" })).toThrow(/sent to the person for confirmation: only they cancel it/);
     expect(() => board.moveCard(DEV, p.main.code, "cancelled", { reason: "no longer needed" })).toThrow();
     expect(board.getCard(p.main.code).status).toBe("review");
     expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([p.main.code]);
@@ -388,5 +391,126 @@ describe("6. additive: a database from before the column", () => {
     check.prepare("UPDATE tasks SET title = 'Edited by an older release' WHERE id = ?").run(fresh.uuid);
     check.close();
     expect(again.getCard(fresh.code).personReview).toBe(true);
+  });
+});
+
+describe("7. once it waits for the person, only the person sends it back or cancels it (#4625 review)", () => {
+  /** A main task without sub tasks its owner sent to review (the maintainer's repro). */
+  function alone(board: TaskBoard) {
+    const main = board.createCards(LEAD, { cards: [{ title: "Alone", assignee: "lead" }] }).cards[0]!;
+    board.moveCard(LEAD, main.code, "claimed");
+    board.updateCard(LEAD, main.code, { result: "ok" });
+    board.moveCard(LEAD, main.code, "review");
+    return main;
+  }
+
+  it("no sub tasks: its owner cannot take it back from review, so review → claimed → cancelled does not get past the person", () => {
+    const { board } = open();
+    const main = alone(board);
+    expect(() => board.moveCard(LEAD, main.code, "claimed", { reason: "one more fix" })).toThrow(/waiting for the person's confirmation: only they send it back/);
+    expect(() => board.moveCard(LEAD, main.code, "cancelled", { reason: "never mind" })).toThrow(/only they cancel it/);
+    expect(() => board.moveCard(LEAD, main.code, "open")).toThrow();
+    expect(() => board.moveCard(LEAD, main.code, "blocked", { reason: "who decides" })).toThrow();
+    expect(board.getCard(main.code).status).toBe("review");
+    expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([main.code]);
+  });
+
+  it("the same through the task tool's plain update (status claimed, then cancelled)", () => {
+    const { board, db } = open();
+    const main = alone(board);
+    expect(() => db.updateTask(main.uuid, { status: "claimed" }, LEAD)).toThrow(/only they send it back/);
+    expect(() => db.updateTask(main.uuid, { status: "cancelled" }, LEAD)).toThrow();
+    expect(board.getCard(main.code).status).toBe("review");
+  });
+
+  it("after the person sends it back, its owner works on and resubmits it, but still cannot cancel it; the person can", () => {
+    const { board } = open();
+    const main = alone(board);
+    board.moveCard(ANN, main.code, "claimed", { reason: "the summary is missing" });
+    expect(board.getCard(main.code).status).toBe("claimed");
+    expect(() => board.moveCard(LEAD, main.code, "cancelled", { reason: "never mind" })).toThrow(/only they cancel it/);
+    board.updateCard(LEAD, main.code, { result: "ok, with the summary" });
+    board.moveCard(LEAD, main.code, "review");
+    expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([main.code]);
+    board.moveCard(ANN, main.code, "cancelled", { reason: "not needed after all" });
+    expect(board.getCard(main.code).status).toBe("cancelled");
+  });
+
+  it("with sub tasks: a sub task reopened puts it back in progress, and then it cannot be cancelled by an agent either", () => {
+    const { board } = open();
+    const p = plan(board);
+    finishBoth(board, p);
+    expect(board.getCard(p.main.code).status).toBe("review");
+    board.moveCard(ANN, p.draft.code, "claimed", { reason: "one more section" });   // reopening a sub task
+    expect(board.getCard(p.main.code).status).toBe("claimed");
+    expect(() => board.moveCard(LEAD, p.main.code, "cancelled", { reason: "never mind" })).toThrow(/only they cancel it/);
+    expect(board.getCard(p.main.code).status).toBe("claimed");
+    // The work goes on as ever: the sub task done again sends the main task back to the person.
+    board.moveCard(DEV, p.draft.code, "done", { result: "added the section" });
+    expect(board.getCard(p.main.code).status).toBe("review");
+    expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([p.main.code]);
+  });
+
+  it("with sub tasks: an agent may still add a sub task to it (work continues), not cancel it; done, it waits for the person again", () => {
+    const { board } = open();
+    const p = plan(board);
+    finishBoth(board, p);
+    const extra = board.createCards(LEAD, { parent: p.main.code, cards: [{ title: "Fix a typo", assignee: "dev-a" }] }).cards[0]!;
+    expect(board.getCard(p.main.code).status).toBe("claimed");
+    expect(() => board.moveCard(LEAD, p.main.code, "cancelled", { reason: "never mind" })).toThrow(/only they cancel it/);
+    board.moveCard(DEV, extra.code, "claimed");
+    board.moveCard(DEV, extra.code, "done", { result: "fixed" });
+    expect(board.getCard(p.main.code).status).toBe("review");
+    expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([p.main.code]);
+  });
+
+  it("with the switch off nothing changes: an agent's own card in review is taken back and cancelled as before", () => {
+    const { board } = open(false);
+    // lead opens it for dev-a and confirms it (its dispatcher); dev-a sends it to review, takes it back, and lead cancels it.
+    const main = board.createCards(LEAD, { cards: [{ title: "Theirs", assignee: "dev-a", needsReview: true }] }).cards[0]!;
+    board.moveCard(DEV, main.code, "claimed");
+    board.updateCard(DEV, main.code, { result: "ok" });
+    board.moveCard(DEV, main.code, "review");
+    expect(board.getCard(main.code)).toMatchObject({ status: "review", personReview: false });
+    board.moveCard(DEV, main.code, "claimed", { reason: "one more fix" });
+    board.moveCard(LEAD, main.code, "cancelled", { reason: "never mind" });
+    expect(board.getCard(main.code).status).toBe("cancelled");
+  });
+});
+
+describe("8. the task tool's plain main task on a board without projects (#4625 review)", () => {
+  it("goes through the plain create (no project to put it in), is marked, and the answer says so", () => {
+    const { board, db } = open();
+    expect(boardToolAction(db, "lead", { action: "create", title: "Plain" })).toBeUndefined();   // no board field, no project: the plain task
+    const task = db.createTask({ title: "Plain", created_by: "lead" });
+    const card = board.findCard(task.id)!;
+    expect(card).toMatchObject({ kind: "main", projectId: null, needsReview: true, personReview: true });
+    expect(board.takeNotes().join("\n")).toContain("the person confirms");
+    expect(board.isOnBoard(card)).toBe(true);
+  });
+
+  it("the tool's done hands it to the person: the agent cannot finish it, take it back or cancel it; the person confirms it", () => {
+    const { board, db } = open();
+    const task = db.createTask({ title: "Plain", created_by: "lead", assignee: "lead" });
+    db.claimTask(task.id, "lead", LEAD);
+    db.completeTask(task.id, "done and checked", LEAD);
+    const card = board.findCard(task.id)!;
+    expect(card.status).toBe("review");
+    expect(board.waitingForPerson().map((w) => w.card.code)).toEqual([card.code]);
+    expect(() => db.completeTask(task.id, "again", LEAD)).toThrow();
+    expect(() => board.moveCard(LEAD, card.code, "claimed", { reason: "one more fix" })).toThrow(/only they send it back/);
+    expect(() => board.moveCard(LEAD, card.code, "cancelled", { reason: "never mind" })).toThrow(/only they cancel it/);
+    board.moveCard(ANN, card.code, "done");
+    expect(board.getCard(card.code).status).toBe("done");
+  });
+
+  it("with the switch off, and for a person's plain task, nothing changes", () => {
+    const off = open(false);
+    const a = off.board.findCard(off.db.createTask({ title: "Plain", created_by: "lead" }).id)!;
+    expect(a).toMatchObject({ needsReview: false, personReview: false });
+    expect(off.board.takeNotes().join("\n")).not.toContain("the person confirms");
+    const on = open();
+    const b = on.board.findCard(on.db.createTask({ title: "Asked for", created_by: "Ann" }, ANN).id)!;
+    expect(b).toMatchObject({ needsReview: false, personReview: false });
   });
 });

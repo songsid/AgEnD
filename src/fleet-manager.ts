@@ -19269,14 +19269,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         case "create": {
           const title = asStr(args.title);
           if (!title) return { error: "title is required" };
-          return ack(db.createTask({
+          // #4625 review: a main task the person confirms says so in the answer that opened it (the board's note).
+          return noted(ack(db.createTask({
             title,
             description: asStr(args.description),
             priority: asPriority(args.priority),
             assignee: asStr(args.assignee),
             depends_on: asStrArr(args.depends_on),
             created_by: instance,
-          }));
+          })));
         }
         case "list": {
           const filterAssignee = asStr(args.filter_assignee) || undefined;
@@ -19438,7 +19439,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             depends_on: payload.depends_on as string[] | undefined,
             created_by: meta.instance_name || instanceName,
           });
-          result = ack(logTask);
+          result = noted(ack(logTask));
           break;
         case "list": {
           // P3: normalize empty strings to undefined — SchedulerDb.listTasks

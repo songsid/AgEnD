@@ -65,12 +65,17 @@ or the board itself.
   the confirmation: the card keeps an instance dispatcher (or none), so its sub tasks are still handed out, blocked
   questions answered and confirmed by the instance that opened them, a blocked main task is still no question for the person, and
   nobody is woken to confirm it (`to_confirm`, `confirm_own`) — its owner still gets the wrap-up notice. An agent cannot clear its
-  review (`personReviews`, like `personConfirms` for one the person handed out), nor take the mark off, and cannot cancel it while it waits in
-  review (`checkNotWaitingForPerson`: that would take it out of the person's queue; before review its opener may cancel it as ever; only
-  `person_review`, so a card the person handed out is cancelled by its opener as before); the person can turn the
-  review off on the card (it then finishes by itself) and on again. A card keeps what it was opened with when the switch is
-  turned off, and one opened before it is turned on is never touched (the switch is not retroactive). A main task the person opens, a sub task and the task tool's plain
-  tasks are not marked.
+  review (`personReviews`, like `personConfirms` for one the person handed out), nor take the mark off. **Once it waits for
+  the person, only the person sends it back or cancels it** (#4625 review): its owner cannot take it back from review (the own-card
+  withdrawal in `checkManualMove`'s `claimed` case is refused while `person_review` and `needs_review` hold), and no agent cancels it
+  once it has been sent to them (`checkNotWaitingForPerson`: `person_review` and `submitted_at` set) — also while it is back in
+  progress because a sub task was reopened or added (the work goes on; done, it waits for them again). Before it first goes to
+  review its opener may cancel it as ever. Only `person_review`, so a card the person handed out is withdrawn and cancelled as before.
+  The person can turn the review off on the card (it then finishes by itself) and on again. A card keeps what it was opened with when
+  the switch is turned off, and one opened before it is turned on is never touched (the switch is not retroactive). The task tool's
+  plain main task (`legacyCreate`: `task create` with no board field on a board without projects) is marked too, so the switch holds
+  for the way an agent most often opens work there; marked, it needs review, so it is held to the board's rules (`isOnBoard`), as a
+  plain task a person set a review on always was. A main task the person opens and a sub task are not marked.
 - **Main tasks follow their sub tasks.** With sub tasks (not cancelled), a main task is `open` until one starts,
   `claimed` while they run, and `review` (or `done`, when it skips review) when all are done. An instance moves the
   sub tasks, not the main task: it may block it, resubmit it after a send-back with a result, or cancel one it opened.
@@ -164,7 +169,7 @@ their entries and events. Before rolling back, raise `retention_days`; the next 
 
 `tasks.person_review` (INTEGER, default 0; "Main tasks the person confirms") is one more additive column: a release without it neither reads nor
 writes it, its `UPDATE` leaves it as it is, and a card it opens has 0. Rolled back, such a main task reads as an agent's own that needs review
-(its owner or dispatcher confirms it, and a person may); back on this release it is the person's again.
+(its owner or dispatcher confirms it, a person may, and its owner may take it back or cancel it there); back on this release it is the person's again.
 
 Comment status and unread add one column, two tables and an index: `task_entries.wakes`, `task_card_reads`, `task_reads_floor` and `idx_task_entries_at` ("Comment status", "Unread"); handoffs add one more table, `task_handoffs` ("Handoffs"). A release without them neither reads nor writes them; its prune leaves the marks of a pruned card behind and the next prune here sweeps them.
 

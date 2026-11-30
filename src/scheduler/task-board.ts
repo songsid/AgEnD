@@ -2004,7 +2004,7 @@ export class TaskBoard {
           this.event(actor, card, "created", { kind, project: projectId, parent: parent?.code ?? null, title, assignee: card.assignee, ...(card.dispatcher ? { dispatcher: card.dispatcher.name } : {}) });
           created.push(card);
           if (card.parent) mains.add(card.parent);
-          if (card.personReview) this.say("main_person_confirms", [card.code], `${card.code} is a main task the person confirms (the fleet asks it of every main task): when its sub tasks are done it goes to review and waits for them, it does not finish by itself. Wrap it up on the card as usual (check, result, comment) and tell them what to look at`);
+          if (card.personReview) this.sayPersonConfirms(card);
         } catch (err) {
           if (err instanceof TaskBoardError) throw new TaskBoardError(err.code, `${which}${err.message}`, err.key, err.args);
           throw err;
@@ -2399,9 +2399,13 @@ export class TaskBoard {
     return this.tx(() => {
       this.checkAssignable(params.assignee ?? null);
       const now = this.nowIso();
+      // #4625 review: on a board without projects an agent's `task create` comes here, and it is the main task the person asked for as
+      // much as a board one — with person_confirms_main on it waits for them too (and so is held to the board's rules, as a plain task
+      // a person set a review on always was: isOnBoard).
+      const personReview = actor.kind === "instance" && this.personConfirmsMain();
       const card: Card = {
         uuid: randomUUID(), code: this.nextCode("M"), kind: "main", projectId: null, parent: null, title: params.title, status: "open",
-        assignee: params.assignee ?? null, priority: params.priority ?? "normal", size: null, needsReview: false, personReview: false, onBoard: false,
+        assignee: params.assignee ?? null, priority: params.priority ?? "normal", size: null, needsReview: personReview, personReview, onBoard: false,
         // Opened for another instance: the opener handed it out (its blocked question goes to it).
         dispatcher: actor.kind === "instance" && params.assignee && params.assignee !== actor.name ? { kind: "instance", name: actor.name } : null,
         deps: this.checkDeps({ uuid: null, kind: "main", parent: null }, params.depends_on ?? []),
@@ -2411,6 +2415,7 @@ export class TaskBoard {
       this.insert(card);
       this.codes.set(card.uuid, card.code);
       this.event(actor, card, "created", { kind: "main", project: null, parent: null, title: card.title, assignee: card.assignee });
+      if (personReview) this.sayPersonConfirms(card);
       return card;
     });
   }
@@ -2561,15 +2566,22 @@ export class TaskBoard {
   }
 
   /**
-   * A main task the fleet asked the person to confirm (`person_review`), in review, is theirs to cancel as much as to confirm: the agent
-   * that opened it cancelling it would take it out of their queue, the confirmation it cannot give by any other move. Before it is in
-   * review (still being worked on), the opener may cancel it as ever. Only `person_review`: a card the person handed out
-   * (`personConfirms`) is cancelled by the agent that opened it as before, so with the switch off nothing changes.
+   * A main task the fleet asked the person to confirm (`person_review`) is theirs to cancel as much as to confirm, once it has been
+   * sent to them (`submitted_at`): the agent that opened it cancelling it would take it out of their queue, the confirmation it cannot
+   * give by any other move. That holds while it is back in progress too — a sub task reopened or added sends it back to work, and a
+   * cancel then must not end what the person was already asked to confirm (#4625 review). Before it first goes to review, its opener
+   * may cancel it as ever. Only `person_review`: a card the person handed out (`personConfirms`) is cancelled by the agent that opened
+   * it as before, so with the switch off nothing changes.
    */
   private checkNotWaitingForPerson(card: Card): void {
-    if (card.status === "review" && card.needsReview && card.personReview) {
-      throw new TaskBoardError("forbidden", `${card.code} is waiting for the person's confirmation: only they cancel it`);
+    if (card.personReview && card.submittedAt !== null) {
+      throw new TaskBoardError("forbidden", `${card.code} has been sent to the person for confirmation: only they cancel it (keep working on it, or ask them on the card)`);
     }
+  }
+
+  /** The answer that opened a main task the person confirms tells its agent so (createCards, legacyCreate). */
+  private sayPersonConfirms(card: Card): void {
+    this.say("main_person_confirms", [card.code], `${card.code} is a main task the person confirms (the fleet asks it of every main task): when its work is done it goes to review and waits for them, it does not finish by itself. Wrap it up on the card as usual (check, result, comment) and tell them what to look at. Once it has gone to review only they send it back or cancel it`);
   }
 
   /**
@@ -2612,6 +2624,11 @@ export class TaskBoard {
             if (!reason) throw new TaskBoardError("invalid", "sending work back needs a reason", "sendback_reason");
             this.entry(card, "reject", actor, reason);
           } else if (ai) {
+            // #4625 review: a main task the fleet asked the person to confirm, once it waits for them, is theirs to send back — its owner
+            // taking it back would take it out of their queue (and then out of their hands: cancel, finish without review).
+            if (card.personReview && card.needsReview) {
+              throw new TaskBoardError("forbidden", `${card.code} is waiting for the person's confirmation: only they send it back (comment on the card for them)`);
+            }
             if (!own) throw notOwner();
             if (startsWork) this.checkOneAtATime(card, actor);
             // Out of the person's queue: they read why.
