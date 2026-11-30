@@ -1,0 +1,182 @@
+{
+  "sourceHead": "5c28af0ca302af51f734c852a01b0cd821946ece",
+  "dirty": [
+    "M src/fleet-manager.ts",
+    " M src/locale.ts",
+    " M src/ui/shared/app-update.js",
+    " M src/ui/shared/update-card-ui.js"
+  ],
+  "checks": [
+    {
+      "name": "desk-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 0: the top update line shows the offer",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: /update opened the card's dialog",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: desktop — the top line stays (unchanged)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 2: one working agent — singular in the question",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: the card closed",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: the top line is back",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 0: the top update line shows the offer",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: /update opened the card's dialog",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: phone — no top update line behind the card (buttons not shown twice)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: one working agent — singular in the question",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: phone — still no top line while the question is open",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: the card closed",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: the top line is back",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 0: the top update line shows the offer",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: /update opened the card's dialog",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: phone — no top update line behind the card (buttons not shown twice)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: one working agent — singular in the question",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: phone — still no top line while the question is open",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: the card closed",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: the top line is back",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "nothing was installed: no launch reached",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "s277-desk-light-en-0-banner.png",
+      "sha256": "e825a7fef7b3d186fc2b4147bd159cbec8585ecb220725240e15a2ac1cb31280"
+    },
+    {
+      "path": "s277-desk-light-en-1-card.png",
+      "sha256": "4837a9a511e760640f8acf7218ed6e7bb4e8baa5b1e4f17c1b5f5c472ac12650"
+    },
+    {
+      "path": "s277-desk-light-en-2-question.png",
+      "sha256": "623eed4d468e944e69ae001f45e65e6d2d9f886d84df051656625e4ff70a104d"
+    },
+    {
+      "path": "s277-desk-light-en-3-closed.png",
+      "sha256": "11305129ef970f74302ee5309da60fe14f323f218b4c7d1a9f4dbb152f38042c"
+    },
+    {
+      "path": "s277-phone-light-en-0-banner.png",
+      "sha256": "f8c39f1aff4a9917542e1026e564b7c8b5bb55215cad5212753ca163ec3b5aee"
+    },
+    {
+      "path": "s277-phone-light-en-1-card.png",
+      "sha256": "f27e12ad0ad63eeee356e6505e30a1f1933f0013e557936a0636a70ca9c586f5"
+    },
+    {
+      "path": "s277-phone-light-en-2-question.png",
+      "sha256": "3df35dc66210ab36a23ee72c6ba8a69a63e7032f1d00b9363762a05a2505051e"
+    },
+    {
+      "path": "s277-phone-light-en-3-closed.png",
+      "sha256": "9b9522218ca72f5dce0f0100872faca53a1a6050de56c2c6fd62a1015754bbd2"
+    },
+    {
+      "path": "s277-phone-dark-zh-TW-0-banner.png",
+      "sha256": "6d2f63731eecfe9534082200a7edfecafbd40a3949100c2475ba7aaafee72383"
+    },
+    {
+      "path": "s277-phone-dark-zh-TW-1-card.png",
+      "sha256": "f1e5c835865d90a9ac74beb925834b43b2bf56389b8423b19edb92e950936528"
+    },
+    {
+      "path": "s277-phone-dark-zh-TW-2-question.png",
+      "sha256": "b45c1b4014ca9f701a3a8680fd3ca8d06c8b680a39e343312f25535fb5b803cb"
+    },
+    {
+      "path": "s277-phone-dark-zh-TW-3-closed.png",
+      "sha256": "6ad05d8fcefacf6f87f4143c871612b25a8ab16796951af70f8708d67d8d080f"
+    }
+  ],
+  "summary": "30/30"
+}
