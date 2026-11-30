@@ -10,7 +10,7 @@ import { dateTimeText, zhClock } from "/assets/clock-text.js";
 register("hubPeopleIndex", {
   en: {
     title: "People search",
-    lead: "Find people by any part of their name, account or email, everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can join: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
+    lead: "When this is on, people are found by any part of their name, account or email everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can join: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
     toggle: "Keep a people list for search",
     ready: "Last refreshed {0} · {1} people", refreshing: "Refreshing…", empty: "Not refreshed yet.",
     failedKept: "The last refresh failed: {0}. Searches still use the list from {1}.", failed: "The refresh failed: {0}.",
@@ -22,7 +22,7 @@ register("hubPeopleIndex", {
   },
   "zh-TW": {
     title: "人員搜尋",
-    lead: "在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以加入的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
+    lead: "開啟後，在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以加入的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
     toggle: "儲存人員名單以便搜尋",
     ready: "上次更新：{0} · {1} 人", refreshing: "更新中…", empty: "尚未更新。",
     failedKept: "上次更新失敗：{0}。搜尋仍使用 {1} 的名單。", failed: "更新失敗：{0}。",
@@ -83,9 +83,10 @@ export function HubPeopleIndexCard({ client }) {
     : s.failure ? (s.refreshedAt ? tp("failedKept", reason(s), when(s.refreshedAt)) : tp("failed", reason(s)))
     : s.refreshedAt ? tp("ready", when(s.refreshedAt), num(s.count ?? 0)) : tp("empty");
   return html`<section class="card hub-people-index" id="hub-admin-people-search"><h3>${tp("title")}</h3>
-    <p class="note">${tp("lead")}</p>
-    <label class="check"><input type="checkbox" class="hub-people-index-toggle" checked=${s.enabled} disabled=${busy} onChange=${(e) => toggle(e.target.checked)} /> ${tp("toggle")}</label>
-    <p class=${s.enabled && s.failure ? "err" : "note"} role="status" aria-live="polite">${line}</p>
+    <p class="hub-people-index-lead">${tp("lead")}</p>
+    ${/* The shared switch style (leader's capture check: the plain unchecked box was nearly invisible in dark mode). */ ""}
+    <label class="check"><input type="checkbox" role="switch" class="s-ui-toggle hub-people-index-toggle" checked=${s.enabled} disabled=${busy} onChange=${(e) => toggle(e.target.checked)} /><span>${tp("toggle")}</span></label>
+    <p class=${s.enabled && s.failure ? "err hub-people-index-status" : "hub-people-index-status"} role="status" aria-live="polite">${line}</p>
     ${s.enabled && s.missingGroups > 0 ? html`<p class="note">${tp("missing", s.missingGroups)}</p>` : null}
     ${s.enabled ? html`<p class="note">${tp("note")}</p>
       <button type="button" class="btn hub-people-index-refresh" disabled=${busy || s.state === "refreshing"} onClick=${refresh}>${tp("refresh")}</button>` : null}
