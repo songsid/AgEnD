@@ -28,8 +28,8 @@ const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, 
 const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY);
 
 it("names the attribution and owner-control features as protected", () => {
-  expect([...HUB_WELCOME_PROTECTED].sort()).toEqual([HUB_ROOM_ASKER_IDENTITY_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, protocol.HUB_FLEET_UPDATE_CAPABILITY,
-    protocol.HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY].sort());
+  expect([...HUB_WELCOME_PROTECTED].sort()).toEqual([HUB_ROOM_ASKER_IDENTITY_CAPABILITY, protocol.HUB_ROOM_ASK_CAPABILITY, "welcome-caps-v1",
+    HUB_QUESTION_CLOSE_CAPABILITY, protocol.HUB_FLEET_UPDATE_CAPABILITY, protocol.HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY].sort());
 });
 
 it("keeps every protected name in an older member's 32-name welcome from the production Hub", () => {
@@ -50,6 +50,14 @@ it("trims unprotected names first, even when the protected ones sit at the tail"
   expect(wide).toHaveLength(protocol.HUB_WELCOME_WIDE_MAX);
   for (const c of HUB_WELCOME_PROTECTED) expect(wide).toContain(c);
   expect(hubWelcomeCapabilities(hubFull, memberFull)).toEqual(hubFull);   // under the cap: untouched
+});
+
+it("keeps asker identity's prerequisites: room asks at the tail survive the trim with it (Fable #4627)", () => {
+  const filler = Array.from({ length: 40 }, (_, i) => `future-${i}-v1`);
+  const rest = HUB_WELCOME_PROTECTED.filter(c => c !== protocol.HUB_ROOM_ASK_CAPABILITY && c !== "welcome-caps-v1");
+  const welcome = hubWelcomeCapabilities([...rest, ...filler, "welcome-caps-v1", protocol.HUB_ROOM_ASK_CAPABILITY], [...memberBeta31, ...filler]);
+  expect(welcome).toHaveLength(protocol.HUB_WELCOME_MAX);
+  for (const c of [HUB_ROOM_ASKER_IDENTITY_CAPABILITY, protocol.HUB_ROOM_ASK_CAPABILITY, "welcome-caps-v1"]) expect(welcome).toContain(c);
 });
 
 it("refuses a Hub list over 64 names at mount", () => {
