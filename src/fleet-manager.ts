@@ -2,7 +2,7 @@ import {cacheRetainedUnavailable} from "./update-retained.js";
 import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
 import {RequestContextController,type RequestContextBlocker} from "./request-context-controller.js";
-import type {RequestContextBusyReason} from "./request-context-control-api.js";
+import {REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS,type RequestContextBusyReason} from "./request-context-control-api.js";
 import {captureRequestContextEnableOffer} from "./request-context-enable-offer.js";
 import {acquireRequestContextActivationLease,requestContextUpdateSettled} from "./request-context-update-guard.js";
 import {installPrefixOf} from "./home-update-lock.js";
@@ -7083,9 +7083,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const groups=[...pairs.values()].sort((a,b)=>b.latest-a.latest||a.pair.join("\0").localeCompare(b.pair.join("\0"))).map(group=>({
       id:`legacy-uncertain:${requestContextDigest(group.pair).slice(0,16)}:${requestContextDigest(group.members)}`,pair:group.pair as [string,string]|null,
-      members:group.members,latestAt:group.latest?new Date(group.latest).toISOString():null}));
+      members:group.members,latestAt:group.latest?new Date(group.latest).toISOString():null,pairs:1}));
+    // Prism #4638: at most 32 pairs are listed; the older rest is one "more pairs" group (its own Acknowledge, its scope
+    // shown), so Acknowledge all never covers pairs the owner can't see counted. Each acknowledgement lists the next ones.
+    const listed=groups.slice(0,REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS),rest=groups.slice(REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS);
+    const more=rest.length?[{id:`legacy-uncertain-more:${requestContextDigest(rest.map(group=>group.id))}`,pair:null,members:rest.flatMap(group=>group.members),
+      latestAt:rest[0].latestAt,pairs:rest.length}]:[];
     if(groups.length<2)return groups;
-    return [{id:`legacy-uncertain-all:${requestContextDigest(groups.map(group=>group.id))}`,pair:null,members:groups.flatMap(group=>group.members),latestAt:null},...groups];
+    return [{id:`legacy-uncertain-all:${requestContextDigest(groups.map(group=>group.id))}`,pair:null as [string,string]|null,members:groups.flatMap(group=>group.members),latestAt:null as string|null,pairs:groups.length},...listed,...more];
   }
   private requestContextBlockers():RequestContextBlocker[]{
     const box=this.deliveryOutbox;if(!box||!this.fleetConfig)return [{id:"owners",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];
@@ -7119,8 +7124,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const sending=legacy.filter(row=>["delivering","submission_started"].includes(row.state));
       if(sending.length)out.push({id:"legacy-deliveries",kind:"legacy",labels:sending.map(pair).slice(0,64)});
       // M-3963: one Acknowledge per pair (newest first) and one for all of them, instead of a line per delivery.
-      for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries).slice(0,33))
-        out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
+      for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries))
+        out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.pair?{}:{pairs:group.pairs}),...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
       // M-3963: the same busy test as before, now also naming what each agent is still doing (display only).
       const reasons=new Map<string,RequestContextBusyReason[]>();
       const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation(),pending=this.requestContextPendingWork.count(name);
@@ -7290,7 +7295,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async resolveRequestContextBlocker(blocker:Readonly<RequestContextBlocker>,actor:RequestContextControlPrincipal,current:()=>boolean):Promise<void>{
     if(blocker.id.startsWith("legacy-retire:")||blocker.id.startsWith("legacy-withdraw:")){this.resolveLegacyBlocker(blocker,actor,current);return;}
     const box=this.deliveryOutbox,modes=this.requestContextModes,state=box?.requestContextInstallation().read();
-    if(box&&!state&&/^legacy-uncertain(?:-all)?:/.test(blocker.id)&&blocker.action==="acknowledge"){
+    if(box&&!state&&/^legacy-uncertain(?:-all|-more)?:/.test(blocker.id)&&blocker.action==="acknowledge"){
       if(!actor.verified||!actor.execution||!current())throw Error("stale");
       const group=this.requestContextUncertainGroups(box,this.requestContextShadow()).find(row=>row.id===blocker.id);if(!group)throw Error("stale");
       actor.execution.mutate(()=>box.acknowledgeRequestContextLegacyDeliveries(group.members,actor.binding,current));return;

@@ -364,10 +364,14 @@ export const NEEDS_ATTENTION_SQL = `
 
 /**
  * M-3963: an earlier unscoped uncertain delivery with no second party — an agent's own schedule or a send to itself — or
- * one from AgEnD itself is no contact between agents, so it never holds the first On of request-based contact approvals.
- * Scoped rows, schedules aimed at another agent and broadcasts still do. Used against `deliveries d`.
+ * one of AgEnD's own operational notices is no contact between agents, so it never holds the first On of request-based
+ * contact approvals. Scoped rows, schedules aimed at another agent and broadcasts still do. Used against `deliveries d`.
+ * Fable #4638: only the agend-system notices listed here are AgEnD's own (a delivery outcome, working recovery, a Kiro or
+ * MCP problem); any other agend-system row — a task-board notice quoting another agent, a reply reminder, a contact
+ * outcome, poll results, human control, or a notice added later — still holds the On.
  */
-export const REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL = "(d.source_instance=d.target_instance OR d.source_instance='agend-system')";
+export const REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL = "(d.source_instance=d.target_instance OR d.source_instance='agend-system' AND ("
+  + ["failure-notice:", "working-recovery:", "kiro-incompat:", "mcp-missing:"].map(prefix => `substr(d.source_key,1,${prefix.length})='${prefix}'`).join(" OR ") + "))";
 
 /** A silent schedule's raw paste (fleet-manager admits it as `raw_paste` under a `schedule:` source key). */
 export function isSilentScheduleDelivery(row: { kind: string; sourceKey: string | null }): boolean {

@@ -22,6 +22,13 @@ const STATES=new Set((process.env.STATES??"locked,settings,ack-all,needs").split
 const receipt:any={sourceHead:execFileSync("git",["-C",REPO,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),
  scope:"Real server status from a seeded scratch outbox (59 synthetic earlier uncertain deliveries), rendered by the real web UI; lifecycle and changes refused.",checks:[],pictures:[]};
 const check=(label:string,ok:boolean)=>{receipt.checks.push({label,ok});if(!ok)throw Error(label);};
+// Prism #4638: the frames must come from the recorded commit, not a working tree around it. Refuse uncommitted source
+// (evidence output aside), and record each served or imported file's hash so a reader can match the bytes.
+const dirty=execFileSync("git",["-C",REPO,"status","--porcelain","--","src","scripts"],{encoding:"utf8"}).trim();
+receipt.sourceClean=dirty==="";
+if(!receipt.sourceClean&&process.env.ALLOW_DIRTY!=="1")throw Error(`uncommitted source under ${REPO}; commit first:\n${dirty}`);
+receipt.sourceFiles=Object.fromEntries(["src/ui/request-context-control.js","src/ui/shared/app.css","src/fleet-manager.ts","src/delivery-outbox.ts","src/request-context-control-api.ts","src/settings-effect.ts","src/locale.ts"]
+ .map(file=>{try{return [file,createHash("sha256").update(readFileSync(join(REPO,file))).digest("hex")];}catch{return [file,null];}}));
 const NAMES:Record<string,string>={atlas:"Atlas Lead Agent",beacon:"Beacon",juniper:"Juniper",delta:"Delta",ember:"Ember"};
 // The fixture sets its scratch AGEND_HOME before the product is imported; the product is imported only after it.
 const fx=await bootFixture({port:0,classic:false,host:true,roster:[{name:"general",displayName:"General",backend:"mock"},...Object.entries(NAMES).map(([name,displayName])=>({name,displayName,backend:"claude-code"}))]});

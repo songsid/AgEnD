@@ -41,7 +41,7 @@ register("requestContextControl", {
     acknowledge: "Acknowledge", ackConfirm: "Acknowledge", unknownHint: "Open the agent to inspect this work, then press Check again.", ackTitle: "Acknowledge this message?", ackBody: "AgEnD couldn't confirm this message was received. This only records that you've seen it; nothing is resent.",
     legacyUncertain: "Earlier messages AgEnD couldn't confirm: {0}.",
     uncertainIntro: "Some earlier messages were sent, but AgEnD couldn't confirm the agent received them. Nothing is resent; acknowledging only records that you've seen them.",
-    uncertainOne: "1 message", uncertainMany: "{0} messages", uncertainLatest: "latest {0}", acknowledgeAll: "Acknowledge all ({0})",
+    uncertainOne: "1 message", uncertainMany: "{0} messages", uncertainMore: "{0} more pairs (shown after you acknowledge the ones above)", uncertainLatest: "latest {0}", acknowledgeAll: "Acknowledge all ({0})",
     ackManyTitle: "Acknowledge these {0} messages?", ackAllTitle: "Acknowledge all {0} messages?", ackManyBody: "AgEnD couldn't confirm these messages were received. This only records that you've seen them; nothing is resent.",
     stopGoBack: "After you stop this work, this update can no longer be rolled back with Go back.",
     workFamilies: "Waiting on {0}: {1}.", unknownEnd: "The conversation's end isn't confirmed.",
@@ -81,7 +81,7 @@ register("requestContextControl", {
     acknowledge: "確認已看過", ackConfirm: "確認", unknownHint: "請開啟 Agent 檢查這項工作，再按「重新檢查」。", ackTitle: "確認已看過這則訊息？", ackBody: "AgEnD 無法確認這則訊息是否已收到。這只會記下你看過了，不會重送。",
     legacyUncertain: "無法確認是否送達的先前訊息：{0}。",
     uncertainIntro: "有些先前的訊息已送出，但 AgEnD 無法確認 Agent 已收到。不會重送；確認已看過只是記錄你看過了。",
-    uncertainOne: "1 則", uncertainMany: "{0} 則", uncertainLatest: "最近 {0}", acknowledgeAll: "全部確認已看過（{0} 則）",
+    uncertainOne: "1 則", uncertainMany: "{0} 則", uncertainMore: "另外 {0} 組（確認上面的之後會列出）", uncertainLatest: "最近 {0}", acknowledgeAll: "全部確認已看過（{0} 則）",
     ackManyTitle: "確認已看過這 {0} 則訊息？", ackAllTitle: "全部確認已看過（{0} 則）？", ackManyBody: "AgEnD 無法確認這些訊息是否已收到。這只會記下你看過了，不會重送。",
     stopGoBack: "結束這項工作後，這次更新就不能再退回。",
     workFamilies: "正在等候 {0}：{1}。", unknownEnd: "無法確認這次對話是否已結束。",
@@ -96,10 +96,10 @@ const LEGACY_KEYS = { "legacy-pending": "legacyPending", "legacy-inflight": "leg
 // M-3897: one blocker per earlier ticket or delivery an owner can settle (its id carries the ticket or delivery id).
 const legacyKeyOf = (id) => LEGACY_KEYS[id] || (id.startsWith("legacy-retire:") ? "legacyRetire" : id.startsWith("legacy-withdraw:") ? "legacyWithdraw" : null);
 // M-3963: earlier unconfirmed results arrive grouped by pair (count, newest end), plus one "all" group when there are several.
-const isUncertain = (blocker) => blocker.kind === "legacy" && /^legacy-uncertain(?:-all)?:/.test(blocker.id);
+const isUncertain = (blocker) => blocker.kind === "legacy" && /^legacy-uncertain(?:-all|-more)?:/.test(blocker.id);
 const isUncertainAll = (blocker) => blocker.id.startsWith("legacy-uncertain-all:");
 function uncertainGroupParts(blocker) {
-  const parts = [(blocker.labels || []).join(", ")];
+  const parts = [blocker.id.startsWith("legacy-uncertain-more:") ? requestContextControlText("uncertainMore", blocker.pairs ?? "") : (blocker.labels || []).join(", ")];
   if (blocker.count) parts.push(blocker.count === 1 ? requestContextControlText("uncertainOne") : requestContextControlText("uncertainMany", blocker.count));
   if (blocker.latestAt) parts.push(requestContextControlText("uncertainLatest", clockFormat({ dateStyle: "short", timeStyle: "short" }, "en").format(new Date(blocker.latestAt))));
   return parts.filter(Boolean);

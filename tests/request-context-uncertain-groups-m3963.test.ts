@@ -36,7 +36,7 @@ function rig(){
  const actor=()=>{const execution=new SettingsExecution({current:()=>true,snapshot:()=>"stable"});clean.push(()=>execution.close());
   return {binding:"verified-owner",verified:true,person:{platform:"host"as const,adapterId:"host",userId:"operator",label:"Operator"},execution,current:()=>true};};
  const acked=(id:string)=>!!db.prepare("SELECT acknowledged_at FROM deliveries WHERE delivery_id=?").get(id).acknowledged_at;
- const groups=(view:any)=>view.blockers.filter((b:any)=>/^legacy-uncertain(?:-all)?:/.test(b.id));
+ const groups=(view:any)=>view.blockers.filter((b:any)=>/^legacy-uncertain(?:-all|-more)?:/.test(b.id));
  return {m,box,db,uncertain,actor,acked,groups,host:m.requestContextControl};
 }
 const pairId=(source:string,target:string)=>`legacy-uncertain:${requestContextDigest([source,target]).slice(0,16)}:`;
@@ -48,7 +48,7 @@ it("groups earlier unconfirmed results by pair, newest first, with one Acknowled
  const scheduleOther=r.uncertain("atlas","juniper","2026-10-01T00:00:00.000Z","raw_paste","schedule:other");   // a schedule aimed at another agent: still a contact
  const broadcast=r.uncertain("atlas","delta","2026-09-30T00:00:00.000Z","broadcast");                         // agent-to-agent: still a contact
  const exempt=[r.uncertain("atlas","atlas","2026-11-27T00:00:00.000Z","raw_paste","schedule:own"),r.uncertain("beacon","beacon","2026-11-28T00:00:00.000Z"),
-  r.uncertain("agend-system","beacon","2026-11-29T00:00:00.000Z","system_notice","task-board:x")];
+  r.uncertain("agend-system","beacon","2026-11-29T00:00:00.000Z","system_notice","mcp-missing:x")];
  const view=r.host.read(r.actor()),found=r.groups(view);
  expect(found.map((b:any)=>[b.labels,b.count,b.latestAt??null])).toEqual([
   [[],6,null],
@@ -136,4 +136,53 @@ it("a busy agent says what it is still doing; the busy test itself is unchanged"
  const busy=r.host.read(r.actor()).blockers.find((b:any)=>b.id==="busy");
  expect(busy.labels).toEqual(["lead","stuck","paused","caller"]);
  expect(busy.agents.map((a:any)=>[a.id,a.reasons])).toEqual([["lead",["turn"]],["stuck",["unconfirmed-end"]],["paused",["not-running"]],["caller",["tool-calls","queued-input"]]]);
+});
+
+it("Fable #4638: a task-board notice (another agent's words under agend-system) still holds; AgEnD's own notices don't",()=>{
+ const r=rig();
+ const board=r.box.admitSystemNotice("beacon","task-board:card-1:comment-7","[Task board] new comment from atlas: please look");
+ const own=[["failure-notice:x","delivery_outcome_notice"],["working-recovery:y","working_recovery"],["kiro-incompat:z","system_notice"],["mcp-missing:w","system_notice"]];
+ const ids=own.map(([key])=>{r.box.admitSystemNotice("beacon",key,"AgEnD notice");return r.db.prepare("SELECT delivery_id id FROM deliveries WHERE source_key=?").get(key).id as string;});
+ const boardId=r.db.prepare("SELECT delivery_id id FROM deliveries WHERE source_key=?").get("task-board:card-1:comment-7").id as string;
+ expect(board).toBe(true);
+ for(const id of [boardId,...ids])r.db.prepare("UPDATE deliveries SET state='uncertain',finished_at='2026-11-20T00:00:00.000Z' WHERE delivery_id=?").run(id);
+ // Other agend-system notices that may carry a second party (reply reminders, contact outcomes, polls, human control) hold too.
+ const other=r.uncertain("agend-system","beacon","2026-11-21T00:00:00.000Z","system_notice","contact-outcome:t1");
+ const held=new Set(r.box.requestContextControlInventory().deliveries.map((row:any)=>row.id));
+ expect(held.has(boardId)).toBe(true);expect(held.has(other)).toBe(true);
+ for(const id of ids)expect(held.has(id)).toBe(false);
+ expect(r.groups(r.host.read(r.actor())).map((b:any)=>[b.labels,b.count])).toEqual([[["agend-system → beacon"],2]]);
+});
+
+it("Fable #4638: a schedule A makes for B lands as A → B (still holds); a non-silent one makes no outbox row at all",async()=>{
+ const r=rig(),recordRun=vi.fn();r.m.scheduler={recordRun,endRetry:()=>true};r.m.statuslineWatcher={getRateLimits:()=>null};
+ r.m.getInstanceAdapterId=()=>undefined;r.m.scheduleChatWorldMismatch=()=>null;r.m.fleetConfig.defaults.scheduler={retry_count:1,retry_interval_ms:1};
+ const deliverToInstance=vi.fn(async()=>true);r.m.deliverToInstance=deliverToInstance;r.m.sendCancelButton=vi.fn();
+ const schedule=(silent:boolean)=>({id:`s-${silent}`,cron:"0 9 * * *",at:null,message:"/status",source:"atlas",target:"beacon",reply_chat_id:"chat",reply_thread_id:null,
+  label:"check",enabled:true,timezone:"UTC",silent,created_at:"2026-11-01T00:00:00.000Z",last_triggered_at:null,last_status:null});
+ await r.m.handleScheduleTrigger(schedule(true),"2026-11-20T09:00:00.000Z");
+ const row=r.db.prepare("SELECT delivery_id id,source_instance source,target_instance target,source_key key FROM deliveries WHERE kind='raw_paste'").get();
+ expect(row).toMatchObject({source:"atlas",target:"beacon"});expect(row.key.startsWith("schedule:")).toBe(true);
+ r.db.prepare("UPDATE deliveries SET state='uncertain',finished_at='2026-11-20T09:00:01.000Z' WHERE delivery_id=?").run(row.id);
+ expect(r.box.requestContextControlInventory().deliveries.map((d:any)=>d.id)).toContain(row.id);
+ const before=r.db.prepare("SELECT count(*) n FROM deliveries").get().n;
+ await r.m.handleScheduleTrigger(schedule(false),"2026-11-20T09:00:00.000Z");
+ expect(deliverToInstance).toHaveBeenCalledWith("beacon",expect.objectContaining({type:"fleet_schedule_trigger"}),expect.anything());
+ expect(r.db.prepare("SELECT count(*) n FROM deliveries").get().n).toBe(before);
+});
+
+it("Prism #4638: more than 32 pairs: 32 are listed, the rest is one counted 'more pairs' row with its own Acknowledge, and each step lists the next",async()=>{
+ const r=rig(),names=Array.from({length:40},(_,i)=>`agent-${String(i).padStart(2,"0")}`);
+ names.forEach((name,i)=>r.uncertain(name,"beacon",new Date(Date.UTC(2026,10,1,0,i)).toISOString()));
+ const actor=r.actor(),view=r.host.read(actor),found=r.groups(view);
+ const all=found[0],pairs=found.filter((b:any)=>/^legacy-uncertain:/.test(b.id)),more=found.at(-1);
+ expect(all).toMatchObject({count:40,pairs:40});expect(all.id.startsWith("legacy-uncertain-all:")).toBe(true);
+ expect(pairs).toHaveLength(32);expect(pairs[0].labels).toEqual(["agent-39 → beacon"]);          // newest first
+ expect(more).toMatchObject({labels:[],count:8,pairs:8});expect(more.id.startsWith("legacy-uncertain-more:")).toBe(true);
+ expect(view.blockers.length).toBeLessThanOrEqual(128);
+ // Acknowledging the "more" row covers exactly its 8 (the oldest pairs); the 32 listed stay.
+ const after=await r.host.change({revision:view.revision,action:"resolve",blockerId:more.id,resolution:"acknowledge"},actor);
+ const left=r.groups(after);expect(left[0]).toMatchObject({count:32,pairs:32});expect(left.filter((b:any)=>/^legacy-uncertain-more:/.test(b.id))).toEqual([]);
+ const acked=r.db.prepare("SELECT source_instance s FROM deliveries WHERE acknowledged_at IS NOT NULL ORDER BY s").all().map((row:any)=>row.s);
+ expect(acked).toEqual(names.slice(0,8));
 });

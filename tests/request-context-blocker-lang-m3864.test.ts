@@ -112,6 +112,20 @@ describe("M-3864 R3: the turn-on's blockers name their agents", () => {
     expect(resolved).toEqual([all.id, pairs[1].id, all.id, pairs[1].id]);
     setLang("en");
   });
+  it("Prism #4638: past 32 pairs, a 'more pairs' row says how many pairs and messages it covers, with its own Acknowledge", async () => {
+    const more = { id: "legacy-uncertain-more:" + "d".repeat(64), kind: "legacy", labels: [], count: 8, pairs: 8, latestAt: "2026-11-01T00:07:00.000Z", action: "acknowledge" };
+    const pair = { id: "legacy-uncertain:0123456789abcdef:" + "b".repeat(64), kind: "legacy", labels: ["Atlas → Beacon"], count: 3, action: "acknowledge" };
+    for (const [language, text] of [["en", /^8 more pairs \(shown after you acknowledge the ones above\)8 messages · latest /], ["zh-TW", /^另外 8 組（確認上面的之後會列出）8 則 · 最近 /]] as const) {
+      setLang(language);
+      const p = page();
+      await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, canChange: true, blockers: [pair, more] }, onCheck: () => {}, onResolve: () => {} }));
+      const rows = [...p.root.querySelectorAll(".request-context-uncertain-list > li")];
+      expect(rows).toHaveLength(2);expect((rows[1] as any).querySelector("span").textContent).toMatch(text);
+      expect((rows[1] as any).querySelector("button")).toBeTruthy();
+      await p.unmount();
+    }
+    setLang("en");
+  });
   it("the blocked section renders them (it was blank)", async () => {
     setLang("en");
     const p = page();
