@@ -3223,13 +3223,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const nonce = await this.postNonceButtonPromptOrThrow({
         prefix: UPDATE_NOW_CALLBACK_PREFIX, alertType: "tip", instanceName: entry.instanceName, adapter: entry.adapter, adapterId: entry.adapterId,
         chatId: entry.chatId, ...(entry.threadId ? { threadId: entry.threadId } : {}),
-        message: `${t("update.chatcard.now_title", `v${version}`)}\n${body}`,
+        message: `${t("update.chatcard.now_title", version)}\n${body}`,
         choices: [{ action: "go", label: t("update.chatcard.now") }, { action: "keep", label: t("update.chatcard.cancel") }],
         expiredText: t("update.chatcard.expired"),
         // Bound before it is sent: a press answers for the version it named, never a newer one that came since.
         deliver: async choices => {
           this.updateChatCardVersion.set((choices[0]?.id ?? "").slice(UPDATE_NOW_CALLBACK_PREFIX.length, UPDATE_NOW_CALLBACK_PREFIX.length + 32), version);
-          const shown = this.renderPlaces(entry.adapterId, `${t("update.chatcard.now_title", `v${version}`)}\n${body}`, entry.threadId ? { threadId: entry.threadId } : undefined);
+          const shown = this.renderPlaces(entry.adapterId, `${t("update.chatcard.now_title", version)}\n${body}`, entry.threadId ? { threadId: entry.threadId } : undefined);
           return await entry.adapter.notifyAlert(entry.chatId, { type: "tip", instanceName: entry.instanceName, message: shown.text, choices }, shown.opts);
         },
       });

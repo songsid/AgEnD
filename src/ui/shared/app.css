@@ -2308,6 +2308,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .uc-answered:not(.open) .uc-short { display: inline; }
   .uc-answered:not(.open) .update-actions.indent { margin-left: 0; }
 }
+/* M-3967: the card in /update's dialog: no banner band; its words and buttons share one left edge. */
+.update-card-dialog .update-line { justify-content: flex-start; background: none; border: 0; padding: 0; }
 /* M-2738: Settings → Advanced → Version and update */
 /* M-3770 1.4: the update card's Settings part — its state, "Updates on this machine", and the controls (pause windows;
    Advanced: pin, longest wait). Phone: every control a 44 px box, the day ticks wrap. */
