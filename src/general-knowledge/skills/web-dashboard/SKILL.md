@@ -1022,7 +1022,7 @@ it; guests and agents can't update.
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
   (「工作不會中斷；新版起不來時，AgEnD 會嘗試退回 Y。」). This is best effort: the package and its service unit are put
   back, not AgEnD's data. Where this setup can't restart AgEnD by itself, the line says to check on it afterwards.
-- **Update when idle** (「閒置時更新」), the main button, waits until no agent is working, then updates. While it
+- **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
   waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
   are working; they stop for a few minutes and pick up where they were. A wait longer than `updates.maxIdleWait`
@@ -1032,12 +1032,11 @@ it; guests and agents can't update.
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
 - **Not now** (「先不要」) is one choice for the whole fleet, kept on the server: the card comes back a week after the
   last answer, whatever versions arrive meanwhile. There is no "skip this version"; to stop offers, pin a version.
-- **In General's chat** the card is a message with **Update when idle / Tonight / Not now** (「閒置時更新／今晚／先不要」).
-  Each later state edits that same message ("Updating to *X* as soon as your agents are idle. · answered by …"). Someone
-  who isn't a fleet admin is told privately, and the buttons stay. It replaces the old daily "Run: /update" post. A
-  web-only fleet gets no chat card; its top line covers it.
+- **In General's chat** (or where `/update` is typed) the card is a message with **Update now / Update when idle /
+  Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
+  it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
 - **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
-  where it stands (a wait names who it waits for); in a web chat it opens the Update dialog. Progress:
+  where it stands with the card (a web chat: in a dialog). Progress:
   **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
   could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still
   v*X*; nothing was changed."), with **Try again** and **See the full log**. After it: **AgEnD is updated to v*X*** ·

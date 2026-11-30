@@ -56,6 +56,8 @@ export interface UpdateCardView {
   notNowUntil?: number;
   scheduledAt?: number;
   waitingFor?: string[];
+  /** M-3967: the agents at work now, for Update now's question while nothing waits (offered, scheduled). */
+  working?: string[];
   waitingSince?: number;
   lastAnswer?: { action: UpdateCardAction; at: number; by: string };
   failed?: { cause: UpdateFailCause; rolledBack: boolean };
@@ -610,7 +612,9 @@ export class UpdateOfferCard {
   private toView(): UpdateCardView | null {
     const card = this.stored;
     if (!card) return null;
-    const waiting = card.state === "waiting-idle" ? this.deps.busyNames().filter(name => name.trim()) : [];
+    const busy = card.state === "waiting-idle" || card.state === "offered" || card.state === "scheduled" ? this.deps.busyNames().filter(name => name.trim()) : [];
+    const waiting = card.state === "waiting-idle" ? busy : [];
+    const working = card.state === "waiting-idle" ? [] : busy;
     return {
       version: card.version,
       channel: card.channel,
@@ -620,6 +624,7 @@ export class UpdateOfferCard {
       ...(card.state === "not-now" && card.notNowUntil !== undefined ? { notNowUntil: card.notNowUntil } : {}),
       ...(card.state === "scheduled" && card.scheduledAt !== undefined ? { scheduledAt: card.scheduledAt } : {}),
       ...(waiting.length ? { waitingFor: waiting } : {}),
+      ...(working.length ? { working } : {}),
       ...(card.state === "waiting-idle" && card.waitingSince !== undefined ? { waitingSince: card.waitingSince } : {}),
       ...(card.lastAnswer ? { lastAnswer: card.lastAnswer } : {}),
       ...(card.state === "failed" && card.failed ? { failed: card.failed } : {}),

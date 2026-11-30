@@ -1185,6 +1185,8 @@ const KIRO_MIGRATE_CALLBACK_PREFIX = "kiro-migrate:";
 const HUB_UPDATE_CALLBACK_PREFIX = "hub-update:";
 /** M-3770 1.5: the update card in General's chat ("update-card:" + 32 hex + ":" + its answer). */
 const UPDATE_CARD_CALLBACK_PREFIX = "update-card:";
+/** M-3967: 立即更新's one question on the chat card ("update-now:" + 32 hex + ":go" / ":keep" = 48 bytes). */
+const UPDATE_NOW_CALLBACK_PREFIX = "update-now:";
 /** M-3770 1.5: where the chat card's message is (one per fleet), so later states edit it in place across a restart. */
 const UPDATE_CHAT_CARD_FILE = "update-chat-card.json";
 /** The chat card's buttons live a week (Not now's own length); a newer card replaces them sooner. */
@@ -1209,8 +1211,16 @@ export function updateTonightAt(now: number, tz: string): number {
 interface UpdateChatCardRecord { version: string; state: string; nonce: string | null; messageId: string; chatId: string; threadId?: string; adapterId: string; at: number; actions?: string; refused?: boolean;
   /** Prism #4584 (2): the reason it named for not updating here, if any: a different reason posts it again. */
   blocking?: string }
-type UpdateChatCardAction = "when-idle" | "tonight" | "not-now";
-const UPDATE_CHAT_CARD_ALL: readonly UpdateChatCardAction[] = ["when-idle", "tonight", "not-now"];
+type UpdateChatCardAction = "now" | "when-idle" | "tonight" | "not-now" | "cancel";
+/** M-3967: an offer's buttons, as on the web's card (立即更新 first). */
+const UPDATE_CHAT_CARD_ALL: readonly UpdateChatCardAction[] = ["now", "when-idle", "tonight", "not-now"];
+/** A record from before M-3864 R1 names no buttons: it was posted with these three. */
+const UPDATE_CHAT_CARD_LEGACY_ACTIONS = "when-idle,tonight,not-now";
+const UPDATE_CHAT_CARD_LABEL: Readonly<Record<UpdateChatCardAction, string>> = {
+  now: "update.chatcard.now", "when-idle": "update.chatcard.when_idle", tonight: "update.chatcard.tonight", "not-now": "update.chatcard.not_now", cancel: "update.chatcard.cancel",
+};
+/** M-3967: where a typed `/update` posts the card (the chat it was typed in); a Discord slash answers through its own reply. */
+interface UpdateChatCardHere { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string; respondButtons?: (text: string, choices: Choice[]) => Promise<string | undefined> }
 const HUB_SHARING_CALLBACK_PREFIX = "hub-share:";
 /** M-3680: a held contact request's card in General ("contact-ticket:" + 32 hex + ":approve" = 55 bytes, under Telegram's 64). */
 const CONTACT_TICKET_PREFIX = "contact-ticket:";
@@ -2939,6 +2949,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private updateChatCardAnswered = new Map<string, string>();
   /** Prism #4584 (1): a press refused while its card was still being posted (the post records it, so it isn't relabelled expired). */
   private updateChatCardRefused = new Set<string>();
+  /** M-3967: 立即更新's question is open (its nonce): the card is not posted again until it is answered. */
+  private updateChatCardConfirming: string | null = null;
   private updateChatCardTimer: ReturnType<typeof setInterval> | null = null;
   private readUpdateChatCard(): UpdateChatCardRecord | null {
     try { const r = JSON.parse(readFileSync(join(this.dataDir, UPDATE_CHAT_CARD_FILE), "utf8")); return r && typeof r.messageId === "string" ? r as UpdateChatCardRecord : null; }
@@ -2964,7 +2976,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // The card's own short lines, as on the web (the leader's copy pass); anything else in /update's words.
     // M-3864 R2: the fleet's zone with its offset, as schedules say times (the web shows the person's own zone).
     const at = (ms?: number) => (ms ? formatFleetTime(ms, this.usageZone()) : "");
-    if (view?.state === "waiting-idle") return t("update.chatcard.state_waiting", view.version);
+    if (view?.state === "waiting-idle") {
+      // M-3967: who it waits for, as the web's card names them.
+      const waiting = t("update.chatcard.state_waiting", view.version);
+      return view.waitingFor?.length ? `${waiting}\n${t("update.chatcard.waiting_for", this.updateChatCardNames(view.waitingFor))}` : waiting;
+    }
     if (view?.state === "scheduled") return t("update.chatcard.state_scheduled", view.version, at(view.scheduledAt));
     if (view?.state === "not-now") return t("update.chatcard.state_not_now", view.version, at(view.notNowUntil));
     if (view?.state === "updating") return t("update.chatcard.state_updating", view.version);
@@ -2978,9 +2994,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * admin's press (Update when idle) needs pressHere, a picked time (Tonight) a machine that updates itself. No pre-flight
    * result yet: all three (the launch decides, as on the web).
    */
-  private updateChatCardActions(pre: UpdatePreflight | null = this.updatePreflight): UpdateChatCardAction[] {
+  private updateChatCardActions(state = "offered", pre: UpdatePreflight | null = this.updatePreflight): UpdateChatCardAction[] {
+    // M-3967: a wait or a picked time keeps 立即更新 (an admin's press) and 取消, as the web's card does.
+    if (state === "waiting-idle" || state === "scheduled") return !pre || preflightAllows(pre, "press") ? ["now", "cancel"] : ["cancel"];
+    if (state !== "offered") return [];
     if (!pre) return [...UPDATE_CHAT_CARD_ALL];
     return UPDATE_CHAT_CARD_ALL.filter(a => a === "not-now" || preflightAllows(pre, a === "tonight" ? "unattended" : "press"));
+  }
+  /** Two names, then how many more (the web's namesShown). */
+  private updateChatCardNames(names: string[]): string {
+    const list = names.filter(Boolean), sep = t("update.chatcard.names_sep");
+    return list.length <= 2 ? list.join(sep) : `${list.slice(0, 2).join(sep)}${t("update.chatcard.names_more", list.length - 2)}`;
+  }
+  /** M-3967: where a posted card is, as a place to post its next one; null when its adapter is gone. */
+  private updateChatCardPlaceOf(posted: UpdateChatCardRecord): UpdateChatCardHere | null {
+    const general = this.updateChatCardPlace();
+    const adapter = this.adapters.get(posted.adapterId) ?? this.worlds.get(posted.adapterId)?.adapter ?? (general && general.adapterId === posted.adapterId ? general.adapter : undefined);
+    return adapter && posted.chatId ? { adapter, adapterId: posted.adapterId, chatId: posted.chatId, ...(posted.threadId ? { threadId: posted.threadId } : {}) } : null;
   }
   /** General's chat place for the card, or null (no General, no chat: a web-only fleet's banner says it). */
   private updateChatCardPlace(): { general: string; adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string } | null {
@@ -2998,10 +3028,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * newly qualifies (a new version, or back after Not now) is posted with its buttons; every later state edits that same
    * message (its buttons retired: the adapters cannot swap them). Never throws; one at a time.
    */
-  async syncUpdateChatCard(): Promise<void> {
-    // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2).
-    if (this.shuttingDown) return;
-    if (this.updateChatCardBusy) { this.updateChatCardAgain = true; return; }
+  async syncUpdateChatCard(here?: UpdateChatCardHere): Promise<boolean> {
+    // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2). A typed /update
+    // (`here`) is not queued: its caller answers in words instead.
+    if (this.shuttingDown) return false;
+    if (this.updateChatCardBusy) { if (!here) this.updateChatCardAgain = true; return false; }
     this.updateChatCardBusy = true;
     try {
       const view = this.updateOfferView();
@@ -3013,27 +3044,38 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // a usable card: it is marked expired and one with live buttons is posted.
       const live = !!posted?.nonce && this.pendingNonceButtons.get(posted.nonce)?.prefix === UPDATE_CARD_CALLBACK_PREFIX;
       // M-3864 R1: a card whose buttons the machine no longer allows (or newly allows) is posted again with the right ones.
-      const actions = this.updateChatCardActions(), actionsKey = actions.join(",");
+      // M-3967: a wait and a picked time have buttons too (立即更新 / 取消).
+      const actions = this.updateChatCardActions(state), actionsKey = actions.join(",");
       // Prism #4584 (2): and the reason it gives for not updating here (another stop keeps Not now only but must say so).
-      const blockingCheck = this.updatePreflight ? preflightBlocking(this.updatePreflight) : null;
+      const blockingCheck = state === "offered" && this.updatePreflight ? preflightBlocking(this.updatePreflight) : null;
       const blockingKey = blockingCheck ? preflightWords(blockingCheck, (key, ...args) => t(key, ...args)) : "";
-      const sameActions = (posted?.actions ?? UPDATE_CHAT_CARD_ALL.join(",")) === actionsKey && (posted?.blocking ?? "") === blockingKey;
-      if (view && state === "offered" && view.installable && (!posted || posted.version !== view.version || posted.state !== "offered" || !live || !sameActions)) {
-        const place = this.updateChatCardPlace();
-        if (!place) return;
-        // A refused press already edited its card to say why; that text stays (it is not called expired).
-        if (posted && !(posted.refused && posted.version === view.version && !live)) {
-          const old = posted.state === "offered" && posted.version === view.version && !live ? t("update.chatcard.expired")
-            : posted.state === "offered" && posted.version === view.version && !sameActions ? t("update.chatcard.replaced", view.version)
-            : posted.version === view.version ? t("update.chatcard.cancelled", posted.version) : t("update.chatcard.replaced", view.version);
-          await this.editUpdateChatCard(posted, old);
+      const sameActions = (posted?.actions ?? UPDATE_CHAT_CARD_LEGACY_ACTIONS) === actionsKey && (posted?.blocking ?? "") === blockingKey;
+      const confirming = !!this.updateChatCardConfirming && this.pendingNonceButtons.get(this.updateChatCardConfirming)?.prefix === UPDATE_NOW_CALLBACK_PREFIX;
+      if (view && view.installable && actions.length > 0 && (here || !confirming)
+        && (here || !posted || posted.version !== view.version || posted.state !== state || !live || !sameActions)) {
+        // M-3967: the same version's next card (a wait's, or the card back after 立即更新's Cancel) goes where the card is
+        // (a typed /update may have moved it); a new version, or one with no known place, goes to General.
+        const place = here ?? (posted && posted.version === view.version ? this.updateChatCardPlaceOf(posted) : null) ?? this.updateChatCardPlace();
+        if (!place) return false;
+        const general = ("general" in place ? place.general : undefined) ?? this.findGeneralInstance() ?? "general";
+        if (posted) {
+          // What the old message says now. Left alone: a press already edited it to its answer, or a refusal's words.
+          const pressed = posted.nonce === null && posted.state === state && posted.version === view.version;
+          const keepRefusal = posted.refused && posted.version === view.version && !live;
+          const old = here ? t("update.chatcard.moved")
+            : posted.version !== view.version ? t("update.chatcard.replaced", view.version)
+            : posted.state === state ? (!live ? t("update.chatcard.expired") : t("update.chatcard.replaced", view.version))
+            // The same version in another state: a wait cancelled (offered again), or an answer from the web (its words).
+            : state === "offered" ? t("update.chatcard.cancelled", posted.version) : this.updateChatCardText(view, current);
+          if (here ? posted.nonce !== null : !pressed && !keepRefusal) await this.editUpdateChatCard(posted, old);
         }
         const version = view.version;
+        const message = this.updateChatCardText(view, current);
         const nonce = await this.postNonceButtonPromptOrThrow({
-          prefix: UPDATE_CARD_CALLBACK_PREFIX, alertType: "tip", instanceName: place.general, adapter: place.adapter, adapterId: place.adapterId,
+          prefix: UPDATE_CARD_CALLBACK_PREFIX, alertType: "tip", instanceName: general, adapter: place.adapter, adapterId: place.adapterId,
           chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}),
-          message: this.updateChatCardText(view, current),
-          choices: actions.map(action => ({ action, label: t(action === "when-idle" ? "update.chatcard.when_idle" : action === "tonight" ? "update.chatcard.tonight" : "update.chatcard.not_now") })),
+          message,
+          choices: actions.map(action => ({ action, label: t(UPDATE_CHAT_CARD_LABEL[action]) })),
           expiredText: t("update.chatcard.expired"),
           timeoutMs: UPDATE_CHAT_CARD_MS,
           // #4485 review 2: the provider's own delivery address, kept per nonce as it is sent — a click may consume the
@@ -3042,10 +3084,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             // #4485 r2: the buttons' version is bound before anything is sent — a click can come before the platform answers.
             const nonceOf = (choices[0]?.id ?? "").slice(UPDATE_CARD_CALLBACK_PREFIX.length, UPDATE_CARD_CALLBACK_PREFIX.length + 32);
             this.updateChatCardVersion.set(nonceOf, version);
-            const shown = this.renderPlaces(place.adapterId, this.updateChatCardText(view, current), place.threadId ? { threadId: place.threadId } : undefined);
-            const sent = await place.adapter.notifyAlert(place.chatId, { type: "tip", instanceName: place.general, message: shown.text, choices }, shown.opts);
-            const id = choices[0]?.id ?? "";
-            this.updateChatCardSent.set(id.slice(UPDATE_CARD_CALLBACK_PREFIX.length, UPDATE_CARD_CALLBACK_PREFIX.length + 32),
+            const shown = this.renderPlaces(place.adapterId, message, place.threadId ? { threadId: place.threadId } : undefined);
+            // M-3967: a Discord slash /update is answered by its own (public) reply, which then carries the card.
+            const respondButtons = "respondButtons" in place ? place.respondButtons : undefined;
+            const sent: PrivateSentMessage = respondButtons
+              ? { chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), messageId: (await respondButtons(shown.text, choices)) ?? "" }
+              : await place.adapter.notifyAlert(place.chatId, { type: "tip", instanceName: general, message: shown.text, choices }, shown.opts);
+            this.updateChatCardSent.set(nonceOf,
               { version, chatId: sent.chatId, ...(sent.threadId !== undefined ? { threadId: sent.threadId } : {}), messageId: String(sent.messageId ?? "") });
             return sent;
           },
@@ -3054,26 +3099,41 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const answered = this.updateChatCardAnswered.get(nonce);
         this.updateChatCardAnswered.delete(nonce);
         const refused = this.updateChatCardRefused.delete(nonce);
-        this.writeUpdateChatCard({ version, state: answered ?? "offered", nonce: answered || refused ? null : nonce, messageId: sent?.messageId ?? "",
+        this.writeUpdateChatCard({ version, state: answered ?? state, nonce: answered || refused ? null : nonce, messageId: sent?.messageId ?? "",
           chatId: sent?.chatId ?? place.chatId, ...((sent?.threadId ?? place.threadId) ? { threadId: sent?.threadId ?? place.threadId } : {}),
           adapterId: place.adapterId, at: Date.now(), actions: actionsKey, ...(blockingKey ? { blocking: blockingKey } : {}), ...(refused ? { refused: true } : {}) });
         // The card may have moved on while this was being posted (a newer version, an answer on the web), or a press on it
         // was refused (the machine changed): sync again.
         const after = this.updateOfferView();
-        if (refused || !answered && (after?.version !== version || (after?.state ?? "none") !== "offered")) this.updateChatCardAgain = true;
-        return;
+        if (refused || !answered && (after?.version !== version || (after?.state ?? "none") !== state)) this.updateChatCardAgain = true;
+        return true;
       }
+      if (here) return false;
       if (posted && posted.state !== state) {
         const text = state === "none" && posted.state !== "done" ? t("update.chatcard.cancelled", posted.version) : this.updateChatCardText(view, current);
         await this.editUpdateChatCard(posted, text);
         this.writeUpdateChatCard(state === "none" ? null : { ...posted, state, nonce: null });
       }
+      return false;
     } catch (err) {
       this.logger.warn({ err: (err as Error).message }, "Update chat card not posted");
+      return false;
     } finally {
       this.updateChatCardBusy = false;
       if (this.updateChatCardAgain && !this.shuttingDown) { this.updateChatCardAgain = false; void this.syncUpdateChatCard(); }
     }
+  }
+  /**
+   * M-3967: a fleet admin's bare `/update` in a chat: a fresh check, then the one update card with its buttons, posted
+   * where it was typed (General's earlier card says so). Null when the card was posted; otherwise the words to reply
+   * with (a state with no buttons — updating, done, pinned, nothing to offer — or a card that could not be posted).
+   */
+  async showUpdateCard(here: UpdateChatCardHere): Promise<string | null> {
+    await this.refreshUpdateOffer();
+    // A sync in progress (the check above just started one) finishes first: it is short.
+    for (let i = 0; this.updateChatCardBusy && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    if (await this.syncUpdateChatCard(here)) return null;
+    return this.describeUpdateOffer();
   }
   /** Edit the posted card: retire its buttons if they are still live (with `text`), else edit its text without buttons. */
   private async editUpdateChatCard(posted: UpdateChatCardRecord, text: string): Promise<void> {
@@ -3095,7 +3155,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * same gate as the Hub's Update now). The answer is the web's (the one card); the message is edited to its new state.
    */
   private async handleUpdateCardCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
-    const claimed = this.consumeNonceCallback(UPDATE_CARD_CALLBACK_PREFIX, /^update-card:([0-9a-f]{32}):(when-idle|tonight|not-now)$/, data, adapterId, adapter,
+    const claimed = this.consumeNonceCallback(UPDATE_CARD_CALLBACK_PREFIX, /^update-card:([0-9a-f]{32}):(now|when-idle|tonight|not-now|cancel)$/, data, adapterId, adapter,
       undefined, userId => this.fleetAdminGate(userId, adapterId) === "ok");
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
@@ -3111,9 +3171,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await this.retireNonceButtons(entry, messageId, shownVersion && before && before.version !== shownVersion ? t("update.chatcard.replaced", before.version) : t("update.chatcard.expired"));
       return true;
     }
-    const tonight = updateTonightAt(Date.now(), this.usageZone());
-    const body = action === "tonight" ? { action: "pick-time" as const, at: tonight } : { action: action as "when-idle" | "not-now" };
     const by = updateAnswerLabel(data.username ?? "");
+    // M-3967: 立即更新 asks once first (naming who works now), in a message of its own; the card waits for that answer.
+    if (action === "now") return await this.askUpdateNow(entry, nonce, messageId, shownVersion, by);
+    const tonight = updateTonightAt(Date.now(), this.usageZone());
+    const body = action === "tonight" ? { action: "pick-time" as const, at: tonight } : { action: action as "when-idle" | "not-now" | "cancel" };
     let text: string;
     try {
       const r = await this.ensureUpdateCard().answer(`chat-${nonce}`, by, body);
@@ -3141,6 +3203,81 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       text = t("update.chatcard.refused", (err as Error).message);
     }
     await this.retireNonceButtons(entry, messageId, text);
+    // M-3967: a wait or a picked time is a card of its own (立即更新 / 取消): posted now, not at the next minute's sync.
+    void this.syncUpdateChatCard();
+    return true;
+  }
+  /**
+   * M-3967: 立即更新 on the chat card: the card's buttons go (its words stay, with who asked), and one question is posted
+   * under it, naming the agents at work (the web's Update now question). Its answer is the card's Update now.
+   */
+  private async askUpdateNow(entry: NonceButtonEntry, cardNonce: string, messageId: string | undefined, version: string, by: string): Promise<boolean> {
+    const view = this.updateOfferView();
+    let current: string | null = null;
+    try { current = this.runningAgendVersion(); } catch { /* unknown */ }
+    await this.retireNonceButtons(entry, messageId ?? "", `${this.updateChatCardText(view, current)}\n${t("update.chatcard.now_asked", by)}`);
+    const posted = this.readUpdateChatCard();
+    if (posted && posted.nonce === cardNonce) this.writeUpdateChatCard({ ...posted, nonce: null, messageId: posted.messageId || String(messageId ?? "") });
+    const busy = this.updateBusyNames();
+    const body = busy.length ? t("update.chatcard.now_body", busy.length, this.updateChatCardNames(busy)) : t("update.chatcard.now_body_idle");
+    try {
+      const nonce = await this.postNonceButtonPromptOrThrow({
+        prefix: UPDATE_NOW_CALLBACK_PREFIX, alertType: "tip", instanceName: entry.instanceName, adapter: entry.adapter, adapterId: entry.adapterId,
+        chatId: entry.chatId, ...(entry.threadId ? { threadId: entry.threadId } : {}),
+        message: `${t("update.chatcard.now_title", version)}\n${body}`,
+        choices: [{ action: "go", label: t("update.chatcard.now") }, { action: "keep", label: t("update.chatcard.cancel") }],
+        expiredText: t("update.chatcard.expired"),
+        // Bound before it is sent: a press answers for the version it named, never a newer one that came since.
+        deliver: async choices => {
+          this.updateChatCardVersion.set((choices[0]?.id ?? "").slice(UPDATE_NOW_CALLBACK_PREFIX.length, UPDATE_NOW_CALLBACK_PREFIX.length + 32), version);
+          const shown = this.renderPlaces(entry.adapterId, `${t("update.chatcard.now_title", version)}\n${body}`, entry.threadId ? { threadId: entry.threadId } : undefined);
+          return await entry.adapter.notifyAlert(entry.chatId, { type: "tip", instanceName: entry.instanceName, message: shown.text, choices }, shown.opts);
+        },
+      });
+      this.updateChatCardConfirming = nonce;
+    } catch (err) {
+      this.logger.warn({ err: (err as Error).message }, "Update now question not posted");
+      void this.syncUpdateChatCard();
+    }
+    return true;
+  }
+  /** M-3967: the answer to 立即更新's question: the card's Update now (the web's), or the card back as it was. */
+  private async handleUpdateNowCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    const claimed = this.consumeNonceCallback(UPDATE_NOW_CALLBACK_PREFIX, /^update-now:([0-9a-f]{32}):(go|keep)$/, data, adapterId, adapter,
+      undefined, userId => this.fleetAdminGate(userId, adapterId) === "ok");
+    if (claimed === null) return false;
+    if (claimed === "consumed") return true;
+    const { entry, action } = claimed;
+    const nonce = data.callbackData.slice(UPDATE_NOW_CALLBACK_PREFIX.length, UPDATE_NOW_CALLBACK_PREFIX.length + 32);
+    const messageId = entry.messageId ?? data.messageId;
+    if (this.updateChatCardConfirming === nonce) this.updateChatCardConfirming = null;
+    const by = updateAnswerLabel(data.username ?? "");
+    const before = this.updateOfferView();
+    const shownVersion = this.updateChatCardVersion.get(nonce);
+    let text: string;
+    if (action === "keep") text = t("update.chatcard.now_kept");
+    else if (!shownVersion || !before || before.version !== shownVersion) {
+      text = shownVersion && before && before.version !== shownVersion ? t("update.chatcard.replaced", before.version) : t("update.chatcard.expired");
+    } else {
+      try {
+        const r = await this.ensureUpdateCard().answer(`chat-now-${nonce}`, by, { action: "now", confirm: "update-agend" });
+        const view = this.updateOfferView();
+        let current: string | null = null;
+        try { current = this.runningAgendVersion(); } catch { /* unknown */ }
+        const why = r.ok ? "" : ("key" in r.body && r.body.key !== "preflight" ? r.body.key : "error" in r.body ? r.body.error : r.body.key);
+        const preflight = !r.ok && "key" in r.body && r.body.key === "preflight" ? r.body.preflight as UpdatePreflight : null;
+        const refusal = preflight ? preflightRefusal(preflight, "press", (key, ...args) => t(key, ...args)) : null;
+        text = r.ok ? t("update.chatcard.by", this.updateChatCardText(view, current), by) : refusal ?? t("update.chatcard.refused", why || String(r.status));
+        // The card's later states (updating, updated) are told on this message: it is the card now.
+        const posted = this.readUpdateChatCard();
+        if (r.ok && posted) this.writeUpdateChatCard({ ...posted, state: view?.state ?? "none", nonce: null, messageId: String(messageId ?? ""), chatId: entry.chatId,
+          ...(entry.threadId ? { threadId: entry.threadId } : {}), adapterId: entry.adapterId });
+      } catch (err) {
+        text = t("update.chatcard.refused", (err as Error).message);
+      }
+    }
+    await this.retireNonceButtons(entry, String(messageId ?? ""), text);
+    void this.syncUpdateChatCard();
     return true;
   }
 
@@ -9514,6 +9651,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     // Bare slash /update is the card. `/update now` (options.now) keeps today's immediate path.
     if (data.options?.now !== true) {
+      // M-3967: the card with its buttons, as the slash's own public reply; anything else in words.
+      const adapter = this.adapters.get(adapterId) ?? this.adapter;
+      if (adapter && data.respondButtons) {
+        const words = await this.showUpdateCard({ adapter, adapterId, chatId: data.channelId, respondButtons: data.respondButtons });
+        if (words !== null) await data.respond(words);
+        return;
+      }
       await data.respond(await this.describeFreshUpdateOffer());
       return;
     }
@@ -22433,6 +22577,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (await this.handleHubFleetUpdateCallback(data, adapterId, adapter)) return true;
     if (await this.handleHubUpdateCallback(data, adapterId, adapter)) return true;
     if (await this.handleUpdateCardCallback(data, adapterId, adapter)) return true;   // M-3770 1.5
+    if (await this.handleUpdateNowCallback(data, adapterId, adapter)) return true;    // M-3967
     if (await this.handleKiroReconcileCallback(data, adapterId, adapter)) return true;
     if (await this.handleOfficePackCallback(data, adapterId, adapter)) return true;
     if (await this.handleDashboardCallback(data, adapterId, adapter)) return true;

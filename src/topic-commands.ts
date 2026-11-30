@@ -1774,6 +1774,12 @@ export class TopicCommands {
     // Bare `/update` posts the card. `/update now` keeps today's immediate path.
     const immediate = /^\/update(?:@\S+)?\s+now\b/i.test((msg.text ?? "").trim());
     if (!immediate) {
+      // M-3967: the card itself, with its buttons, where it was typed (the fresh check first).
+      if (this.ctx.showUpdateCard) {
+        const words = await this.ctx.showUpdateCard({ adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) });
+        if (words !== null) await adapter.sendText(chatId, words, { threadId });
+        return;
+      }
       const words = this.ctx.describeFreshUpdateOffer ? await this.ctx.describeFreshUpdateOffer() : this.ctx.describeUpdateOffer?.();
       await adapter.sendText(chatId, words ?? t("update.offer.none", "AgEnD"), { threadId });
       return;

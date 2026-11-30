@@ -325,6 +325,22 @@ describe("S-234 one update offer", () => {
     expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
   });
 
+  // M-3967: Update now's question names who works while nothing waits (offered, scheduled); a wait names them as waitingFor.
+  it("the view names who works: working while offered or scheduled, waitingFor while waiting", async () => {
+    const h = harness();
+    h.setNames(["Example helper", "Sample writer"]);
+    h.offer("2.4.0-beta.35");
+    expect(h.card.view()).toMatchObject({ state: "offered", working: ["Example helper", "Sample writer"] });
+    expect(h.card.view()?.waitingFor).toBeUndefined();
+    h.setIdle(false);
+    expect((await answer(h, "idle-w", { action: "when-idle" })).ok).toBe(true);
+    expect(h.card.view()).toMatchObject({ state: "waiting-idle", waitingFor: ["Example helper", "Sample writer"] });
+    expect(h.card.view()?.working).toBeUndefined();
+    h.setNames([]);
+    expect((await answer(h, "cancel-w", { action: "cancel" })).ok).toBe(true);
+    expect(h.card.view()?.working).toBeUndefined();
+  });
+
   it("stores a bad answer under its key, and a display label is never a bare id", async () => {
     const h = harness();
     h.offer();
