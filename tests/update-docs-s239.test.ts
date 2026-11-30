@@ -54,7 +54,7 @@ describe("M-3770 1.7: the web-dashboard skill's Updating AgEnD", () => {
     for (const fact of ["One update card per fleet", "General's chat topic", "comes back a week after", "no \"skip this version\"",
       "told privately", "`updates.maxIdleWait`", "(24 h by default)", "within 7 days", "Only a machine where AgEnD can update itself takes a schedule",
       "`sudo loginctl enable-linger <user>`", "`agend install`", "`sudo agend update`", "**Needs you** lists it", "`updates.pause`", "`updates.pin`",
-      "**Update now** and `/update` still update at once", "waits for a confirmation", "guests and agents can't update", "`agend rollback <version>`"]) {
+      "**Update now** and `/update now` still update at once", "**`/update now`** in a chat (fleet admin) updates at once", "Bare `/update` checks and says", "waits for a confirmation", "guests and agents can't update", "`agend rollback <version>`"]) {
       expect(UPDATING, fact).toContain(fact);
     }
     expect(SKILL).toContain("the update card (「AgEnD X 可以更新了。」, Update when idle, Pick a time, Not now)");   // the index row
@@ -85,11 +85,11 @@ describe("M-3770 1.7: docs", () => {
 });
 
 describe("M-3770 1.7: tip 132 and General's what's-new", () => {
-  it("tip 132 says Update when idle on the card, and that /update is at once, in both languages", () => {
+  it("tip 132 says Update when idle on the card, and that /update now is at once, in both languages", () => {
     const tip = TIPS.find(x => x.id === "tip-132")!;
     expect(tip.text_en).toContain(ui("en", "whenIdle"));
     expect(tip.text_zh).toContain(`「${ui("zh-TW", "whenIdle")}」`);
-    for (const text of [tip.text_en, tip.text_zh]) expect(text).toContain("`/update`");
+    for (const text of [tip.text_en, tip.text_zh]) expect(text).toContain("`/update now`");   // M-3964: bare /update only reports
     expect(tip.text_en).not.toContain("safe point");
   });
   it("General is told once, in a topic line naming the skill", () => {

@@ -243,8 +243,8 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     const ADMIN_ONLY = { class: "admin-only", checkedAt: 1, pressHere: true, checks: [{ id: "P3", ok: false, code: "linger-off", detail: { user: "example" } }] };
     const PRESS_ONLY = { class: "admin-only", checkedAt: 1, pressHere: false, checks: [{ id: "P4", ok: false, code: "no-write", detail: { path: "/opt/npm" } }] };
     const want: Record<string, Record<string, string[]>> = {
-      self: { offered: ["Update when idle", "Pick a time", "Not now"], "waiting-idle": ["Update now", "Pick a time", "Cancel"], scheduled: ["Update now", "Cancel"] },
-      "admin-only": { offered: ["Update when idle", "Not now"], "waiting-idle": ["Update now", "Cancel"], scheduled: ["Update now", "Cancel"] },
+      self: { offered: ["Update now", "Update when idle", "Pick a time", "Not now"], "waiting-idle": ["Update now", "Pick a time", "Cancel"], scheduled: ["Update now", "Cancel"] },
+      "admin-only": { offered: ["Update now", "Update when idle", "Not now"], "waiting-idle": ["Update now", "Cancel"], scheduled: ["Update now", "Cancel"] },
       "press-only": { offered: ["Not now"], "waiting-idle": ["Cancel"], scheduled: ["Cancel"] },
     };
     for (const [name, pf] of [["self", SELF], ["admin-only", ADMIN_ONLY], ["press-only", PRESS_ONLY]] as const) {
@@ -344,5 +344,93 @@ describe("M-3770 1.4: the words", () => {
     const one = await mount(ADMIN({ preflight: { class: "stop", checkedAt: 1, pressHere: false, checks: [{ id: "P9", ok: false, code: "container" }] } }));
     expect(one).toContain("AgEnD runs in a container; update the image.");
     expect(one).not.toContain("can't update itself on this machine");                // one line, not a title plus the reason
+  });
+});
+
+// M-3967: /update in a web chat shows the card itself (the banner's line, its buttons) in a dialog, after a fresh check.
+describe("M-3967: /update in a web chat opens the update card", () => {
+  const dialog = () => p.root.querySelector(".update-card-dialog");
+  it("a fresh check, then the card in a dialog with its buttons; an answer there is the card's; Close closes it", async () => {
+    let info = ADMIN();
+    answer = r => (r.url === "/ui/update" ? { body: info } : r.url === "/ui/update/check" ? { body: info }
+      : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "waiting-idle", waitingFor: ["Example helper"], waitingSince: Date.now() }) } } : undefined);
+    await mountShell();
+    p.window.history.pushState({}, "", "/ui/settings");                    // the banner hides the card on Settings: only the dialog shows it
+    await upd.openUpdateCard(); await settle(10);
+    expect(posts()).toContain("/ui/update/check");
+    expect(dialog()?.textContent).toContain("AgEnD 2.4.1 is ready.");
+    const inDialog = (label: string) => ([...(dialog()?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === label);
+    expect(["Update when idle", "Pick a time", "Not now"].every((b) => !!inDialog(b))).toBe(true);
+    inDialog("Update when idle").click(); await settle(10);
+    await vi.waitFor(() => expect(answers().length).toBe(1));
+    expect(answers()[0]!.body).toEqual({ action: "when-idle" });
+    await settle(6);
+    expect(dialog()?.textContent).toContain("Waiting for: Example helper");
+    expect(!!inDialog("Update now") && !!inDialog("Cancel")).toBe(true);
+    void info;
+    await press("Close");
+    expect(dialog()).toBeNull();
+  });
+  it("nothing the card shows, an older server (no card), or someone who is not an admin: today's answers", async () => {
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: null, offer: null }) } : r.url === "/ui/update/check" ? { body: ADMIN({ card: null, offer: null }) } : undefined);
+    await mountShell();
+    await upd.openUpdateCard(); await settle(10);
+    expect(dialog()).toBeNull();
+    expect(p.root.textContent).toContain("AgEnD v2.4.0 is up to date.");
+    upd.updateStore.set({ info: null });
+    answer = r => (r.url === "/ui/update" ? { body: { admin: false, current: "2.4.0" } } : undefined);
+    await upd.openUpdateCard(); await settle(10);
+    expect(dialog()).toBeNull();
+    expect(posts()).not.toContain("/ui/update/start");
+  });
+});
+it("M-3967: the chat panel's /update line opens the card (not the bare Update question)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("src/ui/panel-chat.js", "utf8");
+  expect(src).toContain('isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }');
+  expect(src).not.toContain("openUpdateDialog");
+});
+it("M-3967: the card in /update's dialog is never folded to the phone's one line (full)", async () => {
+  const info = ADMIN({ card: CARD({ state: "waiting-idle", waitingFor: ["Example helper"], waitingSince: Date.now() }) });
+  const Line = (props: any) => h("div", { class: "line" }, props.title, props.children);
+  const folded = uc.cardLine(info, { Line, busy: false, deps: {} });
+  const full = uc.cardLine(info, { Line, busy: false, deps: {}, full: true });
+  expect(folded.type).not.toBe(Line);                                        // the banner's AnsweredLine (folds on a phone)
+  expect(full.type).toBe(Line);
+  const sched = uc.cardLine(ADMIN({ card: CARD({ state: "scheduled", scheduledAt: Date.now() + 3600_000 }) }), { Line, busy: false, deps: {}, full: true });
+  expect(sched.type).toBe(Line);
+});
+
+// M-3967 capture check (the leader): the offer's Update now; one wording with the chat card (the version, who works); the
+// card's dialog steps aside while its question is open (no dialog over a dialog) and comes back after Cancel.
+describe("M-3967: Update now on the web card, its words, and the dialog stepping aside", () => {
+  const dialog = () => p.root.querySelector(".update-card-dialog");
+  it("the offer's Update now asks with the chat card's words, naming who works; Cancel brings the card's dialog back", async () => {
+    (globalThis as any).confirm = undefined; p.window.confirm = undefined;   // the app's own question, driven by its buttons
+    const info = ADMIN({ card: CARD({ working: ["Example helper", "Sample writer", "Demo tester"] }) });
+    answer = r => (r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: info } : undefined);
+    await mountShell();
+    p.window.history.pushState({}, "", "/ui/settings");
+    await upd.openUpdateCard(); await settle(10);
+    const inDialog = (label: string) => ([...(dialog()?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === label);
+    expect(["Update now", "Update when idle", "Pick a time", "Not now"].every((b) => !!inDialog(b))).toBe(true);
+    inDialog("Update now").click(); await settle(10);
+    const open = () => [...p.root.querySelectorAll("dialog.dlg")] as any[];
+    expect(dialog()).toBeNull();                                            // the card's dialog stepped aside: one dialog at a time
+    const q = open().find((d) => (d.textContent ?? "").includes("now?"));
+    expect(q?.querySelector(".dlg-title")?.textContent).toBe("Update AgEnD to 2.4.1 now?");
+    expect(q?.querySelector(".confirm-text")?.textContent).toBe("3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
+    ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
+    expect(dialog()).not.toBeNull();                                        // Cancel: the card is back
+    expect(posts()).not.toContain("/ui/update/answer");
+  });
+  it("zh-TW: the same words as the chat card", async () => {
+    const { tForLocale } = await import("../src/locale.js");
+    expect(tForLocale("zh-TW", "update.chatcard.now_title", "2.4.1")).toBe("現在就把 AgEnD 更新到 2.4.1？");
+    expect(tForLocale("zh-TW", "update.chatcard.now_body", 3, "A、B，另有 1 個")).toBe("有 3 個 Agent 正在工作（A、B，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+    const { readFileSync } = await import("node:fs");
+    const ui = readFileSync("src/ui/shared/update-card-ui.js", "utf8");
+    expect(ui).toContain('nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。"');
+    expect(ui).toContain('nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts, then pick up where they were."');
   });
 });

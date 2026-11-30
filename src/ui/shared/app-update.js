@@ -27,7 +27,7 @@ register("update", {
     failed_network: "Update failed: the update source could not be reached.", failed_permission: "Update failed: no permission to install the new version.",
     failed_other: "Update failed: the update did not finish.", unchanged: "AgEnD is still v{0}; nothing was changed.",
     afterInstall: "The new version may be installed, but AgEnD did not finish restarting.", retry: "Try again", fullLog: "See the full log",
-    logTitle: "Update log", logEmpty: "No update log yet.", logCause: "What the updater said",
+    logTitle: "Update log", logEmpty: "No update log yet.", logCause: "What the updater said", cardTitle: "AgEnD update",
     current: "AgEnD is up to date (v{0}).", updated: "AgEnD is updated to v{0}", reloadSub: "Reload this tab to use the new version.", reload: "Reload",
     dismiss: "Dismiss", adminOnly: "Only a fleet admin can update AgEnD.", running: "An update is already running.",
     upToDate: "AgEnD v{0} is up to date.", stableOnly: "v{0} (stable) is available. Updating from the web stays on this install's line.",
@@ -48,7 +48,7 @@ register("update", {
     failed_network: "更新失敗：連不上更新來源。", failed_permission: "更新失敗：沒有權限安裝新版。",
     failed_other: "更新失敗：更新沒有完成。", unchanged: "AgEnD 仍是 v{0}，沒有任何變更。",
     afterInstall: "新版可能已經安裝，但 AgEnD 沒能完成重新啟動。", retry: "再試一次", fullLog: "看完整紀錄",
-    logTitle: "更新紀錄", logEmpty: "還沒有更新紀錄。", logCause: "更新程式回報的原因",
+    logTitle: "更新紀錄", logEmpty: "還沒有更新紀錄。", logCause: "更新程式回報的原因", cardTitle: "AgEnD 更新",
     current: "AgEnD 已是最新版（v{0}）。", updated: "AgEnD 已更新到 v{0}", reloadSub: "重新載入這個分頁即可使用新版。", reload: "重新載入",
     dismiss: "關閉", adminOnly: "只有 fleet 管理員可以更新 AgEnD。", running: "已經有一個更新在進行中。",
     upToDate: "AgEnD v{0} 已是最新版。", stableOnly: "v{0}（穩定版）已推出。網頁更新會留在這個安裝的版本線。",
@@ -73,7 +73,7 @@ const LATER_HUB_KEY = "agend_update_later_hub", LATER_HUB_MS = 24 * 60 * 60 * 10
  * tab was loaded on (the first answer's): a later answer naming another one means this tab runs the old page.
  */
 export const updateStore = createStore({ info: null, loadedVersion: null, skew: 0, starting: false, later: remembered(LATER_KEY),
-  dismissed: remembered(DISMISSED_KEY), reloadDismissed: null, log: null, laterHub: remembered(LATER_HUB_KEY) });
+  dismissed: remembered(DISMISSED_KEY), reloadDismissed: null, log: null, laterHub: remembered(LATER_HUB_KEY), cardOpen: false, cardAsking: false });
 // #4487 review P2: AgEnD's own update item (a failure, or can't update here) counts in Needs you like any other — its badge,
 // the tab's and the page's count and empty state read it from appStore (app-shell.js needsCount; panel-needs.js).
 updateStore.subscribe((st) => { const n = updateAttention(st && st.info) ? 1 : 0; if ((appStore.get().updateNeeds || 0) !== n) appStore.set({ updateNeeds: n }); });
@@ -143,6 +143,21 @@ function sameLine(channel) { return t(`update.same_${channel === "alpha" || chan
 
 /** The one confirmation (the leader's D1: the admin's own, no General card), then the start. From the line, Settings or /update. */
 export async function openUpdateDialog() { return startUpdate(null); }
+/**
+ * M-3967: `/update` in a web chat: a fresh check, then the update card itself in a dialog — the top line's own words and
+ * buttons (Update now asks once, naming who works), as `/update` shows it in Discord and Telegram. A server without the
+ * card, or nothing the card shows, keeps the old question (which says up to date, running, or admin only).
+ */
+export async function openUpdateCard() {
+  let info = updateStore.get().info;
+  if (!info) info = await refreshUpdate();
+  if (!info || !info.admin) { toast(t("update.adminOnly"), false); return { ok: false }; }
+  await checkUpdateNow();
+  info = updateStore.get().info || info;
+  if (info.card === undefined || !cardLine(info, { Line, busy: false, deps: cardDeps, full: true })) return startUpdate(null);
+  updateStore.set({ cardOpen: true });
+  return { ok: true };
+}
 /** M-3140: the same confirmation and start, pinned to the Hub's recommended version (the server re-reads its own advice). */
 export async function openHubUpdateDialog() { return startUpdate("hub"); }
 
@@ -253,6 +268,19 @@ function LogDialog() {
   </${Dialog}>`;
 }
 
+/** M-3967: the card opened by a web chat's /update. It closes by itself once the card has nothing to show (updating, done). */
+function CardDialog() {
+  const s = useStore(updateStore);
+  const line = s.cardOpen && s.info ? cardLine(s.info, { Line, busy: s.starting, deps: dialogDeps, full: true }) : null;
+  useEffect(() => { if (s.cardOpen && !line && !s.cardAsking) updateStore.set({ cardOpen: false }); }, [s.cardOpen, !line]);
+  if (!s.cardOpen || !line || s.cardAsking) return null;
+  const close = () => updateStore.set({ cardOpen: false });
+  return html`<${Dialog} title=${t("update.cardTitle")} wide onClose=${close}
+    actions=${html`<button type="button" class="btn" onClick=${close}>${t("app.close")}</button>`}>
+    <div class="update-card-dialog">${line}</div>
+  </${Dialog}>`;
+}
+
 /** The app-wide line. Admins see the offer, the progress and its failure; any signed-in tab on an old version, the reload. */
 export function UpdateLine() {
   usePolling();
@@ -262,7 +290,7 @@ export function UpdateLine() {
   const info = s.info;
   const active = updateActive(info);
   useEffect(() => { if (!active) return undefined; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [active]);
-  if (!info) return html`<${LogDialog} />`;
+  if (!info) return html`<${LogDialog} /><${CardDialog} />`;
   const p = info.progress;
   let line = null;
   if (s.loadedVersion && info.current !== s.loadedVersion && s.reloadDismissed !== info.current) {
@@ -305,8 +333,10 @@ export function UpdateLine() {
       <button type="button" class="btn btn-sm btn-primary" disabled=${s.starting} onClick=${openUpdateDialog}>${t("update.now")}</button>
       <button type="button" class="btn btn-sm" onClick=${() => { remember(LATER_KEY, o.version); updateStore.set({ later: o.version }); }}>${t("update.later")}</button></${Line}>`;
   }
-  return html`${line}<${LogDialog} /><${PickTimeHost} />`;
+  return html`${line}<${LogDialog} /><${CardDialog} /><${PickTimeHost} />`;
 }
 /** M-3770 1.4: what update-card-ui.js needs from this module, passed in (it never imports this one). */
 export const cardDeps = { refresh: () => refreshUpdate(), setInfo: (info) => updateStore.set({ info }), getInfo: () => updateStore.get().info,
   setStarting: (starting) => updateStore.set({ starting }) };
+/** M-3967: the card's dialog steps aside while its own question (Update now, Pick a time) is open, and comes back after a Cancel. */
+const dialogDeps = { ...cardDeps, asking: (open, answered = false) => updateStore.set(open ? { cardAsking: true } : { cardAsking: false, ...(answered ? { cardOpen: false } : {}) }) };

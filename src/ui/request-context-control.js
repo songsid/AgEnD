@@ -29,13 +29,20 @@ register("requestContextControl", {
     legacy: "Resolve these earlier held messages first: {0}.", peers: "Update AgEnD on {0}, then press Check again.",
     owners: "These agents need preparation: {0}.", ownersWork: "Finish the current work for these agents first: {0}. Wait for them to finish, or restart an agent that stays busy.", ownersUpdate: "Complete the AgEnD update for these agents first: {0}.", recovery: "This work needs your decision: {0}.",
     returns: "Waiting for a reply: {0}.", tickets: "Resolve these held messages: {0}.", work: "Waiting for this work to finish: {0}.",
-    previous: "The previous rules still apply.", floor: "You can no longer downgrade to older AgEnD versions.",
+    previous: "Until this is on, nothing changes: contacts between agents keep following your current contact settings.",
+    "busy-not-running": "not running", "busy-starting": "starting", "busy-stopping": "stopping", "busy-turn": "working on a reply",
+    "busy-unconfirmed-end": "its last conversation's end isn't confirmed", "busy-tool-calls": "waiting on tool results", "busy-queued-input": "has queued messages",
+    "busy-connected-computer": "work on a connected computer",
+    notRunning: "Not running: {0}. Start it, or confirm you don't need it.", floor: "You can no longer downgrade to older AgEnD versions.",
     floorBefore: "Note: once on, you can't go back to an older AgEnD, even if you turn this off later.",
     check: "Check again", error: "Couldn't read the current state. Try again.", failed: "Couldn't confirm whether anything changed. Press Check again.",
     notice: "Request-based contact approvals are on: approval applies only to this request. Earlier conversations won't block an administrator's new request. The switch is in Settings → Access & security. Warning: you can no longer downgrade to older AgEnD versions.",
     open: "Open settings", loading: "Checking the current state…",
-    acknowledge: "Acknowledge", ackConfirm: "Acknowledge", unknownHint: "Open the agent to inspect this work, then press Check again.", ackTitle: "Acknowledge this message?", ackBody: "The result is still unknown. This marks the message as reviewed; it won't send it again.",
-    legacyUncertain: "These earlier messages have an unknown result: {0}. Please acknowledge them first.",
+    acknowledge: "Acknowledge", ackConfirm: "Acknowledge", unknownHint: "Open the agent to inspect this work, then press Check again.", ackTitle: "Acknowledge this message?", ackBody: "AgEnD couldn't confirm this message was received. This only records that you've seen it; nothing is resent.",
+    legacyUncertain: "Earlier messages AgEnD couldn't confirm: {0}.",
+    uncertainIntro: "Some earlier messages were sent, but AgEnD couldn't confirm the agent received them. Nothing is resent; acknowledging only records that you've seen them.",
+    uncertainOne: "1 message", uncertainMany: "{0} messages", uncertainMore: "{0} more pairs (shown after you acknowledge the ones above)", uncertainLatest: "latest {0}", acknowledgeAll: "Acknowledge all ({0})",
+    ackManyTitle: "Acknowledge these {0} messages?", ackAllTitle: "Acknowledge all {0} messages?", ackManyBody: "AgEnD couldn't confirm these messages were received. This only records that you've seen them; nothing is resent.",
     stopGoBack: "After you stop this work, this update can no longer be rolled back with Go back.",
     workFamilies: "Waiting on {0}: {1}.", unknownEnd: "The conversation's end isn't confirmed.",
     "family-turns": "an active conversation", "family-daemon-calls": "agent tool calls", "family-fleet-calls": "pending tool results",
@@ -62,13 +69,20 @@ register("requestContextControl", {
     legacy: "請先處理這些先前擱置的訊息：{0}。", peers: "請在 {0} 上更新 AgEnD，完成後按「重新檢查」。",
     owners: "這些 Agent 需要先完成準備：{0}。", ownersWork: "請先等這些 Agent 完成目前的工作：{0}。請等它們完成，或重新啟動一直忙碌的 Agent。", ownersUpdate: "請先完成這些 Agent 的 AgEnD 更新：{0}。", recovery: "這項工作需要你決定：{0}。",
     returns: "正在等候回覆：{0}。", tickets: "請先處理這些擱置的訊息：{0}。", work: "正在等這項工作結束：{0}。",
-    previous: "目前仍使用原本的規則。", floor: "已不能再降回舊版 AgEnD。",
+    previous: "開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。",
+    "busy-not-running": "未在執行", "busy-starting": "啟動中", "busy-stopping": "停止中", "busy-turn": "正在回覆",
+    "busy-unconfirmed-end": "無法確認上一段對話已結束", "busy-tool-calls": "等待工具結果", "busy-queued-input": "還有排隊中的訊息",
+    "busy-connected-computer": "連線電腦上的工作",
+    notRunning: "未在執行：{0}（啟動它，或確認不需要它）。", floor: "已不能再降回舊版 AgEnD。",
     floorBefore: "注意：開啟後就不能再降回舊版 AgEnD，之後關閉也一樣。",
     check: "重新檢查", error: "無法讀取目前狀態，請再試一次。", failed: "無法確認是否已變更，請按「重新檢查」。",
     notice: "依請求核准聯絡已開啟：核准只對這一次請求有效，先前的對話不會再擋住管理員的新請求。開關在「設定」→「存取與安全」。注意：已不能再降回舊版 AgEnD。",
     open: "開啟設定", loading: "正在確認目前狀態…",
-    acknowledge: "確認已看過", ackConfirm: "確認", unknownHint: "請開啟 Agent 檢查這項工作，再按「重新檢查」。", ackTitle: "確認已看過這則訊息？", ackBody: "結果仍不明。這只會記錄你已看過，不會再次傳送。",
-    legacyUncertain: "這些先前的訊息結果不明：{0}。請先確認已看過。",
+    acknowledge: "確認已看過", ackConfirm: "確認", unknownHint: "請開啟 Agent 檢查這項工作，再按「重新檢查」。", ackTitle: "確認已看過這則訊息？", ackBody: "AgEnD 無法確認這則訊息是否已收到。這只會記下你看過了，不會重送。",
+    legacyUncertain: "無法確認是否送達的先前訊息：{0}。",
+    uncertainIntro: "有些先前的訊息已送出，但 AgEnD 無法確認 Agent 已收到。不會重送；確認已看過只是記錄你看過了。",
+    uncertainOne: "1 則", uncertainMany: "{0} 則", uncertainMore: "另外 {0} 組（確認上面的之後會列出）", uncertainLatest: "最近 {0}", acknowledgeAll: "全部確認已看過（{0} 則）",
+    ackManyTitle: "確認已看過這 {0} 則訊息？", ackAllTitle: "全部確認已看過（{0} 則）？", ackManyBody: "AgEnD 無法確認這些訊息是否已收到。這只會記下你看過了，不會重送。",
     stopGoBack: "結束這項工作後，這次更新就不能再退回。",
     workFamilies: "正在等候 {0}：{1}。", unknownEnd: "無法確認這次對話是否已結束。",
     "family-turns": "尚未結束的對話", "family-daemon-calls": "Agent 的工具操作", "family-fleet-calls": "尚未回傳的操作結果",
@@ -81,9 +95,45 @@ export const requestContextControlText = (key, ...args) => t(`requestContextCont
 const LEGACY_KEYS = { "legacy-pending": "legacyPending", "legacy-inflight": "legacyInflight", "legacy-unsettled": "legacyUnsettled", "legacy-deliveries": "legacyDeliveries", "legacy-uncertain": "legacyUncertain" };
 // M-3897: one blocker per earlier ticket or delivery an owner can settle (its id carries the ticket or delivery id).
 const legacyKeyOf = (id) => LEGACY_KEYS[id] || (id.startsWith("legacy-retire:") ? "legacyRetire" : id.startsWith("legacy-withdraw:") ? "legacyWithdraw" : null);
+// M-3963: earlier unconfirmed results arrive grouped by pair (count, newest end), plus one "all" group when there are several.
+const isUncertain = (blocker) => blocker.kind === "legacy" && /^legacy-uncertain(?:-all|-more)?:/.test(blocker.id);
+const isUncertainAll = (blocker) => blocker.id.startsWith("legacy-uncertain-all:");
+function uncertainGroupParts(blocker) {
+  const parts = [blocker.id.startsWith("legacy-uncertain-more:") ? requestContextControlText("uncertainMore", blocker.pairs ?? "") : (blocker.labels || []).join(", ")];
+  if (blocker.count) parts.push(blocker.count === 1 ? requestContextControlText("uncertainOne") : requestContextControlText("uncertainMany", blocker.count));
+  if (blocker.latestAt) parts.push(requestContextControlText("uncertainLatest", clockFormat({ dateStyle: "short", timeStyle: "short" }, "en").format(new Date(blocker.latestAt))));
+  return parts.filter(Boolean);
+}
+const uncertainGroupText = (blocker) => uncertainGroupParts(blocker).join(" · ");
+function confirmAcknowledge(blocker) {
+  const many = (blocker.count || 1) > 1;
+  return confirmDialog({ title: isUncertainAll(blocker) ? requestContextControlText("ackAllTitle", blocker.count) : many ? requestContextControlText("ackManyTitle", blocker.count) : requestContextControlText("ackTitle"),
+    message: requestContextControlText(many ? "ackManyBody" : "ackBody"), confirmLabel: requestContextControlText("ackConfirm"), danger: false });
+}
+/**
+ * M-3963: a busy agent says what it is still doing, e.g. 「AgEnD Leader（正在回覆）」. One that isn't running (and isn't
+ * starting or stopping) has nothing to finish, so it gets its own line instead of "wait for these agents" (M-3965 decides
+ * whether it should hold the On at all).
+ */
+function requestContextBusyLines(blocker) {
+  const zh = lang() === "zh-TW", separator = zh ? "、" : ", ";
+  const stopped = (agent) => agent.reasons?.includes("not-running") && !agent.reasons.some(reason => reason === "starting" || reason === "stopping");
+  const agents = blocker.agents || [], idle = agents.filter(stopped), working = agents.filter(agent => !stopped(agent));
+  const lines = [];
+  if (working.length) lines.push(requestContextControlText("ownersWork", working.map(agent => agent.reasons?.length
+    ? `${agent.label}${zh ? "（" : " ("}${agent.reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(separator)}${zh ? "）" : ")"}` : agent.label).join(separator)));
+  if (idle.length) lines.push(requestContextControlText("notRunning", idle.map(agent => agent.label).join(separator)));
+  return lines;
+}
+export function requestContextBlockerLines(blocker) {
+  if (blocker.kind === "owners" && blocker.ownerCause === "work" && blocker.agents?.some(agent => agent.reasons?.length)) return requestContextBusyLines(blocker);
+  return [requestContextBlockerText(blocker)];
+}
 export function requestContextBlockerText(blocker) {
+  if (blocker.kind === "owners" && blocker.ownerCause === "work" && blocker.agents?.some(agent => agent.reasons?.length)) return requestContextBusyLines(blocker).join(lang() === "zh-TW" ? "" : " ");
+  if (isUncertain(blocker)) return isUncertainAll(blocker) ? requestContextControlText("acknowledgeAll", blocker.count) : requestContextControlText("legacyUncertain", uncertainGroupText(blocker));
   // S-272: an earlier ticket says what settles it (its own sentence by blocker id); an older server's "legacy" keeps its line.
-  const legacyKey = blocker.kind === "legacy" && (blocker.id.startsWith("legacy-uncertain:")?"legacyUncertain":legacyKeyOf(blocker.id));
+  const legacyKey = blocker.kind === "legacy" && legacyKeyOf(blocker.id);
   if(blocker.kind === "work" && blocker.families?.length){
     const separator=lang()==="zh-TW"?"、":", ";
     const text=requestContextControlText("workFamilies",(blocker.labels||[]).join(separator),blocker.families.map(family=>requestContextControlText(`family-${family}`)).join(separator));
@@ -98,15 +148,21 @@ export function RequestContextBlocked({ state, onCheck, onResolve, busy = false,
   const before = !state?.everActivated && !state?.attempted;
   if (!state || before && !(state.blockers || []).length) return null;
   const ownerAgents = [...new Map((state.blockers || []).filter(b => b.kind === "owners" || b.kind === "work").flatMap(b => b.agents || []).map(a => [a.id, a])).values()];
+  const listed = (state.blockers || []).filter(b => !isUncertain(b)), uncertain = (state.blockers || []).filter(isUncertain);
+  const all = uncertain.find(isUncertainAll), groups = uncertain.filter(b => !isUncertainAll(b)), canAcknowledge = !!(state.canChange && onResolve);
   return html`<div class="request-context-blocked">
     <p>${requestContextControlText(state.phase === "draining" ? "draining" : state.everActivated ? "recoveryBlocked" : before ? "blockedBefore" : "blocked")}</p>
     ${state.enableFailed ? html`<p class="notice warn" role="alert">${requestContextControlText("failed")}</p>` : null}
-    ${(state.blockers || []).map(blocker => html`<div key=${blocker.id}><p>${requestContextBlockerText(blocker)}</p>
+    ${listed.map(blocker => html`<div key=${blocker.id}>${requestContextBlockerLines(blocker).map(line => html`<p>${line}</p>`)}
       ${blocker.action === "stop-waiting" ? html`<p>${requestContextControlText("waitBody")}</p>` : null}</div>`)}
+    ${groups.length ? html`<div class="request-context-uncertain"><p>${requestContextControlText("uncertainIntro")}</p>
+      ${all && canAcknowledge ? html`<div class="request-context-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => onResolve(all)}>${requestContextControlText("acknowledgeAll", all.count)}</button></div>` : null}
+      <ul class="request-context-uncertain-list">${groups.map(group => html`<li key=${group.id}><span>${uncertainGroupParts(group)[0]}${uncertainGroupParts(group).length > 1 ? html`<span class="request-context-uncertain-when">${uncertainGroupParts(group).slice(1).map((part, i, all) => html`<span class="request-context-nowrap">${part}${i < all.length - 1 ? " ·" : ""}</span>${i < all.length - 1 ? " " : ""}`)}</span>` : null}</span>
+        ${canAcknowledge ? html`<button type="button" class="btn btn-sm" disabled=${busy} title=${requestContextBlockerText(group)} onClick=${() => onResolve(group)}>${requestContextControlText("acknowledge")}</button>` : null}</li>`)}</ul></div>` : null}
     ${!state.everActivated ? html`<p class="note">${requestContextControlText("previous")}</p>` : null}
     <div class="request-context-actions">
       ${(state.blockers || []).some(b => b.action === "inspect" && b.kind === "legacy") ? html`<a class="btn btn-sm" href="/ui/fleet/authorizations">${requestContextControlText("inspect")}</a>` : null}
-      ${(state.blockers || []).map(blocker => blocker.action === "inspect"
+      ${listed.map(blocker => blocker.action === "inspect"
         ? null   // S-272: one Authorizations link, for earlier held requests only; agents and the update have their own links below
         : state.canChange && onResolve && blocker.action ? html`<button key=${blocker.id} type="button" class=${`btn btn-sm ${["stop-work", "stop-waiting", "retire"].includes(blocker.action) ? "btn-danger" : ""}`} disabled=${busy}
           title=${requestContextBlockerText(blocker)} onClick=${() => onResolve(blocker)}>${requestContextControlText(blocker.action)}${blocker.kind === "work" && blocker.families?.length && blocker.labels?.length ? ` · ${blocker.labels.join(lang() === "zh-TW" ? "、" : ", ")}` : ""}</button>` : null)}
@@ -131,7 +187,7 @@ export function RequestContextNeed({ item }) {
     if (writing.current || failed || !state || blocker && !state.canChange) return;
     writing.current = true; setBusy(true); setFailed(false);
     try {
-      if(blocker?.action==="acknowledge" && !await confirmDialog({title:requestContextControlText("ackTitle"),message:requestContextControlText("ackBody"),confirmLabel:requestContextControlText("ackConfirm"),danger:false}))return;
+      if(blocker?.action==="acknowledge" && !await confirmAcknowledge(blocker))return;
       if (["stop-work", "stop-waiting"].includes(blocker?.action) && !await confirmStopWork(blocker.action, state.goBack)) return;
       if (blocker?.action === "retire" && !await confirmRetire(state)) return;
       const input = blocker ? { revision: state.revision, action: "resolve", blockerId: blocker.id, resolution: blocker.action } : { revision: state.revision, action: "check" };
@@ -181,7 +237,7 @@ export function RequestContextSettings() {
     writing.current = true; setBusy(true); setFailed(false);
     try {
       if (action === "enable" && !await confirmDialog({ title: requestContextControlText("enableTitle"), message: requestContextControlText("floorBefore") + (state.goBack ? "\n\n" + requestContextControlText("goBack", clockFormat({ dateStyle: "medium", timeStyle: "short", timeZone: state.goBack.timeZone }, "en").format(new Date(state.goBack.availableUntil))) : "") + (state.restartCount ? "\n\n" + requestContextControlText("restart", state.restartCount) : ""), confirmLabel: requestContextControlText("enable"), danger: true })) return;
-      if(blocker?.action==="acknowledge" && !await confirmDialog({title:requestContextControlText("ackTitle"),message:requestContextControlText("ackBody"),confirmLabel:requestContextControlText("ackConfirm"),danger:false}))return;
+      if(blocker?.action==="acknowledge" && !await confirmAcknowledge(blocker))return;
       if (["stop-work", "stop-waiting"].includes(blocker?.action) && !await confirmStopWork(blocker.action, state.goBack)) return;
       if (blocker?.action === "retire" && !await confirmRetire(state)) return;
       if (action === "disable" && !await confirmDialog({ title: requestContextControlText("confirmTitle"), message: requestContextControlText("confirmBody"), confirmLabel: requestContextControlText("confirm"), danger: false })) return;
@@ -195,12 +251,16 @@ export function RequestContextSettings() {
     finally { writing.current = false; if (lease.current()) setBusy(false); }
   };
   if (state === null) return null;
+  const locked = !!state && state.enableUnavailable && !state.everActivated && !state.enabled;
   return html`<section id="request-context" class="card request-context-control"><h2>${requestContextControlText("title")}</h2>
     ${state ? html`<label class="check request-context-toggle"><input type="checkbox" class="s-ui-toggle" ref=${toggle} aria-checked=${failed ? "mixed" : state.enabled ? "true" : "false"} checked=${!failed && state.enabled}
       disabled=${busy || failed || !state.canChange || state.phase === "draining" || !state.enabled && state.enableUnavailable} onChange=${event => { event.target.checked = state.enabled; void change(state.enabled ? "disable" : "enable"); }} />
       <span>${requestContextControlText("title")}</span></label>
       ${!state.enabled && state.enableUnavailable ? html`<p role="status">${requestContextControlText("enableUnavailable")}</p>` : null}
-      ${failed ? html`<p role="status">${requestContextControlText("unknown")}</p>` : ["blocked", "draining"].includes(state.phase) ? html`<${RequestContextBlocked} state=${state} busy=${busy || failed} onCheck=${() => change("check")} onResolve=${state.canChange ? blocker => change("resolve", blocker) : null} />`
+      ${failed ? html`<p role="status">${requestContextControlText("unknown")}</p>`
+        // M-3963: while this version can't turn it on at all, what an On would wait for is nothing anyone can act on.
+        : locked ? html`<p class="note">${requestContextControlText("previous")}</p>`
+        : ["blocked", "draining"].includes(state.phase) ? html`<${RequestContextBlocked} state=${state} busy=${busy || failed} onCheck=${() => change("check")} onResolve=${state.canChange ? blocker => change("resolve", blocker) : null} />`
         : html`<p role="status">${requestContextControlText(state.phase === "off" && !state.everActivated ? "offBefore" : state.phase)}</p>`}
       ${!state.everActivated && !state.enabled && state.enableUnavailable ? null : html`<p class="notice warn">${requestContextControlText(state.everActivated ? "floor" : "floorBefore")}</p>`}
       ${!state.canChange ? html`<${AuthorizeChip} />` : null}` : !failed ? html`<p>${requestContextControlText("loading")}</p>` : null}

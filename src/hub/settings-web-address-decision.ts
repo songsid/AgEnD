@@ -36,7 +36,7 @@ export const HUB_WEB_ADDRESS_MIGRATION: HubMigration = Object.freeze({ component
     } });
 function readOperation(db: Database.Database, opId: string): HubWebAddressOperation {
     try {
-        const row = db.prepare("SELECT body FROM hub_web_address_operations WHERE id=?").get(opId) as {
+        const row = readHubSqlRow(db, "SELECT body FROM hub_web_address_operations WHERE id=?", opId) as {
             body: string;
         } | undefined;
         if (!row)
@@ -82,7 +82,7 @@ export function createHubWebAddressDecision(options: {
 }) {
     const { db, home, hubId } = options, initial = { ...options.initial };
     const tls = () => {
-        const row = db.prepare("SELECT hub_id,revision,material_id,material_digest FROM hub_browser_tls WHERE singleton=1").get() as {
+        const row = readHubSqlRow(db, "SELECT hub_id,revision,material_id,material_digest FROM hub_browser_tls WHERE singleton=1") as {
             hub_id: string;
             revision: number;
             material_id: string | null;

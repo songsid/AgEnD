@@ -810,9 +810,21 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .s-setting-row .note { margin: 5px 0 0; }
 .request-context-toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
 .request-context-control, .request-context-blocked { overflow-wrap: anywhere; }
+/* M-3963: every line wraps inside the card, whatever an outer container sets (a busy-agent line ran off the right edge). */
+.request-context-control, .request-context-need, .request-context-blocked { min-width: 0; max-width: 100%; }
+.request-context-blocked p, .request-context-control > p { white-space: normal; word-break: normal; overflow-wrap: anywhere; max-width: 100%; }
 .request-context-control .btn, .request-context-need .btn { min-height: 44px; }
 .request-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .request-context-actions > .btn { width: auto; flex: 0 0 auto; }
+.request-context-uncertain { display: grid; gap: 8px; margin: 4px 0 8px; }
+.request-context-uncertain > p { margin: 0; color: var(--text-2); }
+.request-context-uncertain-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.request-context-uncertain-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 6px 10px; }
+.request-context-uncertain-list > li + li { border-top: 1px solid var(--border); }
+.request-context-uncertain-list > li > span { min-width: 0; }
+.request-context-uncertain-list .btn { width: auto; flex: 0 0 auto; border-color: var(--border-strong); }
+.request-context-nowrap { white-space: nowrap; }
+.request-context-uncertain-when { display: block; color: var(--text-2); font-size: 0.92em; }
 .p-settings .request-context-toggle input.s-ui-toggle:not(:checked) { border-color: var(--text-2); background: var(--surface-3, var(--surface-2)); }
 .p-settings .request-context-toggle input.s-ui-toggle:indeterminate::after { transform: translateX(8px); border-radius: 2px; }
 .p-settings input.s-ui-toggle, .p-hub input.s-ui-toggle, .p-fleet input.s-ui-toggle { appearance: none; position: relative; display: inline-block; flex: none; width: 38px; height: 22px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--border-strong); border-radius: 20px; background: var(--surface-3, var(--surface-2)); cursor: pointer; }
@@ -2288,6 +2300,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .update-line { justify-content: flex-start; }
   .update-text { flex: 1 1 100%; }
   .update-actions.indent { margin-left: 26px; }
+  /* M-3967: four buttons (Update now first) wrap to a second row rather than run off a phone's edge. */
+  .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 }
 /* S-241 (Lumen's point 8): an answered update card (waiting for idle, scheduled) is one line on a phone — its short words
    and Change; Change opens the full line. The desk never shows the short words or Change. "A phone" is the app's own
@@ -2308,6 +2322,13 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .uc-answered:not(.open) .uc-short { display: inline; }
   .uc-answered:not(.open) .update-actions.indent { margin-left: 0; }
 }
+/* M-3967: the card in /update's dialog: no banner band; its words and buttons share one left edge. */
+.update-card-dialog .update-line { justify-content: flex-start; background: none; border: 0; padding: 0; }
+.update-card-dialog .update-text { flex: 1 1 100%; }                       /* the buttons always on their own row, under the words */
+.update-card-dialog .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+/* In line with the words, past the spinner (16 px) or the icon (18 px) and the gap. */
+.update-card-dialog .update-text:has(.update-spinner) + .update-actions { margin-left: calc(16px + var(--s-2)); }
+.update-card-dialog .update-text:has(.update-icon) + .update-actions { margin-left: calc(18px + var(--s-2)); }
 /* M-2738: Settings → Advanced → Version and update */
 /* M-3770 1.4: the update card's Settings part — its state, "Updates on this machine", and the controls (pause windows;
    Advanced: pin, longest wait). Phone: every control a 44 px box, the day ticks wrap. */
