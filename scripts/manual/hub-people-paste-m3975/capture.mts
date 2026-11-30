@@ -57,7 +57,7 @@ try{
  const cases:any[]=[];for(const device of ['desktop','phone'])for(const lang of ['en','zh-TW'])for(const theme of ['light','dark'])cases.push({device,lang,theme});
  const LIST=`wxming, 王大同\nAlex; Dana Lee\ndlee2@example.test 、nobody-here\nUX7-林晨`;
  for(const [i,c] of cases.entries()){
-  const tag=`${c.device}-${c.lang}-${c.theme}`,phone=c.device==='phone',context=await browser.newContext({viewport:phone?{width:390,height:2400}:{width:1280,height:1000},isMobile:phone,hasTouch:phone,locale:'en-US',timezoneId:'Asia/Taipei',ignoreHTTPSErrors:true,colorScheme:c.theme});
+  const tag=`${c.device}-${c.lang}-${c.theme}`,phone=c.device==='phone',context=await browser.newContext({viewport:phone?{width:390,height:2400}:{width:1280,height:1800},isMobile:phone,hasTouch:phone,locale:'en-US',timezoneId:'Asia/Taipei',ignoreHTTPSErrors:true,colorScheme:c.theme});
   try{
    await context.addInitScript({content:'window.__name=fn=>fn;'});
    await context.addInitScript(({lang,theme}:any)=>{localStorage.setItem('agend_lang',lang);localStorage.setItem('agend_theme',theme);localStorage.setItem('agend_tour_done','1');},c);

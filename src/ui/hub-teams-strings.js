@@ -26,7 +26,7 @@ register("hubTeam", {
     create: "新增團隊", edit: "編輯 {0}", empty: "還沒有團隊。", noMine: "你目前沒有負責的團隊。", loading: "正在讀取團隊…", retry: "再試一次", refresh: "重新整理", back: "所有團隊",
     name: "團隊名稱", department: "部門（選填）", departmentLine: "所屬部門：{0}", chooseDepartment: "選擇部門", departmentQuery: "搜尋 AD 部門", leadPerson: "負責人（最多 5 位）", chooseLead: "選擇負責人",
     members: "成員", role: "身分", roleLead: "負責人", roleMember: "成員", signedIn: "已加入 Hub", agents: "分享的 Agent", yes: "已加入", notYet: "尚未加入", unobserved: "尚未確認", none: "無",
-    add: "加入成員", remove: "移除", search: "搜尋", personQuery: "輸入姓名搜尋所有人", searchHint: "輸入姓名或帳號：至少 2 個英文字母，或 1 個中文字。可以選擇其他部門的同仁。", groupHint: "請輸入部門名稱的 2 到 64 個字。",
+    add: "加入成員", remove: "移除", search: "搜尋", personQuery: "輸入姓名搜尋所有人", searchHint: "輸入姓名或帳號：至少 2 個英文字母，或 1 個中文字。可以選擇其他部門的同仁。", groupHint: "請輸入部門名稱的 2 到 64 個字。",
     searching: "搜尋中…", noMatches: "找不到符合的對象，請多輸入幾個姓名的字。", choose: "選擇 {0}", pick: "選擇", cancel: "取消", change: "變更", save: "儲存", saving: "儲存中…", saved: "已儲存。", unsaved: "尚未儲存",
     limit: "最多 200 位成員，包含負責人。", count: "{0} 位成員", leadRequired: "負責人也是成員。離開之前，請先指定另一位負責人。",
     disabledLead: "負責人的帳號已停用，請指定新的負責人。",
