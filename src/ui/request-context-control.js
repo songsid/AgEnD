@@ -6,6 +6,7 @@ import { appStore, useStore } from "/assets/app-store.js";
 import { useLease } from "/assets/app-ctx.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
+import { toast } from "/assets/ui-toast.js";
 import { detailsPath, settingsPath } from "/assets/app-route.js";
 import { AuthorizeChip } from "/assets/web-authorize.js";
 
@@ -33,7 +34,13 @@ register("requestContextControl", {
     "busy-not-running": "not running", "busy-starting": "starting", "busy-stopping": "stopping", "busy-turn": "working on a reply",
     "busy-unconfirmed-end": "its last conversation's end isn't confirmed", "busy-tool-calls": "waiting on tool results", "busy-queued-input": "has queued messages",
     "busy-connected-computer": "work on a connected computer",
-    notRunning: "Not running: {0}. Start it, or confirm you don't need it.", floor: "You can no longer downgrade to older AgEnD versions.",
+    notRunning: "Not running: {0}. Start it, or stop it.", paused: "Paused: {0}. Wake it, or stop it.",
+    crashed: "Stopped unexpectedly: {0}. Start it again, or stop it.",
+    unconfirmedEnd: "{0}: the end of its last conversation hasn't been confirmed for a while. Restarting it ends a turn that may still be running; nothing is resent.",
+    "agent-wake": "Wake {0}", "agent-start": "Start {0}", "agent-restart": "Restart {0}", "agent-stop": "Stop {0}",
+    agentStopTitle: "Stop {0}?", agentStopBody: "It stays stopped until someone starts it, and turning this on no longer waits for it.",
+    agentRestartTitle: "Restart {0}?", agentRestartBody: "A turn that may still be running is ended. Its conversation is kept, and nothing is resent.",
+    agentFailed: "That didn't work: {0}", floor: "You can no longer downgrade to older AgEnD versions.",
     floorBefore: "Note: once on, you can't go back to an older AgEnD, even if you turn this off later.",
     check: "Check again", error: "Couldn't read the current state. Try again.", failed: "Couldn't confirm whether anything changed. Press Check again.",
     notice: "Request-based contact approvals are on: approval applies only to this request. Earlier conversations won't block an administrator's new request. The switch is in Settings → Access & security. Warning: you can no longer downgrade to older AgEnD versions.",
@@ -73,7 +80,13 @@ register("requestContextControl", {
     "busy-not-running": "未在執行", "busy-starting": "啟動中", "busy-stopping": "停止中", "busy-turn": "正在回覆",
     "busy-unconfirmed-end": "無法確認上一段對話已結束", "busy-tool-calls": "等待工具結果", "busy-queued-input": "還有排隊中的訊息",
     "busy-connected-computer": "連線電腦上的工作",
-    notRunning: "未在執行：{0}（啟動它，或確認不需要它）。", floor: "已不能再降回舊版 AgEnD。",
+    notRunning: "未在執行：{0}（請啟動它，或把它停止）。", paused: "已暫停：{0}（喚醒它，或把它停止）。",
+    crashed: "意外停止：{0}（重新啟動它，或把它停止）。",
+    unconfirmedEnd: "{0}：上一段對話已有一段時間無法確認是否結束。重新啟動會結束可能仍在進行的對話，不會重送任何訊息。",
+    "agent-wake": "喚醒 {0}", "agent-start": "啟動 {0}", "agent-restart": "重新啟動 {0}", "agent-stop": "停止 {0}",
+    agentStopTitle: "停止 {0}？", agentStopBody: "它會保持停止，直到有人再啟動它；開啟時也不會再等它。",
+    agentRestartTitle: "重新啟動 {0}？", agentRestartBody: "可能仍在進行的對話會被結束。對話紀錄會保留，不會重送任何訊息。",
+    agentFailed: "沒有成功：{0}", floor: "已不能再降回舊版 AgEnD。",
     floorBefore: "注意：開啟後就不能再降回舊版 AgEnD，之後關閉也一樣。",
     check: "重新檢查", error: "無法讀取目前狀態，請再試一次。", failed: "無法確認是否已變更，請按「重新檢查」。",
     notice: "依請求核准聯絡已開啟：核准只對這一次請求有效，先前的對話不會再擋住管理員的新請求。開關在「設定」→「存取與安全」。注意：已不能再降回舊版 AgEnD。",
@@ -112,18 +125,52 @@ function confirmAcknowledge(blocker) {
 }
 /**
  * M-3963: a busy agent says what it is still doing, e.g. 「AgEnD Leader（正在回覆）」. One that isn't running (and isn't
- * starting or stopping) has nothing to finish, so it gets its own line instead of "wait for these agents" (M-3965 decides
- * whether it should hold the On at all).
+ * starting or stopping) has nothing to finish, so it gets its own line instead of "wait for these agents".
+ * M-3965 (Fable's call (A)): the host names the way out it offers (`actions`): a paused agent Wake or Stop, one that
+ * stopped unexpectedly Start or Stop, and an idle agent whose last conversation's end stays unconfirmed Restart. Each has
+ * its own line; the busy test itself is unchanged.
  */
-function requestContextBusyLines(blocker) {
+const agentHas = (agent, action) => !!agent.actions?.includes(action);
+const stoppedAgent = (agent) => agent.reasons?.includes("not-running") && !agent.reasons.some(reason => reason === "starting" || reason === "stopping");
+/** M-3965: one agent's own line, for the rows that carry its buttons. */
+function requestContextAgentLine(agent) {
+  const key = stoppedAgent(agent) ? agentHas(agent, "wake") ? "paused" : agentHas(agent, "start") ? "crashed" : "notRunning" : "unconfirmedEnd";
+  return requestContextControlText(key, agent.label);
+}
+function requestContextBusyLines(blocker, { rows = false } = {}) {
   const zh = lang() === "zh-TW", separator = zh ? "、" : ", ";
-  const stopped = (agent) => agent.reasons?.includes("not-running") && !agent.reasons.some(reason => reason === "starting" || reason === "stopping");
-  const agents = blocker.agents || [], idle = agents.filter(stopped), working = agents.filter(agent => !stopped(agent));
+  const stopped = stoppedAgent;
+  // rows: the agents with a way out get their own row (their line and buttons), so they are left out here.
+  const agents = (blocker.agents || []).filter(agent => !rows || !agent.actions?.length), names = (list) => list.map(agent => agent.label).join(separator);
+  const paused = agents.filter(agent => stopped(agent) && agentHas(agent, "wake")), crashed = agents.filter(agent => stopped(agent) && agentHas(agent, "start"));
+  const idle = agents.filter(agent => stopped(agent) && !paused.includes(agent) && !crashed.includes(agent));
+  const unconfirmed = agents.filter(agent => !stopped(agent) && agentHas(agent, "restart"));
+  const working = agents.filter(agent => !stopped(agent) && !unconfirmed.includes(agent));
   const lines = [];
   if (working.length) lines.push(requestContextControlText("ownersWork", working.map(agent => agent.reasons?.length
     ? `${agent.label}${zh ? "（" : " ("}${agent.reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(separator)}${zh ? "）" : ")"}` : agent.label).join(separator)));
-  if (idle.length) lines.push(requestContextControlText("notRunning", idle.map(agent => agent.label).join(separator)));
+  if (paused.length) lines.push(requestContextControlText("paused", names(paused)));
+  if (crashed.length) lines.push(requestContextControlText("crashed", names(crashed)));
+  if (idle.length) lines.push(requestContextControlText("notRunning", names(idle)));
+  if (unconfirmed.length) lines.push(requestContextControlText("unconfirmedEnd", names(unconfirmed)));
   return lines;
+}
+/** M-3965: the existing lifecycle calls (Settings → Agents' Wake, Details' Start / Stop / Restart), confirmed where they end work. */
+const AGENT_ACTION_CONFIRM = { stop: ["agentStopTitle", "agentStopBody"], restart: ["agentRestartTitle", "agentRestartBody"] };
+async function runAgentAction(agent, action) {
+  const confirm = AGENT_ACTION_CONFIRM[action];
+  if (confirm && !await confirmDialog({ title: requestContextControlText(confirm[0], agent.label), message: requestContextControlText(confirm[1]),
+    confirmLabel: requestContextControlText(`agent-${action}`, agent.label), danger: true })) return false;
+  const url = action === "wake" ? `/api/settings/instances/${encodeURIComponent(agent.id)}/wake` : `/ui/${action}/${encodeURIComponent(agent.id)}`;
+  let body = {};
+  try {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" } });
+    body = await res.json().catch(() => ({}));
+    if (!res.ok && !body.error) body = { error: String(res.status) };
+  } catch (err) { body = { error: err && err.message ? err.message : String(err) }; }
+  if (body.error) toast(requestContextControlText("agentFailed", body.error), false);
+  else if (body.held && body.message) toast(body.message);
+  return true;
 }
 export function requestContextBlockerLines(blocker) {
   if (blocker.kind === "owners" && blocker.ownerCause === "work" && blocker.agents?.some(agent => agent.reasons?.length)) return requestContextBusyLines(blocker);
@@ -145,15 +192,27 @@ export function requestContextBlockerText(blocker) {
 }
 export function RequestContextBlocked({ state, onCheck, onResolve, busy = false, settingsLink = false }) {
   // S-272: before the first attempt it shows what an On would wait for (Check runs the same inspection as the attempt).
+  const [acting, setActing] = useState("");
   const before = !state?.everActivated && !state?.attempted;
   if (!state || before && !(state.blockers || []).length) return null;
   const ownerAgents = [...new Map((state.blockers || []).filter(b => b.kind === "owners" || b.kind === "work").flatMap(b => b.agents || []).map(a => [a.id, a])).values()];
   const listed = (state.blockers || []).filter(b => !isUncertain(b)), uncertain = (state.blockers || []).filter(isUncertain);
   const all = uncertain.find(isUncertainAll), groups = uncertain.filter(b => !isUncertainAll(b)), canAcknowledge = !!(state.canChange && onResolve);
+  // M-3965: an agent with a way out gets its own row; only someone who may change this card (the verified owner) sees its
+  // buttons, and each call keeps its own permission.
+  const rowsOf = (blocker) => blocker.kind === "owners" && blocker.ownerCause === "work" ? (blocker.agents || []).filter(agent => agent.actions?.length) : [];
+  const act = async ({ agent, action }) => {
+    if (acting) return;
+    setActing(`${agent.id}:${action}`);
+    try { if (await runAgentAction(agent, action)) await onCheck?.(); } finally { setActing(""); }
+  };
   return html`<div class="request-context-blocked">
     <p>${requestContextControlText(state.phase === "draining" ? "draining" : state.everActivated ? "recoveryBlocked" : before ? "blockedBefore" : "blocked")}</p>
     ${state.enableFailed ? html`<p class="notice warn" role="alert">${requestContextControlText("failed")}</p>` : null}
-    ${listed.map(blocker => html`<div key=${blocker.id}>${requestContextBlockerLines(blocker).map(line => html`<p>${line}</p>`)}
+    ${listed.map(blocker => html`<div key=${blocker.id}>${(rowsOf(blocker).length ? requestContextBusyLines(blocker, { rows: true }) : requestContextBlockerLines(blocker)).map(line => html`<p>${line}</p>`)}
+      ${rowsOf(blocker).length ? html`<ul class="request-context-uncertain-list request-context-agent-list">${rowsOf(blocker).map(agent => html`<li key=${agent.id}><span>${requestContextAgentLine(agent)}</span>
+        ${canAcknowledge ? html`<span class="request-context-agent-buttons">${agent.actions.map(action => html`<button type="button" key=${action} class=${`btn btn-sm ${action === "stop" || action === "restart" ? "btn-danger" : ""}`}
+          disabled=${busy || !!acting} onClick=${() => act({ agent, action })}>${requestContextControlText(`agent-${action}`, agent.label)}</button>`)}</span>` : null}</li>`)}</ul>` : null}
       ${blocker.action === "stop-waiting" ? html`<p>${requestContextControlText("waitBody")}</p>` : null}</div>`)}
     ${groups.length ? html`<div class="request-context-uncertain"><p>${requestContextControlText("uncertainIntro")}</p>
       ${all && canAcknowledge ? html`<div class="request-context-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => onResolve(all)}>${requestContextControlText("acknowledgeAll", all.count)}</button></div>` : null}

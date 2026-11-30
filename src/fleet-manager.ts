@@ -2,7 +2,7 @@ import {cacheRetainedUnavailable} from "./update-retained.js";
 import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
 import {RequestContextController,type RequestContextBlocker} from "./request-context-controller.js";
-import {REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS,type RequestContextBusyReason} from "./request-context-control-api.js";
+import {REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS,REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS,type RequestContextAgentAction,type RequestContextBusyReason} from "./request-context-control-api.js";
 import {captureRequestContextEnableOffer} from "./request-context-enable-offer.js";
 import {acquireRequestContextActivationLease,requestContextUpdateSettled} from "./request-context-update-guard.js";
 import {installPrefixOf} from "./home-update-lock.js";
@@ -7094,6 +7094,29 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if(groups.length<2)return groups;
     return [{id:`legacy-uncertain-all:${requestContextDigest(groups.map(group=>group.id))}`,pair:null as [string,string]|null,members:groups.flatMap(group=>group.members),latestAt:null as string|null,pairs:groups.length},...listed,...more];
   }
+  /**
+   * M-3965 (Fable's call (A)): the busy test and the first-On roster are unchanged; a row that will not clear by itself names
+   * its way out, through the existing lifecycle actions under their existing permissions. Paused (asleep): Wake or Stop.
+   * Stopped unexpectedly: Start or Stop. Stop removes the daemon, so the agent leaves the On like a deliberately stopped one.
+   * An idle agent whose only hold is an open transcript turn, quiet past the settle plus a grace: Restart (never automatic).
+   * Nothing is offered while a start, stop, restart or wake is already on its way.
+   */
+  private requestContextAgentActions(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
+    // Display only: a read it cannot make offers nothing rather than failing the card's inspection.
+    try{return this.requestContextAgentWayOut(name,daemon,why,pending);}catch{return [];}
+  }
+  private requestContextAgentWayOut(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
+    if(why.includes("starting")||why.includes("stopping")||this.wakeOnItsWay(name)||this.restartsInFlight.has(name)||this.stopsInFlight.has(name))return [];
+    if(why.includes("not-running")){
+      if(this.getInstanceStatus(name)==="paused")return this.pausedAndAsleep(name)?["wake","stop"]:[];
+      // Still supervised (a deliberate Stop removes the daemon) but its process is gone: it stopped unexpectedly.
+      const process=daemon.getProcessStatus?.();
+      return process==="crashed"||process==="stopped"?["start","stop"]:[];
+    }
+    if(why.length!==1||why[0]!=="unconfirmed-end"||pending)return [];
+    const quiet=daemon.requestContextUnconfirmedEndQuietMs?.();
+    return quiet!=null&&quiet>=REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS?["restart"]:[];
+  }
   private requestContextBlockers():RequestContextBlocker[]{
     const box=this.deliveryOutbox;if(!box||!this.fleetConfig)return [{id:"owners",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];
     const label=(name:string)=>this.fleetConfig?.instances[name]?.display_name??this.classicChannels?.getAll().find(row=>row.instanceName===name)?.displayName??name;
@@ -7129,7 +7152,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries))
         out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.pair?{}:{pairs:group.pairs}),...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
       // M-3963: the same busy test as before, now also naming what each agent is still doing (display only).
-      const reasons=new Map<string,RequestContextBusyReason[]>();
+      const reasons=new Map<string,RequestContextBusyReason[]>(),actions=new Map<string,RequestContextAgentAction[]>();
       const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation(),pending=this.requestContextPendingWork.count(name);
         const why:RequestContextBusyReason[]=[];
         if(row.observation.processStatus!=="running")why.push("not-running");
@@ -7138,7 +7161,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if(row.pendingCalls||row.responseWaiters)why.push("tool-calls");
         if(row.queuedInputs||pending)why.push("queued-input");
         const held=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
-        if(held)reasons.set(name,why);return held;}).map(([name])=>name);
+        if(held){reasons.set(name,why);const way=this.requestContextAgentActions(name,daemon,why,pending);if(way.length)actions.set(name,way);}return held;}).map(([name])=>name);
       for(const row of WindowsAgents.requestContextOwnersOnDisk(this.dataDir)){
         const daemon=row.instance?this.daemons.get(row.instance):undefined;
         // An owned idle persistent pane participates in the controlled relaunch. An exec or cold orphan does not.
@@ -7146,7 +7169,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const name=row.instance??row.agentId;if(!busy.includes(name))busy.push(name);
         const why=reasons.get(name)??[];if(!why.includes("connected-computer"))reasons.set(name,[...why,"connected-computer"]);
       }
-      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
+      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{}),...(actions.get(id)?.length?{actions:actions.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
       const peers=this.captureRequestContextRuntimeSet(),old=peers.advertised();if(old.length)out.push({id:"peers",kind:"peers",labels:peers.labels().filter(row=>old.includes(row.id)).map(row=>row.label).slice(0,64),action:"inspect"});
     }else if(state.mode==="draining"){
       const inventory=box.requestContextControlInventory(box.requestContextInstallation().drainRoots());

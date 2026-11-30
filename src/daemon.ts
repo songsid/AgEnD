@@ -2796,6 +2796,11 @@ export class Daemon extends EventEmitter {
       starting: this.spawning, stopping: this.deliveryWritesStopping || this.startupAborted,
       replacementRequired: !this.requestContextLifecycle || this.requestContextInterruptedLaunch === this.requestContextLaunch() });
   }
+  /** M-3965: how long the earliest open transcript turn has been quiet (no start, end or transcript activity), or null with none open. */
+  requestContextUnconfirmedEndQuietMs(now = performance.now()): number | null {
+    const since = this.transcriptTurns.openSince();
+    return since === null ? null : now - Math.max(since, this.transcriptActivityAt);
+  }
   private requestContextHelper?:RequestContextHelperAdmission;
   private requestContextStartupResources?: {
     pending:number; unknown:boolean;

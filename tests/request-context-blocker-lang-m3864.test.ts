@@ -74,15 +74,15 @@ describe("M-3864 R3: the turn-on's blockers name their agents", () => {
     // A stopped agent has nothing to finish: its own line, not "wait for these agents to finish".
     setLang("en");
     expect(requestContextBlockerLines(busy)).toEqual(["Finish the current work for these agents first: Lead (working on a reply). Wait for them to finish, or restart an agent that stays busy.",
-      "Not running: Worker. Start it, or confirm you don't need it."]);
+      "Not running: Worker. Start it, or stop it."]);
     setLang("zh-TW");
-    expect(requestContextBlockerLines(busy)).toEqual(["請先等這些 Agent 完成目前的工作：Lead（正在回覆）。請等它們完成，或重新啟動一直忙碌的 Agent。", "未在執行：Worker（啟動它，或確認不需要它）。"]);
+    expect(requestContextBlockerLines(busy)).toEqual(["請先等這些 Agent 完成目前的工作：Lead（正在回覆）。請等它們完成，或重新啟動一直忙碌的 Agent。", "未在執行：Worker（請啟動它，或把它停止）。"]);
     // Only stopped agents: no "wait for these agents" line at all; one starting up still waits.
-    expect(requestContextBlockerLines({ ...busy, agents: [busy.agents[1]] })).toEqual(["未在執行：Worker（啟動它，或確認不需要它）。"]);
+    expect(requestContextBlockerLines({ ...busy, agents: [busy.agents[1]] })).toEqual(["未在執行：Worker（請啟動它，或把它停止）。"]);
     expect(requestContextBlockerLines({ ...busy, agents: [{ id: "w", label: "Worker", reasons: ["not-running", "starting"] }] })).toEqual(["請先等這些 Agent 完成目前的工作：Worker（未在執行、啟動中）。請等它們完成，或重新啟動一直忙碌的 Agent。"]);
     const p = page();
     await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, blockers: [busy] }, onCheck: () => {} }));
-    expect(p.root.textContent).toContain("未在執行：Worker（啟動它，或確認不需要它）。");
+    expect(p.root.textContent).toContain("未在執行：Worker（請啟動它，或把它停止）。");
     expect(p.root.textContent).toContain("開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。");
     await p.unmount();
     setLang("en");
