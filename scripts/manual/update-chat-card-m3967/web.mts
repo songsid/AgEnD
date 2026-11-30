@@ -49,6 +49,10 @@ const reset = async () => { const c = card(); if (c && (c.state === "waiting-idl
 const W = (zh: boolean, en: string, zhText: string) => (zh ? zhText : en);
 const inDialog = async (page: any) => page.evaluate(`(() => { const d = document.querySelector("dialog.dlg[open] .update-card-dialog"); return d ? { text: d.innerText, buttons: [...d.querySelectorAll("button")].map((b) => b.innerText.trim()), heights: [...document.querySelectorAll("dialog.dlg[open] button")].filter((b) => b.getBoundingClientRect().width).map((b) => Math.round(b.getBoundingClientRect().height)) } : null; })()`);
 const scroll = async (page: any) => page.evaluate(`({ w: innerWidth, s: document.documentElement.scrollWidth })`);
+// The words and the buttons share one left edge, and the buttons are under the words (the leader's capture look).
+const edges = async (page: any) => page.evaluate(`(() => { const d = document.querySelector("dialog.dlg[open] .update-card-dialog"); if (!d) return null;
+  const w = d.querySelector(".update-words").getBoundingClientRect(), b = d.querySelector(".update-actions .btn").getBoundingClientRect();
+  return { words: Math.round(w.left), buttons: Math.round(b.left), under: b.top >= w.bottom - 1 }; })()`);
 
 for (const c of matrix("desk-light-en,desk-dark-zh-TW,phone-dark-zh-TW,phone-light-en")) {
   const tag = caseName(c), zh = c.lang === "zh-TW", phone = c.device === "phone";
@@ -69,11 +73,13 @@ for (const c of matrix("desk-light-en,desk-dark-zh-TW,phone-dark-zh-TW,phone-lig
     check(`${tag} 1: the composer is empty (nothing sent to General)`, (await page.locator(".composer textarea").inputValue()) === "", null);
     if (phone) check(`${tag} 1: 44 px buttons`, !!d && d.heights.every((h: number) => h >= 44), d?.heights);
     const sc = await scroll(page); check(`${tag} 1: no sideways scroll`, sc.s <= sc.w, sc);
+    let e = await edges(page); check(`${tag} 1: words and buttons share a left edge; buttons under the words`, !!e && Math.abs(e.words - e.buttons) <= 1 && e.under, e);
     await shot(page, `${tag}-1-card`);
     await page.locator("dialog.dlg[open] .update-card-dialog button", { hasText: W(zh, "Update when idle", "閒置時更新") }).click(); await page.waitForTimeout(900);
     d = await inDialog(page);
     check(`${tag} 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel`, card()?.state === "waiting-idle" && !!d
       && d.text.includes(W(zh, "Example helper, Sample writer and 1 more", "Example helper、Sample writer，另有 1 個")) && [W(zh, "Update now", "立即更新"), W(zh, "Cancel", "取消")].every((x) => d.buttons.includes(x)), d);
+    e = await edges(page); check(`${tag} 2: words and buttons share a left edge past the spinner; buttons under the words`, !!e && Math.abs(e.words - e.buttons) <= 1 && e.under, e);
     await shot(page, `${tag}-2-waiting`);
     await page.locator("dialog.dlg[open] .update-card-dialog button", { hasText: W(zh, "Update now", "立即更新") }).click(); await page.waitForTimeout(700);
     const q = await page.evaluate(`[...document.querySelectorAll("dialog.dlg[open]")].map((x) => x.innerText).join("\\n---\\n")`) as string;
