@@ -2,6 +2,7 @@
 // (the Hub's own encoder refused it first), so every full member fell back to its legacy offer for the rest of its run:
 // Needs you → Close this question answered "unsupported", and Fleet updates, asker names and direct posts were off.
 import { afterEach, expect, it, vi } from "vitest";
+import {randomUUID} from "node:crypto";
 import { hubRig } from "./helpers/hub-rig.js";
 import * as protocol from "../src/hub/protocol.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
@@ -33,6 +34,18 @@ const helloSizes = () => {
   vi.spyOn(protocol, "parseMemberFrame").mockImplementation(input => { const f = original(input); if (f.type === "hello") sizes.push(f.payload.capabilities.length); return f; });
   return sizes;
 };
+
+it("M3949 a receipt-capable member without Fleet updates gets an encodable production welcome",()=>{
+  const member=memberLinkCapabilities({updates:false,askerIdentity:false,roomAsk:false,roomPost:false});
+  const capabilities=hubWelcomeCapabilities(hubFull,member);
+  expect(capabilities).toContain(HUB_NO_REPLY_RECEIPT_CAPABILITY);
+  expect(capabilities).not.toContain(protocol.HUB_FLEET_UPDATE_CAPABILITY);
+  expect(capabilities.length).toBeGreaterThan(16);
+  const frame={v:1 as const,type:"welcome" as const,requestId:randomUUID(),linkEpoch:1,
+    payload:{selectedVersion:1 as const,hubId:randomUUID(),fleetId:randomUUID(),linkEpoch:1,revocationVersion:1,capabilities}};
+  expect(()=>protocol.encodeServerFrame(frame)).not.toThrow();
+  expect(protocol.parseServerFrame(protocol.encodeServerFrame(frame))).toEqual(frame);
+});
 
 it("the production Hub offer is over 32 names (the case this pins)", () => {
   expect(hubFull.length).toBeGreaterThan(protocol.HUB_WELCOME_MAX);

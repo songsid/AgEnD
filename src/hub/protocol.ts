@@ -8,6 +8,7 @@ import { agentPicturesSchema, agentPicturesResultSchema, agentPictureChunkSchema
 import { agentCatalogSchema, agentCatalogRefreshSchema, exposureRequestSchema, exposureRequestResultSchema, exposureRequestAckSchema, exposureUndoSchema, exposureUndoResultSchema } from "./agent-catalog-model.js";
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
+import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
 export { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
@@ -243,7 +244,9 @@ export function encodeMemberFrame(value: HubMemberFrame): string {
 }
 export function encodeServerFrame(value: HubServerFrame): string {
   const frame = parseServerFrame(JSON.stringify(value));
-  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
+  // Both mutually negotiated markers identify a reader newer than the legacy 16-name welcome schema.
+  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)
+    && !frame.payload.capabilities?.includes(HUB_NO_REPLY_RECEIPT_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
   return JSON.stringify(frame);
 }
 export const validateAsker = (input: unknown): HubAskerEnvelope => validated(askerSchema, input);

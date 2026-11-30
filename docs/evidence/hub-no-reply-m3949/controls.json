@@ -111,5 +111,30 @@
       "restored": true
     }
   ],
-  "safety_note": "Retained safety controls pass on both source shapes and are not baseline reversals. Every isolated mutant restored exact source bytes."
+  "safety_note": "Retained safety controls pass on both source shapes and are not baseline reversals. Every isolated mutant restored exact source bytes.",
+  "initialValidationHead": "074f4983361f9508893b075c5b11656c79bc39d7",
+  "ciFollowup": {
+    "failedRun": 46349105149,
+    "failedTestJob": 141618926106,
+    "aggregateBuildJob": 141621526146,
+    "realTestFailure": "hub-company-join-recovery.test.ts:61 offline instead of online",
+    "assertionRedControls": [
+      "unchanged company-join reconstruction",
+      "new minimal-member welcome encoding"
+    ],
+    "fixedValidation": {
+      "files": 4,
+      "passed": 49,
+      "command": "vitest run tests/hub-company-join-recovery.test.ts tests/hub-welcome-cap-overflow-m3940.test.ts tests/hub-protocol.test.ts tests/hub-receipt-codec-m3949.test.ts --maxWorkers=2",
+      "overlapEarlierTests": true
+    },
+    "isolatedMutant": {
+      "name": "legacy-welcome-limit-restored",
+      "exit": 1,
+      "assertion_red": true,
+      "source_restored": true,
+      "sha256": "e93977210013da6db3d791d4fe3845abf58497f9759058d8b342febaacd15b88"
+    },
+    "typecheckExit": 0
+  }
 }
