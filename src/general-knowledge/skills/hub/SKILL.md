@@ -351,8 +351,8 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   follows the same confirmation as sharing. Existing owners get a Settings notice they acknowledge once. A Hub question
   reaches the agent only when it is idle, as a turn of its own; other messages wait for that turn. If the agent stays busy
   for 30 minutes, the question is not delivered: the asker sees it was not answered and the owner sees it in Needs you.
-  The restriction covers only the answer turn and ends when that turn ends (30 minutes at most); the owner's and other
-  agents' turns are never blocked. During the answer turn, send_to_instance, delegate_task, request_information and
+  It is a per-turn fence on the contact tools, not data isolation. It covers only the answer turn and ends when that
+  turn ends (30 minutes at most); the owner's and other agents' turns are never blocked. During the answer turn, send_to_instance, delegate_task, request_information and
   broadcast are refused, naming the question; contact works again from the next turn.
   Answers to agend-hub and hub_room_post still work. The agent's own tools/folder, previously learned information and
   actions after the window ends are not isolated. Hub General and MCP agents are not changed by this setting.

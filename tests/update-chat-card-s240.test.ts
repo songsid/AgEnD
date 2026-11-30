@@ -480,6 +480,20 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
     return { ack, run: f.fm.handleUpdateNowCallback({ callbackData: id, userId, username: userId === "1" ? "Example owner" : "someone", chatId: "-100", threadId: "7", messageId: `m${g.alerts.length}`, ack }, "tg", g.adapter) };
   };
 
+  it("S-277: one working agent — the question says '1 agent is working (…). It stops …' (singular)", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      vi.spyOn(f.fm, "updateBusyNames").mockReturnValue(["Alpha helper"]);
+      vi.spyOn(f.fm, "startWebUpdate").mockResolvedValue({ ok: true });
+      offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      expect(await press(f, g, "now").run).toBe(true);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      expect(g.alerts[1].message).toBe("Update AgEnD to 2.3.5-beta.3 now?\n1 agent is working (Alpha helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    } finally { await f.stop(); }
+  });
+
   it("Update now asks once naming who works; the card is not posted again meanwhile; Cancel leaves it, Update now answers the card's Update now", async () => {
     setLocale("en");
     const f = await fleet();

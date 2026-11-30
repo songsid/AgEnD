@@ -3219,7 +3219,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const posted = this.readUpdateChatCard();
     if (posted && posted.nonce === cardNonce) this.writeUpdateChatCard({ ...posted, nonce: null, messageId: posted.messageId || String(messageId ?? "") });
     const busy = this.updateBusyNames();
-    const body = busy.length ? t("update.chatcard.now_body", busy.length, this.updateChatCardNames(busy)) : t("update.chatcard.now_body_idle");
+    const body = busy.length ? t(busy.length === 1 ? "update.chatcard.now_body_one" : "update.chatcard.now_body", busy.length, this.updateChatCardNames(busy)) : t("update.chatcard.now_body_idle");
     try {
       const nonce = await this.postNonceButtonPromptOrThrow({
         prefix: UPDATE_NOW_CALLBACK_PREFIX, alertType: "tip", instanceName: entry.instanceName, adapter: entry.adapter, adapterId: entry.adapterId,

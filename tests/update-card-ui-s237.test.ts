@@ -434,3 +434,57 @@ describe("M-3967: Update now on the web card, its words, and the dialog stepping
     expect(ui).toContain('nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts, then pick up where they were."');
   });
 });
+
+// S-277 (beta.36): "1 agent is working" (singular) in Update now's question; on a phone, the top update line steps aside while
+// the /update card's dialog (or its question) is open, so its buttons are not shown twice.
+describe("S-277: the Update now question's singular, and the phone banner while /update is open", () => {
+  const topLines = () => ([...p.root.querySelectorAll(".update-line")] as any[]).filter((el) => !el.closest("dialog") && !el.closest(".update-card-dialog"));
+  const setPhone = (on: boolean) => {
+    const mm = (q: string) => ({ matches: on, media: q, addEventListener() {}, removeEventListener() {} });
+    (globalThis as any).matchMedia = mm; (p.window as any).matchMedia = mm;
+  };
+  afterEach(() => { delete (globalThis as any).matchMedia; delete (p.window as any).matchMedia; });
+
+  it("one working agent: '1 agent is working (…). It stops …' (en), the plural for more, zh-TW unchanged in meaning", async () => {
+    setPhone(false);
+    (globalThis as any).confirm = undefined; p.window.confirm = undefined;
+    const info = ADMIN({ card: CARD({ working: ["Example helper"] }) });
+    answer = r => (r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: info } : undefined);
+    await mountShell();
+    await upd.openUpdateCard(); await settle(10);
+    const dlg = p.root.querySelector(".update-card-dialog");
+    ([...(dlg?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === "Update now").click(); await settle(10);
+    const q = ([...p.root.querySelectorAll("dialog.dlg")] as any[]).find((d) => (d.textContent ?? "").includes("now?"));
+    expect(q?.querySelector(".confirm-text")?.textContent).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
+    const { tForLocale } = await import("../src/locale.js");
+    expect(tForLocale("en", "update.chatcard.now_body_one", 1, "Example helper")).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    expect(tForLocale("en", "update.chatcard.now_body", 2, "A and B")).toBe("2 agents are working (A and B). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
+    expect(tForLocale("zh-TW", "update.chatcard.now_body_one", 1, "A")).toBe("有 1 個 Agent 正在工作（A）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+  });
+
+  it("phone: the top line is hidden while the /update card (and its question) is open, and back once it closes; desktop keeps it", async () => {
+    (globalThis as any).confirm = undefined; p.window.confirm = undefined;
+    const info = ADMIN({ card: CARD({ working: ["Example helper"] }) });
+    answer = r => (r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: info } : undefined);
+    setPhone(true);
+    await mountShell();
+    upd.updateStore.set({ info }); await settle(10);
+    expect(topLines()).toHaveLength(1);                                   // the banner shows the offer
+    await upd.openUpdateCard(); await settle(10);
+    expect(p.root.querySelector(".update-card-dialog")).not.toBeNull();
+    expect(topLines()).toHaveLength(0);                                   // card open: no second set of buttons behind it
+    const dlg = p.root.querySelector(".update-card-dialog");
+    ([...(dlg?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === "Update now").click(); await settle(10);
+    expect(upd.updateStore.get().cardAsking).toBe(true);
+    expect(topLines()).toHaveLength(0);                                   // its question open: still hidden
+    const q = ([...p.root.querySelectorAll("dialog.dlg")] as any[]).find((d) => (d.textContent ?? "").includes("now?"));
+    ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
+    upd.updateStore.set({ cardOpen: false, cardAsking: false }); await settle(10);
+    expect(topLines()).toHaveLength(1);                                   // closed: the banner is back
+    await p.unmount(); setPhone(false);
+    await mountShell(); upd.updateStore.set({ info, cardOpen: true }); await settle(10);
+    expect(topLines()).toHaveLength(1);                                   // desktop: unchanged (the banner stays beside the dialog)
+    upd.updateStore.set({ cardOpen: false, cardAsking: false });
+  });
+});
