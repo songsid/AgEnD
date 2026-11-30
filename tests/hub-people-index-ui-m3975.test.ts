@@ -63,3 +63,39 @@ it.each(["en", "zh-TW"])("the shared people search sends a one-character Chinese
   input.value = "王"; fire(input, "input"); await new Promise(r => setTimeout(r, 400)); await settle(10);
   expect(search).toHaveBeenCalledWith("person", "王");
 });
+it("a read held from before a change can't put the old state back (Prism, #4650: held GET, saved Off, released GET)", async () => {
+  let release: (v: any) => void = () => {};
+  const held = new Promise(r => { release = r; });
+  // The first read says "refreshing", so the card polls; the poll's GET is held while the administrator turns it off.
+  const peopleIndex = vi.fn().mockImplementationOnce(async () => status({ enabled: true, state: "refreshing", count: 2, refreshedAt: 1 })).mockImplementation(() => held);
+  const { p, c } = await mount("en", { peopleIndex, savePeopleIndex: vi.fn(async () => status()) });
+  await new Promise(r => setTimeout(r, 3200)); await settle(5);
+  expect(peopleIndex).toHaveBeenCalledTimes(2);                                         // the poll's GET, still held
+  const toggle = p.root.querySelector("input.hub-people-index-toggle") as any;
+  toggle.checked = false; fire(toggle, "change"); await settle(10);
+  expect(c.savePeopleIndex).toHaveBeenCalledWith({ enabled: false });
+  release(status({ enabled: true, state: "ready", count: 2, refreshedAt: 1 })); await settle(10);
+  expect((p.root.querySelector("input.hub-people-index-toggle") as any).checked).toBe(false);
+  expect(text(p)).toContain("Off: searches ask the directory directly");
+}, 10_000);
+it("zh-TW uses the page's clock words, not the browser's locale", async () => {
+  const seen: unknown[] = [], original = Date.prototype.toLocaleString;
+  vi.spyOn(Date.prototype, "toLocaleString").mockImplementation(function (this: Date, locale?: any, opts?: any) { seen.push(locale); return original.call(this, locale ?? "de-DE", opts); });
+  const { p } = await mount("zh-TW", { peopleIndex: vi.fn(async () => status({ enabled: true, state: "ready", count: 12000, refreshedAt: Date.UTC(2026, 10, 30, 14, 5) })) });
+  expect(seen).toContain("zh-TW"); expect(seen).not.toContain(undefined);
+  expect(text(p)).toContain("12,000 人");
+});
+it("the personal-agent people search finds with a one-character Chinese surname (Prism, #4650)", async () => {
+  const p = page(); pages.push(p); words.setLang("zh-TW", { store: false });
+  const personal = await import("/ui/js/hub-personal-agent.js");
+  const client = { personalAgentSettings: async () => ({ ok: true, enabled: false, people: [], teams: [] }), teams: async () => ({ ok: true, teams: [] }),
+    teamSuggestions: vi.fn(async () => ({ ok: true, candidates: [] })), savePersonalAgentSettings: vi.fn() };
+  await p.mount(h(personal.HubPersonalAgentAdmin, { client, scope: "admin" })); await settle(20);
+  const input = p.root.querySelector('input[type="search"]') as any; input.value = "王"; fire(input, "input"); await settle(10);
+  const find = [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "搜尋") as any;
+  expect(find?.disabled).toBe(false);
+  fire(find, "click"); await settle(20);
+  expect(client.teamSuggestions).toHaveBeenCalledWith("person", "王");
+  input.value = "w"; fire(input, "input"); await settle(10);
+  expect(([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "搜尋") as any)?.disabled).toBe(true);
+});

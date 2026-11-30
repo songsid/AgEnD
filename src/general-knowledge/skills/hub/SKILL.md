@@ -139,8 +139,9 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   background tab, counts as using the Hub, so only closing every Hub page starts the idle clock. When it ends, the page
   asks the person to sign in again.
 - **People search** (人員搜尋) is the administrator's switch in Administration, off by default. When it is on
-  (**Keep a people list for search** / 保存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
-  roles, the allowed lists, AI apps) finds them by any part of the name, account or email, so a surname alone works
+  (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
+  roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
+  shown in results), so a surname alone works
   (one Chinese character is enough; Latin text needs two). The Hub keeps a list of the people who can join: the direct
   members of the AD groups the Hub allows, or, while it names no group and was never turned on, everyone in the
   directory's user filter, plus people the Hub already lists. Only names, accounts, emails and departments are kept,

@@ -739,9 +739,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       csrf(); const input = await body(), permit = await guard(() => core.management(ctx, "hub.admin"));
       if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "enabled" || typeof (input as { enabled: unknown }).enabled !== "boolean") throw new HubProtocolError("invalid");
       permit.assertCurrent();
-      const on = (input as { enabled: boolean }).enabled;
-      if (on !== index.status().enabled) audited(permit, on ? "people-index.enabled" : "people-index.disabled", on ? "on" : "off");
+      const on = (input as { enabled: boolean }).enabled, changed = on !== index.status().enabled;
+      // Audited once the switch has really changed (Fable, #4650): a refused or failed change records nothing.
       const status = index.setEnabled(on);
+      if (changed) audited(permit, on ? "people-index.enabled" : "people-index.disabled", on ? "on" : "off");
       if (on) void index.refresh();
       return send(res, 200, on ? index.status() : status);
     }

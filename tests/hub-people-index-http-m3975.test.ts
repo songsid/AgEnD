@@ -48,6 +48,15 @@ describe("M-3975 Administration → People search", () => {
     expect(w.peopleIndex.status().enabled).toBe(false);
     expect(w.r.audits.some((x: any) => x.action.startsWith("people-index."))).toBe(false);
   });
+  it("a switch change that fails is not audited (Fable, #4650)", async () => {
+    home = mkdtempSync(join(tmpdir(), "m3975-http-")); chmodSync(home, 0o700); mkdirSync(join(home, "hub"), { mode: 0o700 });
+    const real = createHubPeopleIndex({ home, realm: "corp", generation: "g", scope: () => ({ all: true }), current: () => true,
+      read: async () => ({ ok: true, missingGroups: 0, people: [] }) });
+    const failing = Object.assign(Object.create(real), { setEnabled: () => { throw new Error("disk full"); } });
+    r = await s3bRig({ peopleIndex: failing }); const admin = await r.signIn("admin");
+    expect((await r.call(admin, "PUT", PATH, { enabled: true })).status).toBeGreaterThanOrEqual(500);
+    expect(r.audits.some((x: any) => x.action.startsWith("people-index."))).toBe(false);
+  });
   it("the session offers people-index-v1 only on a Hub that has the index; without it the routes are absent", async () => {
     const w = await world(true);
     expect((await w.r.call(w.admin, "GET", "/hub/v1/session")).json.features).toContain("people-index-v1");
