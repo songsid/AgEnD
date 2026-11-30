@@ -829,7 +829,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                     // readPage owns the complete current proof and its room projection. Do not acquire a second,
                     // unused room proof before it; nothing is retained across this event or its viewer's session.
                     if (typeof event.data.messageId !== "string") throw new HubProtocolError("invalid");
-                    const page = await rooms.readPage(ctx, event.roomId, 0, streamSession.sessionId, { before: null, limit: 100, messageId: event.data.messageId });
+                    // M-3955: outside the session's polling allowance (a live stream's projection, not a poll).
+                    const page = await rooms.readStreamMessage(ctx, event.roomId, event.data.messageId);
                     const message = directMessages(page.room, page.entries, streamSession.displayName).find(m => m.id === event.data.messageId);
                     data = message ? { roomId: event.roomId, message } : null;
                   }
