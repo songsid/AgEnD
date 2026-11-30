@@ -57,7 +57,7 @@ try{
  const cases:any[]=[];for(const device of ['desktop','phone'])for(const lang of ['en','zh-TW'])for(const theme of ['light','dark'])cases.push({device,lang,theme});
  const LIST=`wxming, 王大同\nAlex; Dana Lee\ndlee2@example.test 、nobody-here\nUX7-林晨`;
  for(const [i,c] of cases.entries()){
-  const tag=`${c.device}-${c.lang}-${c.theme}`,phone=c.device==='phone',context=await browser.newContext({viewport:phone?{width:390,height:1600}:{width:1280,height:1000},isMobile:phone,hasTouch:phone,locale:'en-US',timezoneId:'Asia/Taipei',ignoreHTTPSErrors:true,colorScheme:c.theme});
+  const tag=`${c.device}-${c.lang}-${c.theme}`,phone=c.device==='phone',context=await browser.newContext({viewport:phone?{width:390,height:2400}:{width:1280,height:1000},isMobile:phone,hasTouch:phone,locale:'en-US',timezoneId:'Asia/Taipei',ignoreHTTPSErrors:true,colorScheme:c.theme});
   try{
    await context.addInitScript({content:'window.__name=fn=>fn;'});
    await context.addInitScript(({lang,theme}:any)=>{localStorage.setItem('agend_lang',lang);localStorage.setItem('agend_theme',theme);localStorage.setItem('agend_tour_done','1');},c);
@@ -95,7 +95,7 @@ try{
     await page.goto(origin+'/ui/hub/admin?view=manage');const step=page.locator('.hub-join-step2');await step.waitFor();
     await step.locator('.hub-subject-picker select').selectOption('person');await step.locator('.hub-paste-open').click();
     await step.locator('textarea.hub-paste-text').fill('wxming, Alex');await step.locator('.hub-paste-find').click();await step.locator('.hub-paste-add').waitFor();
-    await fits('allowed-list-review',step);await shot('allowed-list-review',step);
+    await fits('allowed-list-review',step);await shot('allowed-list-review',step.locator('xpath=ancestor::section[1]'));
    }
   }catch(e){try{const pg=context.pages()[0];if(pg){await pg.screenshot({path:join(out,`${tag}-FAIL.png`),fullPage:true});receipt.failText=(await pg.locator('body').innerText()).slice(0,1500)}}catch{}throw e}finally{await context.close()}
  }

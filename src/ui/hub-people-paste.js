@@ -111,7 +111,10 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
     setMsg({ err: false, text: left.length ? `${tp("added", added)} ${tp("notAdded", left.length)}` : tp("added", added) });
     if (!left.length && !text.trim()) setOpen(false);
   };
-  const line = (c) => `${c.name}${c.detail ? ` · ${c.detail}` : ""}`;
+  // The name, then its account and department on their own line: a wrapped line never starts with "·".
+  const line = (c) => html`<span class="hub-paste-name">${c.name}</span>${c.detail ? html`<small class="note hub-paste-detail">${c.detail}</small>` : null}`;
+  const label = (c) => `${c.name}${c.detail ? ` · ${c.detail}` : ""}`;
+  const remove = (r) => html`<button type="button" class="chip-btn" aria-label=${tp("remove", r.entry)} disabled=${busy} onClick=${() => drop(r.key)}>×</button>`;
   return html`<div class="hub-paste" role="group" aria-labelledby=${`${id}Label`}>
     ${!rows ? html`<label class="field" for=${id}><span id=${`${id}Label`}>${tp("label")}</span>
         <textarea id=${id} class="hub-paste-text" rows="4" disabled=${disabled || busy} value=${text} onInput=${e => setText(e.target.value)} aria-describedby=${`${id}Hint`}></textarea></label>
@@ -125,13 +128,13 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
         : r.match === "exact" || r.match === "possible" ? html`<label class="check hub-paste-person"><input type="checkbox" checked=${r.ticked === r.candidates[0].id} disabled=${disabled || busy}
             onChange=${e => set(r.key, e.target.checked ? r.candidates[0].id : null)} />
             <span>${r.match === "possible" || r.entry.normalize("NFKC").toLowerCase() !== r.candidates[0].name.normalize("NFKC").toLowerCase() ? html`<span class="hub-paste-entry">${r.entry} → </span>` : null}${line(r.candidates[0])}
-            ${r.match === "possible" ? html`<small class="note"> · ${tp("possible")}</small>` : null}</span></label>`
-        : r.match === "choose" ? html`<fieldset class="hub-paste-choose"><legend><span class="hub-paste-entry">${r.entry}</span> · ${tp("many", r.candidates.length)}</legend>
+            ${r.match === "possible" ? html`<small class="note hub-paste-detail">${tp("possible")}</small>` : null}</span></label>`
+        : r.match === "choose" ? html`<fieldset class="hub-paste-choose"><legend><span><span class="hub-paste-entry">${r.entry}</span> · ${tp("many", r.candidates.length)}</span>${remove(r)}</legend>
             ${r.candidates.map(c => html`<label class="check" key=${c.id}><input type="radio" name=${`${id}-${r.key}`} checked=${r.ticked === c.id} disabled=${disabled || busy}
-              aria-label=${tp("pick", line(c))} onChange=${() => set(r.key, c.id)} /> ${line(c)}</label>`)}</fieldset>`
+              aria-label=${tp("pick", label(c))} onChange=${() => set(r.key, c.id)} /><span>${line(c)}</span></label>`)}</fieldset>`
         : html`<span class="hub-paste-person"><span class="hub-paste-entry">${r.entry}</span> · <span class="note">${tp("notFound")}</span></span>`}
         ${r.failure ? html`<small class="err">${r.failure}</small>` : null}</div>
-        ${!r.already ? html`<button type="button" class="chip-btn" aria-label=${tp("remove", r.entry)} disabled=${busy} onClick=${() => drop(r.key)}>×</button>` : null}
+        ${!r.already && r.match !== "choose" ? remove(r) : null}
       </li>`)}</ul>
       ${note ? html`<p class="note" role="status">${note}</p>` : null}
       <p class="note hub-paste-count" role="status">${parts.join(" · ")}</p>

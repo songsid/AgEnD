@@ -1139,7 +1139,9 @@ html.lb-open .scroller { overflow: hidden; }
 .hub-paste-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
 .hub-paste-row > .hub-paste-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .hub-paste-row > .chip-btn { flex: 0 0 auto; align-self: flex-start; }
-.hub-paste input[type=checkbox], .hub-paste input[type=radio] { width: 18px; height: 18px; flex: 0 0 auto; margin: 2px 6px 0 0; accent-color: var(--accent); }
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] { width: 18px; height: 18px; min-width: 0; min-height: 0; flex: 0 0 auto; margin: 2px 8px 0 0; padding: 0; accent-color: var(--accent); }
+.hub-paste-detail { display: block; }
+.hub-paste-choose legend { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; }
 .hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
 :lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .hub-paste-already { opacity: .65; }
