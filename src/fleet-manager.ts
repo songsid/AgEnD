@@ -567,6 +567,8 @@ interface ReconcileOutcome {
 
 /** A self-restart is a whole service restart; 120s is the apply budget, not this. */
 const SELF_RESTART_DEADLINE_MS = 300_000;
+/** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
+const FRESH_UPDATE_OFFER_WAIT_MS = 10_000;
 
 import {
   APPLY_FLEET_TARGET,
@@ -9475,12 +9477,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     // Bare slash /update is the card. `/update now` (options.now) keeps today's immediate path.
     if (data.options?.now !== true) {
-      await data.respond(this.describeUpdateOffer());
+      await data.respond(await this.describeFreshUpdateOffer());
       return;
     }
     const refused = this.refuseImmediateUpdate();
     if (refused) { await data.respond(refused); return; }
     const messageId = await data.respond(t("update.progress.preparing", 0));
+    await this.refreshUpdateOffer();   // M-3964: the run's label is what it installs
     const adapter = this.adapters.get(adapterId) ?? this.adapter;
     if (messageId && adapter) {
       const chatId = String(this.getChannelConfig(adapterId)?.group_id ?? data.channelId);
@@ -34332,6 +34335,26 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return t(reply.key, ...reply.args);
   }
 
+  /**
+   * M-3964: bare `/update` answers from a fresh check, not one up to a day old (a fleet that last checked before a new
+   * beta offered the older one). One a minute (checkUpdateNow); a slow npm is cut off at 10 s and the stored check answers.
+   */
+  async describeFreshUpdateOffer(): Promise<string> {
+    await this.refreshUpdateOffer();
+    return this.describeUpdateOffer();
+  }
+
+  /**
+   * M-3964: look again before an unpinned run too, so the card names what `agend update` is about to install (the newest
+   * on the line), not an offer from hours ago. At most 10 s; then the stored check stands.
+   */
+  async refreshUpdateOffer(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>(resolve => { timer = setTimeout(resolve, FRESH_UPDATE_OFFER_WAIT_MS); timer.unref?.(); });
+    try { await Promise.race([this.checkUpdateNow().catch(() => undefined), late]); }
+    finally { clearTimeout(timer); }
+  }
+
   refuseImmediateUpdate(): string | null {
     return resolveUpdates(this.fleetConfig?.updates).pin ? t("update.offer.pinned") : null;
   }
@@ -34429,6 +34452,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * targets no chat message (WEB_UPDATE_ADAPTER); the page reads the stages the updater writes into it.
    */
   private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    // M-3964: an unpinned run installs the newest on the line; look again first so the card names that version.
+    if (!pin && !hubRequestId) await this.refreshUpdateOffer();
     if (resolveUpdates(this.fleetConfig?.updates).pin) return { ok: false, status: 409, error: "pinned" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.

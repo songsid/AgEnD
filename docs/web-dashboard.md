@@ -658,7 +658,7 @@ When a new AgEnD version is out on your install's line, a fleet admin gets **one
 - **Pick a time**: tonight, tomorrow morning, or a day and time in the next 7 days. It still waits for idle then. Only offered where AgEnD can update itself.
 - **Not now** is one answer for the whole fleet: the card comes back a week later, whatever versions come out meanwhile. To stop offers, pin a version.
 - **In General's chat** the card has **Update when idle / Tonight / Not now**, and each later state edits that message. Someone who isn't a fleet admin is told privately. A web-only fleet has no chat card.
-- **`/update`** in a chat, or in a web chat (which opens the Update dialog), still updates at once.
+- **`/update now`** in a chat updates at once. Bare **`/update`** checks for a newer version and says where the update stands; while it waits for idle, it names the agents it waits for. In a web chat, `/update` opens the Update dialog.
 
 **Updates on this machine** (Version and update) says whether AgEnD can update itself here. It checks when AgEnD starts, once a day, and again right before every update:
 - **✓ AgEnD can update itself here.**

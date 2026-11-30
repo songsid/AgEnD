@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { validateFleetConfig } from "../src/config-validator.js";
+import { tForLocale } from "../src/locale.js";
 import { idleUpdateMessageId, NOT_NOW_MS, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateAnswerBody, type UpdateCardDeps, type UpdateOfferInput } from "../src/update-card.js";
 import { beginUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { IDLE_UPDATE_MIGRATION, IDLE_UPDATE_WAIT_MS, IdleUpdateQueue, type IdleUpdate, type IdleUpdateLaunch } from "../src/update-idle.js";
@@ -260,12 +261,68 @@ describe("S-234 one update offer", () => {
     h.card.noteMarker(null);
     h.card.noteMarker({ startedAt: runAt, stage: "complete", operation: "full-restart", version: "2.4.0-beta.1" });
     h.card.noteMarker({ startedAt: runAt - 3_000, stage: "complete", version: "2.4.0-beta.1" });
-    h.card.noteMarker({ startedAt: runAt, stage: "complete", version: "2.4.0-beta.9" });
     expect(h.card.view()?.state).toBe("updating");
     h.card.noteMarker({ startedAt: runAt - 1_000, stage: "failed", version: "2.4.0-beta.1", cause: "network" });
     expect(h.card.view()).toMatchObject({ state: "failed", failed: { cause: "network", rolledBack: false } });
     h.offer("2.4.0-beta.2");
     expect(h.card.view()?.state).toBe("offered");
+  });
+
+  // M-3964: Update now on a card labelled from an old check (beta.31) installs the newest on the line (beta.34). The
+  // updater's marker names beta.34; the card used to ignore it and stayed "Starting the update to beta.31…" for good.
+  it("settles this run from its marker when the marker names the version actually installed", () => {
+    const h = harness();
+    h.offer("2.4.0-beta.31");
+    const runAt = h.now();
+    h.card.beginRun("2.4.0-beta.31");
+    h.card.noteMarker({ startedAt: runAt, stage: "complete", version: "2.4.0-beta.34" });
+    expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
+    expect(tForLocale("zh-TW", updateOfferReply(h.card.view(), "2.4.0-beta.34", false).key, "v2.4.0-beta.34")).toBe("AgEnD 已更新到 v2.4.0-beta.34。");
+  });
+
+  // M-3964: the user's fleet ran beta.34 with update-card.json still `updating` beta.31 from the previous process, and
+  // its marker gone. The next process settles it against the running version; Update when idle works again.
+  it("a leftover updating card from a previous process settles against the version that runs", async () => {
+    let running: string | null = "2.4.0-beta.25";
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.setNow(h.now() + 60_000);
+    running = "2.4.0-beta.34";
+    h.reopen();
+    expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
+    h.offer("2.4.0-beta.35");
+    expect((await answer(h, "idle-after", { action: "when-idle" })).ok).toBe(true);
+  });
+
+  it("a leftover run on an older version than the card's is a run that did not finish; unknown leaves it", () => {
+    let running: string | null = null;
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.setNow(h.now() + 60_000);
+    h.reopen();
+    expect(h.card.view()?.state).toBe("updating");                       // the running version unknown: left alone
+    running = "2.4.0-beta.25";
+    h.card.tick();
+    expect(h.card.view()).toMatchObject({ state: "failed", version: "2.4.0-beta.31" });
+  });
+
+  it("this process's own run, or one still in progress, is not settled by the leftover check", () => {
+    let running: string | null = "2.4.0-beta.34";
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.0-beta.31");
+    h.card.beginRun("2.4.0-beta.31");
+    h.card.tick();
+    expect(h.card.view()?.state).toBe("updating");                       // launched by this process
+    h.setNow(h.now() + 60_000);
+    beginUpdateProgress(h.dir, { adapterId: "web-update", chatId: "web", messageId: "m" }, h.now());
+    setUpdateProgressStage(h.dir, "starting", { version: "2.4.0-beta.34" });
+    h.reopen();
+    expect(h.card.view()?.state).toBe("updating");                       // the restart is still under way
+    setUpdateProgressStage(h.dir, "complete", { version: "2.4.0-beta.34" });
+    h.card.tick();
+    expect(h.card.view()).toMatchObject({ state: "done", version: "2.4.0-beta.34" });
   });
 
   it("stores a bad answer under its key, and a display label is never a bare id", async () => {
@@ -287,6 +344,16 @@ describe("S-234 one update offer", () => {
     expect(updateAnswerLabel("x".repeat(90)).length).toBe(80);
     expect(updateOfferReply(null, "2.4.0", false)).toEqual({ key: "update.offer.none", args: ["v2.4.0"] });
     expect(updateOfferReply(null, null, true)).toEqual({ key: "update.offer.pinned", args: [] });
+    // M-3964: a wait names who it waits for (five, then how many more); with nobody named, the plain line.
+    const waiting = { version: "2.4.0-beta.34", channel: "beta" as const, installable: true, state: "waiting-idle" as const };
+    expect(updateOfferReply(waiting, "2.4.0-beta.25", false)).toEqual({ key: "update.offer.waiting", args: ["v2.4.0-beta.34"] });
+    expect(updateOfferReply({ ...waiting, waitingFor: ["a", "b"] }, "2.4.0-beta.25", false)).toEqual({ key: "update.offer.waiting_for", args: ["v2.4.0-beta.34", "a, b"] });
+    expect(updateOfferReply({ ...waiting, waitingFor: ["a", "b", "c", "d", "e", "f", "g"] }, null, false).args[1]).toBe("a, b, c, d, e +2");
+    expect(tForLocale("en", "update.offer.waiting_for", "v2.4.0-beta.34", "a, b")).toBe("AgEnD v2.4.0-beta.34 will update when your agents are idle. Waiting for: a, b. /update now updates immediately.");
+    expect(tForLocale("zh-TW", "update.offer.waiting_for", "v2.4.0-beta.34", "a, b")).toBe("AgEnD v2.4.0-beta.34 會在 Agent 閒下來時更新，正在等：a, b。/update now 會立即更新。");
+    for (const locale of ["en", "zh-TW"] as const) {
+      for (const key of ["update.offer.waiting", "update.offer.scheduled"]) expect(tForLocale(locale, key, "v1", "22:00")).toContain("/update now");
+    }
     expect(await answer(h, "nope", { action: "cancel" })).toMatchObject({ ok: false, status: 409, body: { key: "card_changed" } });
   });
 

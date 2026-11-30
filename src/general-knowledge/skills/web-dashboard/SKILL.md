@@ -1055,9 +1055,9 @@ it; guests and agents can't update.
   Each later state edits that same message ("Updating to *X* as soon as your agents are idle. · answered by …"). Someone
   who isn't a fleet admin is told privately, and the buttons stay. It replaces the old daily "Run: /update" post. A
   web-only fleet gets no chat card; its top line covers it.
-- **`/update`** typed in a chat (fleet admin) or in a web chat (it opens the Update dialog) still updates at once, after
-  the same machine checks. Progress: **Step *n* of 4** — preparing, downloading and installing, installed and
-  restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
+- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
+  where it stands (a wait names who it waits for); in a web chat it opens the Update dialog. Progress:
+  **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
   could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still
   v*X*; nothing was changed."), with **Try again** and **See the full log**. After it: **AgEnD is updated to v*X*** ·
   **Reload this tab to use the new version.** A tab left open across an update may show **This tab is older than AgEnD
@@ -1089,7 +1089,7 @@ when it starts, once a day, and again right before every update. Three outcomes:
 
 **When AgEnD updates** (also Version and update): **Don't update during** (「這些時段不更新」), days and 30-minute times
 when an idle-waited or scheduled update doesn't start: it waits for the window to end (`updates.pause`). **Update now**
-and `/update` still update at once. Under **Advanced**: **Pin to a
+and `/update now` still update at once. Under **Advanced**: **Pin to a
 version** (no update is offered while pinned; `updates.pin`) and **Longest wait for idle** in hours (1–168, default 24;
 `updates.maxIdleWait`). A change that lets updates go ahead sooner (removing or changing a window, lifting or changing
 a pin) waits for a confirmation, like other held settings; one that only holds updates back applies at once.
