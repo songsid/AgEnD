@@ -73,7 +73,7 @@ function useNarrowScreen() {
 /** M-3311 (3): a room message's address — what Copy link copies; opening it shows that message (jumpParam). */
 export const messageLink = (roomId, messageId) => `${location.origin}/ui/hub?room=${encodeURIComponent(roomId)}${messageId ? `&m=${encodeURIComponent(messageId)}` : ""}`;
 /** M-3311 (#4159 review): a room row's Copy link — only a message with an address (a room message's id); otherwise none. */
-export const roomLinkOf = (roomId) => (x) => (x && x.roomMessage ? messageLink(roomId, x.roomMessage) : null);
+export const roomLinkOf = (roomId) => (x) => (x && x.roomMessage && !x.pending ? messageLink(roomId, x.roomMessage) : null);
 /** M-3127 C: the message a search hit opens (`?room=…&m=<id>`), or null. */
 export const jumpParam = () => { try { const v = new URLSearchParams(location.search).get("m"); return v && /^[A-Za-z0-9-]{1,64}$/.test(v) ? v : null; } catch { return null; } };
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined);
@@ -230,7 +230,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine,
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
-      roomMessage: m.id, ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
+      roomMessage: m.id, ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
@@ -275,7 +275,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
     const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
     // The server always sends the whole message: one without reactions has none left (M-3127), never the old ones.
-    if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
+    // M-3951: my message drawn at send (`local:`) is replaced whole: its optimistic stage never outlives the Hub's copy.
+    if (i >= 0 && st.messages[i].id.startsWith("local:")) st.messages[i] = m;
+    else if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
   };
   const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
   async function refresh() {
@@ -366,7 +368,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       // whether or not the stream is up yet (a first send after opening the room must not vanish).
       const { ok, ...bare } = r || {};
       const sent = r && r.message ? r.message : ok && typeof bare.id === "string" && typeof bare.roomId === "string" ? bare : null;
-      if (ok && sent) upsert(sent);
+      // The stream's copy, when it came first, is at least as new as the send's answer (its stage may already be ✓).
+      if (ok && sent && !st.messages.some((m) => m.id === sent.id)) upsert(sent);
       if (draws || (ok && sent)) changed();
       return r;
     },
@@ -597,18 +600,19 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // read when the thread draws (the thread keeps its options from its first render, before the room's members are known).
   const labels = () => [hroom("mentionAll"), hroom("mentionAssistant"), ...(store.detail()?.members || []).filter((m) => m.kind !== "assistant").map((m) => `@${m.name}`)];
   const extra = {
-    isUser: (x) => x.mine === true, canReply: () => !store.closed(),
+    // M-3951: a message still being sent (no Hub id yet) cannot be replied to, reacted to or pinned.
+    isUser: (x) => x.mine === true, canReply: (x) => !store.closed() && !x?.pending,
     // M-3565: an agent's name opens its member card (its "@ it here", "Chat with it one-to-one"); its source in the card.
     senderBadge: (el, msg) => mountSourceAuthor(el, msg, (id) => focusMember(id)),
     mentionLabels: labels,
     // A line's one action: 「展開其餘 N 則」, or 「請房間助理整理」 (spec §10: the same as sending 「@房間助理 整理上面的回答」).
     statusAction: (arg) => { if (String(arg).startsWith("summarise:")) { if (!store.closed()) void store.send(hroom("summarisePrompt"), { mentions: ["assistant"] }); } else store.expand(arg); },
-    startReply: (x) => { setReply(x); setTimeout(() => input.current?.focus(), 0); },
+    startReply: (x) => { if (x?.pending) return; setReply(x); setTimeout(() => input.current?.focus(), 0); },
     findQuoted: (key) => store.findQuoted(key),
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
     react: (x, emoji, on) => { void store.react(x.roomMessage, emoji, on).then((r) => { if (!r?.ok && r?.code !== "closed") toast(hroom("reactFailed"), false); }); },
-    canReact: () => store.detail()?.room?.kind === "group" && !store.closed(),
+    canReact: (x) => store.detail()?.room?.kind === "group" && !store.closed() && !x?.pending,
     reactText: (k) => (k === "add" ? hroom("reactAdd") : k === "pick" ? hroom("reactPick") : ""),
     reactLabel: hroom("reactAdd"),   // the message menu's React (web-claude's HubThread, M-3117 PR 2: phones)
     // M-3125 PR3: a room picture opens full size in the page; 「標註」 then quotes the marked-up copy here — it joins this
@@ -622,7 +626,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     // M-3340: the Fleet chat's Pin / Unpin — mine only (read when the menu opens: the pins arrive after the first render).
     pin: (x) => { void togglePin(x.roomMessage); },
     pinned: (x) => store.isPinned(x.roomMessage),
-    canPin: (x) => store.pinsOffered() && !!x.roomMessage && x.role !== "status",
+    canPin: (x) => store.pinsOffered() && !!x.roomMessage && !x.pending && x.role !== "status",
   };
   // M-3340: pin or unpin a message for me; said in a toast either way (as the Fleet chat says it).
   async function togglePin(messageId) {

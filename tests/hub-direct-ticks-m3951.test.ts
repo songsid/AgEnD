@@ -69,19 +69,22 @@ it("the Hub sends the stage on the 1:1 question: in the send's answer, the room'
   expect(await stageOf()).toBe("delivered");
 });
 
-/** A 1:1 room's client whose send answers only when the test says so. */
+/** A 1:1 room's client whose send answers only when the test says so; `emit` plays the room's stream. */
 function heldClient() {
   let answer!: (r: any) => void;
   const sent: any[] = [];
+  let handlers: Record<string, (d: any) => void> = {};
   const client = {
     room: async () => ({ ok: true, room: { id: "r", kind: "direct", name: "Notes" }, me: { id: "me", role: "member" }, members: [] }),
     roomMessages: async () => ({ ok: true, messages: [], more: false }),
     sendRoomMessage: (_id: string, body: any) => { sent.push(body); return new Promise((done) => { answer = done; }); },
-    subscribeRooms: () => () => {},
+    subscribeRooms: (h: Record<string, (d: any) => void>) => { handlers = h; return () => {}; },
     markRoomRead: async () => ({ ok: true }),
   };
-  return { client, sent, answer: (r: any) => answer(r) };
+  return { client, sent, answer: (r: any) => answer(r), emit: (type: string, data: any) => handlers[type]?.(data) };
 }
+const serverCopy = (key: string, extra: Record<string, unknown> = {}) => ({ id: "server-id", roomId: "r", at: 5,
+  author: { kind: "person", id: "me", name: "Reader" }, text: "Example question", mentions: [], idempotencyKey: key, ...extra });
 const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((d) => setTimeout(d, 5)); expect(f()).toBe(true); };
 
 it("UI-2: my message is drawn with ◷ before the Hub answers, then the Hub's copy replaces it", async () => {
@@ -141,4 +144,35 @@ it("UI-2: the composer empties at once and gets the words back when the Hub refu
   expect(box.value).toBe("");
   answer({ ok: true }); await settle(10);
   expect(box.value).toBe("");
+});
+
+it("Prism #4630 (1): the stream's ✓ that came before the send's answer is kept; the send's ◷ never takes it back", async () => {
+  const { createRoomStore } = await thread();
+  const h = heldClient(), st = createRoomStore("r", { client: h.client, meId: "me" });
+  await until(() => st.loaded());
+  const pending = st.send("Example question");
+  const key = h.sent[0].idempotencyKey, mark = () => st.messages().filter((m: any) => m.role === "user").map((m: any) => m.delivery);
+  h.emit("message.added", { roomId: "r", message: serverCopy(key, { receiptStage: "queued" }) });
+  h.emit("message.updated", { roomId: "r", message: serverCopy(key, { receiptStage: "delivered" }) });
+  expect(mark()).toEqual(["processing"]);
+  h.answer({ ok: true, ...serverCopy(key, { receiptStage: "queued" }) }); await pending;
+  expect(mark()).toEqual(["processing"]);
+  expect(st.raw().map((m: any) => m.id)).toEqual(["server-id"]);
+  st.stop();
+});
+
+it.each(["stream first", "send's answer first"])("Prism #4630 (1): an older Hub (no stage) never keeps the drawn ◷ (%s)", async (order) => {
+  const { createRoomStore } = await thread();
+  const h = heldClient(), st = createRoomStore("r", { client: h.client, meId: "me" });
+  await until(() => st.loaded());
+  const pending = st.send("Example question");
+  const key = h.sent[0].idempotencyKey;
+  if (order === "stream first") h.emit("message.added", { roomId: "r", message: serverCopy(key) });
+  h.answer({ ok: true, ...serverCopy(key) }); await pending;
+  if (order !== "stream first") h.emit("message.added", { roomId: "r", message: serverCopy(key) });
+  const mine = st.messages().filter((m: any) => m.role === "user");
+  expect(mine).toHaveLength(1);
+  expect(mine[0]).not.toHaveProperty("delivery");
+  expect(mine[0]).not.toHaveProperty("pending");
+  st.stop();
 });
