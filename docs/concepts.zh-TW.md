@@ -198,13 +198,15 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 管理員的 `/status` 表列出 instance、backend、帳號設定檔、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
 
+在網頁聊天裡，`/status` 表的每一欄都有選單，從欄標題打開（手機上從卡片上方那排欄位按鈕打開）：「從 A 到 Z 排序」／「從 Z 到 A 排序」（再選一次取消排序；數字依數值、空白排最後、兩種語言都是拉丁字母排在中日韓文字前）、「依值篩選」（含「全選」與每個值一個勾選框），以及「清除篩選」。多欄的篩選會疊加；排序中的欄顯示箭頭，篩選中的欄顯示滑桿標記，計數顯示「顯示 N / M 筆」。「清除排序與篩選」全部還原。選擇存在這個瀏覽器（`agend.reportColumns.status`），重新整理或下一次 `/status` 都保留；欄位變了就從頭開始。
+
 ## credential profile（憑證設定檔）
 
 某個 backend 的具名憑證組（`CREDENTIAL_HOMES`），讓一個艦隊能用多個帳號做事。`/login <backend> <profile>` 登入某個設定檔；能從聊天裡登入的 backend 只有一部分。
 
 - 能做什麼：按 instance 或 backend 分開帳號。
 - 不能做什麼：不能跨 backend 共用——設定檔屬於它 backend 的家。
-- 顯示在哪：`/status`（每個平台與網頁報告）有「帳號設定檔」欄，Fleet 的 Agent 與 ClassicBot 房間都算：設定檔名稱；`default` 是該 backend 的共用登入；`invalid` 是設定的名稱不是合法的設定檔名稱；`-` 是沒有設定檔的 backend。網頁報告的每一欄另有排序與「依值篩選」選單，選擇依瀏覽器保存。
+- 顯示在哪：`/status`（每個平台與網頁報告）有「帳號設定檔」欄，Fleet 的 Agent 與 ClassicBot 房間都算：設定檔名稱；`default` 是該 backend 的共用登入；`invalid` 是設定的名稱不是合法的設定檔名稱；`-` 是沒有設定檔的 backend。
 - MCP：`list_instances` 與 `describe_instance` 回傳 `credential_profile`，值相同；沒有設定檔的 backend 為 null。`list_instances({ credential_profile })` 依完全相同的值篩選（`"default"` 即共用登入），摘要層以 `by_profile` 計數。
 - 程式碼：`src/backend/credential-profile.ts:5-13`、`:266-295`。
 - 相關決議與議題：—

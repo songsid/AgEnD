@@ -20,7 +20,7 @@ For how *you* look on the dashboard (theme, identity card, colour, widgets and a
 | The user asks about… | Section |
 |---|---|
 | getting in, `/web`, codes, "Send me a new code", the public link, sessions, signing out, `/view`, guests | [Sign-in and access](#sign-in-and-access) |
-| sending, files, buttons, polls, HTML/Markdown previews, sharing a page, 「引用」 quote, Subagents, activity steps, 「標註」, Files & changes, slash commands, `/status` sort and filter, Stop, history, copies in Discord/Telegram | [Chat](#chat) |
+| sending, files, buttons, polls, HTML/Markdown previews, sharing a page, 「引用」 quote, Subagents, activity steps, 「標註」, Files & changes, slash commands, Stop, history, copies in Discord/Telegram | [Chat](#chat) |
 | two agents side by side, dock / float / pop out a pane, "quote into the other pane" | [Split chat](#split-chat) |
 | the red badge, prompts, failed deliveries, desktop notifications | [Needs you](#needs-you) |
 | "which agent did I ask about X", Ctrl+K, Ctrl+F in a chat, search results, filters | [Search](#search) |
@@ -299,14 +299,7 @@ backend or version runs with its normal permissions; contact approval still appl
 At 70% context, quick actions **Compact** and **Clear…** appear. `/raw <text>` (an admin session, the public link's too since M-3278; never a guest there) passes text to the CLI
 unwrapped.
 
-**The `/status` report (M-3943).** An admin's `/status` in the web chat is a table: Instance, Backend, Profile (the
-credential profile: its name, `default` for the shared login, `invalid`, or `-` without profiles), Model, Ctx, Effort,
-State. Every column header opens a menu: **Sort A to Z** / **Sort Z to A** (click again to unsort; numbers by value,
-blanks last, Latin before CJK in both languages), **Filter by value** with **Select all** and a box per value, and **Clear
-filter**. Filters on several columns combine; a sorted column shows an arrow, a filtered one a sliders mark. The count
-reads "Showing N of M", and **Clear sort and filters** resets everything. The choice is saved in this browser
-(`agend.reportColumns.status`), so it survives a reload and the next `/status`; if the columns change, it starts clean.
-On a phone the header is hidden, so the same menus open from a row of column buttons above the cards.
+**`/status`** column menus (sort, filter by value): see the concepts skill.
 
 **On a phone (M-3115).** Inside an agent's pages (chat, View, Log, Settings) there are no bottom tabs. **‹** at the top
 left goes back to the agents and shows the **Needs you** count, and **⋯** starts with **Go to: Needs you · N / Fleet /

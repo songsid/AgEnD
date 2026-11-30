@@ -421,6 +421,16 @@ The admin `/status` table lists instance, backend, credential profile, model,
 context, effort and execution state, without a cost column. Usage reports retain
 their amounts.
 
+In the web chat, each column of the `/status` table has a menu, opened from its
+header (on a phone, from a row of column buttons above the cards): **Sort A to
+Z** / **Sort Z to A** (choose it again to unsort; numbers by value, blanks last,
+Latin before CJK in both languages), **Filter by value** with **Select all** and a
+box per value, and **Clear filter**. Filters on several columns combine; a sorted
+column shows an arrow, a filtered one a sliders mark, and the count reads
+"Showing N of M". **Clear sort and filters** resets everything. The choice is
+saved in this browser (`agend.reportColumns.status`), so it survives a reload and
+the next `/status`; if the columns change, it starts clean.
+
 ## credential profile
 
 A named credential set for one backend (`CREDENTIAL_HOMES`), so one fleet can
@@ -434,8 +444,7 @@ too, but they are connected only from the dashboard (Settings → Accounts);
 - Shown: `/status` (every platform and the web report) has a Profile column for
   Fleet agents and ClassicBot rooms alike: the profile's name, `default` for the
   backend's shared login, `invalid` for a configured name that isn't a valid
-  profile name, and `-` for a backend without profiles. In the web report every
-  column also has a sort and filter-by-value menu, saved per browser.
+  profile name, and `-` for a backend without profiles.
 - MCP: `list_instances` and `describe_instance` return `credential_profile`, the
   same value, or null for a backend without profiles. `list_instances({
   credential_profile })` filters by the exact value (`"default"` = the shared
