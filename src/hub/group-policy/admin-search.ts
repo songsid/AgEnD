@@ -5,7 +5,9 @@ import { personKeyString } from "../identity.js";
 import { HubProtocolError, person, uuid, plain, validated } from "../validation.js";
 import { DIRECTORY_FAILURES } from "../directory/groups.js";
 import { createHubGroupAdminBoundary } from "./admin-context.js";
-import { resolveRequest, searchRequest, type GroupAdminContext, type GroupSearchResponse, type AllowedPeopleSearchResponse } from "./admin-dto.js";
+import { resolvePeopleRequest, resolveRequest, searchRequest, type GroupAdminContext, type GroupSearchResponse, type AllowedPeopleSearchResponse, type AllowedPeopleResolveResponse } from "./admin-dto.js";
+import { mapResolved } from "../people-resolve.js";
+import type { GrantPersonResolve } from "../directory/types.js";
 import type { HubGroupPolicyBinding, HubGroupPolicyStore } from "./store.js";
 const groupShape = z.strictObject({ objectId: uuid, cn: plain(1024).refine(s => s.length > 0 && s.length <= 256 && !/[\u0000-\u001f\u007f]/.test(s)), dn: resolveRequest.shape.dn });
 export function createHubGroupAdminSearch(options: {
@@ -83,5 +85,30 @@ export function createHubGroupAdminSearch(options: {
     if (fresh.sessionId !== actor.sessionId || personKeyString(fresh.person) !== personKeyString(actor.person)) throw new HubProtocolError("denied");
     current(); return result;
   };
-  return { search, searchPeople, close() { searches.clear(); boundary.close(); } };
+  // M-3975: a pasted list, under the same boundary, bucket and fences as searchPeople.
+  const resolvePeople = async (input: unknown, incoming: GroupAdminContext): Promise<AllowedPeopleResolveResponse> => {
+    const request = validated(resolvePeopleRequest, input), { ctx, actor } = await boundary.begin(incoming);
+    const lookup = directory.resolveGrantPeople, people = directory.searchGrantPeople;
+    if (directory.realm !== administrator.realm || directory.groupPolicy !== "ad-direct-guid" || !people) return { ok: false, reason: "unsupported" };
+    if (!admit(actor)) return { ok: false, reason: "limited" };
+    if (binding().kind !== "ready") return { ok: false, reason: "unknown" };
+    let selected: HubGroupPolicyStore, image: string, generation: string;
+    try { selected = policy(); image = JSON.stringify(selected.read()); generation = JSON.stringify(binding()); }
+    catch { boundary.assertCurrent(ctx); return { ok: false, reason: "unknown" }; }
+    const current = () => {
+      boundary.assertCurrent(ctx);
+      if (policy() !== selected || JSON.stringify(selected.read()) !== image || JSON.stringify(binding()) !== generation
+        || directory.resolveGrantPeople !== lookup || directory.searchGrantPeople !== people) throw new HubProtocolError("unavailable");
+    };
+    let result: AllowedPeopleResolveResponse = { ok: false, reason: "unknown" };
+    try {
+      current();
+      const found: GrantPersonResolve = lookup ? await selected.withDirectoryRead(actor.person, () => lookup.call(directory, request.entries)) : { ok: false, reason: "unsupported" };
+      result = { ok: true, ...mapResolved(found, administrator.realm, request.entries, p => ({ person: p.person, login: p.login, displayName: p.displayName || p.login })) };
+    } catch { /* No lookup details or partial people escape the authenticated boundary. */ }
+    const fresh = await boundary.authenticate(ctx);
+    if (fresh.sessionId !== actor.sessionId || personKeyString(fresh.person) !== personKeyString(actor.person)) throw new HubProtocolError("denied");
+    current(); return result;
+  };
+  return { search, searchPeople, resolvePeople, close() { searches.clear(); boundary.close(); } };
 }

@@ -1,4 +1,6 @@
 /** Default-off app allowance and default-on room allowance; use existing person/Team/directory identities. */
+import { mapResolved, resolveEntries } from "../people-resolve.js";
+import type { GrantPersonResolve } from "../directory/types.js";
 import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { personKeyString } from "../identity.js";
@@ -39,6 +41,18 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
     if(!groups||directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
     const result=await this.core.readDirectory(who,this.core.groupContext(ctx),()=>groups.call(directory,query.q));fence();if(!result.ok)throw new HubProtocolError("unavailable");
     return {groups:validated(z.array(z.strictObject({objectId:uuid,cn:plain(256),dn:plain(2048)})).max(20),result.groups),truncated:result.truncated===true};
+  }
+  // M-3975: a pasted list of people, under the same admin check, bucket and fence as search.
+  async resolve(ctx:HubRequestContext,input:unknown) {
+    const body=validated(z.strictObject({entries:resolveEntries}),input);
+    await ctx.requireAdmin();const who=await ctx.requirePerson(),directory=this.core.deps.directory,resolve=directory.resolveGrantPeople,people=directory.searchGrantPeople;
+    const at=this.core.now(),key=personKeyString(who);for(const [id,b]of this.searches)if(at<b.at||at-b.at>=60_000)this.searches.delete(id);
+    const bucket=this.searches.get(key);if(bucket?bucket.used>=30:this.searches.size>=1024)throw new HubProtocolError("backpressure");
+    this.searches.set(key,{at:bucket?.at??at,used:(bucket?.used??0)+1});
+    const fence=()=>{this.core.check();if(ctx.isCurrent?.()!==true||this.core.deps.directory!==directory||directory.resolveGrantPeople!==resolve||directory.searchGrantPeople!==people)throw new HubProtocolError("revoked");};
+    fence();
+    const result:GrantPersonResolve=resolve?await this.core.readDirectory(who,this.core.groupContext(ctx),()=>resolve.call(directory,body.entries)):{ok:false,reason:"unsupported"};fence();
+    return mapResolved(result,directory.realm,body.entries,p=>({person:p.person,login:p.login,displayName:p.displayName}));
   }
   async save(ctx:HubRequestContext,input:unknown) {
     const value=validated(inputSchema,input), actor=await ctx.requireAdmin(), before=this.row(), directory=this.core.deps.directory;

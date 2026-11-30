@@ -11,7 +11,7 @@ export interface RoleAdminView {
   management: readonly string[];
   rootSelfUsed: boolean;
 }
-export interface RoleDirectoryCandidate {kind:"person"|"group";key:PersonKey;name:string;login?:string;dn?:string}
+export interface RoleDirectoryCandidate {kind:"person"|"group";key:PersonKey;name:string;login?:string;dn?:string;department?:string}
 export interface RoleAuditRow {id:string;at:number;actor:{id:string;name:string};action:string;result:string;summary:readonly string[];details?:RoleAuditDetails}
 export interface RoleAuditPage {rows:readonly RoleAuditRow[];nextCursor:string|null}
 export type RoleAdminPreviewResponse = Exclude<RolePreviewResponse,{ok:true}> | (Omit<Extract<RolePreviewResponse,{ok:true}>,"review"> & {review?:{losingPermissions:readonly {person:PersonKey;permissions:readonly RolePermission[];name:string|null}[];unverified:readonly {person:PersonKey;name:string|null}[]}});
@@ -19,6 +19,8 @@ export interface RoleAdminControl {
   presentation(ctx:HubRequestContext):Promise<{admin:boolean;management:readonly string[]}>;
   read(ctx:HubRequestContext):Promise<RoleAdminView>;
   search(ctx:HubRequestContext,input:unknown):Promise<readonly RoleDirectoryCandidate[]>;
+  /** M-3975: a pasted list of people (roles.assign). */
+  resolve(ctx:HubRequestContext,input:unknown):Promise<import("../people-resolve.js").HubResolved<RoleDirectoryCandidate>>;
   preview(ctx:HubRequestContext,input:unknown):Promise<RoleAdminPreviewResponse>;
   apply(ctx:HubRequestContext,input:unknown):Promise<RoleApplyResponse>;
   previewRootSelf(ctx:HubRequestContext):Promise<RolePreviewResponse>;

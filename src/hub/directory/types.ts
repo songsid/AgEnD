@@ -59,6 +59,16 @@ export interface IndexPerson { readonly objectId: string; readonly login: string
 /** The people who can join: direct members of the named groups, or (no groups) everyone the user filter admits. Complete or nothing. */
 export type IndexPeopleRead = { readonly ok: true; readonly people: readonly IndexPerson[]; readonly missingGroups: number }
   | { readonly ok: false; readonly reason: "unsupported" | "too-many" | "unknown" };
+/**
+ * M-3975: a pasted list, one row per entry. `exact` is one person whose account, email or whole display name is the entry
+ * (the picker may tick it); `possible` is one partial match (shown, never ticked by itself); `choose` lists up to 10;
+ * `none` found nobody. Suggestions only, like search: adding still resolves the person against the live directory.
+ */
+export type GrantPersonResolve = { readonly ok: true; readonly rows: readonly {
+  readonly entry: string; readonly match: "exact" | "possible" | "choose" | "none";
+  readonly people: readonly { readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly department?: string }[];
+}[] } | { readonly ok: false; readonly reason: "unsupported" | "unknown" };
+export const GRANT_RESOLVE_MAX = 50;
 /** Complete direct-members snapshot only; partial pages/referrals are never a smaller successful roster. */
 export type RoomGroupRoster = { readonly ok: true; readonly group: { readonly key: PersonKey; readonly name: string }; readonly people: readonly DirectoryPerson[] }
   | { readonly ok: false; readonly reason: "unsupported" | "unknown" | "not-found" };
@@ -97,6 +107,8 @@ export interface HubDirectory {
   lookupForGrant?(login: string): Promise<DirectoryLookupResult>;
   /** Department is opt-in for room-picker presentation; ordinary search responses keep their existing shape. */
   searchGrantPeople?(q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch>;
+  /** M-3975: resolve a pasted list (at most GRANT_RESOLVE_MAX entries) from the people-search index; "unsupported" while it is off. */
+  resolveGrantPeople?(entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve>;
   /** M-3975: the people-search index snapshot (admin refresh or nightly). Bounded by `cap`; over it is "too-many", never a cut list. */
   readIndexPeople?(scope: { readonly groups: readonly PersonKey[] } | { readonly all: true }, cap: number): Promise<IndexPeopleRead>;
   /** Per-request eligibility (design §4): exists, same immutable id, enabled. No cache; unreachable = not eligible. */
