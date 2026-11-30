@@ -17,7 +17,7 @@ const { messageContentDigest } = await import(repo + "/src/hub/identity.ts");
 let t0 = performance.now();
 const phases: { t: number; phase: string; ms: number; cpu?: number }[] = [];
 // SEED=<n>: the real audit chain (realAudit) with n earlier records and n group-policy events, and HISTORY=<k> earlier
-// questions in the room, as on a Hub that has been in use (agendhub01: 58,812 audit rows, 56,082 group events, 15/room).
+// questions in the room: a synthetic workload shaped like a Hub that has been in use for a while.
 const seed = Number(process.env.SEED ?? "0"), history = Number(process.env.HISTORY ?? "0");
 const rig = await s3bRig({ ...(seed ? { realAudit: true } : {}), log: (_level: string, message: string, meta?: any) => {
   if (message === "Hub send phase timing") phases.push({ t: Math.round(performance.now() - t0), phase: meta.phase, ms: meta.durationMs, cpu: meta.threadCpuIntervalMs });
