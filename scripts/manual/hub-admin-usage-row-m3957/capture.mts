@@ -1,6 +1,6 @@
 /** M-3957: Administration → Manage on the actual sealed Hub factory/HTTPS/SQLite and shipped UI: the "Who can join" row of
  * an AD group with a long distinguished name, and the room assistant's Usage card. Inert directory; the two room-assistant
- * admin reads are routed fixtures (agendhub01's shape: assistant off, 0 answers; and one in use). No Fleet, real AD or CLI.
+ * admin reads are routed fixtures (the pilot Hub's shape: assistant off, 0 answers; and one in use). No Fleet, real AD or CLI.
  *   CHROME=<chromium> PW_DIR=<dir with playwright-core> OUT=<dir> npx tsx scripts/manual/hub-admin-usage-row-m3957/capture.mts */
 import { createRequire } from 'node:module';
 import { createServer, Server } from 'node:net';
