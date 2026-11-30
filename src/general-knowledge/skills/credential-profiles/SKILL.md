@@ -262,10 +262,15 @@ restarted for the same reason as any other switch.
 
 ## Answer "which subscription is this agent on?"
 
-Read it from the instance config (`get_fleet_config` or `describe_instance`):
-`backend_options["kiro-cli"].credential_profile`. **No profile means the shared
-login** — the one `kiro-cli login` uses on the host with no environment set.
-Say "the default login", not "no subscription".
+`list_instances` and `describe_instance` return `credential_profile` for every
+agent and ClassicBot room: the profile's name, `"default"` for the shared login,
+`"invalid"` for a configured name that isn't a valid profile name, or null for a
+backend without profiles. `list_instances({ credential_profile: "work" })` lists
+who uses one profile, and the admin `/status` shows the same in its Profile
+column. The setting itself is `backend_options.<backend>.credential_profile`
+(`get_fleet_config`). **No profile means the shared login** — the one
+`kiro-cli login` (or the backend's own login) uses on the host with no
+environment set. Say "the default login", not "no subscription".
 
 ## Answer "how much is left on each subscription?"
 

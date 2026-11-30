@@ -176,6 +176,8 @@ export interface FleetContext {
   cancelLoginSession?(): Promise<string>;
   /** Human-readable effective model for an instance (resolves inherited defaults). */
   modelDisplayForInstance?(name: string): string;
+  /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
+  credentialProfileLabel?(name: string, backend?: string): string | null;
   /** How this instance's backend takes a reasoning-effort setting, if at all. */
   effortStrategyFor?(name: string): "runtime" | "restart" | "unsupported";
   /** Configured effort for an instance: per-instance, else fleet default, else none. */

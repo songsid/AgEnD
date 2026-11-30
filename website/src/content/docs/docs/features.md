@@ -114,10 +114,10 @@ You get a warning in the topic at the warn threshold. At the limit the instance 
 `/status` in the General topic shows a live fleet overview:
 
 ```
-| Instance | Backend | Model | Ctx | Effort | State |
+| Instance | Backend | Profile | Model | Ctx | Effort | State |
 ```
 
-One row per instance. State combines paused, stopped or crashed with what the instance is doing.
+One row per instance, ClassicBot rooms included. Profile is the account it signs in with: a credential profile, `default` for the shared login, or `-` where the backend has none. State combines paused, stopped or crashed with what the instance is doing.
 
 If `daily_summary` is on (it is off by default), a summary of the same is posted daily at 21:00.
 

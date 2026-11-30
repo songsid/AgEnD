@@ -24,6 +24,9 @@ try {
       instanceName: i % 4 === 0 ? "example-room-" + (i + 1) + "-long-name-for-release-planning-and-documentation" : "example-room-" + (i + 1),
       channelId: "example-channel-" + (i + 1), adapterId: "discord",
       name: "Example room " + (i + 1), backend: "codex",
+      // M-3943: rooms on a named profile, and one whose setting cannot launch (shown as invalid).
+      ...(i === 1 ? { backend_options: { codex: { credential_profile: "bad name!" } } }
+        : i % 3 === 0 ? { backend_options: { codex: { credential_profile: "team" } } } : {}),
     }));
     writeFileSync(join(fx.dir, "classicBot.yaml"), JSON.stringify({ channels: Object.fromEntries(rooms.map((r, i) => ["room" + i, r])) }));
     const { ClassicChannelManager } = await import(process.env.REPO + "/src/classic-channel-manager.ts");
@@ -33,6 +36,12 @@ try {
     const paused = new Set(names.filter((_, i) => i % 2 === 1));
     fm.getInstanceStatus = (n: string) => paused.has(n) ? "paused" : "running";
     fm.lifecycle.isPaused = (n: string) => paused.has(n);
+  }
+  // M-3943: two agents on named credential profiles, so Profile shows a name, "default" and "-" (no profiles).
+  const named = fx.instances.filter(i => !i.general && (i.backend === "claude-code" || i.backend === "codex")).slice(0, 2);
+  for (const [i, inst] of named.entries()) {
+    const cfg = fm.fleetConfig.instances[inst.name];
+    cfg.backend_options = { ...(cfg.backend_options ?? {}), [cfg.backend ?? "claude-code"]: { credential_profile: i === 0 ? "work" : "personal" } };
   }
   fm.getSysInfo = () => ({
     uptime_seconds: 7380, memory_mb: { rss: 128, heapUsed: 64, heapTotal: 96 },
@@ -62,7 +71,8 @@ try {
       const r = await response;
       if (r.status() !== 200) throw new Error(command + ": " + r.status());
       const data = await r.json();
-      if (command === "status" && (data.report.columns.length !== 6 || data.report.columns.some((s: string) => /Cost|花費/.test(s)))) throw new Error("status cost column");
+      if (command === "status" && (data.report.columns.length !== 7 || data.report.columns.some((s: string) => /Cost|花費/.test(s)))) throw new Error("status cost column");
+      if (command === "status" && !["work", "default"].every(p => data.report.rows.some((row: string[]) => row[2] === p))) throw new Error("status profile column");
       await page.locator(".cmd-report-" + command).waitFor();
       await page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
       const renderedMs = Date.now() - start;
@@ -93,6 +103,14 @@ try {
           await page.locator(".cmd-report input").fill("example-room-20");
           await page.waitForFunction(() => document.querySelectorAll(".cmd-report tbody tr").length === 1);
           await page.screenshot({ path: join(out, caseName(c) + "-" + command + "-filtered.png") });
+          // M-3943: the 20 ClassicBot rooms with their profiles — named, default and one invalid.
+          await page.locator(".cmd-report input").fill("example-room-");
+          await page.waitForFunction(() => document.querySelectorAll(".cmd-report tbody tr").length === 20);
+          const roomProfiles = await page.locator(".cmd-report tbody tr td:nth-child(3)").allTextContents();
+          if (!["team", "default", "invalid"].every(p => roomProfiles.includes(p))) throw new Error("room profiles: " + roomProfiles.join(","));
+          await page.screenshot({ path: join(out, caseName(c) + "-" + command + "-rooms.png") });
+          await page.locator(".cmd-report input").fill("example-room-20");
+          await page.waitForFunction(() => document.querySelectorAll(".cmd-report tbody tr").length === 1);
         }
         await page.locator("[data-report-expand]").click();
         await page.locator("dialog[open]").waitFor();
@@ -112,7 +130,9 @@ try {
         await page.locator(".dlg-x").click();
         await page.locator("dialog").waitFor({ state: "detached" });
       }
-      results.push({ case: caseName(c), command, status: r.status(), columns: data.report.columns.length, renderedMs, ...geometry, overflow, reportOverflow });
+      // M-3943: the phone's side gutter — where the report's box starts and ends inside the viewport.
+      const gutter = await page.locator(".cmd-report").evaluate((el: any) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(innerWidth - r.right) }; });
+      results.push({ case: caseName(c), command, status: r.status(), columns: data.report.columns.length, renderedMs, ...geometry, overflow, reportOverflow, gutter });
       await page.locator(".cmd-head .icon-btn").click();
     }
     await ctx.close();

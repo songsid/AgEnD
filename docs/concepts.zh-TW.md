@@ -196,7 +196,7 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 `get_usage`（或 `agend-agent usage`）預設是精簡的帳號列：方案、用量百分比與相對重置時間、廠商回報的綁定區間、快取／過期提示，以及 Codex 的重置票券／點數。沒有綁定證據就不猜。用 `detail: true`（CLI `--detail`）拿包含容量與在地化 metadata 的完整 JSON；平常不要拿。共用容量的註腳只寫一次。`get_usage_report` 開頭保留一次 API-equivalent 基準，預設不附速度數字；`detail: true` 回到完整舊格式。金額一律是 API-equivalent，不是真的花掉的錢。兩種模式都保留呼叫者範圍與 estimated／not-priced 標記。網頁用量與 `/usage` 不變。
 
-管理員的 `/status` 表列出 instance、backend、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
+管理員的 `/status` 表列出 instance、backend、帳號設定檔、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
 
 ## credential profile（憑證設定檔）
 
@@ -204,6 +204,8 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 - 能做什麼：按 instance 或 backend 分開帳號。
 - 不能做什麼：不能跨 backend 共用——設定檔屬於它 backend 的家。
+- 顯示在哪：`/status`（每個平台與網頁報告）有「帳號設定檔」欄，Fleet 的 Agent 與 ClassicBot 房間都算：設定檔名稱；`default` 是該 backend 的共用登入；`invalid` 是設定的名稱不是合法的設定檔名稱；`-` 是沒有設定檔的 backend。
+- MCP：`list_instances` 與 `describe_instance` 回傳 `credential_profile`，值相同；沒有設定檔的 backend 為 null。`list_instances({ credential_profile })` 依完全相同的值篩選（`"default"` 即共用登入），摘要層以 `by_profile` 計數。
 - 程式碼：`src/backend/credential-profile.ts:5-13`、`:266-295`。
 - 相關決議與議題：—
 

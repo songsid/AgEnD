@@ -350,7 +350,7 @@ import { windowsCliEnabled, closeWindowsBridge, retireWindowsBridgeForRequestCon
 import { nativeCliVersionState } from "./runtime-pane-native.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled, setConfiguredRuntimeSwitches, maxAgentsPerMachine } from "./runtime-switches.js";
 import { RuntimeInstallService } from "./runtime-install.js";
-import { RUNTIME_CREDENTIAL_CAPABILITY, validCredentialProfileName } from "./runtime-credential-profiles.js";
+import { RUNTIME_CREDENTIAL_CAPABILITY, isCredentialProfileCli, validCredentialProfileName } from "./runtime-credential-profiles.js";
 import { RuntimeCoordinator } from "./runtime-coordinator.js";
 import { runtimeUpdateAttention } from "./runtime-update-attention.js";
 import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
@@ -22543,6 +22543,26 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (launched) return (launched.backend ?? "claude-code") === backend ? profileName(profileOf(launched.backend_options, backend)) : null;
     if (!this.classicChannels || this.classicChannels.getBackendByInstance(name, this.fleetConfig?.defaults?.backend) !== backend) return null;
     return profileName(this.classicChannels.getCredentialProfileByInstance(name, this.fleetConfig?.defaults));
+  }
+
+  /**
+   * M-3943: the account an agent signs in with, as /status, the web status table and list_instances show it — a profile
+   * name, "default" for the backend's shared login, "invalid" for a ClassicBot room whose setting cannot launch, or
+   * null when the backend has no profiles. A Windows agent's profile is the one kept on its paired Runtime computer.
+   */
+  credentialProfileLabel(name: string, backend: string = this.backendNameOf(name)): string | null {
+    const cfg = this.fleetConfig?.instances?.[name];
+    if (isWindowsInstance(cfg)) {
+      if (!isCredentialProfileCli(cfg?.backend ?? backend)) return null;
+      try { return nativeCredentialProfile(cfg) ?? "default"; } catch { return "invalid"; }
+    }
+    if (!credentialHomeSpec(backend)) return null;
+    const profile = this.credentialProfileOf(name, backend);
+    if (profile) return profile;
+    if (!cfg && !this.daemons.get(name)?.getConfigSnapshot?.()
+      && this.classicChannels?.getBackendByInstance(name, this.fleetConfig?.defaults?.backend) === backend
+      && this.classicChannels.getCredentialProfileByInstance(name, this.fleetConfig?.defaults).state === "invalid") return "invalid";
+    return "default";
   }
 
   /**

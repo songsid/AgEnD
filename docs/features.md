@@ -561,10 +561,12 @@ When an instance approaches the limit, a warning is posted to its Telegram topic
 Use `/status` in the General topic to see a live overview. It is a table with one row per instance:
 
 ```
-| Instance | Backend | Model | Ctx | Effort | State |
+| Instance | Backend | Profile | Model | Ctx | Effort | State |
 ```
 
-State combines paused, stopped or crashed with the execution state (see [Instance status indicators](#instance-status-indicators)), and Model is the live model, the same one `/ctx` reports. `/status` is for fleet admins. (The IPC column was removed in 2.1.9.)
+State combines paused, stopped or crashed with the execution state (see [Instance status indicators](#instance-status-indicators)), and Model is the live model, the same one `/ctx` reports. Profile is the account the agent signs in with: its [credential profile](#credential-profiles-and-a-second-subscription), `default` for the backend's shared login, or `-` where the backend has no profiles. ClassicBot rooms are listed too. `/status` is for fleet admins. (The IPC column was removed in 2.1.9.)
+
+Agents see the same with `list_instances` and `describe_instance`, whose rows carry `credential_profile`; `list_instances({ credential_profile: "work" })` lists the agents on one account, and `"default"` those on the shared login.
 
 ## Diagnostics and per-agent chat commands
 

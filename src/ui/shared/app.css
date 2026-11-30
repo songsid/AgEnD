@@ -3247,8 +3247,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-report-expanded .cmd-report-body { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
 .cmd-report-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-2); }
 .cmd-report-tools .field { flex: 1; min-width: 0; }
-.cmd-report-status .us-table th:first-child { width: 28%; }
-.cmd-report-status .us-table th:nth-child(3) { width: 20%; }
+.cmd-report-status .us-table th:first-child { width: 24%; }
+/* M-3943: Profile (3rd) beside Backend; Model (4th) keeps the room it had. */
+.cmd-report-status .us-table th:nth-child(3) { width: 12%; }
+.cmd-report-status .us-table th:nth-child(4) { width: 18%; }
 .cmd-report h3 { margin: 0 0 var(--s-2); font-size: var(--fs-sm); }
 .cmd-report .note { overflow-wrap: anywhere; white-space: pre-wrap; }
 .cmd-report table { table-layout: fixed; width: 100%; border-collapse: collapse; }

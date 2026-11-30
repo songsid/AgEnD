@@ -282,14 +282,14 @@ describe("paused status visibility", () => {
 
     const status = await commands.getStatusText();
     expect(status).toContain("Paused instances: 1");
-    // #1052: Model column after Backend; single merged State column; no
+    // #1052: Model column after Backend (M-3943: Profile between them); single merged State column; no
     // Status-icon or IPC columns. No modelDisplayForInstance stub here, so
     // every row shows the "default" fallback.
-    expect(status).toContain("| sleeping | codex | default | - | - | ⏸ paused |");
-    expect(status).toContain("| active | kiro-cli | default | - | - | 🔵 working |");
-    expect(status).toContain("| ready | claude-code | default | - | - | 🟢 idle |");
-    expect(status).toContain("| frozen | gemini-cli | default | - | - | 🔴 stuck |");
-    expect(status).toContain("| classic-room-1234 | codex | default | - | - | 🟢 idle |");
+    expect(status).toContain("| sleeping | codex | - | default | - | - | ⏸ paused |");
+    expect(status).toContain("| active | kiro-cli | - | default | - | - | 🔵 working |");
+    expect(status).toContain("| ready | claude-code | - | default | - | - | 🟢 idle |");
+    expect(status).toContain("| frozen | gemini-cli | - | default | - | - | 🔴 stuck |");
+    expect(status).toContain("| classic-room-1234 | codex | - | default | - | - | 🟢 idle |");
   });
 
   it("/sysinfo is system-level only — the instance table moved to /status", async () => {

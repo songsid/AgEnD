@@ -34,11 +34,11 @@ describe("/status shows effort", () => {
     } as never);
 
     const text = await commands.getStatusText();
-    expect(text).toContain("| Instance | Backend | Model | Ctx | Effort |");
+    expect(text).toContain("| Instance | Backend | Profile | Model | Ctx | Effort |");
     // No modelDisplayForInstance stub here: Model falls back to "default".
-    expect(text).toMatch(/\| alpha \| claude-code \| default \| - \| xhigh \|/);
+    expect(text).toMatch(/\| alpha \| claude-code \| - \| default \| - \| xhigh \|/);
     // "-" rather than blank: an empty cell reads as missing data, not "unset".
-    expect(text).toMatch(/\| beta \| opencode \| default \| - \| - \|/);
+    expect(text).toMatch(/\| beta \| opencode \| - \| default \| - \| - \|/);
   });
 });
 
