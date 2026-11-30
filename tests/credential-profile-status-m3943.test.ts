@@ -169,6 +169,22 @@ describe("MCP: list_instances and describe_instance name the profile", () => {
     expect(ListInstancesArgs.safeParse({ credential_profile: 3 }).success).toBe(false);
   });
 
+  it("the summary tier counts names an object would inherit (constructor, toString, __proto__) from zero", async () => {
+    const names = ["constructor", "constructor", "toString", "hasOwnProperty", "__proto__", "work"];
+    const many: Record<string, any> = {}, manyLabels: Record<string, string | null> = {};
+    for (let i = 0; i < 400; i++) {
+      many[`agent-${i}`] = { working_directory: `/w/${"p".repeat(40)}-${i}`, backend: "claude-code", description: "d".repeat(200),
+        ...(i < names.length ? { tags: [names[i]] } : {}) };
+      manyLabels[`agent-${i}`] = i < names.length ? names[i] : null;
+    }
+    const summary = await call("list_instances", mcpContext(many, manyLabels), {});
+    expect(summary.total, "summary tier").toBe(400);
+    const counts = (o: Record<string, number>) => JSON.parse(JSON.stringify(o));
+    expect(counts(summary.by_profile)).toEqual({ constructor: 2, toString: 1, hasOwnProperty: 1, ["__proto__"]: 1, work: 1 });
+    expect(counts(summary.by_tag)).toEqual({ constructor: 2, toString: 1, hasOwnProperty: 1, ["__proto__"]: 1, work: 1 });
+    expect(counts(summary.by_backend)).toEqual({ "claude-code": 400 });
+  });
+
   it("the compact tier keeps the profile and the summary tier counts by profile", async () => {
     const many: Record<string, any> = {}, manyLabels: Record<string, string | null> = {};
     for (let i = 0; i < 400; i++) {

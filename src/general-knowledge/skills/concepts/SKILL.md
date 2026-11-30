@@ -417,8 +417,9 @@ and omits speed stats by default; `detail: true` restores its full legacy shape.
 Amounts are API-equivalents, never money spent. Both report modes preserve the
 caller scope and estimated/not-priced marks. Web usage and `/usage` are unchanged.
 
-The admin `/status` table lists instance, backend, model, context, effort and
-execution state, without a cost column. Usage reports retain their amounts.
+The admin `/status` table lists instance, backend, credential profile, model,
+context, effort and execution state, without a cost column. Usage reports retain
+their amounts.
 
 ## credential profile
 
@@ -430,6 +431,14 @@ too, but they are connected only from the dashboard (Settings → Accounts);
 
 - Can: separate accounts per instance or backend.
 - Can't: share across backends — a profile belongs to its backend's home.
+- Shown: `/status` (every platform and the web report) has a Profile column for
+  Fleet agents and ClassicBot rooms alike: the profile's name, `default` for the
+  backend's shared login, `invalid` for a configured name that isn't a valid
+  profile name, and `-` for a backend without profiles.
+- MCP: `list_instances` and `describe_instance` return `credential_profile`, the
+  same value, or null for a backend without profiles. `list_instances({
+  credential_profile })` filters by the exact value (`"default"` = the shared
+  login), and the summary tier counts `by_profile`.
 - Code: `src/backend/credential-profile.ts:5-13`, `:266-295`.
 - Refs: —
 
