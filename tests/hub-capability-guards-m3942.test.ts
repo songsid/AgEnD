@@ -16,6 +16,7 @@ import { HUB_ROOM_MEMBERS_CAPABILITY } from "../src/hub/room-members-model.js";
 import { HUB_ROOM_HISTORY_CAPABILITY } from "../src/hub/room-history-model.js";
 import { HUB_ROOM_ANSWER_STATUS_CAPABILITY } from "../src/hub/room-answer-status-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../src/hub/room-react-ack-model.js";
+import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
 
 const rigs: Awaited<ReturnType<typeof hubRig>>[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const r of rigs.splice(0)) await r.close(); });
@@ -25,17 +26,20 @@ const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected
   features: ["fleet-update-v1", "room-ask-v1", "room-post-v1", "personal-agents-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY,
     HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY] });
 const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true });
-const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY);
+const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY);
+// What a beta.31 member can be given: it never offers the no-reply receipt marker (M-3949), so the Hub never echoes it.
+const protectedBeta31 = HUB_WELCOME_PROTECTED.filter(c => c !== HUB_NO_REPLY_RECEIPT_CAPABILITY);
 
 it("names the attribution and owner-control features as protected", () => {
   expect([...HUB_WELCOME_PROTECTED].sort()).toEqual([HUB_ROOM_ASKER_IDENTITY_CAPABILITY, protocol.HUB_ROOM_ASK_CAPABILITY, "welcome-caps-v1",
-    HUB_QUESTION_CLOSE_CAPABILITY, protocol.HUB_FLEET_UPDATE_CAPABILITY, protocol.HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY].sort());
+    HUB_QUESTION_CLOSE_CAPABILITY, protocol.HUB_FLEET_UPDATE_CAPABILITY, protocol.HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY].sort());
 });
 
 it("keeps every protected name in an older member's 32-name welcome from the production Hub", () => {
   const welcome = hubWelcomeCapabilities(hubFull, memberBeta31);
   expect(welcome).toHaveLength(protocol.HUB_WELCOME_MAX);
-  for (const c of HUB_WELCOME_PROTECTED) expect(welcome).toContain(c);
+  for (const c of protectedBeta31) expect(welcome).toContain(c);
+  for (const c of HUB_WELCOME_PROTECTED) expect(hubWelcomeCapabilities(hubFull, memberFull)).toContain(c);
 });
 
 it("trims unprotected names first, even when the protected ones sit at the tail", () => {
@@ -45,11 +49,15 @@ it("trims unprotected names first, even when the protected ones sit at the tail"
   const member = [...memberBeta31, ...filler];
   const welcome = hubWelcomeCapabilities(configured, member);
   expect(welcome).toHaveLength(protocol.HUB_WELCOME_MAX);
-  expect(welcome).toEqual([...filler.slice(0, protocol.HUB_WELCOME_MAX - HUB_WELCOME_PROTECTED.length), ...HUB_WELCOME_PROTECTED]);   // order kept
+  expect(welcome).toEqual([...filler.slice(0, protocol.HUB_WELCOME_MAX - protectedBeta31.length), ...protectedBeta31]);   // order kept
   const wide = hubWelcomeCapabilities([...filler, ...filler.map(f => `${f}-b`), ...HUB_WELCOME_PROTECTED], [...memberFull, ...filler]);
   expect(wide).toHaveLength(protocol.HUB_WELCOME_WIDE_MAX);
   for (const c of HUB_WELCOME_PROTECTED) expect(wide).toContain(c);
   expect(hubWelcomeCapabilities(hubFull, memberFull)).toEqual(hubFull);   // under the cap: untouched
+  // M-3949's no-reply receipt marker at the tail of a list over 64 names stays for a member that offered it.
+  const tail = hubWelcomeCapabilities([...filler, ...filler.map(f => `${f}-b`), HUB_NO_REPLY_RECEIPT_CAPABILITY], [...memberFull, ...filler]);
+  expect(tail).toHaveLength(protocol.HUB_WELCOME_WIDE_MAX);
+  expect(tail.at(-1)).toBe(HUB_NO_REPLY_RECEIPT_CAPABILITY);
 });
 
 it("keeps asker identity's prerequisites: room asks at the tail survive the trim with it (Fable #4627)", () => {

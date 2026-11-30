@@ -54,9 +54,10 @@ export function hubWelcomeCapabilities(configured:readonly string[],member:reado
 }
 /** M-3942: names the welcome trim never drops: attribution (asker identity, asker name) and owner control (question close,
  *  Fleet update, direct posts). Losing one silently weakens attribution or takes a control away. Asker identity counts only
- *  with room asks and the welcome list (the filter above and client.ts drop it without them), so those are kept too. */
+ *  with room asks and the welcome list (the filter above and client.ts drop it without them), so those are kept too.
+ *  The no-reply receipt marker (M-3949) is the welcome's proof that the member reads 64 names, and gates a receipt reason. */
 export const HUB_WELCOME_PROTECTED: readonly string[] = Object.freeze([HUB_ROOM_ASKER_IDENTITY_CAPABILITY, HUB_ROOM_ASK_CAPABILITY, "welcome-caps-v1",
-  HUB_QUESTION_CLOSE_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY]);
+  HUB_QUESTION_CLOSE_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_DIRECT_POST_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY]);
 /** M-3942: a Hub list members cannot read fails at mount, not as a link held "invalid" on every connect. */
 export function assertHubLinkCapabilities(list: readonly string[]): void {
   if (list.length > HUB_WELCOME_WIDE_MAX) throw new Error(`Hub link capabilities: ${list.length} names, members read at most ${HUB_WELCOME_WIDE_MAX}`);
