@@ -169,7 +169,8 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
   return html`<div class="hub-join-step2">
     ${view.supported !== true ? html`<p class="note" role="status">${sw("unsupported")}</p>` : null}
     ${view.binding === "repair-required" ? html`<p class="err" role="alert">${sw("repair")}</p>` : null}
-    ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)} />` : null}
+    ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)}
+      already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} />` : null}
     ${groups.length ? html`<ul class="hub-join-groups" role="list">${groups.map((g, i) => html`<li key=${subjectKey(g)} class="s-row hub-row" data-group=${subjectKind(g) === "group" ? subjectId(g) : undefined} data-subject=${subjectKey(g)}>
       <span class="hub-row-text"><${PolicySubjectLabel} row=${g} teams=${teamSummaries} /></span>
       <label class="field hub-join-fleets"><span>${sw("perPerson")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable} onInput=${(e) => setFleets(i, e.target.value)} /><span>${sw("fleetsUnit")}</span></label>

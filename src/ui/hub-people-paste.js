@@ -25,6 +25,7 @@ register("hubPeoplePaste", {
     off: "Pasting a list needs People search. An administrator can turn it on in Administration → People search.",
     failed: "Couldn't look these up. Try again.", limited: "Too many lookups in a minute. Wait a moment, then try again.",
     added: "Added {0}.", notAdded: "{0} not added:", alreadyDefault: "Already added",
+    alreadyRoom: "Already in this room", alreadyTeam: "Already in this team", alreadyListed: "Already on the list",
   },
   "zh-TW": {
     open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號或換行分隔。",
@@ -36,9 +37,12 @@ register("hubPeoplePaste", {
     off: "貼上名單需要開啟「人員搜尋」。管理員可以在「管理」→「人員搜尋」開啟。",
     failed: "無法查詢，請再試一次。", limited: "一分鐘內查詢太多次，請稍候再試。",
     added: "已新增 {0} 人。", notAdded: "{0} 筆沒有新增：", alreadyDefault: "已加入",
+    alreadyRoom: "已在這個房間", alreadyTeam: "已在這個團隊", alreadyListed: "已在名單上",
   },
 });
 const tp = (key, ...a) => t(`hubPeoplePaste.${key}`, ...a);
+/** The paste box's words, for a place's own "already" label (alreadyRoom, alreadyTeam, alreadyListed). */
+export const pasteText = tp;
 export const PASTE_MAX = 50;
 
 /** A pasted text → at most 50 entries (in order, duplicates folded) and what is left for the box. */
@@ -79,7 +83,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
       // Two entries that are the same person fold into the first; a person already in the place is greyed.
       const dup = r.match === "exact" && first && seen.has(first.id);
       if (r.match === "exact" && first) seen.add(first.id);
-      const was = first && (r.match === "exact" || r.match === "possible") ? already(first.raw) : null;
+      const flag = first && (r.match === "exact" || r.match === "possible") ? already(first.raw) : null, was = flag === true ? tp("alreadyDefault") : flag || null;
       return { key: `${i}:${r.entry}`, entry: r.entry, match: dup ? "dup" : r.match, candidates, ticked: r.match === "exact" && !was ? first.id : null, already: was };
     }).filter(r => r.match !== "dup"));
   };

@@ -17,6 +17,7 @@ import { hroom, styleName } from "./hub-room-strings.js";
 import { hs } from "./hub-room-settings-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomPicker } from "./hub-room-new.js";
+import { pasteText } from "./hub-people-paste.js";
 import { OwnerAgentRequestDialog, OwnerAgentRequestRows } from "./hub-room-owner-requests.js";
 import { hrq } from "./hub-room-owner-requests-strings.js";
 import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
@@ -183,7 +184,7 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     </section>
     <section class="form"><h4>${hroom("membersAndAgents")}</h4>
       <ul class="hub-settings-people">${members.filter(m => m.kind === "person").map(memberRow)}</ul>
-      <${RoomPicker} client=${client} id="hubRoomAddPeople" kinds=${["person", "team", "group"]} label=${hroom("addMembers")} placeholder=${hroom("addPeople")}
+      <${RoomPicker} client=${client} id="hubRoomAddPeople" alreadyLabel=${pasteText("alreadyRoom")} kinds=${["person", "team", "group"]} label=${hroom("addMembers")} placeholder=${hroom("addPeople")}
         picked=${addPeople} exclude=${taken} note=${peopleNote} onChange=${(next) => { void add(next, setAddPeople); }} />
       <ul class="hub-settings-agents">${members.filter(isAgent).map(memberRow)}</ul>
       ${invited.length ? html`<ul class="hub-settings-invited">${invited.map(row => html`<li class="hub-settings-row" key=${row.id} data-invitation=${row.id}><span>${invitedLabel(row)}</span>

@@ -48,7 +48,7 @@ export function OwnerAgentRequestDialog({ client, roomId, roomName, onClose, onS
           <ul class="hub-room-tags" aria-labelledby="hubRequestOwnerLabel"><li class="tag">${owner.name}
             <button type="button" class="chip-btn" aria-label=${hn("remove", owner.name)} onClick=${() => { setPicked([]); setError(""); }}>×</button>
           </li></ul></div>`
-          : html`<${RoomPicker} client=${client} id="hubRequestOwner" kinds=${["person"]} label=${hrq("choose")} placeholder=${hrq("search")}
+          : html`<${RoomPicker} client=${client} id="hubRequestOwner" paste=${false} kinds=${["person"]} label=${hrq("choose")} placeholder=${hrq("search")}
             picked=${picked} onChange=${next => { setPicked(next.slice(-1)); setError(""); }} />`}
         ${owner ? html`<p class="note">${hrq("lead", owner.name)}</p>
           <label class="field" for="hubOwnerAgentNote"><span>${hrq("note")}</span>
