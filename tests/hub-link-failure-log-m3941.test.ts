@@ -43,9 +43,31 @@ it("the member logs a Hub frame it refuses", async () => {
   await vi.waitFor(() => expect(client.lines.find(l => l.message === "Hub link frame refused")?.meta).toEqual({ stage: "parse", error: "HubProtocolError", code: "invalid" }));
 });
 
-it("another error gives its class and a one-line bounded message; an odd frame type is left out", () => {
-  expect(hubLinkFailure("receive", { type: "question", payload: { text: "secret" } }, new TypeError("bad\n  thing"))).toEqual({ stage: "receive", frame: "question", error: "TypeError", message: "bad thing" });
-  expect(hubLinkFailure("receive", { type: "Not A Type!" }, new Error("x".repeat(500))).message).toHaveLength(160);
-  expect(hubLinkFailure("receive", { type: "Not A Type!" }, new Error("x"))).not.toHaveProperty("frame");
+it("another error gives its class only, never its message; an odd frame type or class name is left out", () => {
+  const SENTINEL = "SYNTHETIC-QUESTION-TEXT-7f3a";
+  expect(hubLinkFailure("receive", { type: "question", payload: { text: SENTINEL } }, new TypeError(`bad\n  ${SENTINEL}`))).toEqual({ stage: "receive", frame: "question", error: "TypeError" });
+  expect(JSON.stringify(hubLinkFailure("receive", { type: "question" }, new Error(`could not answer: ${SENTINEL}`)))).not.toContain(SENTINEL);
+  const odd = new Error("x"); Object.defineProperty(odd, "constructor", { value: { name: `Odd ${SENTINEL}` } }); odd.name = SENTINEL;
+  expect(hubLinkFailure("receive", { type: "Not A Type!" }, odd)).toEqual({ stage: "receive", error: "Error" });
   expect(hubLinkFailure("parse", undefined, "thrown string")).toEqual({ stage: "parse", error: "string" });
+});
+
+// Prism (#4649): a handler's ordinary Error can quote the request it was handling. Neither side's log line may carry it.
+const LEAK = "SYNTHETIC-QUESTION-TEXT-9c21";
+it("an ordinary Error quoting request text does not reach the Hub's log", async () => {
+  vi.spyOn(protocol, "parseMemberFrame").mockImplementation(() => { throw new Error(`question was: ${LEAK}`); });
+  const server = sink(), client = sink();
+  const r = await hubRig({ serverLog: server.log, clientLog: client.log, clientCapabilities: offer }); rigs.push(r); await r.pair();
+  await r.client().value.start().catch(() => {});
+  await vi.waitFor(() => expect(server.lines.find(l => l.message === "Hub member link frame refused")?.meta).toEqual({ fleetId: expect.any(String), stage: "parse", error: "Error" }));
+  expect(JSON.stringify([...server.lines, ...client.lines])).not.toContain(LEAK);
+});
+
+it("an ordinary Error quoting request text does not reach the member's log", async () => {
+  vi.spyOn(protocol, "parseServerFrame").mockImplementation(() => { throw new Error(`answer was: ${LEAK}`); });
+  const server = sink(), client = sink();
+  const r = await hubRig({ serverLog: server.log, clientLog: client.log, clientCapabilities: offer }); rigs.push(r); await r.pair();
+  await r.client().value.start().catch(() => {});
+  await vi.waitFor(() => expect(client.lines.find(l => l.message === "Hub link frame refused")?.meta).toEqual({ stage: "parse", error: "Error" }));
+  expect(JSON.stringify([...server.lines, ...client.lines])).not.toContain(LEAK);
 });

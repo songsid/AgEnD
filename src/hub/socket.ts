@@ -5,15 +5,16 @@ import { HubProtocolError } from "./validation.js";
 export type HubLinkCloseCode = "unavailable" | "invalid" | "backpressure" | "replaced" | "revoked";
 /**
  * M-3941: why an inbound frame ended the link: the stage, the frame's type once parsed, the error's class and, for a
- * protocol error, its code. Never the frame's payload; another error's message only, one line, bounded.
+ * protocol error, its code. Never the frame's payload and never an error's message: a handler's error can quote the
+ * request it was handling (Prism, #4649). The class is its constructor's name when that is a plain identifier.
  */
-export interface HubLinkFailure { stage: "parse" | "receive"; frame?: string; error: string; code?: string; message?: string }
+export interface HubLinkFailure { stage: "parse" | "receive"; frame?: string; error: string; code?: string }
 export function hubLinkFailure(stage: HubLinkFailure["stage"], value: unknown, error: unknown): HubLinkFailure {
   const type = value && typeof value === "object" ? (value as { type?: unknown }).type : undefined;
-  const name = error instanceof Error ? error.constructor.name || error.name : typeof error;
-  return { stage, ...(typeof type === "string" && /^[a-z0-9.-]{1,64}$/.test(type) ? { frame: type } : {}), error: String(name).slice(0, 64),
-    ...(error instanceof HubProtocolError ? { code: error.code }
-      : error instanceof Error && error.message ? { message: error.message.replace(/\s+/g, " ").slice(0, 160) } : {}) };
+  const ctor = error instanceof Error ? error.constructor?.name : undefined;
+  const name = error instanceof Error ? (typeof ctor === "string" && /^[A-Za-z_$][\w$]{0,63}$/.test(ctor) ? ctor : "Error") : typeof error;
+  return { stage, ...(typeof type === "string" && /^[a-z0-9.-]{1,64}$/.test(type) ? { frame: type } : {}), error: name,
+    ...(error instanceof HubProtocolError ? { code: error.code } : {}) };
 }
 export class HubSocket<Incoming, Outgoing> {
   private tail = Promise.resolve();
