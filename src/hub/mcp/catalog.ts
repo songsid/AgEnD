@@ -1,4 +1,5 @@
 /** Static person-facing Hub module. Listing performs no room, agent or transport lookup. */
+import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { plain, uuid } from "../validation.js";
 import { HUB_LIMITS } from "../protocol.js";
@@ -14,7 +15,7 @@ export const HUB_PERSON_TOOL_SCHEMAS={
   hub_agent_list:z.strictObject({}),
   hub_ask:z.strictObject({agent:uuid,text,operationId:uuid.optional()}),
   hub_ask_result:z.strictObject({id:uuid}),
-  hub_people_search:z.strictObject({q:plain(256).min(2).max(64).refine(s=>s===s.trim()&&!/[\u0000-\u001f\u007f]/.test(s))}),
+  hub_people_search:z.strictObject({q:plain(256).max(64).refine(s=>s===s.trim()&&validPeopleQuery(s))}),
 };
 export type HubPersonTool=keyof typeof HUB_PERSON_TOOL_SCHEMAS;
 export const HUB_PERSON_TOOL_SCOPES:Record<HubPersonTool,HubMcpScope>={hub_room_list:"rooms:read",hub_room_members:"rooms:read",hub_room_read:"rooms:read",

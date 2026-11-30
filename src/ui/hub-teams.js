@@ -4,6 +4,8 @@ import { Icon } from "/assets/ui-icons.js";
 import { navigate } from "/assets/app-nav.js";
 import { ht } from "./hub-teams-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
+import { searchablePeopleQuery } from "./hub-people-query.js";
+import { PeoplePaste, pasteText } from "./hub-people-paste.js";
 
 const changes = new Set();
 const changed = () => { for (const fn of changes) fn(); };
@@ -64,12 +66,13 @@ export function HubMyTeamsEntry({ client, person, active, onPick }) {
 }
 
 /** Feedback is cancellable and never applies a result from a previous query or team. */
-export function TeamSuggestions({ client, kind = "person", teamId, disabled, onPick, policy = false }) {
+/** M-3975: with `onPickMany` (people only), a "Paste a list" box resolves many through POST /hub/v1/teams/candidates. */
+export function TeamSuggestions({ client, kind = "person", teamId, disabled, onPick, policy = false, onPickMany, already }) {
   const [query, setQuery] = useState(""), [answer, setAnswer] = useState(null), [busy, setBusy] = useState(false), epoch = useRef(0), controller = useRef(null);
   useEffect(() => { epoch.current++; controller.current?.abort(); setAnswer(null); setBusy(false);
     return () => { epoch.current++; controller.current?.abort(); }; }, [client, kind, teamId]);
   const search = async () => {
-    const q = query.trim(); if (disabled || q.length < 2 || q.length > 64) return;
+    const q = query.trim(); if (disabled || !searchablePeopleQuery(q)) return;
     const mine = ++epoch.current; controller.current?.abort(); const current = controller.current = new AbortController(); setBusy(true); setAnswer(null);
     let out; try { out = await client.teamSuggestions(kind, q, teamId, current.signal); } catch { out = { ok: false }; }
     if (mine !== epoch.current || current.signal.aborted) return;
@@ -81,10 +84,13 @@ export function TeamSuggestions({ client, kind = "person", teamId, disabled, onP
       placeholder=${ht(kind === "group" ? policy ? "groupQuery" : "departmentQuery" : "personQuery")} value=${query} disabled=${disabled}
       onInput=${e => { epoch.current++; controller.current?.abort(); setQuery(e.target.value); setAnswer(null); setBusy(false); }}
       onKeyDown=${e => { if (e.key === "Enter") { e.preventDefault(); void search(); } }} /></label>
-      <button type="button" class="btn hub-team-button" disabled=${disabled || busy || query.trim().length < 2 || query.trim().length > 64} onClick=${search}>${ht("search")}</button></div>
+      <button type="button" class="btn hub-team-button" disabled=${disabled || busy || !searchablePeopleQuery(query)} onClick=${search}>${ht("search")}</button></div>
     <p class="note" role="status">${busy ? ht("searching") : !answer ? ht(kind === "group" ? "groupHint" : "searchHint") : !answer.ok ? answer.status === 429 ? ht("busy") : ht("searchFailed") : hits.length ? "" : ht("noMatches")}</p>
     ${hits.length ? html`<ul class="hub-team-hits">${hits.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong>${row.login ? html`<small class="note"> · ${row.login}</small>` : null}</span>
       <button type="button" class="btn hub-team-button" disabled=${disabled} aria-label=${ht("choose", row.name)} onClick=${() => { epoch.current++; controller.current?.abort(); onPick(row); setQuery(""); setAnswer(null); }}>${ht("pick")}</button></li>`)}</ul>` : null}
+    ${kind === "person" && onPickMany && typeof client.teamResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.teamResolve(entries, teamId)}
+      view=${(c) => ({ id: c?.id || "", name: c?.name || "", detail: [c?.login, c?.department].filter(Boolean).join(" · ") })}
+      already=${already || (() => null)} disabled=${disabled} onAdd=${onPickMany} closable=${false} addWord="join" afterAdd=${pasteText("saveToFinish")} />` : null}
   </div>`;
 }
 const draftFrom = team => ({ name: team?.name || "", department: team?.department || "", departmentName: team?.departmentName || "", lead: team?.lead || "", leads: leadIds(team),
@@ -131,6 +137,13 @@ function TeamEditor({ client, id, mode, onSaved, onBack }) {
     if (mine !== epoch.current) return; writing.current = false; setBusy(false);
     if (out.ok) { changed(); onBack(); } else setError(errorText(out, true));
   };
+  // M-3975: a pasted list joins the members draft (up to the 200-person limit); nothing is saved until Save.
+  const pickMany = rows => {
+    const room = Math.max(0, 200 - draft.members.length), fresh = rows.filter(row => !draft.members.some(member => member.id === row.id));
+    setSaved(false); setDraft(old => ({ ...old, members: [...old.members, ...fresh.slice(0, room).filter(row => !old.members.some(m => m.id === row.id))] }));
+    // The picker stays open: the paste box says who was added and keeps the rest (Lumen, #4652).
+    return { notAdded: fresh.slice(room).map(row => ({ id: row.id, reason: ht("limit") })) };
+  };
   const pick = row => {
     setSaved(false);
     if (picker === "department") setDraft(old => ({ ...old, department: row.id, departmentName: row.name }));
@@ -146,7 +159,8 @@ function TeamEditor({ client, id, mode, onSaved, onBack }) {
       <div class="hub-team-head"><p class="note">${ht("departmentLine", draft.departmentName || ht("chooseDepartment"))}</p>${html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed} onClick=${() => setPicker("department")}>${ht("change")}</button>${draft.department ? html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed} onClick=${() => setDraft(old => ({...old,department:"",departmentName:""}))}>${ht("clearDepartment")}</button>` : null}`}</div>
       ${view?.leadEligible === false ? html`<p class="warn" role="status">${ht("disabledLead")}</p>` : null}
       <div class="hub-team-head"><p>${ht("leadPerson")}: <strong>${draft.leads.map(id => draft.members.find(row => row.id === id)?.name || id).join(", ") || ht("creatorLead")}</strong></p>${id ? html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed || draft.leads.length >= 5} onClick=${() => setPicker("lead")}>${ht("chooseLead")}</button>` : null}</div>
-      ${picker ? html`<div class="hub-team-picker"><${TeamSuggestions} key=${picker} client=${client} kind=${picker === "department" ? "group" : "person"} teamId=${id || undefined} disabled=${busy || !allowed} onPick=${pick} /><button type="button" class="btn hub-team-button" onClick=${() => setPicker(null)}>${ht("cancel")}</button></div>` : null}
+      ${picker ? html`<div class="hub-team-picker"><${TeamSuggestions} key=${picker} client=${client} kind=${picker === "department" ? "group" : "person"} teamId=${id || undefined} disabled=${busy || !allowed} onPick=${pick}
+        onPickMany=${picker === "member" ? pickMany : undefined} already=${row => draft.members.some(member => member.id === row.id) ? pasteText("alreadyTeam") : null} /><button type="button" class="btn hub-team-button" onClick=${() => setPicker(null)}>${ht("cancel")}</button></div>` : null}
       <div class="hub-team-head"><h4>${ht("members")} · ${draft.members.length}</h4><button type="button" class="btn hub-team-button" disabled=${busy || !allowed || draft.members.length >= 200} onClick=${() => setPicker("member")}>${ht("add")}</button></div>
       <p class="note">${ht("limit")} ${ht("leadRequired")}</p>
       <div class="hub-team-table-wrap"><table class="hub-team-table"><thead><tr><th>${ht("members")}</th><th>${ht("role")}</th><th>${ht("signedIn")}</th><th>${ht("agents")}</th><th><span class="sr-only">${ht("remove")}</span></th></tr></thead><tbody>
@@ -193,6 +207,8 @@ function CreationSettings({client,settings,onSaved}) {
     ${selected ? html`<p class="note">${ht("adminSelected")}</p>` : null}
     ${selected ? html`<ul class="hub-team-list">${rows.map(row => html`<li key=${row.kind+row.id}><span class="grow">${row.name} · ${ht(row.kind === "person" ? "personKind" : "groupKind")}</span><button type="button" class="btn hub-team-button" disabled=${busy} aria-label=${ht("remove")+" "+row.name} onClick=${() => setRows(rows.filter(r => r !== row))}>${ht("remove")}</button></li>`)}</ul>
     <div class="hub-team-actions"><button type="button" class="btn hub-team-button" disabled=${busy || rows.length >= 100} onClick=${() => setKind("person")}>${ht("addPerson")}</button><button type="button" class="btn hub-team-button" disabled=${busy || rows.length >= 100} onClick=${() => setKind("group")}>${ht("addGroup")}</button></div>
-    ${kind ? html`<${TeamSuggestions} client=${client} kind=${kind} policy=${true} disabled=${busy} onPick=${row => {setRows(old => old.some(r => r.kind === row.kind && r.id === row.id) ? old : [...old,row]);setKind(null);}} />` : null}` : null}
+    ${kind ? html`<${TeamSuggestions} client=${client} kind=${kind} policy=${true} disabled=${busy} onPick=${row => {setRows(old => old.some(r => r.kind === row.kind && r.id === row.id) ? old : [...old,row]);setKind(null);}}
+      onPickMany=${rows_ => {setRows(old => [...old, ...rows_.filter(row => !old.some(r => r.kind === row.kind && r.id === row.id))]);setKind(null);}}
+      already=${row => rows.some(r => r.kind === "person" && r.id === row.id)} />` : null}` : null}
     ${error ? html`<p class="err" role="alert">${error}</p>` : null}<button type="button" class="btn hub-team-button" disabled=${busy} onClick=${save}>${ht(busy ? "saving" : "save")}</button></section>`;
 }

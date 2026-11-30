@@ -40,3 +40,31 @@ describe("T1 allowed-list person picker", () => {
     expect(await w.service.searchPeople({ q: "alex" }, w.ctx)).toEqual({ ok: false, reason: "limited" }); expect(w.lookup).toHaveBeenCalledTimes(15);
   });
 });
+describe("M-3975 allowed-list pasted list", () => {
+  const rows = (entries: readonly string[]) => ({ ok: true as const, rows: entries.map(entry => ({ entry, match: "exact" as const, people: [selected] })) });
+  const make = (w: ReturnType<typeof world>, resolveGrantPeople: unknown) => {
+    const store = { read: () => initialGroupPolicy("example", "generation-1"), withDirectoryRead: async <T>(_who: unknown, work: () => Promise<T>) => work() } as HubGroupPolicyStore;
+    return createHubGroupAdminSearch({ administrator: admin, directory: { realm: "example", groupPolicy: "ad-direct-guid", searchGrantPeople: w.lookup, searchPolicyGroups: w.groups, resolveGrantPeople } as unknown as HubDirectory,
+      current: () => true, binding: () => ({ kind: "ready" }), policy: () => store, now: () => 100 });
+  };
+  it("resolves under the same admin boundary; a nonadmin is refused before any read", async () => {
+    const w = world(), resolve = vi.fn(async (entries: readonly string[]) => rows(entries)), service = make(w, resolve);
+    expect(await service.resolvePeople({ entries: ["alex"] }, w.ctx)).toEqual({ ok: true, resolved: [{ entry: "alex", match: "exact", candidates: [selected] }] });
+    expect(resolve).toHaveBeenCalledWith(["alex"]);
+    w.deny(); await expect(service.resolvePeople({ entries: ["alex"] }, w.ctx)).rejects.toThrow(); expect(resolve).toHaveBeenCalledTimes(1);
+  });
+  it("answers resolved:null while People search is off, and counts against the shared bucket", async () => {
+    const w = world(), service = make(w, async () => ({ ok: false, reason: "unsupported" }));
+    expect(await service.resolvePeople({ entries: ["alex"] }, w.ctx)).toEqual({ ok: true, resolved: null, reason: "people-search-off" });
+    for (let n = 0; n < 29; n++) await service.searchPeople({ q: "alex" }, w.ctx);
+    expect(await service.resolvePeople({ entries: ["alex"] }, w.ctx)).toEqual({ ok: false, reason: "limited" });
+  });
+  it("a list costs one unit per 10 entries of the shared 30-a-minute bucket (Fable, #4652)", async () => {
+    const w = world(), service = make(w, vi.fn(async (entries: readonly string[]) => rows(entries))), fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
+    for (let n = 0; n < 25; n++) await service.searchPeople({ q: "alex" }, w.ctx);
+    expect((await service.resolvePeople({ entries: fifty }, w.ctx)).ok).toBe(true);           // 25 + 5 = 30
+    const v = world(), again = make(v, vi.fn(async (entries: readonly string[]) => rows(entries)));
+    for (let n = 0; n < 26; n++) await again.searchPeople({ q: "alex" }, v.ctx);
+    expect(await again.resolvePeople({ entries: fifty }, v.ctx)).toEqual({ ok: false, reason: "limited" });   // 26 + 5 > 30
+  });
+});
