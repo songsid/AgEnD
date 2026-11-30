@@ -73,6 +73,9 @@ for (const c of matrix("desk-light-en,desk-dark-zh-TW,phone-dark-zh-TW,phone-lig
     check(`${tag} 1: the composer is empty (nothing sent to General)`, (await page.locator(".composer textarea").inputValue()) === "", null);
     if (phone) check(`${tag} 1: 44 px buttons`, !!d && d.heights.every((h: number) => h >= 44), d?.heights);
     const sc = await scroll(page); check(`${tag} 1: no sideways scroll`, sc.s <= sc.w, sc);
+    // Every button whole on screen, in the dialog and on the banner behind it (four buttons on a phone wrap).
+    const off = await page.evaluate(`[...document.querySelectorAll(".update-line button")].filter((b) => b.getBoundingClientRect().width).filter((b) => { const r = b.getBoundingClientRect(); return r.right > innerWidth + 0.5 || r.left < -0.5; }).map((b) => b.innerText.trim())`);
+    check(`${tag} 1: every button whole on screen`, (off as string[]).length === 0, off);
     let e = await edges(page); check(`${tag} 1: words and buttons share a left edge; buttons under the words`, !!e && Math.abs(e.words - e.buttons) <= 1 && e.under, e);
     await shot(page, `${tag}-1-card`);
     await page.locator("dialog.dlg[open] .update-card-dialog button", { hasText: W(zh, "Update when idle", "閒置時更新") }).click(); await page.waitForTimeout(900);

@@ -2300,6 +2300,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .update-line { justify-content: flex-start; }
   .update-text { flex: 1 1 100%; }
   .update-actions.indent { margin-left: 26px; }
+  /* M-3967: four buttons (Update now first) wrap to a second row rather than run off a phone's edge. */
+  .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 }
 /* S-241 (Lumen's point 8): an answered update card (waiting for idle, scheduled) is one line on a phone — its short words
    and Change; Change opens the full line. The desk never shows the short words or Change. "A phone" is the app's own
@@ -2323,7 +2325,7 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 /* M-3967: the card in /update's dialog: no banner band; its words and buttons share one left edge. */
 .update-card-dialog .update-line { justify-content: flex-start; background: none; border: 0; padding: 0; }
 .update-card-dialog .update-text { flex: 1 1 100%; }                       /* the buttons always on their own row, under the words */
-.update-card-dialog .update-actions { flex-wrap: wrap; }
+.update-card-dialog .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 /* In line with the words, past the spinner (16 px) or the icon (18 px) and the gap. */
 .update-card-dialog .update-text:has(.update-spinner) + .update-actions { margin-left: calc(16px + var(--s-2)); }
 .update-card-dialog .update-text:has(.update-icon) + .update-actions { margin-left: calc(18px + var(--s-2)); }
