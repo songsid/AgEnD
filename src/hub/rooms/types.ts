@@ -23,6 +23,8 @@ export interface RoomMessage {
   askedBy?: string;
   reasonCode?: "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare";
   stage?: "queued" | "working" | "answered" | "not-answered";
+  /** M-3951, a 1:1 question (the asker's own): the Hub's receipt stage its delivery mark shows (Fleet chat ticks). */
+  receiptStage?: import("../types.js").HubReceiptStage;
   /** M-3596, a 1:1 room's open question (its answer row, no text yet): when the agent got it; else how many came first. */
   startedAt?: number; ahead?: number;
   /** M-3127: who reacted with what, oldest emoji first; `members` are room member ids (the viewer finds its own). */

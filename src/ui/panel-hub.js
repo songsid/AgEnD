@@ -989,7 +989,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     const ex = extra || {};
     const offActions = installMessageActions(list, {
       t: threadT, messageOf: thread.messageOf, rove: thread.rove, copyText, notice: (text, ok = true) => toast(text, ok),
-      canReply: () => (typeof ex.canReply === "function" ? ex.canReply() !== false : false) && typeof ex.startReply === "function",
+      canReply: (x) => (typeof ex.canReply === "function" ? ex.canReply(x) !== false : false) && typeof ex.startReply === "function",
       reply: (x) => ex.startReply?.(x),
       // React opens the thread's picker for that message (extra.react is the thread's own add/remove call, with an emoji).
       ...(typeof ex.react === "function" ? { react: (x) => thread.pickReaction?.(msgKey(x)), canReact: (x) => !!x.roomMessage && ex.canReact?.(x) !== false, reactLabel: ex.reactLabel } : {}),
