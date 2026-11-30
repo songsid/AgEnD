@@ -9260,7 +9260,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.clearSettledUpdateMarker(bootUpdateMarker);
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
-    void this.parkedNotices.sweep();
+    void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
   }
 
   /**
@@ -22231,13 +22231,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * dialog stays (one live message per place, never a pile), and taken back by resolveParkedNotice.
    */
   showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null): void {
-    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText);
-    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText);
+    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
+    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
   }
 
   /** The held dialog is resolved, or the instance stopped or restarted: delete its notices (no-op when none). */
   resolveParkedNotice(instanceName: string): void {
-    void this.parkedNotices.resolve(instanceName);
+    void this.parkedNotices.resolve(instanceName).catch(err => this.logger.warn({ err }, "Parked-dialog notice resolution failed"));
   }
 
   private async postParkedNotice(instanceName: string, place: "topic" | "general", text: string): Promise<{ adapterId: string; chatId: string; threadId?: string; messageId: string } | null> {
@@ -32150,7 +32150,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     for (const timer of this.cancelButtonIdleRetireTimers.values()) clearTimeout(timer);
     this.cancelButtonIdleRetireTimers.clear();
     // #2897: notices still being retired stay in the ledger; the next fleet's sweep finishes them.
-    this.parkedNoticesStore?.dispose();
+    await this.parkedNoticesStore?.dispose();
 
     if (this.topicCleanupTimer) {
       clearInterval(this.topicCleanupTimer);

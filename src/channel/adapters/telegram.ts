@@ -6,7 +6,7 @@ import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
 import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join, extname, basename } from "node:path";
-import { atomicWriteFileSync } from "../../atomic-write.js";
+import { OrderedAtomicFileWriter, persistenceWithin } from "../../atomic-write-async.js";
 import { Bot, GrammyError, HttpError, InputFile } from "grammy";
 import type { Context, InlineKeyboard as InlineKeyboardType } from "grammy";
 import { InlineKeyboard } from "grammy";
@@ -340,6 +340,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private backlogDrained = false;
   private readonly backlogUpdateIds = new Set<number>();
   private persistFloorTimer: ReturnType<typeof setImmediate> | undefined;
+  private floorWriter: OrderedAtomicFileWriter | undefined;
 
   constructor(opts: TelegramAdapterOptions) {
     super();
@@ -789,6 +790,11 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   }
 
   async start(): Promise<void> {
+    // A reused adapter must not let the old generation's queued rename overtake its new floor.
+    if (this.receiveStop) {
+      await this.receiveStop;
+      this.floorWriter = undefined;
+    }
     // #1537 review: a new start borrows nothing from the last one — not ready until its own onStart, and not stopped.
     this.pollingReady = false; this.stopped = false; this.receiveStop = null;
     const generation = ++this.pollingGeneration, current = () => !this.stopped && this.pollingGeneration === generation;
@@ -878,8 +884,17 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (this.receiveStop) return this.receiveStop;
     // Set before bot.stop (and its final getUpdates ACK); do not close the outbound queue yet.
     this.pollingReady = false; this.stopped = true; this.pollingGeneration++;
-    this.flushPersistFloor();
-    this.receiveStop = this.bot.stop();
+    // The stopped API transformer suppresses even grammY's final getUpdates ACK. Stop polling NOW:
+    // awaiting disk first would spin on synthetic empty batches while async IO is still pending.
+    const pollingStopped = this.bot.stop();
+    this.receiveStop = persistenceWithin((async () => {
+      await Promise.all([pollingStopped, this.flushPersistFloor()]);
+      await this.floorWriter?.close();
+    })(), `telegram:${this.id}`).catch(error => {
+      console.warn(`[telegram:${this.id}] ${errorMessage(error)}`);
+      // Keep the rejected stop: start() cannot replace this generation's writer after an unconfirmed stop.
+      throw error;
+    });
     return this.receiveStop;
   }
 
@@ -933,34 +948,35 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   }
 
   private schedulePersistFloor(): void {
-    if (this.persistFloorTimer) return;
+    if (this.stopped || this.persistFloorTimer) return;
     this.persistFloorTimer = setImmediate(() => {
       this.persistFloorTimer = undefined;
-      this.writeFloor();
+      void this.writeFloor();
     });
   }
 
-  private flushPersistFloor(): void {
+  private async flushPersistFloor(): Promise<void> {
     if (this.persistFloorTimer) {
       clearImmediate(this.persistFloorTimer);
       this.persistFloorTimer = undefined;
     }
-    this.writeFloor();
+    await this.writeFloor();
   }
 
-  private writeFloor(): void {
+  private async writeFloor(): Promise<void> {
     try {
       const rec: { update_id: number; bot_id?: number; recorded_at?: number } = { update_id: this.lastUpdateId };
       if (this.floorBotId != null) rec.bot_id = this.floorBotId;
       if (this.floorRecordedAt > 0) rec.recorded_at = this.floorRecordedAt;
-      atomicWriteFileSync(this.lastUpdateIdFile(), `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+      this.floorWriter ??= new OrderedAtomicFileWriter(this.lastUpdateIdFile(), { mode: 0o600 });
+      await this.floorWriter.write(`${JSON.stringify(rec)}\n`);
     } catch (err) {
       console.warn(`[telegram:${this.id}] could not persist last update_id (${errorMessage(err)})`);
     }
   }
 
   private noteGetUpdatesBacklog(method: string, result: unknown): void {
-    if (method !== "getUpdates" || this.backlogDrained) return;
+    if (this.stopped || method !== "getUpdates" || this.backlogDrained) return;
     if (result && typeof result === "object" && "ok" in result && (result as { ok: unknown }).ok !== true) return;
     // Transformers see the raw Bot API envelope `{ ok, result }`; callApi unwraps after.
     const updates = result && typeof result === "object" && "result" in result
