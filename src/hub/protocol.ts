@@ -95,7 +95,8 @@ export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question),
   askerName: plain(256).refine(s => s.trim().length > 0).optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
-  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: reason.optional() });
+  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.literal("finished-without-answer")]).optional() })
+  .refine(r=>r.reasonCode!=="finished-without-answer"||r.stage==="failed");
 const scope = { messageId: uuid, operationId: uuid, exposureRevision: epoch };
 export const authorizationSchema = z.union([
   z.strictObject({ ...scope, phase: z.enum(["admit", "begin"]) }),
