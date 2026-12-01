@@ -10,6 +10,7 @@
 // CLI's own record (src/workspace-follow.ts), with the lines it read or changed highlighted and this turn's steps in a
 // strip. It is polled only while this panel is open, Follow is on and the page is visible; what you do yourself
 // (another tab, file or folder, scrolling the file) pauses it until you resume.
+import { workspaceDiffPath } from "./workspace-diff-path.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -47,8 +48,8 @@ const size = (n) => (n == null ? "" : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `$
 export function sectionsOf(patch) {
   const out = new Map();
   for (const sec of String(patch || "").split(/(?=^diff --git )/m)) {
-    const m = /^diff --git a\/(.*?) b\//.exec(sec);
-    if (!m) continue;
+    const path = workspaceDiffPath(sec);
+    if (path === null) continue;
     const lines = [];
     for (const l of sec.split("\n")) {
       if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
@@ -58,7 +59,7 @@ export function sectionsOf(patch) {
       else if (l.startsWith(" ")) lines.push({ t: " ", text: l.slice(1) });
       else if (l.startsWith("\\")) lines.push({ t: "h", text: l });
     }
-    out.set(m[1], lines);
+    out.set(path, lines);
   }
   return out;
 }
