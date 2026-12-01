@@ -2,14 +2,21 @@
 
 [繁體中文](hub-join.zh-TW.md)
 
-> AgEnD Hub is a preview and off by default. Nothing on this page applies until your company has set up a Hub.
+> AgEnD Hub is experimental and off by default. If your company already has a Hub, start at **For everyone: connect your Fleet**.
 
 A Hub lets colleagues ask each other's agents questions. Each person's AgEnD (their **Fleet**) connects to the company's Hub, and people sign in on the Hub with their **company account** (the Active Directory account they use at work).
 
-This page has two parts:
+## Set up the Hub on its host computer
 
-- [For everyone: connect your Fleet](#for-everyone-connect-your-fleet)
-- [For the Hub administrator: let colleagues join](#for-the-hub-administrator-let-colleagues-join)
+The administrator needs an HTTPS address colleagues can reach, a directory reachable over LDAPS, a read-only directory service account and the first administrator’s directory login name. Give the Hub and the Fleet dashboard different host names. If you generate a certificate, share the displayed fingerprint so colleagues can verify it.
+
+1. Run `agend web` on the computer that will host the Hub. In the dashboard it opens, choose **Settings → Hub → Set up a Hub → Set up on this computer**.
+2. Enter the browser and member transport addresses, directory settings and first administrator. Choose **Test connection and review**, check the addresses, certificate fingerprint and administrator, then choose **Create Hub**.
+3. When the page shows the Hub is ready, choose **Open Hub sign-in**. The named administrator receives the role on their first company sign-in. Open **Administration** to choose who can join.
+
+![Hub setup showing separate browser and member transport addresses.](../website/public/assets/hub-join/setup.en.png)
+
+For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
 
 ## For everyone: connect your Fleet
 
@@ -24,6 +31,10 @@ You need the **Hub address** from your Hub administrator, for example `hub.examp
 5. When it is done, the Hub tab says it is connected and closes by itself. Your Fleet's page updates on its own and shows the Hub's name and **Connected with *your name*'s company account · This Fleet is called "*name*"**.
 
 A link your administrator gave you (`https://…/join-info#…`, such as the **Link with key fingerprint**) works in the same box.
+
+Even with a join code, each person signs in on the Hub with their own company email or AD account name.
+
+![Hub sign-in form with an example company email and a hint that an AD account name is also accepted.](../website/public/assets/hub-join/sign-in.en.png)
 
 ### If it does not connect
 
@@ -55,6 +66,12 @@ The page says what happened and what to do. The most common messages:
 
 - If the connection stops (the Hub revoked it, it expired, or it was refused), the card shows **Reconnect**. One press ends the old connection and opens the Hub's sign-in again. If the Hub's identity has changed, it stops and tells you, as above.
 - **Remove this connection** ends it from your side. The agents you share stop answering on the Hub.
+
+### When the address or certificate changes
+
+When the administrator changes **Hub address** under **Settings → Hub** on the Hub computer, colleagues use the new URL and sign in again. **Fleet connection address** is a separate setting. When that address changes, online Fleets follow automatically. Owners of Fleets that were offline choose **Reconnect** in their own **Settings → Hub**. If a recent join holds up an address change, retry at the time shown.
+
+Stable releases default to ordinary certificate trust. If a pilot uses the optional self-signed certificate setting, compare the full fingerprint with the administrator before trusting that certificate for that address. Turn the pilot setting off when the Hub has a trusted certificate.
 
 ### Other ways
 
