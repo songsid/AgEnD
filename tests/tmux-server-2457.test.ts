@@ -45,7 +45,7 @@ describe("decideServer (pure)", () => {
 });
 
 /** Fake probes: a server that is alive until `exitsAfter` waits after the end request (Infinity = never). */
-function fakes(o: { alive?: boolean; facts?: string | Error; proc?: { start: number; exe: string } | null; exitsAfter?: number } = {}) {
+function fakes(o: { alive?: boolean; facts?: string | Error; proc?: { start: number | null; exe: string | null } | null; exitsAfter?: number } = {}) {
   const calls: string[] = [];
   let ended = false, polls = 0, t = 0;
   const gone = () => ended && polls >= (o.exitsAfter ?? 1);
