@@ -43,8 +43,9 @@ import {
   changedFields, channelId, channelsOf, chLabel, connectionState, dashboardDefault, effectiveSummary, fleetModel, fromYaml, fullModelRequests, groupAgents,
   hasOwn, impactOf, defaultsImpact, requestImpact, nonNegative, positive, replyGuardSupported, sameValue, shortName, STATUS_ORDER, toYaml,
   visibilityDefault, worstImpact,
-  stagedChangeCount,
 } from "./settings-model.js";
+import { stagedChangeCount } from "./settings-change-count.js";
+import "./settings-filter-strings.js";
 import {
   AgentDialog, BackendSelect, BotDialog, ChipList, ClassicDialog, DefaultMark, Feedback, Impact, InEffect, Inherited, Label,
   NewBotDialog, Override, Select, ask, impactText, inAgentDefaults, valueText,
