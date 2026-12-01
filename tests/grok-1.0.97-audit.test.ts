@@ -42,14 +42,17 @@ describe('Grok "Subagents are still running. Stop them?" (1.0.70, 1.0.92, 1.0.97
     expect(d[0]).toMatchObject({ keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true });
   });
 
-  it('AgEnD\'s Stop counts only for a few seconds: after that the same modal is held, not answered', () => {
+  it('AgEnD\'s Stop counts only for a few seconds: a modal first seen after that is held, not answered', () => {
     vi.useFakeTimers({ toFake: ['performance'] });
-    const b = new GrokBackend('/tmp/m4044'), pane = fixture('stop-subagents-dialog');
-    b.noteCancelSent();
+    const pane = fixture('stop-subagents-dialog');
+    const inTime = new GrokBackend('/tmp/m4044');
+    inTime.noteCancelSent();
     vi.advanceTimersByTime(GROK_STOP_ANSWER_MS);
-    expect(active(b, pane)[0]?.keys).toEqual(['1', 'Enter']);
-    vi.advanceTimersByTime(1);
-    expect(active(b, pane)[0]).toMatchObject({ keys: [], holdOnly: true });
+    expect(active(inTime, pane)[0]?.keys).toEqual(['1', 'Enter']);
+    const late = new GrokBackend('/tmp/m4044');
+    late.noteCancelSent();
+    vi.advanceTimersByTime(GROK_STOP_ANSWER_MS + 1);
+    expect(active(late, pane)[0]).toMatchObject({ keys: [], holdOnly: true });
   });
 
   it.each([
@@ -91,26 +94,127 @@ describe('Grok "Subagents are still running. Stop them?" (1.0.70, 1.0.92, 1.0.97
   });
 });
 
-describe('the daemon tells the backend about its own Stop', () => {
-  it('sendEscape notes the cancel on the backend before it sends the key', async () => {
-    const { Daemon } = await import('../src/daemon.js');
-    const order: string[] = [];
-    const d = Object.create(Daemon.prototype) as any;
-    d.backend = { getCancelKey: () => 'C-c', noteCancelSent: () => { order.push('note'); } };
-    d.tmux = { sendSpecialKey: async (k: string) => { order.push(`key:${k}`); } };
-    d.nativePaneLifecycle = null;
-    await d.sendEscape();
-    expect(order).toEqual(['note', 'key:C-c']);
+describe('one Stop, one answer (Prism #4683)', () => {
+  it('an answered modal ends the episode: a second modal without another Stop is held', () => {
+    const b = new GrokBackend('/tmp/m4044');
+    b.noteCancelSent();
+    expect(active(b, fixture('stop-subagents-dialog'))[0]?.keys).toEqual(['1', 'Enter']);
+    expect(active(b, fixture('stop-subagents-dialog'))[0]?.keys).toEqual(['1', 'Enter']);   // both keys of the answer
+    active(b, fixture('stop-subagents-answer-1-enter'));                                        // it is gone: consumed
+    expect(active(b, fixture('stop-subagents-dialog'))[0]).toMatchObject({ keys: [], holdOnly: true });
   });
 
-  it('a backend without the hook is unaffected', async () => {
+  it('the answering modal is typed, never pasted (literalKeys)', () => {
+    const b = new GrokBackend('/tmp/m4044');
+    b.noteCancelSent();
+    expect(active(b, fixture('stop-subagents-dialog'))[0]).toMatchObject({ keys: ['1', 'Enter'], literalKeys: true });
+  });
+});
+
+describe('the daemon tells the backend about its own Stop', () => {
+  const daemonWith = async (backend: any, send: (k: string) => Promise<boolean>) => {
     const { Daemon } = await import('../src/daemon.js');
-    const keys: string[] = [];
     const d = Object.create(Daemon.prototype) as any;
-    d.backend = { getCancelKey: () => 'Escape' };
-    d.tmux = { sendSpecialKey: async (k: string) => { keys.push(k); } };
-    d.nativePaneLifecycle = null;
+    d.backend = backend; d.tmux = { sendSpecialKey: send, capturePane: async () => 'screen' }; d.nativePaneLifecycle = null;
+    return d;
+  };
+  it('only after the cancel key is confirmed sent', async () => {
+    const order: string[] = [];
+    const d = await daemonWith({ getCancelKey: () => 'C-c', noteCancelSent: () => { order.push('note'); } }, async k => { order.push(`key:${k}`); return true; });
+    await d.sendEscape();
+    expect(order).toEqual(['key:C-c', 'note']);
+  });
+  it('a refused or failed write, or a native pane that withholds the key, notes nothing', async () => {
+    const note = vi.fn();
+    await (await daemonWith({ getCancelKey: () => 'C-c', noteCancelSent: note }, async () => false)).sendEscape();
+    await expect((await daemonWith({ getCancelKey: () => 'C-c', noteCancelSent: note }, async () => { throw new Error('tmux gone'); })).sendEscape()).rejects.toThrow('tmux gone');
+    const native = await daemonWith({ getCancelKey: () => 'C-c', noteCancelSent: note }, async () => true);
+    native.nativePaneLifecycle = {}; native.tmux.capturePane = async () => { throw new Error('no screen'); };
+    await native.sendEscape();
+    expect(note).not.toHaveBeenCalled();
+  });
+  it('a backend without the hook is unaffected', async () => {
+    const keys: string[] = [];
+    const d = await daemonWith({ getCancelKey: () => 'Escape' }, async k => { keys.push(k); return true; });
     await d.sendEscape();
     expect(keys).toEqual(['Escape']);
+  });
+});
+
+/** The real Daemon's runtime poller on the captured 1.0.97 panes (the 2872 rig's shape). */
+async function grokDaemon(initial: string) {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { Daemon } = await import('../src/daemon.js');
+  const dir = mkdtempSync(join(tmpdir(), 'm4044-'));
+  writeFileSync(join(dir, 'window-id'), '@9');
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const daemon = new Daemon('grok-m4044', {
+    working_directory: '/tmp', backend: 'grok',
+    restart_policy: { max_retries: 0, backoff: 'linear', reset_after: 0 },
+    context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
+    hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
+    log_level: 'silent',
+  } as any, dir, false, new GrokBackend(dir), undefined, { child: () => logger } as any) as any;
+  const state = { pane: initial, picked: false, cancelOk: true };
+  const tmux = {
+    capturePane: vi.fn(async () => state.pane), isWindowAlive: vi.fn(async () => true),
+    sendSpecialKey: vi.fn(async (k: string) => {
+      if (k === 'C-c') { if (!state.cancelOk) return false; if (state.pane === fixture('subagent-fg-waiting')) state.pane = fixture('stop-subagents-dialog'); return true; }
+      if (k === 'Enter' && state.picked) { state.pane = fixture('stop-subagents-answer-1-enter'); state.picked = false; }
+      return true;
+    }),
+    sendKeys: vi.fn(async (k: string) => { if (k === '1') state.picked = true; return true; }),
+    pasteText: vi.fn(async () => true), pasteBuffer: vi.fn(async () => true),
+    getWindowId: () => '@9', getLastPasteError: () => null, isLastPasteFailureRecoverable: () => true, getLastSendSpecialKeyError: () => null,
+  };
+  daemon.tmux = tmux;
+  daemon.isPaneIdleForDelivery = vi.fn(() => true);
+  return { daemon, tmux, state };
+}
+const enters = (tmux: any) => tmux.sendSpecialKey.mock.calls.filter((c: any[]) => c[0] === 'Enter').length;
+
+describe('in the real Daemon (Prism #4683)', () => {
+  it('AgEnD\'s Stop: the poller types "1" and presses Enter once; nothing is pasted; the turn and subagent stop', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    await daemon.sendEscape();
+    expect(state.pane).toBe(fixture('stop-subagents-dialog'));
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tmux.sendKeys.mock.calls.map((c: any[]) => c[0])).toEqual(['1']);
+    expect(enters(tmux)).toBe(1);
+    expect(tmux.pasteText).not.toHaveBeenCalled();
+    expect(state.pane).toBe(fixture('stop-subagents-answer-1-enter'));
+    daemon.freezeRuntimeMonitors();
+  });
+
+  it('a Stop whose key was not delivered: the same modal (a person\'s) is held, never answered', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    state.cancelOk = false;
+    await daemon.sendEscape();
+    state.pane = fixture('stop-subagents-dialog');                 // a person's Ctrl+C in an attached pane, within the window
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tmux.sendKeys).not.toHaveBeenCalled();
+    expect(enters(tmux)).toBe(0);
+    expect(tmux.pasteText).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
+
+  it('one Stop answers one modal: a second one before the window ends, with no new Stop, is held', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    await daemon.sendEscape();
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(state.pane).toBe(fixture('stop-subagents-answer-1-enter'));
+    await vi.advanceTimersByTimeAsync(1_000);                       // the poller sees it gone
+    state.pane = fixture('stop-subagents-dialog');                  // another subagent, a person's Ctrl+C
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(tmux.sendKeys.mock.calls.map((c: any[]) => c[0])).toEqual(['1']);
+    expect(enters(tmux)).toBe(1);
+    daemon.freezeRuntimeMonitors();
   });
 });

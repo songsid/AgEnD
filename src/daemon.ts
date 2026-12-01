@@ -5674,18 +5674,19 @@ export class Daemon extends EventEmitter {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
     if (!tmux) return;
-    // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer.
-    try { this.backend?.noteCancelSent?.(); } catch { /* a backend's bookkeeping never blocks the person's Stop */ }
+    // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer — told only once
+    // the key is confirmed sent (a failed or withheld write never arms an answer to someone else's question).
+    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } };
     if (this.nativePaneLifecycle) {
       // A native pane's composer proof cannot see a permission dialog, so an unproved key is withheld there. The cancel
       // is the person's own interrupt, keyed on the screen read just before (as the dialog answer path is): what Esc
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
       if (screen === null) return;
-      await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true });
+      noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }));
       return;
     }
-    await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c");
+    noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c"));
   }
 
   /**

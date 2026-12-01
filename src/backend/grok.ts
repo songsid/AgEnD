@@ -462,10 +462,23 @@ export class GrokBackend implements CliBackend {
   // Cached from buildCommand/writeConfig so getSessionId() (which takes no args)
   // can scope to grok's per-cwd session directory.
   private workingDirectory?: string;
-  /** M-4044: when AgEnD last sent its cancel key (performance.now()), or null. */
-  private cancelSentAt: number | null = null;
-  noteCancelSent(): void { this.cancelSentAt = performance.now(); }
-  private ownStopRecent(): boolean { return this.cancelSentAt !== null && performance.now() - this.cancelSentAt <= GROK_STOP_ANSWER_MS; }
+  /**
+   * M-4044: one Stop of AgEnD's own, as one episode: armed when its cancel key was confirmed sent (Daemon.sendEscape);
+   * `answering` once the modal was seen while armed — it then stays AgEnD's through both keys of the answer; consumed the
+   * first time the modal is gone after that, or when the window ends unseen. A second modal needs a second Stop.
+   */
+  private ownStop: { at: number; answering: boolean } | null = null;
+  noteCancelSent(): void { this.ownStop = { at: performance.now(), answering: false }; }
+  /** Whether the modal on `pane` answers AgEnD's own Stop. Advances the episode (see ownStop). */
+  private ownStopFor(pane: string): boolean {
+    const own = this.ownStop;
+    if (!own) return false;
+    const showing = grokStopSubagentsShowing(pane);
+    if (own.answering) { if (!showing) this.ownStop = null; return showing; }
+    if (performance.now() - own.at > GROK_STOP_ANSWER_MS) { this.ownStop = null; return false; }
+    if (showing) own.answering = true;
+    return showing;
+  }
   /** Try-again keys are in flight: keep matching until the modal leaves (see grokWeeklyLimitTryAgainDialog). */
   private readonly grokWeeklyTryAgainPending: GrokTryAgainGate = { value: false, claimFailed: false };
 
@@ -823,11 +836,12 @@ export class GrokBackend implements CliBackend {
       grokSignInDialog(),
       // M-4044: AgEnD's own Stop met "Subagents are still running. Stop them?": the person asked to stop, so stop them
       // too — row 1 by its number (the same row in every version), then Enter. Only right after AgEnD's own cancel key.
-      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => this.ownStopRecent() && grokStopSubagentsShowing(pane),
-        keys: ["1", "Enter"], blocksDelivery: true, answeredByAgend: true,
+      // literalKeys: "1" is typed as a key, never pasted (a paste submits its own Enter).
+      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => this.ownStopFor(pane),
+        keys: ["1", "Enter"], literalKeys: true, blocksDelivery: true, answeredByAgend: true,
         description: "Grok 'Subagents are still running. Stop them?' after AgEnD's Stop — Stop running" },
       // The same question opened by someone else's Ctrl+C (an attached pane): theirs to answer; held, never answered.
-      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => !this.ownStopRecent() && grokStopSubagentsShowing(pane),
+      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => grokStopSubagentsShowing(pane) && !this.ownStopFor(pane),
         keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
         description: "Grok 'Subagents are still running. Stop them?' — waiting for a person" },
       // Mid-task tool-approval prompt ("1. Yes, always  2. Yes  3. No"). Select
