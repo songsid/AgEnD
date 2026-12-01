@@ -495,6 +495,8 @@ export function SettingsPanel({ route, navKey }) {
       if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", inline: "nearest" });
       const field = el.matches && el.matches("input, select, textarea, button") ? el : el.querySelector && el.querySelector("input, select, textarea, button");
       if (field && typeof field.focus === "function") field.focus({ preventScroll: true });
+      // M-4051: a setting not drawn yet (its prerequisite missing) is found by the note saying so; that note takes focus.
+      else if (!field && el.getAttribute && el.getAttribute("tabindex") === "-1" && typeof el.focus === "function") el.focus({ preventScroll: true });
       const row = (el.closest && el.closest(".field, label.check, .card")) || el;
       row.classList.add("s-flash");
       setTimeout(() => row.classList.remove("s-flash"), 2000);
@@ -1596,7 +1598,7 @@ function WebSection({ ctx, staged, part = "all" }) {
       </div>
       <p class="note">${tn("namedTunnelHint")} <a href="https://github.com/songsid/AgEnD/blob/main/docs/named-tunnel.md" target="_blank" rel="noopener noreferrer">${tn("namedTunnelSetup")}</a></p>
       ${String(f.hostname || "").trim() ? html`<${NamedLinkTest} hostname=${f.hostname} port=${f.originPort} protocol=${f.protocol} />` : null}
-      ${!named && !String(f.previewHost || "").trim() ? html`<p class="fixed-preview-needs lbar" id="publicPreviewNeedsFixed" role="note">${tn("previewNeedsFixedHost")}</p>` : null}
+      ${!named && !String(f.previewHost || "").trim() ? html`<p class="fixed-preview-needs lbar" id="publicPreviewNeedsFixed" role="note" tabindex="-1">${tn("previewNeedsFixedHost")}</p>` : null}
       ${named || String(f.previewHost || "").trim() ? html`<${FixedPreviewAddress} field=${html`<div class=${fc("field", "previewHost")}><label for="publicWebPreviewHostname">${tn("previewHostname")}<${Impact} schema=${schema} field="web.public_link.preview_hostname" /></label><input id="publicWebPreviewHostname" type="text" value=${f.previewHost} placeholder=${previewHostPlaceholder(f.hostname)} class=${errors.previewHost ? "invalid" : ""} onInput=${(e) => set("previewHost")(e.target.value)} /><${Feedback} error=${errors.previewHost} /></div>`}
         hostname=${String(f.previewHost || "").trim()} placeholder=${previewHostPlaceholder(f.hostname)} originPort=${f.originPort} saved=${bareHost(f.previewHost) !== "" && bareHost(f.previewHost) === bareHost(web.public_link && web.public_link.preview_hostname)} port=${previewPortOf(ctx.fleet)} />` : null}
       <div class="grid2">
