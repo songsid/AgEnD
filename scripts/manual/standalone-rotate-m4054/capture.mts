@@ -108,7 +108,10 @@ try {
         const g = await page.evaluate(() => { const b = document.querySelector(".composer-box")!.getBoundingClientRect(), t = document.getElementById("msgIn") as HTMLTextAreaElement;
           const r = t.getBoundingClientRect();
           return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), textTop: Math.round(r.top), textBottom: Math.round(r.bottom), scrollTop: Math.round(t.scrollTop), room: t.scrollHeight - t.clientHeight, kb: (window as any).__kbTop(), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }; });
+        // The leader's capture check (#4689): nothing above the box may have scrolled to show it (the title bar stays in view).
+        const shifted = await page.evaluate(() => { const out: string[] = []; for (let n = document.getElementById("msgIn")?.parentElement; n; n = n.parentElement) if (n.scrollTop > 0 && !n.matches(".scroller, .thread")) out.push(`${n.tagName.toLowerCase()}.${String(n.className).split(" ")[0]}:${n.scrollTop}`); return out.concat(document.scrollingElement && document.scrollingElement.scrollTop ? [`page:${document.scrollingElement.scrollTop}`] : []); });
         check(`${tag} ${where}: the long draft's box is inside the view above the keyboard, and scrolls`, g.top >= 0 && g.bottom <= g.kb && g.room > 0 && g.scrollTop > 0, g);
+        check(`${tag} ${where}: nothing above the box scrolled to show it (the header stays in view)`, shifted.length === 0, shifted);
         await page.screenshot({ path: shot(`6-${where}-long-draft-end`) });
         // The finger down inside the text area: toward the draft's start.
         await drag(Math.round(tw / 3), g.textTop + 4, g.textBottom - 4);

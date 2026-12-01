@@ -1340,25 +1340,39 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // app, after a turn, a text field focused for STALE_MS on a touch screen with the view still at its tallest is taken as
     // the keyboard iOS did not report: the shell is the tallest view less the keyboard this phone last showed in this
     // orientation (kept on this device), or an estimate before one was seen. The first real keyboard reading ends it.
+    // Prism #4689: only where it is seen (an iOS home-screen app), only after a real turn between portrait and landscape at
+    // normal zoom (not a window resized in the same orientation, not a zoom), and only for the first time a field is typed in
+    // after it: leaving that field ends it, whatever came of it (WebKit 218983: one keyboard after the turn heals the view).
+    // Never while a keyboard is held through the turn (its view is real) or before the new width has a tallest view.
     const STALE_MS = 700, KB_SEEN = "agend_kb_px";
-    let turned = false, focusedAt = 0, staleTimer = 0;
+    let turned = false, focusedAt = 0, staleTimer = 0, facing = "", learned = null, lastKb = null;
+    const ios = () => typeof navigator !== "undefined" && (/iP(hone|ad|od)/.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
     const standalone = () => (typeof navigator !== "undefined" && navigator.standalone === true)
       || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+    const affected = () => ios() && standalone();
+    const unzoomed = () => Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
     const orientation = () => (vv.width > tallest ? "landscape" : "portrait");
-    const kbSeen = () => { try { const v = JSON.parse(localStorage.getItem(KB_SEEN) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
-    const learnKb = (px) => {
-      if (!(px > KEYBOARD_MIN_PX) || !(px < tallest * 0.75)) return;
-      const seen = kbSeen(), key = orientation();
-      if (Number(seen[key]) >= px) return;
-      try { localStorage.setItem(KB_SEEN, JSON.stringify({ ...seen, [key]: Math.round(px) })); } catch { /* storage refused: the estimate stays */ }
+    // The keyboards this device reported, per orientation: read from storage once, kept in memory; the latest settled reading
+    // of an episode is written once, when its field is left (never on the typing path, never the largest ever seen).
+    const kbLearned = () => {
+      if (learned) return learned;
+      try { const v = JSON.parse(localStorage.getItem(KB_SEEN) || "{}"); learned = v && typeof v === "object" ? { ...v } : {}; } catch { learned = {}; }
+      return learned;
     };
-    const unreported = (typing) => turned && typing && focusedAt > 0 && now() - focusedAt >= STALE_MS && coarse() && standalone()
-      && tallest - vv.height <= KEYBOARD_MIN_PX;
+    const keepKb = () => {
+      const last = lastKb; lastKb = null;
+      if (!last || Number(kbLearned()[last.key]) === last.px) return;
+      learned[last.key] = last.px;
+      try { localStorage.setItem(KB_SEEN, JSON.stringify(learned)); } catch { /* storage refused: kept in memory */ }
+    };
+    const unreported = (typing) => turned && typing && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
+      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX;
     /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
     const viewHeight = (typing) => {
       if (!unreported(typing)) return vv.height;
-      const kb = Number(kbSeen()[orientation()]) || Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
-      return Math.max(tallest - kb, 0);
+      const seen = Number(kbLearned()[orientation()]);
+      const kb = seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
+      return Math.max(tallest - kb, Math.round(tallest / 4));
     };
     // M-3265 (the user, iPhone, beta.9: typing flickers again): with M-3244 the shell follows an IME's candidate bar (the view
     // a bar shorter) mid-composition, and once the composition ended the bar went and the shell grew back after the 300 ms
@@ -1451,22 +1465,24 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
       composing = null;
       const typing = coarse() && isTextEntry(document.activeElement);
-      const w = Math.round(vv.width);
+      const w = Math.round(vv.width), h = vv.height;
       if (w !== width) {                                              // turned, or a new width: measured again
         held = width !== -1 && typing && shellStore.get().keyboard;
-        if (width !== -1) turned = true;                              // M-4054: a turn (not the first measure)
-        width = w; tallest = 0; lowest = vv.height;
+        // M-4054: a turn is a change between portrait and landscape at normal zoom (not the first measure, not a resize).
+        const face = vv.width > vv.height ? "landscape" : "portrait";
+        if (facing && face !== facing && unzoomed() && !typing) turned = true;
+        facing = face; width = w; tallest = 0; lowest = h;
       }
-      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : vv.height);   // the view itself only when not typing
-      // M-4054: a real keyboard reading ends the stale-view stand-in, and is remembered for this orientation.
-      if (typing && tallest - vv.height > KEYBOARD_MIN_PX) { turned = false; learnKb(tallest - vv.height); }
-      const h = viewHeight(typing);
+      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);   // the view itself only when not typing
+      // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
+      if (typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX) { turned = false; if (affected()) lastKb = { key: orientation(), px: Math.round(tallest - h) }; }
+      const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
         lowest = Math.min(lowest, h);
         if (!typing || h - lowest > KEYBOARD_MIN_PX) held = false;    // left the field, or the keyboard was put away
       }
       const was = shellStore.get().keyboard;
-      let up = held || keyboardUp(h, tallest, typing);
+      let up = held || keyboardUp(shown, tallest, typing);
       if (!up && was && typing && h - upLowest <= KEYBOARD_MIN_PX) up = true;          // a bar's height, not the keyboard
       if (!up && was && typing) {                                                      // still in the field: "down" must hold
         if (!downSince) downSince = now();
@@ -1487,7 +1503,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         focusedAt = now();
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
-      } else if (leaving) focusedAt = 0;
+      } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
       check(); follow();
     };
     const start = (e) => { composing = (e && e.target) || document.activeElement || null; };

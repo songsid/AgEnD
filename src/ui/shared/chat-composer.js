@@ -42,12 +42,26 @@ export function fitComposerHeight(el, value, before) {
  */
 export function guardComposerDrag(el) {
   if (!el?.addEventListener) return () => {};
-  let y = null;
-  const start = (e) => { y = e.touches && e.touches.length === 1 ? e.touches[0].clientY : null; };
+  // Prism #4689: a gesture's axis is decided once it has moved SLOP px; a horizontal one (a caret or selection drag) and the
+  // first jitter are the browser's. Only a vertical drag the box cannot scroll is cancelled.
+  const SLOP = 6;
+  let x0 = 0, y0 = 0, y = null, axis = "";
+  const start = (e) => {
+    if (!e.touches || e.touches.length !== 1) { y = null; return; }
+    x0 = e.touches[0].clientX ?? 0; y0 = y = e.touches[0].clientY; axis = "";
+  };
   const move = (e) => {
     if (y == null || !e.cancelable || !e.touches || e.touches.length !== 1 || el.ownerDocument?.activeElement !== el) return;
-    const next = e.touches[0].clientY, dy = next - y;
-    y = next;
+    const tx = e.touches[0].clientX ?? x0, ty = e.touches[0].clientY;
+    if (!axis) {
+      const ax = Math.abs(tx - x0), ay = Math.abs(ty - y0);
+      if (Math.max(ax, ay) < SLOP) return;                         // jitter: not a drag yet
+      axis = ay > ax ? "y" : "x";
+    }
+    if (axis !== "y") return;
+    const dy = ty - y;
+    y = ty;
+    if (!dy) return;
     const room = el.scrollHeight - el.clientHeight;
     // dy > 0: the finger moves down — the text moves toward its start (scrollTop goes down).
     if (room <= 1 || (dy > 0 && el.scrollTop <= 0) || (dy < 0 && el.scrollTop >= room - 1)) e.preventDefault();

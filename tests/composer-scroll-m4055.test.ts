@@ -19,11 +19,12 @@ function box(o: { scrollHeight: number; clientHeight: number; scrollTop: number;
     addEventListener(n: string, fn: (e: any) => void, op: any) { subs.set(n, fn); opts.set(n, op); },
     removeEventListener(n: string) { subs.delete(n); } };
   if (o.focused !== false) doc.activeElement = el;
-  const drag = (from: number, to: number) => {
+  /** One finger from (x, from) to (x2, to), in a few moves; whether any move was cancelled. */
+  const drag = (from: number, to: number, x = 100, x2 = x) => {
     let prevented = false;
-    const ev = (y: number) => ({ cancelable: true, touches: [{ clientY: y }], preventDefault() { prevented = true; } });
-    subs.get("touchstart")?.(ev(from));
-    subs.get("touchmove")?.(ev(to));
+    const ev = (cx: number, y: number) => ({ cancelable: true, touches: [{ clientX: cx, clientY: y }], preventDefault() { prevented = true; } });
+    subs.get("touchstart")?.(ev(x, from));
+    for (let k = 1; k <= 4; k++) subs.get("touchmove")?.(ev(x + ((x2 - x) * k) / 4, from + ((to - from) * k) / 4));
     subs.get("touchend")?.({});
     return prevented;
   };
@@ -45,6 +46,12 @@ describe("M-4055: a drag in the composer's box", () => {
     expect([top.drag(300, 360), top.drag(360, 300), end.drag(300, 240), end.drag(240, 300), short.drag(300, 360), short.drag(360, 300)])
       .toEqual([true, false, true, false, true, true]);
   });
+  // Prism #4689: a horizontal gesture (a caret or selection drag) and the first jitter are the browser's, even on a short draft.
+  it("a horizontal drag and a few px of jitter: never cancelled, even on a box that does not overflow", async () => {
+    const { guardComposerDrag } = await import("/assets/chat-composer.js");
+    const short = box({ scrollHeight: 60, clientHeight: 60, scrollTop: 0 }); guardComposerDrag(short.el);
+    expect([short.drag(300, 300, 100, 220), short.drag(300, 304, 100, 160), short.drag(300, 304), short.drag(300, 360)]).toEqual([false, false, false, true]);
+  });
   it("without the focus (no keyboard): nothing is cancelled", async () => {
     const { guardComposerDrag } = await import("/assets/chat-composer.js");
     const b = box({ scrollHeight: 60, clientHeight: 60, scrollTop: 0, focused: false }); guardComposerDrag(b.el);
@@ -58,6 +65,6 @@ describe("M-4055: a drag in the composer's box", () => {
     const css = readFileSync(join(__dirname, "..", "src", "ui", "shared", "app.css"), "utf8");
     const rule = css.slice(css.indexOf(".composer textarea {"), css.indexOf("}", css.indexOf(".composer textarea {")));
     expect([/overscroll-behavior:\s*contain/.test(rule),
-      css.includes(".shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 200px))); }")]).toEqual([true, true]);
+      css.includes(".shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }")]).toEqual([true, true]);
   });
 });

@@ -51,9 +51,15 @@ async function typing() {
   await settle(3);
   const shell = pg.root.querySelector(".shell") as any, box = pg.root.querySelector("#box") as any;
   const log: string[] = [];
+  let heightWrites = 0, viewWrites = 0;
   const st = shell.style, set = st.setProperty.bind(st), remove = st.removeProperty.bind(st);
-  // M-4055: --view-h is the shell's height again, for the composer's box (written with it, never alone): not a move of its own.
-  st.setProperty = (k: string, v: string) => { if (st[k] !== v && k !== "--view-h") log.push(`${k}=${v}`); set(k, v); };
+  // M-4055: --view-h is the shell's height again, for the composer's box: never a move of its own. Each write must equal the
+  // height just written (a mismatch is logged, and every expected list here has none), and it changes only with it.
+  st.setProperty = (k: string, v: string) => {
+    if (k === "--view-h") { if (v !== st.height || (st[k] !== v && heightWrites === viewWrites)) log.push(`--view-h≠height:${v}/${st.height}`); if (st[k] !== v) viewWrites++; set(k, v); return; }
+    if (k === "height" && st[k] !== v) heightWrites++;
+    if (st[k] !== v) log.push(`${k}=${v}`); set(k, v);
+  };
   st.removeProperty = (k: string) => { if (st[k] && k !== "--view-h") log.push(`${k}=∅`); return remove(k); };
   let kb = shellStore.get().keyboard;
   const off = shellStore.subscribe(() => { const now = shellStore.get().keyboard; if (now !== kb) { log.push(`kb=${now}`); kb = now; } });

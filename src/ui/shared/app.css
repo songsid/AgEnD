@@ -1449,9 +1449,10 @@ img.amb-p { object-fit: contain; }
   overscroll-behavior: contain;   /* M-4055: a drag at the draft's start or end never moves the page */
 }
 /* M-4055: with the keyboard up the shell is the visible view (--view-h, app-shell.js): the box takes what the view has
-   left after the header and the composer's own rows (~200px), between two lines and 240px — a portrait view keeps its
-   240px; a landscape one (~150px) gets two lines that fit above the keyboard. A long draft scrolls inside the box. */
-.shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 200px))); }
+   left after the title bar, the chat's header, a little of the conversation and the composer's own rows (~300px), between
+   two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
+   ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
+.shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */

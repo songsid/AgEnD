@@ -62,7 +62,7 @@ export const CASES = [
       "innerHeight shrinks with the view (iOS Safari; Android under resizes-content) — still the keyboard: the old innerHeight − height test saw 0, the strips stayed"] },
     // No smoke: smoke-2478-keyboard measured the tabs in an agent's chat, which M-3115 (#3911) took away; retired (M-3362).
     smokes: [],
-    revert: { file: SHELL, from: "if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : vv.height);", to: "if (!held) tallest = window.innerHeight || 0;" } },
+    revert: { file: SHELL, from: "if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);", to: "if (!held) tallest = window.innerHeight || 0;" } },
   { id: "candidate-bar-flips-tabs", refs: ["#2517"], what: "An IME's candidate bar crossing the keyboard threshold took the tabs out and back on every keystroke.",
     tests: { [T2478]: ["a compact keyboard (120 px) whose candidate bar (44 px) crosses the threshold: up once, it stays up on every keystroke; blur takes it down",
       "M-3357: the compact keyboard's bar gone for longer than #4011's 300 ms hold (a pause between words): still up"] },
