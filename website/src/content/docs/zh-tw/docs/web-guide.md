@@ -5,6 +5,8 @@ description: 登入 AgEnD 網頁儀表板、用手機開啟，以及登出。
 
 Fleet 會在 AgEnD 電腦上提供網頁儀表板。網頁聊天和你在 Telegram 或 Discord 的聊天是同一段對話。完全沒有聊天 bot 的 fleet，也可以只用儀表板操作。
 
+[儀表板的存取與日常操作](../dashboard-access/)
+
 ## 登入
 
 在 General 傳 **`/web`**（fleet 管理員），再按登入按鈕：

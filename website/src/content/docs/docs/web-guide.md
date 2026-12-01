@@ -5,6 +5,8 @@ description: Sign in to the AgEnD web dashboard, use it from a phone, and sign o
 
 The fleet serves a web dashboard on the AgEnD computer. Its chat is the same conversation as your Telegram or Discord chat. A fleet with no chat bot at all runs from the dashboard alone.
 
+[Dashboard access and everyday work](../dashboard-access/)
+
 ## Sign in
 
 Send **`/web`** in General (fleet admins), then press a sign-in button:
