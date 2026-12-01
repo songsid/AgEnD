@@ -1366,6 +1366,12 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (pendingKb && t - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
       if (!pendingKb || pendingKb.key !== key || Math.abs(pendingKb.px - px) > NUDGE_PX) pendingKb = { key, px, since: t };
     };
+    // A pending reading that stops being a keyboard (the view grew back, or a zoom) is retired: kept only if it had already
+    // held, never left to age into a settled one after it is gone (Prism #4689, third review).
+    const retireKb = () => {
+      if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      pendingKb = null;
+    };
     const keepKb = () => {
       if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
       const last = settledKb; settledKb = null; pendingKb = null;
@@ -1486,7 +1492,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       }
       if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);   // the view itself only when not typing
       // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
-      if (typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX) { turned = false; if (affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); }
+      const reading = typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX;
+      if (reading) turned = false;
+      if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
       const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
         lowest = Math.min(lowest, h);

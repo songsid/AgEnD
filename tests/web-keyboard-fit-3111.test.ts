@@ -386,6 +386,19 @@ describe("M-4054: a home-screen app turned to landscape and back — the keyboar
     await t.focus(); await wait(800); await settle();
     expect([kept, t.kb(), t.vars()[0]]).toEqual([{ portrait: 364 }, true, "480px"]);
   });
+  // Prism #4689 (third review): the closing keyboard's reading, then the full view while the field keeps the focus, then the
+  // field left a second later — the half-grown reading is retired when the view grows back, never left to age.
+  it("a closing reading followed by the full view, the field still focused: retired, the settled keyboard kept", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 480; t.vv.emit("resize"); await wait(1000); await settle();
+    t.vv.height = 680; t.vv.emit("resize"); await wait(10);
+    t.vv.height = 844; t.vv.emit("resize"); await wait(1000);
+    await t.blur(); await wait(1000); await settle();
+    const kept = JSON.parse((globalThis as any).localStorage.getItem("agend_kb_px"));
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    expect([kept, t.kb(), t.vars()[0]]).toEqual([{ portrait: 364 }, true, "480px"]);
+  });
   // Prism #4689 (second review): from one text field to another with the stand-in up, the shell never goes back to the
   // whole screen — not between the focusout and the focusin, not in the follow window, not after.
   it("the stand-in up, the focus moved to another text field: the same height in every frame of the move", async () => {
