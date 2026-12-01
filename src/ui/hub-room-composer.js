@@ -174,6 +174,13 @@ export function refusalText(r) {
     : status >= 500 || code === "unavailable" ? "sendUnavailable" : "";
   return hroom("notSentBecause", why ? hroom(why) : hroom("sendRefused", code || String(status)));
 }
+/** M-4027: a new post's idempotency key (the Hub takes a UUID). */
+export function newPostKey() {
+  if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const b = new Uint8Array(16); globalThis.crypto.getRandomValues(b); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 /** M-3604: 「重試傳送」 only where sending the same thing again can work (no answer, busy, unavailable). */
 export function retryable(r) {
   if (!r || r.ok || REFUSALS[r.code]) return false;
@@ -194,6 +201,10 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
   // range (editRange: the selection when it began, the caret after), never by guessing from the text.
   const bindings = useRef([]), edit = useRef({ input: null, key: null, ime: null, composing: false });
   const own = useRef(null), input = inputRef || own;
+  // M-4027: the key of a send whose outcome is unknown (no answer, busy, unavailable), with exactly what it sent. Retrying
+  // that same draft sends the same key, so a post the Hub stored before its answer was lost is not stored twice; a changed
+  // draft is a new post with a new key.
+  const retryOf = useRef(null);
   const [caret, setCaret] = useState(0);
   const at = mentionAt(value, caret), options = at ? mentionOptions(detail, at.query) : [];
   const palette = at && options.length ? options : null, chosen = palette ? palette[Math.min(pick, palette.length - 1)] : null;
@@ -245,14 +256,22 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
     // unless something new was typed meanwhile.
     const was = { value, bindings: bindings.current, reply };
     setValue(""); bindings.current = []; onReply(null);
-    const r = await store.send(text, { mentions: boundMentions(was.value, detail, was.bindings), ...(was.reply ? { replyTo: was.reply.roomMessage } : {}) });
+    const mentions = boundMentions(was.value, detail, was.bindings), replyTo = was.reply ? was.reply.roomMessage : undefined;
+    const draft = JSON.stringify([text, mentions, replyTo ?? null]);
+    const idempotencyKey = retryOf.current?.draft === draft ? retryOf.current.key : newPostKey();
+    const r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey });
     setBusy(false);
+    retryOf.current = !r.ok && retryable(r) ? { draft, key: idempotencyKey } : null;
     if (!r.ok) {
       if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
       setMsg({ text: refusalText(r), retry: retryable(r) });
     }
   };
   const onKeyDown = (e) => {
+    // M-4037: while an IME is composing (Chinese, Japanese…), its keys are its own: ArrowDown/Up move its candidates and
+    // Enter commits one — the @ menu must not pick or send on them. Some engines report the commit's Enter as keyCode 229
+    // with isComposing already false; the shared guard (chat-render composerKey) checks both, and so does this.
+    if (e.isComposing || e.keyCode === 229 || edit.current.composing) return;
     if (palette && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setPick((i) => (i + (e.key === "ArrowDown" ? 1 : palette.length - 1)) % palette.length); return; }
     if (palette && (e.key === "Enter" || e.key === "Tab") && !e.isComposing) { e.preventDefault(); complete(chosen); return; }
     if (palette && e.key === "Escape") { e.preventDefault(); setCaret(-1); return; }

@@ -25,7 +25,7 @@ import "./hub-strings.js";
 import { firstCharacter } from "/assets/instance-nav.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
-import { RoomComposer } from "./hub-room-composer.js";
+import { RoomComposer, newPostKey } from "./hub-room-composer.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { useStore } from "/assets/app-store.js";
 import { notifyStore, notifySupport } from "/assets/app-needs.js";
@@ -354,8 +354,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
     filesV1: true,
-    async send(text, { mentions = [], replyTo, files } = {}) {
-      const idempotencyKey = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9-]/g, "");
+    async send(text, { mentions = [], replyTo, files, idempotencyKey: retryKey } = {}) {
+      // M-4027: a retry of the same draft passes the key its first try used — the Hub stores one post per key, so a post
+      // that was committed but whose answer was lost is not stored twice. Anything else is a new post with a new key.
+      const idempotencyKey = typeof retryKey === "string" && /^[A-Za-z0-9-]{8,128}$/.test(retryKey) ? retryKey
+        : (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9-]/g, "");
       // M-3951: my message shows at once, as the Fleet chat's does: in a 1:1 with its ◷ until the Hub's copy replaces it.
       // Files keep today's path (their chips stay in the composer until the Hub has them).
       const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = !files?.length && !!text && !!me;
@@ -557,9 +560,15 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       return true;
     } }] };
   };
+  // M-4027: the files a key was sent with. A retry's key comes from the composer, which sees only the words: when the files
+  // differ from that key's try, it is a different post and takes a new key.
+  const keyFiles = useRef(null);
   const sendStore = useMemo(() => ({ ...store, send: async (text, opts = {}) => {
     if (filesRef.current.some((f) => f.state === "uploading")) { setFileMsg(hf("waitUpload")); return { ok: false, code: "uploading" }; }
     const chosen = filesRef.current.filter((f) => f.state === "ready");
+    const files = chosen.map((f) => f.id).join(",");
+    if (opts.idempotencyKey && keyFiles.current?.key === opts.idempotencyKey && keyFiles.current.files !== files) opts = { ...opts, idempotencyKey: newPostKey() };
+    keyFiles.current = opts.idempotencyKey ? { key: opts.idempotencyKey, files } : null;
     const r = await store.send(text, { ...opts, ...(chosen.length ? { files: chosen.map((f) => f.id) } : {}) });
     if (r?.ok && chosen.length) { const sent = new Set(chosen.map((f) => f.key)); setFiles(filesRef.current.filter((f) => !sent.has(f.key))); }
     return r;
