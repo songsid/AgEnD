@@ -84,9 +84,13 @@ try {
       await p.locator(".hub-room-page p.err button").click();
       await p.waitForFunction(() => !document.querySelector(".hub-room-page p.err"), undefined, { timeout: 15000 });
       await p.waitForTimeout(800);
+      // Reopen the room: the thread then shows what the Hub stored (twice, before the fix).
+      await p.reload();
+      await p.locator(".hub-chat-main .msg").first().waitFor({ timeout: 15000 });
+      await p.waitForTimeout(800);
       const stored = fx.rooms.find((r: any) => r.id === "room-rd")!.messages.filter((m: any) => m.text === TEXT[lang]).length;
       const shown = await p.evaluate((t) => [...document.querySelectorAll(".hub-chat-main .msg")].filter((m) => (m.textContent || "").includes(t)).length, TEXT[lang]!);
-      if (when === "before") check(`${tag}: Retry stored the post again (the bug)`, stored === 2 && sentKeys[0] !== sentKeys[1], { stored, sentKeys });
+      if (when === "before") check(`${tag}: Retry stored the post again, and the reopened room shows it twice (the bug)`, stored === 2 && sentKeys[0] !== sentKeys[1] && shown === 2, { stored, sentKeys, shown });
       else {
         check(`${tag}: Retry reused the key; the Hub holds the post once`, stored === 1 && sentKeys.length === 2 && sentKeys[0] === sentKeys[1], { stored, sentKeys });
         check(`${tag}: …and the room shows it once`, shown === 1, shown);
