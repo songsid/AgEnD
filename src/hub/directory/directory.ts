@@ -44,7 +44,7 @@ export interface HubDirectoryDiagnostic {
   /** M-3993: entries the people-index read left out (no usable id, or outside the base). */
   readonly entriesSkipped?: number;
 }
-export type IndexReadStep = "bad-scope" | "connect" | "group-lookup" | "group-not-unique" | "group-not-security" | "member-read" | "everyone-read" | "deadline" | "closed";
+export type IndexReadStep = "bad-scope" | "connect" | "group-lookup" | "group-not-unique" | "group-not-security" | "member-read" | "everyone-read" | "deadline" | "closed" | "unsupported" | "too-many";
 
 export interface HubDirectoryOptions {
   /** Called once per refused or failed operation. */
@@ -80,8 +80,23 @@ function withinGroupBase(dn: string, base: string): boolean {
 type Ldapts = typeof import("ldapts");
 let ldaptsModule: Promise<Ldapts> | undefined;
 function loadLdapts(): Promise<Ldapts> {
-  ldaptsModule ??= import("ldapts");
+  ldaptsModule ??= import("ldapts").then(m => { noteLdaptsErrorClasses(m); return m; });
   return ldaptsModule;
+}
+/**
+ * M-3993: the class of an error for the host log, from a fixed list (ldapts's error classes, ours, the built-ins), keyed by
+ * prototype. Never the error's own `name`, which anyone can set to any text.
+ */
+const errorClasses = new Map<object, string>([[Error.prototype, "Error"], [TypeError.prototype, "TypeError"], [RangeError.prototype, "RangeError"],
+  [SyntaxError.prototype, "SyntaxError"]]);
+function noteLdaptsErrorClasses(m: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(m)) {
+    if (typeof value === "function" && value.prototype instanceof Error && /^[A-Z][A-Za-z0-9]{0,63}$/.test(key)) errorClasses.set(value.prototype, key);
+  }
+}
+export function errorClassName(err: unknown): string {
+  if (!(err instanceof Error)) return "non-error";
+  return errorClasses.get(Object.getPrototypeOf(err) as object) ?? "other";
 }
 
 const LOGIN_MAX = 256;
@@ -230,7 +245,7 @@ class Session {
       paged: { pageSize: 100 }, filter, attributes: [...attributes], explicitBufferAttributes: [...binary] })) {
       this.assertSecure();
       for (const ref of page.searchReferences) {
-        if (references === "partitions" && !isPeoplelessPartitionReference(ref)) throw new IncompleteDirectoryResult();
+        if (references === "partitions" && !isPeoplelessPartitionReference(ref, this.cfg.baseDn)) throw new IncompleteDirectoryResult();
         referencesSkipped++;
       }
       if (entries.length + page.searchEntries.length > cap) throw new TooManyEntries();
@@ -254,18 +269,38 @@ class Session {
 
 /** M-2724: nothing found, but part of the subtree lives elsewhere: absence is not proven. */
 /**
- * M-3993: a continuation reference to one of AD's partitions that never hold user objects: the application partitions
- * DomainDnsZones and ForestDnsZones, and Configuration (with Schema under it). Read from the reference URL's DN
- * (ldap://host/<DN>?…), its first RDN only; anything unparsable is not one of them.
+ * M-3993: a continuation reference to one of AD's naming contexts that never hold user objects, directly under a search
+ * base that is a domain root (only DC= RDNs): DC=DomainDnsZones,<base>, DC=ForestDnsZones,<base>, CN=Configuration,<base>,
+ * or CN=Schema,CN=Configuration,<base>. The whole DN is compared (from the reference URL, ldap://host/<DN>?…), never a
+ * prefix; anything unparsable, escaped, quoted or multi-valued never equals one of them, so a roster read stays incomplete.
  */
-export function isPeoplelessPartitionReference(url: unknown): boolean {
+export function isPeoplelessPartitionReference(url: unknown, baseDn: string): boolean {
   if (typeof url !== "string" || url.length > 4096) return false;
   const m = /^ldaps?:\/\/[^/]*\/([^?]*)/i.exec(url.trim());
   if (!m) return false;
   let dn: string;
   try { dn = decodeURIComponent(m[1]!); } catch { return false; }
-  const first = dn.split(",")[0]!.trim().toLowerCase().replace(/\s*=\s*/, "=");
-  return first === "dc=domaindnszones" || first === "dc=forestdnszones" || first === "cn=configuration" || first === "cn=schema";
+  const ref = plainRdns(dn), base = plainRdns(baseDn);
+  if (!ref || !base || !base.every(rdn => rdn.startsWith("dc="))) return false;
+  const head = ref.slice(0, ref.length - base.length);
+  if (head.length < 1 || !base.every((rdn, i) => ref[head.length + i] === rdn)) return false;
+  const shape = head.join(",");
+  return shape === "dc=domaindnszones" || shape === "dc=forestdnszones" || shape === "cn=configuration" || shape === "cn=schema,cn=configuration";
+}
+/**
+ * A DN as lower-cased `type=value` RDNs, or undefined when a part is not `type=value`. Escapes, quotes and multi-valued
+ * RDNs are left as text: a partition matches only by exact equality with the fixed names and the base RDNs, which never
+ * contain them in the AD naming contexts, so such a DN never matches.
+ */
+function plainRdns(dn: string): string[] | undefined {
+  if (!dn || dn.length > 4096) return undefined;
+  const out: string[] = [];
+  for (const part of dn.split(",")) {
+    const m = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*=\s*(\S(?:.*\S)?)\s*$/.exec(part);
+    if (!m) return undefined;
+    out.push(`${m[1]!.toLowerCase()}=${m[2]!.toLowerCase()}`);
+  }
+  return out;
 }
 class IncompleteDirectoryResult extends Error { constructor() { super("incomplete group result"); this.name = "IncompleteDirectoryResult"; } }
 class TooManyEntries extends Error { constructor() { super("more entries than the cap"); this.name = "TooManyEntries"; } }
@@ -276,6 +311,8 @@ class ServiceBindError extends Error {
     super(`service account bind failed: ${cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)}`); this.name = "ServiceBindError";
   }
 }
+for (const [cls, name] of [[InsecureTransportError, "InsecureTransportError"], [IncompleteDirectoryResult, "IncompleteDirectoryResult"],
+  [TooManyEntries, "TooManyEntries"], [ServiceBindError, "ServiceBindError"]] as const) errorClasses.set(cls.prototype, name);
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ECONNRESET", "EPIPE"]);
 const failureOfOne = (err: unknown): DirectoryFailure | undefined => {
   if (!err || typeof err !== "object") return undefined;
@@ -468,15 +505,15 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
     async readIndexPeople(scope, cap): Promise<IndexPeopleRead> {
       // M-3975: search suggestions only. Every grant, sign-in and check still reads the live directory by immutable id.
       // M-3993: every way this read ends without a list says which step, in the host log (fixed codes; no DN or name).
-      const fail = (step: IndexReadStep, err?: unknown): IndexPeopleRead => {
-        report("index-read", "unknown", undefined, err === undefined ? undefined : directoryFailure(err), step,
-          err === undefined ? undefined : err instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(err.name) ? err.name : "unknown");
-        return { ok: false, reason: "unknown" };
+      const fail = (step: IndexReadStep, err?: unknown, reason: "unknown" | "unsupported" | "too-many" = "unknown"): IndexPeopleRead => {
+        report("index-read", reason, undefined, err === undefined ? undefined : directoryFailure(err), step,
+          err === undefined ? undefined : errorClassName(err));
+        return { ok: false, reason };
       };
       if (closed) return fail("closed");
       if (!Number.isSafeInteger(cap) || cap < 1 || cap > 20_000) return fail("bad-scope");
       const groups = "groups" in scope ? scope.groups : undefined;
-      if (groups && !groupSupport) return { ok: false, reason: "unsupported" };
+      if (groups && !groupSupport) return fail("unsupported", undefined, "unsupported");
       if (groups && (groups.length > 64 || groups.some(key => !key || key.realm !== cfg.realm || !objectIdMatch("ad", key.objectId)))) return fail("bad-scope");
       let service: Session | undefined, expired = false;
       const deadline = setTimeout(() => { expired = true; service?.abort(); }, 120_000); deadline.unref();
@@ -529,7 +566,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         }
         return { ok: true, people: Object.freeze([...people.values()]), missingGroups };
       } catch (err) {
-        if (err instanceof TooManyEntries) return { ok: false, reason: "too-many" };
+        if (err instanceof TooManyEntries) return fail("too-many", undefined, "too-many");
         return fail(expired ? "deadline" : step, err);
       } finally { clearTimeout(deadline); await service?.close(true); }
     },
