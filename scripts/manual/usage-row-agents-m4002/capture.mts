@@ -34,9 +34,12 @@ const roster = [
   { name: "codex-dev", displayName: "Codex dev", backend: "codex" },
   { name: "codex-ops", displayName: "Codex ops", backend: "codex", status: "stopped" },
   { name: "grok-scout", displayName: "Grok scout", backend: "grok" },
-] as const;
+  // Prism on #4659: a crowded login — fifteen agents with long names (twelve shown, then "and 3 more").
+  ...Array.from({ length: 15 }, (_, i) => ({ name: `crowd-${String(i + 1).padStart(2, "0")}`, backend: "codex",
+    displayName: `Customer escalations and refund requests reviewer ${String(i + 1).padStart(2, "0")}`, ...(i % 4 === 1 ? { status: "paused" } : {}) })),
+];
 const PROFILES: Record<string, [string, string]> = { "web-dev": ["claude-code", "team-a"], reviewer: ["claude-code", "team-a"], planner: ["claude-code", "team-b"],
-  "codex-dev": ["codex", "alpha"] };
+  "codex-dev": ["codex", "alpha"], ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`crowd-${String(i + 1).padStart(2, "0")}`, ["codex", "crowd"]])) };
 const fx = await bootFixture({ port: 0, roster: roster as any, classic: true, host: true });
 const fm = fx.fm as any;
 // Each agent's account, in fleet.yaml as Settings writes it (backend_options.<cli>.credential_profile), and loaded again.
@@ -54,7 +57,7 @@ check("every profile written", Object.entries(PROFILES).every(([name, [cli, p]])
 
 const WORDS = { en: { title: "Agents on this account", none: "No agents" }, "zh-TW": { title: "使用這個帳號的 Agent", none: "沒有 Agent" } } as const;
 try {
-  for (const c of matrix("full")) {
+  for (const c of matrix()) {
     const desk = c.device === "desk";
     // Desktop: the usage rail beside the chat (as the user keeps it); a phone: the agent's ⋯ sheet → Usage.
     const { ctx, page, csp } = await fx.page(c, { path: "/ui/chat/web-dev", prefs: { "usage.compact": true }, storage: { agend_usage_rail: desk ? "1" : "0" } });
@@ -73,8 +76,8 @@ try {
         tipInRow: !!mr && mr.right <= row.right + 0.5 && mr.left >= nr.right - 0.5, tapW: tr ? Math.round(tr.width) : 0, tapH: tr ? Math.round(tr.height) : 0 };
     }));
     receipt.pictures.push({ case: c, rows: facts });
-    // Five logins: Claude's default sign-in, team-a, team-b; Codex alpha (its shared row has no running agent: hidden); Grok.
-    check(`${c.device}-${c.theme}-${c.lang}: every login row has the ⓘ`, facts.length === 5 && facts.every(f => f.tip), facts.map(f => [f.name, f.tip]));
+    // Six logins: Claude's default sign-in, team-a, team-b; Codex alpha and crowd (its shared row has no running agent: hidden); Grok.
+    check(`${c.device}-${c.theme}-${c.lang}: every login row has the ⓘ`, facts.length === 6 && facts.every(f => f.tip), facts.map(f => [f.name, f.tip]));
     check(`${c.device}-${c.theme}-${c.lang}: the ⓘ sits after the name, inside the row, the head one line`, facts.every(f => f.tipInRow && f.headH <= 24), facts);
     if (!desk) check(`phone-${c.theme}-${c.lang}: the ⓘ's tap box is 44 px`, facts.every(f => f.tapW >= 44 && f.tapH >= 44), facts.map(f => [f.tapW, f.tapH]));
     await page.screenshot({ path: name("closed"), fullPage: false });
@@ -104,6 +107,25 @@ try {
       // The fixture loads no ClassicBot rooms into the fleet (its rooms' accounts are list_instances' rule, unit-tested).
       check(`${c.device}-${c.lang}: the default row lists General (the shared sign-in)`, dtext!.includes("General") && !dtext!.includes("Web dev"), dtext);
       await page.screenshot({ path: name("default-open"), fullPage: false });
+    }
+    // The crowded login near the window's foot and near its top: the bubble stays in the window, bounded and scrolling
+    // inside when it cannot fit, and a scroll inside it keeps it open.
+    for (const edge of ["end", "start"] as const) {
+      await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+      const crowd = page.locator(".u-crow", { has: page.locator(".u-crow-name", { hasText: /^crowd$/ }) }).first();
+      await crowd.evaluate((r, block) => r.scrollIntoView({ block }), edge); await page.waitForTimeout(200);
+      const cbtn = crowd.locator(".u-agents-tip .info-tip-btn");
+      if (desk) await cbtn.hover(); else await cbtn.tap();
+      await page.waitForTimeout(300);
+      const cb = crowd.locator(".info-tip-body");
+      const fit = await cb.evaluate((b) => { const r = b.getBoundingClientRect(); return { inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+        rows: b.querySelectorAll(".u-agents-row").length, more: b.querySelector(".u-agents-more")?.textContent ?? "", bounded: b.scrollHeight > b.clientHeight + 1, h: Math.round(r.height), vh: innerHeight }; });
+      check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): twelve names and "3 more", inside the window`, fit.inView && fit.rows === 12 && /3/.test(fit.more), fit);
+      await page.screenshot({ path: name(`crowd-${edge === "end" ? "bottom" : "top"}-open`), fullPage: false });
+      if (fit.bounded) {
+        await cb.evaluate((b) => { b.scrollTop = b.scrollHeight; }); await page.waitForTimeout(250);
+        check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): scrolls inside and stays open`, await cb.isVisible() && await cb.evaluate((b) => b.scrollTop > 0));
+      }
     }
     check(`${c.device}-${c.theme}-${c.lang}: no CSP violation`, (await csp()).length === 0, await csp());
     await ctx.close();

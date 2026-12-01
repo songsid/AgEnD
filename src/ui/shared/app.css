@@ -2171,6 +2171,8 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   font-size: var(--fs-xs); line-height: 1.5; font-weight: var(--fw-regular); text-transform: none; letter-spacing: 0; white-space: normal; text-align: left;
   box-shadow: var(--shadow-2); cursor: default; }
 .info-tip-body[hidden] { display: none; }
+/* M-4002: a bubble taller than the room on either side is bounded there and scrolls inside (info-tip.js measures it). */
+.info-tip-body { max-height: var(--tip-max, none); overflow-y: auto; overscroll-behavior: contain; }
 .info-tip-body.above { top: auto; bottom: var(--tip-y); }
 .s-shared .field { container-type: inline-size; }
 .s-shared .field:has(.s-tipbody:not([hidden])) { position: relative; z-index: 5; }

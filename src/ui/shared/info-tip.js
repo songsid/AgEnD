@@ -40,22 +40,37 @@ export function InfoTip({ text, label, cls = "", below = "" }) {
     const v = host && host.getBoundingClientRect ? host.getBoundingClientRect() : r;
     const above = !!h && v.bottom + 120 > h;
     const width = Math.min(BUBBLE_MAX, w - 16);
-    setAt({ x: Math.round(Math.max(8, Math.min(r.left - 8, w - width - 8))), y: Math.round(above ? h - v.top + 6 : v.bottom + 6), above });
+    setAt({ x: Math.round(Math.max(8, Math.min(r.left - 8, w - width - 8))), y: Math.round(above ? h - v.top + 6 : v.bottom + 6), above,
+      top: v.top, bottom: v.bottom });
   };
   const stay = () => { if (leaving.current) { clearTimeout(leaving.current); leaving.current = null; } };
   const hide = () => { stay(); setAt(null); setPinned(false); };
   useEffect(() => () => stay(), []);
   useLayoutEffect(() => {
     const b = bubble.current;
-    if (b && b.style && at) { b.style.setProperty("--tip-x", `${at.x}px`); b.style.setProperty("--tip-y", `${at.y}px`); }
+    if (!b || !b.style || !at) return;
+    b.style.setProperty("--tip-x", `${at.x}px`); b.style.setProperty("--tip-y", `${at.y}px`);
+    if (at.max) b.style.setProperty("--tip-max", `${at.max}px`); else if (b.style.removeProperty) b.style.removeProperty("--tip-max");
+    // M-4002 (Prism on #4659): placed, its real height decides — below when it fits, else above when that fits, else the
+    // roomier side with its height bounded there (it scrolls inside; a scroll in it never closes it).
+    if (at.measured) return;
+    const tall = b.offsetHeight || 0, h = (typeof window !== "undefined" && window.innerHeight) || 0;
+    if (!tall || !h || typeof at.top !== "number") return;
+    const roomBelow = h - at.bottom - 14, roomAbove = at.top - 14;
+    const fitsBelow = tall <= roomBelow, fitsAbove = tall <= roomAbove;
+    const above = at.above ? (fitsAbove || (!fitsBelow && roomAbove >= roomBelow)) : (!fitsBelow && (fitsAbove || roomAbove > roomBelow));
+    const max = (above ? fitsAbove : fitsBelow) ? 0 : Math.max(48, Math.floor(above ? roomAbove : roomBelow));
+    setAt({ ...at, above, y: Math.round(above ? h - at.top + 6 : at.bottom + 6), max, measured: true });
   }, [at]);
   useEffect(() => {
     if (!at) return undefined;
     // Esc closes this bubble only: a dialog it sits in stays open (a native <dialog> cancels on the key's default action).
     const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); hide(); } };
     const away = (e) => { if (wrap.current && !wrap.current.contains(e.target)) hide(); };
-    document.addEventListener("keydown", esc, true); document.addEventListener("click", away); window.addEventListener("scroll", hide, true);
-    return () => { document.removeEventListener("keydown", esc, true); document.removeEventListener("click", away); window.removeEventListener("scroll", hide, true); };
+    // A scroll elsewhere moves the ⓘ away from its bubble: close. A scroll inside a bounded bubble is reading it.
+    const scrolled = (e) => { if (!(bubble.current && e && e.target && typeof bubble.current.contains === "function" && bubble.current.contains(e.target))) hide(); };
+    document.addEventListener("keydown", esc, true); document.addEventListener("click", away); window.addEventListener("scroll", scrolled, true);
+    return () => { document.removeEventListener("keydown", esc, true); document.removeEventListener("click", away); window.removeEventListener("scroll", scrolled, true); };
   }, [!!at]);
   // A hover shows it unless the screen says it has none (a phone's tap also sends a mouseenter; the tap then pins it).
   const canHover = () => typeof matchMedia !== "function" || !matchMedia("(hover: none)").matches;
