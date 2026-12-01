@@ -102,10 +102,11 @@ export const INSTALLABLE_CLIS = Object.freeze({
   // M-3930 (later): 1.5.20, the windows_amd64 manifest read 2026-11-29 (version 1.5.20, this url, this sha512): the file is 246657264 bytes (the bucket's
   // stored length) with that sha512, and Get-AuthenticodeSignature says Valid, CN=Google LLC, O=Google LLC.
   // Signer policy remains Google LLC and is enforced at install; this ledger sync did not execute a Windows binary.
+  // December 1: the 1.5.21 Windows x64 download matched the vendor manifest SHA-512.
   antigravity: {
-    id: "antigravity", kind: "download", version: "1.5.20",
-    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.20-6722198040346624/windows-x64/cli_windows_x64.exe", bytes: 246657264,
-    sha512: "6211afaf34960ef8b25650297d160362e1cc3fdab13747f84da1c33f32869a44165666f3fdbf813dc11796fcb9bbe7f7c0eac43d1ccee535bce86b95d0ad3fc5",
+    id: "antigravity", kind: "download", version: "1.5.21",
+    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-6662629461196800/windows-x64/cli_windows_x64.exe", bytes: 248598808,
+    sha512: "39731149b54eec4c838e4786edcf3461b33ab686a76485acae328b06f4fadf1c9f95b82c8f7711b7c00b14768e8b411a30ade029e432e89925fce5f1d8720e91",
     native: { path: "agy.exe", signer: { cn: "Google LLC", o: "Google LLC" } },
   },
   // AGEND-133 (#3521): OpenCode — npm `opencode-ai` (published from GitHub Actions by npm trusted publishing) and its per-platform packages. npm installs BOTH Windows x64
