@@ -715,6 +715,9 @@ export function focusMyRooms(roomId, tries = 8) {
       const open = document.getElementById("sbOpen");
       const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
       if (!homeList && shown(open) && open.tagName === "BUTTON") open.click();   // no list on the page: open the drawer
+      // The sidebar's filter (its own Clear button), or the older list's search box.
+      const clear = [...document.querySelectorAll(".v-filter-box .v-filter-clear")].find(shown);
+      if (clear) clear.click();
       const filter = [...document.querySelectorAll(".hub-search input")].find((x) => x.value && shown(x));
       if (filter) { filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
     }

@@ -296,4 +296,14 @@ describe("M-4052 (Prism on #4687, round 2): focusMyRooms picks the copy the pers
     hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
     expect(input.value).toBe(""); expect(pg.document.activeElement).toBe(rowOf(side, "r1"));
   });
+  it("the sidebar's own filter is cleared with its Clear button", async () => {
+    const pg = page(); mounted.push(pg);
+    const side = build(pg, "hub-side-rooms", ["other"], true);
+    const box = pg.document.createElement("label"); box.setAttribute("class", "v-filter-box");
+    const clear = pg.document.createElement("button") as any; clear.setAttribute("class", "icon-btn v-filter-clear"); clear.checkVisibility = () => true;
+    clear.addEventListener("click", () => { const li = pg.document.createElement("li"); li.setAttribute("data-room", "r1"); const a = pg.document.createElement("a") as any; a.checkVisibility = () => true; li.appendChild(a); side.appendChild(li); });
+    box.appendChild(clear); pg.document.body.appendChild(box);
+    hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
+    expect(pg.document.activeElement).toBe(rowOf(side, "r1"));
+  });
 });
