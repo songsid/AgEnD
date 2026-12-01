@@ -15,6 +15,8 @@ Install Windows Node.js and sign in to the supported CLI as the Windows user who
 3. For the manual ZIP route, download the offered ZIP, extract it on Windows and start `connect-agend.bat`. Enter the one-time pairing code at the prompt. Compare the fingerprint in the Runtime window with the one in **Settings → Runtime** before approving that computer. Refuse an unexpected request.
 4. Select the connected computer's card, refresh its CLI inventory, then choose that computer when setting up an agent. Its working folder and any named account stay on that PC. Offline cards show the last inventory; reconnect before dispatching work.
 
+![Manual pairing request showing the example Windows computer and the fingerprint to compare with its terminal.](../website/public/assets/windows-runtime/approval.en.png)
+
 ## Update, recover or revoke
 
 Managed one-line installs check the paired Fleet for Runtime updates. They verify the bundle and wait for the Runtime to be idle. A failure before activation restores the previous verified code. Check **Update failed** and **Needs you** before retrying. ZIP or unmanaged installations may require the reinstall command from the machine card. Preserve the existing profile folder so the repaired runner can use its existing pairing.
