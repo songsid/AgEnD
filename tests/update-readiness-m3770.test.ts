@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { procUidBy } from "../src/update-readiness-host.js";
 import { mergePreflight, preflightAllows, preflightClass, preflightRefusal, runUpdatePreflight, summarize, type PreflightCheck, type ReadinessDeps } from "../src/update-readiness.js";
 import { setLocale, t } from "../src/locale.js";
-import { renderSystemdUnit } from "../src/service-installer.js";
+import { renderLaunchdPlist, renderSystemdUnit } from "../src/service-installer.js";
 
 const PREFIX = "/home/u/.nvm/versions/node/v22.14.0";
 const ROOT = `${PREFIX}/lib/node_modules`;
@@ -199,6 +199,40 @@ describe("M-3770 P3: the service brings it back", () => {
     expect(mac.runs).toContain("launchctl print gui/1000/com.agend.fleet");
     const hand = rig({ platform: "darwin", env: { PATH: `${PREFIX}/bin` } });
     expect(byId(await runUpdatePreflight({}, hand.d), "P3")).toMatchObject({ ok: false, code: "not-service" });
+  });
+
+  it("M-4011: a Background plist (a headless Hub) is looked up in user/<uid>; a GUI plist stays in gui/<uid>", async () => {
+    const plist = "/home/u/Library/LaunchAgents/com.agend.fleet.plist";
+    const render = (background: boolean) => renderLaunchdPlist({ label: "com.agend.fleet", nodePath: `${PREFIX}/bin/node`, execPath: BIN_TARGET, path: `${PREFIX}/bin:/usr/bin`,
+      workingDirectory: "/home/u/.agend", logPath: "/home/u/.agend/fleet.log", isRoot: false, ...(background ? { launchdSessionType: "Background" as const } : {}) });
+    // launchctl knows the job in ONE domain only: the other one answers 113 (no such service), as launchd does.
+    const onlyIn = (domain: string, text: string) => {
+      const r = rig({ platform: "darwin", env: { PATH: `${PREFIX}/bin`, XPC_SERVICE_NAME: "com.agend.fleet" }, texts: { [plist]: text } });
+      const run = r.d.run;
+      r.d.run = async (cmd, args, ms, env) => (cmd === "launchctl"
+        ? (r.runs.push([cmd, ...args].join(" ")), args[1] === `${domain}/1000/com.agend.fleet` ? { status: 0, stdout: `${domain}/1000/com.agend.fleet = {\n\tstate = running\n\tpid = 812\n}\n`, stderr: "" } : { status: 113, stdout: "", stderr: "Could not find service" })
+        : run(cmd, args, ms, env));
+      return r;
+    };
+    expect(render(true)).toContain("<key>LimitLoadToSessionType</key>");
+    const hub = onlyIn("user", render(true));
+    const p = await runUpdatePreflight({ localOnly: true }, hub.d);
+    expect([byId(p, "P3"), p.class]).toEqual([{ id: "P3", ok: true }, "self"]);
+    expect(hub.runs).toContain("launchctl print user/1000/com.agend.fleet");
+    // Control: a GUI plist is looked up in gui/<uid>, and a GUI job is not found by looking in user/<uid>.
+    const gui = onlyIn("gui", render(false));
+    expect(byId(await runUpdatePreflight({ localOnly: true }, gui.d), "P3")).toEqual({ id: "P3", ok: true });
+    expect(gui.runs).toContain("launchctl print gui/1000/com.agend.fleet");
+    const guiJobBackgroundPlist = await runUpdatePreflight({ localOnly: true }, onlyIn("gui", render(true)).d);
+    expect([byId(guiJobBackgroundPlist, "P3"), guiJobBackgroundPlist.class]).toEqual([{ id: "P3", ok: false, code: "service-unknown" }, "admin-only"]);
+    // No plist readable: gui/<uid>, as before. A plist whose session type is ambiguous proves nothing.
+    const none = rig({ platform: "darwin", env: { PATH: `${PREFIX}/bin`, XPC_SERVICE_NAME: "com.agend.fleet" } });
+    expect(byId(await runUpdatePreflight({ localOnly: true }, none.d), "P3")).toEqual({ id: "P3", ok: true });
+    expect(none.runs).toContain("launchctl print gui/1000/com.agend.fleet");
+    const twice = render(true).replace("<key>LimitLoadToSessionType</key>", "<key>LimitLoadToSessionType</key>\n    <string>Aqua</string>\n    <key>LimitLoadToSessionType</key>");
+    const ambiguous = onlyIn("user", twice);
+    expect(byId(await runUpdatePreflight({ localOnly: true }, ambiguous.d), "P3")).toEqual({ id: "P3", ok: false, code: "service-unknown" });
+    expect(ambiguous.runs.some(r => r.startsWith("launchctl"))).toBe(false);
   });
 
   // Prism #4483 (2): a service that can't be proven is never a passing P3, and never self or unattended.
