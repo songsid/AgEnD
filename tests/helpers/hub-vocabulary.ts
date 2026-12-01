@@ -35,8 +35,9 @@ export const SHARED: { file: string; hub: (s: UiString) => boolean }[] = [
 ];
 // Network links (not the Fleet–Hub relationship), and 公開連結 — the public-link feature's own name, not "publish".
 const ZH_NETWORK = /網路連線|目錄連線|服務連線|測試連線|重新連線|連線中斷|AD 連線|離線|公開連結/g;
-const ZH_ALWAYS = /手動配對碼|一次性配對碼|同仁連線連結|組織帳號|例外邀請|公開|連線/;   // M-2957: 例外邀請 → 個別邀請
-const EN_ALWAYS = /one-time pairing code|manual pairing code|invitation exceptions?|connection exceptions?|\bexposures?\b|\bexpose[ds]?\b|organisation|\bHub admin\b(?!istrator)/i;   // M-2957: → individual invitation
+// M-4040 (user 12-01, hmsg-709946d3): 組織帳號 / 成員 / 組織目錄 replace 公司帳號 / 同仁 / 公司目錄, so the old words are the banned ones now.
+const ZH_ALWAYS = /手動配對碼|一次性配對碼|同仁連線連結|公司帳號|公司目錄|同仁|例外邀請|公開|連線/;   // M-2957: 例外邀請 → 個別邀請
+const EN_ALWAYS = /one-time pairing code|manual pairing code|invitation exceptions?|connection exceptions?|\bexposures?\b|\bexpose[ds]?\b|organisation|\bHub admin\b(?!istrator)|\bcompany (?:account|directory|sign-in|link)s?\b|\bcolleagues?\b/i;   // M-2957: → individual invitation
 
 const isRoomModule = (file: string) => ROOM_MODULES.includes(file) || /(?:^|\/)hub-room[^/]*\.js$/.test(file);
 

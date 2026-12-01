@@ -376,7 +376,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     await until(() => pg.root.querySelector(".hub-signin [role=alert]"));
     expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work.");
     // The lead says what is true now: the Hub keeps nothing; the browser may offer to save.
-    expect(pg.root.querySelector(".hub-signin-lead")!.textContent).toBe("Use your company account. The Hub checks your password with the directory and never keeps it; your browser may offer to save it for you.");
+    expect(pg.root.querySelector(".hub-signin-lead")!.textContent).toBe("Use your organization account. The Hub checks your password with the directory and never keeps it; your browser may offer to save it for you.");
   });
   it("M-3563: no Credential Management API (Firefox, Safari): signing in works as before, nothing thrown", async () => {
     expect(() => hubPanel.rememberLogin("alex", "pw")).not.toThrow();

@@ -9,7 +9,7 @@ register("hubChat", {
     navSearch: "Search", notices: "Notices", noticesTitle: "Notices", noNotices: "No security notices", noticesLead: "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it.", settings: "Settings", signedIn: "Signed in", signOut: "Sign out",
     // M-3190: the chat launcher (新對話, or 對話 with nothing to open)
     launchTitle: "Who do you want to talk to today?", launchOwner: "Owner: {0}", launchInRoom: "In #{0}", launchGo: "Chat →", launchFilter: "Filter agents",
-    launchNone: "No agent has been shared with you directly yet", launchNoneHint: "Ask a colleague to share one with you in My agents, or go into a room on the left and work with its agents.",
+    launchNone: "No agent has been shared with you directly yet", launchNoneHint: "Ask a member to share one with you in My agents, or go into a room on the left and work with its agents.",
     launchNewRoom: "New room", launchShare: "Share my agent", launchNoMatch: "No agent matches.",
     chats: "Chats", newChat: "New chat", search: "Search chats", noChats: "No chats yet", noChatsHint: "Start one with New chat: it lists the agents someone allowed you to ask.",
     noMatch: "No chat matches.", waiting: "Waiting for an answer", represents: "Answers for {0}",

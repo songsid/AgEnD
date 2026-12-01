@@ -53,7 +53,7 @@ register("hubGroups", {
     deniedPerson: "Your Hub administrator has excluded your account from this.", suspended: "Paused by your Hub administrator.",
     publishNot: "Sharing agents is not included in your access.",
     // M-3190: the chat launcher's frame and 我的 Agent → My fleets
-    readyBanner: "Your Hub is ready: create a pairing code to invite colleagues, or set up the room assistant →", readyGo: "Open Administration", readyDismiss: "Dismiss",
+    readyBanner: "Your Hub is ready: create a pairing code to invite members, or set up the room assistant →", readyGo: "Open Administration", readyDismiss: "Dismiss",
     footFleets: "{0} fleets connected ({1})", listSep: ", ", footManage: "Manage in My agents →", footNone: "Want to share agents from your own AgEnD?", footConnect: "Connect a fleet in My agents →",
     fleetsTitle: "My fleets", connectCount: "{0} of {1}", fleetMenu: "Fleet {0}", connectAnother: "+ Connect another fleet",
     copy: "Copy", copied: "Copied", copyFailed: "Copy failed. Select the address and copy it.",

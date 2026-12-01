@@ -1,7 +1,7 @@
 /**
  * Hub UX U3 (spec 1.4, A-L14): one vocabulary. Every string the listed UI modules register is read from the source
  * (tests/helpers/ui-dictionaries.ts — nothing executed, nothing skipped) and checked against the banned terms:
- *   zh: 配對, 連線, 公開, 組織帳號, 手動配對碼, 一次性配對碼, 同仁連線連結
+ *   zh: 配對, 連線, 公開, 公司帳號 / 公司目錄 / 同仁 (M-4040: 組織帳號 / 組織目錄 / 成員 now), 手動配對碼, 一次性配對碼, 同仁連線連結
  *   EN: pair, exposure, expose, organisation, "Hub admin", "one-time / manual pairing code"
  * Allowed: the legacy path's own name — 配對碼 / "pairing code(s)" (the 1.4 table), network-connection phrases (網路連線,
  * 目錄連線, 服務連線, 測試連線, 重新連線, 連線中斷, 離線), and 配對 / pair inside the pairing-code path's own keys, named below.
@@ -65,7 +65,10 @@ describe("U3: one vocabulary across the Hub and Fleet Hub strings (A-L14)", () =
   it("A-L14: the gate fires when a banned term is put back — each class once", () => {
     const s = (lang: string, text: string, key = "anything"): UiString => ({ file: "x", ns: "hub", lang, key, text });
     expect(offences(s("zh-TW", "我的公開 Agent"))).toEqual(["公開"]);
-    expect(offences(s("zh-TW", "請使用組織帳號登入。"))).toEqual(["組織帳號"]);
+    expect(offences(s("zh-TW", "請使用公司帳號登入。"))).toEqual(["公司帳號"]);
+    expect(offences(s("zh-TW", "請使用組織帳號登入。"))).toEqual([]);                         // M-4040: the user's word
+    expect(offences(s("en", "Sign in with company account"))).toEqual(["company account"]);
+    expect(offences(s("en", "Let colleagues join"))).toEqual(["colleagues"]);
     expect(offences(s("zh-TW", "已配對的 Fleet"))).toEqual(["配對"]);
     expect(offences(s("zh-TW", "連線到 Hub"))).toEqual(["連線"]);
     expect(offences(s("zh-TW", "請輸入手動配對碼"))).toEqual(["手動配對碼"]);
