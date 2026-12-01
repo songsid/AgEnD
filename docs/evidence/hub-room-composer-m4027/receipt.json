@@ -1,5 +1,5 @@
 {
-  "sourceHead": "9866f9446c29390bc3e14082e56bba9af2481516",
+  "sourceHead": "cf7f9480ac8ae7fc5d82be2facd8e043b789f486",
   "baseRef": "7dd9dde29c9dd9c2c3a2fa59c506927eaf667ee5",
   "dirty": [],
   "checks": [
@@ -8,7 +8,7 @@
       "ok": true
     },
     {
-      "name": "desk-en-light-before: the IME's keys moved or closed the menu (the bug)",
+      "name": "desk-en-light-before: the IME's ArrowDown or 229 Enter moved the highlight or picked a member (the bug)",
       "ok": true
     },
     {
@@ -24,7 +24,15 @@
       "ok": true
     },
     {
-      "name": "desk-en-light-after: the IME's keys left the menu alone: \"@\" with @All agents still highlighted",
+      "name": "desk-en-light-after: composing \"Alex\": the text stays and @All agents stays highlighted through the IME's keys",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: after the composition the menu narrows to \"Alex\" (5 shown)",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: …and Enter picks the member it highlights (@spec-writer)",
       "ok": true
     },
     {
@@ -36,7 +44,7 @@
       "ok": true
     },
     {
-      "name": "phone-zh-TW-dark-before: the IME's keys moved or closed the menu (the bug)",
+      "name": "phone-zh-TW-dark-before: the IME's ArrowDown or 229 Enter moved the highlight or picked a member (the bug)",
       "ok": true
     },
     {
@@ -52,7 +60,15 @@
       "ok": true
     },
     {
-      "name": "phone-zh-TW-dark-after: the IME's keys left the menu alone: \"@\" with @所有 Agent still highlighted",
+      "name": "phone-zh-TW-dark-after: composing \"同事\": the text stays and @所有 Agent stays highlighted through the IME's keys",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: after the composition the menu narrows to \"同事\" (5 shown)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: …and Enter picks the member it highlights (@spec-writer)",
       "ok": true
     },
     {
@@ -66,33 +82,57 @@
       "sha256": "baac5df886ce026df724161b9a1a5164e2aba90eec1bcbce6174e82eb2368360"
     },
     {
-      "path": "m4027-desk-en-light-before-2-ime.png",
-      "sha256": "e6c3ad34aa82a64ab59e9924be56ee6aa175aa761326920366798a7c28093388"
+      "path": "m4027-desk-en-light-before-2-ime-arrowdown.png",
+      "sha256": "eb7cb4a503dd37033cd2dcb6ddde2842c8ce264d278449747483073c6b678a6a"
+    },
+    {
+      "path": "m4027-desk-en-light-before-3-ime-229-enter.png",
+      "sha256": "99ea8eda764920260e926d89f530a2e076cd3b6eb3629a3c8bc731297169f585"
     },
     {
       "path": "m4027-desk-en-light-after-1-retry.png",
       "sha256": "94120b29e0c0546f6cb38425faaf9c63980406440488b8315906963666ef82a0"
     },
     {
-      "path": "m4027-desk-en-light-after-2-ime.png",
-      "sha256": "60fde40ca0e432cf9f3d4f67ac28e74228cc74c9e7bf60b5de94751f3f902e52"
+      "path": "m4027-desk-en-light-after-2-ime-arrowdown.png",
+      "sha256": "bbd2e692ea3561fa085fe8d12381eabf7336586a33f7fadda88d71202003b679"
+    },
+    {
+      "path": "m4027-desk-en-light-after-3-ime-229-enter.png",
+      "sha256": "bbd2e692ea3561fa085fe8d12381eabf7336586a33f7fadda88d71202003b679"
+    },
+    {
+      "path": "m4027-desk-en-light-after-4-picked.png",
+      "sha256": "61777e5e35c1e156bbfaaeac96f093edf78afca0df18b779b7b3acdbdc5e22e3"
     },
     {
       "path": "m4027-phone-zh-TW-dark-before-1-retry.png",
       "sha256": "039457299560eaf40f145a2a42a6271cb279066406dc6e13c0ce7ed28e26f6b9"
     },
     {
-      "path": "m4027-phone-zh-TW-dark-before-2-ime.png",
-      "sha256": "bd61f6206c1b50761f90318aaa5bf8dbbcf775302a4c9d4afd1398f9a88d9ae5"
+      "path": "m4027-phone-zh-TW-dark-before-2-ime-arrowdown.png",
+      "sha256": "352ae6fa81596dbd6652d4af4b56ee0a26422c47455b2b89bba081f6e3c62b8c"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-before-3-ime-229-enter.png",
+      "sha256": "d358330f33f658a2cf97c24c158110407c1594bcb09de1810b2c741a46b3e288"
     },
     {
       "path": "m4027-phone-zh-TW-dark-after-1-retry.png",
       "sha256": "4a07833319ce13e4982e66ced46658a25b444c247e0474c0c0611f0607be12fe"
     },
     {
-      "path": "m4027-phone-zh-TW-dark-after-2-ime.png",
-      "sha256": "5b26dff14329e2835a739a0a8a8f2ee7a9c42b5f1c35f01510a55c3127adab8a"
+      "path": "m4027-phone-zh-TW-dark-after-2-ime-arrowdown.png",
+      "sha256": "e373ecc070594ae99e6bcccacc03fbd825c7e9558e731e94c6c1ed4f2289829d"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-after-3-ime-229-enter.png",
+      "sha256": "e373ecc070594ae99e6bcccacc03fbd825c7e9558e731e94c6c1ed4f2289829d"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-after-4-picked.png",
+      "sha256": "9912d7b2e34e525aacc101da5630b3fdc7ce3f7344c7321a8741828d13d6c05d"
     }
   ],
-  "summary": "14/14"
+  "summary": "18/18"
 }
