@@ -95,7 +95,7 @@ describe("M-4027: Retry of an unchanged draft reuses its key", () => {
 describe("M-4027: files are part of the post a key stands for", () => {
   it("the same words with other files after a lost answer are a different post: a new key", async () => {
     const posts: any[] = [];
-    let loseNext = true, uploads = 0;
+    let lose = 2, uploads = 0;
     const fileId = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
     const json = (body: unknown) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
     const { pg, box } = await roomPage("room-rd", (url, init, fx) => {
@@ -108,8 +108,8 @@ describe("M-4027: files are part of the post a key stands for", () => {
       }
       if (init.method !== "POST" || !/\/hub\/v1\/rooms\/room-rd\/messages$/.test(url)) return null;
       posts.push(JSON.parse(init.body));
-      if (!loseNext) return null;
-      loseNext = false;
+      if (lose <= 0) return null;
+      lose--;
       return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();
     });
     const paste = (name: string) => fire(box, "paste", { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" })], getData: () => "" } });
@@ -126,6 +126,12 @@ describe("M-4027: files are part of the post a key stands for", () => {
     await until(() => posts.length === 2);
     expect(posts[1].files).toEqual([fileId(1), fileId(2)]);
     expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+    // Prism #4676 (1): that answer is lost too; Retry repeats the second try's key with its files, never the first's.
+    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
+    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
+    await until(() => posts.length === 3);
+    expect(posts.map((x) => x.idempotencyKey)).toEqual([posts[0].idempotencyKey, posts[1].idempotencyKey, posts[1].idempotencyKey]);
+    expect(posts[2].files).toEqual([fileId(1), fileId(2)]);
   });
 });
 
@@ -152,5 +158,39 @@ describe("M-4037: the @ menu leaves an IME's keys alone", () => {
     expect(chosen()).toBe("@Room assistant");
     fire(box, "keydown", { key: "Enter" }); await settle(5);
     expect(box.value).toBe("@Room assistant ");
+  });
+});
+
+describe("Prism #4676: mixed versions and a stream that was faster than the answer", () => {
+  it("(2) the room page imports nothing new from the composer, so it still links against an older composer a tab kept", async () => {
+    const { readFileSync } = await import("node:fs");
+    const thread = readFileSync("src/ui/hub-room-thread.js", "utf8");
+    const imports = [...thread.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/hub-room-composer\.js"/g)].map((m) => m[1]!.split(",").map((x) => x.trim()).filter(Boolean));
+    // The exports every released composer has had since rooms shipped: the page may import only these.
+    expect(imports.flat()).toEqual(["RoomComposer"]);
+    expect(thread).not.toMatch(/import\([^)]*hub-room-composer/);   // not lazily either
+  });
+
+  it("(3) the stream delivered the first try, its answer was lost: Retry draws no second copy while it waits", async () => {
+    let release!: () => void;
+    let n = 0;
+    const { pg, fx, box } = await roomPage("room-rd", (url, init, fx) => {
+      if (init.method !== "POST" || !/\/hub\/v1\/rooms\/room-rd\/messages$/.test(url)) return null;
+      n++;
+      if (n === 1) return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();   // stored and streamed; answer lost
+      return (async () => { await new Promise<void>((done) => { release = done; }); return fx.fetch(url, init); })();
+    });
+    const shown = () => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].filter((m: any) => m.textContent.includes("Sample status line")).length;
+    await type(box, "Sample status line");
+    fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
+    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
+    await until(() => shown() === 1);                                 // the stream's copy of the stored post
+    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
+    await until(() => n === 2);
+    for (let i = 0; i < 10; i++) { await settle(3); expect(shown()).toBe(1); }   // while the retry is out
+    release();
+    await until(() => !pg.root.querySelector(".hub-room-page p.err"));
+    expect(shown()).toBe(1);
+    expect(fx.rooms.find((r: any) => r.id === "room-rd")!.messages.filter((m: any) => m.text === "Sample status line")).toHaveLength(1);
   });
 });

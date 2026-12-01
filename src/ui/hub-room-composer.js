@@ -261,7 +261,8 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
     const idempotencyKey = retryOf.current?.draft === draft ? retryOf.current.key : newPostKey();
     const r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey });
     setBusy(false);
-    retryOf.current = !r.ok && retryable(r) ? { draft, key: idempotencyKey } : null;
+    // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
+    retryOf.current = !r.ok && retryable(r) ? { draft, key: typeof r.sentKey === "string" ? r.sentKey : idempotencyKey } : null;
     if (!r.ok) {
       if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
       setMsg({ text: refusalText(r), retry: retryable(r) });

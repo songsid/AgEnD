@@ -25,7 +25,7 @@ import "./hub-strings.js";
 import { firstCharacter } from "/assets/instance-nav.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
-import { RoomComposer, newPostKey } from "./hub-room-composer.js";
+import { RoomComposer } from "./hub-room-composer.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { useStore } from "/assets/app-store.js";
 import { notifyStore, notifySupport } from "/assets/app-needs.js";
@@ -56,6 +56,16 @@ linkRoomsU2Css();   // M-3127: the reaction chips and picker are drawn from hub-
  * a Hub page has no Fleet module to share it with.
  */
 const WIDE_KEY = "agend_hub_chat_wide";
+/**
+ * M-4027: a new post's idempotency key (the Hub takes a UUID). Kept here, not imported: a tab that retains an older
+ * hub-room-composer.js must still link this module (Prism #4676), so this file imports nothing new from it.
+ */
+const freshPostKey = () => {
+  if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const b = new Uint8Array(16); globalThis.crypto.getRandomValues(b); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
 export function hubChatWide() { try { return localStorage.getItem(WIDE_KEY) === "on"; } catch { return false; } }
 function setHubChatWide(on) { try { if (on) localStorage.setItem(WIDE_KEY, "on"); else localStorage.removeItem(WIDE_KEY); } catch { /* this tab only */ } }
 /** The Fleet chat's narrow screen (panel-chat.js narrowScreen): no 「全寬」 there — the column is the screen's already. */
@@ -361,7 +371,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         : (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9-]/g, "");
       // M-3951: my message shows at once, as the Fleet chat's does: in a 1:1 with its ◷ until the Hub's copy replaces it.
       // Files keep today's path (their chips stay in the composer until the Hub has them).
-      const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = !files?.length && !!text && !!me;
+      // Prism #4676 (3): a retry whose first try the stream already delivered (only its answer was lost) draws nothing new.
+      const confirmed = st.messages.some((m) => m.idempotencyKey === idempotencyKey && !m.id.startsWith("local:"));
+      const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = !files?.length && !!text && !!me && !confirmed;
       if (draws) { st.messages.push({ id: local, roomId, at: Date.now(), author: { kind: "person", id: me, name: "" }, text, mentions, idempotencyKey,
         ...(replyTo ? { replyTo } : {}), ...(st.detail?.room?.kind === "direct" ? { receiptStage: "queued" } : {}) }); changed(); }
       let r;
@@ -374,7 +386,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       // The stream's copy, when it came first, is at least as new as the send's answer (its stage may already be ✓).
       if (ok && sent && !st.messages.some((m) => m.id === sent.id)) upsert(sent);
       if (draws || (ok && sent)) changed();
-      return r;
+      // M-4027: the key this send carried (a retry must repeat the key of exactly what it sends).
+      return r && typeof r === "object" ? { ...r, sentKey: idempotencyKey } : r;
     },
     older, findQuoted,
     /**
@@ -567,7 +580,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     if (filesRef.current.some((f) => f.state === "uploading")) { setFileMsg(hf("waitUpload")); return { ok: false, code: "uploading" }; }
     const chosen = filesRef.current.filter((f) => f.state === "ready");
     const files = chosen.map((f) => f.id).join(",");
-    if (opts.idempotencyKey && keyFiles.current?.key === opts.idempotencyKey && keyFiles.current.files !== files) opts = { ...opts, idempotencyKey: newPostKey() };
+    if (opts.idempotencyKey && keyFiles.current?.key === opts.idempotencyKey && keyFiles.current.files !== files) opts = { ...opts, idempotencyKey: freshPostKey() };
     keyFiles.current = opts.idempotencyKey ? { key: opts.idempotencyKey, files } : null;
     const r = await store.send(text, { ...opts, ...(chosen.length ? { files: chosen.map((f) => f.id) } : {}) });
     if (r?.ok && chosen.length) { const sent = new Set(chosen.map((f) => f.key)); setFiles(filesRef.current.filter((f) => !sent.has(f.key))); }
