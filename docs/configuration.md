@@ -794,3 +794,5 @@ A private `quota-notices.json` reserves account/window/threshold dispatches befo
 Reminders need a readable fresh usage row and a ready General/Notices or selected topic target. The old CLI running-low line is not a fallback when those are unavailable. If dispatch state is corrupt or unreadable, restore a valid backup and restart AgEnD; do not delete it to retry a possibly submitted reminder. The warning is logged and reminders remain held until recovery.
 
 Only low-quota reminders are configurable. Hard exhausted/blocked CLI messages, per-agent pause and auto-continue state, and the existing quota verification/history fences remain active.
+
+[Update the Fleet, inspect usage and manage AI accounts](fleet-operations.md)

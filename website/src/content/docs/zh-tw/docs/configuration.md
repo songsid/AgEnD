@@ -274,7 +274,9 @@ instances:
 
 指到同一個 profile 的 instance 共用一個登入。Instance 未自行設定 `credential_profile` 時會繼承 fleet 預設；只有有效值為空或未設時，才使用共用登入且不建立 profile 目錄。Profile 放在 `~/.agend/credential-profiles/<backend>/<profile>`。已保存的憑證放在主機私有的保存區，在**設定 → AI 帳號與金鑰 → 帳號**管理；它們的用量列不顯示訂閱額度表。
 
-每個 profile 先登入一次：
+可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
+
+[更新 Fleet、查看用量與管理 AI 帳號](../fleet-operations/)。
 
 | 後端 | 怎麼登入 |
 |---|---|

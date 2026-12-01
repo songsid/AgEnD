@@ -274,7 +274,9 @@ instances:
 
 Instances naming the same profile share a login. An instance without its own `credential_profile` inherits the fleet default. Only an effective empty/unset profile uses the shared login without creating a profile directory. Profiles live under `~/.agend/credential-profiles/<backend>/<profile>`. Saved (managed) credentials are kept in a private host store and managed in **Settings → AI accounts & keys → Accounts**; their usage rows show no subscription meters.
 
-Log a profile in once:
+In **Settings → AI accounts & keys → Accounts**, select the named account and choose **Connect**. The host commands below are alternatives where offered.
+
+[Update the Fleet, inspect usage and manage AI accounts](../fleet-operations/).
 
 | Backend | How |
 |---|---|
