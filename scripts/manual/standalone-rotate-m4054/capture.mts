@@ -106,11 +106,13 @@ try {
         await page.waitForTimeout(500);
         // The whole composer box (its border and corners), not only the text area inside it.
         const g = await page.evaluate(() => { const b = document.querySelector(".composer-box")!.getBoundingClientRect(), t = document.getElementById("msgIn") as HTMLTextAreaElement;
-          return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), scrollTop: Math.round(t.scrollTop), room: t.scrollHeight - t.clientHeight, kb: (window as any).__kbTop(), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }; });
+          const r = t.getBoundingClientRect();
+          return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), textTop: Math.round(r.top), textBottom: Math.round(r.bottom), scrollTop: Math.round(t.scrollTop), room: t.scrollHeight - t.clientHeight, kb: (window as any).__kbTop(), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }; });
         check(`${tag} ${where}: the long draft's box is inside the view above the keyboard, and scrolls`, g.top >= 0 && g.bottom <= g.kb && g.room > 0 && g.scrollTop > 0, g);
         await page.screenshot({ path: shot(`6-${where}-long-draft-end`) });
-        await drag(Math.round(tw / 3), g.top + 8, g.bottom - 4);   // the finger down: toward the draft's start
-        await drag(Math.round(tw / 3), g.top + 8, g.bottom - 4);
+        // The finger down inside the text area: toward the draft's start.
+        await drag(Math.round(tw / 3), g.textTop + 4, g.textBottom - 4);
+        await drag(Math.round(tw / 3), g.textTop + 4, g.textBottom - 4);
         const after = await page.evaluate(() => ({ scrollTop: Math.round((document.getElementById("msgIn") as HTMLTextAreaElement).scrollTop), page: Math.round(document.scrollingElement?.scrollTop ?? 0), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }));
         check(`${tag} ${where}: a drag in the box scrolls the draft toward its start; the page stays`, after.scrollTop < g.scrollTop && after.page === 0 && after.head === g.head, { before: g, after });
         await page.screenshot({ path: shot(`7-${where}-long-draft-scrolled`) });
