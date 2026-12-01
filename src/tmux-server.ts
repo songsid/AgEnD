@@ -93,11 +93,18 @@ export interface DecideInputs {
   facts: ServerFacts | { error: string } | null;
   /** The recorded pid is alive, started at the recorded time and runs the recorded binary. */
   recordedPidOurs: boolean;
+  /** A live PID at the recorded number, even when the OS cannot identify it. */
+  recordedPidPresent: boolean;
 }
 
 /** §6 rule 2, pure. */
 export function decideServer(i: DecideInputs): ServerDecision {
-  if (!i.alive) return { kind: "fresh" };
+  if (!i.alive) {
+    // Losing the socket pathname leaves the process and its panes alive. Without a socket
+    // we cannot inspect the panes or use the recorded client to retire the server.
+    if (i.record && i.recordedPidPresent) return { kind: "hold", reason: "its socket is unreachable and its recorded process has not been confirmed gone" };
+    return { kind: "fresh" };
+  }
   const r = i.record;
   let why: string;
   if (!r) why = "no record of the server AgEnD started";
@@ -169,14 +176,17 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   if (alive && record) { try { intact = statSync(record.binary).isFile() && sha256File(record.binary) === record.sha256; } catch { intact = false; } }
   const facts = alive && record && intact && record.socket === a.socket ? await queryFacts(p, record.binary, a.socket) : null;
   let pidOurs = false;
+  const pr = record ? await p.proc(record.serverPid) : null;
   if (alive && record) {
-    const pr = await p.proc(record.serverPid);
     pidOurs = !!pr && pr.start !== null && Math.abs(pr.start - record.serverStart) <= 2 && pr.exe !== null && sameFile(pr.exe, record.binary);
   }
-  const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts, recordedPidOurs: pidOurs });
+  const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts, recordedPidOurs: pidOurs, recordedPidPresent: pr !== null });
   a.log?.("tmux server reconcile", { decision: d.kind, ...(("reason" in d) ? { reason: d.reason } : {}) });
   if (d.kind === "fresh" || d.kind === "same") return null;
-  if (d.kind === "hold") return holdMessage(d.reason);
+  if (d.kind === "hold") {
+    if (!alive) return `AgEnD cannot start because ${d.reason}. Check the previous tmux server before retrying.`;
+    return holdMessage(d.reason);
+  }
   if (d.kind === "handover") {
     try { await p.run(d.client, ["-L", a.socket, "kill-server"]); } catch { /* checked by the positive-exit wait */ }
   } else {

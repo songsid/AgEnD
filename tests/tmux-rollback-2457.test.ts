@@ -61,6 +61,7 @@ describe("agend rollback", () => {
 
   it.each<[string, Parameters<typeof world>[0], RegExp]>([
     ["no record and no provable pid", { record: false }, /can't be verified: no record of the server AgEnD started/],
+    ["a surviving recorded process with a missing socket", { alive: false }, /socket is unreachable/],
     ["a server that does not exit", { serverExits: false }, /did not exit after kill-server/],
     ["agent processes still running after the server went", { panesExit: false }, /agent processes 5001, 5002 from AgEnD's tmux are still running/],
   ])("a failed or unknown close stops before npm: %s", async (_why, o, msg) => {
@@ -104,6 +105,7 @@ describe("agend rollback", () => {
 
   it("no private server running (a systemd stop ended it): straight on to npm", async () => {
     const w = world({ alive: false });
+    w.deps.probes!.proc = async () => null;
     expect(await rollback(w.deps)).toEqual({ ok: true });
     expect(w.steps).toEqual(["stop", "gone?", "npm 2.3.4", "start"]);
   });
