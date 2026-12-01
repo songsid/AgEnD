@@ -45,13 +45,18 @@ export const AGENTS_SHOWN = 12;
 
 /**
  * The agents on a usage row's login, from the status frame's instances: null when the page cannot tell (the row names no
- * CLI, or the frame carries no account for any agent — a guest's, or an older fleet's). A profile's row: the agents on that
+ * CLI; the frame carries no account for any agent — a guest's, or an older fleet's; or an agent of the row's CLI has an
+ * account the fleet could not work out, `credential_profile_unknown`). A Windows agent has no account in the frame and no
+ * flag: it is on its own computer's login, never this host's, and simply not listed. A profile's row: the agents on that
  * profile; any other row of that CLI (the default login beside profiles, or the CLI's only row): those on its shared sign-in
  * ("default"), or on a CLI with no profiles at all (null).
  */
 export function agentsOnRow(p, instances) {
   if (!p || typeof p.backend !== "string" || !p.backend || !Array.isArray(instances)) return null;
   if (!instances.some((i) => i && Object.prototype.hasOwnProperty.call(i, "credential_profile"))) return null;
+  // An agent of this CLI whose account the fleet could not work out could be on any of its logins: every login of the CLI
+  // is then unknown — never a list or a count that leaves it out (Prism on #4659). Other CLIs' rows are unaffected.
+  if (instances.some((i) => i && i.backend === p.backend && i.credential_profile_unknown === true)) return null;
   const profile = typeof p.profile === "string" && p.profile ? p.profile : null;
   return instances.filter((i) => i && typeof i.name === "string" && i.backend === p.backend
       && Object.prototype.hasOwnProperty.call(i, "credential_profile")

@@ -22776,11 +22776,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
-   * M-4002: the status frame's `credential_profile` for one instance — or nothing, never a failed frame, when the account
-   * cannot be worked out (the page then lists no agents for that row's login, as for an older fleet).
+   * M-4002: the status frame's `credential_profile` for one instance — never a failed frame. An account that cannot be
+   * worked out says so (`credential_profile_unknown`), unlike a Windows agent's (left out: its login is on its own
+   * computer): the page then lists nobody for any login of that CLI rather than a partial list (Prism on #4659).
    */
-  private statusCredentialProfile(name: string, backend: string): { credential_profile?: string | null } {
-    try { return { credential_profile: this.credentialProfileLabel(name, backend) }; } catch { return {}; }
+  statusCredentialProfile(name: string, backend: string): { credential_profile?: string | null; credential_profile_unknown?: true } {
+    try { return { credential_profile: this.credentialProfileLabel(name, backend) }; } catch { return { credential_profile_unknown: true }; }
   }
 
   /**

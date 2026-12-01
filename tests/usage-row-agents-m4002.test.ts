@@ -139,6 +139,32 @@ describe("the bubble", () => {
   });
 });
 
+describe("an agent whose account the fleet could not work out (Prism on #4659)", () => {
+  const unresolved = { name: "room-x", display_name: "classic: room X", backend: "claude-code", credential_profile_unknown: true, status: "running" };
+  it("alone, and beside a known agent of another CLI: every login of its CLI is unknown; the other CLI's rows still list theirs", () => {
+    expect(PROVIDERS.slice(0, 3).map((p) => agents.agentsOnRow(p, [unresolved]))).toEqual([null, null, null]);
+    const mixed = [unresolved, { name: "codex-dev", display_name: "Codex dev", backend: "codex", credential_profile: "wii", status: "running" }];
+    expect(PROVIDERS.slice(0, 3).map((p) => agents.agentsOnRow(p, mixed)), "never \"No agents on this profile\" for a Claude login").toEqual([null, null, null]);
+    expect(agents.agentsOnRow(PROVIDERS[3], mixed).map((a: any) => a.name)).toEqual(["codex-dev"]);
+  });
+  it("beside known agents of the same CLI: no partial list or count for any of its logins", () => {
+    expect(PROVIDERS.slice(0, 3).map((p) => agents.agentsOnRow(p, [...INSTANCES, unresolved]))).toEqual([null, null, null]);
+    expect(agents.agentsOnRow(PROVIDERS[3], [...INSTANCES, unresolved]).map((a: any) => a.name)).toEqual(["codex-dev"]);
+  });
+  it("a Windows agent (no account in the frame, no flag) is simply not listed — its login is on its own computer", () => {
+    expect(agents.agentsOnRow(PROVIDERS[1], INSTANCES).map((a: any) => a.name)).toEqual(["web-dev", "reviewer"]);
+    expect(INSTANCES.find((i: any) => i.name === "win-agent")).not.toHaveProperty("credential_profile_unknown");
+  });
+  it("on the page: the unknown CLI's rows show only the server's no-agents mark (if any); a guest's frame keeps neither field", async () => {
+    const p = await mount("en", true, [...INSTANCES, unresolved]);
+    expect(tipOf(rowOf(p, "Han2"))).toBeNull();
+    expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");
+    expect(rowsIn(await open(rowOf(p, "wii")))).toEqual([["Codex dev", "Running"]]);
+    const guest = guestStatus({ instances: [...INSTANCES, unresolved] }, new Set([...INSTANCES, unresolved].map(i => i.name)));
+    expect(guest.instances.some(i => "credential_profile_unknown" in i || "credential_profile" in i)).toBe(false);
+  });
+});
+
 it("each usage row names its CLI from the usage spec's provider id", () => {
   expect(["claude", "claude:Han2", "codex:wii", "grok", "muse", "kiro", "antigravity:x", "nope"].map(usageRowBackend))
     .toEqual(["claude-code", "claude-code", "codex", "grok", "muse", "kiro-cli", "antigravity", null]);
