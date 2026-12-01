@@ -34,6 +34,7 @@ register("updatecard", {
     stop: "AgEnD can't update here until this is fixed.", notChecked: "not checked yet", checking: "Not checked yet: it's checked when AgEnD starts and once a day.",
     pauseTitle: "Don't update during", pauseHint: "Days and hours when AgEnD never updates (a waiting update waits for the window to end).",
     pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
+    noChange: "Nothing changed.", readFailed: "Couldn't read the update settings, so they can't be changed here right now.", readRetry: "Try again",
     settingsLabel: "When AgEnD updates", pending: "Waiting for confirmation: this lets updates go ahead sooner.", applied: "Confirmed and saved.",
     advanced: "Advanced", pin: "Pin to a version", pinHint: "No update is offered while a version is pinned. Leave empty for none.",
     maxWait: "Longest wait for idle (hours)", maxWaitHint: "After this, AgEnD asks again instead of waiting (1–168, default 24).",
@@ -100,6 +101,7 @@ register("updatecard", {
     stop: "這個問題解決前，AgEnD 無法在這裡更新。", notChecked: "尚未檢查", checking: "尚未檢查：AgEnD 啟動時和每天會檢查一次。",
     pauseTitle: "這些時段不更新", pauseHint: "AgEnD 絕不會在這些日子和時段更新（等待中的更新會等時段結束）。",
     pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
+    noChange: "沒有變更。", readFailed: "讀不到更新設定，所以現在無法在這裡修改。", readRetry: "再試一次",
     settingsLabel: "AgEnD 何時更新", pending: "等待確認中：這項變更會讓更新提早進行。", applied: "已確認並儲存。",
     advanced: "進階", pin: "固定在某個版本", pinHint: "固定版本時不會提供任何更新。留空表示不固定。",
     maxWait: "等 Agent 閒下來的上限（小時）", maxWaitHint: "超過之後，AgEnD 會再問你，而不是繼續等（1–168，預設 24）。",
@@ -510,9 +512,15 @@ const updateCurrentVersion = () => currentVersion;
 /** Half-hour choices, plus a saved value that isn't on the half hour (written by hand in fleet.yaml) so it is kept. */
 const timeChoices = (current) => { const all = dayTimes(30); return current && !all.includes(current) ? [...all, current].sort() : all; };
 
-/** The controls: when not to update (pause windows) and, under Advanced, the pin and the longest wait. PUT /api/settings/fleet/updates. */
+/**
+ * The controls: when not to update (pause windows) and, under Advanced, the pin and the longest wait. PUT /api/settings/fleet/updates.
+ * M-4032: the form is shown only after a real read of the settings. A failed read (an error status, a broken or interrupted
+ * answer) says so with Try again — never an empty form whose Save would replace the real windows or remove the pin. A Save
+ * sends only what differs from what was read (the server patches key by key), so editing one setting keeps the others.
+ */
 export function UpdatesControls() {
-  const [cfg, setCfg] = useState(null);
+  const [cfg, setCfg] = useState(null);                 // null: reading; "failed": the read failed; else what was read
+  const [attempt, setAttempt] = useState(0);
   const [pause, setPause] = useState([]);
   const [pin, setPin] = useState("");
   const [wait, setWait] = useState("24");
@@ -522,16 +530,24 @@ export function UpdatesControls() {
     (async () => {
       try {
         const r = await fetch("/api/settings/fleet", { cache: "no-store" });
-        const body = r.ok ? await r.json() : null;
-        const u = body && body.updates && typeof body.updates === "object" ? body.updates : {};
+        if (!r.ok) throw new Error(String(r.status));
+        const body = await r.json();
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("not a settings answer");
+        // A fleet with no `updates` block is a real answer: nothing set, so the defaults are what it runs.
+        const u = body.updates && typeof body.updates === "object" ? body.updates : {};
         if (!alive) return;
-        setCfg(u); setPause(Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : []);
-        setPin(typeof u.pin === "string" ? u.pin : ""); setWait(String(Number.isInteger(u.maxIdleWait) ? u.maxIdleWait : 24));
-      } catch { if (alive) setCfg({}); }
+        const read = { pause: Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : [],
+          pin: typeof u.pin === "string" ? u.pin : "", wait: Number.isInteger(u.maxIdleWait) ? u.maxIdleWait : 24 };
+        setCfg(read); setPause(read.pause); setPin(read.pin); setWait(String(read.wait));
+      } catch { if (alive) setCfg("failed"); }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [attempt]);
   if (!cfg) return null;
+  if (cfg === "failed") {
+    return html`<div class="uc-controls"><p class="uc-read-failed" role="alert">${tc("readFailed")}</p>
+      <div class="uc-row-actions"><button type="button" class="btn btn-sm" onClick=${() => { setCfg(null); setAttempt((n) => n + 1); }}>${tc("readRetry")}</button></div></div>`;
+  }
   const dayNames = tc("days").split(",");
   // #4487 review P1: a held settings change. What only holds updates back applies at once ("Saved."); what lets an update go
   // ahead sooner waits for a confirmation (the pending card), and says so — never "Saved." before it is applied.
@@ -545,11 +561,28 @@ export function UpdatesControls() {
         onPending: () => { waiting = true; setBusy(false); toast(tc("pending")); } });
     } catch { r = null; }
     setBusy(false);
-    if (r && r.ok) { toast(tc(waiting ? "applied" : "saved")); return true; }
+    if (r && r.ok) {
+      // What is saved is the new baseline: a later Save compares with it.
+      setCfg((was) => (was && was !== "failed" ? { ...was, ...("pause" in patch ? { pause: patch.pause } : {}), ...("pin" in patch ? { pin: patch.pin ?? "" } : {}),
+        ...("maxIdleWait" in patch ? { wait: patch.maxIdleWait } : {}) } : was));
+      toast(tc(waiting ? "applied" : "saved")); return true;
+    }
     const out = r && r.body;
     const why = out && Array.isArray(out.problems) && out.problems[0] ? `${out.problems[0].path}: ${out.problems[0].message}` : (out && out.error) || (r ? String(r.status) : "network");
     toast(tc("saveFailed", why), false);
     return false;
+  };
+  /** Only the settings that differ from what was read; nothing changed is said, and nothing is sent. */
+  const saveChanged = (patch) => {
+    if (!Object.keys(patch).length) { toast(tc("noChange")); return; }
+    void save(patch);
+  };
+  const pauseChanged = () => JSON.stringify(pause) !== JSON.stringify(cfg.pause);
+  const advancedPatch = () => {
+    const patch = {};
+    if (pin.trim() !== cfg.pin) patch.pin = pin.trim() ? pin.trim() : null;
+    if (Number(wait) !== cfg.wait) patch.maxIdleWait = Number(wait);
+    return patch;
   };
   const setRow = (i, next) => setPause((rows) => rows.map((r, j) => (j === i ? { ...r, ...next } : r)));
   const toggleDay = (i, d) => setRow(i, { days: pause[i].days.includes(d) ? pause[i].days.filter((x) => x !== d) : [...pause[i].days, d].sort() });
@@ -564,14 +597,14 @@ export function UpdatesControls() {
       </div>`)}
       <div class="uc-row-actions">
         <button type="button" class="btn btn-sm" onClick=${() => setPause((rows) => [...rows, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }])}>${tc("pauseAdd")}</button>
-        <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => { void save({ pause }); }}>${tc("save")}</button>
+        <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => saveChanged(pauseChanged() ? { pause } : {})}>${tc("save")}</button>
       </div>
     </fieldset>
     <details class="s-ui-disclosure uc-advanced"><summary>${tc("advanced")}</summary><div class="s-disclosure-body">
       <label class="field"><span>${tc("pin")}</span><input class="input" value=${pin} placeholder=${updateCurrentVersion() || ""} onInput=${(e) => setPin(e.currentTarget.value)} /><span class="muted uc-hint">${tc("pinHint")}</span></label>
       <label class="field"><span>${tc("maxWait")}</span><input class="input" type="number" min="1" max="168" step="1" value=${wait} onInput=${(e) => setWait(e.currentTarget.value)} /><span class="muted uc-hint">${tc("maxWaitHint")}</span></label>
       <div class="uc-row-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${busy}
-        onClick=${() => { void save({ pin: pin.trim() ? pin.trim() : null, maxIdleWait: Number(wait) }); }}>${tc("save")}</button></div>
+        onClick=${() => saveChanged(advancedPatch())}>${tc("save")}</button></div>
     </div></details>
   </div>`;
 }
