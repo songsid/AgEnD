@@ -13,12 +13,12 @@ Edit a field or choose **Done** in its dialog, then read the pending-change bar.
 
 | Where you looked in 2.3.5 | Where to go in 2.4 |
 | --- | --- |
-| Device preferences for theme, motion and CSS | Look. Language and names stay in Preferences. |
+| Device preferences for theme | Look. Language and names stay in Preferences. |
 | Agents for backend sign-ins and keys | AI accounts & keys. An individual agent's account selection stays in Agents. |
 | Agent defaults | Shared agent settings, at the same address. |
 | Windows CLI | Runtime for this PC and paired computers. |
-| Bots and ClassicBot | Chat & connections. The old ClassicBot link opens its section directly. |
-| Web access and sign-in | Access & security. Hub connections and hosting have their own Hub tab. |
+
+Custom CSS was already under Look in 2.3.5, ClassicBot under Chat & connections, and signed-in devices and public links under Access & security. A legacy ClassicBot link opens its section directly.
 
 ## Preferences
 
@@ -47,8 +47,8 @@ Change the operator's appearance preferences. Controls marked **This device** ap
 Find an agent to change its settings or lifecycle. Fleet administrators can create and manage agents. Runtime and Status filters start at **All**. Search narrows the list and **Clear filters** restores it.
 
 - **New agent** asks for backend, runtime, account, model, name and working directory. An empty directory uses the agent's own workspace. The setup wizard can also create the first General and connection. **Start**, **Stop**, **Pause** and **Wake** act on the selected agent. **Delete** is staged and identifies the associated chat topic before saving.
-- In **Settings → Basic info**, edit display name, description, tags and Agent instructions. **Export** saves a portable template. **Load template** previews the fields it will fill. New agents have no custom instructions or tags unless configured.
-- **Runtime & model** selects the execution computer, available CLI/backend, connected account and model, and shows the supported reasoning effort. **Refresh models** refreshes the choices. An unset account follows the Fleet default; an unset model or effort uses the applicable backend default. Changing the execution computer keeps its conversation history separate.
+- In **Settings → Basic info**, edit display name, description and tags. Non-Windows agents also have an instructions card. Edit instructions there. **Export** saves a portable template. **Load template** previews the fields it will fill. New agents have no custom instructions or tags unless configured.
+- **Runtime & model** selects the execution computer, available CLI/backend and model, and shows the supported reasoning effort. **Refresh models** refreshes the choices. The account picker appears for non-Windows agents on backends that support named accounts. An unset account follows the Fleet default. Leave the model unset to inherit the configured shared model when a non-Windows agent uses the Fleet default backend. Otherwise an unset model uses the CLI default. Changing the execution computer keeps its conversation history separate.
 - **Workspace** selects where files are read and written. **Channels** manages the chat binding and General topic. **Advanced** includes auto-pause, stuck timeout, agent mode/tool set, dashboard permissions, tool progress, bot-to-bot visibility, log level, delivered-reply guard, tips, lightweight/fallback options and status emojis. Use **Inherit** to remove an override; the field identifies the Fleet setting or built-in value. The change bar identifies any restart.
 
 ![Agents tab in the example Fleet](/AgEnD/assets/settings-guide/agents.en.png)
@@ -57,7 +57,7 @@ Find an agent to change its settings or lifecycle. Fleet administrators can crea
 
 Windows Runtime is experimental. Choose where Windows agents run. Fleet administrators manage these controls. On a paired PC its owner must also enable local management before installing a CLI or managing accounts there.
 
-- **Use this PC's Windows CLIs** and **Allow other Windows PCs to pair** both start off. One selects Windows on the AgEnD computer; the other permits connections from other computers. **Agents at once on each Windows PC** defaults to 4 (1–16).
+- **Use this PC's Windows CLIs** and **Allow other Windows PCs to pair** both start off. One selects Windows on the AgEnD computer; the other permits connections from other computers. **Agents at once on each Windows PC** limits persistent terminal agents on each PC and defaults to 4 (1–16). Agents that run once per message have a separate execution limit.
 - **Connect a computer** offers a single-use PowerShell installer or **Manual options** for a pairing code/ZIP. Copy the install command or download the package on the AgEnD computer. Manual pairing requires comparing the fingerprints and approving the PC.
 - **This PC** shows CLI diagnostics and **Detect again** where supported. **Connected computers** starts empty. Refresh the machines or a machine's CLI inventory, inspect versions and accounts, install/update an available CLI, repair an installation or revoke pairing from its card. A disconnected machine shows its last inventory. [Windows runtime guide](https://github.com/songsid/AgEnD/blob/4128bfd17971b5ab11964fbe3e5b701a8316e7d5/docs/windows-runtime.md)
 
@@ -90,7 +90,7 @@ Set the values inherited by agents and the settings shared by the whole Fleet. F
 Configure host alerts and account quota reminders. Fleet administrators can change these rules. **View host health** opens the readings on a supported computer.
 
 - **Monitor this computer** and **Include agent footprint** start off. Turning monitoring off asks before deleting stored history. On WSL the backing drive is detected automatically; choose it manually if detection is unavailable.
-- **Host alert settings** defaults to **Needs you** on and **General** off. Select a resource to edit warning, urgent and recovery thresholds and hold periods. CPU defaults to 90/98/80% used; filesystems and inodes to 85/95/80% used; WSL backing drive to 60/30/65 GiB free. Memory follows pressure states. **Alert only at critical** starts on for a new macOS memory rule and off on Linux/WSL.
+- **Host alert settings** defaults to **Needs you** on and **General** off. Select a resource to edit its warning, urgent and recovery thresholds. The explanatory text gives the fixed time each condition must persist. CPU defaults to 90/98/80% used; filesystems and inodes to 85/95/80% used; WSL backing drive to 60/30/65 GiB free. Memory follows pressure states. **Alert only at critical** starts on for a new macOS memory rule and off on Linux/WSL.
 - **Quota notices** start on at 10% remaining for the weekly period, sent to General. Select the Fleet, backend, agent or ClassicBot rule, choose inherit/on/off, edit percentages and periods, then save. The reminder is shared by agents using that account.
 
 ![Notifications tab in the example Fleet](/AgEnD/assets/settings-guide/notifications.en.png)
@@ -120,13 +120,13 @@ Manage Fleet-wide dashboard features, storage and branding. Fleet administrators
 
 Review who can sign in and how they may act. The overview distinguishes a verified identity from an administrator role. The current administrator can tighten access immediately. Loosening access is checked on Apply; the owner's authenticator or a host-only rule may add a confirmation.
 
-- **Overview** lists signed-in devices, external entry points, owner verification and related settings. Inspect a device before signing it out. Close an open public link here.
+- **Overview** lists signed-in devices, external entry points, owner verification and related settings. On a web-only Fleet, the verified owner can sign out other devices. On a chat Fleet, administrators can sign out guests and their own other sessions. Each administrator manages their own devices. To close a web-only Fleet’s outside connection, follow Overview to Owner verification and turn off **Connections from outside**.
 - **Sign-in & authority**: owner verification starts unset. Enroll an authenticator before enabling outside access on a web-only Fleet; initial setup and lost-authenticator recovery use the AgEnD computer. Each administrator manages their own authenticator and optional code requirement for remote changes. A verified owner of a web-only Fleet can approve a new device using its eight-character code.
 - **Sign-in notices** default to Topic. The optional device QR code starts off. Local administrator sessions default to 48 hours total and 48 hours idle. Public sessions default to 8 hours and 30 minutes idle; longer values require a fixed hostname and sessions cannot outlive the link or account limits.
 - **Web authority** starts on, **Only this computer** off, named- and temporary-link authority on, valid for up to 48 hours. You can revoke other devices' authorization. **Browser terminal** starts on for 10 minutes.
 - **Guests**: guest sign-in starts off; chat permission starts on if guests are enabled. Default session limits are 12 hours total and 120 minutes idle. Without explicit grants, visibility follows chat-platform access. **Start from today's guests** or **Add a person** to configure explicit people, agents/rooms and access levels. An empty explicit list grants nothing. Check recent changes before adjusting a person's access.
 - **Public & sharing**: offering temporary links starts on; no link opens until requested. A quick link defaults to 120 minutes using HTTP/2. Fixed hostname, preview address and connector credential start unset; fixed-address origin port defaults to 19282. Auto-open after restart starts off. Set or clear the connector credential and test the preview address where offered. Office links and shared preview pages are read-only; stop an active share to revoke it.
-- Request-based contact approvals cannot be enabled in 2.4. [Dashboard access](https://github.com/songsid/AgEnD/blob/184336cddcda840306d2e1745d6b419e4bf3417e/docs/dashboard-access.md)
+- Request-based contact approvals cannot be enabled in 2.4.0. [Dashboard access](https://github.com/songsid/AgEnD/blob/184336cddcda840306d2e1745d6b419e4bf3417e/docs/dashboard-access.md)
 
 ![Access & security tab in the example Fleet](/AgEnD/assets/settings-guide/access.en.png)
 
