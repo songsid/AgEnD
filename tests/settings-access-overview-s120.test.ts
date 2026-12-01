@@ -264,6 +264,8 @@ describe("M-4028: a fact the page could not read is unknown, never off or zero",
     expect(two).toContain(unknown);
     expect(two).not.toMatch(lang === "en" ? /Not set up|\bOff\b/ : /尚未設定|關閉/);
     expect(text($("#ovTwoStep .s-ov-again"))).toBe(again);
+    // Whether this fleet has the "connections from outside" switch is unknown too: its row says so instead of vanishing.
+    expect([...$$("#ovEntry .s-ov-row")].some((r: any) => /Connections from outside|從外面連線/.test(text(r)) && text(r).includes(unknown))).toBe(true);
     expect(text($("#ovDevices"))).toContain(lang === "en" ? "5 signed in" : "5 個登入");      // the sibling read still counts
     expect(text($("#ovEntry"))).toContain(lang === "en" ? "3 open" : "3 個開放中");
   });

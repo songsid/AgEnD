@@ -33,7 +33,15 @@ try {
     check(`${c.device}-${c.theme}-${c.lang}: two-step facts unknown, not off/not set up`, two.includes(w.unknown) && !/Not set up|尚未設定/.test(two), two);
     check(`${c.device}-${c.theme}-${c.lang}: shared links unknown, not None`, entry.includes(w.unknown) && !/\bNone\b|沒有/.test(entry), entry);
     check(`${c.device}-${c.theme}-${c.lang}: devices still counted (their own read answered)`, !devs.includes(w.unknown), devs);
+    check(`${c.device}-${c.theme}-${c.lang}: "connections from outside" says unknown rather than vanishing`, /Connections from outside|從外面連線/.test(entry), entry);
     await page.screenshot({ path: name("1-unknown"), fullPage: true });
+    // A phone's settings page scrolls inside: picture the unknown facts' cards too.
+    if (c.device === "phone") {
+      await page.locator("#ovEntry").scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+      await page.screenshot({ path: name("1b-unknown-entry") });
+      await page.locator("#ovTwoStep").scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+      await page.screenshot({ path: name("1c-unknown-owner") });
+    }
     // The reads answer again: Check again shows the facts.
     await page.unroute("**/ui/outside"); await page.unroute("**/ui/page-share");
     await page.locator("#ovTwoStep .s-ov-again").click(); await page.waitForTimeout(800);

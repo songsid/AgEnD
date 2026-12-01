@@ -187,7 +187,9 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
       <section class="card s-ov-card" id="ovEntry"><h3 class="s-ov-title"><${Icon} name="globe" size=${18} />${to("entryTitle")}</h3>
         <dl class="s-ov-facts">
           <${Row} label=${to("publicLink")} hint=${to("publicLinkHint")} value=${linkValue} />
-          ${out && out.webOnly ? html`<${Row} label=${to("outside")} hint=${to("outsideHint")} value=${to(out.outside ? "allowed" : "off")} />` : null}
+          ${out && out.webOnly ? html`<${Row} label=${to("outside")} hint=${to("outsideHint")} value=${to(out.outside ? "allowed" : "off")} />`
+            // Unreadable: whether this fleet even has the switch is unknown — the row says so rather than vanishing.
+            : outside === UNKNOWN ? html`<${Row} label=${to("outside")} hint=${to("outsideHint")} value=${html`<span class="s-ov-unknown">${to("unknown")}</span>`} />` : null}
           <${Row} label=${to("shares")} hint=${to("sharesHint")} value=${isFact(shares) ? (shares ? to("sharesCount", shares) : to("none")) : html`<span class="s-ov-unknown">${factWord(shares)}</span>`}
             tone=${isFact(shares) && !shares ? "muted" : ""} />
         </dl>
