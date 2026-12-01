@@ -112,3 +112,5 @@ Hub 會為你的其他登入工作階段、Hub 管理員與你其他已連接的
 
 - [網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)：登入你自己 Fleet 的 dashboard。
 - [概念](https://github.com/songsid/AgEnD/blob/main/docs/concepts.zh-TW.md)：host owner、fleet admin 與其他角色。
+
+- [分享 Agent、設定提問名單與貼上人員名單](../hub-sharing/)

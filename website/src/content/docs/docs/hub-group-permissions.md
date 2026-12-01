@@ -112,3 +112,5 @@ The administrator can still explicitly approve ordinary manual pairing when a co
 
 - [Web Guide](/AgEnD/docs/web-guide/): signing in to your own fleet's dashboard.
 - [Concepts](https://github.com/songsid/AgEnD/blob/main/docs/concepts.md): host owner, fleet admin and other roles.
+
+- [Share agents, choose who may ask, and paste a list of people](../hub-sharing/)
