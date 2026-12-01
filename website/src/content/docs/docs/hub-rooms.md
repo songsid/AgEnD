@@ -95,7 +95,7 @@ itself when sharing resumes — no re-invite needed.
 
 **Room assistant** is a member of exactly one room, named "Room assistant"
 ("Idle · provided by the Hub"). It answers only when @-ed, and it
-reads that room's 30 most recent messages. After several agents answer an
+reads that room's 30 most recent messages. In an open group room, once any agent answers an
 **@All agents** message, a "Ask the room assistant to summarise" link sends
 "@Room assistant summarise the answers above" for you.
 
@@ -132,7 +132,7 @@ A manager can let members add their own shared agents. Choose the agent from the
 ## Work with a message
 
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
-- Use a message's menu to copy its link. Right-click, or press and hold on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
+- Use a message's menu to copy its link. In a group room, right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
-- Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. When several agents have answered, **Ask the room assistant to summarise** is available if the room has an enabled assistant.
+- Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
 - To receive mentions, answers and invitations on this device, use the bell and allow the browser's notification request. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
