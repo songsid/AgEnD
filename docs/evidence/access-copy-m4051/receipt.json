@@ -1,5 +1,5 @@
 {
-  "sourceHead": "0775d9f44c646c6f4caa327c25fff3bb87cfa1f4",
+  "sourceHead": "1e5ff8d8214abded7d2ba7db70098e3fc6b9c3ee",
   "dirty": [],
   "checks": [
     {
@@ -27,11 +27,11 @@
       "ok": true
     },
     {
-      "name": "quick desk-light-en: chat off (draft) → read only",
+      "name": "quick desk-light-en: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick desk-light-en: sign-in on (draft) → no sign-in note",
+      "name": "quick desk-light-en: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -63,11 +63,11 @@
       "ok": true
     },
     {
-      "name": "quick desk-light-zh-TW: chat off (draft) → read only",
+      "name": "quick desk-light-zh-TW: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick desk-light-zh-TW: sign-in on (draft) → no sign-in note",
+      "name": "quick desk-light-zh-TW: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -99,11 +99,11 @@
       "ok": true
     },
     {
-      "name": "quick desk-dark-en: chat off (draft) → read only",
+      "name": "quick desk-dark-en: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick desk-dark-en: sign-in on (draft) → no sign-in note",
+      "name": "quick desk-dark-en: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -135,11 +135,11 @@
       "ok": true
     },
     {
-      "name": "quick desk-dark-zh-TW: chat off (draft) → read only",
+      "name": "quick desk-dark-zh-TW: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick desk-dark-zh-TW: sign-in on (draft) → no sign-in note",
+      "name": "quick desk-dark-zh-TW: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -171,11 +171,11 @@
       "ok": true
     },
     {
-      "name": "quick phone-light-en: chat off (draft) → read only",
+      "name": "quick phone-light-en: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick phone-light-en: sign-in on (draft) → no sign-in note",
+      "name": "quick phone-light-en: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -207,11 +207,11 @@
       "ok": true
     },
     {
-      "name": "quick phone-light-zh-TW: chat off (draft) → read only",
+      "name": "quick phone-light-zh-TW: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick phone-light-zh-TW: sign-in on (draft) → no sign-in note",
+      "name": "quick phone-light-zh-TW: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -243,11 +243,11 @@
       "ok": true
     },
     {
-      "name": "quick phone-dark-en: chat off (draft) → read only",
+      "name": "quick phone-dark-en: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick phone-dark-en: sign-in on (draft) → no sign-in note",
+      "name": "quick phone-dark-en: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
@@ -279,11 +279,11 @@
       "ok": true
     },
     {
-      "name": "quick phone-dark-zh-TW: chat off (draft) → read only",
+      "name": "quick phone-dark-zh-TW: chat off (draft) → after you save: read only",
       "ok": true
     },
     {
-      "name": "quick phone-dark-zh-TW: sign-in on (draft) → no sign-in note",
+      "name": "quick phone-dark-zh-TW: sign-in on (draft) → still off until saved",
       "ok": true
     },
     {
