@@ -715,6 +715,10 @@ instance uses the default login. The badge is the account's plan — e.g. **Pro*
 multiplier is its rate-limit multiple; full name on hover). A setup-token login has no badge. A signed-out profile
 says "Not logged in — sign in with /login claude-code <profile> …". More: the `credential-profiles` skill.
 
+**Who uses each account (M-4002).** Every row's ⓘ (hover or focus; a tap on a phone) lists the agents signed in with
+that login — Fleet and ClassicBot, name and Running / Paused / Stopped — or "No agents on this profile". The default
+row lists the shared-login agents. A tap on the ⓘ only shows the list; a tap elsewhere on a compact row opens its card.
+
 **The cache report** (Fleet → **Cache**; the `get_cache_report` tool). How often each instance's prompt cache
 expires between turns and what that costs, read from transcripts (Claude Code, Codex; kiro is credit-billed: "Not
 available"). Windows **24 h / 7 days / 30 days**. Fleet row: **Expiry cost**, **Keep-warm would save**,

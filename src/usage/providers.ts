@@ -104,6 +104,8 @@ export interface ProviderUsage {
   profile?: string;
   /** No configured Fleet or Classic instance currently uses this credential profile. */
   noAgents?: true;
+  /** M-4002: the CLI whose login this row reads (its usage spec's providerId); the page lists the row's agents by it. */
+  backend?: string;
   /**
    * The default (shared) login's row beside profiles: its `name` ends in ` (default)`. The page shows "default", in the
    * page's language, on its own line, as a profile row shows its profile; the chat text says it in the fleet's.
@@ -473,7 +475,7 @@ export function redactManagedClaudeUsage(provider:ProviderUsage):ProviderUsage{
  if(provider.id!=="claude"&&!provider.id.startsWith("claude:"))return provider;
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
  if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
- return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
+ return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
 }
 export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
@@ -1828,8 +1830,15 @@ function hostLoginRows(config: UsageFleetConfig, provider: UsageProvider, backen
 }
 
 /** What a row says about whose login it reads: its profile (#2014), or that it is the default login beside profiles. */
-function rowTags(p: UsageProvider): Pick<ProviderUsage, "profile" | "defaultLogin" | "noAgents"> {
-  return { ...(p.profile ? { profile: p.profile } : {}), ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}) };
+function rowTags(p: UsageProvider): Pick<ProviderUsage, "profile" | "defaultLogin" | "noAgents" | "backend"> {
+  const backend = usageRowBackend(p.id);
+  return { ...(p.profile ? { profile: p.profile } : {}), ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}),
+    ...(backend ? { backend } : {}) };
+}
+/** M-4002: the CLI a usage row belongs to — the one whose usage spec names the row's provider id (before any `:<profile>`). */
+export function usageRowBackend(id: string): string | null {
+  const providerId = id.split(":")[0];
+  return hostIds("usage").find(cli => hostFacts(cli, "usage")?.providerId === providerId) ?? null;
 }
 
 /** Named profile directories only; never scan instance-private homes or follow directory links. */
