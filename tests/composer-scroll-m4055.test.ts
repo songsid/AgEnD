@@ -54,10 +54,10 @@ describe("M-4055: a drag in the composer's box", () => {
     const src = readFileSync(join(__dirname, "..", "src", "ui", "shared", "chat-composer.js"), "utf8");
     expect(src.includes("useEffect(() => guardComposerDrag(input.current), []);")).toBe(true);
   });
-  it("the stylesheet: the box contains its overscroll, and with the keyboard up keeps to 45% of the view (≥ 3 lines, ≤ 240px)", () => {
+  it("the stylesheet: the box contains its overscroll, and with the keyboard up keeps to what the view has left (≥ 2 lines, ≤ 240px)", () => {
     const css = readFileSync(join(__dirname, "..", "src", "ui", "shared", "app.css"), "utf8");
     const rule = css.slice(css.indexOf(".composer textarea {"), css.indexOf("}", css.indexOf(".composer textarea {")));
     expect([/overscroll-behavior:\s*contain/.test(rule),
-      css.includes(".shell.kb-open .composer textarea { max-height: min(240px, max(72px, calc(var(--view-h, 100dvh) * 0.45))); }")]).toEqual([true, true]);
+      css.includes(".shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 200px))); }")]).toEqual([true, true]);
   });
 });

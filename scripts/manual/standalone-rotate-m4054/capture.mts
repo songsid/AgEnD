@@ -104,7 +104,8 @@ try {
         await page.locator("#msgIn").tap(); await page.evaluate(() => (window as any).__kbOpen(true)); await page.waitForTimeout(900);
         await page.locator("#msgIn").fill(lines); await page.evaluate(() => { const b = document.getElementById("msgIn") as HTMLTextAreaElement; b.dispatchEvent(new Event("input", { bubbles: true })); b.scrollTop = b.scrollHeight; });
         await page.waitForTimeout(500);
-        const g = await page.evaluate(() => { const b = document.getElementById("msgIn")!.getBoundingClientRect(), t = document.getElementById("msgIn") as HTMLTextAreaElement;
+        // The whole composer box (its border and corners), not only the text area inside it.
+        const g = await page.evaluate(() => { const b = document.querySelector(".composer-box")!.getBoundingClientRect(), t = document.getElementById("msgIn") as HTMLTextAreaElement;
           return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), scrollTop: Math.round(t.scrollTop), room: t.scrollHeight - t.clientHeight, kb: (window as any).__kbTop(), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }; });
         check(`${tag} ${where}: the long draft's box is inside the view above the keyboard, and scrolls`, g.top >= 0 && g.bottom <= g.kb && g.room > 0 && g.scrollTop > 0, g);
         await page.screenshot({ path: shot(`6-${where}-long-draft-end`) });
