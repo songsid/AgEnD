@@ -39,7 +39,8 @@ const roster = [
   ...EXTRA.map((p) => ({ name: `codex-${p}`, displayName: `Codex ${p}`, backend: "codex" })),
   // Prism on #4659: a crowded login — fifteen agents with long names (twelve shown, then "and 3 more").
   ...Array.from({ length: 15 }, (_, i) => ({ name: `crowd-${String(i + 1).padStart(2, "0")}`, backend: "codex",
-    displayName: `Customer escalations and refund requests reviewer ${String(i + 1).padStart(2, "0")}`, ...(i % 4 === 1 ? { status: "paused" } : {}) })),
+    displayName: `Customer escalations and refund requests reviewer ${String(i + 1).padStart(2, "0")}`, // Mixed states, out of name order: the bubble sorts running first, then paused, then stopped (the user, 12-01).
+    ...(i % 4 === 1 ? { status: "paused" } : i % 5 === 3 ? { status: "stopped" } : {}) })),
 ];
 const PROFILES: Record<string, [string, string]> = { "web-dev": ["claude-code", "team-a"], reviewer: ["claude-code", "team-a"], planner: ["claude-code", "team-b"],
   "codex-dev": ["codex", "alpha"], ...Object.fromEntries(EXTRA.map((p) => [`codex-${p}`, ["codex", p]])), ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`crowd-${String(i + 1).padStart(2, "0")}`, ["codex", "crowd"]])) };
@@ -58,7 +59,10 @@ receipt.frame = frame;
 check("every profile written", Object.entries(PROFILES).every(([name, [cli, p]]) => fm.credentialProfileLabel(name, cli) === p),
   Object.keys(PROFILES).map(name => fm.credentialProfileLabel(name)));
 
-const WORDS = { en: { title: "Agents on this account", none: "No agents" }, "zh-TW": { title: "使用這個帳號的 Agent", none: "沒有 Agent" } } as const;
+const WORDS = { en: { title: "Running 1 / 2", none: "No agents" }, "zh-TW": { title: "執行中 1 / 共 2", none: "沒有 Agent" } } as const;
+const PAUSED_CROWD = Array.from({ length: 15 }, (_, i) => i).filter((i) => i % 4 === 1).length;
+const STOPPED_CROWD = Array.from({ length: 15 }, (_, i) => i).filter((i) => i % 4 !== 1 && i % 5 === 3).length;
+const RANK: Record<string, number> = { running: 0, paused: 1, stopped: 2, crashed: 3 };
 try {
   for (const c of matrix()) {
     const desk = c.device === "desk";
@@ -119,6 +123,26 @@ try {
     // bubble opens (visibly) above the row at the foot and below it at the top, stays in the window, and — when its side
     // is too short — is bounded there with a fade at its foot that goes once it is scrolled to its end; a scroll inside
     // it keeps it open.
+    // The crowded login's bubble in the full window: running first, then paused, then stopped, by name in each; the title
+    // counts the running of all fifteen.
+    {
+      await closeTip(); if (desk) await page.mouse.move(1, 1);
+      const crowd = page.locator(".u-crow", { has: page.locator(".u-crow-name", { hasText: /^crowd$/ }) }).first();
+      await crowd.evaluate((r) => r.scrollIntoView({ block: "center" })); await page.waitForTimeout(250);
+      const sbtn = crowd.locator(".u-agents-tip .info-tip-btn");
+      if (desk) await sbtn.hover(); else await sbtn.tap();
+      await page.waitForTimeout(400);
+      const sorted = await crowd.evaluate((row) => { const b = row.querySelector(".info-tip-body") as HTMLElement, r = b.getBoundingClientRect();
+        return { shown: !b.hidden && r.height > 0, title: b.querySelector(".u-agents-title")?.textContent ?? "",
+          states: [...b.querySelectorAll(".u-agents-state")].map((x) => (x.className.match(/is-(\w+)/) ?? [])[1] ?? ""),
+          names: [...b.querySelectorAll(".u-agents-name")].map((x) => x.textContent) }; });
+      const ranks = sorted.states.map((st: string) => RANK[st] ?? 9);
+      const inOrder = ranks.every((r: number, i: number) => i === 0 || ranks[i - 1] < r || (ranks[i - 1] === r && sorted.names[i - 1]!.localeCompare(sorted.names[i]!) <= 0));
+      const running = 15 - PAUSED_CROWD - STOPPED_CROWD;
+      check(`${c.device}-${c.theme}-${c.lang}: crowd sorted — running, paused, stopped, by name; title ${running} of 15`,
+        sorted.shown && inOrder && sorted.title === (c.lang === "en" ? `Running ${running} / 15` : `執行中 ${running} / 共 15`), sorted);
+      await page.screenshot({ path: name("crowd-sorted"), fullPage: false });
+    }
     const full = page.viewportSize()!;
     await page.setViewportSize({ width: full.width, height: desk ? 460 : 560 }); await page.waitForTimeout(300);
     for (const edge of ["end", "start"] as const) {

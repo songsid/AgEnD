@@ -1,6 +1,7 @@
 // M-4002 (the user, 12-01: 「訂閱用量 旁邊可以氣泡框 裡面寫目前用這個 profile 的 instance」): each login's row in the AI usage
 // panel has the one info icon (info-tip.js); its bubble lists the agents that sign in with that login — Fleet and ClassicBot,
-// each with its display name and whether it is running, paused or stopped — or says none does. It replaces M-3248's ⓘ,
+// each with its display name and whether it is running, paused or stopped (running first, then paused, then stopped, each
+// group by name; the title says how many run of how many) — or says none does. It replaces M-3248's ⓘ,
 // which only said "No agents on this profile".
 //
 // Who is on which login comes from the page's own status frame (appStore): each instance's `backend` and `credential_profile`
@@ -16,8 +17,7 @@ import { InfoTip } from "./info-tip.js";
 
 register("usageAgents", {
   en: {
-    title: "Agents on this account ({n})",
-    titleDefault: "Agents on the default sign-in ({n})",
+    title: "Running {r} / {n}",
     none: "No agents on this profile",
     noneAccount: "No agents use this account",
     noneDefault: "No agents use the default sign-in",
@@ -26,8 +26,7 @@ register("usageAgents", {
     running: "Running", paused: "Paused", stopped: "Stopped", crashed: "Crashed",
   },
   "zh-TW": {
-    title: "使用這個帳號的 Agent（{n}）",
-    titleDefault: "使用預設登入的 Agent（{n}）",
+    title: "執行中 {r} / 共 {n}",
     none: "此帳號目前沒有 Agent",
     noneAccount: "此帳號目前沒有 Agent",
     noneDefault: "目前沒有 Agent 使用預設登入",
@@ -58,9 +57,13 @@ export function agentsOnRow(p, instances) {
       && Object.prototype.hasOwnProperty.call(i, "credential_profile")
       && (profile ? i.credential_profile === profile : i.credential_profile === "default" || i.credential_profile === null))
     .map((i) => ({ name: i.name, label: typeof i.display_name === "string" && i.display_name.trim() ? i.display_name.trim() : i.name, status: i.status }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => stateRank(a.status) - stateRank(b.status) || a.label.localeCompare(b.label));
 }
 const STATES = new Set(["running", "paused", "stopped", "crashed"]);
+// M-4002 (the user, 12-01: 「要，執行中排前面」): running first, then paused, then stopped (crashed with stopped, then any
+// other), each by name.
+const STATE_ORDER = ["running", "paused", "stopped", "crashed"];
+const stateRank = (status) => { const i = STATE_ORDER.indexOf(status); return i < 0 ? STATE_ORDER.length : i; };
 
 /**
  * The row's ⓘ and its bubble. `name`: the row's name as the page shows it (for the button's label). Nothing (no ⓘ) when the
@@ -81,7 +84,9 @@ export function AgentsTip({ p, name }) {
     return html`<${InfoTip} text=${none} label=${`${label}: ${none}`} cls="u-na-tip u-agents-tip is-empty" below=".u-crow" />`;
   }
   const shown = agents.slice(0, AGENTS_SHOWN), rest = agents.length - shown.length;
-  const body = html`<span class="u-agents-title">${word(isDefault && p.defaultLogin ? "titleDefault" : "title", { n: agents.length })}</span>
+  // The title: how many of them run, of how many ("Running 6 / 25"; 「執行中 6 / 共 25」), the default sign-in's row alike.
+  const running = agents.filter((a) => a.status === "running").length;
+  const body = html`<span class="u-agents-title">${word("title", { r: running, n: agents.length })}</span>
     ${shown.map((a) => html`<span class="u-agents-row" key=${a.name} data-agent=${a.name}><span class="u-agents-name">${a.label}</span>${STATES.has(a.status)
       ? html`<span class=${`u-agents-state is-${a.status}`}>${word(a.status)}</span>` : null}</span>`)}
     ${rest > 0 ? html`<span class="u-agents-more">${word("more", { n: rest })}</span>` : null}`;

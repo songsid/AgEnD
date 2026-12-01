@@ -65,8 +65,9 @@ const rowsIn = (body: any) => [...body.querySelectorAll(".u-agents-row")].map((r
 describe("which agents a row lists", () => {
   it("a profile's row: that CLI's agents on that profile; the default row: the shared sign-in's; never another CLI's or a Windows agent", () => {
     const names = (p: unknown) => agents.agentsOnRow(p, INSTANCES).map((a: any) => a.name);
-    expect(names(PROVIDERS[1])).toEqual(["reviewer", "web-dev"]);   // by display name: Reviewer, Web dev
-    expect(names(PROVIDERS[0])).toEqual(["room-a", "general"]);     // classic: room A, General (localeCompare)
+    // Running first, then paused, then stopped; by display name within each (the user: 「要，執行中排前面」).
+    expect(names(PROVIDERS[1])).toEqual(["web-dev", "reviewer"]);   // Web dev (running), Reviewer (paused)
+    expect(names(PROVIDERS[0])).toEqual(["general", "room-a"]);     // General (running), classic: room A (stopped)
     expect(names(PROVIDERS[2])).toEqual([]);
     expect(names(PROVIDERS[3])).toEqual(["codex-dev"]);
   });
@@ -87,16 +88,16 @@ describe("the bubble", () => {
     expect(btn.getAttribute("aria-label")).toBe(lang === "en" ? "Agents on Han2" : "Han2 的 Agent");
     const body = await open(host);
     expect(body.hasAttribute("hidden")).toBe(false);
-    expect(body.querySelector(".u-agents-title").textContent).toBe(lang === "en" ? "Agents on this account (2)" : "使用這個帳號的 Agent（2）");
-    expect(rowsIn(body)).toEqual(lang === "en" ? [["Reviewer", "Paused"], ["Web dev", "Running"]] : [["Reviewer", "已暫停"], ["Web dev", "執行中"]]);
+    expect(body.querySelector(".u-agents-title").textContent).toBe(lang === "en" ? "Running 1 / 2" : "執行中 1 / 共 2");
+    expect(rowsIn(body)).toEqual(lang === "en" ? [["Web dev", "Running"], ["Reviewer", "Paused"]] : [["Web dev", "執行中"], ["Reviewer", "已暫停"]]);
     expect(body.querySelector(".u-agents-state.is-running")).toBeTruthy();
     if (compact) expect(usage && p.root.querySelector(".u-provider"), "the ⓘ's tap opens no card").toBeNull();
   });
   it.each(["en", "zh-TW"] as const)("the default row, an unused profile and a one-login CLI (%s)", async (lang) => {
     const p = await mount(lang, true);
     const def = await open(rowOf(p, lang === "en" ? "default" : "預設"));
-    expect(def.querySelector(".u-agents-title").textContent).toBe(lang === "en" ? "Agents on the default sign-in (2)" : "使用預設登入的 Agent（2）");
-    expect(rowsIn(def)).toEqual(lang === "en" ? [["classic: room A", "Stopped"], ["General", "Running"]] : [["classic: room A", "已停止"], ["General", "執行中"]]);
+    expect(def.querySelector(".u-agents-title").textContent).toBe(lang === "en" ? "Running 1 / 2" : "執行中 1 / 共 2");
+    expect(rowsIn(def)).toEqual(lang === "en" ? [["General", "Running"], ["classic: room A", "Stopped"]] : [["General", "執行中"], ["classic: room A", "已停止"]]);
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     const spare = await open(rowOf(p, "spare"));
     expect([spare.textContent, tipOf(rowOf(p, "spare")).className]).toEqual([lang === "en" ? "No agents on this profile" : "此帳號目前沒有 Agent", expect.stringContaining("is-empty")]);
@@ -106,12 +107,21 @@ describe("the bubble", () => {
     expect([...head.children].map((c: any) => c.className.split(" ")[0])).toEqual(["u-crow-open", "pill", "info-tip"]);
     expect((await open(grok)).textContent).toBe(lang === "en" ? "No agents use this account" : "此帳號目前沒有 Agent");
   });
-  it("twelve names, then \"and N more\"", async () => {
-    const many = Array.from({ length: 15 }, (_, i) => ({ name: `a${String(i).padStart(2, "0")}`, display_name: `Agent ${String(i).padStart(2, "0")}`, backend: "codex", credential_profile: "wii", status: "running" }));
+  it("running first, then paused, then stopped, by name in each; twelve names, then \"and N more\"; the title counts the running", async () => {
+    // Fifteen, their states mixed and their names out of order: stopped, paused and running in turn.
+    const states = ["stopped", "paused", "running"];
+    const many = Array.from({ length: 15 }, (_, i) => ({ name: `a${String(i).padStart(2, "0")}`, display_name: `Agent ${String(14 - i).padStart(2, "0")}`, backend: "codex", credential_profile: "wii", status: states[i % 3] }));
     const p = await mount("en", true, many);
     const body = await open(rowOf(p, "wii"));
     expect([body.querySelectorAll(".u-agents-row").length, body.querySelector(".u-agents-more").textContent, body.querySelector(".u-agents-title").textContent])
-      .toEqual([12, "and 3 more", "Agents on this account (15)"]);
+      .toEqual([12, "and 3 more", "Running 5 / 15"]);
+    expect(rowsIn(body).map(([n, s]) => `${s}:${n}`)).toEqual([
+      "Running:Agent 00", "Running:Agent 03", "Running:Agent 06", "Running:Agent 09", "Running:Agent 12",
+      "Paused:Agent 01", "Paused:Agent 04", "Paused:Agent 07", "Paused:Agent 10", "Paused:Agent 13",
+      "Stopped:Agent 02", "Stopped:Agent 05"]);
+    await pg!.unmount(); pg!.restore(); pg = null;
+    const z = await mount("zh-TW", true, many);
+    expect((await open(rowOf(z, "wii"))).querySelector(".u-agents-title").textContent).toBe("執行中 5 / 共 15");
   });
   it("the bubble follows the status frame (an agent paused, or moved to another profile) with no new read", async () => {
     const p = await mount("en", true);
