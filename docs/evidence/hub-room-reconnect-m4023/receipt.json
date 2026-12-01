@@ -1,0 +1,98 @@
+{
+  "sourceHead": "c62e7f6182eb00d5abecfc95f1b83381e07e5857",
+  "baseRef": "0db0124a217d84e34775960ebf11a873a8311157",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-en-light-before: A and C shown once each",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before: B is missing (the bug)",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before: the stream reconnected once",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: A and C shown once each",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: B is shown once",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: in the room's order A, B, C",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: the stream reconnected once",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: A and C shown once each",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: B is missing (the bug)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: the stream reconnected once",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: A and C shown once each",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: B is shown once",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: in the room's order A, B, C",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: the stream reconnected once",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: no page errors",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m4023-desk-en-light-before-thread.png",
+      "sha256": "724cf2d461a9e66e7a0f60e51f3d809e7b54f7be45f7d44ea4489114d3758d0b"
+    },
+    {
+      "path": "m4023-desk-en-light-after-thread.png",
+      "sha256": "fa23198b8de6fabc5970641ea2b3b441df7c48170b48dedaeeb663824b1907ae"
+    },
+    {
+      "path": "m4023-phone-zh-TW-dark-before-thread.png",
+      "sha256": "283c7b4ad8ec2627b2c7999e532f11f58122e189d874874461dd34c56e199d54"
+    },
+    {
+      "path": "m4023-phone-zh-TW-dark-after-thread.png",
+      "sha256": "8f30120bf7134dcc28287b92cd7998f430f8835e2266220765c07e8effc84f7e"
+    }
+  ],
+  "summary": "18/18"
+}
