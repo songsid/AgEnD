@@ -32,7 +32,7 @@ You need the **Hub address** from your Hub administrator, for example `hub.examp
 
 A link your administrator gave you (`https://…/join-info#…`, such as the **Link with key fingerprint**) works in the same box.
 
-Even with a join code, each person signs in on the Hub with their own company email or AD account name.
+Even with a join code, each person signs in on the Hub with their own company email, full UPN or AD account name.
 
 ![Hub sign-in form with an example company email and a hint that an AD account name is also accepted.](../website/public/assets/hub-join/sign-in.en.png)
 
@@ -71,7 +71,7 @@ The page says what happened and what to do. The most common messages:
 
 When the administrator changes **Hub address** under **Settings → Hub** on the Hub computer, colleagues use the new URL and sign in again. **Fleet connection address** is a separate setting. When that address changes, online Fleets follow automatically. Owners of Fleets that were offline choose **Reconnect** in their own **Settings → Hub**. If a recent join holds up an address change, retry at the time shown.
 
-Stable releases default to ordinary certificate trust. If a pilot uses the optional self-signed certificate setting, compare the full fingerprint with the administrator before trusting that certificate for that address. Turn the pilot setting off when the Hub has a trusted certificate.
+Stable releases default to ordinary certificate trust. For a pilot, a Fleet administrator can enable **Allow trusting a Hub with a self-signed certificate (for testing)** in **Settings → Hub**. Compare the full fingerprint with the Hub administrator before choosing **Trust this Hub and continue**. Turn the pilot setting off when the Hub has a trusted certificate.
 
 ### Other ways
 
