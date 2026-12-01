@@ -1,8 +1,8 @@
-# Share an agent with colleagues
+# Share an agent with members
 
 [繁體中文](hub-sharing.zh-TW.md)
 
-AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with your company account first. Your Hub access must include **Share agents**. The agent works in its own conversation, using the folder and tools you configured on your Fleet.
+AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with your organization account first. Your Hub access must include **Share agents**. The agent works in its own conversation, using the folder and tools you configured on your Fleet.
 
 ## Choose the agents and their audience
 
@@ -29,7 +29,7 @@ Choose **Stop sharing…** to end the publication and clear its ask list. Review
 
 ## Administer access
 
-In **Administration → Let colleagues join → All group permissions**, check the people, teams and AD groups allowed to chat, share or connect a Fleet. Review **What this change does** before saving. A person's applicable permissions combine; their highest applicable Fleet limit wins. An exclusion takes precedence. Owners still choose who may ask each agent.
+In **Administration → Let members join → All group permissions**, check the people, teams and AD groups allowed to chat, share or connect a Fleet. Review **What this change does** before saving. A person's applicable permissions combine; their highest applicable Fleet limit wins. An exclusion takes precedence. Owners still choose who may ask each agent.
 
 Use **Administration → Roles and permissions** to review roles, assign people and inspect the **Audit log**. Review who loses permissions and which resources will pause before saving a change. The log records actions and can export filtered entries to CSV. Chat contents stay private. In the team editor, check the members and team leads before granting access to the team: leads can change its membership.
 
@@ -39,6 +39,6 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 
 ## Optional apps and personal agents
 
-If the administrator enables **Let people connect their own AI apps**, eligible colleagues can open **My AI apps → Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their company account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
+If the administrator enables **Let people connect their own AI apps**, eligible members can open **My AI apps → Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
 **Personal agents** is a separate, opt-in administrator setting. Eligible people use **My agents → Personal agent** and run the private installation command on their Windows PC with a supported CLI signed in. Check the connection, choose the CLI and folder, save the agent, then **Choose who may ask**.
