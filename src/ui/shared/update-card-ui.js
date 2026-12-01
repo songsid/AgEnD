@@ -78,6 +78,7 @@ register("updatecard", {
     "serviceNext_user-manager": "Check that this user's service manager is running (`systemctl --user status`), then press Check for updates; the Install as a service button comes back once the check finds it.",
     serviceNext_other: "What happened is in service-install.log in the AgEnD folder. Press Check for updates to try again.",
     servicePending: "AgEnD is still setting up the service. Check again in a minute: once it has gone through, this line turns ✓.",
+    serviceUnverified: "AgEnD could not verify the service installation. Check again in a minute.",
     serviceStill: "AgEnD isn't running as a service yet. What happened is in service-install.log in the AgEnD folder.",
   },
   "zh-TW": {
@@ -145,6 +146,7 @@ register("updatecard", {
     "serviceNext_user-manager": "請確認這個使用者的服務管理員有在執行（`systemctl --user status`），再按「檢查更新」；找到服務管理員後，「安裝成服務」按鈕就會回來。",
     serviceNext_other: "詳細情形記錄在 AgEnD 資料夾的 service-install.log。按「檢查更新」可以再試一次。",
     servicePending: "AgEnD 還在設定服務。過一分鐘再檢查一次：完成後，這一行會變成 ✓。",
+    serviceUnverified: "無法確認 AgEnD 的服務安裝狀態。請稍候一分鐘再檢查。",
     serviceStill: "AgEnD 還不是以服務方式執行。詳細情形記錄在 AgEnD 資料夾的 service-install.log。",
   },
 });
@@ -176,7 +178,6 @@ export function fixFor(check) {
 /** The body's `confirm` for "service" (update-fix.ts SERVICE_FIX_CONFIRM). */
 const SERVICE_CONFIRM = "restart-as-service";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const stillNotService = (info) => failedChecks(info && info.preflight).some((c) => c.code === "not-service");
 /**
  * S-246: the hand-over has begun. Wait for AgEnD to answer again after it was gone (every 3 s, up to 6 minutes), then
  * have it look again and say whether it is a service now. A fleet that never went away is judged at the end.
@@ -190,12 +191,23 @@ export async function waitForService(deps, { sleep = pause, tries = 120 } = {}) 
     if (!r || !r.ok) { gone = true; continue; }
     if (gone) break;
   }
-  try { await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch { /* judged on what it has */ }
-  const info = (await deps.refresh()) || deps.getInfo();
-  const still = !info || stillNotService(info);
-  // Back as a service: the check's line is gone, so a toast says so. Still not one: the check's own block says where to look.
-  if (!still) toast(tc("serviceBack"), true, { detail: true });
-  return { service: !still };
+  let check;
+  try {
+    const response = await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (response.ok) {
+      const info = await response.json();
+      const p3 = info?.preflight?.checks?.find(row => row.id === "P3");
+      // Both timestamps are from the server. A successful POST can still return a cached preflight.
+      if (Number.isFinite(info.checkStartedAt) && Number.isFinite(p3?.checkedAt) && p3.checkedAt > info.checkStartedAt) check = p3;
+    }
+  } catch { /* The check could not be verified. */ }
+  const view = await deps.refresh();
+  // A missing or newly passing row removes the inline status with its button.
+  if (check?.ok !== true && !failedChecks(view?.preflight).some(row => fixFor(row) === "service")) {
+    toast(tc("serviceUnverified"), false, { detail: true });
+  }
+  if (check?.ok === true) toast(tc("serviceBack"), true, { detail: true });
+  return { service: check?.ok === true, stillNotService: check?.ok === false && check.code === "not-service" };
 }
 /**
  * POST /ui/update/fixes: the server runs its pre-flight again, makes the fix if it is still asked for, and answers with the
@@ -218,14 +230,15 @@ export async function fixCheck(fix, check, deps, opts = {}) {
     const say = typeof opts.onStatus === "function" ? opts.onStatus : () => {};
     // Still running after the server's wait: nothing may have stopped yet, and it can still refuse (#4564 review).
     if (res && res.status === 202 && out && out.pending) { say(tc("servicePending")); return { ok: false, refused: true }; }
-    if (!res || res.status === 202) {
-      say(tc("serviceRestarting"));
+    if (!res || res.ok) {
+      const restarting = !res || res.status === 202;
+      if (restarting) say(tc("serviceRestarting"));
       // The card's other buttons are off while AgEnD goes away and comes back (#4564 look); an older app-update.js has no setter.
       const starting = typeof deps.setStarting === "function" ? deps.setStarting : () => {};
-      starting(true);
-      let service = false;
-      try { ({ service } = await waitForService(deps, opts)); } finally { starting(false); }
-      if (!service) say(tc("serviceStill"));
+      if (restarting) starting(true);
+      let service, stillNotService;
+      try { ({ service, stillNotService } = await waitForService(deps, restarting ? opts : { ...opts, tries: 0 })); } finally { if (restarting) starting(false); }
+      if (!service) say(tc(stillNotService ? "serviceStill" : "serviceUnverified"));
       return { ok: service, refused: !service };
     }
     if (res.status === 422) {
@@ -237,7 +250,6 @@ export async function fixCheck(fix, check, deps, opts = {}) {
       say([`${failed}${raw ? `${sep}${tc("serviceDetails", raw)}` : ""}`, tc(`serviceNext_${next}`)]);
       return { ok: false, refused: true };
     }
-    if (res.ok) { const { service } = await waitForService(deps, { ...opts, tries: 0 }); if (!service) say(tc("serviceStill")); return { ok: service, refused: !service }; }
   }
   const user = check && check.detail && check.detail.user ? String(check.detail.user) : "";
   // Shown in full (a phone's toast is otherwise one line, cut): it names the user, and the failure says what to do.

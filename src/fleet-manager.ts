@@ -22776,6 +22776,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
+   * M-4002: the status frame's `credential_profile` for one instance — never a failed frame. An account that cannot be
+   * worked out says so (`credential_profile_unknown`), unlike a Windows agent's (left out: its login is on its own
+   * computer): the page then lists nobody for any login of that CLI rather than a partial list (Prism on #4659).
+   */
+  statusCredentialProfile(name: string, backend: string): { credential_profile?: string | null; credential_profile_unknown?: true } {
+    try { return { credential_profile: this.credentialProfileLabel(name, backend) }; } catch { return { credential_profile_unknown: true }; }
+  }
+
+  /**
    * #1699: the claude config dir an instance's CLI uses — its credential profile's, else exactly as before
    * (CLAUDE_CONFIG_DIR or ~/.claude).
    */
@@ -31719,7 +31728,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await origin.complete(t("classic.mode_menu_failed"));
       return;
     }
-    const nonce = randomBytes(6).toString("hex");
+    // M-4008: 32 hex, the nonce prompt button shape (`<prefix>:<32 hex>:<action>`). The Discord adapter lets a button from
+    // outside the primary guild — a new channel of a secondary guild, where /start runs — through only in that shape; a
+    // 12-hex id was dropped at ingress, so neither choice created the room. The pending menu's own checks are unchanged.
+    const nonce = randomBytes(16).toString("hex");
     const restrictedChoice: Choice = {
       id: `${CLASSIC_MODE_CALLBACK_PREFIX}${nonce}:restricted`,
       label: t("classic.mode_restricted"),
@@ -31758,7 +31770,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** Consume a mode click. A Free click from anyone else is ignored and the menu stays up. */
   private async handleClassicModeSelection(data: AdapterCallbackData): Promise<boolean> {
     if (!data.callbackData.startsWith(CLASSIC_MODE_CALLBACK_PREFIX)) return false;
-    const match = data.callbackData.match(/^classic-mode:([0-9a-f]+):(restricted|free)$/);
+    const match = data.callbackData.match(/^classic-mode:([0-9a-f]{32}):(restricted|free)$/);
     if (!match) return true;
     const pending = this.pendingClassicStarts.get(match[1]);
     if (!pending || pending.phase !== "mode") return true;
@@ -35684,6 +35696,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         model_source,
         ...(backend === "claude-code" ? { model_observation: this.modelObservationForInstance(name) } : {}),
         backend,
+        // M-4002: the account it signs in with, as list_instances says it (a profile, "default", "invalid", or null where the
+        // backend has none): the usage panel lists each login's agents from this. A Windows agent's login is on its own
+        // computer, never a row of this host's usage, so it has none here. A guest's frame never carries it.
+        ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an

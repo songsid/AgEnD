@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { procUidBy } from "../src/update-readiness-host.js";
 import { mergePreflight, preflightAllows, preflightClass, preflightRefusal, runUpdatePreflight, summarize, type PreflightCheck, type ReadinessDeps } from "../src/update-readiness.js";
 import { setLocale, t } from "../src/locale.js";
+import { renderSystemdUnit } from "../src/service-installer.js";
 
 const PREFIX = "/home/u/.nvm/versions/node/v22.14.0";
 const ROOT = `${PREFIX}/lib/node_modules`;
@@ -464,6 +465,36 @@ describe("M-3770 P2: one fleet per install and per home, proven", () => {
     expect(byId(mine, "P2")).toEqual({ id: "P2", ok: true });
     const myPackageElsewhere = await runUpdatePreflight({ localOnly: true }, rig(unit(`Environment="AGEND_HOME=/srv/agend"\nExecStart=${AGEND} fleet start`)).d);
     expect(byId(myPackageElsewhere, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: PKG, home: "/srv/agend" } });
+  });
+
+  it("M-4012: units rendered by our installer (every program word quoted) are read: a stopped second home on my package is shared-home; another package is disjoint", async () => {
+    const unitDir = "/home/u/.config/systemd/user";
+    // The real installer template, both program shapes: a named Node + cli.js, and the package's sh launcher.
+    const render = (program: { nodePath: string; execPath: string } | { launcherPath: string; execPath: string }, home: string | null) =>
+      renderSystemdUnit({ label: "agend", ...program, path: "/usr/bin", workingDirectory: home ?? "/home/u/.agend", logPath: `${home ?? "/home/u/.agend"}/fleet.log`, isRoot: false, ...(home ? { agendHome: home } : {}) });
+    const named = { nodePath: "/usr/bin/node", execPath: `${PKG}/dist/cli.js` };
+    const launcher = { launcherPath: `${PKG}/launcher/agend`, execPath: `${PKG}/dist/cli.js` };
+    const otherNamed = { nodePath: "/usr/bin/node", execPath: `${OTHER}/dist/cli.js` };
+    const unit = (text: string) => {
+      expect(text).toMatch(/^ExecStart="\//m);                                                   // quoted words: the old split missed these
+      return { texts: { ...OTHER_PKG, ...OWN_PKG, [`${unitDir}/agend-two.service`]: text }, dirs: { [unitDir]: ["agend-two.service"] } };
+    };
+    // No live fleet on the second home (procs: none): only its stopped unit names it.
+    for (const program of [named, launcher]) {
+      const p = await runUpdatePreflight({ localOnly: true }, rig(unit(render(program, "/home/u/.agend-two"))).d);
+      expect(byId(p, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: PKG, home: "/home/u/.agend-two" } });
+      expect(p.class).toBe("stop");
+    }
+    // A home with a space in it is read back whole from the installer's quoted Environment= line.
+    const spaced = await runUpdatePreflight({ localOnly: true }, rig(unit(render(named, "/home/u/agend two"))).d);
+    expect(byId(spaced, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: PKG, home: "/home/u/agend two" } });
+    // Control: my own package's unit for this home is fine.
+    const mine = await runUpdatePreflight({ localOnly: true }, rig(unit(render(named, null))).d);
+    expect(byId(mine, "P2")).toEqual({ id: "P2", ok: true });
+    // A disjoint package on its own home is not shared: other-install (admin-only, as any other install), never stop.
+    const disjoint = await runUpdatePreflight({ localOnly: true }, rig(unit(render(otherNamed, "/home/u/.agend-other"))).d);
+    expect(byId(disjoint, "P2")).toEqual({ id: "P2", ok: false, code: "other-install", detail: { path: OTHER, home: "/home/u/.agend-other", count: 1 } });
+    expect(disjoint.class).toBe("admin-only");
   });
 
   it("another global install in a conventional place is other-install with its version (never proof of disjoint: no self)", async () => {
