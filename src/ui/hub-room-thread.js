@@ -286,8 +286,27 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   let liveTick = 0;
   const liveAt = new Map();
   const live = (m) => { if (m && typeof m.id === "string") liveAt.set(m.id, ++liveTick); upsert(m); };
+  // Prism #4670 (2): a reply's event also moves its parent's `ask` (who answered so far). That is a live change to the
+  // parent too: stamped, and kept by id so a page that brings the parent later (it wasn't loaded yet) takes it.
+  const liveAsk = new Map();
+  const liveParent = (parent) => {
+    if (!parent || typeof parent.id !== "string") return;
+    liveAt.set(parent.id, ++liveTick); liveAsk.set(parent.id, parent.ask);
+    const p = st.messages.find((x) => x.id === parent.id); if (p) p.ask = parent.ask;
+  };
+  /** A page's copy of a row the stream changed after the read started: the held (live) row, or — not held yet — the
+   *  page's row with the live `ask` it missed. */
+  const newerLive = (m, since) => {
+    if (!(liveAt.get(m.id) > since)) return null;
+    const x = st.messages.find((y) => y.id === m.id);
+    return x ?? (liveAsk.has(m.id) ? { ...m, ask: liveAsk.get(m.id) } : m);
+  };
   /** A row from a page read that started at `since`: upserted unless the stream changed it after that. */
-  const fromPage = (m, since) => { if (!(m && liveAt.get(m.id) > since)) upsert(m); };
+  const fromPage = (m, since) => {
+    if (!m || typeof m.id !== "string") return;
+    const kept = newerLive(m, since);
+    if (!kept) upsert(m); else if (!st.messages.includes(kept)) upsert(kept);
+  };
   const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
   async function refresh() {
     const since = liveTick;
@@ -297,6 +316,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
     else st.error = page.code || "failed";
     changed();
+    if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
     void readPins();
   }
   /**
@@ -306,9 +326,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
    * Messages that arrived on the stream while this read was out stay after it. More than CATCH_UP_PAGES pages missed: the
    * held rows can't be joined to the new ones, so the thread restarts from the newest page (older ones load on scroll).
    */
-  let catching = null, catchAgain = false;
+  let catching = null, catchAgain = false, catchAfterLoad = false;
   function catchUp() {
-    if (!st.live || !st.loaded) return Promise.resolve();
+    // Prism #4670 (1): the stream came back while the first page is still out — that page may predate what was missed.
+    if (st.live && !st.loaded) { catchAfterLoad = true; return Promise.resolve(); }
+    if (!st.live) return Promise.resolve();
     if (catching) { catchAgain = true; return catching; }
     catching = (async () => {
       do {
@@ -319,7 +341,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         let page = await client.roomMessages(roomId, { limit: 50 });
         if (!st.live || !page.ok) return;
         let fresh = page.messages || [], more = page.more === true;
-        for (let n = 1; more && fresh.length && !fresh.some((m) => held.has(m.id)) && n < CATCH_UP_PAGES; n++) {
+        // Nothing held (an empty room): the newest page is the thread; older ones load on scroll.
+        for (let n = 1; held.size && more && fresh.length && !fresh.some((m) => held.has(m.id)) && n < CATCH_UP_PAGES; n++) {
           page = await client.roomMessages(roomId, { before: fresh[0].id, limit: 50 });
           if (!st.live || !page.ok) return;
           const known = new Set(fresh.map((m) => m.id));
@@ -329,7 +352,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const joined = !held.size || fresh.some((m) => held.has(m.id)) || !more;
         const merged = fresh.map((m) => {
           const x = st.messages.find((y) => y.id === m.id || (m.idempotencyKey && y.idempotencyKey === m.idempotencyKey));
-          if (!x || x.id.startsWith("local:")) return m;
+          if (!x) return newerLive(m, since) ?? m;                  // not held: a live parent `ask` it missed still wins
+          if (x.id.startsWith("local:")) return m;
           if (liveAt.get(x.id) > since) return x;                  // M-4031: the stream's copy is newer than this read
           const next = { ...x, ...m }; if (!("reactions" in m)) delete next.reactions; return next;
         });
@@ -339,7 +363,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x)) : [];
         const after = st.messages.filter((x) => (!before.has(x.id) || x.id.startsWith("local:")) && !inFresh(x));
         st.messages = [...older, ...merged, ...after];
-        if (!joined) st.more = true;
+        // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
+        if (!held.size) st.more = more; else if (!joined) st.more = true;
         changed();
       } while (catchAgain && st.live);
     })().finally(() => { catching = null; });
@@ -360,7 +385,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   });
   const unsubscribe = typeof client.subscribeRooms === "function" ? client.subscribeRooms({
     "message.added": on((d) => live(d.message)),
-    "message.updated": on((d) => { live(d.message); if (d.parent) { const p = st.messages.find((x) => x.id === d.parent.id); if (p) p.ask = d.parent.ask; } }),
+    "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
     "presence.changed": on((d) => { const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;

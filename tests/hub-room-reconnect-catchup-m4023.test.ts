@@ -185,3 +185,96 @@ describe("M-4031: a slow snapshot does not overwrite newer live message state", 
     expect(store.raw().map((m: any) => m.id)).toEqual(["w", "x", "y"]);
   });
 });
+
+// Prism's review of #4670 (6128049537): three orderings the first version missed.
+describe("Prism #4670: a reconnect while the first page is out; a reply's parent; an empty room that misses many", () => {
+  const row = (id: string, sequence: number, extra: Record<string, unknown> = {}) =>
+    ({ id, roomId: "r", sequence, at: sequence, author: { kind: "person", id: "p", name: "Example person" }, text: `text ${id}`, mentions: [], ...extra });
+  /** A room client whose pages answer only when the test says so; `server` is what the Hub holds now. */
+  function held(server: any[]) {
+    const pending: Array<{ args: any; done: (r: any) => void }> = [];
+    let handlers: Record<string, (d?: any) => void> = {};
+    const page = (args: any) => {
+      const all = server.slice().sort((a, b) => a.sequence - b.sequence);
+      const end = args?.before ? all.findIndex((m) => m.id === args.before) : all.length;
+      const limit = args?.limit ?? 50, start = Math.max(0, end - limit);
+      return { ok: true, messages: all.slice(start, end), more: start > 0 };
+    };
+    const client = {
+      room: async () => ({ ok: true, room: { id: "r", kind: "group", name: "Room" }, me: { id: "me", role: "member" }, members: [] }),
+      roomMessages: (_id: string, args: any) => new Promise((done) => { pending.push({ args, done }); }),
+      subscribeRooms: (h: Record<string, (d?: any) => void>) => { handlers = h; return () => {}; },
+      markRoomRead: async () => ({ ok: true }),
+    };
+    return {
+      client, waiting: () => pending.length,
+      /** Answer the oldest pending read with what the server held when it was asked (`snapshot`) or now. */
+      answer: (snapshot?: any) => { const p = pending.shift()!; p.done(snapshot ?? page(p.args)); },
+      snapshot: (args?: any) => page(args),
+      emit: (type: string, data?: any) => handlers[type]?.(data),
+    };
+  }
+
+  it("(1) the stream comes back while the first page is still out: the room catches up once that page lands", async () => {
+    const p = page(); mounted.push(p);
+    const { createRoomStore } = await import("/ui/js/hub-room-thread.js");
+    const server = [row("a", 1)];
+    const h = held(server), store = createRoomStore("r", { client: h.client, meId: "me" });
+    await until(() => h.waiting() === 1);
+    const first = h.snapshot({ limit: 50 });                     // the first read, taken before B
+    server.push(row("b", 2));                                    // B, posted while the stream was away
+    h.emit("reconnected");                                       // the stream is back before the first page lands
+    h.answer(first);
+    await until(() => h.waiting() === 1);                         // the catch-up read
+    h.answer();
+    await until(() => store.raw().some((m: any) => m.id === "b"));
+    expect(store.raw().map((m: any) => m.id)).toEqual(["a", "b"]);
+  });
+
+  it("(2) a reply's live parent update survives a held catch-up read, and a first page that brings the parent later", async () => {
+    const p = page(); mounted.push(p);
+    const { createRoomStore } = await import("/ui/js/hub-room-thread.js");
+    const waitingAsk = { total: 1, answered: 0, working: 1, later: 0 }, answeredAsk = { total: 1, answered: 1, working: 0, later: 0 };
+    // The first page is held; the reply and its parent's new ask arrive live before the parent is loaded at all.
+    const server = [row("q", 1, { ask: waitingAsk })];
+    const h = held(server), store = createRoomStore("r", { client: h.client, meId: "me" });
+    await until(() => h.waiting() === 1);
+    const old = h.snapshot({ limit: 50 });
+    h.emit("message.updated", { roomId: "r", message: row("ans", 2, { replyTo: "q" }), parent: { id: "q", ask: answeredAsk } });
+    h.answer(old);
+    await until(() => store.loaded());
+    expect(store.raw().find((m: any) => m.id === "q").ask).toEqual(answeredAsk);
+    // A catch-up read held with the parent still waiting, while another answer's update moves it on.
+    const catching = store.catchUp();
+    await until(() => h.waiting() === 1);
+    const stale = { ok: true, more: false, messages: [row("q", 1, { ask: waitingAsk }), row("ans", 2, { replyTo: "q" })] };
+    const later = { total: 2, answered: 2, working: 0, later: 0 };
+    h.emit("message.updated", { roomId: "r", message: row("ans2", 3, { replyTo: "q" }), parent: { id: "q", ask: later } });
+    h.answer(stale);
+    await catching;
+    expect(store.raw().find((m: any) => m.id === "q").ask).toEqual(later);
+  });
+
+  it("(3) an empty room that misses 501 messages keeps its way to the older ones", async () => {
+    const p = page(); mounted.push(p);
+    const { createRoomStore } = await import("/ui/js/hub-room-thread.js");
+    const server: any[] = [];
+    const h = held(server), store = createRoomStore("r", { client: h.client, meId: "me" });
+    await until(() => h.waiting() === 1);
+    h.answer();                                                  // empty
+    await until(() => store.loaded());
+    expect(store.more()).toBe(false);
+    for (let i = 1; i <= 501; i++) server.push(row(`m${i}`, i));
+    h.emit("reconnected");
+    await until(() => h.waiting() === 1);
+    h.answer();
+    await until(() => store.raw().length === 50);
+    expect(store.more()).toBe(true);
+    const loading = store.older();
+    await until(() => h.waiting() === 1);
+    h.answer();
+    expect(await loading).toBe(true);
+    expect(store.raw()).toHaveLength(100);
+    expect(store.raw()[0].id).toBe("m402");
+  });
+});
