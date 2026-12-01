@@ -347,8 +347,33 @@ describe("M-4026: an action whose answer never comes leaves the dialog usable an
     $("#ovCloseLink").click(); await settle(3);
     answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = pollStatus("open");
     $("#ovCloseGo").click(); await settle(8);
-    expect(store.appStore.get().publicLink).not.toBe(held);
+    expect(store.appStore.get().publicLink, "the re-read is this card's alone: the shell's frame is untouched").toBe(held);
     expect(($("#ovCloseLink") as any).disabled).toBe(false);
+  });
+  it("…a newer live frame arrives before the delayed re-read: the live frame wins, and the re-read overwrites nothing", async () => {
+    const held = { state: "open", expiresAt: now + 3_600_000 }, instances = [{ name: "dev", status: "running" }];
+    store.appStore.set({ publicLink: held, instances });
+    await mount("en");
+    $("#ovCloseLink").click(); await settle(3);
+    answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = "defer";
+    $("#ovCloseGo").click(); await settle(4);
+    const live = { state: "closed" };
+    store.appStore.set({ publicLink: live }); await settle(3);               // the stream's newer frame: closed
+    release("GET /ui/poll?after=status", { status: { instances: [], publicLink: { state: "open", expiresAt: now + 3_600_000 } } }); await settle(6);
+    expect(store.appStore.get().publicLink).toBe(live);
+    expect(store.appStore.get().instances).toBe(instances);                // unrelated state not replaced by the older read
+    expect($("#ovCloseLink")).toBeNull();
+    expect(text($("#ovEntry"))).toContain("Closed");
+  });
+  it("no status frame (a tab from before S-120): a lost close answer and a failed re-read never offer Close again", async () => {
+    store.appStore.set({ publicLink: undefined });
+    outside = { ...outside, webOnly: false, outside: false, link: { state: "open", expiresAt: Date.now() + 61 * m, quick: true } };
+    await mount("en");
+    $("#ovCloseLink").click(); await settle(3);
+    answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = { status: 502, body: null };
+    $("#ovCloseGo").click(); await settle(8);
+    expect($("#ovCloseLink")).toBeNull();
+    expect(text($("#ovEntry"))).toContain("Couldn't check");
   });
   it("…the re-read fails too: the link is unknown, no Close button, Check again reads it", async () => {
     store.appStore.set({ publicLink: { state: "open", expiresAt: now + 3_600_000 } });

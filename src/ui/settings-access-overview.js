@@ -9,7 +9,7 @@ import { t, register } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Icon } from "/assets/ui-icons.js";
 import { navigate } from "/assets/app-nav.js";
-import { appStore, applyStatus, useStore } from "/assets/app-store.js";
+import { appStore, useStore } from "/assets/app-store.js";
 import { sectionPath } from "/assets/app-route.js";
 import { api } from "./settings-confirm.js";
 import { agoWords } from "./settings-devices.js";
@@ -156,27 +156,31 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
   };
   // The link's state: the shell's status frame (every fleet; a tab from before S-120 has none — then /ui/outside's).
   const pub = web.public_link || {};
-  // Prism on #4680: after a close whose answer never came, the frame this page held then is no evidence either way (it
-  // still says open). Until a newer frame arrives — the stream's, or the one re-read from /ui/poll — the link is unknown.
-  const [linkUnsure, setLinkUnsure] = useState(undefined);
-  const unsure = linkUnsure !== undefined && publicLink === linkUnsure;
-  const framed = !unsure && publicLink && publicLink.state !== "closed" && publicLink !== closedFrame ? { ...publicLink, quick: !pub.hostname } : null;
-  const link = unsure ? null : framed || (out && out.link) || null;
-  // No frame and no readable /ui/outside either: nothing says the link is closed.
-  const linkUnknown = unsure || (!publicLink && outside !== null && !isFact(outside));
-  /** The fleet's current status (GET /ui/poll with a cursor that is not one: the status only, no messages), applied as a frame. */
-  const recheckLink = async () => {
+  // Prism on #4680: after a close whose answer never came, what this page knew then is no evidence either way — the frame
+  // held then still says open, and /ui/outside names no ordinary public link. `check` ({ frame, polled }) marks that: while
+  // the shell still holds the same frame (whatever it is, none included), the link is what the re-read status said
+  // (`polled`, this page's alone — never applied over the shell's newer frames), else unknown with no Close button. Any newer
+  // frame from the stream ends it.
+  const [check, setCheck] = useState(null);
+  const unsure = !!check && publicLink === check.frame;
+  const shown = unsure ? check.polled : publicLink;   // the frame this card trusts now (undefined while unknown)
+  const framed = shown && shown.state !== "closed" && shown !== closedFrame ? { ...shown, quick: !pub.hostname } : null;
+  const link = unsure ? framed : framed || (out && out.link) || null;
+  // Unknown: after a lost answer until a status is read, or with no frame and no readable /ui/outside either.
+  const linkUnknown = (unsure && !check.polled) || (!unsure && !publicLink && outside !== null && !isFact(outside));
+  /** The fleet's current status (GET /ui/poll with a cursor that is not one: the status only, no messages) — for this card only. */
+  const recheckLink = async (mark) => {
     try {
       const r = await api("/ui/poll?after=status");
-      if (r.ok && r.body && r.body.status && typeof r.body.status === "object" && Array.isArray(r.body.status.instances)
-        && r.body.status.publicLink && typeof r.body.status.publicLink.state === "string") applyStatus(r.body.status);
+      const fresh = r.ok && r.body && r.body.status && typeof r.body.status === "object" ? r.body.status.publicLink : null;
+      if (fresh && typeof fresh.state === "string") setCheck((c) => (c === mark ? { ...c, polled: fresh } : c));
     } catch { /* still unknown: Check again, or the next frame */ }
   };
   // A web-only fleet's outside link is the owner's switch (#3008): closed there, not here (the route answers 409).
   const outsideOwned = !!(link && out && out.webOnly && out.outside);
   const closeLink = async () => {
     setBusy(true);
-    const seen = publicLink;
+    const seen = publicLink, trusted = shown;   // the shell's frame now, and the one this card shows (a re-read's, after a lost answer)
     let r = null;
     try { r = await api("/ui/public-link/close", { method: "POST", body: "{}" }); } catch { /* no answer */ }
     setAskClose(false);
@@ -184,12 +188,13 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
     // closed: say so, treat the frame held now as no evidence, and read the fleet's status again before anything can start.
     const whole = r && r.ok && r.body && (typeof r.body.closed === "boolean" || r.body.closing === true);
     if (!r || (r.ok && !whole)) {
-      setLinkNote(to("closeUnknown")); setLinkUnsure(seen);
-      try { await Promise.all([recheckLink(), load()]); } finally { setBusy(false); }
+      const mark = { frame: seen, polled: undefined };
+      setLinkNote(to("closeUnknown")); setCheck(mark);
+      try { await Promise.all([recheckLink(mark), load()]); } finally { setBusy(false); }
       return;
     }
     setBusy(false);
-    if (r.ok && r.body && r.body.closed === true) setClosedFrame(seen);   // only a close that happened; a refusal changes nothing
+    if (r.ok && r.body && r.body.closed === true) setClosedFrame(trusted);   // only a close that happened; a refusal changes nothing
     setLinkNote(r.ok ? to("closed") : r.body && r.body.error === "outside_link" ? to("outsideOwned") : to("closeFailed"));
     load();
   };
@@ -198,7 +203,7 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
   const linkValue = linkUnknown ? html`<span class="s-ov-unknown">${to("unknown")}</span>`
     : link ? html`<span class="tag tag-ok">${to("linkOpen")}</span> ${link.quick ? to("linkQuick") : to("linkNamed", pub.hostname || "")} · ${link.noExpiry ? to("linkNoExpiry") : link.expiresAt ? to("linkLeft", leftWords(link.expiresAt - Date.now())) : ""}`
     : pub.allow_public === false ? to("linkNotAllowed") : pub.hostname ? `${to("linkClosed")} · ${to("linkNamed", pub.hostname)}` : to("linkClosed");
-  const linkAgain = unsure ? html`<button type="button" class="btn btn-sm s-ov-again" disabled=${busy} onClick=${async () => { setBusy(true); try { await recheckLink(); } finally { setBusy(false); } }}>${to("checkAgain")}</button>` : null;
+  const linkAgain = unsure && !check.polled ? html`<button type="button" class="btn btn-sm s-ov-again" disabled=${busy} onClick=${async () => { setBusy(true); try { await recheckLink(check); } finally { setBusy(false); } }}>${to("checkAgain")}</button>` : null;
   return html`<div class="s-ov" id="accessOverview">
     <div class="s-ov-grid">
       <section class="card s-ov-card s-ov-devices" id="ovDevices"><h3 class="s-ov-title"><${Icon} name="user" size=${18} />${to("devicesTitle")}</h3>
