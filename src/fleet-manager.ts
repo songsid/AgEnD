@@ -9643,6 +9643,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       });
   }
 
+  /**
+   * M-4000 / M-4001: where a slash /update's message is, as Discord reports a press or an edit on it: in a guild, the
+   * configured guild (or, with no `group_id`, the command's own guild) as chatId and the channel or thread as threadId —
+   * the place a text /update and General's own card use. Outside a guild, the bare channel.
+   */
+  private updateSlashPlace(data: ClassicStartSlashData, adapterId: string): { chatId: string; threadId?: string } {
+    return data.guildId
+      ? { chatId: String(this.getChannelConfig(adapterId)?.group_id ?? data.guildId), threadId: data.channelId }
+      : { chatId: data.channelId };
+  }
+
   private async handleUpdateSlash(data: ClassicStartSlashData, adapterId: string): Promise<void> {
     const gate = this.fleetAdminGate(data.userId, adapterId);
     if (gate !== "ok") {
@@ -9654,13 +9665,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // M-3967: the card with its buttons, as the slash's own public reply; anything else in words.
       const adapter = this.adapters.get(adapterId) ?? this.adapter;
       if (adapter && data.respondButtons) {
-        // M-4000: where the card is, as a press on it reports it. A Discord button in a guild channel (or a thread) comes
-        // back as the configured guild (chatId) and the channel (threadId) — the place a text /update and General's own
-        // card use, and the one /update now's progress uses below. Recording the bare channel as chatId refused every press.
-        const place = data.guildId
-          ? { chatId: String(this.getChannelConfig(adapterId)?.group_id ?? data.guildId), threadId: data.channelId }
-          : { chatId: data.channelId };
-        const words = await this.showUpdateCard({ adapter, adapterId, ...place, respondButtons: data.respondButtons });
+        // M-4000: where the card is, as a press on it reports it (updateSlashPlace).
+        const place = this.updateSlashPlace(data, adapterId);
+        const words = await this.showUpdateCard({ adapter, adapterId, chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), respondButtons: data.respondButtons });
         if (words !== null) await data.respond(words);
         return;
       }
@@ -9673,8 +9680,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     await this.refreshUpdateOffer();   // M-3964: the run's label is what it installs
     const adapter = this.adapters.get(adapterId) ?? this.adapter;
     if (messageId && adapter) {
-      const chatId = String(this.getChannelConfig(adapterId)?.group_id ?? data.channelId);
-      this.beginUpdateProgress(adapter, chatId, data.channelId, messageId);
+      // M-4001 (Fable on #4658): the same address as the card's, so a Fleet without `group_id` records the guild too.
+      const place = this.updateSlashPlace(data, adapterId);
+      this.beginUpdateProgress(adapter, place.chatId, place.threadId ?? data.channelId, messageId);
     }
     this.beginUpdateRun();
     // Plain `agend update`: the CLI picks the channel from the version it is about to replace (a beta install
