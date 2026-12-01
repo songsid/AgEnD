@@ -255,6 +255,30 @@ describe("Prism #4670: a reconnect while the first page is out; a reply's parent
     expect(store.raw().find((m: any) => m.id === "q").ask).toEqual(later);
   });
 
+  it("(4) a live parent update overlays only its ask: a reaction made while offline, in the held page, is kept too", async () => {
+    const p = page(); mounted.push(p);
+    const { createRoomStore } = await import("/ui/js/hub-room-thread.js");
+    const waitingAsk = { total: 2, answered: 0, working: 2, later: 0 }, oneAsk = { total: 2, answered: 1, working: 1, later: 0 };
+    const server = [row("q", 1, { ask: waitingAsk })];
+    const h = held(server), store = createRoomStore("r", { client: h.client, meId: "me" });
+    await until(() => h.waiting() === 1);
+    h.answer();
+    await until(() => store.loaded());
+    expect(store.raw().find((m: any) => m.id === "q").reactions).toBeUndefined();
+    // Offline, another client reacts to the parent; the catch-up's page carries that reaction (and the old ask).
+    const reaction = [{ emoji: "👍", count: 1, mine: false }];
+    const catching = store.catchUp();
+    await until(() => h.waiting() === 1);
+    const page1 = { ok: true, more: false, messages: [row("q", 1, { ask: waitingAsk, reactions: reaction })] };
+    // While that page is out, a reply's event moves the parent's ask.
+    h.emit("message.updated", { roomId: "r", message: row("ans", 2, { replyTo: "q" }), parent: { id: "q", ask: oneAsk } });
+    h.answer(page1);
+    await catching;
+    const q = store.raw().find((m: any) => m.id === "q");
+    expect(q.ask).toEqual(oneAsk);
+    expect(q.reactions).toEqual(reaction);
+  });
+
   it("(3) an empty room that misses 501 messages keeps its way to the older ones", async () => {
     const p = page(); mounted.push(p);
     const { createRoomStore } = await import("/ui/js/hub-room-thread.js");

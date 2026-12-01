@@ -284,28 +284,32 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
   // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
   let liveTick = 0;
-  const liveAt = new Map();
-  const live = (m) => { if (m && typeof m.id === "string") liveAt.set(m.id, ++liveTick); upsert(m); };
-  // Prism #4670 (2): a reply's event also moves its parent's `ask` (who answered so far). That is a live change to the
-  // parent too: stamped, and kept by id so a page that brings the parent later (it wasn't loaded yet) takes it.
-  const liveAsk = new Map();
+  const rowAt = new Map();
+  const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
+  // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
+  // apart from whole rows: a page read before it takes everything else of the parent from the page (a reaction made while
+  // offline, say) and only `ask` from the stream; a page that brings the parent later (not loaded yet) takes it too.
+  const askAt = new Map(), liveAsk = new Map();
   const liveParent = (parent) => {
     if (!parent || typeof parent.id !== "string") return;
-    liveAt.set(parent.id, ++liveTick); liveAsk.set(parent.id, parent.ask);
+    askAt.set(parent.id, ++liveTick); liveAsk.set(parent.id, parent.ask);
     const p = st.messages.find((x) => x.id === parent.id); if (p) p.ask = parent.ask;
   };
-  /** A page's copy of a row the stream changed after the read started: the held (live) row, or — not held yet — the
-   *  page's row with the live `ask` it missed. */
-  const newerLive = (m, since) => {
-    if (!(liveAt.get(m.id) > since)) return null;
-    const x = st.messages.find((y) => y.id === m.id);
-    return x ?? (liveAsk.has(m.id) ? { ...m, ask: liveAsk.get(m.id) } : m);
+  const sameRow = (x, m) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey);
+  /** What to keep of a page row `m` (read from `since`) next to the held copy `x`: the held row when the stream sent a
+   *  whole newer copy; else the page row over it (as upsert merges), with the stream's newer `ask` laid on top. */
+  const pageRow = (m, since, x) => {
+    if (x && !x.id.startsWith("local:") && rowAt.get(x.id) > since) return x;
+    let next = !x || x.id.startsWith("local:") ? m : (() => { const n = { ...x, ...m }; if (!("reactions" in m)) delete n.reactions; return n; })();
+    if (askAt.get(m.id) > since) next = { ...next, ask: liveAsk.get(m.id) };
+    return next;
   };
-  /** A row from a page read that started at `since`: upserted unless the stream changed it after that. */
+  /** A row from a page read that started at `since`. */
   const fromPage = (m, since) => {
-    if (!m || typeof m.id !== "string") return;
-    const kept = newerLive(m, since);
-    if (!kept) upsert(m); else if (!st.messages.includes(kept)) upsert(kept);
+    if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
+    const i = st.messages.findIndex((x) => sameRow(x, m));
+    const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
+    if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
   const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
   async function refresh() {
@@ -351,11 +355,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         }
         const joined = !held.size || fresh.some((m) => held.has(m.id)) || !more;
         const merged = fresh.map((m) => {
-          const x = st.messages.find((y) => y.id === m.id || (m.idempotencyKey && y.idempotencyKey === m.idempotencyKey));
-          if (!x) return newerLive(m, since) ?? m;                  // not held: a live parent `ask` it missed still wins
-          if (x.id.startsWith("local:")) return m;
-          if (liveAt.get(x.id) > since) return x;                  // M-4031: the stream's copy is newer than this read
-          const next = { ...x, ...m }; if (!("reactions" in m)) delete next.reactions; return next;
+          // M-4031: a whole live copy newer than this read stays; a live `ask` alone is laid over the page's row.
+          return pageRow(m, since, st.messages.find((y) => sameRow(y, m)));
         });
         const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
         // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
