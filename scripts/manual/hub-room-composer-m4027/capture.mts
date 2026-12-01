@@ -97,7 +97,14 @@ try {
       }
       await p.locator(".hub-chat-main .msg").last().scrollIntoViewIfNeeded();
       await shot("1-retry");
-      // M-4037: the @ menu, then an IME composing over it.
+      // M-4037: the @ menu, then a real IME composition over it (Chromium's Input.imeSetComposition): the composing text
+      // stays in the box underlined while the IME's candidates are up. The IME's ArrowDown goes through CDP during the
+      // composition; the commit Enter some engines report as keyCode 229 with isComposing false is dispatched as such.
+      // The composed text is a sample member's first letters (the fixture's names are sampled in these pictures).
+      // A colleague's name: the menu narrows to them (and the agents they own); the intended member is the one it then
+      // highlights.
+      const COMPOSE: Record<string, { text: string }> = { en: { text: "Alex" }, "zh-TW": { text: "同事" } };
+      const comp = COMPOSE[lang]!;
       await p.goto(`${origin}/ui/hub?room=room-weekly`);
       const box2 = p.locator(".hub-room-page textarea").first();
       await box2.waitFor({ timeout: 15000 });
@@ -105,19 +112,36 @@ try {
       await p.locator(".hub-room-page .cmd-palette").waitFor({ timeout: 15000 });
       const chosen = () => p.evaluate(() => document.querySelector('.hub-room-page .cmd-palette li[aria-selected="true"] .cmd-name')?.textContent?.trim() ?? null);
       const first = await chosen();
+      const cdp = await context.newCDPSession(p);
+      await cdp.send("Input.imeSetComposition", { text: comp.text, selectionStart: comp.text.length, selectionEnd: comp.text.length });
+      await p.waitForTimeout(200);
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
+      await p.waitForTimeout(250);
+      const afterArrow = await chosen();
       await p.evaluate(() => {
         const el = document.querySelector(".hub-room-page textarea") as HTMLTextAreaElement;
-        el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
-        el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
         el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: false, bubbles: true, cancelable: true }));
       });
-      await p.waitForTimeout(400);
-      const value = await box2.inputValue(), now = await chosen();
-      // The box keeps the IME's text while it composes, so the old composer's pick shows as the menu acting on the IME's
-      // keys: it moved, or it closed having picked the highlighted member.
-      if (when === "before") check(`${tag}: the IME's keys moved or closed the menu (the bug)`, value !== "@" || now !== first, { value, now, first });
-      else check(`${tag}: the IME's keys left the menu alone: "@" with ${first} still highlighted`, value === "@" && now === first, { value, now, first });
-      await shot("2-ime");
+      await p.waitForTimeout(300);
+      const during = { value: await box2.inputValue(), now: await chosen() };
+      if (when === "before") check(`${tag}: the IME's ArrowDown or 229 Enter moved the highlight or picked a member (the bug)`, afterArrow !== first || during.now !== first, { first, afterArrow, during });
+      else check(`${tag}: composing "${comp.text}": the text stays and ${first} stays highlighted through the IME's keys`, afterArrow === first && during.now === first && during.value.includes(comp.text), { first, afterArrow, during });
+      await shot("2-ime-composing");
+      if (when === "after") {
+        // The IME commits; the menu now narrows to the member, and a plain Enter picks the one intended.
+        await cdp.send("Input.insertText", { text: comp.text });
+        await p.waitForTimeout(300);
+        const menu = await p.evaluate(() => ({ names: [...document.querySelectorAll(".hub-room-page .cmd-palette .cmd-name")].map((x) => x.textContent?.trim()),
+          on: document.querySelector('.hub-room-page .cmd-palette li[aria-selected="true"] .cmd-name')?.textContent?.trim(), value: (document.querySelector(".hub-room-page textarea") as HTMLTextAreaElement).value,
+          caret: (document.querySelector(".hub-room-page textarea") as HTMLTextAreaElement).selectionStart }));
+        check(`${tag}: after the composition the menu narrows to "${comp.text}" (${menu.names.length} shown)`, menu.value === `@${comp.text}` && menu.names.length > 0 && menu.names.every((n) => !!n), menu);
+        await p.keyboard.press("Enter");
+        await p.waitForTimeout(300);
+        const picked = await box2.inputValue();
+        check(`${tag}: …and Enter picks the member it highlights (${menu.on})`, picked === `${menu.on} `, { picked, menu });
+        await shot("3-picked");
+      }
       check(`${tag}: no page errors`, errors.length === 0, errors);
       await context.close();
     }
