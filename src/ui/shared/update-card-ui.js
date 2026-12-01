@@ -533,7 +533,9 @@ export function UpdatesControls() {
         if (!r.ok) throw new Error(String(r.status));
         const body = await r.json();
         if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("not a settings answer");
-        // A fleet with no `updates` block is a real answer: nothing set, so the defaults are what it runs.
+        // #4668 review: before the fleet's config has loaded the server answers 200 {} — not a read. A loaded config always
+        // carries `instances` (config.ts, an empty file's included); only then is a missing `updates` block "nothing set".
+        if (!body.instances || typeof body.instances !== "object" || Array.isArray(body.instances)) throw new Error("the fleet config is not loaded");
         const u = body.updates && typeof body.updates === "object" ? body.updates : {};
         if (!alive) return;
         const read = { pause: Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : [],
