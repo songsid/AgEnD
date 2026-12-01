@@ -372,8 +372,16 @@ describe("M-4026: an action whose answer never comes leaves the dialog usable an
     $("#ovCloseLink").click(); await settle(3);
     answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = { status: 502, body: null };
     $("#ovCloseGo").click(); await settle(8);
-    expect($("#ovCloseLink")).toBeNull();
+    expect($("#ovCloseLink"), "the fallback still says open, but it is no evidence now").toBeNull();
     expect(text($("#ovEntry"))).toContain("Couldn't check");
+    expect(text($("#ovEntry .s-ov-again")), "a retry").toBe("Check again");
+  });
+  it("a current frame saying closed wins over an older open link from /ui/outside", async () => {
+    store.appStore.set({ publicLink: { state: "closed" } });
+    outside = { ...outside, link: { state: "open", expiresAt: Date.now() + 61 * m, quick: true } };
+    await mount("en");
+    expect($("#ovCloseLink")).toBeNull();
+    expect(text($("#ovEntry"))).toContain("Closed");
   });
   it("…the re-read fails too: the link is unknown, no Close button, Check again reads it", async () => {
     store.appStore.set({ publicLink: { state: "open", expiresAt: now + 3_600_000 } });

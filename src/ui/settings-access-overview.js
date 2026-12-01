@@ -165,7 +165,8 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
   const unsure = !!check && publicLink === check.frame;
   const shown = unsure ? check.polled : publicLink;   // the frame this card trusts now (undefined while unknown)
   const framed = shown && shown.state !== "closed" && shown !== closedFrame ? { ...shown, quick: !pub.hostname } : null;
-  const link = unsure ? framed : framed || (out && out.link) || null;
+  // /ui/outside's link stands in only where the shell has no frame at all: a current frame saying closed wins over it.
+  const link = unsure ? framed : framed || (!publicLink && out && out.link) || null;
   // Unknown: after a lost answer until a status is read, or with no frame and no readable /ui/outside either.
   const linkUnknown = (unsure && !check.polled) || (!unsure && !publicLink && outside !== null && !isFact(outside));
   /** The fleet's current status (GET /ui/poll with a cursor that is not one: the status only, no messages) — for this card only. */
