@@ -15,11 +15,13 @@ A Fleet administrator can type `/update` in chat to check the installed version 
 
 You can close the page during installation. Reopen the dashboard and reload the tab when it shows the new version. If an installation fails, open **See the full log** and check the installed version before choosing **Try again**. When the card identifies a service or login-session issue, use the remedy it offers for this installation.
 
+![Update card opened from General, showing the available version and timing choices.](../website/public/assets/fleet-operations/update.en.png)
+
 ## Find the account an agent uses
 
 A credential profile selects a backend login. Agents on the same backend and profile share that account's limits. The **default** profile uses that backend's shared login. An administrator can use `/status` to inspect the **Profile** column alongside backend and model. On the dashboard, filter by profile to find the agents using an account.
 
-Open **Fleet → Usage** to compare account rows. Read the provider's reset time and the time each value was last refreshed. A greyed value is an older reading. API-equivalent estimates describe what the activity would cost at API rates; your provider bill and subscription allowance are separate. Check which agents use an account before moving work.
+Choose **Usage** in the dashboard header to compare subscription accounts. On a wide display it opens a side panel. An unused named account can still appear in the list. Use the account information button, where available, to see which agents use it, with running agents first. Read the provider's reset time and the time each value was last refreshed. A greyed value is an older reading. API-equivalent estimates describe what the activity would cost at API rates; your provider bill and subscription allowance are separate. Check which agents use an account before moving work.
 
 ## Connect or maintain an account
 
