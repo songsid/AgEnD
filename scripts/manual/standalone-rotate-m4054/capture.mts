@@ -28,6 +28,8 @@ const IOS = (standalone: boolean) => `(() => {
   const mm = window.matchMedia.bind(window);
   window.matchMedia = (q) => (STANDALONE && /display-mode:\\s*standalone/.test(q)) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : mm(q);
   if (STANDALONE) Object.defineProperty(navigator, "standalone", { configurable: true, get: () => true });
+  // An iPhone, in both modes (the stand-in for the keyboard is armed only on iOS: Prism #4689).
+  Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" });
   const t = new EventTarget();
   let height = null, kbTop = null;
   const vv = { get width() { return innerWidth; }, get height() { return height ?? innerHeight; }, offsetTop: 0, offsetLeft: 0, pageTop: 0, scale: 1,
