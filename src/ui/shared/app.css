@@ -4879,7 +4879,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-chat-section-head .s-list-toolbar > span { font-size: var(--fs-xs); color: var(--text-3); }
 .p-settings .s-chat-empty { display: flex; align-items: center; gap: 12px; padding: 20px 16px; min-height: 76px; border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--text-3); }
 .p-settings .s-chat-empty > svg { flex: none; }
-.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
+.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; min-width: 0; }
+/* M-4053: Clear filter / New connection beside the empty line: its own size on a phone, at the row's end. */
+.p-settings .s-chat-empty > .btn { flex: none; margin-left: auto; }
 .p-settings .s-classic-area { display: grid; gap: 20px; }
 .p-settings [data-section="chat"] .s-web-chat { margin: 0; padding: 24px; gap: 12px; }
 .p-settings [data-section="chat"] .s-web-chat > h3 { font-size: var(--fs-lg); color: var(--text); letter-spacing: 0; text-transform: none; }

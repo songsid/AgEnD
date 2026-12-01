@@ -1,0 +1,119 @@
+{
+ "label": "branch",
+ "desk-light-en": {
+  "bar": "2 unsaved change(s)",
+  "question": "Discard 2 unsaved change(s)?",
+  "barAfterCancel": "2 unsaved change(s)",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "In effect: On · 10% · weekly",
+  "after": "After saving: On · 35% · weekly",
+  "effectiveAfterDiscard": "In effect: On · 10% · weekly",
+  "help": [
+   "Agents: each agent's settings, Start/Stop, Pause/Wake, and New agent. Shared agent settings: the values every agent uses unless it sets its own.",
+   "AI accounts & keys: AI accounts per computer, and provider API keys, which are stored on the AgEnD host.",
+   "Chat & connections: chat bots, who may use each one, and each ClassicBot room's backend, model and options.",
+   "Web dashboard: dashboard features and limits. Access & security: sign-in, web authority, guests and the public link.",
+   "Most changes wait in the bar at the bottom until you press Save; each shows what it costs: immediately, an agent restart, or an AgEnD restart. Choices for this device only, and controls with their own button, save at once.",
+   "In Access & security, a change that loosens access waits for a Fleet admin to confirm it, where that change's card says; a change that tightens access applies at once."
+  ],
+  "accountsLead": null,
+  "placeholder": "Filter connections and ClassicBot rooms…",
+  "empties": [
+   "No connections match \"absent-example\". Clear filter",
+   "No ClassicBot rooms match \"absent-example\". Clear filter"
+  ]
+ },
+ "desk-light-en:discard-count": "PASS",
+ "desk-light-en:quota": "PASS",
+ "desk-light-en:help": "PASS",
+ "desk-light-en:filter": "PASS",
+ "desk-light-en:no-errors": "PASS",
+ "desk-dark-zh-TW": {
+  "bar": "2 項變更未儲存",
+  "question": "要捨棄 2 項未儲存的變更嗎？",
+  "barAfterCancel": "2 項變更未儲存",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "目前生效：開啟 · 10% · 每週",
+  "after": "儲存後：開啟 · 35% · 每週",
+  "effectiveAfterDiscard": "目前生效：開啟 · 10% · 每週",
+  "help": [
+   "Agent：每個 Agent 的設定、啟動/停止、暫停/喚醒，以及新增 Agent。Agent 共用設定：所有未自行設定的 Agent 都會使用的值。",
+   "AI 帳號與金鑰：依電腦管理 AI 帳號；供應商 API 金鑰儲存在 AgEnD 主機上。",
+   "聊天與連線：聊天 bot、誰可以使用各個 bot，以及每個 ClassicBot 房間的後端、模型與選項。",
+   "網頁儀表板：儀表板功能與資源限制。存取與安全：登入、網頁授權、訪客與公開連結。",
+   "大部分變更會留在下方的列，按「儲存」才寫入；每項都會標示代價：立即生效、重新啟動 Agent，或重新啟動 AgEnD。只限這台裝置的選項，以及有自己按鈕的控制項，會立即儲存。",
+   "在「存取與安全」中，放寬存取的變更要等 Fleet 管理員確認，確認位置見該變更的卡片；收緊存取的變更會立即套用。"
+  ],
+  "accountsLead": null,
+  "placeholder": "篩選連線與 ClassicBot 房間…",
+  "empties": [
+   "沒有符合「absent-example」的連線。 清除篩選",
+   "沒有符合「absent-example」的 ClassicBot 房間。 清除篩選"
+  ]
+ },
+ "desk-dark-zh-TW:discard-count": "PASS",
+ "desk-dark-zh-TW:quota": "PASS",
+ "desk-dark-zh-TW:help": "PASS",
+ "desk-dark-zh-TW:filter": "PASS",
+ "desk-dark-zh-TW:no-errors": "PASS",
+ "phone-light-en": {
+  "bar": "2 unsaved change(s)",
+  "question": "Discard 2 unsaved change(s)?",
+  "barAfterCancel": "2 unsaved change(s)",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "In effect: On · 10% · weekly",
+  "after": "After saving: On · 35% · weekly",
+  "effectiveAfterDiscard": "In effect: On · 10% · weekly",
+  "help": [
+   "Agents: each agent's settings, Start/Stop, Pause/Wake, and New agent. Shared agent settings: the values every agent uses unless it sets its own.",
+   "AI accounts & keys: AI accounts per computer, and provider API keys, which are stored on the AgEnD host.",
+   "Chat & connections: chat bots, who may use each one, and each ClassicBot room's backend, model and options.",
+   "Web dashboard: dashboard features and limits. Access & security: sign-in, web authority, guests and the public link.",
+   "Most changes wait in the bar at the bottom until you press Save; each shows what it costs: immediately, an agent restart, or an AgEnD restart. Choices for this device only, and controls with their own button, save at once.",
+   "In Access & security, a change that loosens access waits for a Fleet admin to confirm it, where that change's card says; a change that tightens access applies at once."
+  ],
+  "accountsLead": null,
+  "placeholder": "Filter connections and ClassicBot rooms…",
+  "empties": [
+   "No connections match \"absent-example\". Clear filter",
+   "No ClassicBot rooms match \"absent-example\". Clear filter"
+  ]
+ },
+ "phone-light-en:discard-count": "PASS",
+ "phone-light-en:quota": "PASS",
+ "phone-light-en:help": "PASS",
+ "phone-light-en:filter": "PASS",
+ "phone-light-en:no-errors": "PASS",
+ "phone-dark-zh-TW": {
+  "bar": "2 項變更未儲存",
+  "question": "要捨棄 2 項未儲存的變更嗎？",
+  "barAfterCancel": "2 項變更未儲存",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "目前生效：開啟 · 10% · 每週",
+  "after": "儲存後：開啟 · 35% · 每週",
+  "effectiveAfterDiscard": "目前生效：開啟 · 10% · 每週",
+  "help": [
+   "Agent：每個 Agent 的設定、啟動/停止、暫停/喚醒，以及新增 Agent。Agent 共用設定：所有未自行設定的 Agent 都會使用的值。",
+   "AI 帳號與金鑰：依電腦管理 AI 帳號；供應商 API 金鑰儲存在 AgEnD 主機上。",
+   "聊天與連線：聊天 bot、誰可以使用各個 bot，以及每個 ClassicBot 房間的後端、模型與選項。",
+   "網頁儀表板：儀表板功能與資源限制。存取與安全：登入、網頁授權、訪客與公開連結。",
+   "大部分變更會留在下方的列，按「儲存」才寫入；每項都會標示代價：立即生效、重新啟動 Agent，或重新啟動 AgEnD。只限這台裝置的選項，以及有自己按鈕的控制項，會立即儲存。",
+   "在「存取與安全」中，放寬存取的變更要等 Fleet 管理員確認，確認位置見該變更的卡片；收緊存取的變更會立即套用。"
+  ],
+  "accountsLead": null,
+  "placeholder": "篩選連線與 ClassicBot 房間…",
+  "empties": [
+   "沒有符合「absent-example」的連線。 清除篩選",
+   "沒有符合「absent-example」的 ClassicBot 房間。 清除篩選"
+  ]
+ },
+ "phone-dark-zh-TW:discard-count": "PASS",
+ "phone-dark-zh-TW:quota": "PASS",
+ "phone-dark-zh-TW:help": "PASS",
+ "phone-dark-zh-TW:filter": "PASS",
+ "phone-dark-zh-TW:no-errors": "PASS"
+}
