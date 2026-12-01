@@ -84,7 +84,9 @@ export function QuotaNoticeSettings({ ctx }) {
   const savedRules = Object.fromEntries(Object.entries(base.rules).map(([k, v]) => [k, quotaRuleFromForm(v) || {}]));
   const effective = ruleIn(savedRules), afterSaving = invalid ? null : ruleIn(parsed);
   // #4688 review: the recipient is part of what Save changes, so a recipient-only edit shows saved and after-saving too.
-  const recipient = (name) => name === "general" ? text.general : instances[name]?.display_name || name;
+  // Two agents may share a display name (#4688 review): a label shared with another choice also shows the agent's id.
+  const shown = (name) => name === "general" ? text.general : instances[name]?.display_name || name;
+  const recipient = (name) => { const label = shown(name); return name !== "general" && label !== name && ["general", ...Object.keys(instances)].some((other) => other !== name && shown(other) === label) ? `${label} (${name})` : label; };
   const summary = (r, target) => `${r.enabled ? text.on : text.off} · ${r.thresholds.map(v => `${v}%`).join(", ") || "—"} · ${r.periods.map(period => text.periodLabels[period] || period).join(", ") || "—"} · ${recipient(target)}`;
   const update = k => e => setFields(f => ({ ...f, [fieldKey(scope, k)]: e.target.value }));
   // alpha.6 feedback (#3): the Settings card (card s-group, as Shared agent settings: a title and its note, the fields in the
@@ -92,10 +94,10 @@ export function QuotaNoticeSettings({ ctx }) {
   return html`<section class="card s-group" id="quota-notices"><div><h3>${text.heading}</h3><p class="note">${text.hint}</p><p class="note">${text.defaults}</p></div>
     ${!supported ? html`<p role="status">${text.old}</p>` : null}
     <p class="note" data-quota-effective>${text.effective}${text.separator}${summary(effective, base.target)}</p>
-    ${afterSaving && summary(afterSaving, form.target) !== summary(effective, base.target) ? html`<p class="note" data-quota-after>${text.afterSaving}${text.separator}${summary(afterSaving, form.target)}</p>` : null}
+    ${afterSaving && (!same(afterSaving, effective) || form.target !== base.target) ? html`<p class="note" data-quota-after>${text.afterSaving}${text.separator}${summary(afterSaving, form.target)}</p>` : null}
     <fieldset disabled=${!supported} class="s-quota-fields grid2">
       <div class="field"><label for="qn-target">${text.target}</label><select id="qn-target" value=${form.target} onChange=${e => setFields(f => ({ ...f, target: e.target.value }))}>
-        <option value="general">${text.general}</option>${Object.entries(instances).filter(([n]) => n !== "general").map(([n, c]) => html`<option value=${n}>${c.display_name || n}</option>`)}
+        <option value="general">${text.general}</option>${Object.keys(instances).filter((n) => n !== "general").map((n) => html`<option value=${n}>${recipient(n)}</option>`)}
         ${form.target !== "general" && !Object.hasOwn(instances, form.target) ? html`<option value=${form.target}>${form.target}</option>` : null}
       </select></div>
       <div class="field"><label for="qn-scope">${text.scope}</label><select id="qn-scope" value=${scope} onChange=${e => setScope(e.target.value)}>

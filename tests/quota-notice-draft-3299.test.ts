@@ -29,7 +29,11 @@ function mount(ctx: any, locale = "en") {
   };
   render();
   const flatten = (node: any): string => node == null ? "" : Array.isArray(node) ? node.map(flatten).join("") : typeof node !== "object" ? String(node) : node.strings ? node.strings.map((s: string, i: number) => s + flatten(node.values[i])).join("") : "";
-  return { summary: () => flatten(vm.result).match(/data-quota-effective>([^<]+)</)?.[1], after: () => flatten(vm.result).match(/data-quota-after>([^<]+)</)?.[1], value: (id: string) => control(id).value, edit: (id: string, value: string) => { control(id).edit({ target: { value } }); render(); } };
+  const options = (id: string): string[] => {
+    const text = flatten(vm.result); const at = text.indexOf(`id="${id}"`); const end = text.indexOf("</select>", at);
+    return [...text.slice(at, end).matchAll(/<option value=[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]!);
+  };
+  return { options, summary: () => flatten(vm.result).match(/data-quota-effective>([^<]+)</)?.[1], after: () => flatten(vm.result).match(/data-quota-after>([^<]+)</)?.[1], value: (id: string) => control(id).value, edit: (id: string, value: string) => { control(id).edit({ target: { value } }); render(); } };
 }
 function fixture() {
   const staged = new Map();
@@ -127,6 +131,22 @@ describe("quota notice: In effect is what is saved, a draft is After saving", ()
     ctx.drafts.clear();
     const again = mount(ctx);
     expect([again.summary(), again.after(), again.value("qn-target")]).toEqual(["In effect: On · 10% · weekly · General", undefined, "general"]);
+  });
+  it("two agents with one display name: a recipient-only change between them is shown, with each id (#4688 review)", () => {
+    const { ctx, staged } = fixture();
+    ctx.fleet.instances = { a1: { display_name: "Support" }, a2: { display_name: "Support" }, solo: { display_name: "Solo" } };
+    ctx.fleet.defaults.quota_notice.target = "a1";
+    const view = mount(ctx);
+    expect(view.summary()).toBe("In effect: On · 10% · weekly · Support (a1)");
+    view.edit("qn-target", "a2");
+    expect(staged.get("quota:defaults").request.body.quota_notice.target).toBe("a2");
+    expect(view.after()).toBe("After saving: On · 10% · weekly · Support (a2)");
+    expect(view.options("qn-target")).toEqual(["General", "Support (a1)", "Support (a2)", "Solo"]);
+    view.edit("qn-target", "a1");
+    expect(view.after()).toBeUndefined();
+    view.edit("qn-target", "a2"); ctx.drafts.clear();
+    const again = mount(ctx);
+    expect([again.summary(), again.after(), again.value("qn-target")]).toEqual(["In effect: On · 10% · weekly · Support (a1)", undefined, "a1"]);
   });
   it("discard (drafts dropped, section shown again) leaves the saved rule and no preview", () => {
     const { ctx } = fixture(); const view = mount(ctx); view.edit("qn-thresholds", "35");
