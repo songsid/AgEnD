@@ -1,0 +1,793 @@
+{
+  "sourceHead": "cbba26fcd100f34249d82e7f7d695fc5b85a7011",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "every profile written",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "desk-en: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "desk-en: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the ⓘ's tap box is 44 px",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "phone-en: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: the ⓘ's tap box is 44 px",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the ⓘ's tap box is 44 px",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "phone-en: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: every login row has the ⓘ",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the ⓘ sits after the name, inside the row, the head one line",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the ⓘ's tap box is 44 px",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: team-a lists Reviewer (paused) and Web dev (running)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the bubble is inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the bubble leaves its row's figures in view",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the ⓘ opened no card",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW: the default row lists General (the shared sign-in)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no CSP violation",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "case": {
+        "device": "desk",
+        "theme": "light",
+        "lang": "en"
+      },
+      "rows": [
+        {
+          "name": "default",
+          "tip": true,
+          "label": "Agents on default",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "Agents on team-a",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "Agents on team-b",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "Agents on alpha",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Agents on Grok",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "light",
+        "lang": "zh-TW"
+      },
+      "rows": [
+        {
+          "name": "預設",
+          "tip": true,
+          "label": "預設 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "team-a 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "team-b 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "alpha 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Grok 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "rows": [
+        {
+          "name": "default",
+          "tip": true,
+          "label": "Agents on default",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "Agents on team-a",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "Agents on team-b",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "Agents on alpha",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Agents on Grok",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "dark",
+        "lang": "zh-TW"
+      },
+      "rows": [
+        {
+          "name": "預設",
+          "tip": true,
+          "label": "預設 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "team-a 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "team-b 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "alpha 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Grok 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "light",
+        "lang": "en"
+      },
+      "rows": [
+        {
+          "name": "default",
+          "tip": true,
+          "label": "Agents on default",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "Agents on team-a",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "Agents on team-b",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "Agents on alpha",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Agents on Grok",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "light",
+        "lang": "zh-TW"
+      },
+      "rows": [
+        {
+          "name": "預設",
+          "tip": true,
+          "label": "預設 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "team-a 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "team-b 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "alpha 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Grok 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "rows": [
+        {
+          "name": "default",
+          "tip": true,
+          "label": "Agents on default",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "Agents on team-a",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "Agents on team-b",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "Agents on alpha",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Agents on Grok",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        }
+      ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "dark",
+        "lang": "zh-TW"
+      },
+      "rows": [
+        {
+          "name": "預設",
+          "tip": true,
+          "label": "預設 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-a",
+          "tip": true,
+          "label": "team-a 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "team-b",
+          "tip": true,
+          "label": "team-b 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "alpha",
+          "tip": true,
+          "label": "alpha 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "Grok",
+          "tip": true,
+          "label": "Grok 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        }
+      ]
+    }
+  ],
+  "frame": [
+    [
+      "web-dev",
+      "claude-code",
+      "team-a"
+    ],
+    [
+      "reviewer",
+      "claude-code",
+      "team-a"
+    ],
+    [
+      "planner",
+      "claude-code",
+      "team-b"
+    ],
+    [
+      "general",
+      "claude-code",
+      "default"
+    ],
+    [
+      "codex-dev",
+      "codex",
+      "alpha"
+    ],
+    [
+      "codex-ops",
+      "codex",
+      "default"
+    ],
+    [
+      "grok-scout",
+      "grok",
+      "(none)"
+    ]
+  ]
+}
