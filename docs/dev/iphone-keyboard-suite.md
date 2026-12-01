@@ -49,6 +49,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `focus-to-another-field` | M-3327 #4171 | Moving from the box to another text field counted as the keyboard going away. |
 | `selection-reads-composing` | M-3356 #4208 | 注音 flickered iOS's candidate bar: the undo history read the box's selection on every composition key. |
 | `quote-reads-composing` | M-3356 #4208 | The same, from the Quote pill's selection check. |
+| `standalone-turn-unreported` | M-4054 | Home-screen app only: after turning to landscape and back, iOS reported no keyboard (no resize, no pan), so the composer sat under the keyboard while it was up. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265` and `smoke-phone-keyboard-motion-m3327`. `--list` shows which cases each one covers.
 

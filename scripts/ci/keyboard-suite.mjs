@@ -61,7 +61,7 @@ export const CASES = [
       "innerHeight shrinks with the view (iOS Safari; Android under resizes-content) — still the keyboard: the old innerHeight − height test saw 0, the strips stayed"] },
     // No smoke: smoke-2478-keyboard measured the tabs in an agent's chat, which M-3115 (#3911) took away; retired (M-3362).
     smokes: [],
-    revert: { file: SHELL, from: "if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);", to: "if (!held) tallest = window.innerHeight || 0;" } },
+    revert: { file: SHELL, from: "if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : vv.height);", to: "if (!held) tallest = window.innerHeight || 0;" } },
   { id: "candidate-bar-flips-tabs", refs: ["#2517"], what: "An IME's candidate bar crossing the keyboard threshold took the tabs out and back on every keystroke.",
     tests: { [T2478]: ["a compact keyboard (120 px) whose candidate bar (44 px) crosses the threshold: up once, it stays up on every keystroke; blur takes it down",
       "M-3357: the compact keyboard's bar gone for longer than #4011's 300 ms hold (a pause between words): still up"] },
@@ -132,6 +132,13 @@ export const CASES = [
     tests: { [T3356]: ["three 注音 characters: no selection read, no getSelection, no style write on the box between compositionstart and the commit"] },
     smokes: [],
     revert: { file: "src/ui/shared/chat-quote.js", from: "if (composing) { if (timer) { clearTimeout(timer); timer = null; } return; }\n    soon();", to: "soon();" } },
+  { id: "standalone-turn-unreported", refs: ["M-4054"], what: "Home-screen app, turned to landscape and back: iOS reported no keyboard (the view stayed the whole screen, no pan), and the composer sat under the keyboard while it was up.",
+    tests: { [T3111]: [
+      "home-screen app: after the turn, a focus with no keyboard reading takes the keyboard last seen — the box above it",
+      "home-screen app, nothing seen yet on this phone: an estimate of the keyboard, never the whole screen",
+    ] },
+    smokes: [],
+    revert: { file: SHELL, from: "if (!unreported(typing)) return vv.height;", to: "return vv.height;" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

@@ -1333,6 +1333,33 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // new reading has held for DOWN_HOLD_MS; one that comes and goes with a keystroke moves nothing. The keyboard coming up
     // (the view a keyboard shorter) and a turn (a new width) are followed at once.
     let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
+    // M-4054 (the user's iPhone recording, home-screen app, 注音): turned to landscape and back, the next keyboard covered the
+    // composer for as long as it was up — while the header stayed put. iOS neither panned the page nor shrank the visual
+    // viewport: in a home-screen app WebKit's view goes stale after a turn (WebKit bugs 218983 and 259902), and the shell,
+    // which is the view's height while typing, stayed the whole screen. Safari tabs are not affected. So in a home-screen
+    // app, after a turn, a text field focused for STALE_MS on a touch screen with the view still at its tallest is taken as
+    // the keyboard iOS did not report: the shell is the tallest view less the keyboard this phone last showed in this
+    // orientation (kept on this device), or an estimate before one was seen. The first real keyboard reading ends it.
+    const STALE_MS = 700, KB_SEEN = "agend_kb_px";
+    let turned = false, focusedAt = 0, staleTimer = 0;
+    const standalone = () => (typeof navigator !== "undefined" && navigator.standalone === true)
+      || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+    const orientation = () => (vv.width > tallest ? "landscape" : "portrait");
+    const kbSeen = () => { try { const v = JSON.parse(localStorage.getItem(KB_SEEN) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+    const learnKb = (px) => {
+      if (!(px > KEYBOARD_MIN_PX) || !(px < tallest * 0.75)) return;
+      const seen = kbSeen(), key = orientation();
+      if (Number(seen[key]) >= px) return;
+      try { localStorage.setItem(KB_SEEN, JSON.stringify({ ...seen, [key]: Math.round(px) })); } catch { /* storage refused: the estimate stays */ }
+    };
+    const unreported = (typing) => turned && typing && focusedAt > 0 && now() - focusedAt >= STALE_MS && coarse() && standalone()
+      && tallest - vv.height <= KEYBOARD_MIN_PX;
+    /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
+    const viewHeight = (typing) => {
+      if (!unreported(typing)) return vv.height;
+      const kb = Number(kbSeen()[orientation()]) || Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
+      return Math.max(tallest - kb, 0);
+    };
     // M-3265 (the user, iPhone, beta.9: typing flickers again): with M-3244 the shell follows an IME's candidate bar (the view
     // a bar shorter) mid-composition, and once the composition ended the bar went and the shell grew back after the 300 ms
     // hold — so with 注音 every character moved the box twice: up for its bar, down after it was chosen. After a composition,
@@ -1376,7 +1403,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // shell kept the height it had (the whole screen, or the view before the bar), and the box sat under the keyboard for
       // the whole composition. Composing, the shell follows a view that got shorter; it grows back only once the IME is done.
       const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
-      const seen = Math.round(vv.height), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
+      const seen = Math.round(viewHeight(typingNow)), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
       if (settled && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }   // a nudge
@@ -1422,17 +1449,21 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const check = () => {
       if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
       composing = null;
-      const w = Math.round(vv.width), h = vv.height;
       const typing = coarse() && isTextEntry(document.activeElement);
+      const w = Math.round(vv.width);
       if (w !== width) {                                              // turned, or a new width: measured again
         held = width !== -1 && typing && shellStore.get().keyboard;
-        width = w; tallest = 0; lowest = h;
+        if (width !== -1) turned = true;                              // M-4054: a turn (not the first measure)
+        width = w; tallest = 0; lowest = vv.height;
       }
+      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : vv.height);   // the view itself only when not typing
+      // M-4054: a real keyboard reading ends the stale-view stand-in, and is remembered for this orientation.
+      if (typing && tallest - vv.height > KEYBOARD_MIN_PX) { turned = false; learnKb(tallest - vv.height); }
+      const h = viewHeight(typing);
       if (held) {
         lowest = Math.min(lowest, h);
         if (!typing || h - lowest > KEYBOARD_MIN_PX) held = false;    // left the field, or the keyboard was put away
       }
-      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);   // the view itself only when not typing
       const was = shellStore.get().keyboard;
       let up = held || keyboardUp(h, tallest, typing);
       if (!up && was && typing && h - upLowest <= KEYBOARD_MIN_PX) up = true;          // a bar's height, not the keyboard
@@ -1448,7 +1479,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fit();
     };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
-    const focusChanged = (e) => { leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget); check(); follow(); };
+    const focusChanged = (e) => {
+      leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
+      if (e?.type === "focusin" && isTextEntry(e.target)) {
+        focusedAt = now();
+        if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+        if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
+      } else if (leaving) focusedAt = 0;
+      check(); follow();
+    };
     const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
     const end = () => { composing = null; composedAt = now(); check(); };
     check();
@@ -1463,6 +1503,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
+      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       unfit(root.current);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
     };

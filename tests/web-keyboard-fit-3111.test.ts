@@ -29,11 +29,11 @@ function fakeViewport(width: number, height: number) {
 const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" })) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
-async function phone(o: { pointer?: "coarse" | "fine" } = {}) {
+async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean } = {}) {
   const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
   mounted.push(pg);
   const coarse = (o.pointer ?? "coarse") === "coarse";
-  (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || (coarse && /pointer:\s*coarse/.test(q)), addEventListener() {}, removeEventListener() {} });
+  (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || (coarse && /pointer:\s*coarse/.test(q)) || (!!o.standalone && /display-mode:\s*standalone/.test(q)), addEventListener() {}, removeEventListener() {} });
   const vv = fakeViewport(390, 844);
   pg.window.visualViewport = vv; pg.window.innerHeight = 844;
   // M-3327: the shell undoes a pan with scrollTo(0, 0); the browser then reports the view unpanned (a scroll event).
@@ -290,5 +290,56 @@ describe("M-3327: the keyboard's events in either order", () => {
     await new Promise((r) => setTimeout(r, 30));
     await t.blurTo(); await t.frames(1);
     expect([t.kb(), ...t.vars(), t.closing(), t.transforms]).toEqual([false, "844px", null, false, []]);
+  });
+});
+
+describe("M-4054: a home-screen app turned to landscape and back — the keyboard iOS no longer reports", () => {
+  // The user's recording (iPhone, home-screen app, 注音): after a turn, the keyboard came up but the view stayed the whole
+  // screen (WebKit 218983 / 259902) — no resize, no pan — and the composer sat under the keyboard until it went away.
+  const turn = async (vv: any, pg: any, w: number, h: number) => { vv.width = w; vv.height = h; pg.window.innerHeight = h; vv.emit("resize"); await settle(); };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const seenKeyboard = async (o: { standalone?: boolean } = {}) => {
+    const t = await phone({ standalone: o.standalone ?? true });
+    t.pg.window.localStorage?.removeItem?.("agend_kb_px"); (globalThis as any).localStorage?.removeItem?.("agend_kb_px");
+    // Before the turn: a keyboard iOS reported (the view 844 → 490), then put away.
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await settle();
+    const before = [t.kb(), t.vars()[0]];
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(400); await settle();
+    // Landscape and back to portrait.
+    await turn(t.vv, t.pg, 844, 390); await wait(50);
+    await turn(t.vv, t.pg, 390, 844); await wait(50);
+    return { ...t, before };
+  };
+  it("home-screen app: after the turn, a focus with no keyboard reading takes the keyboard last seen — the box above it", async () => {
+    const { focus, vars, kb, before } = await seenKeyboard();
+    await focus();
+    const early = [kb(), vars()[0]];                       // within STALE_MS: a real reading may still come
+    await wait(800); await settle();
+    expect([before, early, kb(), vars()[0]]).toEqual([[true, "490px"], [false, "844px"], true, "490px"]);
+  });
+  it("home-screen app: a real reading that comes later is followed (the stand-in ends), and leaving the field gives the screen back", async () => {
+    const { vv, focus, blur, vars, kb } = await seenKeyboard();
+    await focus(); await wait(800); await settle();
+    const stood = vars()[0];
+    vv.height = 470; vv.emit("resize"); await wait(400); vv.emit("resize"); await settle();   // a settled change holds DOWN_HOLD_MS
+    const real = [kb(), vars()[0]];
+    await blur(); vv.height = 844; vv.emit("resize"); await wait(1000); await settle();          // past the follow window
+    expect([stood, real, kb(), vars()[0]]).toEqual(["490px", [true, "470px"], false, null]);
+  });
+  it("home-screen app, nothing seen yet on this phone: an estimate of the keyboard, never the whole screen", async () => {
+    const t = await phone({ standalone: true });
+    (globalThis as any).localStorage?.removeItem?.("agend_kb_px");
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, `${844 - Math.round(844 * 0.43)}px`]);
+  });
+  it("Safari (not a home-screen app), and a home-screen app never turned: a focus with no reading changes nothing (the control)", async () => {
+    const safari = await seenKeyboard({ standalone: false });
+    await safari.focus(); await wait(800); await settle();
+    const s1 = [safari.kb(), safari.vars()[0]];
+    for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+    const t = await phone({ standalone: true });
+    await t.focus(); await wait(800); await settle();
+    expect([s1, [t.kb(), t.vars()[0]]]).toEqual([[false, "844px"], [false, "844px"]]);
   });
 });
