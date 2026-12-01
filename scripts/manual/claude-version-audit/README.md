@@ -453,3 +453,27 @@ The binaries were 2.1.331 (sha256 `4c00839cf46beb2b38ec310105f2d538f7f9321fe46c6
   - MCP skills as `server:skill` in the `/` menu: AgEnD's MCP server offers no skills, and the slash commands AgEnD types (`/compact`, `/model`, …) are unchanged.
 - **Fixtures:** `tests/fixtures/claude-2.1.332-*.pane.txt` (the 2.1.331 set, each from its 2.1.332 capture, the live cold-resume frames, and the MCP approval), held by `tests/claude-2.1.332-screens.test.ts`. The busy-queued capture is registered in `tests/claude-queued-input-1169.test.ts`. Paths are rewritten to `/tmp/agend-audit` and `/tmp/cr332`.
 - **Shipped ledger (dev):** `src/cli-audited.ts` adds 2.1.332, and the Windows Runtime pin moves to 2.1.332: the same two packages, no dependencies, `claude.exe` at the same path, each integrity the registry's and checked against its downloaded tarball. Main has no shipped ledger.
+
+## 2.1.332 → 2.1.333: no detector change; the new sign-in refusal does not reach AgEnD (2026-12-01, M-4043)
+
+The binaries were 2.1.332 (sha256 `a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026`) and 2.1.333 (sha256 `d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b`), both byte-identical to the host's `~/.local/share/claude/versions/`. The host had already self-updated to 2.1.333. The daily precheck said MAJOR (hard=2, hinted=0): no detector literal missing, 13 counts changed, and 2 new prompt-like strings beside known literals.
+
+- **Passes:** `OLD=332 NEW=333 PORT=18333`, pass1, extra–extra7, `trust-hooks.sh` and `danger-probe.sh`. The host's tmux server was never used.
+- **Classification:** all 72 captures read alike under the production predicates on both versions, except `132-danger-fast`, the instant-key race (this time 2.1.333 kept the menu with the cursor on `No`, which AgEnD's next poll confirms). `danger-probe.sh` gives the same outcome on both: 4/4 cursor on No for a burst, 4/4 declined at AgEnD's cadence, 8/8 after a 0.5 s or 1 s wait. The screen diffs are spinner verbs, the mock's reply counter, paths, the auto-deny countdown and the footer hints (` · ← for agents`, `◐ medium · /effort`). `predlits.py`: 95 of 362 predicate literals are in the binaries, none missing, 13 counts moved (prose, reordered help, renamed code).
+- **Cold-resume prompt:** unchanged. Live, `333-lookup`, `333-nolookup` and `333-summary-noidle` PASS (Escape, one session, nothing compacted, history kept). `333-summary-lookup` auto-compacts under `tengu_eager_brooks` with no prompt, as 2.1.331 and 2.1.332 did.
+- **The precheck's two hits:**
+  - "resume the chat": release-note prose ("the Screen Recording permission prompt can now restart Claude Code and resume the chat", computer use).
+  - "…To continue this session, change ANTHROPIC_PROFILE or the workload identity. To keep your current sign-in, start a new session": one of new `StoredLoginHeldBackError` texts ("Nothing was sent: this session can't continue on your current sign-in …", reasons `session_owner_profile`, `_login`, `_marked`, `_fixed`, `_fixed_marked`, beside 2.1.332's `session_owner`). It is not a dialog: a send is refused and the turn ends with that text. Claude compares the transcript's `session-owner` record (account and organization; already written by 2.1.331) with the current sign-in, behind the server flag `tengu_calm_fern` (`true` = copy, `"no_copy"`), and only for a session pinned by `ANTHROPIC_PROFILE`, a workload identity or `CLAUDE_CODE_OAUTH_TOKEN`.
+- **Profile switch with conversation carry-over (#1753, `claude-carry.ts`):** AgEnD gives each profile its own `CLAUDE_CONFIG_DIR` with a claude.ai login and never sets `ANTHROPIC_PROFILE` (`signin-keepalive.ts` strips it). `cold-resume/cross-org.sh` (new) copies the rig's session into a home signed in to a second fake organization, as the carry does, and serves the flag through the flag proxy (also seeded into the CLI's cached flags):
+
+  | case | flag | organization | result |
+  |---|---|---|---|
+  | co-on | `true` | other | sent, reply shown |
+  | co-nocopy | `"no_copy"` | other | sent |
+  | co-off | none | other | sent |
+  | same-org | `true` | same, other account | sent |
+  | co-print (`-p`) | `true` | other | sent, exit 0 |
+
+  No transcript gained `stored_login_refused`, and the owner record stayed the first sign-in's. A read-only check of the live fleet's 35 transcripts written that day (four profiles, every carried session in one organization) found no refusal either.
+- **Fixtures:** `tests/fixtures/claude-2.1.333-*.pane.txt` (the 2.1.332 set, each from its 2.1.333 capture, and the live cold-resume frames), held by `tests/claude-2.1.333-screens.test.ts`. `error-429-retrying-no-wait` is the real attempt-5 frame with its wait replaced by `…`, as through 2.1.331 (the 2.1.332 copy kept `in 4s`). The busy-queued capture is registered in `tests/claude-queued-input-1169.test.ts`. Paths are rewritten to `/tmp/agend-audit` and `/tmp/cr333`.
+- **Shipped ledger (dev):** `src/cli-audited.ts` adds 2.1.333, and the Windows Runtime pin moves to 2.1.333: the same two packages, no dependencies, `claude.exe` at the same path, each integrity the registry's and checked against its downloaded tarball.
