@@ -211,3 +211,35 @@ describe("M-3567: useRead — the newest read wins", () => {
     expect(typeof seen.data.error).toBe("string");
   });
 });
+
+// M-4052 (Sentinel's M-4048 #7): nobody shared an agent with this person. In rooms already, "View my rooms" is the main
+// action (the room list); without rooms the hint says the agent's owner grants access. Sharing one's own agent is secondary.
+describe("M-4052: New chat with nothing shared to ask", () => {
+  const none = (pg: AppPage) => pg.root.querySelector('[data-launch="none-shared"]') as any;
+  it.each(["en", "zh-TW"] as const)("in rooms: View my rooms is the main action and opens the room list; Share is a quiet link (%s)", async (lang) => {
+    i18n.setLang(lang, { store: false });
+    const { pg, writes, restore } = await hubAt("/ui/hub?view=new");
+    try {
+      await until(() => none(pg));
+      expect(none(pg).querySelector("p").textContent).toBe(i18n.t("hubChat.launchNoneHintRooms"));
+      const primary = [...none(pg).querySelectorAll(".btn-primary")] as any[];
+      expect(primary).toHaveLength(1);
+      expect(primary[0].getAttribute("data-launch")).toBe("my-rooms"); expect(primary[0].getAttribute("href")).toBe("/ui/hub");
+      expect(primary[0].textContent).toBe(i18n.t("hubChat.launchMyRooms"));
+      const share = none(pg).querySelector(".hub-launch-share");
+      expect(share.classList.contains("btn-ghost")).toBe(true); expect(share.classList.contains("btn-primary")).toBe(false);
+      fire(primary[0], "click"); await settle(10);
+      expect(writes.at(-1)).toEqual(["pushState", "/ui/hub"]);
+    } finally { restore(); }
+  });
+
+  it("without rooms: the hint says the agent's owner gives access; no View my rooms", async () => {
+    const { pg, restore } = await hubAt("/ui/hub?view=new", { list: (rooms) => rooms.filter((r: any) => r.kind !== "group") });
+    try {
+      await until(() => none(pg));
+      expect(none(pg).querySelector("p").textContent).toBe("Ask the agent's owner to give you access in My agents.");
+      expect(none(pg).querySelector('[data-launch="my-rooms"]')).toBeNull();
+      expect(none(pg).querySelector(".hub-launch-share").classList.contains("btn-primary")).toBe(false);
+    } finally { restore(); }
+  });
+});
