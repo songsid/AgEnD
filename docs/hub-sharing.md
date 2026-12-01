@@ -15,7 +15,7 @@ If your Fleet's checkboxes are unavailable, read the reason next to the Fleet. O
 
 ## Add several people
 
-An administrator can enable **People search**. Then part of a name, account or email can find a person. Results display names and departments. The index refreshes overnight and after changes to allowed groups; **Refresh now** refreshes it on demand. Switching it off deletes the index. Adding a person still checks their directory eligibility.
+To use **Paste a list**, an administrator must turn on **Administration → People search**. With it off, you can still search by prefix. Then part of a name, account or email can find a person. Results display names and departments. The index refreshes overnight and after changes to allowed groups; **Refresh now** refreshes it on demand. Switching it off deletes the index. Adding a person still checks their directory eligibility.
 
 In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 names, accounts or emails separated by commas, semicolons, tabs or line breaks. Choose **Find these people**. Unique exact matches are ticked. Check partial matches yourself, choose between namesakes using their departments, and correct entries that were not found. Choose **Add N people** when the selection is right. In **Who may ask**, finish with **Allow**.
 
