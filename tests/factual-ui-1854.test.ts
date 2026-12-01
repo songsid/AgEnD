@@ -79,8 +79,13 @@ describe("#1854 rank 9: directions and claims in Settings and Log", () => {
   });
   it("M-4051: the public-link hint says what each signed-in role can do, never that every link user is a full admin", () => {
     const [en, zh] = both("settings.publicLinkHint");
-    expect([/full web-admin|link users have/.test(en), en.includes("a fleet admin has the same rights as on this dashboard"), en.includes("a guest (only while guest sign-in is on) gets only the chats guest access allows"),
-      zh.includes("登入者具有完整網頁管理權限"), zh.includes("Fleet 管理員的權限和在這裡相同"), zh.includes("訪客（須開啟訪客登入）只能使用訪客權限允許的聊天")]).toEqual([false, true, true, false, true, true]);
+    // Prism #4686: the admin's tools over the link stop short of what stays on the AgEnD computer or needs its own address,
+    // and a fixed address may reopen the link by itself after a restart.
+    expect([/full web-admin|link users have|same rights/.test(en), en.includes("a fleet admin gets the dashboard's admin tools"),
+      en.includes("except a few that stay on the AgEnD computer or need the dashboard's own address"), en.includes("by itself after a restart when the fixed address is set to reopen"),
+      en.includes("a guest (only while guest sign-in is on) gets only the chats guest access allows"),
+      /登入者具有完整網頁管理權限|權限和在這裡相同/.test(zh), zh.includes("Fleet 管理員可使用儀表板的管理功能"), zh.includes("但少數操作須在 AgEnD 電腦上或從儀表板本身的網址進行"),
+      zh.includes("重新啟動後也會自行開啟"), zh.includes("訪客（須開啟訪客登入）只能使用訪客權限允許的聊天")]).toEqual([false, true, true, true, true, false, true, true, true, true]);
   });
 });
 

@@ -13,12 +13,12 @@ const git = (...a: string[]) => execFileSync("git", ["-C", REPO, "-c", "gc.auto=
 const receipt: any = { sourceHead: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain", "--", "src").split("\n").filter(Boolean), checks: [] };
 const check = (name: string, ok: unknown, detail?: unknown) => { receipt.checks.push({ name, ok: !!ok, ...(ok ? {} : { detail }) }); console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(detail)}`}`); };
 const W = {
-  en: { admin: "a fleet admin has the same rights as on this dashboard", guest: "gets only the chats guest access allows", full: /full web-admin|link users have/,
-    ovAdmin: "A fleet admin who signs in there has the same rights as here", sharing: "Public & sharing", guests: "Guests",
-    on: "Now: read and reply.", off: "Now: read only.", needs: "Guest sign-in is off, so no guest can use this until it is turned on." },
-  "zh-TW": { admin: "Fleet 管理員的權限和在這裡相同", guest: "只能使用訪客權限允許的聊天", full: /登入者具有完整網頁管理權限/,
-    ovAdmin: "在那裡登入的 Fleet 管理員權限和這裡相同", sharing: "公開與分享", guests: "訪客",
-    on: "目前：可閱讀與回覆。", off: "目前：唯讀。", needs: "訪客登入目前關閉，開啟後訪客才能使用這項設定。" },
+  en: { admin: "a fleet admin gets the dashboard's admin tools", guest: "gets only the chats guest access allows", full: /full web-admin|link users have/,
+    ovAdmin: "A fleet admin who signs in there gets the admin tools", sharing: "Public & sharing", guests: "Guests",
+    on: "Now: read and reply.", off: "After you save: read only.", needs: "Guest sign-in is off, so no guest can use this until it is turned on.", pending: "Guest sign-in stays off until this is saved." },
+  "zh-TW": { admin: "Fleet 管理員可使用儀表板的管理功能", guest: "只能使用訪客權限允許的聊天", full: /登入者具有完整網頁管理權限/,
+    ovAdmin: "在那裡登入的 Fleet 管理員可使用管理功能", sharing: "公開與分享", guests: "訪客",
+    on: "目前：可閱讀與回覆。", off: "儲存後：唯讀。", needs: "訪客登入目前關閉，開啟後訪客才能使用這項設定。", pending: "訪客登入在儲存前仍是關閉的。" },
 } as const;
 const NAMED = "  public_link:\n    hostname: agend.example.net\n    tunnel_token_env: AGEND_EXAMPLE_TUNNEL_TOKEN";
 
@@ -71,10 +71,10 @@ for (const named of [false, true]) {
         await page.screenshot({ path: name("4-guests-on-signin-off") });
         await page.locator("#guestsChat").click({ force: true }); await page.waitForTimeout(400);
         const s2 = await st();
-        check(`${tag}: chat off (draft) → read only`, s2.startsWith(w.off), s2);
+        check(`${tag}: chat off (draft) → after you save: read only`, s2.startsWith(w.off), s2);
         await page.locator("#guestsEnabled").click({ force: true }); await page.waitForTimeout(400);
         const s3 = await st();
-        check(`${tag}: sign-in on (draft) → no sign-in note`, s3.startsWith(w.off) && !s3.includes(w.needs), s3);
+        check(`${tag}: sign-in on (draft) → still off until saved`, s3.startsWith(w.off) && !s3.includes(w.needs) && s3.includes(w.pending), s3);
         await page.locator("#guestsChatState").scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
         await page.screenshot({ path: name("5-guests-readonly-signin-on") });
       }

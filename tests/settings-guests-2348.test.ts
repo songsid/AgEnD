@@ -401,28 +401,44 @@ describe("Settings → Guests, as rendered (#2348)", () => {
   });
 });
 
-describe("M-4051: the guest chat switch says what is selected now", () => {
+describe("M-4051: the guest chat note says what is in effect, and what a draft changes once saved", () => {
   const state = (w: any) => w.$("#guestsChatState").textContent.trim();
-  it("on → read and reply; off → read only (the draft, before Save); guest sign-in off says it must be on first", async () => {
+  const ON = "read and reply. Guests can send, attach files, click a reply's buttons and press Cancel in their agents' chats.";
+  const OFF = "read only. Guests can read their agents' chats but cannot send, attach files, click a reply's buttons or press Cancel.";
+  it("saved: Now; a changed draft: After you save (chat and sign-in); Discard: Now again", async () => {
     const w = await open();
-    const on = state(w);
+    const saved = state(w);
     await w.check(w.$("#guestsChat"), false);
-    const off = state(w);
+    const chatDraft = state(w);
     await w.check(w.$("#guestsEnabled"), false);
-    const offNoSignIn = state(w);
-    expect([on, off, offNoSignIn]).toEqual([
-      "Now: read and reply. Guests can send, attach files, click a reply's buttons and press Cancel in their agents' chats.",
-      "Now: read only. Guests can read their agents' chats but cannot send, attach files, click a reply's buttons or press Cancel.",
-      "Now: read only. Guests can read their agents' chats but cannot send, attach files, click a reply's buttons or press Cancel. Guest sign-in is off, so no guest can use this until it is turned on.",
+    const bothDraft = state(w);
+    await w.click(w.button("Discard", p.root.querySelector("[role=region]")));
+    const discarded = [state(w), w.$("#guestsChat").checked, w.$("#guestsEnabled").checked];
+    expect([saved, chatDraft, bothDraft, discarded]).toEqual([
+      `Now: ${ON}`,
+      `After you save: ${OFF}`,
+      `After you save: ${OFF} Guest sign-in will be off once you save, so no guest can use this.`,
+      [`Now: ${ON}`, true, true],
     ]);
     expect(w.$("#guestsEnabled").closest("div").querySelector(".note").textContent, "the sign-in warning stays").toContain("every guest session ends");
   });
-  it("zh-TW: 目前：可閱讀與回覆 / 唯讀, and 訪客登入 off is named", async () => {
+  it("sign-in saved off: it must be turned on; turned on in the draft: still off until saved", async () => {
+    const w = await open({ enabled: false, grants: structuredClone(GRANTS) });
+    const off = state(w);
+    await w.check(w.$("#guestsEnabled"), true);
+    expect([off, state(w)]).toEqual([`Now: ${ON} Guest sign-in is off, so no guest can use this until it is turned on.`, `Now: ${ON} Guest sign-in stays off until this is saved.`]);
+  });
+  it("zh-TW: 目前 / 儲存後, and 訪客登入 off is named", async () => {
     const i18n = await import("/assets/app-i18n.js");
     i18n.setLang("zh-TW", { store: false });
     try {
       const w = await open({ enabled: false, chat: true, grants: structuredClone(GRANTS) });
-      expect(state(w)).toBe("目前：可閱讀與回覆。訪客可以在自己的 Agent 聊天中送訊息、附加檔案、按回覆的按鈕和按取消。 訪客登入目前關閉，開啟後訪客才能使用這項設定。");
+      const saved = state(w);
+      await w.check(w.$("#guestsChat"), false);
+      expect([saved, state(w)]).toEqual([
+        "目前：可閱讀與回覆。訪客可以在自己的 Agent 聊天中送訊息、附加檔案、按回覆的按鈕和按取消。 訪客登入目前關閉，開啟後訪客才能使用這項設定。",
+        "儲存後：唯讀。訪客可以讀自己的 Agent 的聊天，但不能送訊息、附加檔案、按回覆的按鈕或按取消。 訪客登入目前關閉，開啟後訪客才能使用這項設定。",
+      ]);
     } finally { i18n.setLang("en", { store: false }); }
   });
 });
