@@ -15,7 +15,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MessageFlags } from "discord.js";
+import { ChannelType, MessageFlags } from "discord.js";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { AccessManager } from "../src/channel/access-manager.js";
 import { startEventLoopWatch, type LoopDelayHistogram } from "../src/event-loop-watch.js";
@@ -249,14 +249,18 @@ describe("one bot token per connection (#1231)", () => {
 
 describe("Discord slash and component placement", () => {
   it.each([["channel", "800000000000000002"], ["thread", "800000000000000003"]])(
-    "retains the guild and actual %s across command, button and select ingress", async (_kind, channelId) => {
+    "retains the guild and actual %s across command, button and select ingress", async (kind, channelId) => {
+      const isThread = kind === "thread";
+      const parent = isThread ? { id: "800000000000000002", type: ChannelType.GuildText } : null;
+      const channel = { id: channelId, name: kind, type: isThread ? ChannelType.PublicThread : ChannelType.GuildText,
+        parent, parentId: parent?.id ?? null, isThread: () => isThread };
       const { adapter, commands } = setup();
       const callback = vi.fn();
       adapter.on("callback_query", callback);
       for (const command of ["update", "restart", "clear", "tips", "model", "effort", "backend", "login", "start"]) {
         const value = command === "start" ? [{ name: "backend", value: "codex" }] :
           command === "restart" ? [{ name: "mode", value: "full" }] : [];
-        emit(adapter, slash(command, { channelId, user: { id: "700000000000000004", username: "tester" }, editReply: vi.fn().mockResolvedValue({ id: "600000000000000005" }),
+        emit(adapter, slash(command, { channel, channelId, user: { id: "700000000000000004", username: "tester" }, editReply: vi.fn().mockResolvedValue({ id: "600000000000000005" }),
           options: { data: value, getString: (name: string) => value.find(opt => opt.name === name)?.value ?? null } }).interaction);
         await vi.waitFor(() => expect(commands.at(-1)).toMatchObject({ command, guildId: GUILD, channelId }));
       }
@@ -309,8 +313,8 @@ describe("Discord slash and component placement", () => {
         expect(entries[0]).toMatchObject({ channelId, adapterId: adapter.id });
         clearTimeout(entries[0].timer);
       }
-      const place = { guildId: GUILD, channelId, user: { id: "700000000000000004" },
-        message: { id: "600000000000000005" }, deferUpdate: vi.fn().mockResolvedValue(undefined) };
+      const place = { guildId: GUILD, channel, channelId, user: { id: "700000000000000004" },
+        message: { id: "600000000000000005", channel, channelId }, deferUpdate: vi.fn().mockResolvedValue(undefined) };
       for (const button of [true, false]) {
         const value = button ? "update-card:fixture:when-idle" : "classic-backend:fixture:codex";
         emit(adapter, { ...place, isButton: () => button, isStringSelectMenu: () => !button,

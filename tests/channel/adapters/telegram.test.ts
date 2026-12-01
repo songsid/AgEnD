@@ -407,7 +407,7 @@ describe("TelegramAdapter", () => {
       isFleetAdmin: () => true, hasFleetAdmins: () => true,
       promptModelMenu: vi.fn(), promptEffortMenu: vi.fn(), promptClearConfirmation: vi.fn(),
       runBackendCommand: vi.fn(), promptLoginBackends: vi.fn(), startLoginSession: vi.fn(),
-      cancelLoginSession: vi.fn(), showUpdateCard: vi.fn(() => null), promptTip: vi.fn(() => "posted"),
+      cancelLoginSession: vi.fn(), showUpdateCard: vi.fn((_place: { chatId: string; threadId?: string }) => null), promptTip: vi.fn(() => "posted"),
     };
     const dispatch = new TopicCommands(ctx as never);
     const chat = String(address.chat.id);
@@ -424,7 +424,10 @@ describe("TelegramAdapter", () => {
     expect(await dispatch.handleGeneralCommand({ ...update, text: "/update now" })).toBe(true);
     expect(ctx.beginUpdateProgress).toHaveBeenCalledWith(adapter, chat, thread, "8240");
     expect(requestFullRestart).toHaveBeenCalledWith(adapter, chat, thread, "8240");
-    expect(ctx.showUpdateCard).toHaveBeenCalledWith(expect.objectContaining({ chatId: chat, ...(thread ? { threadId: thread } : {}) }));
+    expect(ctx.showUpdateCard).toHaveBeenCalledTimes(1);
+    const [cardPlace] = ctx.showUpdateCard.mock.calls[0]!;
+    expect(cardPlace.chatId).toBe(chat);
+    expect(cardPlace.threadId).toBe(thread);
     expect(ctx.promptTip).toHaveBeenCalledWith("general", adapter, chat, thread);
     expect(ctx.promptLoginBackends).toHaveBeenCalledWith(expect.objectContaining({ chatId: chat, threadId: thread }));
     expect(ctx.promptClearConfirmation).toHaveBeenCalledWith("worker", thread ?? chat, adapter, chat, thread);
