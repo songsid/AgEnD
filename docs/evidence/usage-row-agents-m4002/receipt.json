@@ -1,5 +1,5 @@
 {
-  "sourceHead": "b6e85ced0e1378dee8ef6982c11fe9eae8013e4a",
+  "sourceHead": "cad2d3bacec7237a155db12e5ba05238d3d5a5c7",
   "dirty": [],
   "checks": [
     {
@@ -35,15 +35,43 @@
       "ok": true
     },
     {
-      "name": "desk-light-en: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "desk-light-en: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "desk-light-en: crowd (end): scrolls inside and stays open",
+      "name": "desk-light-en: crowd (end): the bubble is shown, above the row, inside the window",
       "ok": true
     },
     {
-      "name": "desk-light-en: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "desk-light-en: crowd (end): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -79,15 +107,43 @@
       "ok": true
     },
     {
-      "name": "desk-light-zh-TW: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "desk-light-zh-TW: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "desk-light-zh-TW: crowd (end): scrolls inside and stays open",
+      "name": "desk-light-zh-TW: crowd (end): the bubble is shown, above the row, inside the window",
       "ok": true
     },
     {
-      "name": "desk-light-zh-TW: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "desk-light-zh-TW: crowd (end): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -123,15 +179,43 @@
       "ok": true
     },
     {
-      "name": "desk-dark-en: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "desk-dark-en: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "desk-dark-en: crowd (end): scrolls inside and stays open",
+      "name": "desk-dark-en: crowd (end): the bubble is shown, above the row, inside the window",
       "ok": true
     },
     {
-      "name": "desk-dark-en: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "desk-dark-en: crowd (end): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -167,15 +251,43 @@
       "ok": true
     },
     {
-      "name": "desk-dark-zh-TW: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "desk-dark-zh-TW: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "desk-dark-zh-TW: crowd (end): scrolls inside and stays open",
+      "name": "desk-dark-zh-TW: crowd (end): the bubble is shown, above the row, inside the window",
       "ok": true
     },
     {
-      "name": "desk-dark-zh-TW: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "desk-dark-zh-TW: crowd (end): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -215,19 +327,51 @@
       "ok": true
     },
     {
-      "name": "phone-light-en: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "phone-light-en: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "phone-light-en: crowd (end): scrolls inside and stays open",
+      "name": "phone-light-en: crowd (end): the bubble is shown, above the row, inside the window",
       "ok": true
     },
     {
-      "name": "phone-light-en: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "phone-light-en: crowd (end): twelve names and \"3 more\"",
       "ok": true
     },
     {
-      "name": "phone-light-en: crowd (start): scrolls inside and stays open",
+      "name": "phone-light-en: crowd (end): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (start): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -267,11 +411,51 @@
       "ok": true
     },
     {
-      "name": "phone-light-zh-TW: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "phone-light-zh-TW: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "phone-light-zh-TW: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "phone-light-zh-TW: crowd (end): the bubble is shown, above the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (end): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (end): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (start): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -311,19 +495,51 @@
       "ok": true
     },
     {
-      "name": "phone-dark-en: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "phone-dark-en: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "phone-dark-en: crowd (end): scrolls inside and stays open",
+      "name": "phone-dark-en: crowd (end): the bubble is shown, above the row, inside the window",
       "ok": true
     },
     {
-      "name": "phone-dark-en: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "phone-dark-en: crowd (end): twelve names and \"3 more\"",
       "ok": true
     },
     {
-      "name": "phone-dark-en: crowd (start): scrolls inside and stays open",
+      "name": "phone-dark-en: crowd (end): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (start): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -363,11 +579,51 @@
       "ok": true
     },
     {
-      "name": "phone-dark-zh-TW: crowd (end): twelve names and \"3 more\", inside the window",
+      "name": "phone-dark-zh-TW: crowd (end): its row near the window's foot",
       "ok": true
     },
     {
-      "name": "phone-dark-zh-TW: crowd (start): twelve names and \"3 more\", inside the window",
+      "name": "phone-dark-zh-TW: crowd (end): the bubble is shown, above the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (end): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (end): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (end): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (end): scrolls inside and stays open; the fade goes at its end",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (start): its row near the window's top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (start): the bubble is shown, below the row, inside the window",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (start): twelve names and \"3 more\"",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (start): a tap draws no keyboard focus ring",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (start): bounded ⇔ the fade cue",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: crowd (start): scrolls inside and stays open; the fade goes at its end",
       "ok": true
     },
     {
@@ -434,6 +690,66 @@
           "tapH": 18
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "Agents on delta",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "Agents on gamma",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "Agents on kappa",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "Agents on omega",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "Agents on sigma",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "Agents on theta",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Agents on Grok",
@@ -444,6 +760,52 @@
           "tapH": 18
         }
       ]
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "light",
+        "lang": "en"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 389,
+        "rowBottom": 460,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 375,
+        "vh": 460,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "light",
+        "lang": "en"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 56,
+        "rowBottom": 127,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 319,
+        "vh": 460,
+        "focusVisible": false
+      }
     },
     {
       "case": {
@@ -503,6 +865,66 @@
           "tapH": 18
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "delta 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "gamma 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "kappa 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "omega 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "sigma 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "theta 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Grok 的 Agent",
@@ -513,6 +935,52 @@
           "tapH": 18
         }
       ]
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "light",
+        "lang": "zh-TW"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 389,
+        "rowBottom": 460,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 375,
+        "vh": 460,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "light",
+        "lang": "zh-TW"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 56,
+        "rowBottom": 127,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 319,
+        "vh": 460,
+        "focusVisible": false
+      }
     },
     {
       "case": {
@@ -572,6 +1040,66 @@
           "tapH": 18
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "Agents on delta",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "Agents on gamma",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "Agents on kappa",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "Agents on omega",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "Agents on sigma",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "Agents on theta",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Agents on Grok",
@@ -582,6 +1110,52 @@
           "tapH": 18
         }
       ]
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 389,
+        "rowBottom": 460,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 375,
+        "vh": 460,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 56,
+        "rowBottom": 127,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 319,
+        "vh": 460,
+        "focusVisible": false
+      }
     },
     {
       "case": {
@@ -641,6 +1215,66 @@
           "tapH": 18
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "delta 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "gamma 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "kappa 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "omega 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "sigma 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "theta 的 Agent",
+          "headH": 18,
+          "rowW": 295,
+          "tipInRow": true,
+          "tapW": 18,
+          "tapH": 18
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Grok 的 Agent",
@@ -654,6 +1288,52 @@
     },
     {
       "case": {
+        "device": "desk",
+        "theme": "dark",
+        "lang": "zh-TW"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 389,
+        "rowBottom": 460,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 375,
+        "vh": 460,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "desk",
+        "theme": "dark",
+        "lang": "zh-TW"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 56,
+        "rowBottom": 127,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 319,
+        "vh": 460,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
         "device": "phone",
         "theme": "light",
         "lang": "en"
@@ -710,6 +1390,66 @@
           "tapH": 44
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "Agents on delta",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "Agents on gamma",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "Agents on kappa",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "Agents on omega",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "Agents on sigma",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "Agents on theta",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Agents on Grok",
@@ -720,6 +1460,52 @@
           "tapH": 44
         }
       ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "light",
+        "lang": "en"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 486,
+        "rowBottom": 560,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 472,
+        "vh": 560,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "light",
+        "lang": "en"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 62,
+        "rowBottom": 136,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 410,
+        "vh": 560,
+        "focusVisible": false
+      }
     },
     {
       "case": {
@@ -779,6 +1565,66 @@
           "tapH": 44
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "delta 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "gamma 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "kappa 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "omega 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "sigma 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "theta 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Grok 的 Agent",
@@ -789,6 +1635,52 @@
           "tapH": 44
         }
       ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "light",
+        "lang": "zh-TW"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 486,
+        "rowBottom": 560,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 472,
+        "vh": 560,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "light",
+        "lang": "zh-TW"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 62,
+        "rowBottom": 136,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 410,
+        "vh": 560,
+        "focusVisible": false
+      }
     },
     {
       "case": {
@@ -848,6 +1740,66 @@
           "tapH": 44
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "Agents on delta",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "Agents on gamma",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "Agents on kappa",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "Agents on omega",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "Agents on sigma",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "Agents on theta",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Agents on Grok",
@@ -858,6 +1810,52 @@
           "tapH": 44
         }
       ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 486,
+        "rowBottom": 560,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 472,
+        "vh": 560,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 62,
+        "rowBottom": 136,
+        "rows": 12,
+        "more": "and 3 more",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 410,
+        "vh": 560,
+        "focusVisible": false
+      }
     },
     {
       "case": {
@@ -917,6 +1915,66 @@
           "tapH": 44
         },
         {
+          "name": "delta",
+          "tip": true,
+          "label": "delta 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "gamma",
+          "tip": true,
+          "label": "gamma 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "kappa",
+          "tip": true,
+          "label": "kappa 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "omega",
+          "tip": true,
+          "label": "omega 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "sigma",
+          "tip": true,
+          "label": "sigma 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
+          "name": "theta",
+          "tip": true,
+          "label": "theta 的 Agent",
+          "headH": 18,
+          "rowW": 350,
+          "tipInRow": true,
+          "tapW": 44,
+          "tapH": 44
+        },
+        {
           "name": "Grok",
           "tip": true,
           "label": "Grok 的 Agent",
@@ -927,6 +1985,52 @@
           "tapH": 44
         }
       ]
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "dark",
+        "lang": "zh-TW"
+      },
+      "crowd": "end",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "above",
+        "rowTop": 486,
+        "rowBottom": 560,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 472,
+        "vh": 560,
+        "focusVisible": false
+      }
+    },
+    {
+      "case": {
+        "device": "phone",
+        "theme": "dark",
+        "lang": "zh-TW"
+      },
+      "crowd": "start",
+      "fit": {
+        "shown": true,
+        "inView": true,
+        "side": "below",
+        "rowTop": 62,
+        "rowBottom": 136,
+        "rows": 12,
+        "more": "還有 3 個",
+        "capped": true,
+        "bounded": true,
+        "fade": true,
+        "h": 410,
+        "vh": 560,
+        "focusVisible": false
+      }
     }
   ],
   "frame": [
@@ -964,6 +2068,36 @@
       "grok-scout",
       "grok",
       "(none)"
+    ],
+    [
+      "codex-delta",
+      "codex",
+      "delta"
+    ],
+    [
+      "codex-gamma",
+      "codex",
+      "gamma"
+    ],
+    [
+      "codex-kappa",
+      "codex",
+      "kappa"
+    ],
+    [
+      "codex-omega",
+      "codex",
+      "omega"
+    ],
+    [
+      "codex-sigma",
+      "codex",
+      "sigma"
+    ],
+    [
+      "codex-theta",
+      "codex",
+      "theta"
     ],
     [
       "crowd-01",
