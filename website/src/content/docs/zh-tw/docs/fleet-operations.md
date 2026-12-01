@@ -17,6 +17,8 @@ Fleet 管理員可在聊天中輸入 `/update`，檢查目前版本並開啟更�
 
 ![在 General 輸入 /update 後，卡片顯示可用版本與更新時間選項。](/AgEnD/assets/fleet-operations/update.zh-TW.png)
 
+畫面使用示範版本；請核對自己卡片上的目標版本與可還原的版本。
+
 ## 查看 Agent 使用的帳號
 
 憑證設定檔（credential profile）指定後端使用的登入帳號。同一後端、同一設定檔的 Agent 共用該帳號的額度；`default` 代表該後端的共用登入。管理員可用 `/status` 同時查看後端、模型與 Profile 欄位，也可以在儀表板依設定檔篩選。

@@ -17,6 +17,8 @@ You can close the page during installation. Reopen the dashboard and reload the 
 
 ![Update card opened from General, showing the available version and timing choices.](/AgEnD/assets/fleet-operations/update.en.png)
 
+The version numbers shown are examples. Check the target and rollback versions on your own card.
+
 ## Find the account an agent uses
 
 A credential profile selects a backend login. Agents on the same backend and profile share that account's limits. The **default** profile uses that backend's shared login. An administrator can use `/status` to inspect the **Profile** column alongside backend and model. On the dashboard, filter by profile to find the agents using an account.
