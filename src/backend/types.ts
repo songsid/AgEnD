@@ -1068,6 +1068,13 @@ export interface CliBackend {
   getCancelKey(): string;
 
   /**
+   * M-4044: the daemon has just sent getCancelKey() for the person's Stop (cancel button, /cancel). A backend whose CLI
+   * may answer that key with a question of its own (grok: "Subagents are still running. Stop them?") uses this to tell
+   * its own Stop from a person's key in an attached pane. Optional; side-effect free for everyone else.
+   */
+  noteCancelSent?(): void;
+
+  /**
    * The CLI's live input box as drawn: its rows (none when it is empty) and the
    * pane width they were wrapped to, or null when the screen is not a layout
    * this backend can read. Only for a CLI that puts text back into the box by

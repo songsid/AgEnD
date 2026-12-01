@@ -206,6 +206,29 @@ function grokWeeklyLimitScrollbackDialog(): RuntimeDialog {
 }
 
 /** 1.0.88 paints a composer behind sign-in, including when discovery is offline. Never type into it. */
+/**
+ * M-4044: "Subagents are still running. Stop them?" — what grok asks when Ctrl+C (AgEnD's cancel key) lands on a turn
+ * that is waiting for a subagent (spawn_subagent with background false). Live on 1.0.70, 1.0.92 and 1.0.97. The options
+ * are `1 Stop running`, `2 Continue to run` and two "Always" rows. 1.0.70 preselects Stop running; from 1.0.92 Continue
+ * to run is preselected and rows 3 and 4 swapped. So the dialog is recognised by its question and its `1 … Stop running`
+ * row, never by which row is preselected, and it must be the current bottom of the pane: no composer after the
+ * question, and its own legend last.
+ */
+const GROK_STOP_SUBAGENTS_Q = "Subagents are still running. Stop them?";
+const GROK_STOP_SUBAGENTS_ROW = /\b1 \([○●]\) Stop running\b/;
+const GROK_STOP_SUBAGENTS_LEGEND = /Enter:confirm\s+│\s+Esc:keep running\s*$/;
+/** M-4044: how long after AgEnD's own cancel key the dialog counts as the answer to that Stop. */
+export const GROK_STOP_ANSWER_MS = 10_000;
+export function grokStopSubagentsShowing(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n").map(r => r.trimEnd()).filter(r => r.trim() !== "");
+  if (!GROK_STOP_SUBAGENTS_LEGEND.test(rows.at(-1) ?? "")) return false;
+  const tail = rows.slice(-14);
+  const q = tail.findIndex(r => r.includes(GROK_STOP_SUBAGENTS_Q));
+  if (q < 0) return false;
+  const after = tail.slice(q);
+  return after.some(r => GROK_STOP_SUBAGENTS_ROW.test(r)) && !after.some(r => /│\s*❯/.test(r));
+}
+
 function grokSignInDialog(): RuntimeDialog {
   const pattern = /^[ \t]*Sign in with Grok[ \t]+l[ \t]*\r?\n[ \t]*Quit[ \t]+q[ \t]*$/m;
   return {
@@ -439,6 +462,10 @@ export class GrokBackend implements CliBackend {
   // Cached from buildCommand/writeConfig so getSessionId() (which takes no args)
   // can scope to grok's per-cwd session directory.
   private workingDirectory?: string;
+  /** M-4044: when AgEnD last sent its cancel key (performance.now()), or null. */
+  private cancelSentAt: number | null = null;
+  noteCancelSent(): void { this.cancelSentAt = performance.now(); }
+  private ownStopRecent(): boolean { return this.cancelSentAt !== null && performance.now() - this.cancelSentAt <= GROK_STOP_ANSWER_MS; }
   /** Try-again keys are in flight: keep matching until the modal leaves (see grokWeeklyLimitTryAgainDialog). */
   private readonly grokWeeklyTryAgainPending: GrokTryAgainGate = { value: false, claimFailed: false };
 
@@ -794,6 +821,15 @@ export class GrokBackend implements CliBackend {
       grokWeeklyLimitDialog(dir, this.grokWeeklyTryAgainPending),
       grokWeeklyLimitScrollbackDialog(),
       grokSignInDialog(),
+      // M-4044: AgEnD's own Stop met "Subagents are still running. Stop them?": the person asked to stop, so stop them
+      // too — row 1 by its number (the same row in every version), then Enter. Only right after AgEnD's own cancel key.
+      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => this.ownStopRecent() && grokStopSubagentsShowing(pane),
+        keys: ["1", "Enter"], blocksDelivery: true, answeredByAgend: true,
+        description: "Grok 'Subagents are still running. Stop them?' after AgEnD's Stop — Stop running" },
+      // The same question opened by someone else's Ctrl+C (an attached pane): theirs to answer; held, never answered.
+      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => !this.ownStopRecent() && grokStopSubagentsShowing(pane),
+        keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
+        description: "Grok 'Subagents are still running. Stop them?' — waiting for a person" },
       // Mid-task tool-approval prompt ("1. Yes, always  2. Yes  3. No"). Select
       // option 1 so the fleet runs unattended. Primary mechanism is
       // --always-approve at launch; this is the net if that flag is absent/ignored.
