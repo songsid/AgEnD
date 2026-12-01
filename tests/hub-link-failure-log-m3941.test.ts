@@ -71,3 +71,30 @@ it("an ordinary Error quoting request text does not reach the member's log", asy
   await vi.waitFor(() => expect(client.lines.find(l => l.message === "Hub link frame refused")?.meta).toEqual({ stage: "parse", error: "Error" }));
   expect(JSON.stringify([...server.lines, ...client.lines])).not.toContain(LEAK);
 });
+
+// M-3992 (Fable, #4649): a link that has already ended logs nothing more. A receive still pending when the link ends,
+// and rejected after, must not report a "frame refused" cause for a link nobody is using any more.
+it("a receive that fails after the link has ended reports no failure and does not end it twice", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { WebSocket } = await import("ws");
+  const { HubSocket } = await import("../src/hub/socket.js");
+  class Peer extends EventEmitter {
+    readyState: number = WebSocket.OPEN;
+    ping(_a: unknown, _b: unknown, done: (error?: Error) => void) { done(); }
+    terminate() { this.readyState = WebSocket.CLOSED; }
+  }
+  const peer = new Peer(), failed = vi.fn(), closed = vi.fn();
+  let reject!: (error: Error) => void;
+  const link = new HubSocket<string, string>(peer as unknown as InstanceType<typeof WebSocket>, {
+    current: () => true, parse: b => b.toString(), encode: s => s, closed, failed,
+    receive: () => new Promise<void>((_resolve, no) => { reject = no; }),
+  });
+  peer.emit("message", Buffer.from("question"), false);
+  await vi.waitFor(() => expect(reject).toBeTypeOf("function"));   // the receive is under way
+  link.end("replaced");
+  reject(new HubProtocolError("invalid"));
+  await new Promise(r => setTimeout(r, 0));
+  expect(failed).not.toHaveBeenCalled();
+  expect(closed).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledWith("replaced");
+});
