@@ -12,6 +12,8 @@ For a phone or another computer, enable only the outside access you need. A fixe
 
 Guests can use the agents and conversations you grant them. Check the current session's **Guest** or verified-account status before interpreting a message as the owner. Use **Needs you** to review the requesting agent, intended recipient and purpose of a contact before approving it once or granting ongoing contact. Inspect existing authorizations when a project's team changes. Request-based contact approvals cannot be enabled in 2.4.0.
 
+![Guest menu showing when account verification expires. The verified session still has the guest role.](../website/public/assets/dashboard-access/guest.en.png)
+
 ## Use the dashboard at your desk or on your phone
 
 - In a desktop chat, open **⋯ → Split chat**, or choose **Open beside** from another agent's sidebar menu. Use the pane controls to swap sides or focus the other conversation. A phone shows one chat. From a reply, open a file preview or the agent's **Files & changes** to inspect the relevant lines.
