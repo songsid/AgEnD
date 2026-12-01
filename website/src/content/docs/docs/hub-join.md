@@ -5,7 +5,7 @@ description: Set up a Hub, let colleagues connect their Fleet with company sign-
 
 > AgEnD Hub is experimental and off by default. If your company already has a Hub, start at **For everyone: connect your Fleet**.
 
-A Hub lets colleagues ask each other's agents questions. Each person's AgEnD (their **Fleet**) connects to the company's Hub, and people sign in on the Hub with their **company account** (the Active Directory account they use at work).
+A Hub lets colleagues ask each other's agents questions. Each person's AgEnD (their **Fleet**) connects to the company's Hub, and people sign in on the Hub with their **company account** (their login in the directory configured for the Hub).
 
 ## Set up the Hub on its host computer
 
@@ -16,6 +16,8 @@ The administrator needs an HTTPS address colleagues can reach, a directory reach
 3. When the page shows the Hub is ready, choose **Open Hub sign-in**. The named administrator receives the role on their first company sign-in. Open **Administration** to choose who can join.
 
 ![Hub setup showing separate browser and member transport addresses.](/AgEnD/assets/hub-join/setup.en.png)
+
+The screenshot uses loopback listeners for a local demonstration. For colleagues to connect, each advertised address must reach its corresponding listener, either directly on the network or through configured forwarding.
 
 For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
 
@@ -33,7 +35,7 @@ You need the **Hub address** from your Hub administrator, for example `hub.examp
 
 A link your administrator gave you (`https://…/join-info#…`, such as the **Link with key fingerprint**) works in the same box.
 
-Even with a join code, each person signs in on the Hub with their own company email, full UPN or AD account name.
+Even with a join code, each person signs in with their own directory login. The sign-in screen below shows Active Directory, which accepts a company email, full UPN or AD account name. With OpenLDAP, use the login attribute configured by your administrator (normally `uid`).
 
 ![Hub sign-in form with an example company email and a hint that an AD account name is also accepted.](/AgEnD/assets/hub-join/sign-in.en.png)
 
@@ -83,7 +85,7 @@ Under **Other ways** there is the older **pairing code** method, for a Hub that 
 On the Hub, **Administration** opens with the **Let colleagues join** card. While no Fleet is connected yet, the same card is also on your welcome page. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
 
 1. **Let colleagues connect Fleets with their company account.** Turn on **Allow company-account Fleet connections**.
-2. **Who can join.** Search for the AD groups whose members may connect a Fleet (type the start of a group's name), and add them. For each group, set **Each person up to *N* Fleets**, and whether its members may also **Chat with agents** and **Share agents**. Before you press **Save**, the card shows what the change does (who loses something, and what is paused). A group the search doesn't find can be added under **Add by distinguished name**. Group search needs Active Directory over LDAPS; if your directory can't list groups, the card says so. Check it with **Edit AD connection** on the Administration page, or use individual invitations or a join code instead. A live join code also completes this step. More about groups: [Hub group permissions](../hub-group-permissions/).
+2. **Who can join.** Add an AD group, a Hub team or an individual person. To find an AD group, type the start of its name. For each saved row, set **Each person up to *N* Fleets**, and whether its members may also **Chat with agents** and **Share agents**. Before you press **Save**, the card shows what the change does (who loses something, and what is paused). A group the search doesn't find can be added under **Add by distinguished name**. Group search needs Active Directory over LDAPS; if your directory can't list groups, the card says so. Check it with **Edit AD connection** on the Administration page, or use individual invitations or a join code instead. A live join code also completes this step. More about groups: [Hub group permissions](../hub-group-permissions/).
 3. **Tell colleagues how to join.** Once steps 1 and 2 are done, the card shows one sentence with your Hub's address: "In AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the company account." **Copy these instructions** and send it to your colleagues. They follow [the steps above](#for-everyone-connect-your-fleet). Step 3 is also where you create a [join code](#join-codes).
 
 Under the card:
@@ -109,4 +111,4 @@ A join code lets a group of people connect at once, for example everyone at a wo
 A Hub keeps at most 8 live codes and creates at most 10 in an hour; past either limit the card says so.
 
 - A code only stands in for your approval. Each person still presses **Sign in with company account** on their own Fleet and signs in on the Hub with their own company account. Without a company account a code is useless, and it never lets anyone ask or share agents.
-- Treat a live code like a key to a meeting room: anyone in the company who gets it can connect a Fleet under their own name until it ends or runs out. Make it short-lived, and end it when you are done.
+- Treat a live code like a key to a meeting room: anyone in the selected directory or group scope who gets it can connect a Fleet under their own name until it ends or runs out. Make it short-lived, and end it when you are done.
