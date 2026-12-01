@@ -460,6 +460,12 @@ export interface RuntimeDialog {
    */
   isActive?(pane: string): boolean;
   /**
+   * M-4044: called once by the runtime poller when every one of `keys` was delivered (each write accepted), before any
+   * verification. A dialog whose answer is a one-time authorization (grok's Stop-subagents answer for AgEnD's own Stop)
+   * spends it here, so a dialog still showing — or an identical one replacing it — is not answered again.
+   */
+  onAnswered?(): void;
+  /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with
    * equal identity are the same request; different identities are different requests. Return null when the dialog is

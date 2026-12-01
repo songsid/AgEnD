@@ -5309,6 +5309,8 @@ export class Daemon extends EventEmitter {
               await new Promise(r => setTimeout(r, 200));
               if (stale()) return;
             }
+            // M-4044: every key was accepted: a one-time answer is spent now, whatever the screen does next.
+            try { dialog.onAnswered?.(); } catch { /* a backend's bookkeeping never breaks the poller */ }
             if (dialog.verifyAfterKeys) {
               const afterKeysAt = Date.now();
               const afterKeysMono = performance.now();

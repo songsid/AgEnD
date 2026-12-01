@@ -156,12 +156,12 @@ async function grokDaemon(initial: string) {
     hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
     log_level: 'silent',
   } as any, dir, false, new GrokBackend(dir), undefined, { child: () => logger } as any) as any;
-  const state = { pane: initial, picked: false, cancelOk: true };
+  const state = { pane: initial, picked: false, cancelOk: true, enterKeepsModal: false };
   const tmux = {
     capturePane: vi.fn(async () => state.pane), isWindowAlive: vi.fn(async () => true),
     sendSpecialKey: vi.fn(async (k: string) => {
       if (k === 'C-c') { if (!state.cancelOk) return false; if (state.pane === fixture('subagent-fg-waiting')) state.pane = fixture('stop-subagents-dialog'); return true; }
-      if (k === 'Enter' && state.picked) { state.pane = fixture('stop-subagents-answer-1-enter'); state.picked = false; }
+      if (k === 'Enter' && state.picked && !state.enterKeepsModal) { state.pane = fixture('stop-subagents-answer-1-enter'); state.picked = false; }
       return true;
     }),
     sendKeys: vi.fn(async (k: string) => { if (k === '1') state.picked = true; return true; }),
@@ -200,6 +200,22 @@ describe('in the real Daemon (Prism #4683)', () => {
     expect(tmux.sendKeys).not.toHaveBeenCalled();
     expect(enters(tmux)).toBe(0);
     expect(tmux.pasteText).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
+
+  it('Enter accepted but the same modal still showing through the settle and later polls: one 1 and one Enter, then held', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    state.enterKeepsModal = true;
+    await daemon.sendEscape();
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(state.pane).toBe(fixture('stop-subagents-dialog'));
+    expect(tmux.sendKeys.mock.calls.map((c: any[]) => c[0])).toEqual(['1']);
+    expect(enters(tmux)).toBe(1);
+    expect(tmux.pasteText).not.toHaveBeenCalled();
+    const answer = daemon.runtimeDialogs().find((d: any) => d.description.includes("after AgEnD's Stop"));
+    expect(answer.isActive(state.pane)).toBe(false);                           // spent
     daemon.freezeRuntimeMonitors();
   });
 

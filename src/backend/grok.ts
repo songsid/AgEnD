@@ -464,8 +464,9 @@ export class GrokBackend implements CliBackend {
   private workingDirectory?: string;
   /**
    * M-4044: one Stop of AgEnD's own, as one episode: armed when its cancel key was confirmed sent (Daemon.sendEscape);
-   * `answering` once the modal was seen while armed — it then stays AgEnD's through both keys of the answer; consumed the
-   * first time the modal is gone after that, or when the window ends unseen. A second modal needs a second Stop.
+   * `answering` once the modal was seen while armed — it then stays AgEnD's through both keys of the answer; spent when
+   * the poller has delivered both keys (onAnswered), or the first time the modal is gone, or when the window ends unseen.
+   * A modal still showing after that, an identical one replacing it, or a second one needs a second Stop.
    */
   private ownStop: { at: number; answering: boolean } | null = null;
   noteCancelSent(): void { this.ownStop = { at: performance.now(), answering: false }; }
@@ -839,6 +840,7 @@ export class GrokBackend implements CliBackend {
       // literalKeys: "1" is typed as a key, never pasted (a paste submits its own Enter).
       { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => this.ownStopFor(pane),
         keys: ["1", "Enter"], literalKeys: true, blocksDelivery: true, answeredByAgend: true,
+        onAnswered: () => { this.ownStop = null; },
         description: "Grok 'Subagents are still running. Stop them?' after AgEnD's Stop — Stop running" },
       // The same question opened by someone else's Ctrl+C (an attached pane): theirs to answer; held, never answered.
       { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => grokStopSubagentsShowing(pane) && !this.ownStopFor(pane),
