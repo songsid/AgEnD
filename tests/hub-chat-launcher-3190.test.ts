@@ -266,3 +266,34 @@ describe("M-4052 (Prism on #4687): View my rooms always lands on a room", () => 
     } finally { restore(); }
   });
 });
+
+describe("M-4052 (Prism on #4687, round 2): focusMyRooms picks the copy the person can see", () => {
+  const build = (pg: AppPage, scope: string, ids: string[], visible: boolean) => {
+    const d = pg.document, box = d.createElement("div"); box.setAttribute("class", scope);
+    const ul = d.createElement("ul"); ul.setAttribute("class", "hub-rooms"); box.appendChild(ul);
+    for (const id of ids) { const li = d.createElement("li"); li.setAttribute("data-room", id); const a = d.createElement("a") as any; a.checkVisibility = () => visible; li.appendChild(a); ul.appendChild(li); }
+    d.body.appendChild(box); return ul;
+  };
+  const rowOf = (ul: any, id: string) => [...ul.childNodes].find((li: any) => li.getAttribute("data-room") === id).firstChild;
+  it("a closed phone drawer's hidden sidebar copy loses to the visible home list (390 px, drawer closed)", async () => {
+    const pg = page(); mounted.push(pg);
+    const side = build(pg, "hub-side-rooms", ["r1"], false), home = build(pg, "hub-home-list", ["r1"], true);
+    hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
+    expect(pg.document.activeElement).toBe(rowOf(home, "r1")); expect(pg.document.activeElement).not.toBe(rowOf(side, "r1"));
+  });
+  it("a hidden copy is never focused, even when it is the only one", async () => {
+    const pg = page(); mounted.push(pg);
+    build(pg, "hub-side-rooms", ["r1"], false);
+    hubPanel.focusMyRooms("r1"); await settle(500);
+    expect(pg.document.activeElement).toBe(pg.document.body);
+  });
+  it("a desktop sidebar filter that hides the room is cleared, then the room is focused", async () => {
+    const pg = page(); mounted.push(pg);
+    const side = build(pg, "hub-side-rooms", ["other"], true);
+    const label = pg.document.createElement("label"); label.setAttribute("class", "hub-search");
+    const input = pg.document.createElement("input") as any; input.value = "zz"; input.checkVisibility = () => true; label.appendChild(input); pg.document.body.appendChild(label);
+    input.addEventListener("input", () => { if (input.value === "") { const li = pg.document.createElement("li"); li.setAttribute("data-room", "r1"); const a = pg.document.createElement("a") as any; a.checkVisibility = () => true; li.appendChild(a); side.appendChild(li); } });
+    hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
+    expect(input.value).toBe(""); expect(pg.document.activeElement).toBe(rowOf(side, "r1"));
+  });
+});

@@ -695,16 +695,29 @@ function HubChats() {
  * On a Hub with group permissions the welcome's frame adds its notes and the Fleet status line (hub-welcome.js).
  */
 /** M-4052 (Prism on #4687): "View my rooms" goes to the room list — a phone's own page, but on a wide screen the home route
- *  is this launcher again and the list is the sidebar's. So after the route settles, focus my newest room's row wherever it
- *  shows (the phone's list, or the sidebar, opened first when it is a closed drawer), so the action always lands somewhere. */
-export function focusMyRooms(roomId, tries = 6) {
+ *  is this launcher again and the list is the sidebar's. So after the route settles, focus my newest room's row where the
+ *  person can see it: the phone's home list first, else the sidebar (a closed drawer is hidden, not gone: visibility counts;
+ *  a drawer is opened, and a sidebar filter that hides the room is cleared), so the action always lands on a room. */
+export function focusMyRooms(roomId, tries = 8) {
   if (!roomId) return;
-  const shown = (el) => !!el && (typeof el.getClientRects !== "function" || el.getClientRects().length > 0);
+  const shown = (el) => {
+    if (!el) return false;
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
+    if (typeof el.getClientRects === "function" && !el.getClientRects().length) return false;
+    return typeof getComputedStyle !== "function" || getComputedStyle(el).visibility !== "hidden";
+  };
+  const rowIn = (scope) => [...document.querySelectorAll(`${scope} .hub-rooms > [data-room] > a`)]
+    .find((a) => a.parentElement.getAttribute("data-room") === roomId && shown(a));
   const step = (left) => setTimeout(() => {
-    const row = [...document.querySelectorAll(".hub-rooms > [data-room] > a")].find((a) => a.parentElement.getAttribute("data-room") === roomId && shown(a));
+    const row = rowIn(".hub-home-list") || rowIn(".hub-side-rooms");
     if (row) { row.focus(); row.scrollIntoView?.({ block: "nearest" }); return; }
-    const open = document.getElementById("sbOpen");
-    if (left === tries && shown(open) && open.tagName === "BUTTON") open.click();
+    if (left === tries) {
+      const open = document.getElementById("sbOpen");
+      const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
+      if (!homeList && shown(open) && open.tagName === "BUTTON") open.click();   // no list on the page: open the drawer
+      const filter = [...document.querySelectorAll(".hub-search input")].find((x) => x.value && shown(x));
+      if (filter) { filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
+    }
     if (left > 0) step(left - 1);
   }, 40);
   step(tries);
