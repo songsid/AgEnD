@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { MiniEvent } from "./helpers/mini-dom.js";
 
 type Req = { method: string; url: string; key: string | null; body: any };
 let reqs: Req[] = [];
@@ -57,6 +58,9 @@ const press = async (label: string, yes?: boolean) => {
 };
 
 const answers = () => reqs.filter(r => r.url === "/ui/update/answer");
+/** Type into a field as the user would (the component reads `onInput`). */
+const typeInto = async (el: any, value: string) => { el.value = value; el.dispatchEvent(new MiniEvent("input", { bubbles: true })); await settle(4); };
+const advancedInputs = () => [...p.root.querySelectorAll(".uc-advanced input")] as any[];
 const text = () => line()?.textContent ?? "";
 
 describe("M-3770 1.4: the card on the banner", () => {
@@ -214,7 +218,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "not-now", notNowUntil: Date.UTC(2026, 11, 2, 9) }),
       preflight: { class: "admin-only", checkedAt: 1, pressHere: true, checks: [{ id: "P3", ok: false, code: "linger-off", detail: { user: "example" } }] } }) }
-      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { updates: { pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }], maxIdleWait: 12 } } }
+      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { instances: {}, updates: { pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }], maxIdleWait: 12 } } }
       : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
     await p.mount(h(UpdateSection, {})); await settle(10);
     const card = () => p.root.querySelector(".s-update")?.textContent ?? "";
@@ -230,12 +234,18 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     expect(p.root.querySelectorAll('input[type="time"]').length).toBe(0);              // never the browser's AM/PM time input
     expect(([...p.root.querySelectorAll(".uc-time select option")] as any[]).some((o) => o.textContent === "18:00")).toBe(true);
     const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
+    // M-4032: a Save sends only what changed; with nothing changed, nothing is sent.
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click(); await settle(6);
+    ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
+    expect(saves()).toEqual([]);
+    button("Add a time").click(); await settle(4);
     ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(saves().length).toBe(1)); await settle(6);
-    expect(saves()[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    expect(saves()[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    await typeInto(advancedInputs()[1], "6");
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(saves().length).toBe(2)); await settle(6);
-    expect(saves()[1]!.body).toEqual({ pin: null, maxIdleWait: 12 });
+    expect(saves()[1]!.body).toEqual({ maxIdleWait: 6 });
   });
   it("the card's actions in every state, the same as the banner's; Pick a time only where a schedule is taken (#4487 review P2)", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
@@ -263,15 +273,70 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     const { Toasts } = await import("/assets/ui-toast.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN() }
-      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { updates: { pin: "2.4.0" } } }
+      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { instances: {}, updates: { pin: "2.4.0" } } }
       : r.url === "/api/settings/fleet/updates" ? { status: 202, body: { ok: true, result: "pending_confirmation", pending_change: { id: "a".repeat(32), state: "pending", remaining_ms: 600_000, summary: [] } } }
       : undefined);
     await p.mount(h("div", {}, h(UpdateSection, {}), h(Toasts, {}))); await settle(10);
     const toasts = () => [...p.root.querySelectorAll(".toasts .toast")].map((e: any) => e.textContent);
     const before = toasts().length;
+    await typeInto(advancedInputs()[0], "");                                       // removing the pin lets updates through: held
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(toasts().length).toBeGreaterThan(before)); await settle(4);
     expect(toasts().slice(before)).toEqual(["Waiting for confirmation: this lets updates go ahead sooner."]);
+  });
+  it.each([
+    ["an error status (503)", { status: 503, body: { error: "busy" } }],
+    ["an interrupted answer (the JSON breaks)", "broken"],
+    ["the fleet config not loaded yet (200 {}, #4668 review)", { body: {} }],
+  ] as const)("M-4032: a failed settings read shows no form, only Try again; after a real read, one edit keeps the pin and the windows: %s", async (_name, failure) => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    const WINDOWS = [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }, { days: [0, 6], from: "10:00", to: "12:00" }];
+    let gets = 0;
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN() }
+      : r.url === "/api/settings/fleet" && r.method === "GET" ? (++gets === 1 && failure !== "broken" ? failure : { body: { instances: {}, updates: { pin: "2.4.0", pause: WINDOWS, maxIdleWait: 12 } } })
+      : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
+    if (failure === "broken") {
+      const ok = (globalThis as any).fetch;
+      (globalThis as any).fetch = async (url: string, init?: any) => {
+        const res = await ok(url, init);
+        return url === "/api/settings/fleet" && gets === 1 ? { ...res, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } } : res;
+      };
+      try { await p.mount(h(UpdateSection, {})); await settle(10); } finally { (globalThis as any).fetch = ok; }
+    } else { await p.mount(h(UpdateSection, {})); await settle(10); }
+    const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
+    const ctl = () => p.root.querySelector(".uc-controls")?.textContent ?? "";
+    // Failed: the reason and Try again; no windows, no Add, no pin, no Save to press.
+    expect(ctl()).toContain("Couldn't read the update settings, so they can't be changed here right now.");
+    expect([p.root.querySelectorAll(".uc-pause-row").length, button("Add a time"), button("Save"), advancedInputs().length]).toEqual([0, undefined, undefined, 0]);
+    button("Try again").click(); await settle(10);
+    expect(gets).toBe(2);
+    expect(p.root.querySelectorAll(".uc-pause-row").length).toBe(2);
+    expect(advancedInputs()[0].value).toBe("2.4.0");
+    // Only the wait limit: the pin is not sent (no pin: null), and the windows are not sent.
+    await typeInto(advancedInputs()[1], "6");
+    ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
+    await vi.waitFor(() => expect(saves().length).toBe(1)); await settle(6);
+    expect(saves()[0]!.body).toEqual({ maxIdleWait: 6 });
+    // Adding a window keeps the real ones; the pin and the (now saved) wait limit are not sent.
+    button("Add a time").click(); await settle(4);
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
+    await vi.waitFor(() => expect(saves().length).toBe(2)); await settle(6);
+    expect(saves()[1]!.body).toEqual({ pause: [...WINDOWS, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    // The saved value is the new baseline: pressing Save again sends nothing.
+    ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
+    expect(saves().length).toBe(2);
+  });
+  it("M-4032 (#4668 review): a loaded fleet with no updates block is a real read — the form, with the defaults", async () => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { defaults: {}, instances: {} } }
+      : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
+    await p.mount(h(UpdateSection, {})); await settle(10);
+    expect(p.root.querySelector(".uc-read-failed")).toBeNull();
+    expect([p.root.querySelectorAll(".uc-pause-row").length, advancedInputs()[0]?.value, advancedInputs()[1]?.value]).toEqual([0, "", "24"]);
+    button("Add a time").click(); await settle(4);
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
+    await vi.waitFor(() => expect(reqs.filter(r => r.url === "/api/settings/fleet/updates").length).toBe(1));
+    expect(reqs.filter(r => r.url === "/api/settings/fleet/updates")[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
   });
   it("admin-only with no failing row (a check not run yet, #4483 r2): says so, never an empty list", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
