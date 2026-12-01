@@ -344,6 +344,8 @@ describe("M-2738: /ui/update on the dashboard", () => {
       const r = await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}");
       expect(r.status).toBe(200);
       expect(r.body.offer).toMatchObject({ version: "2.3.5-beta.3", installable: true });
+      expect(r.body.checkStartedAt).toEqual(expect.any(Number));
+      expect(r.body.checkStartedAt).toBeLessThanOrEqual(r.body.now);
       expect(notify).not.toHaveBeenCalled();
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).status).toBe(429);
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).body).toEqual({ error: "checked_recently" });

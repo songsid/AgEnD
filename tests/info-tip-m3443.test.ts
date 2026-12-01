@@ -104,6 +104,8 @@ describe("M-3443: one component, accessible everywhere", () => {
   });
   it("Settings' ⓘ and the usage dialog's are this component", () => {
     expect(readFileSync(join(process.cwd(), "src/ui/settings-shared.js"), "utf8")).toMatch(/import \{ InfoTip as SharedInfoTip \} from "\/assets\/info-tip\.js";/);
-    expect(readFileSync(join(process.cwd(), "src/ui/shared/usage-dialog.js"), "utf8")).toMatch(/import \{ InfoTip \} from "\.\/info-tip\.js";/);
+    // M-4002: the usage rows' ⓘ moved into usage-agents.js (it lists each login's agents); still this component.
+    expect(readFileSync(join(process.cwd(), "src/ui/shared/usage-agents.js"), "utf8")).toMatch(/import \{ InfoTip \} from "\.\/info-tip\.js";/);
+    expect(readFileSync(join(process.cwd(), "src/ui/shared/usage-dialog.js"), "utf8")).toMatch(/import \{ AgentsTip \} from "\.\/usage-agents\.js";/);
   });
 });

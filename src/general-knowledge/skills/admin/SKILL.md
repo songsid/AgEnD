@@ -29,7 +29,7 @@ roles: [general]
 | ClassicBot rooms | restricted or unrestricted | Proposal `mode`: `restricted`, or `legacy` (= unrestricted, 自由) |
 | Contact permissions | clear an agent's retained origin | The person: the agent's Permissions tab in the web dashboard |
 | Contact permissions | the target is not on Discord/Telegram | The person: Fleet › Authorizations (授權) or Needs you, in the web dashboard |
-| Hub | connect, share or pause an agent, who may ask, groups | The person, with their company account; see hub |
+| Hub | connect, share or pause an agent, who may ask, groups | The person, with their organization account; see hub |
 | Access | administrators, allowed users, guests | The person: Settings → Access & security (it grants authority) |
 | Links | open a public link, its lifetime | The person: `/web` → Other device, or Settings → Access & security for a fixed link |
 | Updates | update now or at a time | The person: `/update` in a chat, or the update notice; see fleet-restart |

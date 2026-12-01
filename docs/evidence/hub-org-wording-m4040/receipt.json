@@ -1,0 +1,221 @@
+{
+  "sourceHead": "27c88cec0fec2ed0fd4bb4b15fb5f9121ad66cbc",
+  "dirty": [],
+  "scope": "Actual sealed production Hub factory, HTTPS, SQLite and shipped UI with an inert directory; the owned Fleet web fixture for Settings → Hub. No live AD, Hub, Fleet CLI, model or account.",
+  "checks": [
+    {
+      "name": "both actual TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 1: sign-in uses organization account",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 1: no old words",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 2: the card is Let members join",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 2: no old words",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 2: page fits",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 3: Settings → Hub offers Sign in with organization account",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 3: no old words",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light 3: page fits",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 1: sign-in uses 組織帳號",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 1: no old words",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 2: the card is 讓成員加入",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 2: no old words",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 2: page fits",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 3: Settings → Hub offers 以組織帳號登入",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 3: no old words",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark 3: page fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 1: sign-in uses organization account",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 1: no old words",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 2: the card is Let members join",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 2: no old words",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 2: page fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 3: Settings → Hub offers Sign in with organization account",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 3: no old words",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark 3: page fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 1: sign-in uses 組織帳號",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 1: no old words",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 2: the card is 讓成員加入",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 2: no old words",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 2: page fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 3: Settings → Hub offers 以組織帳號登入",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 3: no old words",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light 3: page fits",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m4040-desk-en-light-1-hub-sign-in.png",
+      "sha256": "795ab74e9784691a5e02ffcbb572366fd4242722678442da47b520f7207a7a85"
+    },
+    {
+      "path": "m4040-desk-en-light-2-hub-let-members-join.png",
+      "sha256": "357b12cd2660af4db01c7d06e54e768838923fa8c80676173b143fc17826138b"
+    },
+    {
+      "path": "m4040-desk-en-light-3-fleet-settings-hub.png",
+      "sha256": "caff80d03abfd66d7af8de55f87e57886c721decaeb6f6376009fc1de746b03b"
+    },
+    {
+      "path": "m4040-desk-zh-TW-dark-1-hub-sign-in.png",
+      "sha256": "56ffaf3a3d31a0748a033d0b9eb31a9ded2d4497f8e0638ff3a442d20a9f7a54"
+    },
+    {
+      "path": "m4040-desk-zh-TW-dark-2-hub-let-members-join.png",
+      "sha256": "9fc80fad7e31754548c1ab9530c25e1b58467f6887691baa8f3f6bc8f78ccd72"
+    },
+    {
+      "path": "m4040-desk-zh-TW-dark-3-fleet-settings-hub.png",
+      "sha256": "7c77b3e18e4ae57677460c2727b6f0d7406639461f812e12b5144327307756b7"
+    },
+    {
+      "path": "m4040-phone-en-dark-1-hub-sign-in.png",
+      "sha256": "4c7ebf61199f97ac9ca1a6b84128fd5c4cf97730191423d1e092be547734be3e"
+    },
+    {
+      "path": "m4040-phone-en-dark-2-hub-let-members-join.png",
+      "sha256": "7176537af25bf7642a87a4564d5a5ee13789293f6dbf3a79462c77a786f588a7"
+    },
+    {
+      "path": "m4040-phone-en-dark-3-fleet-settings-hub.png",
+      "sha256": "cb725484306ead72be107044ed7ffca446af5c238dd6be97eb5e8f42cc3f6a24"
+    },
+    {
+      "path": "m4040-phone-zh-TW-light-1-hub-sign-in.png",
+      "sha256": "af42df6337d6c3dfe744b91982c5e309b4be63cadec8fb7d25e87cc43cf34877"
+    },
+    {
+      "path": "m4040-phone-zh-TW-light-2-hub-let-members-join.png",
+      "sha256": "09ec5c3af087fa1ed9ed91fb0bfbcd941e87ed091b531e1962512e43e843133e"
+    },
+    {
+      "path": "m4040-phone-zh-TW-light-3-fleet-settings-hub.png",
+      "sha256": "7cdb584a432e623deedc0059e622a6136ef7c9e9f9e38af0a5403b20ab941379"
+    }
+  ],
+  "servedAssets": [],
+  "errors": [],
+  "foreign": [],
+  "browser": "156.0.8078.4",
+  "summary": "34/34",
+  "status": "PASS",
+  "sources": [
+    {
+      "file": "src/ui/hub-strings.js",
+      "sha256": "ff562ee300ad8faedebe1349c44e443cb91cee3a9b8bd2f40962967465cb325d"
+    },
+    {
+      "file": "src/ui/hub-join-steps.js",
+      "sha256": "0b5d5f8d7cddf30730463aac8b4a766d2a5402908ef83b4ce3970d472f8ffd76"
+    },
+    {
+      "file": "src/ui/hub-company-join-strings.js",
+      "sha256": "8e3c09084492869fa58d2cec8292aececdc64860abc33ff5a7b8cc82aaf2d629"
+    },
+    {
+      "file": "src/ui/hub-join-one-strings.js",
+      "sha256": "839ed79e027b92a341df15325ac004b8f1aaf5cf070634112bdeda44db014f17"
+    },
+    {
+      "file": "scripts/manual/hub-org-wording-m4040/web.mts",
+      "sha256": "a4386390f2a31d1b4573cf6871d13c5a404c59a1a89ea0a44517c0c9d93046ef"
+    }
+  ]
+}

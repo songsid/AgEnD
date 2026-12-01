@@ -699,8 +699,8 @@ const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Ma
 // #3511: the immutable diff stays in the Fleet's locale; this known line is display-only in the page's locale.
 // Own dictionary also works when app-i18n.js was cached before the Hub connection flow shipped.
 register("pendingHub", {
-  en: { connect: "Connect this Fleet to Hub {0} using your company account. Agent sharing stays separate." },
-  "zh-TW": { connect: "以公司帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。" },
+  en: { connect: "Connect this Fleet to Hub {0} using your organization account. Agent sharing stays separate." },
+  "zh-TW": { connect: "以組織帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。" },
 });
 // Optional presentation only. Own namespace works with a retained app-i18n.js; no new import is required.
 register("pendingSummary", {
@@ -727,8 +727,8 @@ register("pendingSummary", {
     "hub.pageSharing.disable": "Turn off sharing from the Hub page and stop sending its agent list. Existing shares are unchanged.",
     "hub.membership.enable": "Enable this fleet's Hub membership. Connecting and sharing an agent are separate choices.",
     "hub.membership.disable": "Disable this fleet's Hub membership. New Hub work and answer disclosure stop; existing agent conversations remain.",
-    "hub.companyJoin.confirm": "Connect this Fleet to Hub {0} using your company account. Agent sharing stays separate.",
-    "hub.companyJoin.repair": "Replace the saved identity of Hub {0} using the new company link. This does not connect a Fleet.",
+    "hub.companyJoin.confirm": "Connect this Fleet to Hub {0} using your organization account. Agent sharing stays separate.",
+    "hub.companyJoin.repair": "Replace the saved identity of Hub {0} using the new organization link. This does not connect a Fleet.",
     "general_location.confirm_host": "Run General on this host again? The Windows process must stop first. Its conversation is kept. General resumes this host’s saved conversation, or starts one if this host has none.",
     "general_location.confirm_windows": "Run General on {0}? Its current process must stop first. The chat stays here. The host conversation is kept; Windows uses its own conversation. Pending or uncertain input will not be sent to the other conversation.",
     "general_location.history": "Host and Windows conversations stay separate. Switching does not copy or merge their history.",
@@ -775,8 +775,8 @@ register("pendingSummary", {
     "hub.pageSharing.disable": "關閉從 Hub 頁面分享並停止傳送 Agent 清單，既有分享不變。",
     "hub.membership.enable": "啟用這個 Fleet 的 Hub 成員功能。連接與分享 Agent 需另外選擇。",
     "hub.membership.disable": "停用這個 Fleet 的 Hub 成員功能。停止新的 Hub 工作與回答傳送；既有 Agent 對話會保留。",
-    "hub.companyJoin.confirm": "以公司帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
-    "hub.companyJoin.repair": "使用新的公司連結，更換 Hub {0} 已儲存的身分。這項操作不會連接 Fleet。",
+    "hub.companyJoin.confirm": "以組織帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
+    "hub.companyJoin.repair": "使用新的組織連結，更換 Hub {0} 已儲存的身分。這項操作不會連接 Fleet。",
     "general_location.confirm_host": "要讓 General 回到這台主機執行嗎？必須先停止 Windows 程序，其對話會保留。General 會繼續這台主機儲存的對話；若主機沒有既有對話，才開啟新對話。",
     "general_location.confirm_windows": "要讓 General 在 {0} 執行嗎？必須先停止目前的程序。聊天位置不變。主機上的對話會保留，Windows 使用自己的對話。待處理或結果不明的輸入不會送到另一段對話。",
     "general_location.history": "主機與 Windows 各自保留對話，切換時不會複製或合併對話紀錄。",
@@ -845,7 +845,7 @@ const pendingSummaryArguments = Object.fromEntries([
   ["settings_confirm.summary.in_effect", "s"], ["settings_confirm.summary.inherit", "ns"], ["settings_confirm.summary.more", "n"],
 ]);
 function legacyPendingSummaryLine(line) {
-  const known = /^(?:Connect this Fleet to Hub (.+) using your company account\. Agent sharing stays separate\.|以公司帳號將這個 Fleet 連接到 Hub (.+)。分享 Agent 需另外選擇。)$/.exec(line);
+  const known = /^(?:Connect this Fleet to Hub (.+) using your (?:organization|company) account\. Agent sharing stays separate\.|以(?:組織|公司)帳號將這個 Fleet 連接到 Hub (.+)。分享 Agent 需另外選擇。)$/.exec(line);   // M-4040: the old wording too (an older server)
   return known ? t("pendingHub.connect", known[1] ?? known[2]) : line;
 }
 function pendingSummaryLine(line, descriptor) {
