@@ -5,7 +5,8 @@
 //   - a home-screen app (display-mode: standalone, navigator.standalone) or a Safari tab;
 //   - a keyboard (a dark block, 364 px with its bars) that iOS reports (the view 844 → 480, a resize) or, after a turn in a
 //     home-screen app, does not report (the view stays 844, no event) — the recording.
-// Frames: the keyboard before the turn, landscape, portrait again, the keyboard after the turn (typed text in the box).
+// Frames: the keyboard before the turn, landscape, portrait again, the keyboard after the turn (typed text in the box);
+// M-4055: a long draft with the keyboard up, in portrait and landscape, and the same after a touch drag inside the box.
 // Checks: before and after the turn the composer's bottom is above the keyboard's top. BASELINE=1 (the base): the
 // home-screen app's after-turn frame has the composer under the keyboard (the recording).
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> [PW_ENGINE=webkit] [BASELINE=1] FONTCONFIG_FILE=/etc/fonts/fonts.conf npx tsx scripts/manual/standalone-rotate-m4054/capture.mts
@@ -40,8 +41,9 @@ const IOS = (standalone: boolean) => `(() => {
       Object.assign(kb.style, { position: "fixed", left: "0", right: "0", height: "900px", background: "#3a3a3c", zIndex: "2147483647", pointerEvents: "none", borderTop: "44px solid #c7c7cc" }); }
     if (kb) { kb.style.top = (kbTop ?? innerHeight) + "px"; kb.style.display = kbTop == null ? "none" : ""; }
   };
-  const K = 364;   // the keyboard with its candidate and accessory bars, portrait
-  window.__kbOpen = (reported) => { kbTop = innerHeight - K; draw(); if (reported) { height = innerHeight - K; fire("resize"); } };
+  // The keyboard with its candidate and accessory bars: 364 px in portrait, 60% of the height in landscape.
+  const K = () => innerWidth > innerHeight ? Math.round(innerHeight * 0.6) : 364;
+  window.__kbOpen = (reported) => { kbTop = innerHeight - K(); draw(); if (reported) { height = innerHeight - K(); fire("resize"); } };
   window.__kbClose = () => { kbTop = null; height = null; draw(); fire("resize"); };
   window.__kbTop = () => kbTop;
 })();`;
@@ -85,6 +87,36 @@ try {
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur()); await page.evaluate(() => (window as any).__kbClose()); await page.waitForTimeout(1000);
     check(`${tag}: keyboard away — the composer back at the bottom`, (await boxBottom()) > 844 - 140, await boxBottom());
     await page.screenshot({ path: shot("5-keyboard-away") });
+    // M-4055: a long draft with the keyboard up — the box keeps to the view and a drag inside it reaches the earlier lines
+    // (a real touch drag, CDP Input.dispatchTouchEvent; Chromium only). Portrait, then landscape with the keyboard reported.
+    if (!BASELINE && receipt.engine === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      const drag = async (x: number, y0: number, y1: number) => {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0 }] });
+        for (let k = 1; k <= 8; k++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + ((y1 - y0) * k) / 8 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.waitForTimeout(500);
+      };
+      const lines = Array.from({ length: 14 }, (_, i) => (c.lang === "zh-TW" ? `第 ${i + 1} 行草稿` : `draft line ${i + 1}`)).join("\n");
+      for (const [tw, th] of [[390, 844], [844, 390]] as const) {
+        const where = tw > th ? "landscape" : "portrait";
+        await page.setViewportSize({ width: tw, height: th }); await page.waitForTimeout(700);
+        await page.locator("#msgIn").tap(); await page.evaluate(() => (window as any).__kbOpen(true)); await page.waitForTimeout(900);
+        await page.locator("#msgIn").fill(lines); await page.evaluate(() => { const b = document.getElementById("msgIn") as HTMLTextAreaElement; b.dispatchEvent(new Event("input", { bubbles: true })); b.scrollTop = b.scrollHeight; });
+        await page.waitForTimeout(500);
+        const g = await page.evaluate(() => { const b = document.getElementById("msgIn")!.getBoundingClientRect(), t = document.getElementById("msgIn") as HTMLTextAreaElement;
+          return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), scrollTop: Math.round(t.scrollTop), room: t.scrollHeight - t.clientHeight, kb: (window as any).__kbTop(), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }; });
+        check(`${tag} ${where}: the long draft's box is inside the view above the keyboard, and scrolls`, g.top >= 0 && g.bottom <= g.kb && g.room > 0 && g.scrollTop > 0, g);
+        await page.screenshot({ path: shot(`6-${where}-long-draft-end`) });
+        await drag(Math.round(tw / 3), g.top + 8, g.bottom - 4);   // the finger down: toward the draft's start
+        await drag(Math.round(tw / 3), g.top + 8, g.bottom - 4);
+        const after = await page.evaluate(() => ({ scrollTop: Math.round((document.getElementById("msgIn") as HTMLTextAreaElement).scrollTop), page: Math.round(document.scrollingElement?.scrollTop ?? 0), head: Math.round(document.querySelector(".panel-head")?.getBoundingClientRect().top ?? -1) }));
+        check(`${tag} ${where}: a drag in the box scrolls the draft toward its start; the page stays`, after.scrollTop < g.scrollTop && after.page === 0 && after.head === g.head, { before: g, after });
+        await page.screenshot({ path: shot(`7-${where}-long-draft-scrolled`) });
+        await page.evaluate(() => (document.activeElement as HTMLElement)?.blur()); await page.evaluate(() => (window as any).__kbClose()); await page.waitForTimeout(900);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
     check(`${tag}: no page errors`, errs.length === 0, errs);
     await p.ctx.close();
   }

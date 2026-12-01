@@ -1389,7 +1389,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const CLOSE_MS = 320;
     let leaving = false, closingUntil = 0;
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); } closing(el, false); closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
     const fit = () => {
       const el = root.current;
       if (!el?.style) return;
@@ -1436,6 +1436,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
       el.style.setProperty("height", `${fitH}px`);
+      el.style.setProperty("--view-h", `${fitH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
       unpan(top);
     };

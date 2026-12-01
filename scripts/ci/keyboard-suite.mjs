@@ -39,7 +39,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -49,6 +49,7 @@ const SHELL = "src/ui/shared/app-shell.js", COMPOSER = "src/ui/shared/chat-compo
 const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit-3111.test.ts";
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
+const T4055 = "tests/composer-scroll-m4055.test.ts";
 
 /**
  * Every past case. `tests`: file → titles (it(...) as written) that pin it; `smokes`: the WebKit smokes (and their
@@ -139,6 +140,10 @@ export const CASES = [
     ] },
     smokes: [],
     revert: { file: SHELL, from: "if (!unreported(typing)) return vv.height;", to: "return vv.height;" } },
+  { id: "composer-drag-pans-page", refs: ["M-4055"], what: "A long draft could not be scrolled: a swipe in the box moved the whole page (iOS's pan with the keyboard up), so earlier lines stayed out of reach.",
+    tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
+    smokes: [],
+    revert: { file: COMPOSER, from: "if (room <= 1 || (dy > 0 && el.scrollTop <= 0) || (dy < 0 && el.scrollTop >= room - 1)) e.preventDefault();", to: "void room;" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

@@ -1446,7 +1446,11 @@ img.amb-p { object-fit: contain; }
 .composer textarea {
   flex: 1; min-width: 0; background: transparent; color: var(--text); border: 0; padding: 7px var(--s-1); outline: none; user-select: text; -webkit-user-select: text;
   font-size: var(--fs-md); line-height: var(--lh-md); resize: none; min-height: 24px; max-height: 240px; overflow-y: auto;
+  overscroll-behavior: contain;   /* M-4055: a drag at the draft's start or end never moves the page */
 }
+/* M-4055: with the keyboard up the shell is the visible view (--view-h, app-shell.js): the box takes at most 45% of it
+   (never under three lines), so a long draft stays in view and scrolls inside the box — in landscape most of all. */
+.shell.kb-open .composer textarea { max-height: min(240px, max(72px, calc(var(--view-h, 100dvh) * 0.45))); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */

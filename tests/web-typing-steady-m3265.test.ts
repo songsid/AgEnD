@@ -52,8 +52,9 @@ async function typing() {
   const shell = pg.root.querySelector(".shell") as any, box = pg.root.querySelector("#box") as any;
   const log: string[] = [];
   const st = shell.style, set = st.setProperty.bind(st), remove = st.removeProperty.bind(st);
-  st.setProperty = (k: string, v: string) => { if (st[k] !== v) log.push(`${k}=${v}`); set(k, v); };
-  st.removeProperty = (k: string) => { if (st[k]) log.push(`${k}=∅`); return remove(k); };
+  // M-4055: --view-h is the shell's height again, for the composer's box (written with it, never alone): not a move of its own.
+  st.setProperty = (k: string, v: string) => { if (st[k] !== v && k !== "--view-h") log.push(`${k}=${v}`); set(k, v); };
+  st.removeProperty = (k: string) => { if (st[k] && k !== "--view-h") log.push(`${k}=∅`); return remove(k); };
   let kb = shellStore.get().keyboard;
   const off = shellStore.subscribe(() => { const now = shellStore.get().keyboard; if (now !== kb) { log.push(`kb=${now}`); kb = now; } });
   pg.window.addEventListener?.("unload", off);

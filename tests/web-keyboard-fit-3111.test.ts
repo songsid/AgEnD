@@ -343,3 +343,14 @@ describe("M-4054: a home-screen app turned to landscape and back — the keyboar
     expect([s1, [t.kb(), t.vars()[0]]]).toEqual([[false, "844px"], [false, "844px"]]);
   });
 });
+
+describe("M-4055: the composer's box keeps to the view the shell is", () => {
+  it("with the keyboard up the shell carries the view's height as --view-h; gone with the keyboard", async () => {
+    const { vv, focus, blur, pg } = await phone();
+    const shell = () => pg.root.querySelector(".shell") as any;
+    await focus(); vv.height = 480; vv.emit("resize"); await settle();
+    const up = shell().style["--view-h"] ?? null;
+    await blur(); vv.height = 844; vv.emit("resize"); await new Promise((r) => setTimeout(r, 1000)); await settle();
+    expect([up, shell().style["--view-h"] ?? null]).toEqual(["480px", null]);
+  });
+});
