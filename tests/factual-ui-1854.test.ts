@@ -55,9 +55,18 @@ beforeEach(async () => { await p.unmount(); i18n.setLang("en"); });
 
 describe("#1854 rank 9: directions and claims in Settings and Log", () => {
   const both = (key: string) => { i18n.setLang("en"); const en = i18n.t(key); i18n.setLang("zh-TW"); const zh = i18n.t(key); i18n.setLang("en"); return [en, zh]; };
-  it("Settings help: General holds agent and ClassicBot defaults; the web settings are under Web", () => {
-    const [en, zh] = both("settings.help4");
-    expect([en.includes("web chat"), /\bWeb: .*public link/.test(en), zh.includes("網頁聊天"), /網頁：.*公開連結/.test(zh)]).toEqual([false, true, false, true]);
+  // M-4053 (Ridge #5): Help named retired sections (Connections for keys, General, Web), "Apply changes" and a wait "in
+  // chat". It names today's sections, Save, what saves at once, and that loosening access waits for a Fleet admin.
+  it("Settings help names the current sections and Save, never the retired ones", () => {
+    const help = (lang: string) => { i18n.setLang(lang); const all = ["help1", "help2", "help3", "help4", "help5", "help6"].map((k) => i18n.t(`settings.${k}`)).join("\n"); i18n.setLang("en"); return all; };
+    const en = help("en"), zh = help("zh-TW");
+    for (const word of ["AI accounts & keys", "Chat & connections", "Access & security", "Web dashboard", "Save", "Fleet admin", "save at once"]) expect(en).toContain(word);
+    for (const word of ["Connections:", "General:", "Web:", "Apply changes", "Review changes", "in chat", "web chat"]) expect(en).not.toContain(word);
+    expect(en).toMatch(/Access & security: .*public link/);
+    for (const word of ["AI 帳號與金鑰", "聊天與連線", "存取與安全", "網頁儀表板", "「儲存」", "Fleet 管理員", "立即儲存"]) expect(zh).toContain(word);
+    expect(zh).not.toMatch(/(^|\n|。)(連線|一般|網頁)：/);   // a retired section named at the start of an item or sentence
+    for (const word of ["套用變更", "檢查變更", "在聊天中確認", "網頁聊天", "管理者"]) expect(zh).not.toContain(word);
+    expect(zh).toMatch(/存取與安全：.*公開連結/);
   });
   it("the access hint names the Connections section that exists", () => {
     const [en, zh] = both("settings.accessMovedHint");
