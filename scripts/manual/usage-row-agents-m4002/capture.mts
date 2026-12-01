@@ -26,6 +26,7 @@ setUsageProvidersForTests([
   { id: "grok", name: "Grok", fetch: async () => ({ ...meters(0, 12), plan: "SuperGrok", metrics: [{ type: "percent", label: "Weekly", used: 12, windowMs: 168 * H, resetsAt: inH(90) }] }) },
 ] as any);
 
+const EXTRA = ["delta", "gamma", "kappa", "omega", "sigma", "theta"];
 const roster = [
   { name: "web-dev", displayName: "Web dev", backend: "claude-code" },
   { name: "reviewer", displayName: "Reviewer", backend: "claude-code", status: "paused" },
@@ -34,12 +35,14 @@ const roster = [
   { name: "codex-dev", displayName: "Codex dev", backend: "codex" },
   { name: "codex-ops", displayName: "Codex ops", backend: "codex", status: "stopped" },
   { name: "grok-scout", displayName: "Grok scout", backend: "grok" },
+  // More Codex logins (one agent each), so the crowded one sits mid-list and its row can be scrolled to either edge.
+  ...EXTRA.map((p) => ({ name: `codex-${p}`, displayName: `Codex ${p}`, backend: "codex" })),
   // Prism on #4659: a crowded login — fifteen agents with long names (twelve shown, then "and 3 more").
   ...Array.from({ length: 15 }, (_, i) => ({ name: `crowd-${String(i + 1).padStart(2, "0")}`, backend: "codex",
     displayName: `Customer escalations and refund requests reviewer ${String(i + 1).padStart(2, "0")}`, ...(i % 4 === 1 ? { status: "paused" } : {}) })),
 ];
 const PROFILES: Record<string, [string, string]> = { "web-dev": ["claude-code", "team-a"], reviewer: ["claude-code", "team-a"], planner: ["claude-code", "team-b"],
-  "codex-dev": ["codex", "alpha"], ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`crowd-${String(i + 1).padStart(2, "0")}`, ["codex", "crowd"]])) };
+  "codex-dev": ["codex", "alpha"], ...Object.fromEntries(EXTRA.map((p) => [`codex-${p}`, ["codex", p]])), ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`crowd-${String(i + 1).padStart(2, "0")}`, ["codex", "crowd"]])) };
 const fx = await bootFixture({ port: 0, roster: roster as any, classic: true, host: true });
 const fm = fx.fm as any;
 // Each agent's account, in fleet.yaml as Settings writes it (backend_options.<cli>.credential_profile), and loaded again.
@@ -76,8 +79,9 @@ try {
         tipInRow: !!mr && mr.right <= row.right + 0.5 && mr.left >= nr.right - 0.5, tapW: tr ? Math.round(tr.width) : 0, tapH: tr ? Math.round(tr.height) : 0 };
     }));
     receipt.pictures.push({ case: c, rows: facts });
-    // Six logins: Claude's default sign-in, team-a, team-b; Codex alpha and crowd (its shared row has no running agent: hidden); Grok.
-    check(`${c.device}-${c.theme}-${c.lang}: every login row has the ⓘ`, facts.length === 6 && facts.every(f => f.tip), facts.map(f => [f.name, f.tip]));
+    // Twelve logins: Claude's default sign-in, team-a, team-b; Codex alpha, crowd and six more (its shared row has no running
+    // agent: hidden); Grok.
+    check(`${c.device}-${c.theme}-${c.lang}: every login row has the ⓘ`, facts.length === 12 && facts.every(f => f.tip), facts.map(f => [f.name, f.tip]));
     check(`${c.device}-${c.theme}-${c.lang}: the ⓘ sits after the name, inside the row, the head one line`, facts.every(f => f.tipInRow && f.headH <= 24), facts);
     if (!desk) check(`phone-${c.theme}-${c.lang}: the ⓘ's tap box is 44 px`, facts.every(f => f.tapW >= 44 && f.tapH >= 44), facts.map(f => [f.tapW, f.tapH]));
     await page.screenshot({ path: name("closed"), fullPage: false });
@@ -108,25 +112,45 @@ try {
       check(`${c.device}-${c.lang}: the default row lists General (the shared sign-in)`, dtext!.includes("General") && !dtext!.includes("Web dev"), dtext);
       await page.screenshot({ path: name("default-open"), fullPage: false });
     }
-    // The crowded login near the window's foot and near its top: the bubble stays in the window, bounded and scrolling
-    // inside when it cannot fit, and a scroll inside it keeps it open.
+    // The crowded login with its row near the window's foot, then near its top, in a shorter window (the list scrolls): the
+    // bubble opens (visibly) above the row at the foot and below it at the top, stays in the window, and — when its side
+    // is too short — is bounded there with a fade at its foot that goes once it is scrolled to its end; a scroll inside
+    // it keeps it open.
+    const full = page.viewportSize()!;
+    await page.setViewportSize({ width: full.width, height: desk ? 460 : 560 }); await page.waitForTimeout(300);
     for (const edge of ["end", "start"] as const) {
-      await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+      await page.keyboard.press("Escape"); await page.mouse.move(1, 1); await page.waitForTimeout(150);   // the pointer off every ⓘ: the next hover is a new one
       const crowd = page.locator(".u-crow", { has: page.locator(".u-crow-name", { hasText: /^crowd$/ }) }).first();
-      await crowd.evaluate((r, block) => r.scrollIntoView({ block }), edge); await page.waitForTimeout(200);
+      await crowd.evaluate((r, block) => r.scrollIntoView({ block }), edge); await page.waitForTimeout(250);
       const cbtn = crowd.locator(".u-agents-tip .info-tip-btn");
       if (desk) await cbtn.hover(); else await cbtn.tap();
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(400);
       const cb = crowd.locator(".info-tip-body");
-      const fit = await cb.evaluate((b) => { const r = b.getBoundingClientRect(); return { inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
-        rows: b.querySelectorAll(".u-agents-row").length, more: b.querySelector(".u-agents-more")?.textContent ?? "", bounded: b.scrollHeight > b.clientHeight + 1, h: Math.round(r.height), vh: innerHeight }; });
-      check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): twelve names and "3 more", inside the window`, fit.inView && fit.rows === 12 && /3/.test(fit.more), fit);
+      const fit = await crowd.evaluate((row) => {
+        const b = row.querySelector(".info-tip-body") as HTMLElement, r = b.getBoundingClientRect(), a = row.getBoundingClientRect();
+        const btn = row.querySelector(".info-tip-btn") as HTMLElement;
+        return { shown: !b.hidden && r.height > 0, inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+          side: r.bottom <= a.top + 0.5 ? "above" : r.top >= a.bottom - 0.5 ? "below" : "over", rowTop: Math.round(a.top), rowBottom: Math.round(a.bottom),
+          rows: b.querySelectorAll(".u-agents-row").length, more: b.querySelector(".u-agents-more")?.textContent ?? "", capped: b.classList.contains("is-capped"),
+          bounded: b.scrollHeight > b.clientHeight + 1, fade: getComputedStyle(b, "::after").display !== "none" && b.classList.contains("is-capped"),
+          h: Math.round(r.height), vh: innerHeight, focusVisible: btn.matches(":focus-visible") };
+      });
+      receipt.pictures.push({ case: c, crowd: edge, fit });
+      const nearEdge = edge === "end" ? fit.rowBottom >= fit.vh - 140 : fit.rowTop <= 170;
+      check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): its row near the window's ${edge === "end" ? "foot" : "top"}`, nearEdge, fit);
+      check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): the bubble is shown, ${edge === "end" ? "above" : "below"} the row, inside the window`,
+        fit.shown && fit.inView && fit.side === (edge === "end" ? "above" : "below"), fit);
+      check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): twelve names and "3 more"`, fit.rows === 12 && /3/.test(fit.more), fit);
+      check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): bounded ⇔ the fade cue`, fit.capped === fit.bounded && fit.fade === fit.bounded, fit);
       await page.screenshot({ path: name(`crowd-${edge === "end" ? "bottom" : "top"}-open`), fullPage: false });
       if (fit.bounded) {
-        await cb.evaluate((b) => { b.scrollTop = b.scrollHeight; }); await page.waitForTimeout(250);
-        check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): scrolls inside and stays open`, await cb.isVisible() && await cb.evaluate((b) => b.scrollTop > 0));
+        await cb.evaluate((b) => { b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event("scroll")); }); await page.waitForTimeout(300);
+        const after = await cb.evaluate((b) => ({ open: !(b as HTMLElement).hidden, scrolled: b.scrollTop > 0, fade: getComputedStyle(b, "::after").display !== "none" }));
+        check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): scrolls inside and stays open; the fade goes at its end`, after.open && after.scrolled && !after.fade, after);
+        await page.screenshot({ path: name(`crowd-${edge === "end" ? "bottom" : "top"}-scrolled`), fullPage: false });
       }
     }
+    await page.setViewportSize(full);
     check(`${c.device}-${c.theme}-${c.lang}: no CSP violation`, (await csp()).length === 0, await csp());
     await ctx.close();
   }

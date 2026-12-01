@@ -72,6 +72,9 @@ export function InfoTip({ text, label, cls = "", below = "" }) {
     document.addEventListener("keydown", esc, true); document.addEventListener("click", away); window.addEventListener("scroll", scrolled, true);
     return () => { document.removeEventListener("keydown", esc, true); document.removeEventListener("click", away); window.removeEventListener("scroll", scrolled, true); };
   }, [!!at]);
+  // M-4002: a bounded bubble fades at its foot while more of it is below (any language, any content); scrolled to its end,
+  // the fade goes.
+  const atEnd = (e) => { const b = e && e.currentTarget; if (b && b.classList) b.classList.toggle("at-end", b.scrollTop + b.clientHeight >= b.scrollHeight - 2); };
   // A hover shows it unless the screen says it has none (a phone's tap also sends a mouseenter; the tap then pins it).
   const canHover = () => typeof matchMedia !== "function" || !matchMedia("(hover: none)").matches;
   const press = (e) => { e.stopPropagation(); e.preventDefault(); if (pinned) hide(); else { show(); setPinned(true); } };
@@ -81,5 +84,6 @@ export function InfoTip({ text, label, cls = "", below = "" }) {
   return html`<span class=${`info-tip${cls ? ` ${cls}` : ""}`} ref=${wrap} onMouseEnter=${enter} onMouseLeave=${leave}><button type="button" class="info-tip-btn" ref=${btn} aria-label=${label}
       aria-expanded=${at ? "true" : "false"} aria-describedby=${id.current}
       onFocus=${show} onBlur=${hide} onClick=${press}><${Icon} name="info" size=${14} /></button><span
-      id=${id.current} ref=${bubble} role="tooltip" class=${`info-tip-body${at && at.above ? " above" : ""}`} hidden=${!at}>${text}</span></span>`;
+      id=${id.current} ref=${bubble} role="tooltip" class=${`info-tip-body${at && at.above ? " above" : ""}${at && at.max ? " is-capped" : ""}`} hidden=${!at}
+      onScroll=${atEnd}>${text}</span></span>`;
 }
