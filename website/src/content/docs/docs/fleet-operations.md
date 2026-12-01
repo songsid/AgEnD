@@ -10,7 +10,7 @@ A Fleet administrator can type `/update` in chat to check the installed version 
 | --- | --- |
 | Work can pause now | **Update now**. Read the confirmation naming the agents at work. The Fleet restarts during installation. The administrator's `/update now` command proceeds immediately after the machine checks. |
 | Agents should finish first | **Update when idle**. The card names the agents it is waiting for. Use **Cancel** to withdraw the plan. |
-| You want a maintenance time | **Pick a time** on the web. Choose a time within seven days; check the scheduled time shown on the card. In a chat, **Tonight** offers a shortcut. |
+| You want a maintenance time | **Pick a time** on the web. Choose a time within seven days; the Fleet starts waiting for idle at that time. If it stays busy past the idle-wait limit, the offer reappears on the card. In a chat, **Tonight** offers a shortcut. |
 | You want to revisit later | **Not now** defers the Fleet's offer for a week. Use the version pin under **Advanced** for a specific version. |
 
 You can close the page during installation. Reopen the dashboard and reload the tab when it shows the new version. If an installation fails, open **See the full log** and check the installed version before choosing **Try again**. When the card identifies a service or login-session issue, use the remedy it offers for this installation.
