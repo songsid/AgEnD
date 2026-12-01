@@ -280,6 +280,16 @@ describe("M-4052 (Prism on #4687, round 2): focusMyRooms picks the copy the pers
     const side = build(pg, "hub-side-rooms", ["r1"], false), home = build(pg, "hub-home-list", ["r1"], true);
     hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
     expect(pg.document.activeElement).toBe(rowOf(home, "r1")); expect(pg.document.activeElement).not.toBe(rowOf(side, "r1"));
+    const landed = rowOf(home, "r1");                                       // marked where it landed, until focus leaves
+    expect(landed.classList.contains("hub-landed")).toBe(true);
+    fire(landed, "blur"); expect(landed.classList.contains("hub-landed")).toBe(false);
+  });
+  it("the launcher's link pills keep their roles: the main one filled with readable text, Share quiet (capture check)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/ui/shared/hub-chat.css", import.meta.url), "utf8");
+    expect(css).toMatch(/a\.hub-launch-pill\.btn-primary \{ background: var\(--accent-fill\); color: var\(--on-accent\);/);
+    expect(css).toMatch(/a\.hub-launch-pill\.btn-ghost \{ border-color: transparent;/);
+    expect(css).toMatch(/a\.hub-landed \{ outline: 2px solid var\(--focus\)/);
   });
   it("a hidden copy is never focused, even when it is the only one", async () => {
     const pg = page(); mounted.push(pg);

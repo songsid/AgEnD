@@ -711,7 +711,11 @@ export function focusMyRooms(roomId, tries = 8) {
   let opened = false, cleared = false;   // each once; the sidebar may only draw after the drawer opens, so clearing is retried
   const step = (left) => setTimeout(() => {
     const row = rowIn(".hub-home-list") || rowIn(".hub-side-rooms");
-    if (row) { row.focus(); row.scrollIntoView?.({ block: "nearest" }); return; }
+    if (row) {
+      row.classList?.add("hub-landed");   // seen, not only focused (no :focus-visible after a pointer click)
+      row.addEventListener?.("blur", () => row.classList?.remove("hub-landed"), { once: true });
+      row.focus({ focusVisible: true }); row.scrollIntoView?.({ block: "nearest" }); return;
+    }
     const open = document.getElementById("sbOpen");
     const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
     if (!opened && !homeList && shown(open) && open.tagName === "BUTTON") { opened = true; open.click(); }   // no list on the page: open the drawer
