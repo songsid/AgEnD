@@ -693,7 +693,7 @@ General（以及 coordinator 或 full profile 的 instance）可以替你修改 
 
 獨立 gateway 只接受當前 tunnel Host 與核准面板路由；`/view` 一律要登入，不暴露 SSE、`/health`、`/agent` 或發碼 API；預覽框架也絕不從它提供（預覽有自己的通道，見 [HTML 預覽](#html-預覽)）。聊天立即輪詢。關閉會撤回該入口的碼與 session，本機 session 另行隔離。Host 只暫時允許，不寫入 `allowed_hosts`。
 
-這是完整 web-admin 權限，含終端、檔案、設定與主機操作。Cloudflare 終止 TLS，能看到流量。不要轉傳連結或碼。公開 session 啟用前，所屬 General 必須在五秒內確認收到 🔐 公開登入通知，即使 `notify_login: false` 也一樣；平台故障可能使登入不可用。公開猜碼也可能耗盡共用登入 breaker。自行設定的 proxy 仍需自己的保護。
+透過連結能做什麼取決於登入的身分：用連結的代碼登入的 Fleet 管理員擁有完整 web-admin 權限，含終端、檔案、設定與主機操作；訪客（須開啟訪客登入）只有訪客權限允許的範圍。Cloudflare 終止 TLS，能看到流量。不要轉傳連結或碼。公開 session 啟用前，所屬 General 必須在五秒內確認收到 🔐 公開登入通知，即使 `notify_login: false` 也一樣；平台故障可能使登入不可用。公開猜碼也可能耗盡共用登入 breaker。自行設定的 proxy 仍需自己的保護。
 
 ### 自行管理連線
 

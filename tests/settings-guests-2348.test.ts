@@ -401,6 +401,32 @@ describe("Settings → Guests, as rendered (#2348)", () => {
   });
 });
 
+describe("M-4051: the guest chat switch says what is selected now", () => {
+  const state = (w: any) => w.$("#guestsChatState").textContent.trim();
+  it("on → read and reply; off → read only (the draft, before Save); guest sign-in off says it must be on first", async () => {
+    const w = await open();
+    const on = state(w);
+    await w.check(w.$("#guestsChat"), false);
+    const off = state(w);
+    await w.check(w.$("#guestsEnabled"), false);
+    const offNoSignIn = state(w);
+    expect([on, off, offNoSignIn]).toEqual([
+      "Now: read and reply. Guests can send, attach files, click a reply's buttons and press Cancel in their agents' chats.",
+      "Now: read only. Guests can read their agents' chats but cannot send, attach files, click a reply's buttons or press Cancel.",
+      "Now: read only. Guests can read their agents' chats but cannot send, attach files, click a reply's buttons or press Cancel. Guest sign-in is off, so no guest can use this until it is turned on.",
+    ]);
+    expect(w.$("#guestsEnabled").closest("div").querySelector(".note").textContent, "the sign-in warning stays").toContain("every guest session ends");
+  });
+  it("zh-TW: 目前：可閱讀與回覆 / 唯讀, and 訪客登入 off is named", async () => {
+    const i18n = await import("/assets/app-i18n.js");
+    i18n.setLang("zh-TW", { store: false });
+    try {
+      const w = await open({ enabled: false, chat: true, grants: structuredClone(GRANTS) });
+      expect(state(w)).toBe("目前：可閱讀與回覆。訪客可以在自己的 Agent 聊天中送訊息、附加檔案、按回覆的按鈕和按取消。 訪客登入目前關閉，開啟後訪客才能使用這項設定。");
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+});
+
 describe("#2667: the ClassicBot rooms in the picker", () => {
   const ROOMS = [{ name: "classic-lobby-1234", display_name: "Lobby" }, { name: "classic-ops-5678" }];
   it("listed after the fleet's instances under their own heading, by display name; a room's grant shows and is kept on an edit", async () => {

@@ -77,6 +77,11 @@ describe("#1854 rank 9: directions and claims in Settings and Log", () => {
     const [en, zh] = both("settings.publicLinkHint");
     expect([en.includes("No preview exposure"), en.includes("web.preview_on_public_link"), zh.includes("不公開 preview"), zh.includes("web.preview_on_public_link")]).toEqual([false, true, false, true]);
   });
+  it("M-4051: the public-link hint says what each signed-in role can do, never that every link user is a full admin", () => {
+    const [en, zh] = both("settings.publicLinkHint");
+    expect([/full web-admin|link users have/.test(en), en.includes("a fleet admin has the same rights as on this dashboard"), en.includes("a guest (only while guest sign-in is on) gets only the chats guest access allows"),
+      zh.includes("登入者具有完整網頁管理權限"), zh.includes("Fleet 管理員的權限和在這裡相同"), zh.includes("訪客（須開啟訪客登入）只能使用訪客權限允許的聊天")]).toEqual([false, true, true, false, true, true]);
+  });
 });
 
 describe("#1854 rank 9: Needs you, empty, with and without a chat connection", () => {

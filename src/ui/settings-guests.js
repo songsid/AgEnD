@@ -260,7 +260,7 @@ export function GuestsSection({ ctx, staged }) {
 <div class="s-guest-policy"><div>      <label class=${`check${f.enabled !== original.enabled ? " s-dirty" : ""}`}><input class="s-ui-toggle" id="guestsEnabled" type="checkbox" checked=${f.enabled} onChange=${(e) => set({ enabled: e.target.checked })} /><span>${tn("guestsEnabled")}</span></label>
       <p class="note">${tn("guestsEnabledHint")}</p>
 </div><div>      <label class=${`check${f.chat !== original.chat ? " s-dirty" : ""}`}><input class="s-ui-toggle" id="guestsChat" type="checkbox" checked=${f.chat} onChange=${(e) => set({ chat: e.target.checked })} /><span>${tn("guestsChat")}</span></label>
-      <p class="note">${tn("guestsChatHint")}</p>
+      <p class="note" id="guestsChatState">${tn(f.chat ? "guestsChatOn" : "guestsChatOff")}${f.enabled ? "" : html` <strong>${tn("guestsChatNeedsSignIn")}</strong>`}</p>
 </div></div>
       ${/* M-3276: a guest's sign-in length and idle sign-out (web.guests.session), as the local session fields. */ ""}
       <div class="s-guest-session" id="guestSession">
