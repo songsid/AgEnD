@@ -5,6 +5,8 @@ description: 安裝 AgEnD、接上 bot，用手機跑第一個 agent。
 
 AgEnD 把你的 AI coding agent 變成系統服務，放進 Telegram 或 Discord。一個 bot、一個專案一個 agent，全部從手機操作。
 
+[在 Windows 上執行 Agent](../windows-runtime/)
+
 ## 環境需求
 
 - Node.js 和 npm。在 macOS（11 以上）和 glibc 2.28 以上的 Linux（x64 或 arm64）上，AgEnD 會安裝並使用自己的 Node 22，不論執行 npm 的是哪個 Node。其他環境需要 Node 22.14+、23.6+ 或 24+。

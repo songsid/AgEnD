@@ -1,6 +1,6 @@
 # 已配對的 Windows Runtime：連接電腦與一行安裝
 
-這一頁說明如何把另一台 Windows 電腦接上你的 AgEnD，以及 **Windows（PowerShell）一行安裝**。完整的英文說明（網路連線、Tailscale Serve、SSH 轉發、清單與模型、斷線復原、憑證輪換）在 [Paired Windows runtimes](remote-runtime.md)。
+這一頁說明如何把另一台 Windows 電腦接上你的 AgEnD，以及 **Windows（PowerShell）一行安裝**。若要比較本機 Windows CLI 與另一台電腦上的 Runtime，請先看[在 Windows 上執行 Agent](windows-runtime.zh-TW.md)。
 
 ## 連接電腦
 
@@ -214,3 +214,23 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 Runtime 在讀取 profile 狀態前會檢查 Windows ACL，`--profile`／`AGEND_RUNTIME_HOME` 指定的自訂路徑也一樣。新目錄在建立時就只允許目前 Windows 使用者與 SYSTEM 存取。現有目錄不會被自動更改權限：擁有者及檔案、子目錄的存取權都只可屬於目前使用者、SYSTEM 或本機 Administrators。提高權限的 Windows 程序可能以 Administrators 作為新檔案的預設擁有者；它沿用同一組受信任身分，不會因此允許其他一般使用者或服務帳號。遇到 reparse point、共用子檔案、無法讀取的 ACL，或其他一般帳號可替換的父目錄，就會在讀取狀態前拒絕。父目錄的 ACL 與無關檔案都不會被改寫。
 
 每次最多檢查 20,000 個項目、25 秒（PowerShell 程序最多 30 秒），因此很大或很慢的 profile 也可能被拒絕。請選擇新的專用目錄，或由目錄擁有者檢查並限制既有權限；不要把整個家目錄或共用工作目錄當成 profile。舊的共用 profile 會被拒絕，不會自動改權限或搬移內容。這不能隔離同一個 Windows 使用者、SYSTEM 或本機管理員；機器憑證也尚未加密，請勿共用或同步 profile。CLI 既有登入檔、profile 擁有權與移除標記維持原樣。
+
+
+## 私人網路與模型清單
+
+配對不會開放防火牆或對外發布儀表板。另一台電腦必須能連到 Fleet，遠端位址使用具有有效憑證的 HTTPS，代理伺服器也必須支援 `/runtime/v1/connect` 的 WebSocket 升級。在私人網路上使用 Tailscale Serve 時，先從主機確認儀表板能從回送位址開啟，再用 `tailscale serve status` 核對既有對應。Windows 電腦使用該主機的 HTTPS 位址。若使用 SSH 本機轉發，Runtime 使用的是 Windows 電腦上的回送位址；連線期間需保持該 SSH 通道開啟。
+
+配對後，選擇該電腦並更新 CLI 清單。建立 Agent 或選模型會讀取上一次成功偵測到的結果。更新失敗時仍會保留舊清單；請核對更新時間。只有已安裝且相容的 CLI 可選。若 Runtime 本機的清單損毀，必須重新偵測。
+
+## 斷線、修復與輪換電腦憑證
+
+短暫斷線時，Runtime 保留工作狀態並重連；重連不會自動再送一次提示。若重啟後顯示未完成工作的狀態不明，先檢查 Windows 上對應的處理程序，確認已停止才執行復原。若更新在切換前失敗，管理式安裝會回到先前已驗證的版本；配對與 CLI 帳號設定會保留。
+
+要輪換同一台電腦的連線憑證，先在 Runtime 視窗按 Ctrl+C，背景執行則用 `agend-runtime stop`。以同一位 Windows 使用者，在原本解壓縮的資料夾執行：
+
+```powershell
+.\agend-runtime.cmd rotate
+.\agend-runtime.cmd start
+```
+
+若使用具名設定檔，兩個指令都要傳同一個 `--profile DIRECTORY`。輪換會保留配對、電腦身分與工作紀錄。如果連線中斷而無法確認結果，保留原本資料夾，使用同一份設定檔重試。撤銷該電腦則會終止其連線資格。

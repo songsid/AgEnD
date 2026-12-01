@@ -1,0 +1,22 @@
+# Run an agent on Windows
+
+[繁體中文](windows-runtime.zh-TW.md)
+
+Choose the computer that owns the agent's files and CLI login. With AgEnD in WSL, **Use this PC's Windows CLIs** runs the agent on the Windows side of this PC. For another Windows PC, enable pairing and install the small Runtime there. In both cases the Fleet host keeps the dashboard, conversations and administrator authority. Both options are off by default.
+
+## Use this PC
+
+Install Windows Node.js and sign in to the supported CLI as the Windows user who will run it. From your local administrator dashboard, open **Settings → Runtime**, enable **Use this PC's Windows CLIs**, then confirm. On this PC's machine card open **CLI diagnostics → Detect Windows CLIs**. Check the version and sign-in before creating an agent with a Windows working folder. Detection runs when you request it. Turning off the setting stops this PC's active Windows turn.
+
+## Connect a different PC
+
+1. In **Settings → Runtime**, allow other Windows computers to pair, then choose **Connect a computer**. Enter the Fleet's HTTPS address as the other PC can reach it. A loopback HTTP address is suitable only with a local tunnel on that PC.
+2. On the **Windows (PowerShell)** tab, copy the one-time install command. Run it as the Windows user who owns the CLIs. The command checks the installer hash and uses a short-lived, single-use token to connect. Keep the whole command private.
+3. For the manual ZIP route, download the offered ZIP, extract it on Windows and start `connect-agend.bat`. Enter the one-time pairing code at the prompt. Compare the fingerprint in the Runtime window with the one in **Settings → Runtime** before approving that computer. Refuse an unexpected request.
+4. Select the connected computer's card, refresh its CLI inventory, then choose that computer when setting up an agent. Its working folder and any named account stay on that PC. Offline cards show the last inventory; reconnect before dispatching work.
+
+## Update, recover or revoke
+
+Managed one-line installs check the paired Fleet for Runtime updates. They verify the bundle and wait for the Runtime to be idle. A failure before activation restores the previous verified code. Check **Update failed** and **Needs you** before retrying. ZIP or unmanaged installations may require the reinstall command from the machine card. Preserve the existing profile folder so the repaired runner can use its existing pairing.
+
+After a short connection loss, the Runtime reconnects and reports the execution state. If a crash leaves a turn **unknown**, inspect the Windows processes before using the recovery action. Recovery clears the block without replaying the prompt. To retire the PC, revoke that computer in **Settings → Runtime**, then stop or disconnect its local Runtime. Check the name and fingerprint before revocation.
