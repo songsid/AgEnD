@@ -296,6 +296,21 @@ describe("M-4052 (Prism on #4687, round 2): focusMyRooms picks the copy the pers
     hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
     expect(input.value).toBe(""); expect(pg.document.activeElement).toBe(rowOf(side, "r1"));
   });
+  it("a collapsed desktop sidebar, filtered: opened once, its filter cleared once it draws, then the room focused", async () => {
+    const pg = page(); mounted.push(pg); const d = pg.document;
+    let opens = 0, clears = 0;
+    const toggle = d.createElement("button") as any; toggle.setAttribute("id", "sbOpen"); toggle.checkVisibility = () => true; d.body.appendChild(toggle);
+    toggle.addEventListener("click", () => { opens++; queueMicrotask(() => {                // the shell draws the sidebar a little later
+      const side = build(pg, "hub-side-rooms", ["other"], true);
+      const box = d.createElement("label"); box.setAttribute("class", "v-filter-box");
+      const clear = d.createElement("button") as any; clear.setAttribute("class", "icon-btn v-filter-clear"); clear.checkVisibility = () => true;
+      clear.addEventListener("click", () => { clears++; const li = d.createElement("li"); li.setAttribute("data-room", "r1"); const a = d.createElement("a") as any; a.checkVisibility = () => true; li.appendChild(a); side.appendChild(li); });
+      box.appendChild(clear); d.body.appendChild(box);
+    }); });
+    hubPanel.focusMyRooms("r1"); await until(() => d.activeElement !== d.body);
+    expect((d.activeElement as any).parentElement.getAttribute("data-room")).toBe("r1");
+    expect(opens).toBe(1); expect(clears).toBe(1);
+  });
   it("the sidebar's own filter is cleared with its Clear button", async () => {
     const pg = page(); mounted.push(pg);
     const side = build(pg, "hub-side-rooms", ["other"], true);

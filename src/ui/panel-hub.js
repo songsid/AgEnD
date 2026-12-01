@@ -708,18 +708,19 @@ export function focusMyRooms(roomId, tries = 8) {
   };
   const rowIn = (scope) => [...document.querySelectorAll(`${scope} .hub-rooms > [data-room] > a`)]
     .find((a) => a.parentElement.getAttribute("data-room") === roomId && shown(a));
+  let opened = false, cleared = false;   // each once; the sidebar may only draw after the drawer opens, so clearing is retried
   const step = (left) => setTimeout(() => {
     const row = rowIn(".hub-home-list") || rowIn(".hub-side-rooms");
     if (row) { row.focus(); row.scrollIntoView?.({ block: "nearest" }); return; }
-    if (left === tries) {
-      const open = document.getElementById("sbOpen");
-      const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
-      if (!homeList && shown(open) && open.tagName === "BUTTON") open.click();   // no list on the page: open the drawer
+    const open = document.getElementById("sbOpen");
+    const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
+    if (!opened && !homeList && shown(open) && open.tagName === "BUTTON") { opened = true; open.click(); }   // no list on the page: open the drawer
+    if (!cleared) {
       // The sidebar's filter (its own Clear button), or the older list's search box.
       const clear = [...document.querySelectorAll(".v-filter-box .v-filter-clear")].find(shown);
-      if (clear) clear.click();
       const filter = [...document.querySelectorAll(".hub-search input")].find((x) => x.value && shown(x));
-      if (filter) { filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
+      if (clear) { cleared = true; clear.click(); }
+      if (filter) { cleared = true; filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
     }
     if (left > 0) step(left - 1);
   }, 40);
