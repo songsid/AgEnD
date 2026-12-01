@@ -137,7 +137,7 @@ const zhTW: Record<Key, string> = {
   build_source: "原始碼建置", build_modified: "含未提交變更", build_unknown: "變更狀態不明",
   title: "═══ AgEnD Hub 設定（實驗性）═══",
   intro:
-    "Hub 讓同事用組織的目錄登入，向各機群主人選擇公開的 agent 提問。\nHub 本身不跑 agent，也不需要登入任何 AI CLI。建議放在一台專用、常開、有固定內網位址的機器或 OS 帳號上。",
+    "Hub 讓成員用組織的目錄登入，向各機群主人選擇公開的 agent 提問。\nHub 本身不跑 agent，也不需要登入任何 AI CLI。建議放在一台專用、常開、有固定內網位址的機器或 OS 帳號上。",
   hub_exists: "{0} 下已經設定過 Hub。初始化不會取代既有的 Hub 身分；沒有做任何變更。",
   incomplete: "先前的 Hub 設定（開始於 {0}）停在「{1}」之後。Hub 目前是關閉的。",
   resume_q: "要用當時存下的答案繼續嗎？會再請你輸入一次目錄服務帳號的密碼。[y/N] ",
@@ -149,7 +149,7 @@ const zhTW: Record<Key, string> = {
   fleet_confirm_word: "same account",
   cancelled: "已取消，沒有做任何變更。",
   name_q: "Hub 名稱（選填；直接按 Enter 顯示「AgEnD Hub」）：",
-  web_origin_q: "同事要開的網址（https://主機[:埠]；固定的內網 IP 或主機名稱）：",
+  web_origin_q: "成員要開的網址（https://主機[:埠]；固定的內網 IP 或主機名稱）：",
   member_origin_q: "機群連線用的成員位址（https://主機:埠，需與網址不同）[{0}]：",
   loopback_warn: "{0} 只在這台電腦上有效，別人的機群和瀏覽器連不到。仍要使用嗎？[y/N] ",
   web_listen_q: "網頁監聽：要監聽的網路介面位址與埠 [{0}]：",
@@ -172,7 +172,7 @@ const zhTW: Record<Key, string> = {
   tls_cert_q: "憑證檔（PEM，含完整憑證鏈），或輸入 generate 產生有效 30 天的自簽憑證：",
   tls_key_q: "對應的私鑰檔（PEM，未加密）：",
   tls_needed:
-    "你需要 {0} 的憑證與私鑰：\n  • 由同事瀏覽器信任的憑證機構簽發（通常是 IT 部門），\n  • 名稱涵蓋主機 {1}（subject alternative name），\n  • PEM 檔：憑證（含憑證鏈）與未加密的私鑰。\n沒有做任何變更。準備好後再執行 agend hub init。",
+    "你需要 {0} 的憑證與私鑰：\n  • 由成員的瀏覽器信任的憑證機構簽發（通常是 IT 部門），\n  • 名稱涵蓋主機 {1}（subject alternative name），\n  • PEM 檔：憑證（含憑證鏈）與未加密的私鑰。\n沒有做任何變更。準備好後再執行 agend hub init。",
   tls_problem: "這個憑證無法使用：",
   tls_self_signed: "這是測試用的自簽憑證。除非 Fleet 所在電腦已信任它，否則組織帳號連接會失敗；只略過瀏覽器警告不夠。仍要用於測試嗎？[y/N] ",
   tls_ok: "{0} 的憑證，有效到 {1}。",

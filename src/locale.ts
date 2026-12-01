@@ -4022,7 +4022,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "qs.start_fleet": "啟動 fleet：{0}",
     "qs.machine_title": "這台機器是：",
     "qs.machine_fleet": "我自己的機群（agent 在這裡跑）",
-    "qs.machine_hub": "團隊 Hub（實驗性）：同事用組織的目錄（LDAP / AD）登入；這裡不跑 agent",
+    "qs.machine_hub": "團隊 Hub（實驗性）：成員用組織的目錄（LDAP / AD）登入；這裡不跑 agent",
     "qs.mode_title": "你要怎麼使用 AgEnD？",
     "qs.mode_web": "只用網頁（不需要 Discord/Telegram）",
     "qs.mode_chat": "搭配 Discord 或 Telegram bot",

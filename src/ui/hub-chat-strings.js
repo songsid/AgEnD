@@ -44,7 +44,7 @@ register("hubChat", {
   "zh-TW": {
     navSearch: "搜尋", notices: "通知", noticesTitle: "通知", noNotices: "沒有安全通知", noticesLead: "有新的 Fleet 連接到這個 Hub 時，會在這裡通知你。如果你不認得它，請撤銷。", settings: "設定", signedIn: "已登入", signOut: "登出",
     launchTitle: "今天想找哪位 Agent？", launchOwner: "擁有者：{0}", launchInRoom: "位於 #{0}", launchGo: "對話 →", launchFilter: "篩選 Agent",
-    launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請同事在「我的 Agent」授權給你，或直接進入左側的房間與 Agent 協作。",
+    launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請成員在「我的 Agent」授權給你，或直接進入左側的房間與 Agent 協作。",
     launchNewRoom: "開新房間", launchShare: "分享我的 Agent", launchNoMatch: "沒有符合的 Agent。",
     chats: "對話", newChat: "新對話", search: "搜尋對話", noChats: "還沒有對話", noChatsHint: "用「新對話」開始：會列出有人允許你提問的 Agent。",
     noMatch: "沒有符合的對話。", waiting: "等待回答", represents: "代表 {0} 回答",
