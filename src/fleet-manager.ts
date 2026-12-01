@@ -570,6 +570,8 @@ interface ReconcileOutcome {
 const SELF_RESTART_DEADLINE_MS = 300_000;
 /** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
 const FRESH_UPDATE_OFFER_WAIT_MS = 10_000;
+/** M-4041: how long a run's re-check holds new update-card posts if the run never starts. */
+const UPDATE_RUN_CARD_HOLD_MS = 30_000;
 
 import {
   APPLY_FLEET_TARGET,
@@ -3032,6 +3034,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2). A typed /update
     // (`here`) is not queued: its caller answers in words instead.
     if (this.shuttingDown) return false;
+    // M-4041: a run is being launched; its re-check's offer is not posted (beginUpdateRun syncs when it starts).
+    if (!here && performance.now() < this.updateCardHoldUntil) return false;
     if (this.updateChatCardBusy) { if (!here) this.updateChatCardAgain = true; return false; }
     this.updateChatCardBusy = true;
     try {
@@ -9677,7 +9681,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const refused = this.refuseImmediateUpdate();
     if (refused) { await data.respond(refused); return; }
     const messageId = await data.respond(t("update.progress.preparing", 0));
-    await this.refreshUpdateOffer();   // M-3964: the run's label is what it installs
+    await this.refreshUpdateOffer({ forRun: true });   // M-3964: the run's label is what it installs (M-4041: no card)
     const adapter = this.adapters.get(adapterId) ?? this.adapter;
     if (messageId && adapter) {
       // M-4001 (Fable on #4658): the same address as the card's, so a Fleet without `group_id` records the guild too.
@@ -34556,7 +34560,29 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * M-3964: look again before an unpinned run too, so the card names what `agend update` is about to install (the newest
    * on the line), not an offer from hours ago. At most 10 s; then the stored check stands.
    */
-  async refreshUpdateOffer(): Promise<void> {
+  /**
+   * M-4041: a run's own re-check (`/update now`, the web's Update now) must not post the update card: the check may
+   * find a newer version, and its sync would post that offer right under the run's progress line. New posts wait while a
+   * run is being launched; beginUpdateRun lets them go (the card then says the run). A run that never starts lets them go
+   * by itself after UPDATE_RUN_CARD_HOLD_MS. A typed /update's own card (`here`) is never held.
+   */
+  private updateCardHoldUntil = 0;
+  private updateCardHoldTimer: NodeJS.Timeout | undefined;
+  private holdUpdateChatCard(): void {
+    this.updateCardHoldUntil = performance.now() + UPDATE_RUN_CARD_HOLD_MS;
+    clearTimeout(this.updateCardHoldTimer);
+    this.updateCardHoldTimer = setTimeout(() => this.releaseUpdateChatCard(), UPDATE_RUN_CARD_HOLD_MS);
+    this.updateCardHoldTimer.unref?.();
+  }
+  private releaseUpdateChatCard(): void {
+    clearTimeout(this.updateCardHoldTimer); this.updateCardHoldTimer = undefined;
+    if (!this.updateCardHoldUntil) return;
+    this.updateCardHoldUntil = 0;
+    void this.syncUpdateChatCard();
+  }
+
+  async refreshUpdateOffer(opts: { forRun?: boolean } = {}): Promise<void> {
+    if (opts.forRun) this.holdUpdateChatCard();
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<void>(resolve => { timer = setTimeout(resolve, FRESH_UPDATE_OFFER_WAIT_MS); timer.unref?.(); });
     try { await Promise.race([this.checkUpdateNow().catch(() => undefined), late]); }
@@ -34570,6 +34596,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   beginUpdateRun(): void {
     try { this.ensureUpdateCard().beginRun(this.updateCheckState?.offer?.version ?? ""); }
     catch (err) { this.logger.warn({ err }, "Update card could not record the run"); }
+    this.releaseUpdateChatCard();   // M-4041: the card now says the run
   }
 
   /** M-2738: record a look's answer for the web — the same offer the card keeps. */
@@ -34661,7 +34688,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     // M-3964: an unpinned run installs the newest on the line; look again first so the card names that version.
-    if (!pin && !hubRequestId) await this.refreshUpdateOffer();
+    if (!pin && !hubRequestId) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
     if (resolveUpdates(this.fleetConfig?.updates).pin) return { ok: false, status: 409, error: "pinned" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
