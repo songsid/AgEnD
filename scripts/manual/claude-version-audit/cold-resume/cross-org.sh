@@ -80,11 +80,17 @@ replied = refused_rows = False
 rows = []
 if len(turns) == 1 and len(turns[0][2]) == 1:
     _, rows, (at,) = turns[0]
-    chain = {rows[at].get("uuid")}                            # the marker's row and every row descended from it
-    for r in rows[at + 1:]:
+    # The turn ends at the next independent prompt: a user row that is not only tool results (those continue the turn).
+    def prompt(r):
+        c = r.get("message", {}).get("content")
+        return r.get("type") == "user" and not r.get("isMeta") and not (isinstance(c, list) and c and all(isinstance(x, dict) and x.get("type") == "tool_result" for x in c))
+    end = next((i for i in range(at + 1, len(rows)) if prompt(rows[i])), len(rows))
+    turn = rows[at + 1:end]
+    chain = {rows[at].get("uuid")}                            # the marker's row and the turn's rows descended from it
+    for r in turn:
         if r.get("parentUuid") in chain and r.get("uuid"): chain.add(r["uuid"])
-    replied = any(r.get("type") == "assistant" and r.get("uuid") in chain and "mock reply" in text(r) for r in rows[at + 1:])
-    refused_rows = any("stored_login_refused" in json.dumps(r) or "Nothing was sent" in json.dumps(r) for r in rows[at + 1:])
+    replied = any(r.get("type") == "assistant" and r.get("uuid") in chain and "mock reply" in text(r) for r in turn)
+    refused_rows = any("stored_login_refused" in json.dumps(r) or "Nothing was sent" in json.dumps(r) for r in turn)
 # The screen after the typed marker (tui), or this run's own print output (print: the CLI never echoes the prompt).
 screen = open(frame).read() if os.path.exists(frame) else ""
 screen_after = screen if mode == "print" else (screen.split(marker, 1)[1] if marker in screen else "")
