@@ -92,6 +92,43 @@ describe("M-4027: Retry of an unchanged draft reuses its key", () => {
   });
 });
 
+describe("M-4027: files are part of the post a key stands for", () => {
+  it("the same words with other files after a lost answer are a different post: a new key", async () => {
+    const posts: any[] = [];
+    let loseNext = true, uploads = 0;
+    const fileId = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const json = (body: unknown) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
+    const { pg, box } = await roomPage("room-rd", (url, init, fx) => {
+      if (init.method !== "POST" && /\/hub\/v1\/rooms\/room-rd$/.test(url)) {           // the room takes files
+        return (async () => { const r = await fx.fetch(url, init), b = await r.json(); b.room = { ...b.room, features: ["attachments-v1"] }; return json(b); })();
+      }
+      if (init.method === "POST" && /\/hub\/v1\/rooms\/room-rd\/files$/.test(url)) {
+        const id = fileId(++uploads);
+        return Promise.resolve(json({ file: { id, name: `sample-${uploads}.png`, size: 4, mime: "image/png", url: `/hub/v1/rooms/room-rd/files/${id}` } }));
+      }
+      if (init.method !== "POST" || !/\/hub\/v1\/rooms\/room-rd\/messages$/.test(url)) return null;
+      posts.push(JSON.parse(init.body));
+      if (!loseNext) return null;
+      loseNext = false;
+      return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();
+    });
+    const paste = (name: string) => fire(box, "paste", { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" })], getData: () => "" } });
+    paste("sample-a.png");
+    await until(() => uploads === 1 && pg.root.querySelector(".hub-room-page .hub-room-composer [data-state=\"ready\"], .hub-room-page .pending-files .ready, .hub-room-page .file-chip"));
+    await type(box, "Sample chart attached");
+    fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
+    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
+    expect(posts[0].files).toEqual([fileId(1)]);
+    paste("sample-b.png");                                         // another file joins the same words
+    await until(() => uploads === 2);
+    await settle(10);
+    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
+    await until(() => posts.length === 2);
+    expect(posts[1].files).toEqual([fileId(1), fileId(2)]);
+    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+  });
+});
+
 describe("M-4037: the @ menu leaves an IME's keys alone", () => {
   it("during composition ArrowDown and a 229 Enter do nothing to the menu; after it, Enter picks the intended member", async () => {
     const { pg, box } = await roomPage("room-weekly");

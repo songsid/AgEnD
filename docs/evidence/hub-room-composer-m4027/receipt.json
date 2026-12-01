@@ -1,0 +1,98 @@
+{
+  "sourceHead": "9866f9446c29390bc3e14082e56bba9af2481516",
+  "baseRef": "7dd9dde29c9dd9c2c3a2fa59c506927eaf667ee5",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-en-light-before: Retry stored the post again, and the reopened room shows it twice (the bug)",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before: the IME's keys moved or closed the menu (the bug)",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: Retry reused the key; the Hub holds the post once",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: …and the room shows it once",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: the IME's keys left the menu alone: \"@\" with @All agents still highlighted",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: Retry stored the post again, and the reopened room shows it twice (the bug)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: the IME's keys moved or closed the menu (the bug)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: Retry reused the key; the Hub holds the post once",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: …and the room shows it once",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: the IME's keys left the menu alone: \"@\" with @所有 Agent still highlighted",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after: no page errors",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m4027-desk-en-light-before-1-retry.png",
+      "sha256": "baac5df886ce026df724161b9a1a5164e2aba90eec1bcbce6174e82eb2368360"
+    },
+    {
+      "path": "m4027-desk-en-light-before-2-ime.png",
+      "sha256": "e6c3ad34aa82a64ab59e9924be56ee6aa175aa761326920366798a7c28093388"
+    },
+    {
+      "path": "m4027-desk-en-light-after-1-retry.png",
+      "sha256": "94120b29e0c0546f6cb38425faaf9c63980406440488b8315906963666ef82a0"
+    },
+    {
+      "path": "m4027-desk-en-light-after-2-ime.png",
+      "sha256": "60fde40ca0e432cf9f3d4f67ac28e74228cc74c9e7bf60b5de94751f3f902e52"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-before-1-retry.png",
+      "sha256": "039457299560eaf40f145a2a42a6271cb279066406dc6e13c0ce7ed28e26f6b9"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-before-2-ime.png",
+      "sha256": "bd61f6206c1b50761f90318aaa5bf8dbbcf775302a4c9d4afd1398f9a88d9ae5"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-after-1-retry.png",
+      "sha256": "4a07833319ce13e4982e66ced46658a25b444c247e0474c0c0611f0607be12fe"
+    },
+    {
+      "path": "m4027-phone-zh-TW-dark-after-2-ime.png",
+      "sha256": "5b26dff14329e2835a739a0a8a8f2ee7a9c42b5f1c35f01510a55c3127adab8a"
+    }
+  ],
+  "summary": "14/14"
+}
