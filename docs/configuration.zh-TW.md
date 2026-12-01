@@ -532,7 +532,7 @@ instances:
         prompt_cache_ttl: "1h"
 ```
 
-- **如何傳入：** AgEnD 啟動 instance 時，會把 `CLAUDE_CODE_PROMPT_CACHE_TTL` 和 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 設成這個值，涵蓋主對話與它的子代理。
+- **如何傳入：** AgEnD 啟動 instance 時，會把 `CLAUDE_CODE_PROMPT_CACHE_TTL` 和 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 設成這個值，涵蓋主對話與它的子 Agent。
 - **何時生效：** 在 instance 下次啟動或重新啟動時。
 - **費用：** 1 小時的快取寫入比 5 分鐘的貴（基本輸入價的 2 倍對 1.25 倍）。只有在 instance 的閒置空檔原本會讓快取過期時才划算。
   - **Fleet → 快取** 會顯示它的空檔有多常超過 TTL，以及因此多花的費用。
