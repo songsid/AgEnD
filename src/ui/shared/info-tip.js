@@ -20,8 +20,12 @@ let seq = 0;
 const BUBBLE_MAX = 280;
 const LEAVE_MS = 150;
 
-/** `text`: the detail. `label`: the button's name ("About <what it explains>"). `cls`: a class for its place. */
-export function InfoTip({ text, label, cls = "" }) {
+/**
+ * `text`: the detail. `label`: the button's name ("About <what it explains>"). `cls`: a class for its place. `below`
+ * (M-4002): a selector of an ancestor the bubble opens under (or over) instead of the ⓘ itself — a usage row's, so the
+ * row's own figures stay in view while it is open.
+ */
+export function InfoTip({ text, label, cls = "", below = "" }) {
   const [at, setAt] = useState(null);
   const [pinned, setPinned] = useState(false);
   const btn = useRef(null), bubble = useRef(null), id = useRef(null), wrap = useRef(null), leaving = useRef(null);
@@ -32,9 +36,11 @@ export function InfoTip({ text, label, cls = "" }) {
     const r = mark && mark.getBoundingClientRect ? mark.getBoundingClientRect() : null;
     const w = (typeof window !== "undefined" && window.innerWidth) || 0, h = (typeof window !== "undefined" && window.innerHeight) || 0;
     if (!r || !w) { setAt({ x: 8, y: 8, above: false }); return; }
-    const above = !!h && r.bottom + 120 > h;
+    const host = below && btn.current && typeof btn.current.closest === "function" ? btn.current.closest(below) : null;
+    const v = host && host.getBoundingClientRect ? host.getBoundingClientRect() : r;
+    const above = !!h && v.bottom + 120 > h;
     const width = Math.min(BUBBLE_MAX, w - 16);
-    setAt({ x: Math.round(Math.max(8, Math.min(r.left - 8, w - width - 8))), y: Math.round(above ? h - r.top + 6 : r.bottom + 6), above });
+    setAt({ x: Math.round(Math.max(8, Math.min(r.left - 8, w - width - 8))), y: Math.round(above ? h - v.top + 6 : v.bottom + 6), above });
   };
   const stay = () => { if (leaving.current) { clearTimeout(leaving.current); leaving.current = null; } };
   const hide = () => { stay(); setAt(null); setPinned(false); };
