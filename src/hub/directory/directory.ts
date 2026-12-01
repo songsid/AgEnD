@@ -35,7 +35,16 @@ export interface HubDirectoryDiagnostic {
   readonly error?: string;
   /** M-2724: for a group call, which step failed. */
   readonly failure?: DirectoryFailure;
+  /** M-3993: for the people-index read, the step that ended it (a fixed code, never a DN, name or server text). */
+  readonly step?: IndexReadStep;
+  /** M-3993: continuation references the people-index read skipped (counts only). */
+  readonly referencesSkipped?: number;
+  /** M-3993: the thrown error's class name only (e.g. IncompleteDirectoryResult), safe for the host log. */
+  readonly errorName?: string;
+  /** M-3993: entries the people-index read left out (no usable id, or outside the base). */
+  readonly entriesSkipped?: number;
 }
+export type IndexReadStep = "bad-scope" | "connect" | "group-lookup" | "group-not-unique" | "group-not-security" | "member-read" | "everyone-read" | "deadline" | "closed";
 
 export interface HubDirectoryOptions {
   /** Called once per refused or failed operation. */
@@ -201,17 +210,33 @@ class Session {
   }
   /** A complete paged read of user entries, or an error: over `cap` throws TooManyEntries, a referral is incomplete. */
   async pagedPeople(filter: string, attributes: readonly string[], binary: readonly string[], cap: number, timeLimit = 5): Promise<Entry[]> {
-    this.assertSecure(); const entries: Entry[] = [];
+    return (await this.pagedPeopleRead(filter, attributes, binary, cap, timeLimit, "partitions")).entries;
+  }
+  /**
+   * M-3993: the same paged read with a rule for continuation references. Active Directory answers every subtree search
+   * based at a domain root with references to its DomainDnsZones, ForestDnsZones and Configuration partitions, which
+   * hold no people; treating those as "incomplete" failed every such read on a real AD.
+   * - "partitions" (the room roster, a completeness snapshot, M-2724): those partition references are skipped; any other
+   *   reference (a child domain, another naming context that can hold people) still makes the read incomplete.
+   * - "skip" (the people-search index, suggestions only): every reference is skipped.
+   * References are counted, never followed.
+   */
+  async pagedPeopleRead(filter: string, attributes: readonly string[], binary: readonly string[], cap: number, timeLimit: number,
+    references: "partitions" | "skip"): Promise<{ entries: Entry[]; referencesSkipped: number }> {
+    this.assertSecure(); const entries: Entry[] = []; let referencesSkipped = 0;
     // sizeLimit=0 makes ldapts refuse SizeLimitExceeded instead of silently accepting capped entries.
     // Paging bounds each response; the deadline and total cap bound this complete snapshot operation.
     for await (const page of this.client.searchPaginated(this.cfg.baseDn, { scope: "sub", derefAliases: "never", sizeLimit: 0, timeLimit,
       paged: { pageSize: 100 }, filter, attributes: [...attributes], explicitBufferAttributes: [...binary] })) {
       this.assertSecure();
-      if (page.searchReferences.length) throw new IncompleteDirectoryResult();
+      for (const ref of page.searchReferences) {
+        if (references === "partitions" && !isPeoplelessPartitionReference(ref)) throw new IncompleteDirectoryResult();
+        referencesSkipped++;
+      }
       if (entries.length + page.searchEntries.length > cap) throw new TooManyEntries();
       entries.push(...page.searchEntries);
     }
-    return entries;
+    return { entries, referencesSkipped };
   }
   abort(): void { this.tlsSocket?.destroy(); }
 
@@ -228,6 +253,20 @@ class Session {
 }
 
 /** M-2724: nothing found, but part of the subtree lives elsewhere: absence is not proven. */
+/**
+ * M-3993: a continuation reference to one of AD's partitions that never hold user objects: the application partitions
+ * DomainDnsZones and ForestDnsZones, and Configuration (with Schema under it). Read from the reference URL's DN
+ * (ldap://host/<DN>?…), its first RDN only; anything unparsable is not one of them.
+ */
+export function isPeoplelessPartitionReference(url: unknown): boolean {
+  if (typeof url !== "string" || url.length > 4096) return false;
+  const m = /^ldaps?:\/\/[^/]*\/([^?]*)/i.exec(url.trim());
+  if (!m) return false;
+  let dn: string;
+  try { dn = decodeURIComponent(m[1]!); } catch { return false; }
+  const first = dn.split(",")[0]!.trim().toLowerCase().replace(/\s*=\s*/, "=");
+  return first === "dc=domaindnszones" || first === "dc=forestdnszones" || first === "cn=configuration" || first === "cn=schema";
+}
 class IncompleteDirectoryResult extends Error { constructor() { super("incomplete group result"); this.name = "IncompleteDirectoryResult"; } }
 class TooManyEntries extends Error { constructor() { super("more entries than the cap"); this.name = "TooManyEntries"; } }
 /** M-2724: the service account's own sign-in (bind) was refused, as opposed to the connection or the lookup. */
@@ -265,11 +304,11 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
   const shape = PROFILES[cfg.profile];
   const now = options.now ?? Date.now;
   const attributes = [shape.idAttribute, cfg.loginAttribute, "displayName", "cn", "mail", shape.departmentAttribute, "memberOf", ...shape.statusAttributes];
-  const report = (op: HubDirectoryDiagnostic["op"], outcome: string, error?: unknown, failure?: DirectoryFailure) => {
+  const report = (op: HubDirectoryDiagnostic["op"], outcome: string, error?: unknown, failure?: DirectoryFailure, step?: IndexReadStep, errorName?: string) => {
     if (!options.onDiagnostic) return;
     const message = error instanceof Error ? `${error.name}: ${error.message}` : error === undefined ? undefined : String(error);
     try {
-      options.onDiagnostic({ op, outcome, ...(message !== undefined ? { error: message } : {}), ...(failure ? { failure } : {}) });
+      options.onDiagnostic({ op, outcome, ...(message !== undefined ? { error: message } : {}), ...(failure ? { failure } : {}), ...(step ? { step } : {}), ...(errorName ? { errorName } : {}) });
     } catch {
       /* a diagnostic sink never changes the answer */
     }
@@ -428,21 +467,35 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
     },
     async readIndexPeople(scope, cap): Promise<IndexPeopleRead> {
       // M-3975: search suggestions only. Every grant, sign-in and check still reads the live directory by immutable id.
-      if (closed || !Number.isSafeInteger(cap) || cap < 1 || cap > 20_000) return { ok: false, reason: "unknown" };
+      // M-3993: every way this read ends without a list says which step, in the host log (fixed codes; no DN or name).
+      const fail = (step: IndexReadStep, err?: unknown): IndexPeopleRead => {
+        report("index-read", "unknown", undefined, err === undefined ? undefined : directoryFailure(err), step,
+          err === undefined ? undefined : err instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(err.name) ? err.name : "unknown");
+        return { ok: false, reason: "unknown" };
+      };
+      if (closed) return fail("closed");
+      if (!Number.isSafeInteger(cap) || cap < 1 || cap > 20_000) return fail("bad-scope");
       const groups = "groups" in scope ? scope.groups : undefined;
-      if (groups && (!groupSupport || groups.length > 64)) return { ok: false, reason: groupSupport ? "unknown" : "unsupported" };
-      if (groups?.some(key => !key || key.realm !== cfg.realm || !objectIdMatch("ad", key.objectId))) return { ok: false, reason: "unknown" };
+      if (groups && !groupSupport) return { ok: false, reason: "unsupported" };
+      if (groups && (groups.length > 64 || groups.some(key => !key || key.realm !== cfg.realm || !objectIdMatch("ad", key.objectId)))) return fail("bad-scope");
       let service: Session | undefined, expired = false;
       const deadline = setTimeout(() => { expired = true; service?.abort(); }, 120_000); deadline.unref();
       const fields = [shape.idAttribute, cfg.loginAttribute, "displayName", "cn", "mail", shape.departmentAttribute, ...shape.statusAttributes];
+      let step: IndexReadStep = "connect", referencesSkipped = 0, skippedEntries = 0;
       try {
         service = await openService(cfg, current => { service = current; if (expired) { current.abort(); throw new InsecureTransportError("index read deadline"); } });
         const people = new Map<string, IndexPerson>();
         let missingGroups = 0;
+        const read = async (filter: string, at: IndexReadStep) => {
+          step = at;
+          const r = await service!.pagedPeopleRead(filter, fields, [shape.idAttribute], cap * 2, 60, "skip");
+          referencesSkipped += r.referencesSkipped; return r.entries;
+        };
         const take = (entries: readonly Entry[]): boolean => {
           for (const entry of entries) {
             const objectId = readObjectId(cfg.profile, entry);
-            if (!objectId || !withinGroupBase(entry.dn, cfg.baseDn)) return false;
+            // An entry without a usable id, or outside the base, is left out (counted), never a reason to fail the list.
+            if (!objectId || !withinGroupBase(entry.dn, cfg.baseDn)) { skippedEntries++; continue; }
             if (people.has(objectId) || isDisabled(cfg.profile, entry, now())) continue;
             const login = readText(entry, cfg.loginAttribute) ?? "", displayName = (readText(entry, "displayName") ?? readText(entry, "cn") ?? login).trim();
             const email = readText(entry, "mail")?.trim(), department = readText(entry, shape.departmentAttribute)?.trim();
@@ -454,24 +507,30 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
           return true;
         };
         if (!groups) {
-          if (!take(await service.pagedPeople(cfg.userFilter, fields, [shape.idAttribute], cap * 2, 60))) return { ok: false, reason: "unknown" };
+          take(await read(cfg.userFilter, "everyone-read"));
         } else {
           const { AndFilter, EqualityFilter, FilterParser } = await loadLdapts();
           for (const key of groups) {
             // The group is found by its immutable GUID each time; a renamed group keeps its members, a deleted one has none.
             const filter = new AndFilter({ filters: [FilterParser.parseString("(objectClass=group)"), new EqualityFilter(objectIdMatch("ad", key.objectId)!)] });
+            step = "group-lookup";
             const found = await service.search(filter, ["objectGUID", "groupType", "cn"], ["objectGUID"], "sub", cfg.baseDn, undefined, true);
             if (!found.length) { missingGroups++; continue; }
             const entry = found[0]!;
-            if (found.length !== 1 || !groupEntry(entry, key.objectId) || !withinGroupBase(entry.dn, cfg.baseDn)) return { ok: false, reason: "unknown" };
-            if (!take(await service.pagedPeople(`(&${cfg.userFilter}(memberOf=${escapeFilterValue(entry.dn)}))`, fields, [shape.idAttribute], cap * 2, 60))) return { ok: false, reason: "unknown" };
+            if (found.length !== 1) return fail("group-not-unique");
+            if (!groupEntry(entry, key.objectId) || !withinGroupBase(entry.dn, cfg.baseDn)) return fail("group-not-security");
+            take(await read(`(&${cfg.userFilter}(memberOf=${escapeFilterValue(entry.dn)}))`, "member-read"));
           }
         }
-        if (closed || expired) return { ok: false, reason: "unknown" };
+        if (closed) return fail("closed");
+        if (expired) return fail("deadline");
+        if (referencesSkipped || skippedEntries) {
+          try { options.onDiagnostic?.({ op: "index-read", outcome: "ok", referencesSkipped, ...(skippedEntries ? { entriesSkipped: skippedEntries } : {}) }); } catch { /* never changes the answer */ }
+        }
         return { ok: true, people: Object.freeze([...people.values()]), missingGroups };
       } catch (err) {
         if (err instanceof TooManyEntries) return { ok: false, reason: "too-many" };
-        report("index-read", "unknown", undefined, directoryFailure(err)); return { ok: false, reason: "unknown" };
+        return fail(expired ? "deadline" : step, err);
       } finally { clearTimeout(deadline); await service?.close(true); }
     },
     async resolvePolicyGroup(dn: string): Promise<PolicyGroupLookup> {

@@ -129,7 +129,14 @@ const MOUNT_CODE: Record<"initialization" | "member-pairing" | "service-unavaila
  * person) are not failures of the directory and are not logged.
  */
 export function hubDirectoryDiagnostics(log: HubRuntimeOptions["log"]): (d: HubDirectoryDiagnostic) => void {
-  return d => { if (d.outcome === "unavailable" || d.outcome === "unknown") log("warn", "Hub directory call failed", { op: d.op, outcome: d.outcome, ...(d.failure ? { failure: d.failure } : {}) }); };
+  return d => {
+    // M-3993: the people-index read also names its step and the error's class name, and a completed read with skipped
+    // references or entries says how many (counts only). Never a DN, name, email or server text.
+    const extra = { ...(d.step ? { step: d.step } : {}), ...(d.errorName ? { errorName: d.errorName } : {}),
+      ...(d.referencesSkipped ? { referencesSkipped: d.referencesSkipped } : {}), ...(d.entriesSkipped ? { entriesSkipped: d.entriesSkipped } : {}) };
+    if (d.outcome === "unavailable" || d.outcome === "unknown") log("warn", "Hub directory call failed", { op: d.op, outcome: d.outcome, ...(d.failure ? { failure: d.failure } : {}), ...extra });
+    else if (d.op === "index-read" && (d.referencesSkipped || d.entriesSkipped)) log("info", "Hub people index read skipped some directory results", { op: d.op, ...extra });
+  };
 }
 
 export class HubRuntime {
