@@ -8,7 +8,7 @@ the left has a **Rooms** group (one row per room: its first letter, its name,
 "3 people · 12 agents") and an **Agents** group (one per 1:1 chat: the
 agent's name, its owner, a status dot). **Hub assistant** sits last in the
 Agents group. **+ New chat** and **+ New room** start either kind; without
-room-opening permission there is no **+ New room**.
+the **Create rooms** permission there is no **+ New room**.
 
 **+ New room** asks for a name (required, up to 60 characters), members
 (search people, teams, or AD groups), agents (yours join at once; someone
@@ -121,9 +121,9 @@ a Room manager — "Remove from room".
 
 ## Manage members and room purpose
 
-In **Room settings**, a manager can give the room a purpose of up to 200 characters. It appears in the header and search results. A team or AD group selected at creation adds its eligible people at that moment. Later changes to its roster do not change room membership. A room can contain up to 100 people including its creator. Use a direct chat for a question whose text should stay out of the room.
+In **Room settings**, a room manager can give the room a purpose of up to 200 characters. It appears in the header and search results. A team or AD group selected at creation adds its eligible people at that moment. Later changes to its roster do not change room membership. A room can contain up to 100 people including its creator. Use a direct chat for a question whose text should stay out of the room.
 
-A manager can let members add their own shared agents. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
+In existing rooms, only room managers can add agents by default. To let members add their own shared agents, a room manager can turn on **Members can add their own agents** in **Room settings**. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
 
 ![A room member choosing one of their own shared agents to add to the example room.](../website/public/assets/hub-rooms/member-picker.en.png)
 
@@ -133,4 +133,4 @@ A manager can let members add their own shared agents. Choose the agent from the
 - Use a message's menu to copy its link. In a group room, right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
 - Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
-- To receive mentions, answers and invitations on this device, use the bell and allow the browser's notification request. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
+- Notifications are opt-in on each device. To receive mentions, answers and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
