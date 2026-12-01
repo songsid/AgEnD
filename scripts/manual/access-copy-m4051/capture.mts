@@ -22,8 +22,9 @@ const W = {
 } as const;
 const NAMED = "  public_link:\n    hostname: agend.example.net\n    tunnel_token_env: AGEND_EXAMPLE_TUNNEL_TOKEN";
 
-async function search(page: any, how: "click" | "Enter") {
-  await page.goto(new URL("/settings/agents", page.url()).href); await page.waitForSelector("#settingsSearch", { timeout: 15000 }); await page.waitForTimeout(600);
+// On a phone the search box sits on Settings' list of sections; on a desk, above any section.
+async function search(page: any, how: "click" | "Enter", phone: boolean) {
+  await page.goto(new URL(phone ? "/settings" : "/settings/agents", page.url()).href); await page.waitForSelector("#settingsSearch", { timeout: 15000 }); await page.waitForTimeout(600);
   await page.locator("#settingsSearch").fill("web.public_link.preview_hostname"); await page.waitForTimeout(400);
   if (how === "click") await page.locator(".s-find-item.on").click(); else await page.locator("#settingsSearch").press("Enter");
   await page.waitForTimeout(1500);
@@ -39,7 +40,7 @@ for (const named of [false, true]) {
       const name = (s: string) => shotPath(SMOKE, c, `${named ? "named" : "quick"}-${s}`);
       const w = W[c.lang], tag = `${named ? "named" : "quick"} ${c.device}-${c.theme}-${c.lang}`;
       for (const how of ["click", "Enter"] as const) {
-        await search(page, how);
+        await search(page, how, c.device === "phone");
         const want = named ? "publicWebPreviewHostname" : "publicPreviewNeedsFixed";
         const [sharing, overview, f] = [await tabOpen(page, "sharing"), await tabOpen(page, "overview"), await focused(page)];
         check(`${tag}: search (${how}) → Public & sharing, ${want} focused`, sharing && !overview && f === want, { sharing, overview, f });
