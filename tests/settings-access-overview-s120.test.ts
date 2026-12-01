@@ -13,7 +13,7 @@ import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 
 let p: AppPage, O: any, store: any, i18n: any;
 let sent: Array<{ method: string; path: string; body: any }> = [];
-let answers: Record<string, { status: number; body: any }> = {};
+let answers: Record<string, { status: number; body: any } | "reject" | "hold"> = {};
 let devices: any, outside: any;
 const realFetch = (globalThis as any).fetch;
 const now = Date.now(), m = 60_000;
@@ -30,6 +30,9 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
   const method = init.method ?? "GET";
   sent.push({ method, path, body: init.body ? JSON.parse(init.body) : undefined });
   const preset = answers[`${method} ${path}`];
+  // M-4026/M-4028: "reject" — the connection drops (fetch throws); "hold" — no answer yet.
+  if (preset === "reject") throw new TypeError("Failed to fetch");
+  if (preset === "hold") return new Promise(() => {});
   if (preset) return { ok: preset.status < 300, status: preset.status, json: async () => preset.body };
   const body = (() => {
     if (method !== "GET") return { ok: true, closed: true };
@@ -250,5 +253,79 @@ describe("M-2855 (2): the page carries its own tab label and stylesheet — a ta
     expect(got.status).toBe(200);
     expect(got.type).toMatch(/^text\/css/);
     expect(got.body).toBe(css);
+  });
+});
+
+describe("M-4028: a fact the page could not read is unknown, never off or zero", () => {
+  it.each([["en", "Couldn't check", "Check again"], ["zh-TW", "無法確認", "重新確認"]] as const)("seeded enrolled + strict + open shares; /ui/outside fails: the two-step facts say so (%s); devices and shares stay", async (lang, unknown, again) => {
+    answers["GET /ui/outside"] = { status: 502, body: { error: "bad gateway" } };
+    await mount(lang);
+    const two = text($("#ovTwoStep"));
+    expect(two).toContain(unknown);
+    expect(two).not.toMatch(lang === "en" ? /Not set up|\bOff\b/ : /尚未設定|關閉/);
+    expect(text($("#ovTwoStep .s-ov-again"))).toBe(again);
+    expect(text($("#ovDevices"))).toContain(lang === "en" ? "5 signed in" : "5 個登入");      // the sibling read still counts
+    expect(text($("#ovEntry"))).toContain(lang === "en" ? "3 open" : "3 個開放中");
+  });
+  it("a rejected /ui/devices read keeps the two-step facts it was paired with (Promise.all used to drop both)", async () => {
+    answers["GET /ui/devices"] = "reject";
+    await mount("en");
+    expect(text($("#ovDevices"))).toContain("Couldn't check");
+    expect(text($("#ovDevices"))).not.toContain("0 signed in");
+    expect(text($("#ovTwoStep"))).toMatch(/Set up on \d{4}\/\d{2}\/\d{2}/);
+    expect(text($("#ovTwoStep"))).toContain("On");
+  });
+  it("a share list that answers 502 makes the count unknown, never 'None'; Check again reads it", async () => {
+    answers["GET /ui/page-share"] = { status: 502, body: null };
+    await mount("en");
+    expect(text($("#ovEntry"))).toContain("Couldn't check");
+    expect(text($("#ovEntry"))).not.toMatch(/\bNone\b|1 open/);
+    answers = {}; sent = [];
+    ($("#ovEntry .s-ov-again") as any).click(); await settle(6);
+    expect(sent.some((x) => x.path === "/ui/page-share")).toBe(true);
+    expect(text($("#ovEntry"))).toContain("3 open");
+    expect($("#ovEntry .s-ov-again")).toBeNull();
+  });
+  it("reads still on their way show Checking…, not Not set up / Off / 0 / None", async () => {
+    answers["GET /ui/outside"] = "hold"; answers["GET /ui/devices"] = "hold"; answers["GET /ui/office-share"] = "hold";
+    await mount("en");
+    expect(text($("#ovTwoStep"))).toContain("Checking…");
+    expect(text($("#ovTwoStep"))).not.toMatch(/Not set up|\bOff\b/);
+    expect(text($("#ovDevices"))).toContain("Checking…");
+    expect(text($("#ovDevices"))).not.toContain("0 signed in");
+    expect(text($("#ovEntry"))).toContain("Checking…");
+    expect(text($("#ovEntry"))).not.toContain("None");
+  });
+});
+
+describe("M-4026: an action whose answer never comes leaves the dialog usable and the outcome honestly unknown", () => {
+  it("Sign out: the fetch rejects — the dialog closes, the page says it isn't known, the list is read again, then buttons work", async () => {
+    await mount("en");
+    $('[data-ov-signout="b2b2b2b2b2b2b2b2"]').click(); await settle(3);
+    answers["POST /ui/devices/signout"] = "reject"; sent = [];
+    $("#ovSignOutGo").click(); await settle(8);
+    expect($("dialog")).toBeNull();
+    expect(text($("#ovDevices"))).toContain("No answer came back, so it isn't known whether Safari on iPhone was signed out. The list has been read again.");
+    expect(sent.filter((x) => x.method === "GET" && x.path === "/ui/devices").length).toBe(1);   // the authoritative re-read
+    expect(($('[data-ov-signout="b2b2b2b2b2b2b2b2"]') as any).disabled).toBe(false);               // usable again after it
+  });
+  it("Sign out: until the re-read answers no other sign-out can start", async () => {
+    await mount("en");
+    $('[data-ov-signout="b2b2b2b2b2b2b2b2"]').click(); await settle(3);
+    answers["POST /ui/devices/signout"] = "reject"; answers["GET /ui/devices"] = "hold";
+    $("#ovSignOutGo").click(); await settle(6);
+    expect($("dialog")).toBeNull();
+    expect(($('[data-ov-signout="d4d4d4d4d4d4d4d4"]') as any).disabled).toBe(true);
+  });
+  it.each([["en", "No answer came back, so it isn't known whether the link closed. Its state has been read again."], ["zh-TW", "沒有收到回應，不確定連結是否已關閉。已重新讀取它的狀態。"]] as const)("Close the public link: the fetch rejects (%s) — the dialog closes, uncertain outcome, its state read again", async (lang, words) => {
+    store.appStore.set({ publicLink: { state: "open", expiresAt: now + 3_600_000 } });
+    await mount(lang);
+    $("#ovCloseLink").click(); await settle(3);
+    answers["POST /ui/public-link/close"] = "reject"; sent = [];
+    $("#ovCloseGo").click(); await settle(8);
+    expect($("dialog")).toBeNull();
+    expect(text($("#ovLinkNote"))).toBe(words);
+    expect(sent.some((x) => x.method === "GET" && x.path === "/ui/outside")).toBe(true);
+    expect(($("#ovCloseLink") as any).disabled).toBe(false);
   });
 });

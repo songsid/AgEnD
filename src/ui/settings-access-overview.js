@@ -35,6 +35,9 @@ register("accessov", {
     otherTitle: "Other connections", otherLead: "Disconnect or remove each one on its own page.",
     hub: "Hub", hubHint: "Your team's Hub and the agents shared there", windows: "Windows computers", windowsHint: "Windows computers connected to run agents",
     hubOn: "Connected", paired: "{0} connected",
+    loading: "Checking…", unknown: "Couldn't check", checkAgain: "Check again",
+    signOutUnknown: "No answer came back, so it isn't known whether {0} was signed out. The list has been read again.",
+    closeUnknown: "No answer came back, so it isn't known whether the link closed. Its state has been read again.",
   },
   "zh-TW": {
     tab: "總覽", devicesTitle: "已登入的裝置", devicesCount: "{0} 個登入", more: "另外 {0} 個，到「裝置與登入」查看", manageDevices: "裝置與登入", manageGuests: "訪客",
@@ -54,6 +57,9 @@ register("accessov", {
     otherTitle: "其他連線", otherLead: "到各自的頁面中斷或移除。",
     hub: "Hub", hubHint: "你的團隊 Hub，以及在那裡分享的 Agent", windows: "Windows 電腦", windowsHint: "連上這裡、用來執行 Agent 的 Windows 電腦",
     hubOn: "已連接", paired: "已連上 {0} 台",
+    loading: "確認中…", unknown: "無法確認", checkAgain: "重新確認",
+    signOutUnknown: "沒有收到回應，不確定 {0} 是否已登出。已重新讀取清單。",
+    closeUnknown: "沒有收到回應，不確定連結是否已關閉。已重新讀取它的狀態。",
   },
 });
 const to = (k, ...a) => t(`accessov.${k}`, ...a);
@@ -77,6 +83,19 @@ const SHOWN = 4;
 const leftWords = (ms) => { const m = Math.max(1, Math.round(ms / 60_000)); return m >= 60 ? (m % 60 ? to("hm", Math.floor(m / 60), m % 60) : to("h", Math.floor(m / 60))) : to("m", m); };
 const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`; };
 
+/**
+ * M-4028: a fact read from the server is one of three things — not read yet (null), unreadable (UNKNOWN: a refused or failed
+ * read, or no answer), or what the server said. Only the last is ever shown as a value; the other two say so, never as
+ * "off", "not set up", "0" or "none".
+ */
+const UNKNOWN = Object.freeze({ unknown: true });
+const isFact = (v) => v !== null && v !== UNKNOWN;
+const factWord = (v) => (v === null ? to("loading") : to("unknown"));
+/** One read: its body when it answered ok with a usable body, else UNKNOWN (a refusal, a failure or no answer). */
+const settle = async (path, usable) => {
+  try { const r = await api(path); return r.ok && r.body && usable(r.body) ? r.body : UNKNOWN; } catch { return UNKNOWN; }
+};
+
 function Row({ label, value, tone, hint }) {
   return html`<div class="s-ov-row"><dt>${label}</dt><dd class=${tone ? `s-ov-${tone}` : ""}>${value}</dd>${hint ? html`<small class="s-ov-hint">${hint}</small>` : null}</div>`;
 }
@@ -96,47 +115,64 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
   const [closedFrame, setClosedFrame] = useState(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  // M-4028: every read stands on its own — one that fails or is refused makes its own facts unknown, never another's,
+  // and never a value ("0 signed in", "not set up", "off", "none"). The share count is a fact only when both lists answered.
   const load = async () => {
-    const [d, o] = await Promise.all([api("/ui/devices"), api("/ui/outside")]);
-    if (d.ok && d.body) setDevices(d.body.devices || []);
-    if (o.ok && o.body) setOutside(o.body);
-    // Existing reads only: the share lists (office + page) and the paired computers; one that is refused says nothing.
-    const [os, ps, rt] = await Promise.all([api("/ui/office-share"), api("/ui/page-share"), api("/ui/runtimes")]);
-    setShares([os, ps].reduce((n, r) => n + (r.ok && r.body && Array.isArray(r.body.shares) ? r.body.shares.length : 0), 0));
-    if (rt.ok && rt.body && rt.body.enabled) setMachines((rt.body.machines || []).length);
+    const [d, o, os, ps, rt] = await Promise.all([
+      settle("/ui/devices", (b) => Array.isArray(b.devices)), settle("/ui/outside", (b) => typeof b === "object"),
+      settle("/ui/office-share", (b) => Array.isArray(b.shares)), settle("/ui/page-share", (b) => Array.isArray(b.shares)),
+      settle("/ui/runtimes", (b) => typeof b === "object")]);
+    setDevices(d === UNKNOWN ? UNKNOWN : d.devices);
+    setOutside(o);
+    setShares(os === UNKNOWN || ps === UNKNOWN ? UNKNOWN : os.shares.length + ps.shares.length);
+    // The paired computers only label the Windows tile: unknown or off shows no state there.
+    setMachines(rt !== UNKNOWN && rt.enabled ? (rt.machines || []).length : null);
   };
   // Read again whenever the tab is shown: the tab panels stay mounted, so a device signed out on 裝置與登入 (or a link
   // closed elsewhere) would otherwise still be listed here.
   useEffect(() => { if (active) load(); }, [active]);
-  const rows = [...(devices || [])].sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0));
+  const rows = [...(isFact(devices) ? devices : [])].sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0));
+  const known = (v) => (isFact(v) ? v : null);   // what the server said, or null for "not known"
+  const out = known(outside);
   const blockedWhy = (d) => to(d.signOutBlocked === "other_admin" ? "blockedOther" : "blockedOwner");
+  // M-4026: an answer that never comes (a dropped connection) leaves the outcome unknown: the dialog closes, the page says
+  // so, and the list is read again — and only then can another sign-out (or anything else here) start.
   const signOut = async () => {
     const d = ask; setBusy(true);
-    const r = await api("/ui/devices/signout", { method: "POST", body: JSON.stringify({ handle: d.handle }) });
-    setBusy(false); setAsk(null); setNote(r.ok ? to("signedOut", d.label) : (r.body && r.body.error) || `HTTP ${r.status}`);
+    let r = null;
+    try { r = await api("/ui/devices/signout", { method: "POST", body: JSON.stringify({ handle: d.handle }) }); } catch { /* no answer */ }
+    setAsk(null);
+    if (!r) { setNote(to("signOutUnknown", d.label)); try { await load(); } finally { setBusy(false); } return; }
+    setBusy(false); setNote(r.ok ? to("signedOut", d.label) : (r.body && r.body.error) || `HTTP ${r.status}`);
     load();
   };
   // The link's state: the shell's status frame (every fleet; a tab from before S-120 has none — then /ui/outside's).
   const pub = web.public_link || {};
   const framed = publicLink && publicLink.state !== "closed" && publicLink !== closedFrame ? { ...publicLink, quick: !pub.hostname } : null;
-  const link = framed || (outside && outside.link) || null;
+  const link = framed || (out && out.link) || null;
   // A web-only fleet's outside link is the owner's switch (#3008): closed there, not here (the route answers 409).
-  const outsideOwned = !!(link && outside && outside.webOnly && outside.outside);
+  const outsideOwned = !!(link && out && out.webOnly && out.outside);
   const closeLink = async () => {
     setBusy(true);
     const seen = publicLink;
-    const r = await api("/ui/public-link/close", { method: "POST", body: "{}" });
-    setBusy(false); setAskClose(false);
+    let r = null;
+    try { r = await api("/ui/public-link/close", { method: "POST", body: "{}" }); } catch { /* no answer */ }
+    setAskClose(false);
+    // M-4026: no answer — not known whether it closed: say so and read its state again before anything else can start.
+    if (!r) { setLinkNote(to("closeUnknown")); try { await load(); } finally { setBusy(false); } return; }
+    setBusy(false);
     if (r.ok && r.body && r.body.closed === true) setClosedFrame(seen);   // only a close that happened; a refusal changes nothing
     setLinkNote(r.ok ? to("closed") : r.body && r.body.error === "outside_link" ? to("outsideOwned") : to("closeFailed"));
     load();
   };
+  const anyUnknown = [devices, outside, shares].some((v) => v === UNKNOWN);
+  const again = anyUnknown ? html`<button type="button" class="btn btn-sm s-ov-again" disabled=${busy} onClick=${() => load()}>${to("checkAgain")}</button>` : null;
   const linkValue = link ? html`<span class="tag tag-ok">${to("linkOpen")}</span> ${link.quick ? to("linkQuick") : to("linkNamed", pub.hostname || "")} · ${link.noExpiry ? to("linkNoExpiry") : link.expiresAt ? to("linkLeft", leftWords(link.expiresAt - Date.now())) : ""}`
     : pub.allow_public === false ? to("linkNotAllowed") : pub.hostname ? `${to("linkClosed")} · ${to("linkNamed", pub.hostname)}` : to("linkClosed");
   return html`<div class="s-ov" id="accessOverview">
     <div class="s-ov-grid">
       <section class="card s-ov-card s-ov-devices" id="ovDevices"><h3 class="s-ov-title"><${Icon} name="user" size=${18} />${to("devicesTitle")}</h3>
-        <p class="note">${to("devicesCount", rows.length)}</p>
+        <p class="note">${isFact(devices) ? to("devicesCount", rows.length) : html`<span class="s-ov-unknown">${factWord(devices)}</span>`}${devices === UNKNOWN ? again : null}</p>
         <ul class="s-ov-devlist s-ov-list">${rows.slice(0, SHOWN).map((d) => html`<li class=${`s-ov-dev${d.current ? " current" : ""}`} key=${d.handle} data-handle=${d.handle}>
           <div class="s-ov-dev-main"><span class="s-ov-dev-name">${d.label}${d.current ? html` <span class="tag">${t("app.thisDevice")}</span>` : null}</span>
             <span class="s-ov-dev-meta"><span data-role=${d.tier === "admin" ? (d.verified ? "owner" : "admin") : d.tier}>${roleName(d.tier, d.verified)}</span> · ${t("app.lastActive", agoWords(d.lastSeen))}</span>
@@ -151,9 +187,11 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
       <section class="card s-ov-card" id="ovEntry"><h3 class="s-ov-title"><${Icon} name="globe" size=${18} />${to("entryTitle")}</h3>
         <dl class="s-ov-facts">
           <${Row} label=${to("publicLink")} hint=${to("publicLinkHint")} value=${linkValue} />
-          ${outside && outside.webOnly ? html`<${Row} label=${to("outside")} hint=${to("outsideHint")} value=${to(outside.outside ? "allowed" : "off")} />` : null}
-          ${shares !== null ? html`<${Row} label=${to("shares")} hint=${to("sharesHint")} value=${shares ? to("sharesCount", shares) : to("none")} tone=${shares ? "" : "muted"} />` : null}
+          ${out && out.webOnly ? html`<${Row} label=${to("outside")} hint=${to("outsideHint")} value=${to(out.outside ? "allowed" : "off")} />` : null}
+          <${Row} label=${to("shares")} hint=${to("sharesHint")} value=${isFact(shares) ? (shares ? to("sharesCount", shares) : to("none")) : html`<span class="s-ov-unknown">${factWord(shares)}</span>`}
+            tone=${isFact(shares) && !shares ? "muted" : ""} />
         </dl>
+        ${shares === UNKNOWN ? html`<div class="s-ov-actions">${again}</div>` : null}
         ${link && !overPublicLink ? outsideOwned
           ? html`<p class="note" id="ovOutsideOwned">${to("outsideOwned")} <${More} label=${to("goOwner")} onClick=${() => openTab("login", "outsideCard")} /></p>`
           : html`<div class="s-ov-actions"><button type="button" class="btn btn-sm btn-danger" id="ovCloseLink" disabled=${busy} onClick=${() => setAskClose(true)}>${to("closeNow")}</button></div>` : null}
@@ -163,10 +201,12 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
       <section class="card s-ov-card" id="ovTwoStep"><h3 class="s-ov-title"><${Icon} name="key" size=${18} />${to("twoStepTitle")}</h3>
         <p class="note">${to("twoStepMine")}</p>
         <dl class="s-ov-facts">
-          <${Row} label=${to("app")} value=${outside && outside.enrolled ? html`<span class="tag tag-ok">${to("appSet", day(outside.enrolledAt))}</span>` : html`<span class="tag">${to("appNone")}</span>`} />
-          <${Row} label=${to("askCode")} value=${to(outside && outside.strict ? "on" : "off")} tone=${outside && outside.strict ? "" : "muted"} />
+          <${Row} label=${to("app")} value=${!out ? html`<span class="s-ov-unknown">${factWord(outside)}</span>`
+            : out.enrolled ? html`<span class="tag tag-ok">${to("appSet", day(out.enrolledAt))}</span>` : html`<span class="tag">${to("appNone")}</span>`} />
+          <${Row} label=${to("askCode")} value=${!out ? html`<span class="s-ov-unknown">${factWord(outside)}</span>` : to(out.strict ? "on" : "off")} tone=${out && !out.strict ? "muted" : ""} />
         </dl>
-        ${outside && !outside.enrolled ? html`<p class="note">${to("twoStepNone")}</p>` : null}
+        ${out && !out.enrolled ? html`<p class="note">${to("twoStepNone")}</p>` : null}
+        ${outside === UNKNOWN ? html`<div class="s-ov-actions">${again}</div>` : null}
         <footer><${More} label=${to("goOwner")} onClick=${() => openTab("login", "outsideCard")} /></footer>
       </section>
     </div>
