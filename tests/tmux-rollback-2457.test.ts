@@ -103,6 +103,13 @@ describe("agend rollback", () => {
     }
   });
 
+  it("continues rollback without signalling the new holder of a recycled server PID", async () => {
+    const w = world({ alive: false });
+    w.deps.probes!.proc = async () => ({ start: 1_800_000_060, exe: null });
+    expect(await rollback(w.deps)).toEqual({ ok: true });
+    expect(w.steps).toEqual(["stop", "gone?", "npm 2.3.4", "start"]);
+  });
+
   it("no private server running (a systemd stop ended it): straight on to npm", async () => {
     const w = world({ alive: false });
     w.deps.probes!.proc = async () => null;

@@ -22,7 +22,7 @@ afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, 
 const SHA_A = "a".repeat(64), SHA_B = "b".repeat(64);
 const REC: ServerRecord = { socket: "agend", binary: "/h/tmux/3.8-aaaaaaaaaaaa/bin/tmux", version: "3.8", sha256: SHA_A, serverPid: 4242, serverStart: 1_800_000_000 };
 const base: DecideInputs = { socket: "agend", current: { binary: REC.binary, sha256: SHA_A }, alive: true, record: REC,
-  recordedClientIntact: true, facts: { version: "3.8", pid: 4242, start: 1_800_000_000 }, recordedPidOurs: true, recordedPidPresent: true };
+  recordedClientIntact: true, facts: { version: "3.8", pid: 4242, start: 1_800_000_000 }, recordedPidOurs: true, recordedPidMayBeLive: true };
 
 describe("decideServer (pure)", () => {
   it.each<[string, Partial<DecideInputs>, string]>([
@@ -141,12 +141,29 @@ describe("reconcileServer: the actions", () => {
 
   it("holds a missing socket with a surviving or unidentified process, without signalling it", async () => {
     const { h, rec, next } = home();
-    for (const proc of [{ start: rec.serverStart, exe: rec.binary }, { start: null, exe: null }]) {
+    for (const proc of [{ start: rec.serverStart, exe: rec.binary }, { start: null, exe: null },
+      { start: null, exe: "tmux" }, { start: rec.serverStart + 2, exe: null }]) {
       const { p, calls } = fakes({ alive: false, proc });
       expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toMatch(/socket is unreachable/);
       expect(calls).toEqual([]);
       expect(readServerRecord(h)).toEqual(rec);
     }
+  });
+
+  it("allows startup without signalling a recycled PID when the socket is gone", async () => {
+    const { h, rec, next } = home();
+    const { p, calls } = fakes({ alive: false, proc: { start: rec.serverStart + 60, exe: null } });
+    expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("recognizes a positively different executable when the start time is unreadable", async () => {
+    const { h, rec, next } = home();
+    const other = join(h, "other-program");
+    writeFileSync(other, "");
+    const { p, calls } = fakes({ alive: false, proc: { start: null, exe: other } });
+    expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toBeNull();
+    expect(calls).toEqual([]);
   });
 
   it("a missing socket and a gone recorded process permit a fresh start", async () => {
