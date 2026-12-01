@@ -8,10 +8,12 @@
  *
  * No detector change. The precheck's two new prompt-like strings are not AgEnD screens: "resume the chat" is release-note
  * prose (computer use), and "…change ANTHROPIC_PROFILE or the workload identity…" is a new send refusal ("Nothing was
- * sent: this session can't continue on your current sign-in …", reasons session_owner_*) for a session pinned by
- * ANTHROPIC_PROFILE or a workload identity, behind the server flag tengu_calm_fern. AgEnD switches profiles by
- * CLAUDE_CONFIG_DIR and a claude.ai login and never sets ANTHROPIC_PROFILE: cold-resume/cross-org.sh carried a session
- * to a fake second organization with the flag on (true and no_copy), interactive and -p, and every message was sent.
+ * sent: this session can't continue on your current sign-in …", reasons session_owner_*), behind the server flag
+ * tengu_calm_fern; statically it reads a pinned sign-in (ANTHROPIC_PROFILE, a workload identity or CLAUDE_CODE_OAUTH_TOKEN).
+ * Observed in the rig only (fake sign-ins, the flag served by the proxy): cold-resume/cross-org.sh carried a session to a
+ * second organization under a file-backed claude.ai login and under a CLAUDE_CODE_OAUTH_TOKEN launch (AgEnD's managed
+ * setup-token), flag true, no_copy or off, interactive and -p, and every message was answered. No refusal was observed;
+ * a real token-pinned account across organizations was not tried.
  * The cold-resume prompt is unchanged (live.mts 333-lookup, 333-nolookup, 333-summary-noidle: PASS; 333-summary-lookup
  * auto-compacts under tengu_eager_brooks, as 2.1.331 and 2.1.332).
  * Provenance: the "2.1.332 → 2.1.333" section of scripts/manual/claude-version-audit/README.md.

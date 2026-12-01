@@ -1,19 +1,39 @@
 #!/bin/bash
-# cross-org.sh <name> <org-uuid> <account-uuid> <flags-json> [version] [-p]
+# cross-org.sh <label> <org-uuid> <account-uuid> <flags-json> [version] [tui|print] [file|token] [sent|refused]
 # 2.1.333 audit (M-4043): does a conversation carried to a profile signed in to ANOTHER organization still send?
 # 2.1.333 adds "Nothing was sent: this session can't continue on your current sign-in …" (StoredLoginHeldBackError,
 # reasons session_owner_*), checked against the transcript's `session-owner` record, behind the server flag
-# tengu_calm_fern. This copies the rig's session home (rig.sh up: h1-aged-backup, org …0002) as AgEnD's carry does
-# (claude-carry.ts: the same transcript under another CLAUDE_CONFIG_DIR), signs the copy in to a fake <org-uuid>, serves
-# <flags-json> through the flag proxy, launches `--continue` (or `--continue -p` with a 6th argument -p), sends one
-# message and writes the screen to $RIG/frames/<name>-*.txt. Same isolation as rig.sh: the namespace's private tmux
-# server, the Messages mock, FAKE tokens, no real account.
-#   RIG=<rig.sh dir> BIN=<dir with 2.1.<v>> cross-org.sh x1 00000000-0000-4000-8000-0000000000b2 00000000-0000-4000-8000-0000000000b1 '{"tengu_calm_fern":true}'
+# tengu_calm_fern. This copies the rig's session home (rig.sh up: h1-aged-backup, org …0002) into a fresh case directory,
+# as AgEnD's carry does (claude-carry.ts: the same transcript under another CLAUDE_CONFIG_DIR), signs the copy in to a
+# fake <org-uuid> and serves <flags-json> through the flag proxy (and the CLI's cached flags, as the fetch is async).
+#   auth file:  the copy's .credentials.json (a claude.ai login), <account-uuid>/<org-uuid> in its oauthAccount;
+#   auth token: no .credentials.json; a fake CLAUDE_CODE_OAUTH_TOKEN (AgEnD's managed setup-token launch,
+#               claude-credential-launch.ts) with CLAUDE_CODE_ORGANIZATION_UUID=<org-uuid>.
+# It launches --continue (tui) or --continue -p (print), sends one message with a unique marker, and checks the
+# outcome against the last argument: sent = the mock answered THAT message (its request in requests.log, a reply after
+# the marker in the transcript, exit 0 in print mode) and no refusal recorded; refused = no mock request for the marker
+# and the refusal recorded. Exit 0 only when the outcome matches. Frames go to $RIG/frames/<label>-*.txt. Same
+# isolation as rig.sh: the namespace's private tmux server, the Messages mock, FAKE tokens, no real account.
+#   RIG=<rig.sh dir> BIN=<dir with 2.1.<v>> cross-org.sh co-on 00000000-0000-4000-8000-0000000000b2 00000000-0000-4000-8000-0000000000b1 '{"tengu_calm_fern":true}'
 set -eu
+usage() { echo "usage: RIG=… BIN=… cross-org.sh <label> <org-uuid> <account-uuid> <flags-json> [version] [tui|print] [file|token] [sent|refused]" >&2; exit 2; }
+[ $# -ge 4 ] || usage
 R=${RIG:?set RIG to the rig.sh directory}; B=${BIN:?set BIN to the binaries directory}; T() { tmux -S "$R/sock" "$@"; }
-n=$1 org=$2 acct=$3 flags=$4 v=${5:-333} mode=${6:-}
-H=$R/$n; rm -rf "${H:?}"; cp -a "$R/h1-aged-backup" "$H"
-# The flags are also seeded into the CLI's cached copy, so the first request already sees them (the fetch is async).
+label=$1 org=$2 acct=$3 flags=$4 v=${5:-333} mode=${6:-tui} auth=${7:-file} expect=${8:-sent}
+UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+# Validate everything before anything is created or removed: a label is a plain name, never a path or a rig directory.
+[[ $label =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "bad label: $label" >&2; exit 2; }
+case $label in h1|h1-aged-backup|w1|frames|bin|hold|first|acc-*|case-*) echo "reserved label: $label" >&2; exit 2;; esac
+[[ $org =~ $UUID && $acct =~ $UUID ]] || { echo "org and account must be UUIDs" >&2; exit 2; }
+[[ $v =~ ^[0-9]{3}$ ]] || usage
+case $mode in tui|print) ;; *) usage;; esac
+case $auth in file|token) ;; *) usage;; esac
+case $expect in sent|refused) ;; *) usage;; esac
+python3 -I -c 'import json,sys; assert isinstance(json.loads(sys.argv[1]), dict)' "$flags" || { echo "flags must be a JSON object" >&2; exit 2; }
+for f in "$R/h1-aged-backup/.claude/.claude.json" "$R/envs3" "$R/sock" "$R/requests.log" "$B/2.1.$v"; do [ -e "$f" ] || { echo "missing $f (run rig.sh up first)" >&2; exit 2; }; done
+mkdir -p "$R/frames"
+H=$(mktemp -d "$R/case-$label.XXXX"); cp -a "$R/h1-aged-backup/." "$H/"
+marker="cross-org probe $label $(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 python3 -I - "$H/.claude/.claude.json" "$org" "$acct" "$flags" <<'PY'
 import json, sys
 path, org, acct, flags = sys.argv[1:]
@@ -22,28 +42,43 @@ o["cachedGrowthBookFeatures"] = {**o.get("cachedGrowthBookFeatures", {}), **json
 json.dump(o, open(path, "w"))
 PY
 printf '%s' "$flags" > "$R/flags.json"
-sed "s#$R/h1 #$H #; s#$R/h1/#$H/#g" "$R/envs3" > "$R/env-$n"
-T kill-session -t "$n" 2>/dev/null || true
-if [ "$mode" = "-p" ]; then
-  T new-session -d -s "$n" -x 160 -y 50 -c "$R/w1" "env -i PATH=/usr/bin:/bin $(cat "$R/env-$n") $B/2.1.$v --dangerously-skip-permissions --continue -p 'hello after switch' > $R/frames/$n-print.txt 2>&1; echo EXIT=\$? >> $R/frames/$n-print.txt; sleep 3600"
-  sleep 15; cat "$R/frames/$n-print.txt"
-else
-  T new-session -d -s "$n" -x 160 -y 50 -c "$R/w1" "env -i PATH=/usr/bin:/bin $(cat "$R/env-$n") $B/2.1.$v --dangerously-skip-permissions --continue; sleep 3600"
-  for _ in $(seq 1 40); do sleep 0.5; T capture-pane -p -t "$n" | grep -q '❯' && break; done
-  sleep 3; T capture-pane -p -t "$n" > "$R/frames/$n-0-ready.txt"
-  T send-keys -t "$n" -l "hello after switch"; sleep 0.5; T send-keys -t "$n" Enter; sleep 8
-  T capture-pane -p -t "$n" > "$R/frames/$n-1-after.txt"
-  grep -v '^\s*$' "$R/frames/$n-1-after.txt" | tail -n 8
+envs=$(sed "s#$R/h1 #$H #; s#$R/h1/#$H/#g" "$R/envs3")
+if [ "$auth" = token ]; then
+  rm -f "$H/.claude/.credentials.json"
+  envs="$envs CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-$(printf 'rig%.0s' $(seq 30)) CLAUDE_CODE_ORGANIZATION_UUID=$org"   # fake, built at run time
 fi
-# The owner records the copy holds now, and whether the flag reached the CLI (its cached copy of the server flags).
-python3 -I - "$H" <<'PY'
+session="cx-$label"; requests_before=$(wc -l < "$R/requests.log")
+T kill-session -t "$session" 2>/dev/null || true
+rc=""
+if [ "$mode" = print ]; then
+  T new-session -d -s "$session" -x 160 -y 50 -c "$R/w1" "env -i PATH=/usr/bin:/bin $envs $B/2.1.$v --dangerously-skip-permissions --continue -p '$marker' > $R/frames/$label-print.txt 2>&1; echo \$? > $R/frames/$label-print.rc; sleep 3600"
+  for _ in $(seq 1 60); do [ -s "$R/frames/$label-print.rc" ] && break; sleep 0.5; done
+  rc=$(cat "$R/frames/$label-print.rc" 2>/dev/null || echo timeout); sed 's/^/  print: /' "$R/frames/$label-print.txt"
+else
+  T new-session -d -s "$session" -x 160 -y 50 -c "$R/w1" "env -i PATH=/usr/bin:/bin $envs $B/2.1.$v --dangerously-skip-permissions --continue; echo EXITED rc=\$?; sleep 3600"
+  for _ in $(seq 1 40); do sleep 0.5; T capture-pane -p -t "$session" | grep -q '❯' && break; done
+  sleep 3; T capture-pane -p -t "$session" > "$R/frames/$label-0-ready.txt"
+  T send-keys -t "$session" -l "$marker"; sleep 0.5; T send-keys -t "$session" Enter; sleep 8
+  T capture-pane -p -t "$session" > "$R/frames/$label-1-after.txt"
+fi
+T kill-session -t "$session" 2>/dev/null || true
+# The verdict: the mock's log since this case began, the transcript (the marker's turn) and the screen.
+python3 -I - "$H" "$R/requests.log" "$requests_before" "$marker" "$mode" "$rc" "$expect" "$R/frames/$label-1-after.txt" <<'PY'
 import glob, json, sys
-home = sys.argv[1]
-for f in glob.glob(home + "/.claude/projects/*/*.jsonl"):
-    owners = {(o.get("accountUuid"), o.get("organizationUuid")) for o in map(json.loads, open(f)) if o.get("type") == "session-owner"}
-    refused = "stored_login_refused" in open(f).read()
-    print("owners", sorted(owners), "refused", refused)
-cached = json.load(open(home + "/.claude/.claude.json")).get("cachedGrowthBookFeatures", {})
-print("cached tengu_calm_fern:", cached.get("tengu_calm_fern"))
+home, log, before, marker, mode, rc, expect, frame = sys.argv[1:]
+asked = [r for r in map(json.loads, open(log).read().splitlines()[int(before):]) if marker in (r.get("last") or "")]
+files = glob.glob(home + "/.claude/projects/*/*.jsonl")
+rows = [json.loads(l) for f in files for l in open(f) if l.strip()]
+text = lambda r: json.dumps(r.get("message", {}).get("content", ""), ensure_ascii=False)
+at = next((i for i, r in enumerate(rows) if r.get("type") == "user" and marker in text(r)), None)
+replied = at is not None and any(r.get("type") == "assistant" and "mock reply" in text(r) for r in rows[at + 1:])
+screen = open(frame).read() if mode == "tui" else ""
+refused = any("stored_login_refused" in l or "Nothing was sent" in l for f in files for l in open(f)) or "Nothing was sent" in screen
+owners = sorted({(r.get("accountUuid"), r.get("organizationUuid")) for r in rows if r.get("type") == "session-owner"})
+print(f"  requests for the marker {len(asked)}, reply after it {replied}, refusal recorded {refused}, print exit {rc or '-'}, owners {owners}")
+sent = len(asked) >= 1 and replied and not refused and (mode != "print" or rc == "0")
+held = len(asked) == 0 and refused
+ok = sent if expect == "sent" else held
+print(("PASS" if ok else "FAIL") + f" expected {expect}")
+sys.exit(0 if ok else 1)
 PY
-T kill-session -t "$n" 2>/dev/null || true
