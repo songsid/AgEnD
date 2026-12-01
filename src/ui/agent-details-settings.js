@@ -24,7 +24,7 @@ import "./settings-restart-strings.js";
 import "./agent-page-strings.js";
 import { pt } from "./agent-page-strings.js";
 import { operationActive, startOperation, takeLeftover } from "./settings-apply.js";
-import { batchImpact, impactOf, shortName } from "./settings-model.js";
+import { batchImpact, impactOf, shortName, stagedChangeCount } from "./settings-model.js";
 import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, useAgentForm, useClassicForm } from "./settings-dialogs.js";
 import { NATIVE_CATEGORIES, NativeFields, useNativeForm } from "./native-instance-settings.js";
 import { ca } from "./contact-auth-strings.js";
@@ -180,7 +180,7 @@ export function useAgentSettings({ name, lease, enabled, navKey }) {
     const current = () => memory ? memory.current() : lease.current();
     const changes = () => memory ? memory.state.get("staged") : stagedRef.current;
     const check = (to, path, next) => {
-      const n = changes().size;
+      const n = stagedChangeCount(changes());
       const remount = next && (!!pane !== !!next.workspace);
       if (!n || (!remount && to && to.panel === "details" && to.instance === nameRef.current)) return true;
       if (!asking) {

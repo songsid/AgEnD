@@ -29,7 +29,7 @@ function mount(ctx: any, locale = "en") {
   };
   render();
   const flatten = (node: any): string => node == null ? "" : Array.isArray(node) ? node.map(flatten).join("") : typeof node !== "object" ? String(node) : node.strings ? node.strings.map((s: string, i: number) => s + flatten(node.values[i])).join("") : "";
-  return { summary: () => flatten(vm.result).match(/data-quota-effective>([^<]+)</)?.[1], value: (id: string) => control(id).value, edit: (id: string, value: string) => { control(id).edit({ target: { value } }); render(); } };
+  return { summary: () => flatten(vm.result).match(/data-quota-effective>([^<]+)</)?.[1], after: () => flatten(vm.result).match(/data-quota-after>([^<]+)</)?.[1], value: (id: string) => control(id).value, edit: (id: string, value: string) => { control(id).edit({ target: { value } }); render(); } };
 }
 function fixture() {
   const staged = new Map();
@@ -74,15 +74,56 @@ describe("quota notice field drafts across Settings reload", () => {
     const { ctx } = fixture(); const view = mount(ctx, "zh-TW");
     expect(view.summary()).toBe("目前生效：開啟 · 10% · 每週");
     view.edit("qn-periods", "session, hourly, daily, weekly, monthly");
-    expect(view.summary()).toBe("目前生效：開啟 · 10% · 工作階段, 每小時, 每日, 每週, 每月");
+    expect(view.after()).toBe("儲存後：開啟 · 10% · 工作階段, 每小時, 每日, 每週, 每月");
     expect(view.value("qn-periods")).toBe("session, hourly, daily, weekly, monthly");
     view.edit("qn-periods", "none");
-    expect(view.summary()).toBe("目前生效：開啟 · 10% · —");
+    expect(view.after()).toBe("儲存後：開啟 · 10% · —");
+    expect(view.summary()).toBe("目前生效：開啟 · 10% · 每週");
   });
   it("keeps the English summary unchanged", () => {
     const { ctx } = fixture(); const view = mount(ctx);
     expect(view.summary()).toBe("In effect: On · 10% · weekly");
     view.edit("qn-periods", "session, hourly, daily, weekly, monthly");
-    expect(view.summary()).toBe("In effect: On · 10% · session, hourly, daily, weekly, monthly");
+    expect(view.after()).toBe("After saving: On · 10% · session, hourly, daily, weekly, monthly");
+  });
+});
+
+// M-4053 (Ridge #4): an unsaved threshold was labelled "In effect", and Discard put the old one back.
+describe("quota notice: In effect is what is saved, a draft is After saving", () => {
+  it("keeps the saved rule In effect while editing and previews the draft apart", () => {
+    const { ctx } = fixture(); const view = mount(ctx);
+    expect(view.after()).toBeUndefined();
+    view.edit("qn-thresholds", "35");
+    expect(view.summary()).toBe("In effect: On · 10% · weekly");
+    expect(view.after()).toBe("After saving: On · 35% · weekly");
+  });
+  it("drops the preview when the edit is put back to what is saved, and while it is invalid", () => {
+    const { ctx } = fixture(); const view = mount(ctx);
+    view.edit("qn-thresholds", "35"); view.edit("qn-thresholds", "10");
+    expect(view.after()).toBeUndefined();
+    view.edit("qn-thresholds", "150");
+    expect(view.summary()).toBe("In effect: On · 10% · weekly");
+    expect(view.after()).toBeUndefined();
+  });
+  it("shows the built-in default In effect for an inherited rule, and the new rule after a save", () => {
+    const { ctx } = fixture(); delete ctx.fleet.defaults.quota_notice;
+    const view = mount(ctx);
+    expect(view.summary()).toBe("In effect: On · 10% · weekly");
+    view.edit("qn-scope", "agent:worker"); view.edit("qn-enabled", "off");
+    expect(view.summary()).toBe("In effect: On · 10% · weekly");
+    expect(view.after()).toBe("After saving: Off · 10% · weekly");
+    // Save went through: the panel drops the drafts and shows the section again on what it reads back.
+    ctx.fleet.instances.worker.quota_notice = { enabled: false }; ctx.drafts.clear();
+    const saved = mount(ctx); saved.edit("qn-scope", "agent:worker");
+    expect(saved.summary()).toBe("In effect: Off · 10% · weekly");
+    expect(saved.after()).toBeUndefined();
+  });
+  it("discard (drafts dropped, section shown again) leaves the saved rule and no preview", () => {
+    const { ctx } = fixture(); const view = mount(ctx); view.edit("qn-thresholds", "35");
+    ctx.drafts.clear();
+    const again = mount(ctx);
+    expect(again.summary()).toBe("In effect: On · 10% · weekly");
+    expect(again.after()).toBeUndefined();
+    expect(again.value("qn-thresholds")).toBe("10");
   });
 });
