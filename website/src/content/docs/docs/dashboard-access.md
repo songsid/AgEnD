@@ -10,7 +10,7 @@ In **Settings → Access & security**, open **Owner verification** to enroll you
 
 For a phone or another computer, enable only the outside access you need. A fixed address and a temporary link have separate controls. The overview lists the signed-in devices, active link and shared pages. Sign out an unfamiliar device, stop sharing a page or close the link there. Closure ends sessions on that link. Public sessions default to eight hours and 30 minutes unused, bounded by the account and link lifetimes. Extended limits require a fixed hostname.
 
-Guests can use the agents and conversations you grant them. Check the current session's **Guest** or verified-account status before interpreting a message as the owner. Use **Needs you** to review the requesting agent, intended recipient and purpose of a contact before approving it once or granting ongoing contact. Inspect existing authorizations when a project's team changes. Request-based contact approvals cannot be enabled in 2.4.0.
+When guests are enabled, their chat-platform access determines which agents and rooms they see until you configure explicit grants. Once configured, guests see only the agents and rooms you grant them. Verification confirms the guest’s identity. Their role stays **Guest**, with no administrator privileges. Use **Needs you** to review the requesting agent, intended recipient and purpose of a contact before approving it once or granting ongoing contact. Inspect existing authorizations when a project's team changes. Request-based contact approvals cannot be enabled in 2.4.0.
 
 ![Guest menu showing when account verification expires. The verified session still has the guest role.](/AgEnD/assets/dashboard-access/guest.en.png)
 
