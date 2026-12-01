@@ -1,0 +1,262 @@
+{
+  "sourceHead": "9f8f3464af7babfbc51dc8afce196c612cfe013a",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-light-en: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: two-step facts unknown, not off/not set up",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: shared links unknown, not None",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: devices still counted (their own read answered)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: \"connections from outside\" says unknown rather than vanishing",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: Check again reads the facts",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: another device to sign out",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: dialog closed, outcome said unknown, buttons usable after the re-read",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no CSP violation",
+      "ok": true
+    }
+  ]
+}
