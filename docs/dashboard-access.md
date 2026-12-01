@@ -29,6 +29,6 @@ Open an image in a Fleet chat and choose **Annotate**. Mark a detail with the pe
 
 Choose the model and effort control beside the composer to adjust this agent. Check the selection before sending the next message. If waking a paused agent fails, **Retry send** keeps the draft and files. A stopped agent needs to be started first.
 
-Scroll to the top of the conversation to load older messages. Archived buttons and polls remain readable. In **Settings → Web dashboard**, administrators can check the archived chat files limit. When storage reaches the limit, the oldest files are removed first.
+Administrators can scroll to the top of a conversation to load archived messages. Guests can see only recent messages. Archived buttons and polls remain readable. In **Settings → Web dashboard**, administrators can check the archived chat files limit. When storage reaches the limit, the oldest files are removed first.
 
 [What’s new in 2.4](whats-new-2.4.md) · [2.4.0 release notes](release-notes/2.4.0.md) · [Installation and first steps](../README.md)
