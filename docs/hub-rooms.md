@@ -1,6 +1,6 @@
 # Hub rooms and 1:1 chats
 
-> Rooms are part of the Hub preview. Details may still change.
+> Hub is experimental and off by default. Room features depend on the settings enabled by the Hub administrator.
 
 The Hub has two kinds of conversation: a **Chat** is 1:1 — you
 and one agent; a **Room** is several people plus several agents. The list on
@@ -13,7 +13,7 @@ room-opening permission there is no **+ New room**.
 **+ New room** asks for a name (required, up to 60 characters), members
 (search people, teams, or AD groups), agents (yours join at once; someone
 else's go as an invitation), and a switch for the room assistant. **Create**
-enters the room; its first line reads "Manager Wang created this room."
+enters the room; its first line reads "Example manager created this room."
 
 ## @ an agent and @ all
 
@@ -34,7 +34,7 @@ show "Answered 7 · working 2 · reply later 3", then "All 12 answered".
 Answers arrive as replies under that message; with 6 or more answers, the
 rest start folded behind "Show 7 more" (the count matches the hidden rows).
 An offline agent appears last as "report-bot
-(Ann Wu) · answers after they come online" and its answer lands in the same
+(Example owner) · answers after they come online" and its answer lands in the same
 thread.
 After 24 hours with no answer: "No answer". The room assistant's answers
 use a light-green bubble and read "Based on this room's recent
@@ -77,7 +77,7 @@ in the room) is the only way in: "Room content is not visible here."
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
 after its owner agrees. The owner sees it in the "Invitations · 2" row and
-on their "My shared agents" page: "Manager Wang invited your agent
+on their "My shared agents" page: "Example manager invited your agent
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds
@@ -118,3 +118,17 @@ agents
 fold behind "… 7 more". Tapping an agent shows its owner and status with
 "@ it here", "Chat with it one-to-one" (only if you may ask it), and — for
 a Room manager — "Remove from room".
+
+## Manage members and room purpose
+
+In **Room settings**, a manager can give the room a purpose of up to 200 characters. It appears in the header and search results. A team or AD group selected at creation adds its eligible people at that moment. Later changes to its roster do not change room membership. A room can contain up to 100 people including its creator. Use a direct chat for a question whose text should stay out of the room.
+
+A manager can let members add their own shared agents. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
+
+## Work with a message
+
+- Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
+- Use a message's menu to copy its link. Right-click, or press and hold on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
+- Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
+- Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. When several agents have answered, **Ask the room assistant to summarise** is available if the room has an enabled assistant.
+- To receive mentions, answers and invitations on this device, use the bell and allow the browser's notification request. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.

@@ -238,3 +238,5 @@ Every backend gets the full fleet instructions through its own route (a system-p
 - macOS and Linux only. On Windows, use WSL — the [Windows installer](/AgEnD/install-windows/) sets it up
 - The official Telegram plugin in a global `enabledPlugins` causes 409 polling conflicts
 - Agents run with permission checks skipped unless you set `skipPermissions: false` for an instance. Read the security notes before pointing one at something you care about
+
+[Use Hub rooms and direct chats](../hub-rooms/)

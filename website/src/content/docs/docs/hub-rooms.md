@@ -1,0 +1,136 @@
+---
+title: Hub rooms and 1:1 chats
+---
+
+> Hub is experimental and off by default. Room features depend on the settings enabled by the Hub administrator.
+
+The Hub has two kinds of conversation: a **Chat** is 1:1 — you
+and one agent; a **Room** is several people plus several agents. The list on
+the left has a **Rooms** group (one row per room: its first letter, its name,
+"3 people · 12 agents") and an **Agents** group (one per 1:1 chat: the
+agent's name, its owner, a status dot). **Hub assistant** sits last in the
+Agents group. **+ New chat** and **+ New room** start either kind; without
+room-opening permission there is no **+ New room**.
+
+**+ New room** asks for a name (required, up to 60 characters), members
+(search people, teams, or AD groups), agents (yours join at once; someone
+else's go as an invitation), and a switch for the room assistant. **Create**
+enters the room; its first line reads "Example manager created this room."
+
+## @ an agent and @ all
+
+Type `@` to ask an agent. The menu lists **@All agents** ("12 will all
+answer"; a room can limit this to managers), **@Room assistant** ("Provided
+by the Hub"), each agent with its owner and status dot, and the room's
+people (@-ing a person only nudges them — no agent answers because of it).
+
+Picking **@All agents** previews who will answer now: "12 agents, 9 online,
+3 will answer after they come online". A fixed note under the box:
+"Messages with no @agent are seen only by people in the room; agents will
+not answer." Lines starting with `/` are plain text; slash commands don't
+apply here.
+
+Under a message that @-ed agents, a progress line updates live. One agent
+reuses the familiar Waiting → Delivered → Answered marks. Several agents
+show "Answered 7 · working 2 · reply later 3", then "All 12 answered".
+Answers arrive as replies under that message; with 6 or more answers, the
+rest start folded behind "Show 7 more" (the count matches the hidden rows).
+An offline agent appears last as "report-bot
+(Example owner) · answers after they come online" and its answer lands in the same
+thread.
+After 24 hours with no answer: "No answer". The room assistant's answers
+use a light-green bubble and read "Based on this room's recent
+conversation". While agents work, a bar reads "project-helper is working on
+it" (never with tool steps). If a message can't go out, the reason is shown
+where it was typed — e.g. "Only a room manager can @All agents in this
+room.", "You are no longer in this room.", "This room is archived; you
+can't send messages."
+
+**A one-to-one chat** (M-3596) has the same bar for your own question, live:
+
+- **Working:** "Notes is working on it", with the time since the agent got it.
+- **Handed to an agent whose fleet doesn't report its state** (an older version): "Handed to Notes; waiting for its answer".
+- **Waiting, with the reason:**
+  - "Waiting: Notes is answering another question first" (or "has 3 questions to answer first"). This is a count only; you never see whose questions they are.
+  - "Waiting: Notes is busy with other work".
+  - "Waiting: Notes is paused; it gets your question when it resumes".
+  - "Waiting: Notes is offline; it gets your question when it's back".
+  - "Sent to Notes; waiting for it to start".
+
+Your own message shows as soon as you send it, with the Fleet chat's marks (M-3951): ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
+
+The answer replaces the bar. It never shows tool steps or anyone else's question.
+
+## Who sees what
+
+Every message shows its author; your own sit on the right with no name. An
+agent reads "project-helper · Lin Xiaohua's agent"; the room assistant
+reads "Room assistant · Provided by the Hub". The Members panel's "Who can
+see this" section says it plainly: "Everyone in the room sees every message
+and answer. An @agent reads the recent conversation."
+
+A 1:1 chat is visible only to you — though the agent's owner sees what you
+asked ("Only you see this chat. The agent's owner sees what you asked.").
+The Hub administrator sees the room list but cannot see a room's
+content from the list; joining a room as its manager (which posts a notice
+in the room) is the only way in: "Room content is not visible here."
+
+## Inviting agents (owner consent)
+
+Adding someone else's agent sends an **Invitation**: the agent joins only
+after its owner agrees. The owner sees it in the "Invitations · 2" row and
+on their "My shared agents" page: "Example manager invited your agent
+“project-helper” to the room “Weekly lead meeting”" and "The 3 people in
+the room can @ it there; everyone in the room sees its answers." — with
+**Agree** and **Decline**. Agreeing shows a join line in the room and adds
+the room under "In these rooms" on the agent's page, with "Leave this
+room".
+
+An invitation waits 7 days, then lapses; the room manager sees
+"Invitation expired" and can invite again. A paused agent shows "Paused" in
+every room and returns by
+itself when sharing resumes — no re-invite needed.
+
+## The room assistant
+
+**Room assistant** is a member of exactly one room, named "Room assistant"
+("Idle · provided by the Hub"). It answers only when @-ed, and it
+reads that room's 30 most recent messages. After several agents answer an
+**@All agents** message, a "Ask the room assistant to summarise" link sends
+"@Room assistant summarise the answers above" for you.
+
+When it can't answer, its dot turns yellow ("Cannot answer right now")
+and the message says "The room assistant cannot answer right now. Try again
+later." or "The room assistant is busy in another room; it will answer
+later." One-to-one, the same assistant appears as **Hub assistant**, last
+in the Agents group: a private chat — "It cannot read your computer or
+other rooms." Your Hub administrator switches the assistant on per Hub.
+
+## Who is online
+
+The Members panel counts heads: "Members · 3 (online 2)", "Agents · 12
+(online 9)", then the room assistant if there is one. Dots use the same
+colours as the Fleet sidebar: people are green "Online" or grey "Offline";
+agents green "Idle", blue "Working", yellow "Paused" (with the reason —
+"Out of quota", "Waiting to sign in", "Waiting for approval"), grey
+"Offline" or grey "Needs an AgEnD update"; the assistant green "Idle", blue
+"Working", yellow "Cannot answer right now". Someone who will answer
+when online reads grey "Answers when online" and is sorted last; more than 8
+agents
+fold behind "… 7 more". Tapping an agent shows its owner and status with
+"@ it here", "Chat with it one-to-one" (only if you may ask it), and — for
+a Room manager — "Remove from room".
+
+## Manage members and room purpose
+
+In **Room settings**, a manager can give the room a purpose of up to 200 characters. It appears in the header and search results. A team or AD group selected at creation adds its eligible people at that moment. Later changes to its roster do not change room membership. A room can contain up to 100 people including its creator. Use a direct chat for a question whose text should stay out of the room.
+
+A manager can let members add their own shared agents. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
+
+## Work with a message
+
+- Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
+- Use a message's menu to copy its link. Right-click, or press and hold on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
+- Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
+- Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. When several agents have answered, **Ask the room assistant to summarise** is available if the room has an enabled assistant.
+- To receive mentions, answers and invitations on this device, use the bell and allow the browser's notification request. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
