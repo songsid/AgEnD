@@ -1,0 +1,422 @@
+{
+  "sourceHead": "0775d9f44c646c6f4caa327c25fff3bb87cfa1f4",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "quick desk-light-en: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick desk-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick desk-dark-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick phone-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: search (click) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: search (Enter) → Public & sharing, publicPreviewNeedsFixed focused",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: public-link hint names each role, no full-admin claim",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: Overview's public-link row says the same",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: chat on + sign-in off → read and reply, sign-in must be on",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: chat off (draft) → read only",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: sign-in on (draft) → no sign-in note",
+      "ok": true
+    },
+    {
+      "name": "quick phone-dark-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-en: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-en: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-zh-TW: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-zh-TW: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-en: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-en: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-zh-TW: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-zh-TW: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named desk-dark-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-en: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-en: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-zh-TW: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-zh-TW: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-light-zh-TW: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-en: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-en: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-en: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-en: no CSP violation",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-zh-TW: search (click) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-zh-TW: Public & sharing is the selected inner tab",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-zh-TW: search (Enter) → Public & sharing, publicWebPreviewHostname focused",
+      "ok": true
+    },
+    {
+      "name": "named phone-dark-zh-TW: no CSP violation",
+      "ok": true
+    }
+  ]
+}
