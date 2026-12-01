@@ -10,9 +10,11 @@ title: 在 Windows 上執行 Agent
 
 ## 連接另一台電腦
 
+無論使用 PowerShell 或 ZIP，請先在要連接的電腦安裝 Windows 版 Node.js 22.14 或更新版本。
+
 1. 在「設定 → Runtime」開啟「允許其他 Windows 電腦配對」，按「連接電腦」。請填入另一台電腦能連到的 Fleet HTTPS 位址。若使用該電腦上的本機通道，才可填回送 HTTP 位址。
-2. 在「Windows（PowerShell）」分頁複製一次性安裝指令，以已登入 CLI 的 Windows 使用者執行。指令會檢查安裝腳本的雜湊，並透過短效且限用一次的 token 完成連接。請妥善保管整行指令。
-3. 若採手動 ZIP 安裝，請下載畫面上提供的 ZIP，在 Windows 解壓縮並執行 `connect-agend.bat`，依提示輸入一次性配對碼。確認 Runtime 視窗與「設定 → Runtime」顯示的配對指紋一致後，再核准這台電腦。若要求不是你發起的，請拒絕。
+2. 在「Windows（PowerShell）」分頁複製一次性安裝指令，以已登入 CLI 的 Windows 使用者執行。指令會檢查安裝腳本的雜湊，並透過短效且限用一次的 token 直接連線。請妥善保管整行指令。
+3. 若採手動 ZIP 安裝，請下載畫面上提供的 ZIP，在 Windows 解壓縮並執行 `connect-agend.bat`，從 Fleet 儀表板的「手動選項」取得一次性配對碼，再依提示輸入。確認 Runtime 視窗與「設定 → Runtime」顯示的配對指紋一致後，再核准這台電腦。若要求不是你發起的，請拒絕。
 4. 選擇已連接的電腦卡片，更新 CLI 清單，並在建立 Agent 時選擇該電腦。工作資料夾與具名帳號都留在那台電腦。離線時卡片會顯示上次的清單；待重新連線後再派工作。
 
 ![手動配對的核准視窗，顯示範例電腦和要與 Windows 終端機核對的指紋。](/AgEnD/assets/windows-runtime/approval.zh-TW.png)
