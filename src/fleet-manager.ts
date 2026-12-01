@@ -9654,7 +9654,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // M-3967: the card with its buttons, as the slash's own public reply; anything else in words.
       const adapter = this.adapters.get(adapterId) ?? this.adapter;
       if (adapter && data.respondButtons) {
-        const words = await this.showUpdateCard({ adapter, adapterId, chatId: data.channelId, respondButtons: data.respondButtons });
+        // M-4000: where the card is, as a press on it reports it. A Discord button in a guild channel (or a thread) comes
+        // back as the configured guild (chatId) and the channel (threadId) — the place a text /update and General's own
+        // card use, and the one /update now's progress uses below. Recording the bare channel as chatId refused every press.
+        const place = data.guildId
+          ? { chatId: String(this.getChannelConfig(adapterId)?.group_id ?? data.guildId), threadId: data.channelId }
+          : { chatId: data.channelId };
+        const words = await this.showUpdateCard({ adapter, adapterId, ...place, respondButtons: data.respondButtons });
         if (words !== null) await data.respond(words);
         return;
       }

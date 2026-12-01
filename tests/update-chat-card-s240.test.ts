@@ -631,3 +631,92 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
     } finally { await f.stop(); setLocale("en"); }
   });
 });
+
+// M-4000: on Discord, /update's card refused every press with "wrong place". The slash recorded the card at the bare
+// channel (chatId = channel), while a Discord button press reports the configured guild as chatId and the channel as
+// threadId — so the chatId check failed. The card is now recorded the way a press reports it, in a channel or a thread,
+// and a version check slower than Discord's 3 s window does not change that.
+describe("M-4000: a Discord slash /update's card takes its presses", () => {
+  const GUILD = "900000000000000001";
+  async function slashCard(where: { channelId: string }, slowMs = 0) {
+    setLocale("en");
+    const f = await fleet();
+    const g = await general(f);
+    f.fm.fleetConfig.channels = [{ id: "discord-main", type: "discord", group_id: GUILD }];
+    vi.spyOn(f.fm, "fleetAdminGate").mockImplementation((...a: unknown[]) => (a[0] === "1" ? "ok" : "denied"));
+    vi.spyOn(f.fm, "refreshUpdateOffer").mockImplementation(() => new Promise(r => setTimeout(r, slowMs)));
+    offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+    // The Discord adapter's own shape: notifyAlert/editMessage address (guild, channel as thread).
+    const discordAlerts: any[] = [];
+    const discord = { notifyAlert: vi.fn(async (chat: string, alert: any, opts?: { threadId?: string }) => { discordAlerts.push(alert); return { chatId: chat, threadId: opts?.threadId, messageId: `d${discordAlerts.length}` }; }),
+      editMessage: vi.fn(async () => {}), editMessageRemoveButtons: vi.fn(async () => {}) };
+    f.fm.adapters.set("discord-main", discord);
+    let card: any = null;
+    const respondButtons = vi.fn(async (_text: string, choices: any[]) => { card = { choices }; return "reply1"; }), respond = vi.fn();
+    await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: where.channelId, userId: "1", respond, respondButtons }, "discord-main");
+    expect(respond).not.toHaveBeenCalled();
+    expect(card?.choices.map((c: any) => c.label)).toEqual(["Update now", "Update when idle", "Tonight", "Not now"]);
+    // A press, exactly as src/channel/adapters/discord.ts emits it for a guild channel or thread.
+    const press = (action: string, userId = "1") => {
+      const ack = vi.fn();
+      const id = card.choices.find((c: any) => c.id.endsWith(`:${action}`)).id as string;
+      return { ack, run: f.fm.handleUpdateCardCallback({ callbackData: id, userId, username: "Example owner", chatId: GUILD, threadId: where.channelId, messageId: "reply1", ack }, "discord-main", discord) };
+    };
+    return { f, g, press, discordAlerts };
+  }
+
+  it.each([
+    ["a guild channel", { channelId: "800000000000000002" }],
+    ["a thread", { channelId: "800000000000000003" }],
+  ])("in %s: the card is recorded at (guild, channel), and Update when idle is accepted", async (_where, where) => {
+    const { f, press } = await slashCard(where);
+    try {
+      expect(f.fm.readUpdateChatCard()).toMatchObject({ adapterId: "discord-main", chatId: GUILD, threadId: where.channelId, messageId: "reply1" });
+      const { ack, run } = press("when-idle");
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe("waiting-idle"));
+    } finally { await f.stop(); }
+  });
+
+  it.each(["tonight", "not-now"])("%s is accepted from the slash card", async action => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      const { ack, run } = press(action);
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe(action === "tonight" ? "scheduled" : "not-now"));
+    } finally { await f.stop(); }
+  });
+
+  it("Update now is accepted: its one question is asked in the same channel", async () => {
+    const { f, press, discordAlerts } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      vi.spyOn(f.fm, "updateBusyNames").mockReturnValue(["Alpha helper"]);
+      const { ack, run } = press("now");
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(discordAlerts.at(-1)?.message).toContain("Update AgEnD to 2.3.5-beta.3 now?"));
+    } finally { await f.stop(); }
+  });
+
+  it("a version check slower than Discord's 3 s window: the card still posts and its press is accepted", async () => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" }, 3_200);
+    try {
+      const { ack, run } = press("when-idle");
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe("waiting-idle"));
+    } finally { await f.stop(); }
+  }, 15_000);
+
+  it("a non-admin's press is told privately and the buttons stay (the gate is unchanged)", async () => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      const { ack, run } = press("when-idle", "2");
+      expect(await run).toBe(true);
+      expect(ack).toHaveBeenCalledWith(expect.stringMatching(/admin/i));
+      expect(f.fm.updateOfferView()?.state).toBe("offered");
+    } finally { await f.stop(); }
+  });
+});
