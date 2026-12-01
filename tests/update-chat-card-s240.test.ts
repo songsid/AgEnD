@@ -745,3 +745,31 @@ describe("M-4000: a Discord slash /update's card takes its presses", () => {
     } finally { await f.stop(); }
   });
 });
+
+// M-4001 (Fable on #4658): with no `group_id` configured, /update now's progress recorded (channel, channel) while the
+// card recorded (guild, channel). One address for both now: the command's own guild and its channel.
+describe("M-4001: a slash /update's card and /update now's progress share one address", () => {
+  it("no group_id: the card and the progress are both at (the command's guild, its channel)", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      const GUILD = "900000000000000009", CHANNEL = "800000000000000009";
+      f.fm.fleetConfig.channels = [{ id: "discord-main", type: "discord" }];   // no group_id
+      vi.spyOn(f.fm, "fleetAdminGate").mockReturnValue("ok");
+      vi.spyOn(f.fm, "refreshUpdateOffer").mockResolvedValue(undefined);
+      offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      const discord = { notifyAlert: vi.fn(), editMessage: vi.fn(), editMessageRemoveButtons: vi.fn(async () => {}) };
+      f.fm.adapters.set("discord-main", discord);
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, userId: "1", respond: vi.fn(), respondButtons: vi.fn(async () => "card1") }, "discord-main");
+      expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: GUILD, threadId: CHANNEL, messageId: "card1" });
+      // /update now: its progress message is recorded at the same address.
+      vi.spyOn(f.fm, "refuseImmediateUpdate").mockReturnValue(null);
+      const progress = vi.spyOn(f.fm, "beginUpdateProgress").mockImplementation(() => {});
+      vi.spyOn(f.fm, "beginUpdateRun").mockImplementation(() => {});
+      vi.spyOn(f.fm, "launchInstalledUpdate").mockResolvedValue(undefined);
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, userId: "1", options: { now: true }, respond: vi.fn(async () => "prog1") }, "discord-main");
+      expect(progress).toHaveBeenCalledWith(discord, GUILD, CHANNEL, "prog1");
+    } finally { await f.stop(); }
+  });
+});
