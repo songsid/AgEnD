@@ -24,6 +24,7 @@ import { register, t } from "/assets/app-i18n.js";
 import "./hub-strings.js";
 import { firstCharacter } from "/assets/instance-nav.js";
 import { hroom, styleName } from "./hub-room-strings.js";
+import { hc } from "./hub-chat-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomComposer } from "./hub-room-composer.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
@@ -605,6 +606,10 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     if (r.ok) onLeft(); else setLeaveError(r.text);
   };
   const detail = store.detail(), room = detail?.room || listed || {}, group = room.kind === "group";
+  // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
+  // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
+  const sharePaused = !store.closed() && room.kind === "direct" && (room.exposureState === "paused" || room.exposureState === "frozen");
+  const pausedNote = room.exposureState === "frozen" ? hc("frozen", String(room.name || "")) : t("hubSharing.pausedChat", String(room.name || ""));
   // M-3533 R1 (design §2.1): the room's office, a tab beside Chat while a manager has it on (and this Hub serves it).
   const officeOn = group && client.roomOfficeV1 === true && detail?.settings?.office?.enabled === true;
   const inOffice = officeOn && view === "office";
@@ -843,7 +848,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
       ${inOffice ? null : html`<${Thread} store=${store} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}
         emptyView=${room.assistant ? html`<div class="hub-assistant-empty"><${Empty} icon="bot" title=${hroom("hubAssistant")} hint=${hroom("hubAssistantEmpty")} /></div>`
-          : group ? html`<p class="note">${hroom("composerHint")}</p>` : null} />`}
+          : group ? html`<p class="note">${hroom("composerHint")}</p>`
+          : sharePaused ? html`<${Empty} icon="chat" title=${t("hubSharing.paused")} />` : null} />`}   ${/* the why is at the composer, once */ ""}
       ${/* M-3117: under the thread, the Fleet chat's dock — its column, its padding, the working line and the box in it.
          M-3533 R1: the office shows none (design §2.1: no message box under it; to ask, back to Chat). It stays mounted, hidden,
          so a draft and the mentions picked into it are still there when Chat comes back. */ ""}
@@ -851,7 +857,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf} />` : null)
           : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
-        <${RoomComposer} store=${sendStore} detail=${detail} reply=${reply} onReply=${setReply} closed=${store.closed()} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} store=${sendStore} detail=${detail} reply=${reply} onReply=${setReply} closed=${store.closed()} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
     </section>

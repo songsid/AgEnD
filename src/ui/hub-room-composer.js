@@ -195,7 +195,7 @@ export function retryable(r) {
  * M-3117 (for M-3125's files): `attach` is ComposerInput's own ({ title, onFiles } — the Fleet's ＋ left of the box), `pending`
  * the files waiting, drawn first in the box (where the 1:1 chat puts its PendingFiles). Neither given: no Attach.
  */
-export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
+export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
   const [value, setValue] = useState(""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
   // range (editRange: the selection when it began, the caret after), never by guessing from the text.
@@ -292,6 +292,8 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
   const paletteId = `hubMention-${room.id || "room"}`, optId = (o) => `${paletteId}-${o.key}`;
   // M-3117: as the Fleet chat's dock has it — the box, then a failed send, then the line under it (its .composer-row).
   if (closed) return html`<p class="hub-banner warn" role="status">${hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
+  // M-4052: no box while the shared agent is paused; why, in its place (the caller's words).
+  if (blockedNote) return html`<p class="hub-banner warn hub-share-paused" role="status">${blockedNote}</p>`;
   return html`<div class="composer-box hub-room-composer">
     ${pending}
     ${palette ? html`<ul data-trust="palette" class="cmd-palette" id=${paletteId} role="listbox" aria-label=${hroom("mentionAll")}>
