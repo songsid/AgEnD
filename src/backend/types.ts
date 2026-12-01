@@ -460,8 +460,8 @@ export interface RuntimeDialog {
    */
   isActive?(pane: string): boolean;
   /**
-   * M-4044: called once by the runtime poller when every one of `keys` was delivered (each write accepted), before any
-   * verification. A dialog whose answer is a one-time authorization (grok's Stop-subagents answer for AgEnD's own Stop)
+   * M-4044: called once by the runtime poller as soon as the last of `keys` was accepted (each write accepted), before
+   * any wait or verification. A dialog whose answer is a one-time authorization (grok's Stop-subagents answer for AgEnD's own Stop)
    * spends it here, so a dialog still showing — or an identical one replacing it — is not answered again.
    */
   onAnswered?(): void;

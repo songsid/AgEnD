@@ -156,12 +156,14 @@ async function grokDaemon(initial: string) {
     hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
     log_level: 'silent',
   } as any, dir, false, new GrokBackend(dir), undefined, { child: () => logger } as any) as any;
-  const state = { pane: initial, picked: false, cancelOk: true, enterKeepsModal: false };
+  const state = { pane: initial, picked: false, cancelOk: true, enterKeepsModal: false, onEnter: null as null | (() => void), duringEnter: null as null | (() => Promise<void>) };
   const tmux = {
     capturePane: vi.fn(async () => state.pane), isWindowAlive: vi.fn(async () => true),
     sendSpecialKey: vi.fn(async (k: string) => {
+      if (k === 'Enter' && state.duringEnter) { const during = state.duringEnter; state.duringEnter = null; await during(); }
       if (k === 'C-c') { if (!state.cancelOk) return false; if (state.pane === fixture('subagent-fg-waiting')) state.pane = fixture('stop-subagents-dialog'); return true; }
       if (k === 'Enter' && state.picked && !state.enterKeepsModal) { state.pane = fixture('stop-subagents-answer-1-enter'); state.picked = false; }
+      if (k === 'Enter') { const after = state.onEnter; state.onEnter = null; if (after) queueMicrotask(after); }
       return true;
     }),
     sendKeys: vi.fn(async (k: string) => { if (k === '1') state.picked = true; return true; }),
@@ -217,6 +219,52 @@ describe('in the real Daemon (Prism #4683)', () => {
     const answer = daemon.runtimeDialogs().find((d: any) => d.description.includes("after AgEnD's Stop"));
     expect(answer.isActive(state.pane)).toBe(false);                           // spent
     daemon.freezeRuntimeMonitors();
+  });
+
+  it('the monitors freeze right after the accepted Enter (in the final wait): the answer is already spent', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    state.enterKeepsModal = true;
+    state.onEnter = () => daemon.freezeRuntimeMonitors();
+    await daemon.sendEscape();
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(enters(tmux)).toBe(1);
+    const answer = daemon.runtimeDialogs().find((d: any) => d.description.includes("after AgEnD's Stop"));
+    expect(answer.isActive(fixture('stop-subagents-dialog'))).toBe(false);
+  });
+
+  it('a newer Stop delivered during the final wait survives the earlier answer completing', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    state.enterKeepsModal = true;
+    let newer = false;
+    state.onEnter = () => { void daemon.sendEscape().then(() => { newer = true; }); };
+    await daemon.sendEscape();
+    daemon.startErrorMonitor();
+    await vi.waitFor(() => expect(enters(tmux)).toBe(1), { timeout: 30_000, interval: 1 }).catch(() => undefined);
+    for (let i = 0; i < 300 && !(enters(tmux) >= 1 && newer); i++) await vi.advanceTimersByTimeAsync(100);
+    expect(newer).toBe(true);
+    await vi.advanceTimersByTimeAsync(250);                         // the earlier answer's final wait ends
+    daemon.freezeRuntimeMonitors();
+    expect((daemon.backend as any).ownStop).not.toBeNull();           // the newer Stop is still armed
+    const answer = daemon.runtimeDialogs().find((d: any) => d.description.includes("after AgEnD's Stop"));
+    expect(answer.isActive(fixture('stop-subagents-dialog'))).toBe(true);
+  });
+
+  it('a newer Stop delivered while the answer\'s Enter write is still in flight survives that write completing', async () => {
+    vi.useFakeTimers();
+    const { daemon, tmux, state } = await grokDaemon(fixture('subagent-fg-waiting'));
+    state.enterKeepsModal = true;
+    let newer = false;
+    state.duringEnter = async () => { await daemon.sendEscape(); newer = true; };
+    await daemon.sendEscape();
+    daemon.startErrorMonitor();
+    for (let i = 0; i < 300 && !(enters(tmux) >= 1 && newer); i++) await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(250);
+    daemon.freezeRuntimeMonitors();
+    expect(newer).toBe(true);
+    expect((daemon.backend as any).ownStop).not.toBeNull();
   });
 
   it('one Stop answers one modal: a second one before the window ends, with no new Stop, is held', async () => {

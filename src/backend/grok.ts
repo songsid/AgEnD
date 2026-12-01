@@ -820,6 +820,8 @@ export class GrokBackend implements CliBackend {
 
   getRuntimeDialogs(): RuntimeDialog[] {
     const dir = this.instanceDir;
+    // M-4044: the Stop episode this dialog object found active; its answer spends that episode and no newer one.
+    let answering: { at: number; answering: boolean } | null = null;
     return [
       // Same intro-logo skip as startup: if a respawn/crash leaves the pane on the
       // spinning splash, the 5s error-monitor cycle dismisses it without waiting
@@ -838,9 +840,10 @@ export class GrokBackend implements CliBackend {
       // M-4044: AgEnD's own Stop met "Subagents are still running. Stop them?": the person asked to stop, so stop them
       // too — row 1 by its number (the same row in every version), then Enter. Only right after AgEnD's own cancel key.
       // literalKeys: "1" is typed as a key, never pasted (a paste submits its own Enter).
-      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => this.ownStopFor(pane),
+      { pattern: /Subagents are still running\. Stop them\?/,
+        isActive: pane => { const own = this.ownStopFor(pane); answering = own ? this.ownStop : null; return own; },
         keys: ["1", "Enter"], literalKeys: true, blocksDelivery: true, answeredByAgend: true,
-        onAnswered: () => { this.ownStop = null; },
+        onAnswered: () => { if (answering && this.ownStop === answering) this.ownStop = null; answering = null; },
         description: "Grok 'Subagents are still running. Stop them?' after AgEnD's Stop — Stop running" },
       // The same question opened by someone else's Ctrl+C (an attached pane): theirs to answer; held, never answered.
       { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => grokStopSubagentsShowing(pane) && !this.ownStopFor(pane),

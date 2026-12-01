@@ -5285,7 +5285,7 @@ export class Daemon extends EventEmitter {
             this.noteRetrySafeSend(dialog);
             this.logger.info(Daemon.answerDetailOf(dialog, currentPane), `Auto-dismissing runtime dialog: ${dialog.description}`);
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
-            for (const key of dialog.keys) {
+            for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
@@ -5297,6 +5297,9 @@ export class Daemon extends EventEmitter {
               } else {
                 sent = await pollTmux.pasteText(key, this.systemPasteOptions());
               }
+              // M-4044: the last key was accepted: a one-time answer is spent at once — before the stale check and any
+              // wait, so a freeze or a stale poll cannot leave it authorized, whatever the screen does next.
+              if (sent && keyIndex === dialog.keys.length - 1) { try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ } }
               if (stale()) return;
               if (!sent) {
                 if (dialog.verifyAfterKeys && autoKey && !dialog.oncePerLaunch) {
@@ -5309,8 +5312,6 @@ export class Daemon extends EventEmitter {
               await new Promise(r => setTimeout(r, 200));
               if (stale()) return;
             }
-            // M-4044: every key was accepted: a one-time answer is spent now, whatever the screen does next.
-            try { dialog.onAnswered?.(); } catch { /* a backend's bookkeeping never breaks the poller */ }
             if (dialog.verifyAfterKeys) {
               const afterKeysAt = Date.now();
               const afterKeysMono = performance.now();
