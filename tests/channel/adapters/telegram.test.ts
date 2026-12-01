@@ -107,6 +107,7 @@ vi.mock("grammy", () => {
 
 // ── Imports after mock ────────────────────────────────────────────────────
 
+import { TopicCommands } from "../../../src/topic-commands.js";
 import { TelegramAdapter } from "../../../src/channel/adapters/telegram.js";
 import { AccessManager } from "../../../src/channel/access-manager.js";
 import type { PermissionPrompt } from "../../../src/channel/types.js";
@@ -382,6 +383,61 @@ describe("TelegramAdapter", () => {
     });
 
     expect(received).toHaveLength(0);
+  });
+
+  it.each([undefined, 7351])("places commands and button presses together in forum topic %s", async topic => {
+    const address = { chat: { id: -1001234567890, type: "supergroup", is_forum: true },
+      ...(topic === undefined ? {} : { message_thread_id: topic, is_topic_message: true }) };
+    const message = vi.fn();
+    const callback = vi.fn();
+    adapter.on("message", message);
+    adapter.on("callback_query", data => { callback(data); data.ack?.(); });
+    for (const command of ["update", "restart", "clear", "tips", "model", "effort", "backend", "login", "start"]) {
+      const text = command === "restart" ? "/restart full" : `/${command}`;
+      await fireEvent("message", { message: makeTelegramMessage({ ...address, text,
+        entities: [{ type: "bot_command", offset: 0, length: command.length + 1 }] }) });
+      expect(message).toHaveBeenLastCalledWith(expect.objectContaining({ text, chatId: "-1001234567890",
+        threadId: topic?.toString() }));
+    }
+    // Feed the adapter's own command objects through the command handlers to their place-recording boundaries.
+    const requestFullRestart = vi.fn();
+    const ctx = {
+      beginUpdateProgress: vi.fn(), updatePreflightGate: vi.fn(async () => "fixture stops before launch"),
+      requestFullRestart, adapter, dataDir: tmpDir, fleetConfig: { instances: { worker: {} } },
+      isFleetAdmin: () => true, hasFleetAdmins: () => true,
+      promptModelMenu: vi.fn(), promptEffortMenu: vi.fn(), promptClearConfirmation: vi.fn(),
+      runBackendCommand: vi.fn(), promptLoginBackends: vi.fn(), startLoginSession: vi.fn(),
+      cancelLoginSession: vi.fn(), showUpdateCard: vi.fn(() => null), promptTip: vi.fn(() => "posted"),
+    };
+    const dispatch = new TopicCommands(ctx as never);
+    const chat = String(address.chat.id);
+    const thread = topic?.toString();
+    vi.spyOn(adapter, "sendText").mockResolvedValue({ chatId: chat, threadId: thread, messageId: "8240" });
+    for (const [msg] of message.mock.calls) {
+      if (["/clear", "/model", "/effort", "/backend"].includes(msg.text)) {
+        expect(await dispatch.handleInstanceCommand(msg, "worker")).toBe(true);
+      } else if (["/tips", "/login", "/update", "/restart full"].includes(msg.text)) {
+        expect(await dispatch.handleGeneralCommand(msg)).toBe(true);
+      }
+    }
+    const update = message.mock.calls.map(([msg]) => msg).find(msg => msg.text === "/update");
+    expect(await dispatch.handleGeneralCommand({ ...update, text: "/update now" })).toBe(true);
+    expect(ctx.beginUpdateProgress).toHaveBeenCalledWith(adapter, chat, thread, "8240");
+    expect(requestFullRestart).toHaveBeenCalledWith(adapter, chat, thread, "8240");
+    expect(ctx.showUpdateCard).toHaveBeenCalledWith(expect.objectContaining({ chatId: chat, ...(thread ? { threadId: thread } : {}) }));
+    expect(ctx.promptTip).toHaveBeenCalledWith("general", adapter, chat, thread);
+    expect(ctx.promptLoginBackends).toHaveBeenCalledWith(expect.objectContaining({ chatId: chat, threadId: thread }));
+    expect(ctx.promptClearConfirmation).toHaveBeenCalledWith("worker", thread ?? chat, adapter, chat, thread);
+    for (const menu of [ctx.promptModelMenu, ctx.promptEffortMenu]) {
+      expect(menu).toHaveBeenCalledWith("worker", "42", thread ?? chat, adapter, chat, thread, adapter.id);
+    }
+    expect(ctx.runBackendCommand).toHaveBeenCalledWith("worker", "/backend", "42", thread ?? chat, adapter, chat, thread, adapter.id);
+    const id = "update-card:fixture:when-idle";
+    await fireEvent("callback_query:data", { callbackQuery: { id: "87654321", data: id,
+      from: { id: 42, first_name: "Tester" }, message: { ...address, message_id: 8240 } },
+      answerCallbackQuery: vi.fn().mockResolvedValue(true) });
+    expect(callback).toHaveBeenCalledWith(expect.objectContaining({ chatId: "-1001234567890",
+      threadId: topic?.toString(), messageId: "8240", callbackData: id }));
   });
 
   it("extracts threadId from message_thread_id", async () => {
