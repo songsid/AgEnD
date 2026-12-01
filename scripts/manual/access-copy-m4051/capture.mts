@@ -44,7 +44,13 @@ for (const named of [false, true]) {
         const want = named ? "publicWebPreviewHostname" : "publicPreviewNeedsFixed";
         const [sharing, overview, f] = [await tabOpen(page, "sharing"), await tabOpen(page, "overview"), await focused(page)];
         check(`${tag}: search (${how}) → Public & sharing, ${want} focused`, sharing && !overview && f === want, { sharing, overview, f });
-        if (how === "click") await page.screenshot({ path: name("1-search-preview") });
+        if (how === "click") {
+          await page.screenshot({ path: name("1-search-preview") });
+          // The same landing with the inner tabs in view: Public & sharing is the selected one.
+          await page.locator("#access-tab-sharing").scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+          check(`${tag}: Public & sharing is the selected inner tab`, (await page.locator("#access-tab-sharing").getAttribute("aria-selected")) === "true");
+          await page.screenshot({ path: name("1b-search-preview-tabs") });
+        }
       }
       if (!named) {
         const hint = await page.locator("#publicWebLink").locator("xpath=ancestor::label/following-sibling::p[1]").innerText();
@@ -54,6 +60,7 @@ for (const named of [false, true]) {
         await page.locator("#access-tab-overview").click(); await page.waitForTimeout(800);
         const ov = await page.locator("#accessOverview").innerText();
         check(`${tag}: Overview's public-link row says the same`, ov.includes(w.ovAdmin), ov.slice(0, 400));
+        await page.screenshot({ path: name("3-overview-tabs") });
         await page.locator("#ovEntry").scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
         await page.screenshot({ path: name("3-overview") });
         await page.locator("#access-tab-guests").click(); await page.waitForTimeout(800);
