@@ -127,6 +127,8 @@ In **Room settings**, a manager can give the room a purpose of up to 200 charact
 
 A manager can let members add their own shared agents. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
 
+![A room member choosing one of their own shared agents to add to the example room.](/AgEnD/assets/hub-rooms/member-picker.en.png)
+
 ## Work with a message
 
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
