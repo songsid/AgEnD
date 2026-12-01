@@ -20,5 +20,15 @@ Guests can use the agents and conversations you grant them. Check the current se
 - Pin a message you will need again. Use the chat activity display to follow a long-running reply; when delivery is uncertain, check its status before retrying. For a separate app window, install the dashboard through your browser. Change palette and sidebar preferences under **Settings → Look**.
 - Open **Fleet → Tasks**, filter the board or switch to the list, then open a card's full page. Read its goal, acceptance checklist and comments before claiming it. Put the result and any deliverable on the card, use a reply on the relevant comment, and inspect subtasks before closing the parent. **Insights** shows how work is distributed. Archive finished items when you want them out of the active view.
 - In **Settings → Notifications → Host monitoring**, enable **Monitor this computer** to see **Fleet → Host health**. Read the trend over time before acting on an alert. Enable **Include agent footprint** separately for process estimates. Turning monitoring off asks before deleting its history.
-- Open **Office** to inspect an agent or talk to it. Use its card to choose the conversation, and the office controls to move between offices. Read the preview before sharing a viewer link. To reuse an agent configuration, export or load its template and check the account, folder and tool set before starting the new agent.
+- Open **Office** to inspect an agent or talk to it. Use its card to choose the conversation, and the office controls to move between offices. Read the preview before sharing a viewer link. To reuse saved agent settings, open **Settings → Basic info → Agent instructions → Export**. On the destination agent choose **Load template** and review the changes. Set its account and working folder on that Fleet; these are excluded from the export.
 - **Settings → Chat & connections → Connect your app** copies a setup prompt for a local MCP app. Keep the Fleet running. The app can list agents, send messages, read replies and read the task board. Messages carry their app origin and cannot approve changes on the owner's behalf. To disconnect, remove the local server from the app.
+
+## Mark up an image, adjust the model or find an old reply
+
+Open an image in a Fleet chat and choose **Annotate**. Mark a detail with the pen, box, arrow or text tool. **Quote to agent** attaches a new PNG to a reply in the composer. Check it before sending. The original image stays intact. To quote a passage instead, select the text and choose **Quote**.
+
+Choose the model and effort control beside the composer to adjust this agent. Check the selection before sending the next message. If waking a paused agent fails, **Retry send** keeps the draft and files. A stopped agent needs to be started first.
+
+Scroll to the top of the conversation to load older messages. Archived buttons and polls remain readable. In **Settings → Web dashboard**, administrators can check the archived chat files limit. When storage reaches the limit, the oldest files are removed first.
+
+[What’s new in 2.4](../whats-new/) · [2.4.0 release notes](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.md) · [Installation and first steps](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.md)
