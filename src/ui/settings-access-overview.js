@@ -4,12 +4,12 @@
 // linked, never changed here) — then the other connections, each on its own page with its own disconnect or remove.
 // Every action here is an existing route asked again by the server: a sign-out is POST /ui/devices/signout (#3553).
 // The words are English and 繁體中文, as everything in src/ui (tests/i18n-ui-literals-2390.test.ts).
-import { html, useEffect, useState } from "/assets/app-html.js";
+import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Icon } from "/assets/ui-icons.js";
 import { navigate } from "/assets/app-nav.js";
-import { appStore, useStore } from "/assets/app-store.js";
+import { appStore, applyStatus, useStore } from "/assets/app-store.js";
 import { sectionPath } from "/assets/app-route.js";
 import { api } from "./settings-confirm.js";
 import { agoWords } from "./settings-devices.js";
@@ -117,11 +117,18 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
   const [note, setNote] = useState("");
   // M-4028: every read stands on its own — one that fails or is refused makes its own facts unknown, never another's,
   // and never a value ("0 signed in", "not set up", "off", "none"). The share count is a fact only when both lists answered.
+  // Prism on #4680: reads may overlap (Check again, a tab shown again, an action's re-read); only the newest one's answers
+  // are kept, so an older read finishing late never puts back a device the newer one saw signed out.
+  const loads = useRef(0);
   const load = async () => {
+    const gen = ++loads.current;
     const [d, o, os, ps, rt] = await Promise.all([
-      settle("/ui/devices", (b) => Array.isArray(b.devices)), settle("/ui/outside", (b) => typeof b === "object"),
+      settle("/ui/devices", (b) => Array.isArray(b.devices)),
+      // The owner facts are known only when the answer carries them (an empty or partial body is not "not set up, off").
+      settle("/ui/outside", (b) => !Array.isArray(b) && typeof b.enrolled === "boolean" && typeof b.strict === "boolean"),
       settle("/ui/office-share", (b) => Array.isArray(b.shares)), settle("/ui/page-share", (b) => Array.isArray(b.shares)),
       settle("/ui/runtimes", (b) => typeof b === "object")]);
+    if (gen !== loads.current) return;
     setDevices(d === UNKNOWN ? UNKNOWN : d.devices);
     setOutside(o);
     setShares(os === UNKNOWN || ps === UNKNOWN ? UNKNOWN : os.shares.length + ps.shares.length);
@@ -142,14 +149,29 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
     let r = null;
     try { r = await api("/ui/devices/signout", { method: "POST", body: JSON.stringify({ handle: d.handle }) }); } catch { /* no answer */ }
     setAsk(null);
-    if (!r) { setNote(to("signOutUnknown", d.label)); try { await load(); } finally { setBusy(false); } return; }
+    // No answer, or a success whose body did not arrive whole (not its { ok: true }): the outcome is unknown.
+    if (!r || (r.ok && !(r.body && r.body.ok === true))) { setNote(to("signOutUnknown", d.label)); try { await load(); } finally { setBusy(false); } return; }
     setBusy(false); setNote(r.ok ? to("signedOut", d.label) : (r.body && r.body.error) || `HTTP ${r.status}`);
     load();
   };
   // The link's state: the shell's status frame (every fleet; a tab from before S-120 has none — then /ui/outside's).
   const pub = web.public_link || {};
-  const framed = publicLink && publicLink.state !== "closed" && publicLink !== closedFrame ? { ...publicLink, quick: !pub.hostname } : null;
-  const link = framed || (out && out.link) || null;
+  // Prism on #4680: after a close whose answer never came, the frame this page held then is no evidence either way (it
+  // still says open). Until a newer frame arrives — the stream's, or the one re-read from /ui/poll — the link is unknown.
+  const [linkUnsure, setLinkUnsure] = useState(undefined);
+  const unsure = linkUnsure !== undefined && publicLink === linkUnsure;
+  const framed = !unsure && publicLink && publicLink.state !== "closed" && publicLink !== closedFrame ? { ...publicLink, quick: !pub.hostname } : null;
+  const link = unsure ? null : framed || (out && out.link) || null;
+  // No frame and no readable /ui/outside either: nothing says the link is closed.
+  const linkUnknown = unsure || (!publicLink && outside !== null && !isFact(outside));
+  /** The fleet's current status (GET /ui/poll with a cursor that is not one: the status only, no messages), applied as a frame. */
+  const recheckLink = async () => {
+    try {
+      const r = await api("/ui/poll?after=status");
+      if (r.ok && r.body && r.body.status && typeof r.body.status === "object" && Array.isArray(r.body.status.instances)
+        && r.body.status.publicLink && typeof r.body.status.publicLink.state === "string") applyStatus(r.body.status);
+    } catch { /* still unknown: Check again, or the next frame */ }
+  };
   // A web-only fleet's outside link is the owner's switch (#3008): closed there, not here (the route answers 409).
   const outsideOwned = !!(link && out && out.webOnly && out.outside);
   const closeLink = async () => {
@@ -158,8 +180,14 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
     let r = null;
     try { r = await api("/ui/public-link/close", { method: "POST", body: "{}" }); } catch { /* no answer */ }
     setAskClose(false);
-    // M-4026: no answer — not known whether it closed: say so and read its state again before anything else can start.
-    if (!r) { setLinkNote(to("closeUnknown")); try { await load(); } finally { setBusy(false); } return; }
+    // M-4026: no answer, or a success whose body did not arrive whole (not { closed } / { closing }) — not known whether it
+    // closed: say so, treat the frame held now as no evidence, and read the fleet's status again before anything can start.
+    const whole = r && r.ok && r.body && (typeof r.body.closed === "boolean" || r.body.closing === true);
+    if (!r || (r.ok && !whole)) {
+      setLinkNote(to("closeUnknown")); setLinkUnsure(seen);
+      try { await Promise.all([recheckLink(), load()]); } finally { setBusy(false); }
+      return;
+    }
     setBusy(false);
     if (r.ok && r.body && r.body.closed === true) setClosedFrame(seen);   // only a close that happened; a refusal changes nothing
     setLinkNote(r.ok ? to("closed") : r.body && r.body.error === "outside_link" ? to("outsideOwned") : to("closeFailed"));
@@ -167,8 +195,10 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
   };
   const anyUnknown = [devices, outside, shares].some((v) => v === UNKNOWN);
   const again = anyUnknown ? html`<button type="button" class="btn btn-sm s-ov-again" disabled=${busy} onClick=${() => load()}>${to("checkAgain")}</button>` : null;
-  const linkValue = link ? html`<span class="tag tag-ok">${to("linkOpen")}</span> ${link.quick ? to("linkQuick") : to("linkNamed", pub.hostname || "")} · ${link.noExpiry ? to("linkNoExpiry") : link.expiresAt ? to("linkLeft", leftWords(link.expiresAt - Date.now())) : ""}`
+  const linkValue = linkUnknown ? html`<span class="s-ov-unknown">${to("unknown")}</span>`
+    : link ? html`<span class="tag tag-ok">${to("linkOpen")}</span> ${link.quick ? to("linkQuick") : to("linkNamed", pub.hostname || "")} · ${link.noExpiry ? to("linkNoExpiry") : link.expiresAt ? to("linkLeft", leftWords(link.expiresAt - Date.now())) : ""}`
     : pub.allow_public === false ? to("linkNotAllowed") : pub.hostname ? `${to("linkClosed")} · ${to("linkNamed", pub.hostname)}` : to("linkClosed");
+  const linkAgain = unsure ? html`<button type="button" class="btn btn-sm s-ov-again" disabled=${busy} onClick=${async () => { setBusy(true); try { await recheckLink(); } finally { setBusy(false); } }}>${to("checkAgain")}</button>` : null;
   return html`<div class="s-ov" id="accessOverview">
     <div class="s-ov-grid">
       <section class="card s-ov-card s-ov-devices" id="ovDevices"><h3 class="s-ov-title"><${Icon} name="user" size=${18} />${to("devicesTitle")}</h3>
@@ -194,6 +224,7 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
             tone=${isFact(shares) && !shares ? "muted" : ""} />
         </dl>
         ${shares === UNKNOWN ? html`<div class="s-ov-actions">${again}</div>` : null}
+        ${linkAgain ? html`<div class="s-ov-actions">${linkAgain}</div>` : null}
         ${link && !overPublicLink ? outsideOwned
           ? html`<p class="note" id="ovOutsideOwned">${to("outsideOwned")} <${More} label=${to("goOwner")} onClick=${() => openTab("login", "outsideCard")} /></p>`
           : html`<div class="s-ov-actions"><button type="button" class="btn btn-sm btn-danger" id="ovCloseLink" disabled=${busy} onClick=${() => setAskClose(true)}>${to("closeNow")}</button></div>` : null}

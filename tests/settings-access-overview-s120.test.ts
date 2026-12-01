@@ -13,7 +13,10 @@ import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 
 let p: AppPage, O: any, store: any, i18n: any;
 let sent: Array<{ method: string; path: string; body: any }> = [];
-let answers: Record<string, { status: number; body: any } | "reject" | "hold"> = {};
+let answers: Record<string, { status: number; body: any } | "reject" | "hold" | "badjson" | "defer"> = {};
+// "defer": each call waits here until the test releases it with a body (in call order, per "METHOD path").
+let deferred: Record<string, Array<(body: any) => void>> = {};
+const release = (key: string, body: any) => { const r = (deferred[key] ?? []).shift(); if (!r) throw new Error(`nothing deferred for ${key}`); r(body); };
 let devices: any, outside: any;
 const realFetch = (globalThis as any).fetch;
 const now = Date.now(), m = 60_000;
@@ -33,6 +36,9 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
   // M-4026/M-4028: "reject" — the connection drops (fetch throws); "hold" — no answer yet.
   if (preset === "reject") throw new TypeError("Failed to fetch");
   if (preset === "hold") return new Promise(() => {});
+  // A 200 whose body never arrives whole (its JSON cannot be read).
+  if (preset === "badjson") return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } };
+  if (preset === "defer") return new Promise((resolve) => (deferred[`${method} ${path}`] ??= []).push((body: any) => resolve({ ok: true, status: 200, json: async () => body })));
   if (preset) return { ok: preset.status < 300, status: preset.status, json: async () => preset.body };
   const body = (() => {
     if (method !== "GET") return { ok: true, closed: true };
@@ -54,7 +60,7 @@ beforeAll(async () => {
 });
 afterAll(() => { p.restore(); (globalThis as any).fetch = realFetch; });
 beforeEach(() => {
-  sent = []; answers = {}; devices = CHAT_DEVICES;
+  sent = []; answers = {}; deferred = {}; devices = CHAT_DEVICES;
   outside = { webOnly: false, here: true, manage: true, strict: true, enrolled: true, enrolledAt: now - 86400_000, outside: false, pausedForMs: 0, link: null };
   store.appStore.set({ publicLink: null });
 });
@@ -319,15 +325,95 @@ describe("M-4026: an action whose answer never comes leaves the dialog usable an
     expect($("dialog")).toBeNull();
     expect(($('[data-ov-signout="d4d4d4d4d4d4d4d4"]') as any).disabled).toBe(true);
   });
-  it.each([["en", "No answer came back, so it isn't known whether the link closed. Its state has been read again."], ["zh-TW", "沒有收到回應，不確定連結是否已關閉。已重新讀取它的狀態。"]] as const)("Close the public link: the fetch rejects (%s) — the dialog closes, uncertain outcome, its state read again", async (lang, words) => {
+  // Prism on #4680: after a lost close answer the held "open" frame is no evidence; the fleet's status is read again
+  // (GET /ui/poll), and the link shows what that says — or unknown, never the stale "open" with Close enabled.
+  const pollStatus = (state: string) => ({ status: 200, body: { status: { instances: [], publicLink: state === "open" ? { state: "open", expiresAt: now + 3_600_000 } : { state } } } });
+  it.each([["en", "No answer came back, so it isn't known whether the link closed. Its state has been read again."], ["zh-TW", "沒有收到回應，不確定連結是否已關閉。已重新讀取它的狀態。"]] as const)("Close the public link: the fetch rejects (%s) — the dialog closes, uncertain outcome, the fleet's status read again (closed)", async (lang, words) => {
     store.appStore.set({ publicLink: { state: "open", expiresAt: now + 3_600_000 } });
     await mount(lang);
     $("#ovCloseLink").click(); await settle(3);
-    answers["POST /ui/public-link/close"] = "reject"; sent = [];
+    answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = pollStatus("closed"); sent = [];
     $("#ovCloseGo").click(); await settle(8);
     expect($("dialog")).toBeNull();
     expect(text($("#ovLinkNote"))).toBe(words);
-    expect(sent.some((x) => x.method === "GET" && x.path === "/ui/outside")).toBe(true);
+    expect(sent.some((x) => x.method === "GET" && x.path === "/ui/poll?after=status")).toBe(true);
+    expect($("#ovCloseLink"), "closed, per the fresh status").toBeNull();
+    expect(text($("#ovEntry"))).toContain(lang === "en" ? "Closed" : "已關閉");
+  });
+  it("…the re-read says still open: Close is offered again, from the fresh status, not the held frame", async () => {
+    const held = { state: "open", expiresAt: now + 3_600_000 };
+    store.appStore.set({ publicLink: held });
+    await mount("en");
+    $("#ovCloseLink").click(); await settle(3);
+    answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = pollStatus("open");
+    $("#ovCloseGo").click(); await settle(8);
+    expect(store.appStore.get().publicLink).not.toBe(held);
     expect(($("#ovCloseLink") as any).disabled).toBe(false);
+  });
+  it("…the re-read fails too: the link is unknown, no Close button, Check again reads it", async () => {
+    store.appStore.set({ publicLink: { state: "open", expiresAt: now + 3_600_000 } });
+    await mount("en");
+    $("#ovCloseLink").click(); await settle(3);
+    answers["POST /ui/public-link/close"] = "reject"; answers["GET /ui/poll?after=status"] = { status: 502, body: null };
+    $("#ovCloseGo").click(); await settle(8);
+    expect($("#ovCloseLink")).toBeNull();
+    expect(text($("#ovEntry"))).toContain("Couldn't check");
+    expect(text($("#ovEntry"))).not.toContain("Closed");
+    answers["GET /ui/poll?after=status"] = pollStatus("closed");
+    ([...$$("#ovEntry .s-ov-again")].pop() as any).click(); await settle(6);
+    expect(text($("#ovEntry"))).toContain("Closed");
+  });
+  it("no status frame and an unreadable /ui/outside: the link is unknown, not Closed", async () => {
+    answers["GET /ui/outside"] = { status: 502, body: null };
+    await mount("en");
+    const row = [...$$("#ovEntry .s-ov-row")].find((r: any) => /Public link/.test(text(r)));
+    expect(text(row)).toContain("Couldn't check");
+    expect(text(row)).not.toContain("Closed");
+  });
+  it("a close whose 200 body never arrives whole is uncertain: busy until the re-read answers", async () => {
+    store.appStore.set({ publicLink: { state: "open", expiresAt: now + 3_600_000 } });
+    await mount("en");
+    $("#ovCloseLink").click(); await settle(3);
+    answers["POST /ui/public-link/close"] = "badjson"; answers["GET /ui/poll?after=status"] = "defer";
+    $("#ovCloseGo").click(); await settle(6);
+    expect(text($("#ovLinkNote"))).toContain("isn't known whether the link closed");
+    expect(text($("#ovLinkNote"))).not.toBe("The public link is closed.");
+    expect(($('[data-ov-signout="b2b2b2b2b2b2b2b2"]') as any).disabled, "nothing starts before the re-read").toBe(true);
+    release("GET /ui/poll?after=status", pollStatus("closed").body); await settle(6);
+    expect(($('[data-ov-signout="b2b2b2b2b2b2b2b2"]') as any).disabled).toBe(false);
+  });
+  it("a sign-out whose 200 body never arrives whole is uncertain, not 'was signed out'; busy until the re-read answers", async () => {
+    await mount("en");
+    $('[data-ov-signout="b2b2b2b2b2b2b2b2"]').click(); await settle(3);
+    answers["POST /ui/devices/signout"] = "badjson"; answers["GET /ui/devices"] = "defer";
+    $("#ovSignOutGo").click(); await settle(6);
+    expect(text($('#ovDevices p[role="status"]'))).toBe("No answer came back, so it isn't known whether Safari on iPhone was signed out. The list has been read again.");
+    expect(($('[data-ov-signout="d4d4d4d4d4d4d4d4"]') as any).disabled).toBe(true);
+    release("GET /ui/devices", { devices: CHAT_DEVICES.filter((d) => d.handle !== "b2b2b2b2b2b2b2b2") }); await settle(6);
+    expect(($('[data-ov-signout="d4d4d4d4d4d4d4d4"]') as any).disabled).toBe(false);
+  });
+  it("an owner read that answers 200 with {} or [] is unknown, not 'Not set up' / 'Off'", async () => {
+    for (const body of [{}, []]) {
+      answers["GET /ui/outside"] = { status: 200, body };
+      await mount("en");
+      expect(text($("#ovTwoStep"))).toContain("Couldn't check");
+      expect(text($("#ovTwoStep"))).not.toMatch(/Not set up|\bOff\b/);
+      await p.unmount();
+    }
+  });
+  it("an older Check again that answers late never puts back a device the action's re-read saw signed out", async () => {
+    await mount("en");
+    answers["GET /ui/page-share"] = { status: 502, body: null }; await p.unmount(); await mount("en");   // a Check again to press
+    answers["GET /ui/devices"] = "defer";
+    ([...$$(".s-ov-again")][0] as any).click(); await settle(3);                        // read 1: its devices answer held
+    $('[data-ov-signout="b2b2b2b2b2b2b2b2"]').click(); await settle(3);
+    answers["POST /ui/devices/signout"] = "reject";
+    $("#ovSignOutGo").click(); await settle(3);                                        // read 2: the action's re-read
+    const gone = CHAT_DEVICES.filter((d) => d.handle !== "b2b2b2b2b2b2b2b2");
+    // Release the newer read first (the device is gone), then the older one (it still lists it).
+    deferred["GET /ui/devices"]!.reverse();
+    release("GET /ui/devices", { devices: gone }); await settle(6);
+    release("GET /ui/devices", { devices: CHAT_DEVICES }); await settle(6);
+    expect(row("b2b2b2b2b2b2b2b2"), "the older answer is not taken").toBeNull();
   });
 });
