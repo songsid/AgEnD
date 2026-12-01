@@ -1345,7 +1345,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // after it: leaving that field ends it, whatever came of it (WebKit 218983: one keyboard after the turn heals the view).
     // Never while a keyboard is held through the turn (its view is real) or before the new width has a tallest view.
     const STALE_MS = 700, KB_SEEN = "agend_kb_px";
-    let turned = false, focusedAt = 0, staleTimer = 0, facing = "", learned = null, lastKb = null;
+    let turned = false, focusedAt = 0, staleTimer = 0, facing = "", learned = null, settledKb = null, pendingKb = null;
     const ios = () => typeof navigator !== "undefined" && (/iP(hone|ad|od)/.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
     const standalone = () => (typeof navigator !== "undefined" && navigator.standalone === true)
       || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
@@ -1359,13 +1359,24 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       try { const v = JSON.parse(localStorage.getItem(KB_SEEN) || "{}"); learned = v && typeof v === "object" ? { ...v } : {}; } catch { learned = {}; }
       return learned;
     };
+    // Prism #4689: a keyboard is learned only once its reading has held DOWN_HOLD_MS at normal zoom — a closing keyboard's
+    // reading just before the field is left (the view half grown) is never kept.
+    const noteKb = (key, px) => {
+      const t = now();
+      if (pendingKb && t - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      if (!pendingKb || pendingKb.key !== key || Math.abs(pendingKb.px - px) > NUDGE_PX) pendingKb = { key, px, since: t };
+    };
     const keepKb = () => {
-      const last = lastKb; lastKb = null;
+      if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      const last = settledKb; settledKb = null; pendingKb = null;
       if (!last || Number(kbLearned()[last.key]) === last.px) return;
       learned[last.key] = last.px;
       try { localStorage.setItem(KB_SEEN, JSON.stringify(learned)); } catch { /* storage refused: kept in memory */ }
     };
-    const unreported = (typing) => turned && typing && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
+    // Still typing, for the stand-in: a field has the focus, or the focus is passing from one text field to another (its
+    // focusout came, its focusin not yet) — the keyboard stays up then (Prism #4689).
+    const typingOn = (typing) => typing || (focusedAt > 0 && !leaving);
+    const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
       && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX;
     /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
     const viewHeight = (typing) => {
@@ -1475,14 +1486,15 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       }
       if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);   // the view itself only when not typing
       // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
-      if (typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX) { turned = false; if (affected()) lastKb = { key: orientation(), px: Math.round(tallest - h) }; }
+      if (typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX) { turned = false; if (affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); }
       const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
         lowest = Math.min(lowest, h);
         if (!typing || h - lowest > KEYBOARD_MIN_PX) held = false;    // left the field, or the keyboard was put away
       }
       const was = shellStore.get().keyboard;
-      let up = held || keyboardUp(shown, tallest, typing);
+      // The stand-in stays up while the focus passes from one text field to another (typingOn: Prism #4689).
+      let up = held || keyboardUp(shown, tallest, typing || unreported(typing));
       if (!up && was && typing && h - upLowest <= KEYBOARD_MIN_PX) up = true;          // a bar's height, not the keyboard
       if (!up && was && typing) {                                                      // still in the field: "down" must hold
         if (!downSince) downSince = now();
@@ -1500,7 +1512,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
       // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
       if (e?.type === "focusin" && isTextEntry(e.target)) {
-        focusedAt = now();
+        // From one text field to another with the stand-in already up: it stays (the keyboard never went down).
+        if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
