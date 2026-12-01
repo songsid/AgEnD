@@ -56,6 +56,8 @@ linkRoomsU2Css();   // M-3127: the reaction chips and picker are drawn from hub-
  * a Hub page has no Fleet module to share it with.
  */
 const WIDE_KEY = "agend_hub_chat_wide";
+/** M-4023: how many pages of 50 a catch-up reads back to join what is held. */
+const CATCH_UP_PAGES = 10;
 export function hubChatWide() { try { return localStorage.getItem(WIDE_KEY) === "on"; } catch { return false; } }
 function setHubChatWide(on) { try { if (on) localStorage.setItem(WIDE_KEY, "on"); else localStorage.removeItem(WIDE_KEY); } catch { /* this tab only */ } }
 /** The Fleet chat's narrow screen (panel-chat.js narrowScreen): no 「全寬」 there — the column is the screen's already. */
@@ -279,15 +281,95 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     if (i >= 0 && st.messages[i].id.startsWith("local:")) st.messages[i] = m;
     else if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
   };
+  // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
+  // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
+  let liveTick = 0;
+  const rowAt = new Map();
+  const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
+  // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
+  // apart from whole rows: a page read before it takes everything else of the parent from the page (a reaction made while
+  // offline, say) and only `ask` from the stream; a page that brings the parent later (not loaded yet) takes it too.
+  const askAt = new Map(), liveAsk = new Map();
+  const liveParent = (parent) => {
+    if (!parent || typeof parent.id !== "string") return;
+    askAt.set(parent.id, ++liveTick); liveAsk.set(parent.id, parent.ask);
+    const p = st.messages.find((x) => x.id === parent.id); if (p) p.ask = parent.ask;
+  };
+  const sameRow = (x, m) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey);
+  /** What to keep of a page row `m` (read from `since`) next to the held copy `x`: the held row when the stream sent a
+   *  whole newer copy; else the page row over it (as upsert merges), with the stream's newer `ask` laid on top. */
+  const pageRow = (m, since, x) => {
+    if (x && !x.id.startsWith("local:") && rowAt.get(x.id) > since) return x;
+    let next = !x || x.id.startsWith("local:") ? m : (() => { const n = { ...x, ...m }; if (!("reactions" in m)) delete n.reactions; return n; })();
+    if (askAt.get(m.id) > since) next = { ...next, ask: liveAsk.get(m.id) };
+    return next;
+  };
+  /** A row from a page read that started at `since`. */
+  const fromPage = (m, since) => {
+    if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
+    const i = st.messages.findIndex((x) => sameRow(x, m));
+    const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
+    if (i >= 0) st.messages[i] = row; else st.messages.push(row);
+  };
   const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
   async function refresh() {
+    const since = liveTick;
     const [d, page] = await Promise.all([client.room(roomId), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     if (d.ok) st.detail = d; else st.error = d.code || "failed";
-    if (page.ok) { for (const m of page.messages || []) upsert(m); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
+    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
     else st.error = page.code || "failed";
     changed();
+    if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
     void readPins();
+  }
+  /**
+   * M-4023: catch up after the stream was away (it reconnected, or the page comes back to the foreground). Nothing sent
+   * meanwhile is replayed, so read the newest page — and older pages until one meets a message already held — and merge it
+   * in the room's order, each message once: a held one is updated in place, a missed one lands where the room has it.
+   * Messages that arrived on the stream while this read was out stay after it. More than CATCH_UP_PAGES pages missed: the
+   * held rows can't be joined to the new ones, so the thread restarts from the newest page (older ones load on scroll).
+   */
+  let catching = null, catchAgain = false, catchAfterLoad = false;
+  function catchUp() {
+    // Prism #4670 (1): the stream came back while the first page is still out — that page may predate what was missed.
+    if (st.live && !st.loaded) { catchAfterLoad = true; return Promise.resolve(); }
+    if (!st.live) return Promise.resolve();
+    if (catching) { catchAgain = true; return catching; }
+    catching = (async () => {
+      do {
+        catchAgain = false;
+        const since = liveTick;
+        const before = new Set(st.messages.map((m) => m.id));
+        const held = new Set(st.messages.filter((m) => !m.id.startsWith("local:")).map((m) => m.id));
+        let page = await client.roomMessages(roomId, { limit: 50 });
+        if (!st.live || !page.ok) return;
+        let fresh = page.messages || [], more = page.more === true;
+        // Nothing held (an empty room): the newest page is the thread; older ones load on scroll.
+        for (let n = 1; held.size && more && fresh.length && !fresh.some((m) => held.has(m.id)) && n < CATCH_UP_PAGES; n++) {
+          page = await client.roomMessages(roomId, { before: fresh[0].id, limit: 50 });
+          if (!st.live || !page.ok) return;
+          const known = new Set(fresh.map((m) => m.id));
+          fresh = [...(page.messages || []).filter((m) => !known.has(m.id)), ...fresh];
+          more = page.more === true;
+        }
+        const joined = !held.size || fresh.some((m) => held.has(m.id)) || !more;
+        const merged = fresh.map((m) => {
+          // M-4031: a whole live copy newer than this read stays; a live `ask` alone is laid over the page's row.
+          return pageRow(m, since, st.messages.find((y) => sameRow(y, m)));
+        });
+        const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
+        // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
+        // or still being sent: after it.
+        const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x)) : [];
+        const after = st.messages.filter((x) => (!before.has(x.id) || x.id.startsWith("local:")) && !inFresh(x));
+        st.messages = [...older, ...merged, ...after];
+        // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
+        if (!held.size) st.more = more; else if (!joined) st.more = true;
+        changed();
+      } while (catchAgain && st.live);
+    })().finally(() => { catching = null; });
+    return catching;
   }
   /** M-3340: my pins, read again (opening the room; my other tab or device changed them: pins.changed). A group room only. */
   async function readPins() {
@@ -303,8 +385,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     client, entries: () => st.view, refresh: () => refresh(), changed: () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } },
   });
   const unsubscribe = typeof client.subscribeRooms === "function" ? client.subscribeRooms({
-    "message.added": on((d) => upsert(d.message)),
-    "message.updated": on((d) => { upsert(d.message); if (d.parent) { const p = st.messages.find((x) => x.id === d.parent.id); if (p) p.ask = d.parent.ask; } }),
+    "message.added": on((d) => live(d.message)),
+    "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
     "presence.changed": on((d) => { const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
@@ -312,6 +394,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
     "room.changed": on((d) => { if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
+    // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
+    reconnected: () => { void catchUp(); },
   }) : () => {};
   /** One page older than what is held (the server's `before=`). False when there was nothing to fetch. */
   async function older() {
@@ -423,7 +507,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       return r;
     },
     markRead() { const last = st.messages.at(-1); return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
-    refresh, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
+    refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
     stop() { st.live = false; subs.clear(); unsubscribe(); actions.stop(); },
   };
 }
@@ -592,7 +676,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   useEffect(() => { if (store.loaded() && shown()) void store.markRead(); }, [store.loaded(), newest]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
-    const onVisible = () => { if (store.loaded() && shown()) void store.markRead(); };
+    // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
+    const onVisible = () => { if (store.loaded() && shown()) void store.catchUp().then(() => { if (shown()) void store.markRead(); }); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [store]);
