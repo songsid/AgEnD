@@ -64,7 +64,7 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 
 ## AgEnD Hub（實驗性）
 
-Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓同事跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。用 AD 帳號或加入碼加入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
+Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓成員跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。即使有加入碼，每個人仍須用自己的組織帳號登入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
 
 ## 按鈕、投票與貼圖
 
