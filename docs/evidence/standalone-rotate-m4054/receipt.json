@@ -1,0 +1,392 @@
+{
+  "sourceHead": "7da5a59d72d07a978c45b6cb551a79cef893506a",
+  "dirty": [],
+  "engine": "chromium",
+  "baseline": false,
+  "checks": [
+    {
+      "name": "phone-light-en home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari portrait: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari portrait: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari portrait: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari landscape: the long draft's box is inside the view above the keyboard, and scrolls",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari landscape: nothing above the box scrolled to show it (the header stays in view)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari landscape: a drag in the box scrolls the draft toward its start; the page stays",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: no page errors",
+      "ok": true
+    }
+  ]
+}
