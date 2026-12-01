@@ -119,6 +119,7 @@ try {
       await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
       await p.waitForTimeout(250);
       const afterArrow = await chosen();
+      await shot("2-ime-arrowdown");                               // the IME's ArrowDown: before, the menu's highlight moves
       await p.evaluate(() => {
         const el = document.querySelector(".hub-room-page textarea") as HTMLTextAreaElement;
         el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: false, bubbles: true, cancelable: true }));
@@ -127,7 +128,7 @@ try {
       const during = { value: await box2.inputValue(), now: await chosen() };
       if (when === "before") check(`${tag}: the IME's ArrowDown or 229 Enter moved the highlight or picked a member (the bug)`, afterArrow !== first || during.now !== first, { first, afterArrow, during });
       else check(`${tag}: composing "${comp.text}": the text stays and ${first} stays highlighted through the IME's keys`, afterArrow === first && during.now === first && during.value.includes(comp.text), { first, afterArrow, during });
-      await shot("2-ime-composing");
+      await shot("3-ime-229-enter");
       if (when === "after") {
         // The IME commits; the menu now narrows to the member, and a plain Enter picks the one intended.
         await cdp.send("Input.insertText", { text: comp.text });
@@ -140,7 +141,7 @@ try {
         await p.waitForTimeout(300);
         const picked = await box2.inputValue();
         check(`${tag}: …and Enter picks the member it highlights (${menu.on})`, picked === `${menu.on} `, { picked, menu });
-        await shot("3-picked");
+        await shot("4-picked");
       }
       check(`${tag}: no page errors`, errors.length === 0, errors);
       await context.close();
