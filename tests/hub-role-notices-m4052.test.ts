@@ -29,3 +29,23 @@ it.each(["en","zh-TW"])("an administrator's failed read retries inside the role 
  expect(c.roleNotices).toHaveBeenCalledTimes(2);
  expect(section.querySelector('[role="alert"]')).toBeNull();
 });
+
+it("Retry while an acknowledgement is pending: the new read owns the section and the next acknowledgement works",async()=>{
+ const p=page({storage:{agend_lang:"en"}});pages.push(p);words.setLang("en",{store:false});
+ let release!:(v:any)=>void;const held=new Promise(r=>{release=r;});
+ const rows=[{id:"n1",body:{kind:"roles-available"}},{id:"n2",body:{kind:"other"}}];
+ const c=client({roleNotices:vi.fn(async()=>({ok:true,notices:rows})),
+  acknowledgeRoleNotice:vi.fn().mockResolvedValueOnce({ok:false}).mockImplementationOnce(()=>held).mockResolvedValue({ok:true})});
+ await p.mount(h(ui.RoleNotices,{client:c}));await settle(20);
+ const acks=()=>[...p.root.querySelectorAll("article button")] as any[];
+ fire(acks()[0],"click");await settle(20);                                     // fails: error + Retry, both visible
+ const retry=()=>[...p.root.querySelectorAll("button")].find((b:any)=>b.textContent===words.t("hubRole.retry")) as any;
+ expect(retry()).toBeTruthy();
+ fire(acks()[0],"click");await settle(5);                                      // held
+ fire(retry(),"click");await settle(20);                                       // the read takes over
+ release({ok:true});await settle(20);
+ expect(acks().every(b=>!b.disabled)).toBe(true);
+ fire(acks()[0],"click");await settle(20);
+ expect(c.acknowledgeRoleNotice).toHaveBeenCalledTimes(3);
+ expect(acks()).toHaveLength(1);
+});

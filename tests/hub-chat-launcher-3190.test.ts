@@ -243,3 +243,26 @@ describe("M-4052: New chat with nothing shared to ask", () => {
     } finally { restore(); }
   });
 });
+
+describe("M-4052 (Prism on #4687): View my rooms always lands on a room", () => {
+  it("from New chat and again from the home route, focus moves to my newest room's row", async () => {
+    const { pg, restore } = await hubAt("/ui/hub?view=new");
+    try {
+      const btn = () => pg.root.querySelector('[data-launch="my-rooms"]') as any;
+      await until(() => btn());
+      const newest = btn() && (pg.root.querySelector(".hub-rooms > [data-room] > a") as any);
+      expect(newest).toBeTruthy();
+      fire(btn(), "click"); await settle(10);
+      const focused = () => pg.document.activeElement as any;
+      await until(() => focused()?.parentElement?.getAttribute?.("data-room"));
+      const roomId = focused().parentElement.getAttribute("data-room");
+      expect(focused().tagName.toLowerCase()).toBe("a");
+      pg.document.activeElement = pg.document.body;
+      if (btn()) {                                                            // the home route still draws the launcher (wide screen)
+        fire(btn(), "click"); await settle(10);
+        await until(() => focused()?.parentElement?.getAttribute?.("data-room"));
+        expect(focused().parentElement.getAttribute("data-room")).toBe(roomId);
+      }
+    } finally { restore(); }
+  });
+});

@@ -60,10 +60,11 @@ export function InvitationsList({ client = hubClient(), heading = true, emptySta
 function LegacyInvitationsList({ client, heading, onState }) {   // onOpenRoom: not used — the owner is not a member of the inviting room
   const { list, error, reload, answer } = useInvitations(client);
   const [busy, setBusy] = useState(null), [note, setNote] = useState(null), inflight = useRef(false);
-  const state = error && !list ? "error" : !list ? "loading" : list.length ? "some" : "empty";
+  // A failed read wins over an older list (Prism on #4687): rows already read stay, but never "none" and never without Retry.
+  const state = error ? "error" : !list ? "loading" : list.length ? "some" : "empty";
   useEffect(() => { onState?.(state); }, [state]);
-  if (error && !list) return html`<p class="note hub-invitations-error" role="alert">${hi("loadFailed")} <button type="button" class="btn btn-link" onClick=${() => { void reload(); }}>${hi("retry")}</button></p>`;
-  if (!list?.length) return note ? html`<p class="note" role="status">${note.text}</p>` : null;
+  const failed = error ? html`<p class="note hub-invitations-error" role="alert">${hi("loadFailed")} <button type="button" class="btn btn-link" onClick=${() => { void reload(); }}>${hi("retry")}</button></p>` : null;
+  if (!list?.length) return failed || (note ? html`<p class="note" role="status">${note.text}</p>` : null);
   const act = async (item, accept) => {
     if (inflight.current) return; // one answer at a time, even before the disabled buttons are drawn
     inflight.current = true; setBusy(item.id); setNote(null);
@@ -84,6 +85,7 @@ function LegacyInvitationsList({ client, heading, onState }) {   // onOpenRoom: 
       </div>
     </article>`)}
     ${note && !list.some(x => x.id === note.id) ? html`<p class="note" role="status">${note.text}</p>` : null}
+    ${failed}
   </section>`;
 }
 

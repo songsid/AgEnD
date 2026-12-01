@@ -211,3 +211,29 @@ describe("the Invitations page when there are none (M-4052)", () => {
     expect(emptyBox(pg)).toBeNull();
   });
 });
+
+describe("M-4052 (Prism on #4687): a failed refresh is never \"none\"", () => {
+  const emptyBox = (pg: AppPage) => pg.root.querySelector(".hub-invitations-empty");
+  it("empty, then a refresh fails: Retry shows and no empty state; Retry brings the new invitation", async () => {
+    let failing = false;
+    const { pg, client, fx } = await fixture("en", (path, init) => failing && path === "/hub/v1/invitations" && (init.method ?? "GET") === "GET" ? { status: 500, body: {} } : null);
+    const first = fx.invitations.splice(0);
+    await pg.mount(h(inv.InvitationsList, { client, heading: false, emptyState: true })); await settle(20);
+    expect(emptyBox(pg)).toBeTruthy();
+    failing = true; fx.emit("invitation.changed", {}); await settle(20);
+    expect(emptyBox(pg)).toBeNull();
+    expect(pg.root.querySelector("[role=alert]").textContent).toContain("Invitations could not be loaded.");
+    failing = false; fx.invitations.push(...first);
+    fire(button(pg, "Try again"), "click"); await settle(20);
+    expect(pg.root.querySelector(".hub-invitation")).toBeTruthy(); expect(pg.root.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("rows already read stay when a refresh fails, with Retry beside them", async () => {
+    let failing = false;
+    const { pg, client, fx } = await fixture("en", (path, init) => failing && path === "/hub/v1/invitations" && (init.method ?? "GET") === "GET" ? { status: 500, body: {} } : null);
+    await pg.mount(h(inv.InvitationsList, { client, heading: false, emptyState: true })); await settle(20);
+    failing = true; fx.emit("invitation.changed", {}); await settle(20);
+    expect(pg.root.querySelector(".hub-invitation")).toBeTruthy();
+    expect(button(pg, "Try again")).toBeTruthy(); expect(emptyBox(pg)).toBeNull();
+  });
+});

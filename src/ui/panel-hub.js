@@ -694,6 +694,21 @@ function HubChats() {
  * room's members); a row opens (or reopens) its chat or room. With no agent shared directly, a compact card says the next step.
  * On a Hub with group permissions the welcome's frame adds its notes and the Fleet status line (hub-welcome.js).
  */
+/** M-4052 (Prism on #4687): "View my rooms" goes to the room list — a phone's own page, but on a wide screen the home route
+ *  is this launcher again and the list is the sidebar's. So after the route settles, focus my newest room's row wherever it
+ *  shows (the phone's list, or the sidebar, opened first when it is a closed drawer), so the action always lands somewhere. */
+export function focusMyRooms(roomId, tries = 6) {
+  if (!roomId) return;
+  const shown = (el) => !!el && (typeof el.getClientRects !== "function" || el.getClientRects().length > 0);
+  const step = (left) => setTimeout(() => {
+    const row = [...document.querySelectorAll(".hub-rooms > [data-room] > a")].find((a) => a.parentElement.getAttribute("data-room") === roomId && shown(a));
+    if (row) { row.focus(); row.scrollIntoView?.({ block: "nearest" }); return; }
+    const open = document.getElementById("sbOpen");
+    if (left === tries && shown(open) && open.tagName === "BUTTON") open.click();
+    if (left > 0) step(left - 1);
+  }, 40);
+  step(tries);
+}
 function ChatLauncher() {
   const s = useSession(), rs = useRooms();
   const [cat, reloadCat] = useRead(() => hubClient().catalog());
@@ -743,7 +758,7 @@ function ChatLauncher() {
        rooms first (the list — a phone's own page). The owner grants access; sharing one's own agent is a quiet link after. */ ""}
     ${cat && !cat.error && !askable.length ? html`<section class="hub-launch-empty" data-launch="none-shared"><strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
       <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>
-      <div class="hub-launch-actions">${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
+      <div class="hub-launch-actions">${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
         ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
         <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null}
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
