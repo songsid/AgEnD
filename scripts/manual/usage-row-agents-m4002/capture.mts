@@ -65,6 +65,9 @@ try {
     // Desktop: the usage rail beside the chat (as the user keeps it); a phone: the agent's ⋯ sheet → Usage.
     const { ctx, page, csp } = await fx.page(c, { path: "/ui/chat/web-dev", prefs: { "usage.compact": true }, storage: { agend_usage_rail: desk ? "1" : "0" } });
     const name = (s: string) => shotPath(SMOKE, c, s);
+    // Close an open bubble as the device would: Escape on a desktop; on a phone a tap elsewhere in the panel (a key press
+    // would put Chromium in keyboard modality, and the next tap's focus would draw the keyboard's ring — never on a phone).
+    const closeTip = async () => { if (desk) await page.keyboard.press("Escape"); else await page.locator("dialog[open] .dlg-title").first().tap(); await page.waitForTimeout(150); };
     if (!desk) {
       await page.locator(".chat-sheet-more").first().tap();
       await page.locator(".chat-sheet-tile", { hasText: c.lang === "en" ? "Usage" : "用量" }).tap();
@@ -102,7 +105,7 @@ try {
     await page.screenshot({ path: name("open"), fullPage: false });
     {
       // The default sign-in's row (General and the ClassicBot rooms) and an unused one.
-      await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+      await closeTip();
       const def = page.locator(".u-crow", { has: page.locator(".u-crow-name", { hasText: c.lang === "en" ? /^default$/ : /^預設$/ }) }).first();
       const dbtn = def.locator(".u-agents-tip .info-tip-btn");
       if (desk) await dbtn.hover(); else await dbtn.tap();
@@ -119,7 +122,7 @@ try {
     const full = page.viewportSize()!;
     await page.setViewportSize({ width: full.width, height: desk ? 460 : 560 }); await page.waitForTimeout(300);
     for (const edge of ["end", "start"] as const) {
-      await page.keyboard.press("Escape"); await page.mouse.move(1, 1); await page.waitForTimeout(150);   // the pointer off every ⓘ: the next hover is a new one
+      await closeTip(); if (desk) await page.mouse.move(1, 1);   // the pointer off every ⓘ: the next hover is a new one
       const crowd = page.locator(".u-crow", { has: page.locator(".u-crow-name", { hasText: /^crowd$/ }) }).first();
       await crowd.evaluate((r, block) => r.scrollIntoView({ block }), edge); await page.waitForTimeout(250);
       const cbtn = crowd.locator(".u-agents-tip .info-tip-btn");
@@ -141,6 +144,7 @@ try {
       check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): the bubble is shown, ${edge === "end" ? "above" : "below"} the row, inside the window`,
         fit.shown && fit.inView && fit.side === (edge === "end" ? "above" : "below"), fit);
       check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): twelve names and "3 more"`, fit.rows === 12 && /3/.test(fit.more), fit);
+      if (!desk) check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): a tap draws no keyboard focus ring`, !fit.focusVisible, fit);
       check(`${c.device}-${c.theme}-${c.lang}: crowd (${edge}): bounded ⇔ the fade cue`, fit.capped === fit.bounded && fit.fade === fit.bounded, fit);
       await page.screenshot({ path: name(`crowd-${edge === "end" ? "bottom" : "top"}-open`), fullPage: false });
       if (fit.bounded) {
