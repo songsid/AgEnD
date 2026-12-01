@@ -1,0 +1,200 @@
+{
+  "sourceHead": "cde5a3db5c23753c7f9b810f85b2d34f8b7cd02b",
+  "dirty": [],
+  "engine": "chromium",
+  "baseline": false,
+  "checks": [
+    {
+      "name": "phone-light-en home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en safari: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW safari: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en safari: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW home-screen: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: the app mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: before the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: after the turn the composer is above the keyboard",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: the header stays at the top",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: keyboard away — the composer back at the bottom",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW safari: no page errors",
+      "ok": true
+    }
+  ]
+}
