@@ -22776,6 +22776,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
+   * M-4002: the status frame's `credential_profile` for one instance — or nothing, never a failed frame, when the account
+   * cannot be worked out (the page then lists no agents for that row's login, as for an older fleet).
+   */
+  private statusCredentialProfile(name: string, backend: string): { credential_profile?: string | null } {
+    try { return { credential_profile: this.credentialProfileLabel(name, backend) }; } catch { return {}; }
+  }
+
+  /**
    * #1699: the claude config dir an instance's CLI uses — its credential profile's, else exactly as before
    * (CLAUDE_CONFIG_DIR or ~/.claude).
    */
@@ -35687,7 +35695,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         // M-4002: the account it signs in with, as list_instances says it (a profile, "default", "invalid", or null where the
         // backend has none): the usage panel lists each login's agents from this. A Windows agent's login is on its own
         // computer, never a row of this host's usage, so it has none here. A guest's frame never carries it.
-        ...(isWindowsInstance(nativeConfig) ? {} : { credential_profile: this.credentialProfileLabel(name, backend) }),
+        ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an
