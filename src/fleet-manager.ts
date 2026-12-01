@@ -31728,7 +31728,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await origin.complete(t("classic.mode_menu_failed"));
       return;
     }
-    const nonce = randomBytes(6).toString("hex");
+    // M-4008: 32 hex, the nonce prompt button shape (`<prefix>:<32 hex>:<action>`). The Discord adapter lets a button from
+    // outside the primary guild — a new channel of a secondary guild, where /start runs — through only in that shape; a
+    // 12-hex id was dropped at ingress, so neither choice created the room. The pending menu's own checks are unchanged.
+    const nonce = randomBytes(16).toString("hex");
     const restrictedChoice: Choice = {
       id: `${CLASSIC_MODE_CALLBACK_PREFIX}${nonce}:restricted`,
       label: t("classic.mode_restricted"),
@@ -31767,7 +31770,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** Consume a mode click. A Free click from anyone else is ignored and the menu stays up. */
   private async handleClassicModeSelection(data: AdapterCallbackData): Promise<boolean> {
     if (!data.callbackData.startsWith(CLASSIC_MODE_CALLBACK_PREFIX)) return false;
-    const match = data.callbackData.match(/^classic-mode:([0-9a-f]+):(restricted|free)$/);
+    const match = data.callbackData.match(/^classic-mode:([0-9a-f]{32}):(restricted|free)$/);
     if (!match) return true;
     const pending = this.pendingClassicStarts.get(match[1]);
     if (!pending || pending.phase !== "mode") return true;
