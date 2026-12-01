@@ -36,18 +36,18 @@ describe("company join UI", () => {
   });
   it("opening Settings or a prefilled link never starts a join", async () => {
     fetcher(() => ({ ok: true, operation: null })); const p = await mount(fleet.CompanyJoinSettings);
-    expect(p.root.textContent).toContain("Enter the Hub address, or paste what your Hub administrator sent you."); expect(p.root.querySelector("#hubCompanyAddress")).not.toBeNull(); expect(button(p, "Sign in with company account")).toBeTruthy();
+    expect(p.root.textContent).toContain("Enter the Hub address, or paste what your Hub administrator sent you."); expect(p.root.querySelector("#hubCompanyAddress")).not.toBeNull(); expect(button(p, "Sign in with organization account")).toBeTruthy();
     expect(calls.every(c => !c.init.method || c.init.method === "GET")).toBe(true);
   });
   it("M-2921: one input — Start waits for the Hub's read-only probe; the line names the Hub and this computer; no Fleet name field until 改名", async () => {
     fetcher(path => path.endsWith("/probe") ? { ok: true, hubName: "Acme Hub", webOrigin: "https://hub.example.test", companyJoin: true, identity: "new", separateHosts: true, suggestedLabel: "build-box", features: [] } : { ok: true, operation: null });
     const p = await mount(fleet.CompanyJoinSettings);
     expect(p.root.querySelector("#hubCompanyFleetName")).toBeNull();
-    expect(button(p, "Sign in with company account").disabled).toBe(true);
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);
     const address = p.root.querySelector("#hubCompanyAddress"); address.value = "hub.example.test"; fire(address, "input"); await settle(4); fire(address, "blur"); await settle(8);
     expect(calls.filter(c => c.path.endsWith("/probe")).map(c => JSON.parse(c.init.body))).toEqual([{ address: "https://hub.example.test" }]);
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("Found \u201cAcme Hub\u201d. This Fleet will appear as \u201cbuild-box\u201d.");
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
     fire(button(p, "Rename"), "click"); await settle(4);
     const name = p.root.querySelector("#hubCompanyFleetName"); expect(name.getAttribute("placeholder")).toBe("build-box");
     name.value = "QA"; fire(name, "input"); await settle(4);
@@ -63,7 +63,7 @@ describe("company join UI", () => {
     fire(address, "blur"); await settle(8);                                                  // the Hub is found (cleared)
     // A real click: mousedown blurs the input, the page re-renders, then the click submits the form.
     fire(address, "blur"); await settle(1);
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
     fire(p.root.querySelector(".hub-join-one"), "submit"); await settle(8);
     expect(calls.filter(c => c.path.endsWith("/probe"))).toHaveLength(1);
     expect(calls.filter(c => c.path.endsWith("/start"))).toHaveLength(1);
@@ -83,11 +83,11 @@ describe("company join UI", () => {
     fetcher(path => path.endsWith("/probe") ? new Promise(r => { answer = r; }) : { ok: true, operation: null });
     const p = await mount(fleet.CompanyJoinSettings);
     const address = p.root.querySelector("#hubCompanyAddress"); address.value = "hub.example.test"; fire(address, "input"); await settle(4);
-    expect(button(p, "Sign in with company account").disabled).toBe(true);                // typed, not yet probed
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);                // typed, not yet probed
     fire(address, "blur"); await settle(6);
-    expect(button(p, "Sign in with company account").disabled).toBe(true);                // probing
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);                // probing
     answer({ ok: false }); await settle(8);                                                  // no reason: the probe could not answer
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
   });
   it("#3675 r1 P2: the same address is looked up again — after it could not be reached, the next blur asks again and the Hub is found", async () => {
     const answers = [{ ok: false, reason: "unreachable" }, { ok: true, hubName: "Acme Hub", webOrigin: "https://hub.example.test", companyJoin: true, identity: "new", separateHosts: true, suggestedLabel: "box" }];
@@ -95,11 +95,11 @@ describe("company join UI", () => {
     const p = await mount(fleet.CompanyJoinSettings);
     const address = p.root.querySelector("#hubCompanyAddress"); address.value = "hub.example.test"; fire(address, "input"); await settle(4); fire(address, "blur"); await settle(8);
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("cannot be reached");
-    expect(button(p, "Sign in with company account").disabled).toBe(true);
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);
     fire(address, "blur"); await settle(8);                                                  // the network is back: same address, asked again
     expect(calls.filter(c => c.path.endsWith("/probe"))).toHaveLength(2);
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("Found \u201cAcme Hub\u201d");
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
   });
   it("#3675 r1 P2: after the saved identity is replaced, the same address is looked up again (no stale E8)", async () => {
     let identity = "changed";
@@ -112,7 +112,7 @@ describe("company join UI", () => {
     expect(calls.filter(c => c.path.endsWith("/repair-trust"))).toHaveLength(1);
     expect(calls.filter(c => c.path.endsWith("/probe"))).toHaveLength(2);
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("Found \u201cAcme Hub\u201d");
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
   });
   it("#3675 r2 P2: a look held from before the repair answers late with the old identity — retired; the fresh look after the repair stands", async () => {
     const ok = (identity: string) => ({ ok: true, hubName: "Acme Hub", webOrigin: "https://hub.example.test", companyJoin: true, identity, separateHosts: true, suggestedLabel: "box" });
@@ -127,7 +127,7 @@ describe("company join UI", () => {
     expect(calls.filter(c => c.path.endsWith("/probe"))).toHaveLength(3);
     held[0](ok("changed")); await settle(10);                                               // the held, older look answers late
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("Found \u201cAcme Hub\u201d");
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
   });
   it("#3675 r2 P2: a repair of A that finishes after the input moved to B (already found) never looks A up again nor disables B", async () => {
     const ok = (identity: string, webOrigin: string) => ({ ok: true, hubName: webOrigin.includes("b.") ? "B Hub" : "A Hub", webOrigin, companyJoin: true, identity, separateHosts: true, suggestedLabel: "box" });
@@ -143,7 +143,7 @@ describe("company join UI", () => {
     release({ ok: true }); await settle(20);
     expect(calls.filter(c => c.path.endsWith("/probe"))).toHaveLength(looks);              // A is not looked up again
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain("Found \u201cB Hub\u201d");
-    expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(button(p, "Sign in with organization account").disabled).toBe(false);
   });
   it.each([
     ["http://hub.example.test", "A Hub address must use https."],
@@ -153,21 +153,21 @@ describe("company join UI", () => {
     fetcher(() => ({ ok: true, operation: null })); const p = await mount(fleet.CompanyJoinSettings);
     const address = p.root.querySelector("#hubCompanyAddress"); address.value = typed; fire(address, "input"); await settle(4); fire(address, "blur"); await settle(6);
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain(message);
-    expect(button(p, "Sign in with company account").disabled).toBe(true);
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);
     expect(calls.some(c => c.path.endsWith("/probe"))).toBe(false);
   });
   it.each([
     [{ ok: false, reason: "unreachable" }, "hub.example.test cannot be reached."],
     [{ ok: false, reason: "certificate" }, "does not trust hub.example.test's certificate"],
     [{ ok: false, reason: "not-hub" }, "hub.example.test is not an AgEnD Hub."],
-    [{ ok: true, hubName: "Acme Hub", companyJoin: false, identity: "new", separateHosts: true, suggestedLabel: "x" }, "\u201cAcme Hub\u201d does not accept company-account connections yet."],
+    [{ ok: true, hubName: "Acme Hub", companyJoin: false, identity: "new", separateHosts: true, suggestedLabel: "x" }, "\u201cAcme Hub\u201d does not accept organization-account connections yet."],
     [{ ok: true, hubName: "Acme Hub", companyJoin: true, identity: "new", separateHosts: false, suggestedLabel: "x" }, "need different host names"],
     [{ ok: true, hubName: null, companyJoin: true, identity: "changed", separateHosts: true, suggestedLabel: "x" }, "\u201chub.example.test\u201d presents a different identity"],
   ])("M-2921: the probe's answer %j shows its message (E3–E8) and keeps Start off", async (answer, message) => {
     fetcher(path => path.endsWith("/probe") ? answer : { ok: true, operation: null }); const p = await mount(fleet.CompanyJoinSettings);
     const address = p.root.querySelector("#hubCompanyAddress"); address.value = "https://hub.example.test"; fire(address, "input"); await settle(4); fire(address, "blur"); await settle(8);
     expect(p.root.querySelector("#hubCompanyLine").textContent).toContain(message);
-    expect(button(p, "Sign in with company account").disabled).toBe(true);
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);
   });
   it("the distributed public link provides in-surface navigation, without sign-in or an enrollment action", async () => {
     fetcher(() => { throw Error("No request expected"); });
