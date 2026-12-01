@@ -1,0 +1,39 @@
+
+  master /t/work-1.0.97-120/repo                                                         ◆ 1 │ 13 / 256k │ [Dashboard]
+
+     ▾ Subagents 1
+     ⋅ Subagent Slow sample task                                                                grok-mock 23s [↗][✗]
+
+
+     ❯ next sample message                                                                                   1:08 PM
+
+
+     mock reply r2                                                                                           1:08 PM
+
+     Worked for 0.1s · 1 subagent still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ◉ 1 subagent still running
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰───────────────────────────────────────────────────────────────────────────────────── grok-mock · always-approve ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts
