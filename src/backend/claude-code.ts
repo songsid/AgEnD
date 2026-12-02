@@ -2223,6 +2223,24 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     };
   }
 
+  /**
+   * M-4087: every launch writes its own `claude-credential-<uuid>.json` launch spec (references only, no credential
+   * value), and only a full stop removed the current one, so each wake or respawn left one behind. Once the new launch's
+   * window is up (the previous CLI is gone: killed by respawn-window -k, or a crashed pane), every other spec in the
+   * instance folder goes, leftovers from earlier daemons included (and a write's `.tmp`); this launch's own spec stays.
+   */
+  launchSpawned(): void {
+    const keep = this.managedLaunch?.path;
+    let names: string[];
+    try { names = readdirSync(this.instanceDir); } catch { return; }
+    for (const name of names) {
+      if (!/^claude-credential-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json(?:\.tmp)?$/.test(name)) continue;
+      const path = join(this.instanceDir, name);
+      if (path === keep) continue;
+      try { unlinkSync(path); } catch { /* gone, or not ours to remove: the next launch tries again */ }
+    }
+  }
+
   cleanup(_config: CliBackendConfig): void {
     // The CLI is gone before cleanup, so its helper reference can no longer be used.
     if (this.managedLaunch) { try { unlinkSync(this.managedLaunch.path); } catch { /* metadata-only orphan */ } this.managedLaunch = undefined; }
