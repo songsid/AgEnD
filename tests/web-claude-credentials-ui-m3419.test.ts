@@ -44,7 +44,7 @@ it.each(["en", "zh-TW"])("shows one saved status and one completion action for e
   expect(p.root.querySelectorAll('[role="status"]')).toHaveLength(1);
   expect(text()).toContain(language === "en" ? "first successful model request" : "第一次成功的模型請求");
   expect(text().includes("2026")).toBe(method === "oauth");
-  expect(text().includes(language === "en" ? "one year from creation" : "自建立日起有效一年")).toBe(method === "oauth");
+  expect(text().includes(language === "en" ? "one year from creation" : "。setup-token 通常自建立之日起有效一年")).toBe(method === "oauth");
   expect(p.root.querySelector("#claudeCredentialSecret")).toBeFalsy();
   fire(button(language === "en" ? "Done" : "完成"), "click");
   expect(closed).toBe(true);

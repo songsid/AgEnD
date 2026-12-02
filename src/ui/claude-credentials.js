@@ -20,7 +20,7 @@ register("claudeCredentials", {
   saved: "Stored encrypted. This does not confirm that Anthropic accepts it. No model request is made on Save.",
   runtime: "Same-user access", runtimeHint: "An agent running as the same OS user can still obtain the credential at runtime. Encryption is not isolation.",
   cancel: "Cancel", finish: "Done", continue: "Continue to sign in", save: "Save credential", done: "Saved · not verified. Send a message to an agent using this account. Its first successful model request verifies the credential.",
-  savedAt: "Saved on {0}.", lifetime: "A setup-token usually lasts one year from creation.",
+  savedAt: "Saved on {0}. {1}", lifetime: "A setup-token usually lasts one year from creation.",
   usage: "No subscription meters for pasted credentials. Local usage, when available, is an estimate.",
   replace: "Replace credential", replacement: "Replacement keeps this account’s name and assignments. A confirmation lists the agents that must restart. If format or storage checks fail, the earlier credential stays unchanged.",
   remove: "Remove saved credential", removeTitle: "Remove this credential?", removeHint: "The account and conversation stay. Move or stop its agents first. This removes only AgEnD’s copy; revoke the credential at Anthropic to invalidate it elsewhere.",
@@ -37,7 +37,7 @@ register("claudeCredentials", {
   saved: "加密儲存不代表 Anthropic 已接受這組憑證。按儲存不會送出模型請求。",
   runtime: "同一使用者的存取範圍", runtimeHint: "以同一個作業系統使用者執行的 Agent，仍可能在執行時取得憑證。加密不代表隔離。",
   cancel: "取消", finish: "完成", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證。請傳訊息給使用這個帳號的 Agent。第一次成功的模型請求會完成驗證。",
-  savedAt: "儲存時間：{0}。", lifetime: "setup-token 通常自建立日起有效一年。",
+  savedAt: "儲存時間：{0}。{1}", lifetime: "setup-token 通常自建立之日起有效一年。",
   usage: "貼上的憑證不顯示訂閱額度表；若有本機用量紀錄，會標明是估計值。",
   replace: "替換憑證", replacement: "替換後保留帳號名稱與 Agent 指派。確認畫面會列出需要重新啟動的 Agent；新憑證若未通過儲存檢查，原憑證保持不變。",
   remove: "移除儲存的憑證", removeTitle: "移除這組憑證？", removeHint: "保留帳號與對話。請先移走或停止使用它的 Agent。這只會移除 AgEnD 的副本；如要讓其他地方也無法使用，請到 Anthropic 撤銷憑證。",
@@ -123,7 +123,7 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
     actions=${html`<button type="button" class="btn btn-primary" onClick=${close}>${d("finish")}</button>`}>
     <p><strong>${d("profile")}: ${profile||d("default")}</strong></p>
     <p role="status">${d("done")}</p>
-    ${method==="oauth"?html`<p class="note">${showTime?d("savedAt",clockFormat({dateStyle:"medium",timeStyle:"short"},lang()).format(new Date(savedAt)))+" ":""}${d("lifetime")}</p>`:null}
+    ${method==="oauth"?html`<p class="note">${showTime?d("savedAt",clockFormat({dateStyle:"medium",timeStyle:"short"},lang()).format(new Date(savedAt)),d("lifetime")):d("lifetime")}</p>`:null}
     ${pending.length?html`<p class="note">${e("pending")} ${pending.join(", ")}</p>`:null}
   </${Dialog}>`;
  }
