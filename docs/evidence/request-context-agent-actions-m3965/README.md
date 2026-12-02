@@ -22,7 +22,7 @@ The inert web fixture served that status to the real web UI. Agent names are syn
   - Ember: **Wake** or **Stop**;
   - Flint: **Start** or **Stop**;
   - Harbor: **Restart**;
-  - Drift: no button. It is named in the shared line with both reasons: "Drift (not running, work on a connected computer)";
+  - Drift: no button. It has its own line, which only says to wait: "Work on a connected computer: Drift (not running). Wait for it to finish, then check again." No restart ends that work, so the line offers none (Prism's round 3);
   - Cove Room: **Restart** only. Its line reads "Cove Room (a ClassicBot room) isn't running. Restart brings it back." (the leader's wording, 12/2).
   - Stop and Restart are red.
   - The buttons show the verb only (the user, 12/2). The agent's name is on its row and in each button's accessible name, for example "Wake Ember".
@@ -41,7 +41,7 @@ The capture checks:
 - the server offers exactly these actions;
 - each button is present, and there is none for the replying agent;
 - the room has one button and its own line;
-- Drift has no button, and its line names both reasons;
+- Drift has no button, and its own line says to wait for the connected computer;
 - a withdrawn confirm closes, says why and posts nothing;
 - the withdrawn notice is shown whole, not cut off;
 - nothing runs past the card or the window;

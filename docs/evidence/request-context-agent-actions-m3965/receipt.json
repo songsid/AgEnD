@@ -1,5 +1,5 @@
 {
-  "sourceHead": "ecd4f9c90fa1ddbd848a2dc4586e1d35811d755a",
+  "sourceHead": "183b1b17a0851edeb8a7615f5630f8db239d1d8a",
   "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end; and a stopped ClassicBot room) rendered by the real web UI; lifecycle and changes refused, confirms dismissed or withdrawn.",
   "checks": [
     {
@@ -43,7 +43,7 @@
       "ok": true
     },
     {
-      "label": "desk-light-en: no button for Drift, and its line names both reasons",
+      "label": "desk-light-en: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -123,7 +123,7 @@
       "ok": true
     },
     {
-      "label": "desk-light-zh-TW: no button for Drift, and its line names both reasons",
+      "label": "desk-light-zh-TW: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -203,7 +203,7 @@
       "ok": true
     },
     {
-      "label": "desk-dark-en: no button for Drift, and its line names both reasons",
+      "label": "desk-dark-en: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -283,7 +283,7 @@
       "ok": true
     },
     {
-      "label": "desk-dark-zh-TW: no button for Drift, and its line names both reasons",
+      "label": "desk-dark-zh-TW: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -363,7 +363,7 @@
       "ok": true
     },
     {
-      "label": "phone-light-en: no button for Drift, and its line names both reasons",
+      "label": "phone-light-en: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -443,7 +443,7 @@
       "ok": true
     },
     {
-      "label": "phone-light-zh-TW: no button for Drift, and its line names both reasons",
+      "label": "phone-light-zh-TW: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -523,7 +523,7 @@
       "ok": true
     },
     {
-      "label": "phone-dark-en: no button for Drift, and its line names both reasons",
+      "label": "phone-dark-en: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -603,7 +603,7 @@
       "ok": true
     },
     {
-      "label": "phone-dark-zh-TW: no button for Drift, and its line names both reasons",
+      "label": "phone-dark-zh-TW: no button for Drift; its own line says to wait for the connected computer",
       "ok": true
     },
     {
@@ -658,23 +658,23 @@
     },
     {
       "file": "desk-light-en-settings.png",
-      "sha256": "dba4385360670e4d4bc49b1a9399e7144504a5cb10e4eaaa36f065c82d03d385"
+      "sha256": "e1b7bb9f36b288b40c685627d469edaab4e3318d0a0052ee45533e32853cbac1"
     },
     {
       "file": "desk-light-en-restart-confirm.png",
-      "sha256": "d2a29dcf8feb3d25a4a37d9969fab96579148861da016fe48f8c5cde53e05f40"
+      "sha256": "9d6ae817ab6dae54796c78a2a469f49cf9f5e1e3bd604df4560b84dfa151e074"
     },
     {
       "file": "desk-light-en-stop-confirm.png",
-      "sha256": "e12b9437bab1b389ca356fc621c6b6803b4f9414061ab147d7f0b0da6caac894"
+      "sha256": "7aa008c6087d07f37421d0392d65c28a786ee63143e86af64f561cd4d0bb909e"
     },
     {
       "file": "desk-light-en-room-confirm.png",
-      "sha256": "84ef18ea50f3466f26ef095bfda2f8ac410cf63e53701f6c2a15016e22c1cc0a"
+      "sha256": "1687c8aad131857dc855dddd967b3de859aafcbe3d1ca596b934c5c65c55f090"
     },
     {
       "file": "desk-light-en-withdrawn.png",
-      "sha256": "f9175f7bd53dcafe3b31003c6f0596884d6b7311a4a6c977d966d2f29a08d03c"
+      "sha256": "f8c34b996dff414e83e2eebdce4fbddf8aa2b6eb4df692969f2456b54d86f6f7"
     },
     {
       "file": "desk-light-zh-TW-locked.png",
@@ -682,7 +682,7 @@
     },
     {
       "file": "desk-light-zh-TW-settings.png",
-      "sha256": "2afc1c995fe21e5b742756607b2646064a522efffd044755725397a43e5b7b74"
+      "sha256": "4d7679519bdb284e92e84e2579cd92c176316ff909003f58a1112d1c1f115544"
     },
     {
       "file": "desk-light-zh-TW-restart-confirm.png",
@@ -698,7 +698,7 @@
     },
     {
       "file": "desk-light-zh-TW-withdrawn.png",
-      "sha256": "4fe21bcc574063dd1bdb10c7800b2a7c0d6d33ff681ec465034162d9a023e727"
+      "sha256": "780a80d3984c3b47f5b758b951d1daf2719ba995fb3262f0d7c5732ce4340cba"
     },
     {
       "file": "desk-dark-en-locked.png",
@@ -706,23 +706,23 @@
     },
     {
       "file": "desk-dark-en-settings.png",
-      "sha256": "f48d3e736d4080541d0116b9b4125772ddf2c10b4bd8e466a1e0980e60dddb82"
+      "sha256": "bc0910e69218c22f64fee55de71d442ffa4a4afc1771531b62039664ba11dbd4"
     },
     {
       "file": "desk-dark-en-restart-confirm.png",
-      "sha256": "e52302e3d67aa56a7589dc78b8f0c54b70ab12eae9ec5a1aa4f42079f9075700"
+      "sha256": "6785ccca9a05f2da9ab89fda9e62058e4ae7aea52cb2dedf5e54793e7f5d4c67"
     },
     {
       "file": "desk-dark-en-stop-confirm.png",
-      "sha256": "80fb4d36731ea80a4b4c8af42d3d0741eefc76a71a10c2dd12f694b15df60526"
+      "sha256": "1f809357546773eaaf015329b9af78de501048a0a7982fae037cbd71c8b5a70b"
     },
     {
       "file": "desk-dark-en-room-confirm.png",
-      "sha256": "bc47764b6bc7f1308ea4191e32d20f1dfd5dada9c503e7bdf520a69aae434a3c"
+      "sha256": "aad74ac39fd8e3506897c2d382c32d4ff1d99512879050c5652642cfd44137cf"
     },
     {
       "file": "desk-dark-en-withdrawn.png",
-      "sha256": "f61421f5375612cc3c9a9c83dafbd3f618242f48ea2de1d11e2e1ae8d1133c62"
+      "sha256": "14a072fd2e03229d90345ae7014e49b0a0cb6616422694d04c71fb46358800aa"
     },
     {
       "file": "desk-dark-zh-TW-locked.png",
@@ -730,7 +730,7 @@
     },
     {
       "file": "desk-dark-zh-TW-settings.png",
-      "sha256": "119892f84b3c97a957b974e5f651368bdedda2ebe446b3a967977014f77e252f"
+      "sha256": "9bc5295b71c10045f6e7322be9531124e70ceeaaf312647b8cea43c2476e3720"
     },
     {
       "file": "desk-dark-zh-TW-restart-confirm.png",
@@ -746,7 +746,7 @@
     },
     {
       "file": "desk-dark-zh-TW-withdrawn.png",
-      "sha256": "9254af30fd9b00d87f24996d7c2ea4780faf9c32cba432cb006daa40cf4a355b"
+      "sha256": "87712faca62e924827024547abd477028c39039092624664ca5a62cc8becc74e"
     },
     {
       "file": "phone-light-en-locked.png",
@@ -754,7 +754,7 @@
     },
     {
       "file": "phone-light-en-settings.png",
-      "sha256": "792cef039142ca9d584efe7f17e24cf498bb1bd3b389b7ea837e923b158ad8dd"
+      "sha256": "aedfdbb7d04c5c9ff05791851b0216b4e0ab2eb52231eeaf98d7220822b24e4d"
     },
     {
       "file": "phone-light-en-restart-confirm.png",
@@ -766,11 +766,11 @@
     },
     {
       "file": "phone-light-en-room-confirm.png",
-      "sha256": "d905427e40473c7118385c966968ca9c7bb712121d6e87edda2e097b144a5021"
+      "sha256": "50806c30450a0b5018844ae1d1540a1732e29d49a65aa20213d1d684f5556138"
     },
     {
       "file": "phone-light-en-withdrawn.png",
-      "sha256": "d3f7b75ddf3a0f2a6c43e141642ff48a762d40b8e1cc0da3d01d2e31a394f766"
+      "sha256": "f6f162f872aad4fac59aef71e4b54080d06e3f49d55fdde0fbfb44db33bf39f4"
     },
     {
       "file": "phone-light-zh-TW-locked.png",
@@ -778,7 +778,7 @@
     },
     {
       "file": "phone-light-zh-TW-settings.png",
-      "sha256": "097aaa2d51c5832de62434d7eba15453756c769d3262c7e11f8e9519a981db8c"
+      "sha256": "10de9fc4b993187d272ea1d193d9fbae50129183e67aea6e63bbdc816117ca9d"
     },
     {
       "file": "phone-light-zh-TW-restart-confirm.png",
@@ -794,7 +794,7 @@
     },
     {
       "file": "phone-light-zh-TW-withdrawn.png",
-      "sha256": "6584c040e9d1ce7f6a64549695dde14bd57a1fff63c3aa16773f8523087794fc"
+      "sha256": "f11058e0c211ce393e5b424af605b69e98e5201f56a769ffe670826ae651de45"
     },
     {
       "file": "phone-dark-en-locked.png",
@@ -802,7 +802,7 @@
     },
     {
       "file": "phone-dark-en-settings.png",
-      "sha256": "11ff2176ecde929536aa44eaed4d385e9cd85ff4a1d70dd653d76cb77a988386"
+      "sha256": "d9f2cff0afb166348e604f4da5d778984e5ceaaa749f6e84588a426a7e8c78dc"
     },
     {
       "file": "phone-dark-en-restart-confirm.png",
@@ -814,11 +814,11 @@
     },
     {
       "file": "phone-dark-en-room-confirm.png",
-      "sha256": "278f76d5261d3c57a1b145a1b49fc757d73b31998ed40ee5e176e4e5214f9d0c"
+      "sha256": "42da11a94c362fca5e6a523bf75e3578985fb7000556464e369768e841adb0dc"
     },
     {
       "file": "phone-dark-en-withdrawn.png",
-      "sha256": "3a0d3453ce9dcaa4c9207850c9587a02306a48558038cf1d0b2d3db70ea92fa3"
+      "sha256": "fdf98789c41f684bfb3faec14afd0dc0ba6839fce2931b83f3686940b645070f"
     },
     {
       "file": "phone-dark-zh-TW-locked.png",
@@ -826,7 +826,7 @@
     },
     {
       "file": "phone-dark-zh-TW-settings.png",
-      "sha256": "2d77b548b761a8fe532d70eafa99d96850f73c00d5c1955672a1281243ee9cf6"
+      "sha256": "04378c20e005b06c1fc104c916e9cf8f2cb67e15946fc348a9073226fb8351c0"
     },
     {
       "file": "phone-dark-zh-TW-restart-confirm.png",
@@ -842,14 +842,14 @@
     },
     {
       "file": "phone-dark-zh-TW-withdrawn.png",
-      "sha256": "acf6ef34aa9b13ec8578cb5d699c05d370d6a13cb69b8dd670e336578f62345d"
+      "sha256": "4bcd319328d374a4f6938e816744016542e5dbd5dd02d61d4b45eb6cdc7f192d"
     }
   ],
   "sourceClean": true,
   "sourceFiles": [
     {
       "file": "src/ui/request-context-control.js",
-      "sha256": "532ec4dd7592a22e598dfe723117aba651255fce94545e19db39bfa22d500131"
+      "sha256": "287d4e1cc9ed1a7effd661e03d86f500992e8817e2705c5d62018a9bc4346033"
     },
     {
       "file": "src/ui/shared/app.css",
