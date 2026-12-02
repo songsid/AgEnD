@@ -275,7 +275,7 @@ agend access unlock <name>
 agend access remove <name> <user-id>
 ```
 
-`lock` means whitelist only. `unlock` sets the older `pairing` mode name, which still admits only the allow list. Access codes are no longer issued: add people under **Settings → Chat & connections → the bot → Allowed users**.
+`lock` means whitelist only. `unlock` sets the older `pairing` mode name, which still admits only the allow list. Access codes are no longer issued: add people under **Settings → Chat & connections → the bot → Allowed users**. Adding someone there also lets them use fleet admin commands on that connection.
 
 ## Setup and migration
 

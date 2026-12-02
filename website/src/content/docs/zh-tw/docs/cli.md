@@ -275,7 +275,7 @@ agend access unlock <name>
 agend access remove <name> <user-id>
 ```
 
-`lock` 是只認白名單。`unlock` 會改用舊的 `pairing` 模式名稱，但仍只認白名單。現在不再發放存取碼：請到「設定 → 聊天與連線 → 該 bot → **允許使用者**」新增。
+`lock` 是只認白名單。`unlock` 會改用舊的 `pairing` 模式名稱，但仍只認白名單。現在不再發放存取碼：請到「設定 → 聊天與連線 → 該 bot → **允許使用者**」新增。把使用者加進這份名單，也會讓對方能在這個連線上使用 Fleet 管理指令。
 
 ## 設定與搬移
 
