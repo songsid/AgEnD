@@ -96,7 +96,7 @@ register("needs", {
     hubPolicyChoose: "Hub 上有 {0} 個問題在等。請選它在 Hub 上回答到什麼程度；儲存後問題就會交給它。",
     hubPolicyAdmin: "只有已驗證的 Fleet 管理員可以儲存。",
     hubPolicySaving: "儲存中…", hubPolicySaved: "已儲存，等待中的問題會交給 Agent。",
-    hubPolicyVerify: "請先驗證管理員帳號，再選一次。", hubPolicyForbidden: "只有 Fleet 管理員可以儲存",
+    hubPolicyVerify: "請先驗證管理員帳號，再選一次。", hubPolicyForbidden: "只有 Fleet 管理員可以儲存。",
     ageNow: "剛剛", ageMin: "{0} 分鐘前", ageHour: "{0} 小時前", ageDay: "{0} 天前",
     notifySection: "這台裝置", notifyTitle: "在這台裝置通知我", notifyOn: "這個瀏覽器的通知已開啟（需要開著分頁）。",
     notifyOff: "分頁在背景時，有新的事等你處理就跳出桌面通知。",
