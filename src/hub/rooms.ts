@@ -218,6 +218,7 @@ export class HubRoomsService {
       const found = db.prepare("SELECT * FROM hub_rooms WHERE asker=? AND exposure_id=? AND grant_id=?").get(me, exposureId, grantId) as RoomRow | undefined;
       if (found) {
         if (found.state !== "active") throw new HubProtocolError("revoked");
+        db.prepare("DELETE FROM hub_hidden_direct_chats WHERE room_id=?").run(found.id);
         return { ...roomOf(found), exposure, grantProof: permit.grant };
       }
       const room: RoomRow = { id: randomUUID(), asker: me, exposure_id: exposureId, owner_at_creation: e.owner, grant_id: grantId, state: "active", created_at: now };
@@ -239,13 +240,13 @@ export class HubRoomsService {
   async list(ctx: HubRequestContext): Promise<readonly HubRoomListItem[]> {
     return (await this.listAuthorized(ctx)).rooms;
   }
-  async hideClosedChat(ctx: HubRequestContext, roomId: string, grantId: string): Promise<void> {
+  async hideChat(ctx: HubRequestContext, roomId: string, grantId: string): Promise<void> {
     const asker = personKeyString(await ctx.requirePerson());
     await ctx.current();
     this.core.atomic(db => {
       const room = db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=? AND asker=?").get(roomId, asker) as Pick<RoomRow, "state" | "grant_id"> | undefined;
       if (!room) throw new HubProtocolError("not-found");
-      if (room.state !== "closed" || room.grant_id !== grantId) throw new HubProtocolError("conflict");
+      if (room.grant_id !== grantId) throw new HubProtocolError("conflict");
       db.prepare(`INSERT INTO hub_hidden_direct_chats(room_id, grant_id) VALUES (?,?)
         ON CONFLICT(room_id) DO UPDATE SET grant_id=excluded.grant_id`).run(roomId, grantId);
     });
@@ -274,15 +275,16 @@ export class HubRoomsService {
           const proof = proofs.get(row.exposure_id);
           if (!proof) continue;
           proof.assertCurrent();
-          const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?
-            AND (r.state<>'closed' OR NOT EXISTS (
-              SELECT 1 FROM hub_hidden_direct_chats h WHERE h.room_id=r.id AND h.grant_id=r.grant_id))`).get(row.id, me) as RoomViewRow | undefined;
+          const fresh = db.prepare(`SELECT v.*, EXISTS(SELECT 1 FROM hub_hidden_direct_chats h
+            WHERE h.room_id=v.id AND h.grant_id=v.grant_id) AS hidden FROM (${ROOM_VIEW_SQL}) v
+            WHERE v.id=? AND v.asker=?`).get(row.id, me) as (RoomViewRow & { hidden: number }) | undefined;
           if (!fresh || fresh.state === "closed" && openExposures.has(fresh.exposure_id)) continue;
           if (fresh.state === "active") {
             const grant = readGrant(db, fresh.grant_id);
             if (grant && grantSubjectApplies(grantOf(grant), asker, subject)) openExposures.add(fresh.exposure_id);
             else fresh.state = "held";
           }
+          if (fresh.hidden) continue;
           selected.set(fresh.id, this.roomListItem(fresh, fresh.state === "active" ? this.featuresOf(fresh.fleet_id) : []));
           if (selected.size === 100) break;
         }

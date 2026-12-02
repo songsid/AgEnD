@@ -11,7 +11,7 @@ import {hp} from "./hub-personal-agent-strings.js";
 // - S-145: 「最愛」 first, as the Fleet sidebar's favourites (#1664): starred from the row's menu, in the order starred or
 //   moved (Edit), taken out of their own group; the same words, menu and marks (hub-room-favorites.js keeps them).
 // Words: hub-room-strings.js (namespace hubRoom; #3850's flat keys).
-import { html, useLayoutEffect, useRef } from "/assets/app-html.js";
+import { html, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
 import { firstCharacter, MAX_FAVORITES } from "/assets/instance-nav.js";
 import { Menu } from "/assets/ui-menu.js";
@@ -99,7 +99,12 @@ const listTime = (ms) => {
  * The groups as the Fleet roster draws them. `current`: the open room's id; `onGo(e, room)`: a row was chosen; `star`
  * (useRoomStar): the favourites — each row's menu stars it, Edit moves the starred ones (none: no menu, no 「最愛」).
  */
-export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveClosed = null }) {
+export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveChat = null }) {
+  const [expanded, setExpanded] = useState(false);
+  const listed = rooms.filter(r => !r.hiddenFromList);
+  const archived = r => r.kind === "direct" && (r.archived || r.legacy?.state === "closed");
+  const countArchived = listed.filter(archived).length;
+  const visible = expanded ? listed : listed.filter(r => !archived(r));
   const favs = star ? star.ids : [];
   const filtered = !!String(q || "").trim();
   // #1664's focus rule: after a star or a move the row is drawn elsewhere — its menu button gets the focus back.
@@ -134,8 +139,8 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
     const subtitle = closedDirect
       ? (r.limited ? v.line2 : [t("hubChat.tagClosed"), v.line2].filter(Boolean).join(" · "))
       : v.archived ? `${tr("archived")} · ${v.line2}` : v.line2;
-    if (onRemoveClosed && closedDirect && chat.grantId) {
-      items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveClosed(chat) });
+    if (onRemoveChat && r.kind === "direct" && (chat.grantId || r.assistant)) {
+      items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveChat(chat) });
     }
     return html`<li key=${r.id} class="v-li two-line" data-room=${r.id}>
         <a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
@@ -150,7 +155,7 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
           ownerKey=${r.id} label=${t("agentRow.actions", v.title)} items=${items} triggerClass="icon-btn icon-btn-row"
           trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />` : null}</li>`;
   };
-  return html`${groupRooms(rooms, q, favs).map((g) => g.key === "favorites"
+  return html`${groupRooms(visible, q, favs).map((g) => g.key === "favorites"
     // #1664: 最愛 — always open, its rows moved with ↑ ↓ in Edit, named in the page's language.
     // Its head is drawn as its neighbours' (「房間」, 「Agent」), with the Fleet's star before the name and its Edit after the count.
     ? html`<div key=${g.key} class=${`hub-room-group hub-room-favs${star?.editing ? " fav-editing" : ""}`} data-group="favorites" role="group" aria-label=${tv("favorites")}>
@@ -160,5 +165,6 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
       <ul class="hub-rooms" role="list">${g.items.map((r, i) => row(r, true, i, g.items.length))}</ul></div>`
     : html`<div key=${g.key} class="hub-room-group" data-group=${g.key}>
       <div class="inst-head"><h2 class="side-label">${tr(g.key === "rooms" ? "roomsGroup" : "agentsGroup")}</h2><span class="count">${g.items.length}</span></div>
-      <ul class="hub-rooms" role="list">${g.items.map((r) => row(r, false, 0, 0))}</ul></div>`)}`;
+      <ul class="hub-rooms" role="list">${g.items.map((r) => row(r, false, 0, 0))}</ul></div>`)}
+    ${countArchived ? html`<button type="button" class="side-row" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>${closedChatText(expanded ? "hide" : "show", String(countArchived))}</button>` : null}`;
 }

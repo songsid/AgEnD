@@ -419,8 +419,8 @@ export function refreshRooms() {
     else roomsStore.set(r.ok ? { loaded: true, rooms: r.rooms || [], me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
   }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed") })).finally(() => { roomsReading = null; });
 }
-async function removeClosedChat(room) {
-  const result = await hubClient().updateRoom(room.id, { hideClosedGrant: room.grantId });
+async function removeChat(room) {
+  const result = await hubClient().updateRoom(room.id, room.assistant ? { assistantChatHidden: true } : { hideChatGrant: room.grantId });
   if (!result.ok) { toast(errText(result), false); return; }
   if (roomsReading) await roomsReading;
   await refreshRooms();
@@ -513,7 +513,7 @@ export function HubNav({ onPick } = {}) {
     ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
     ${rs.loaded && !rs.error && !rs.denied && !rs.rooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
     ${rs.rooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
-    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveClosed=${removeClosedChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
+    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveChat=${removeChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
   </div>`;
 }
 
@@ -601,7 +601,7 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
       ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
       ${rs.loaded && !rs.error && !rs.denied && !rs.rooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
       ${rs.rooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
-      <${HubRoomRows} onRemoveClosed=${removeClosedChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
+      <${HubRoomRows} onRemoveChat=${removeChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
     </div>
     ${/* The Fleet sidebar's filter box (instance-nav.js .v-filter): a name or an owner; Esc or ✕ clears it. Ctrl K is the search. */ ""}
     ${foot && rs.rooms.length ? html`<div class="v-filter hub-side-foot-filter">
@@ -657,7 +657,7 @@ const NEW_CHAT_PATH = "/ui/hub?view=new";
 const openedIn = new WeakSet();
 const thisWindow = () => (typeof window !== "undefined" ? window : globalThis);
 const autoOpened = () => openedIn.has(thisWindow());
-const recentRoom = (rooms) => rooms.filter((r) => !r.archived && (!r.assistant || !!r.lastText))
+const recentRoom = (rooms) => rooms.filter((r) => !r.hiddenFromList && !r.archived && r.legacy?.state !== "closed" && (!r.assistant || !!r.lastText))
   .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))[0] || null;
 
 /**
@@ -772,13 +772,20 @@ function ChatLauncher() {
   const shownIn = new Set(chats.map((r) => (r.legacy || r.agent || {}).exposureId).filter(Boolean));
   const rows = [
     ...chats.map((r) => ({ key: r.id, name: r.assistant ? hroom("hubAssistant") : r.name, sub: r.assistant ? hi("assistant") : [r.agent?.intro,r.agent?.owner?.name ? hc("launchOwner", r.agent.owner.name) : ""].filter(Boolean).join(" · "),
-      href: roomPath(r.id), online: r.assistant ? (r.presence || "idle") !== "unavailable" : r.agent?.presence === "online" })),
+      href: roomPath(r.id), hiddenAssistant: r.assistant && r.hiddenFromList, online: r.assistant ? (r.presence || "idle") !== "unavailable" : r.agent?.presence === "online" })),
     ...askable.filter((it) => !shownIn.has(it.exposure.id)).map((it) => ({ key: it.grant.id, name: it.exposure.displayName, sub: [it.exposure.intro,it.exposure.answerOnly ? hp("answerOnlyAsker") : hc("launchOwner", it.ownerName || "—")].filter(Boolean).join(" · "), ask: it })),
     ...inRooms,
   ];
   const needle = q.trim().toLowerCase();
   const shown = rows.filter((r) => !needle || `${r.name} ${r.sub}`.toLowerCase().includes(needle));
-  const go = (e, r) => { if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
+  const go = async (e, r) => {
+    if (r.hiddenAssistant) {
+      e.preventDefault();
+      const result = await hubClient().updateRoom(r.key, { assistantChatHidden: false });
+      if (!result.ok) { setMsg(errText(result)); return; }
+      await refreshRooms(); navigate(r.href); return;
+    }
+    if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
   const list = html`<h2 class="hub-launch-title">${hc("launchTitle")}</h2>
     ${rows.length > 8 ? html`<label class="field hub-launch-filter"><span class="sr-only">${hc("launchFilter")}</span><input type="search" placeholder=${hc("launchFilter")} value=${q} onInput=${(e) => setQ(e.target.value)} /></label>` : null}
     ${!cat || !rs.loaded ? html`<${Skeleton} variant="rows" lines=${3} />` : html`<div class="hub-launch-rows" role="list">${shown.map((r) => html`<a key=${r.key} role="listitem" class="hub-launch-row"

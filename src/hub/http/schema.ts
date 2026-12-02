@@ -170,6 +170,20 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_AGENT_CHARACTERS_MIGRATION,
   Object.freeze({ component: "s3-hidden-direct-chats", version: 1, up(db: Database.Database) {
     db.exec(`CREATE TABLE hub_hidden_direct_chats (
-      room_id TEXT PRIMARY KEY REFERENCES hub_rooms(id) ON DELETE CASCADE, grant_id TEXT NOT NULL)`);
+      room_id TEXT PRIMARY KEY REFERENCES hub_rooms(id) ON DELETE CASCADE, grant_id TEXT NOT NULL);
+      CREATE TRIGGER hub_show_chat_on_question AFTER INSERT ON hub_messages BEGIN
+        DELETE FROM hub_hidden_direct_chats WHERE room_id=NEW.room_id; END;
+      CREATE TRIGGER hub_show_chat_on_answer AFTER UPDATE OF answer_ref ON hub_messages
+        WHEN NEW.answer_ref IS NOT NULL AND OLD.answer_ref IS NOT NEW.answer_ref BEGIN
+        DELETE FROM hub_hidden_direct_chats WHERE room_id=NEW.room_id; END;
+      CREATE TRIGGER hub_show_chat_on_post AFTER INSERT ON hub_direct_posts BEGIN
+        DELETE FROM hub_hidden_direct_chats WHERE room_id=NEW.room_id; END;
+      CREATE TABLE hub_hidden_assistant_chats(room_id TEXT PRIMARY KEY REFERENCES hub_group_rooms(id) ON DELETE CASCADE);
+      CREATE TRIGGER hub_show_assistant_chat_on_post AFTER INSERT ON hub_room_posts
+        WHEN NEW.author_kind='person' OR (NEW.author_kind='assistant' AND NEW.stage='answered') BEGIN
+        DELETE FROM hub_hidden_assistant_chats WHERE room_id=NEW.room_id; END;
+      CREATE TRIGGER hub_show_assistant_chat_on_answer AFTER UPDATE OF stage ON hub_room_posts
+        WHEN NEW.author_kind='assistant' AND NEW.stage='answered' AND OLD.stage IS NOT NEW.stage BEGIN
+        DELETE FROM hub_hidden_assistant_chats WHERE room_id=NEW.room_id; END;`);
   } }),
 ]);

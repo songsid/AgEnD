@@ -961,11 +961,18 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             settings: { ...view.settings, ownerAgentRequests: true }, agentRequests: ownerRequests,
           } : {}) });
         }
-        if (method === "PATCH") { csrf(); const b = await body(); return send(res, 200, await guard(() => groupRooms.patch(ctx, roomId, b))); }
+        if (method === "PATCH") {
+          csrf(); const b = await body();
+          if (Object.keys(b).length === 1 && typeof b.assistantChatHidden === "boolean") {
+            await guard(() => groupRooms.setAssistantChatHidden(ctx, roomId, b.assistantChatHidden));
+            return send(res,200,{ok:true});
+          }
+          return send(res, 200, await guard(() => groupRooms.patch(ctx, roomId, b)));
+        }
       } else if(method==="PATCH") {
         csrf();const b=await body();
-        if (Object.keys(b).length === 1 && b.hideClosedGrant !== undefined) {
-          await guard(() => rooms.hideClosedChat(ctx, roomId, uuid(b.hideClosedGrant)));
+        if (Object.keys(b).length === 1 && b.hideChatGrant !== undefined) {
+          await guard(() => rooms.hideChat(ctx, roomId, uuid(b.hideChatGrant)));
           return send(res,200,{ok:true});
         }
         if(Object.keys(b).length!==1||typeof b.directMessagesMuted!=="boolean")throw new HubProtocolError("invalid");

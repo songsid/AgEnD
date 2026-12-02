@@ -73,3 +73,20 @@ it("stops the active call and queued room inputs before the admin stop response"
   await vi.waitFor(() => expect(r!.db.prepare("SELECT state FROM hub_room_assistant_calls ORDER BY rowid").all()).toEqual([{ state: "failed" }, { state: "failed" }]));
   expect(w.calls).toHaveLength(1); expect((await r!.call(w.a, "GET", `/hub/v1/rooms/${id}/messages`)).text).not.toContain("Stopped output");
 });
+
+it("keeps the assistant removal personal, across reloads, until a new message or explicit reopen", async () => {
+  const w = await world();
+  const list = async (who: typeof w.a) => (await r!.call(who, "GET", "/hub/v1/rooms?v=2")).json.rooms.find((row: any) => row.assistant);
+  const room = (await list(w.a)).id;
+  const setHidden = (who: typeof w.a, hidden: boolean) => r!.call(who, "PATCH", `/hub/v1/rooms/${room}`, { assistantChatHidden: hidden });
+  expect((await setHidden(w.admin, true)).status).toBe(404);
+  expect((await setHidden(w.a, true)).status).toBe(200);
+  await r!.restartHttp();
+  expect(await list(w.a)).toMatchObject({ id: room, hiddenFromList: true });
+  expect(await list(w.admin)).not.toHaveProperty("hiddenFromList");
+  expect((await setHidden(w.a, false)).status).toBe(200);
+  expect(await list(w.a)).not.toHaveProperty("hiddenFromList");
+  await setHidden(w.a, true);
+  expect((await r!.call(w.a, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Hello again", mentions: [], idempotencyKey: randomUUID() })).status).toBe(200);
+  expect(await list(w.a)).not.toHaveProperty("hiddenFromList");
+});

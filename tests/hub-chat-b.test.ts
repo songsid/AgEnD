@@ -287,10 +287,15 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     })).json.grant;
     const first = await grant();
     const room = (await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id;
-    const hide = (who: typeof reader, grantId: string) => rig.call(who, "PATCH", `/hub/v1/rooms/${room}`, { hideClosedGrant: grantId });
-    expect((await hide(reader, first.id)).status).toBe(409);
+    const hide = (who: typeof reader, grantId: string) => rig.call(who, "PATCH", `/hub/v1/rooms/${room}`, { hideChatGrant: grantId });
+    expect((await hide(reader, first.id)).status).toBe(200);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toEqual([]);
     const asked = await rig.call(reader, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Keep this question", idempotencyKey: randomUUID() });
     expect(asked.status).toBe(200);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    await hide(reader, first.id);
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id).toBe(room);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
     const revoke = (id: string) => rig.call(owner, "DELETE", `/hub/v1/grants/${id}?revision=1`);
     expect((await revoke(first.id)).status).toBe(200);
     expect((await hide(owner, first.id)).status).toBe(404);
