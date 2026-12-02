@@ -22,7 +22,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.331: no detector change; the cold-resume prompt lost its summary row, a server-flagged auto-compact is watched (M-3652, tests/claude-2.1.331-screens.test.ts).
   // 2.1.332: no detector change; the MCP approval footer now says Esc to reject (M-3753, tests/claude-2.1.332-screens.test.ts).
   // 2.1.333: no detector change; the new session-owner send refusal was not reached by a cross-organization carry, file login or CLAUDE_CODE_OAUTH_TOKEN, flag on (rig, M-4043, tests/claude-2.1.333-screens.test.ts).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333"]),
+  // 2.1.334: the trust dialog for a whole git repository is held for a person, at every width (M-4089, #4735, #4738); no other detector change (tests/claude-2.1.334-screens.test.ts).
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
