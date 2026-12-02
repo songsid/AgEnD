@@ -6,6 +6,8 @@ Choose the computer that owns the agent's files and CLI login. With AgEnD in WSL
 
 ## Use this PC
 
+Windows Runtime is experimental in 2.4.0. The local Windows CLI switch and pairing switch are independent. Enable the one for the computer where the agent will run.
+
 Install Windows Node.js and sign in to the supported CLI as the Windows user who will run it. From your local administrator dashboard, open **Settings → Runtime**, enable **Use this PC's Windows CLIs**, then confirm. On this PC's machine card open **CLI diagnostics → Detect Windows CLIs**. Check the version and sign-in before creating an agent with a Windows working folder. Detection runs when you request it. Turning off the setting stops this PC's active Windows turn.
 
 ## Connect a different PC
