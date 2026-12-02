@@ -11,6 +11,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LookupFunction } from "node:net";
+import { createHubSettingsWriter } from "../src/hub/settings-commit.js";
+import { readHubMemberTls } from "../src/hub/tls.js";
+import { hubComposePorts } from "./helpers/hub-compose-ports.js";
 import { companyJoinRig } from "./support/hub-company-join-rig.js";
 import { CompanyJoinController } from "../src/hub/join/local.js";
 import { CompanyJoinClient } from "../src/hub/join/client.js";
@@ -65,7 +68,7 @@ it("a never-paired Fleet joins as Carol and its real member link becomes online 
   }
 });
 
-it("a retry after a failed offline reconnect retires only the original Fleet", async () => {
+it.each([false, true])("a confirmed retry retires only the original Fleet after offline reconnect (signed member-address move=%s)", async moved => {
   const r = await companyJoinRig(port => { dc.port = port; }); cleanup.push(r.close);
   const home = mkdtempSync(join(tmpdir(), "company-recovery-member-")); chmodSync(home, 0o700);
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
@@ -104,6 +107,22 @@ it("a retry after a failed offline reconnect retires only the original Fleet", a
   await expect(controller.reconnect({ hubId: bound.hubId, binding: bound.binding!, address: input.address, fleetOrigin: input.fleetOrigin }, authority, pairing)).rejects.toThrow();
   expect(currentBinding(home)).toBeNull();
   controller.close();
+  if (moved) {
+    const ports = await hubComposePorts();
+    cleanup.push(ports.close);
+    const address = new URL(r.memberOrigin);
+    address.port = String(ports.memberPort);
+    // Address changes wait for the first enrollment’s recovery window to expire.
+    const wallTime = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => wallTime() + 11 * 60_000);
+    const writer = createHubSettingsWriter({ home: r.home, readHub: () => structuredClone(r.config),
+      saveHub: patches => { for (const patch of patches) r.config[patch.path[1]!] = patch.value; }, memberAddressDecision: () => r.memberAddressDecision });
+    const actor = { kind: "host-owner" as const, sessionId: "host-session", requestId: "move" };
+    const prepared = writer.memberAddress!.prepare({ origin: address.origin, listen: { host: "127.0.0.1", port: ports.memberPort },
+      certificate: readHubMemberTls({ home: r.home }).certificatePem }, actor, () => true);
+    writer.memberAddress!.commit(prepared.ref, actor, () => true);
+    await r.restartService();
+  }
   controller = new CompanyJoinController(options);
   const second = await connect();
   expect(second).not.toBe(first);

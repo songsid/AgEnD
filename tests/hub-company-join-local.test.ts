@@ -13,6 +13,7 @@ import { currentLocalJoinId, readLocalJoin } from "../src/hub/join/local-journal
 import { currentBinding, createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
 import { sha256, issuerKeyId } from "../src/hub/identity.js";
+import { acceptHubRelocation, promoteHubRelocation, relocationDigest, signHubRelocation } from "../src/hub/member-origin.js";
 import { signHubWebOrigin } from "../src/hub/web-origin.js";
 import { CompanyIdentityChanged, CompanyTrustStore } from "../src/hub/join/trust.js";
 import { companyIdentityDigest } from "../src/hub/join/protocol.js";
@@ -459,6 +460,86 @@ describe("M-2921 (spec 1.3, O1): the connected card's reconnect and 「移除這
     return { ...w, old, store, pinBefore, pushesBefore: w.pushes.length };
   }
   const reconnect = (w: any) => w.controller.reconnect({ ...w.shown, address: w.old.webOrigin, fleetOrigin: "http://127.0.0.1:4444" }, w.authority, w.pairing);
+  it.each([false, true])("a confirmed retry follows the issuer-signed member move after interrupted discovery (already pinned=%s)", async alreadyPinned => {
+    const w = await memberMoved();
+    try {
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      expect(w.pairing.boundHub()).toBeNull();
+      expect(w.pushes).toHaveLength(w.pushesBefore);
+      if (alreadyPinned) w.store.repair(w.metadata.hub, w.metadata.identityDigest, () => true);
+      await w.start();
+      const retired = JSON.parse(readFileSync(join(w.directory, "hub-member", w.shown.hubId, "pairing.json"), "utf8"));
+      expect(w.pushes.at(-1)?.supersedes).toEqual({ fleetId: retired.fleetId, credential: retired.credential });
+      expect(JSON.parse(w.store.pinBytes(w.old.webOrigin)!).fingerprint).toBe(w.metadata.identityDigest);
+    } finally { w.controller.close(); }
+  });
+  it("a retry anchors the next member move to the previously confirmed relocation", async () => {
+    const w = await memberMoved();
+    try {
+      const store = new HubMemberProfileStore(w.directory, w.shown.hubId);
+      const profile = store.readProfile(), profileDigest = store.profileDigest()!;
+      const issuer = createPrivateKey(readFileSync(join(w.hubHome, "hub/keys/issuer-key.pem")));
+      const prior = "https://hub.example.test:9500";
+      const statement = signHubRelocation({ hubId: w.shown.hubId, issuerKeyId: issuerKeyId(issuer), fleetId: profile.fleetId },
+        { from: w.old.memberOrigin, to: prior, spkiSha256: w.old.spkiSha256, revision: 1 }, issuer);
+      const context = { home: w.directory, profile, profileDigest, current: () => true, record: () => {} };
+      acceptHubRelocation({ ...context, webOrigins: [], log: () => {} }, statement);
+      promoteHubRelocation({ ...context, webOrigin: w.old.webOrigin, trust: w.store }, relocationDigest(statement));
+      expect(JSON.parse(w.store.pinBytes(w.old.webOrigin)!).hub.memberOrigin).toBe(prior);
+
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      await w.start();
+      expect(JSON.parse(w.store.pinBytes(w.old.webOrigin)!).hub.memberOrigin).toBe(NEW_MEMBER);
+      expect(w.pushes.at(-1)?.supersedes).toEqual({ fleetId: profile.fleetId, credential: profile.credential });
+    } finally { w.controller.close(); }
+  });
+  it("a retry preserves the explicit identity in a company link across a signed member move", async () => {
+    const w = await memberMoved();
+    try {
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      const issuer = createPrivateKey(readFileSync(join(w.hubHome, "hub/keys/issuer-key.pem")));
+      const descriptor = signCompanyDescriptor(w.old, issuer);
+      const address = w.old.webOrigin + "/join-info#hub=" + Buffer.from(JSON.stringify(descriptor)).toString("base64url");
+      expect(parseCompanyAddress(address).expected).toBe(companyIdentityDigest(w.old));
+      await expect(w.controller.start({ address, label: "Fleet", fleetOrigin: "http://127.0.0.1:4444" }, w.authority))
+        .rejects.toBeInstanceOf(CompanyIdentityChanged);
+      expect(w.store.pinBytes(w.old.webOrigin)).toBe(w.pinBefore);
+      expect(w.pushes).toHaveLength(w.pushesBefore);
+    } finally { w.controller.close(); }
+  });
+  it("a retry refuses a pin repaired to the signed destination during discovery", async () => {
+    let repaired: string | null = null;
+    const w = await memberMoved({ during(v) {
+      const store = new CompanyTrustStore(v.directory);
+      store.repair(v.metadata.hub, v.metadata.identityDigest, () => true);
+      repaired = store.pinBytes(v.metadata.hub.webOrigin);
+    } });
+    try {
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      await expect(w.start()).rejects.toBeInstanceOf(CompanyIdentityChanged);
+      expect(repaired).not.toBeNull();
+      expect(repaired).not.toBe(w.pinBefore);
+      expect(w.store.pinBytes(w.old.webOrigin)).toBe(repaired);
+      expect(w.pushes).toHaveLength(w.pushesBefore);
+    } finally { w.controller.close(); }
+  });
+  it.each([
+    { descriptor: "none" as const }, { descriptor: "other-key" as const },
+    { newIssuer: true }, { change: { spkiSha256: "f".repeat(64) } },
+  ])("a retry refuses an unproven member move (%j) before sending the retired credential", async opts => {
+    const w = await memberMoved(opts);
+    try {
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      await expect(w.start()).rejects.toThrow();
+      expect(w.store.pinBytes(w.old.webOrigin)).toBe(w.pinBefore);
+      expect(w.pushes).toHaveLength(w.pushesBefore);
+    } finally { w.controller.close(); }
+  });
   it("#3429: the Hub's member address moved — Reconnect asks for the signed descriptor, follows it, and re-pins exactly that identity", async () => {
     const w = await memberMoved();
     expect(w.pinBefore).not.toBeNull();
