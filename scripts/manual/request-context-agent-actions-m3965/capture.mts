@@ -130,6 +130,7 @@ try{
     await dialog.waitFor({state:"hidden"});
     const toast=page.locator(".toast").filter({hasText:en(c,"Nothing was done: Harbor's status changed, and this is no longer offered.","沒有執行：Harbor 的狀態已改變，這個動作已不再提供。")});
     await toast.waitFor();check(`${tag}: withdrawn closes the confirm and says why`,await card.getByRole("button",{name:/Harbor/}).count()===0);
+    check(`${tag}: the reason is shown whole (not cut off)`,await toast.evaluate((el:any)=>el.scrollWidth<=el.clientWidth+1&&getComputedStyle(el).textOverflow!=="ellipsis"));
     // The whole window, so the toast shows where it really is (its corner), with the card's list scrolled into view.
     await card.locator(".request-context-agent-list").scrollIntoViewIfNeeded();
     const path=shotPath(name,c,"withdrawn");await page.screenshot({path});pictures.push(path);

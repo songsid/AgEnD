@@ -215,6 +215,8 @@ describe("M-3965: the card's lines and buttons",()=>{
   setS(withAgents(a=>a.id==="stale"?{...a,actions:[]}:a));await flush();
   expect(queue()).toEqual([]);expect(calls).toEqual([]);expect(check).not.toHaveBeenCalled();
   expect(toasts()).toEqual(["Nothing was done: Stale's status changed, and this is no longer offered."]);
+  // The reason is read whole: a detail toast wraps instead of cutting the sentence on a phone.
+  expect([...p.root.querySelectorAll(".toast")].map((n:any)=>n.className)).toEqual(["toast err toast-detail"]);
   // 2. Stop: the agent leaves the list (it came back up) while its Stop is open.
   setS(state(true));await flush();
   await press("Stop Fallen");expect(queue()).toEqual(["Stop Fallen?"]);

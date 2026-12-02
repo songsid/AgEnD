@@ -184,7 +184,7 @@ async function runAgentAction(agent, action, { still = () => true, opened = () =
     opened(null);
     if (!yes) return false;
   }
-  if (!still()) { toast(requestContextControlText("agentWithdrawn", agent.label), false); return false; }
+  if (!still()) { toast(requestContextControlText("agentWithdrawn", agent.label), false, { detail: true }); return false; }
   const url = action === "wake" ? `/api/settings/instances/${encodeURIComponent(agent.id)}/wake` : `/ui/${action}/${encodeURIComponent(agent.id)}`;
   let body = {};
   try {
@@ -226,7 +226,7 @@ export function RequestContextBlocked({ state, onCheck, onResolve, busy = false,
   useEffect(() => () => { alive.current = false; if (open.current?.id != null) answerConfirm(open.current.id, false); }, []);
   useEffect(() => {
     const asking = open.current;
-    if (asking?.id != null && !offers(asking.agent, asking.action)) { answerConfirm(asking.id, false); toast(requestContextControlText("agentWithdrawn", asking.agent.label), false); }
+    if (asking?.id != null && !offers(asking.agent, asking.action)) { answerConfirm(asking.id, false); toast(requestContextControlText("agentWithdrawn", asking.agent.label), false, { detail: true }); }
   }, [state, onResolve]);
   const before = !state?.everActivated && !state?.attempted;
   if (!state || before && !(state.blockers || []).length) return null;
