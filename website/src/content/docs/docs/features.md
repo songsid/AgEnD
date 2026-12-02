@@ -64,7 +64,7 @@ In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admi
 
 ## AgEnD Hub (experimental)
 
-The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a join code, and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
+The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a [join code](/AgEnD/docs/hub-join/), and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
 
 ## Buttons, polls and stickers
 
