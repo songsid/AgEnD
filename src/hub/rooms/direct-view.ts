@@ -29,7 +29,7 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
     const agent = { kind: "agent" as const, id: room.exposureId, name: room.exposureName, owner: { name: room.ownerName } };
     // M-3596: an open question's answer row before it has text, as a group room's (the thread's work bar reads it): working
     // once the agent was handed it, else queued (with how many open questions to it came first). The answer replaces it.
-    const pending: RoomMessage[] = entry.answer === undefined && question.stage === "working" && (entry.startedAt !== undefined || entry.ahead !== undefined)
+    const pending: RoomMessage[] = entry.answer === undefined && question.stage === "working" && !question.reasonCode && (entry.startedAt !== undefined || entry.ahead !== undefined)
       ? [{ ...base, id: `${entry.messageId}:answer`, at: entry.startedAt ?? question.at, author: agent, text: "", answerTo: entry.messageId,
         stage: entry.startedAt !== undefined ? "working" : "queued", ...(entry.startedAt !== undefined ? { startedAt: entry.startedAt } : { ahead: entry.ahead }) }]
       : [];

@@ -1,3 +1,4 @@
+import { migrateSharingPolicies, recordPolicyWait } from "../src/hub/member/sharing-policy.js";
 /**
  * S3c (S-55): the member's exposure store and the owner's publish flow (docs/design/hub-s3c-exposures.md).
  * - publish / revise / withdraw: revisions and the snapshot revision only go up, each change audited in its own
@@ -230,6 +231,42 @@ describe("P1 representative agent (docs/design/hub-representative-agent.md): the
   const agentReady = (c: HubLocalExposure): HubExecutionReadiness => (isAgentDescriptor(c)
     ? { ok: true, policyDigest: c.exposure.policyDigest, exposureRevision: c.exposure.revision } : { ok: false, reasonCode: "provider-unavailable" });
   const agentInput = (over: Record<string, unknown> = {}) => ({ agent: "atlas", providerId: "agent", displayName: "Atlas", dataViewId: "agent", allowedTools: [] as string[], expectedRevision: 0, ...over });
+  it("groups pending questions and saves the exact policy under current consent and version", () => {
+    const {store, db} = rig(), agent = "atlas";
+    const pub = publishExposure(store, agentInput(), agentReady);
+    const exposureId = pub.exposure.id, consentId = pub.consentId, now = 1_800_000_000_000;
+    const input = { agent, exposureId, consentId, expectedVersion: 0, level: 2 as const, text: "Only explain the public guide." };
+    const actor = { platform: "web" as const, id: "fixture-owner" };
+    expect(store.sharingPolicy(agent)).toEqual({ exposureId, consentId, legacy: false, policy: null });
+    recordPolicyWait(db, "first", exposureId, consentId, now);
+    const first = store.sharingPolicyHold(agent)!;
+    recordPolicyWait(db, "second", exposureId, consentId, now + 10);
+    recordPolicyWait(db, "second", exposureId, consentId, now + 20);
+    expect(store.sharingPolicyHolds()).toEqual([{...first, count: 2}]);
+    const check = vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw Error("revoked"); });
+    expect(() => store.saveSharingPolicy(input, actor, check)).toThrow("revoked");
+    expect(store.sharingPolicy(agent)?.policy).toBeNull();
+    const saved = store.saveSharingPolicy(input, actor, () => {});
+    expect(saved).toEqual({level: 2, text: input.text, version: 1, savedAt: now, savedBy: actor});
+    expect(store.sharingPolicyHolds()).toEqual([]);
+    expect(() => store.saveSharingPolicy(input, actor, () => {})).toThrow();
+    expect(() => store.saveSharingPolicy({...input, expectedVersion: 1, consentId: randomUUID()}, actor, () => {})).toThrow();
+    expect(store.sharingPolicy(agent)?.policy).toEqual(saved);
+  });
+  it("grandfathers existing shares once; withdrawal and re-sharing creates a fresh policy requirement", () => {
+    const {store, db} = rig();
+    const pub = publishExposure(store, agentInput(), agentReady);
+    db.exec("DROP TABLE hub_sharing_policies; DROP TABLE hub_sharing_waits");
+    migrateSharingPolicies(db);
+    expect(store.sharingPolicy("atlas")).toMatchObject({legacy:true, policy:null});
+    expect(store.sharingPolicyNotice()).toBe(true);
+    store.acknowledgeSharingPolicyNotice();
+    migrateSharingPolicies(db);
+    expect(store.sharingPolicyNotice()).toBe(false);
+    store.withdraw(pub.exposure.id, 1);
+    publishExposure(store, agentInput({expectedRevision:2}), agentReady);
+    expect(store.sharingPolicy("atlas")).toMatchObject({legacy:false, policy:null});
+  });
   it("publishes the exact tuple with no approved view; S1's reader sees it at its revision; withdrawn: fenced", () => {
     const f = rig();
     f.views.clear();                                                                    // P1: no views at all

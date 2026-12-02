@@ -786,6 +786,10 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       return r.ok && r.body && typeof r.body === "object" ? { ok: true, ...r.body } : { ok: false, status: r.status };
     },
     async exposures() { const rows = await listed(); return rows || []; },
+    async acknowledgeSharingPolicyNotice() {
+      const r = await confirm.api("/api/hub/member/sharing-policy-notice", { method: "POST", body: "{}" });
+      return r.ok && r.body?.ok === true;
+    },
     async acknowledgeContactLimitNotice() {
       const r = await confirm.api("/api/hub/member/contact-limit-notice", { method: "POST", body: "{}" });
       return r.ok && r.body?.ok === true;

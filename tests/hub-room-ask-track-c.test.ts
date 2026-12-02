@@ -118,6 +118,33 @@ describe("Track C durable room adapter (injectable Track R seam)", () => {
     }
     f.adapter.close();
   });
+  it.each(["save", "expire"])("holds an ask across replay and restart until %s", async action => {
+    const f = member();
+    let clock = 10_000, missing = true;
+    f.options.now = () => clock;
+    f.options.sharingPolicyMissing = () => missing;
+    f.adapter.accept(f.ask, f.link);
+    const deadline = f.adapter.policyDeadline(f.ask.messageId);
+    expect(deadline).toBe(clock + 86_400_000);
+    await f.adapter.settled();
+    expect(f.inputs).toHaveLength(0);
+    f.adapter.close();
+    const resumed = new HubRoomAskAdapter(f.options);
+    resumed.connected(f.link);
+    clock = deadline! - 1;
+    resumed.accept(f.ask, f.link);
+    expect(resumed.policyDeadline(f.ask.messageId)).toBe(deadline);
+    await resumed.settled();
+    expect(f.inputs).toHaveLength(0);
+    if (action === "expire") { clock++; resumed.expirePolicyWait(f.ask.messageId); }
+    missing = false;
+    resumed.accept(f.ask, f.link);
+    await resumed.settled();
+    resumed.accept(f.ask, f.link);
+    await resumed.settled();
+    expect(f.inputs).toHaveLength(action === "save" ? 1 : 0);
+    resumed.close();
+  });
   it("binds refusal feedback to the exact retained answer without reopening its frozen body",async()=>{
     const f=member(),feedback=vi.fn(()=>true);f.options.feedback=feedback;(f.link.features as Set<string>).add(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY);
     f.adapter.accept(f.ask,f.link);await f.adapter.settled();await f.report("A frozen answer");const answer=f.sent[0]!;

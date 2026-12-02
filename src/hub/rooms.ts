@@ -693,10 +693,13 @@ export class HubRoomsService {
       db.prepare("INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)")
         .run(link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
       const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined");
+      const policyExpired = r.stage === "failed" && (msg.reason_code === "sharing-policy-expired"
+        || msg.reason_code === "sharing-policy-wait" && now >= msg.expires_at);
       const stage = stopped ? msg.stage : msg.stage === "answered" && r.stage !== "answered" && !TERMINAL.has(r.stage) ? msg.stage : r.stage;
       const expiredWait = expiredSharingWait(msg.reason_code);
       let reason = r.reasonCode ?? null;
       if (stopped || (r.stage === "queued" && expiredWait)) reason = msg.reason_code;
+      else if (policyExpired) reason = expiredWait ?? "sharing-policy-expired";
       else if (r.stage === "failed" && now >= msg.expires_at && expiredWait) reason = expiredWait;
       db.prepare("UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?")
         .run(stage, r.sequence, reason, stopped ? msg.stage_at : now, msg.id);

@@ -511,7 +511,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     /** M-3596: the answer rows still without text (a 1:1 room's open question: working or queued), for its status line. */
     pendingAnswers() { return st.messages.filter((m) => m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")); },
     /** The same, as members ({ kind, name }) — what workingLine() words (the room assistant by its own name). */
-    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
+    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && !m.reasonCode && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
     /**
      * M-3127: add or take back my reaction on a message of this group room. The answer's reactions are drawn at once (the
      * stream's message.updated brings the same); a refusal leaves the message as it was → the client's answer.

@@ -370,8 +370,8 @@ export function createMemberReceive(deps: {
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
       if (receipt.stage === "queued" && deps.ownerWaiting?.(question.identity.messageId, question.identity.exposureId))
         await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true, reason: "owner-decision" });
-      else if (receipt.stage === "queued" && deps.policyWaiting?.(question.identity.messageId))
-        await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true });
+      else if (receipt.stage === "queued" && deps.policyWaiting)
+        await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: deps.policyWaiting(question.identity.messageId) });
       return;
     }
     if (frame.type === "revoke") return deps.admission.fence(frame.payload);
@@ -653,6 +653,10 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       };
       const service = new HubRepresentativeExecution({
         ...sharingGate, ownerGate,
+        policyReleased(messageId, exposureId) {
+          if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "direct", messageId, exposureId, waiting: false })
+            .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
+        },
         db,hubId,
         journal,
         askerName: (messageId) => askerNames.get(messageId),directRooms,
@@ -800,7 +804,19 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       };
       let roomTimer: NodeJS.Timeout | null = null;
       const stopRooms = () => { if (roomTimer) clearInterval(roomTimer); roomTimer = null; room.connected(null); roomState.connected(null); posts.connected(null); };
-      const refreshRooms = () => {feedback.flush();return Promise.all([room.flush(), roomState.refresh(), posts.flushAnswers(), room.refreshContexts(roomExposures())]).then(() => undefined);};
+      const refreshRooms = () => { feedback.flush(); return Promise.all([room.flush(), roomState.refresh(), posts.flushAnswers(), room.refreshContexts(roomExposures())]).then(() => undefined); };
+      // Expiry applies while disconnected and on a direct-only link too.
+      const expirePolicyWaits = () => {
+        if (!live()) return;
+        try {
+          for (const row of db.prepare("SELECT message_id FROM hub_sharing_waits WHERE expires_at<=?").all(now()) as {message_id: string}[]) {
+            if (!service.expirePolicyWait(row.message_id)) room.expirePolicyWait(row.message_id);
+          }
+        } catch (error) { options.log("warn", "Hub sharing hold expiry could not finish", { error: String(error) }); }
+      };
+      const expiryTimer = setInterval(expirePolicyWaits, 5_000);
+      expiryTimer.unref();
+      teardown.add("sharing policy expiry", () => clearInterval(expiryTimer));
       let postLink: import("../member/room-post.js").RoomPostLink | null = null;
       const startRooms = (l: HubMemberLink) => {
         stopRooms();
@@ -832,7 +848,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           },
           ack: id => l.send({v:1,type:"room.post-answer-ack",requestId:randomUUID(),linkEpoch:l.linkEpoch,payload:{id}}),
         });
-        roomTimer = setInterval(() => { service.pump(); void refreshRooms().catch(() => {}); }, 5_000); roomTimer.unref();
+        roomTimer = setInterval(() => { void refreshRooms().catch(() => {}); }, 5_000); roomTimer.unref();
         void refreshRooms().catch(() => {});
       };
       teardown.add("room asks and presence", () => { stopRooms(); feedback.close(); posts.close(); roomState.close(); room.close(); });
@@ -917,7 +933,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         store: exposures,
         // P1 representative agent (docs/design/hub-representative-agent.md): the owner shares a configured agent.
         agents: options.agents,
-        afterCommit: async () => { const result = await sender.afterCommit(); void refreshRooms().catch(() => {}); void intro.defaults(); return result; },
+        afterCommit: async () => { sharingAttentionChanged(); const result = await sender.afterCommit(); void refreshRooms().catch(() => {}); void intro.defaults(); return result; },
         refused: () => sender.isRefused(),
         lapsed: agent => shareLapsed(agent),
         // S5's readiness: the agent's lifecycle token, recorded against the consent inside S3c's atomic publish.

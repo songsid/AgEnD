@@ -124,6 +124,7 @@ export interface HubRepresentativeOptions {
   sharingPolicyMissing?(exposureId: string): boolean;
   policyWait?(messageId: string, exposureId: string, consentId: string): void;
   endPolicyWait?(messageId: string): void;
+  policyReleased?(messageId: string, exposureId: string): void;
   /** attachments-v1 files: into the agent's inbox for a question, out of the agent's own paths for an answer. */
   files?: HubMemberFiles;
   audit(event: { action: string; result: "completed" | "held" | "denied"; messageId?: string; exposureId?: string; reasonCode?: string }, db: Database.Database): void;
@@ -308,20 +309,27 @@ export class HubRepresentativeExecution {
   private refreshPolicyWaits(): void {
     for (const row of this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state='policy-wait' ORDER BY at,rowid").all() as Row[]) {
       if (!this.currentFor(row)) { this.hold(row, "stale"); continue; }
-      if (this.now() >= row.at + SHARING_POLICY_WAIT_MS) {
-        this.options.db.transaction(() => {
-          this.options.journal.failBeforeInput(row.message_id);
-          this.setState(row, "released", ["policy-wait"], { reason: "sharing-policy-expired" });
-          this.options.endPolicyWait?.(row.message_id);
-        }).immediate();
-        this.pushReceipts();
-      } else if (!this.options.sharingPolicyMissing?.(row.exposure_id)) {
+      if (this.expirePolicyWait(row.message_id)) continue;
+      if (!this.options.sharingPolicyMissing?.(row.exposure_id)) {
         this.options.db.transaction(() => {
           this.setState(row, "queued", ["policy-wait"]);
           this.options.endPolicyWait?.(row.message_id);
         }).immediate();
+        this.options.policyReleased?.(row.message_id, row.exposure_id);
       }
     }
+  }
+  expirePolicyWait(messageId: string): boolean {
+    const row = this.row("message_id", messageId);
+    if (row?.state !== "policy-wait" || this.now() < (row.admitted_at ?? row.at) + SHARING_POLICY_WAIT_MS) return false;
+    // Raising the journal floor commits independently. A restart before local cleanup repeats only the terminal transition.
+    this.options.journal.failBeforeInput(messageId);
+    this.options.db.transaction(() => {
+      this.setState(row, "released", ["policy-wait"], { reason: "sharing-policy-expired" });
+      this.options.endPolicyWait?.(messageId);
+    }).immediate();
+    this.pushReceipts();
+    return true;
   }
   policyDeadline(messageId: string): number | null {
     const at = this.row("message_id", messageId)?.admitted_at;

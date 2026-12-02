@@ -68,6 +68,26 @@ it("routes @all plus the same explicit agent once and retains exact delivery byt
   await reconnect(w, 2); await vi.waitFor(() => expect(asks()).toHaveLength(2)); expect(lastAsk()).toEqual(input);
 });
 
+it("shows a waiting reason only on the reporting Fleet's pending room delivery, then projects its expiry", async () => {
+  const w = await world(), parent = await send(w);
+  await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  const body = {scope: "room", messageId: lastAsk().messageId, exposureId: w.e.id, waiting:true};
+  const page = async () => (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/messages`)).json.messages.find((m:any) => m.answerTo === parent.id);
+  const frame = (payload: typeof body) => r!.http.receive(r!.frame("sharing-policy.wait", payload, w.link) as never, w.link);
+  (w.link.features as Set<string>).add("sharing-policy-wait-v1");
+  await frame({...body, exposureId:randomUUID()});
+  expect((await page()).reasonCode).toBeUndefined();
+  await frame(body);
+  expect(await page()).toMatchObject({reasonCode:"sharing-policy-wait"});
+  await frame({...body, waiting:false});
+  expect((await page()).reasonCode).toBeUndefined();
+  await frame(body);
+  w.advance(86_400_001);
+  w.a = await r!.signIn("alex");
+  await reconnect(w, 2);
+  await vi.waitFor(async () => expect(await page()).toMatchObject({stage:"not-answered",reasonCode:"sharing-policy-expired"}));
+});
+
 it("persists one exact answer and ACKs retries without duplicate room posts", async () => {
   const w = await world(), parent = await send(w); await vi.waitFor(() => expect(asks()).toHaveLength(1));
   const queued = (await r!.call(w.admin, "GET", `/hub/v1/rooms/${w.id}/messages`)).json.messages.find((m: any) => m.answerTo === parent.id);
