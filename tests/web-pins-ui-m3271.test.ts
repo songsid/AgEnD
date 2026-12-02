@@ -94,7 +94,7 @@ describe("chat-pins.js", () => {
     const pg = page({ url: "http://127.0.0.1:19280/ui/chat/alpha" }); mounted.push(pg);
     const t = await i18n();
     const m = await import("/ui/js/chat-pins.js") as any;
-    m.pinsStore.set({});
+    m.pinsStore.set(() => ({}));
     const toast = await import("/assets/ui-toast.js") as any;
     return { pg, t, m, toast };
   }
