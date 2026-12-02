@@ -135,7 +135,8 @@ try {
       } else if (kind === "restart") {
         check(`${tag}: the page runs from the Hub's preview listener (sandbox allow-scripts)`, result.ran && (await inline.getAttribute("sandbox")) === "allow-scripts" && (await inline.getAttribute("src")) === `${previewOrigin}/frame`, result);
         check(`${tag}: the page asked the Hub's shell again, once`, shellReads.filter((t) => t === "fetch").length === 1, shellReads);
-        if (result.ran) await inline.scrollIntoViewIfNeeded();
+        // The page is tall (~128 KB): show the card from its top, the page's heading and chart under it.
+        if (result.ran) await card.evaluate((el: Element) => el.scrollIntoView({ block: "start" }));
       } else {
         check(`${tag}: something else on the port is refused, in the Hub's words`, !result.ran && (await inline.count()) === 0
           && (lang === "en" ? /something other than this Hub answered on its preview port\. Reload the page/ : /回應的不是這個 Hub。請重新整理頁面再試/).test(result.note), result);
