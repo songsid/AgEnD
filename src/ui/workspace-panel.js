@@ -46,7 +46,7 @@ async function read(instance, op, path, extra) {
 /** What each view dereferences: a listing's entries, a repo's changed files, a file's kind (and a text file's text). */
 const SHAPES = {
   list: (b) => Array.isArray(b.entries),
-  changes: (b) => !b.repo || Array.isArray(b.files),
+  changes: (b) => b.repo === false || (b.repo === true && Array.isArray(b.files)),
   file: (b) => typeof b.kind === "string" && (b.kind !== "text" || typeof b.text === "string"),
 };
 const ERRORS = { workspace_not_offered: "chat.wsNotOffered", not_found: "chat.wsNotFound", not_a_directory: "chat.wsNotFound", hidden: "chat.wsHidden",

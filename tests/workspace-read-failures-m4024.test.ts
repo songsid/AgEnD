@@ -74,6 +74,7 @@ const alertText = (doc: any) => doc.querySelector(".ws-body [role=alert]")?.text
 const tabs = (doc: any) => [...doc.querySelectorAll(".ws-panel [role=tab]")] as any[];
 const refresh = async (doc: any) => { doc.querySelector(".ws-panel .ws-refresh").click(); await settleAll(); };
 const FAILED = "Couldn't read it. Try Refresh.";
+const NO_REPO = "This folder is not a git repository, so there are no changes to show. Files still works.";
 
 describe("Workspace read failures (M-4024, M-4025)", () => {
   it("M-4024: a 200 whose body breaks off fails Changes, Files and the viewer recoverably; Refresh reads them again", async () => {
@@ -119,7 +120,7 @@ describe("Workspace read failures (M-4024, M-4025)", () => {
     const entries = (doc: any) => [...doc.querySelectorAll(".ws-entry .ws-name")].map((e: any) => e.textContent);
     for (const bad of [{}, []]) {
       for (const k of Object.keys(modes)) delete modes[k];
-      serve(); modes.list = { body: bad }; modes.changes = { body: Array.isArray(bad) ? [] : { repo: true } };
+      serve(); modes.list = { body: bad }; modes.changes = { body: bad };
       const doc = await chat();
       await openWs();
       expect(alertText(doc), JSON.stringify(bad)).toBe(FAILED);
@@ -140,5 +141,20 @@ describe("Workspace read failures (M-4024, M-4025)", () => {
       expect(doc.querySelector(".ws-text").textContent).toContain("hello");
       pp.closePanel(); await current?.unmount(); current?.restore(); current = null;
     }
+  });
+
+  it("Changes: a literal {} or a repo without files fails; an explicit repo:false still says there is no repository", async () => {
+    for (const k of Object.keys(modes)) delete modes[k];
+    serve(); modes.changes = { body: { repo: true } };
+    const doc = await chat();
+    await openWs();
+    expect(alertText(doc)).toBe(FAILED);
+    modes.changes = { body: { repo: false } }; await refresh(doc);
+    expect(alertText(doc)).toBeNull();
+    expect(doc.querySelector(".ws-body .pv-note").textContent).toBe(NO_REPO);
+    modes.changes = { body: {} }; await refresh(doc);
+    expect(alertText(doc)).toBe(FAILED);
+    modes.changes = "ok"; await refresh(doc);
+    expect(doc.querySelector(".ws-summary").textContent).toBe("1 changed files on main");
   });
 });
