@@ -16,8 +16,8 @@ import { pasteText } from "./hub-people-paste.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 
 register("hubRoomCreation", {
-  en: { everyone: "Everyone who can use this Hub" },
-  "zh-TW": { everyone: "所有可以使用 Hub 的人" },
+  en: { everyone: "Everyone who can chat on this Hub" },
+  "zh-TW": { everyone: "所有能在 Hub 上對話的人" },
 });
 linkRoomsU2Css();
 

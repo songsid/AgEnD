@@ -620,7 +620,12 @@ export class HubGroupRooms {
     let hint = this.creationHints.get(key);
     if (!hint) {
       const value = (async () => {
-        try { const role = await provider.requireRoomCreation(ctx); role.assertCurrent(); return true; }
+        try {
+          const role = await provider.requireRoomCreation(ctx);
+          if (provider !== this.core.deps.roomCreation) return false;
+          role.assertCurrent();
+          return true;
+        }
         catch { return false; } // An unavailable display hint never narrows membership reads.
       })();
       hint = { wall, elapsed, provider, value };
