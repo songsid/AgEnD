@@ -133,6 +133,7 @@ try{
     check(`${tag}: the reason is shown whole (not cut off)`,await toast.evaluate((el:any)=>el.scrollWidth<=el.clientWidth+1&&getComputedStyle(el).textOverflow!=="ellipsis"));
     // The whole window, so the toast shows where it really is (its corner), with the card's list scrolled into view.
     await card.locator(".request-context-agent-list").scrollIntoViewIfNeeded();
+    await toast.evaluate((el:any)=>Promise.all(el.getAnimations().map((a:any)=>a.finished)));   // its fade-in done: the toast as it stays
     const path=shotPath(name,c,"withdrawn");await page.screenshot({path});pictures.push(path);
    }
    check(`${tag}: a dismissed confirm calls nothing`,posted.length===0);
