@@ -53,6 +53,11 @@ export class OwnerQuestionDecisions {
       Pick<OwnerQuestionKey,"exposureId"|"consentId"|"policyVersion"> | undefined;
   }
 
+  isWaiting(scope: OwnerQuestionKey["scope"], messageId: string, exposureId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM hub_owner_questions WHERE scope=? AND message_id=?
+      AND exposure_id=? AND outcome='waiting' AND expires_at>?`).get(scope, messageId, exposureId, this.now());
+  }
+
   pruneForgottenQuestions(): void {
     this.db.exec(`DELETE FROM hub_owner_questions AS decision
       WHERE (scope='direct' AND NOT EXISTS (SELECT 1 FROM hub_representative_questions AS question WHERE question.message_id=decision.message_id))

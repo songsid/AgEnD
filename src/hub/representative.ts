@@ -357,6 +357,7 @@ export class HubRepresentativeExecution {
     this.options.directRooms?.remember(row.message_id,e.roomId,row.exposure_id,row.token);
     if (gate && gate.outcome !== "allow") {
       if (await this.beforeInput(row)) await this.report({ caller: row.agent, correlationId: cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.currentFor(row) });
+      else if (this.refresh(row) === "dispatching" && this.options.updateHeld?.()) this.setState(row, "queued", ["dispatching"], { cid: null });
       return;
     }
     // A question's files come whole into the agent's inbox before the hand-off; a failure holds it (never a resend).

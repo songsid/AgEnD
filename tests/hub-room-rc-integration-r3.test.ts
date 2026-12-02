@@ -9,8 +9,12 @@ import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink, type RoomAnswer }
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 
-it("delivers once through C and retains its exact answer across a lost Hub ACK and current-link reconnect", async () => {
-  const capabilities = [...HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY], net = await hubRig({ serverCapabilities: capabilities }), web = await s3bRig({ administrator: net.owner }), db = new Database(":memory:");
+import { HUB_SHARING_WAIT_CAPABILITY, sendSharingPolicyWait } from "../src/hub/sharing-wait-model.js";
+import { OWNER_QUESTION_MIGRATION, OwnerQuestionDecisions, type OwnerQuestionGate } from "../src/hub/member/owner-question-decision.js";
+import { SHARING_POLICY_WAIT_MS } from "../src/hub/member/sharing-policy.js";
+
+it.each([false, true])("delivers once across a lost ACK with owner decision required=%s", async requireDecision => {
+  const capabilities = [...HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY], net = await hubRig({ serverCapabilities: capabilities }), web = await s3bRig({ administrator: net.owner }), db = new Database(":memory:");
   let adapter: HubRoomAskAdapter | undefined;
   try {
     web.httpDeps.transport = () => net.server; web.httpDeps.store = net.store; web.httpDeps.pairing = net.pairing; await web.restartHttp();
@@ -18,7 +22,16 @@ it("delivers once through C and retains its exact answer across a lost Hub ACK a
     net.setReceive(async (frame, link) => { const response = await web.http.receive(frame, link); if (frame.type === "room.answer" && drop) { drop = false; return; } return response; });
     const profile = await net.pair(), admin = await web.signIn("admin"), exposure = randomUUID(), inputs: HubRepresentativeDelivery[] = [], sent: RoomAnswer[] = [];
     migrateRoomAsks(db);
-    adapter = new HubRoomAskAdapter({ db, bindingKey: `${profile.fleetId}:owned-test-issuer`, encryptionKey: randomBytes(32), current: () => true,
+    OWNER_QUESTION_MIGRATION.up(db);
+    const decisions = new OwnerQuestionDecisions(db, Date.now);
+    let currentLink: HubMemberLink | null = null;
+    const ownerGate: OwnerQuestionGate = { inspect(key) {
+      const wait = decisions.open({ ...key, policyVersion: 1 }, key.deadline! - SHARING_POLICY_WAIT_MS)!;
+      if (wait.opened) void sendSharingPolicyWait(currentLink!, randomUUID(), { scope: key.scope,
+        messageId: key.messageId, exposureId: key.exposureId, waiting: true, reason: "owner-decision" });
+      return { outcome: wait.outcome, policyVersion: 1 };
+    } };
+    adapter = new HubRoomAskAdapter({ db, ...(requireDecision ? { ownerGate } : {}), bindingKey: `${profile.fleetId}:owned-test-issuer`, encryptionKey: randomBytes(32), current: () => true,
       localExposure: id => id === exposure ? { agent: "owned-agent", consentId: exposure, revision: 1, token: "owned-lifecycle" } : null,
       deliver: async input => { if (!input.stillCurrent() || !await input.beforeInput()) return false; inputs.push(input); return true; },
     });
@@ -29,6 +42,7 @@ it("delivers once through C and retains its exact answer across a lost Hub ACK a
       bridges.set(link, value); return value;
     };
     const member = net.client(async (frame, link) => {
+      currentLink = link;
       const source = bridge(link); adapter!.connected(source);
       if (frame.type === "room.ask") adapter!.accept(frame.payload, source);
       if (frame.type === "room.answer-ack") adapter!.acknowledge(frame.payload, source);
@@ -39,6 +53,17 @@ it("delivers once through C and retains its exact answer across a lost Hub ACK a
     await vi.waitFor(() => expect(web.db.prepare("SELECT id FROM hub_exposures").get()).toEqual({ id: exposure }));
     const made = await web.call(admin, "POST", "/hub/v1/rooms", { name: "Actual RC", agents: [exposure] }), id = made.json.room.id;
     expect((await web.call(admin, "POST", `/hub/v1/rooms/${id}/messages`, { text: "Owned input", mentions: ["all"], idempotencyKey: randomUUID() })).status).toBe(200);
+    if (requireDecision) {
+      await vi.waitFor(async () => {
+        const result = await web.call(admin, "GET", `/hub/v1/rooms/${id}/messages`);
+        expect(result.json.messages).toContainEqual(expect.objectContaining({ reasonCode: "sharing-owner-decision", text: "" }));
+      });
+      expect(inputs).toHaveLength(0);
+      const [key] = decisions.waiting();
+      expect(adapter.ownerQuestionDetails(key!.messageId)?.text).toBe("Owned input");
+      expect(decisions.decide(key!.id, key!, "allow", () => {})).toBe(true);
+      adapter.wakeOwnerQuestion(key!.messageId);
+    }
     await vi.waitFor(() => expect(inputs).toHaveLength(1)); await adapter.settled();
     await adapter.report({ correlationId: inputs[0]!.correlationId!, caller: "owned-agent", text: "Durable C answer" });
     await vi.waitFor(() => expect(web.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "answered" }));

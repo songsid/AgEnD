@@ -1,3 +1,4 @@
+import { sharingWaitReason, expiredSharingWait } from "../sharing-wait-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import {roomDeliveryAsker} from "./asker-identity.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,ROOM_ASKER_FRESH_MS,ROOM_ASKER_RETENTION_MS} from "../room-asker-identity-model.js";
@@ -314,8 +315,11 @@ export class HubRoomAgents {
       if (!link.current()) return;
       const d = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=? AND exposure_id=? AND fleet_id=? AND sent_epoch=? AND state='sent'")
         .get(body.messageId, body.exposureId, link.fleetId, link.linkEpoch) as Delivery | undefined;
-      if (!d || this.core.now() >= d.expires_at || d.reason_code !== (body.waiting ? null : "sharing-policy-wait")) return;
-      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? "sharing-policy-wait" : null, d.id);
+      if (!d || this.core.now() >= d.expires_at) return;
+      const reason = sharingWaitReason(body);
+      if (body.waiting ? d.reason_code !== null && !(d.reason_code === "sharing-policy-wait" && reason === "sharing-owner-decision")
+          : d.reason_code !== reason) return;
+      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? reason : null, d.id);
       return d;
     });
     if (delivery) this.update(delivery);
@@ -343,7 +347,7 @@ export class HubRoomAgents {
         const exposure = readExposure(db, d.exposure_id);
         const publicationChanged = !expired && exposure && exposure.revision > d.exposure_revision
           && this.valid(db, { ...d, exposure_revision: exposure.revision });
-        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", expired && d.reason_code === "sharing-policy-wait" ? "sharing-policy-expired" : lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
+        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", expired && expiredSharingWait(d.reason_code) ? expiredSharingWait(d.reason_code) : lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
         db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(d.reply_id); return true;
       });
     });

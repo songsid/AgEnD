@@ -342,6 +342,7 @@ export function createMemberReceive(deps: {
   sawText?(text: string): void;
   /** M-3594: where a 1:1 question's Hub-verified asker name waits for the representative's hand-off. */
   policyWaiting?(messageId: string): boolean;
+  ownerWaiting?(messageId: string, exposureId: string): boolean;
   askerNames?: Pick<HubAskerNames, "remember">;
 }) {
   return async (frame: Exclude<HubServerFrame, { type: "welcome" }>, l: HubMemberLink): Promise<void> => {
@@ -367,7 +368,9 @@ export function createMemberReceive(deps: {
       }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
-      if (receipt.stage === "queued" && deps.policyWaiting?.(question.identity.messageId))
+      if (receipt.stage === "queued" && deps.ownerWaiting?.(question.identity.messageId, question.identity.exposureId))
+        await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true, reason: "owner-decision" });
+      else if (receipt.stage === "queued" && deps.policyWaiting?.(question.identity.messageId))
         await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true });
       return;
     }
@@ -595,6 +598,11 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         expiryTimer.unref();
       }
       teardown.add("Hub owner question deadline", () => clearTimeout(expiryTimer));
+      function notifyOwnerWait(scope: "direct" | "room", messageId: string, exposureId: string, waiting: boolean) {
+        const link = online;
+        if (link?.current()) void sendSharingPolicyWait(link, randomUUID(), { scope, messageId, exposureId, waiting, reason: "owner-decision" })
+          .catch(() => options.log("warn", "Hub owner decision progress could not be sent", { messageId }));
+      }
       const ownerGate: OwnerQuestionGate = {
         inspect(input) {
           const view = exposures.sharingPolicy(input.agent);
@@ -611,10 +619,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           const entry = decisions.open({ ...input, policyVersion }, input.deadline - SHARING_POLICY_WAIT_MS);
           if (!entry) throw Error("Hub owner decision unavailable");
           if (entry.opened && entry.outcome === "waiting") {
-            const link = online;
-            if (link && link.current()) void sendSharingPolicyWait(link, randomUUID(), {
-              scope: input.scope, exposureId: input.exposureId, messageId: input.messageId, waiting: true, reason: "owner-decision",
-            }).catch(() => options.log("warn", "Hub owner decision progress could not be sent", { messageId: input.messageId }));
+            notifyOwnerWait(input.scope, input.messageId, input.exposureId, true);
             scheduleExpiry();
             options.ownerQuestionPing?.(input.agent);
             options.ownerQuestionsChanged?.();
@@ -727,8 +732,12 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         })) : [],
         decide(id, decision, assertAdmin) {
           if (!live()) return false;
-          const pending = pendingOwnerQuestions().find(({ key }) => key.id === id);
-          if (!pending || !decisions.decide(id, pending.key, decision, assertAdmin)) return false;
+          const pending = db.transaction(() => {
+            const item = pendingOwnerQuestions().find(({ key }) => key.id === id);
+            return item && decisions.decide(id, item.key, decision, assertAdmin) ? item : null;
+          }).immediate();
+          if (!pending) return false;
+          notifyOwnerWait(pending.key.scope, pending.key.messageId, pending.key.exposureId, false);
           if (pending.key.scope === "direct") service.pump();
           else room.wakeOwnerQuestion(pending.key.messageId);
           return true;
@@ -886,7 +895,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         try { completeRelocationPin(options.home, profile, profileDigest, webNow(), live, trust); }
         catch (err) { options.log("warn", "A company pin left behind by a relocation was not completed", { error: (err as Error).message }); }
       }
-      const receive = createMemberReceive({ policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
+      const receive = createMemberReceive({ ownerWaiting: (id, exposureId) => decisions.isWaiting("direct", id, exposureId), policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
         publicationRefused: (requestId, code) => sender.refused(requestId, code),
         relocate: async (statement, requestId, l) => {
           if (!live() || !l.current() || !profileDigest) return;
@@ -1028,7 +1037,10 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           if (frame.type === "room.ask") {
             try {
               const waitingBefore = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
-              room.accept(frame.payload, roomLink(l));
+              const admission = room.accept(frame.payload, roomLink(l));
+              if (admission === "duplicate" && decisions.isWaiting("room", frame.payload.messageId, frame.payload.exposureId))
+                return sendSharingPolicyWait(l, frame.requestId, { scope: "room", exposureId: frame.payload.exposureId,
+                  messageId: frame.payload.messageId, waiting: true, reason: "owner-decision" });
               const waiting = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
               if (waiting || waitingBefore) return sendSharingPolicyWait(l, frame.requestId,
                 { scope: "room", exposureId: frame.payload.exposureId, messageId: frame.payload.messageId, waiting });

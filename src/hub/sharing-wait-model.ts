@@ -17,3 +17,8 @@ export async function sendSharingPolicyWait(link: HubMemberLink, requestId: stri
 export function sharingWaitReason(body: HubSharingWait) {
   return body.reason === "owner-decision" ? "sharing-owner-decision" : "sharing-policy-wait";
 }
+
+export function expiredSharingWait(reason: string | null | undefined): "sharing-policy-expired" | "sharing-owner-expired" | null {
+  if (reason === "sharing-owner-decision") return "sharing-owner-expired";
+  return reason === "sharing-policy-wait" ? "sharing-policy-expired" : null;
+}

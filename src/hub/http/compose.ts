@@ -1416,7 +1416,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       case "sharing-policy.wait": {
         const body = frame.payload;
         if (body.scope === "room") groupRooms.agents.policyWait(body, link);
-        else if (body.waiting && rooms.policyWait(body.messageId, body.exposureId, link)) directChanged(body.messageId, false);
+        else if (rooms.policyWait(body, link)) directChanged(body.messageId, false);
         return;
       }
       case "agent.state": {
