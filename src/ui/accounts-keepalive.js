@@ -32,7 +32,7 @@ register("accountsKeepAlive", {
     label: "保持連接",
     hint_claude: "沒有 Agent 使用時，AgEnD 每天用 Claude Code 自己的狀態檢查續期這個連接一次。不會呼叫模型。",
     hint_codex: "沒有 Agent 使用時，AgEnD 每天透過 Codex 自己的刷新續期這個連接一次。不會呼叫模型。",
-    hint_antigravity: "沒有 Agent 使用、而且 access token 快過期時，AgEnD 大約每小時替這個帳號執行一次 `agy models`，它會更新 token，用量才不會顯示（未更新）。不會呼叫模型。",
+    hint_antigravity: "沒有 Agent 使用、而且存取權杖快過期時，AgEnD 大約每小時替這個帳號執行一次 `agy models`，它會更新權杖，用量才不會顯示（未更新）。不會呼叫模型。",
     fallback: "備援續期（狀態檢查未續期時改送極小請求）",
     fallbackHint: "當一般狀態檢查未能延長登入效期時，允許改用最小模型送一次極短請求（約數十 token）來維持連接。",
     plan: "方案：{0}", last: "上次檢查 {0}：{1}",
