@@ -38,8 +38,8 @@ export interface PolicyOffer {
   adapterId: string;
   chatId: string;
   threadId?: string;
-  /** UTC epoch ms it was posted. */
-  postedAt: number;
+  /** UTC epoch ms it was posted; unknown → timed from when this watcher first sees it. */
+  postedAt?: number;
   /** P2 posted its generic choices instead (the agent's offers were refused). */
   fallback: boolean;
 }
@@ -187,7 +187,8 @@ export class SharingPolicyAttention {
     if (w.offer?.nonce === offer.nonce) return;
     if (w.offer) this.deps.clearTimer(w.offer.timer);
     const nonce = offer.nonce, holdId = w.hold.holdId;
-    const left = Math.max(0, Math.min(POLICY_REMINDER_MS, offer.postedAt + POLICY_REMINDER_MS - this.deps.now()));
+    const left = offer.postedAt === undefined ? POLICY_REMINDER_MS
+      : Math.max(0, Math.min(POLICY_REMINDER_MS, offer.postedAt + POLICY_REMINDER_MS - this.deps.now()));
     const timer = this.deps.setTimer(() => this.fireReminder(holdId, nonce), left);
     w.offer = { nonce, timer };
   }

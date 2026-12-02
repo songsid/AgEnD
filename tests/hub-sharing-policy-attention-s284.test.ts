@@ -135,6 +135,10 @@ describe("M-4097 P3: the 30-minute reminder", () => {
     again.offers.set("web-dev", offer());
     again.w.reconcile();
     expect(again.live()).toHaveLength(0);
+    const unknown = rig({ holds: [hold()] });
+    unknown.offers.set("web-dev", offer({ postedAt: undefined }));
+    unknown.w.reconcile();
+    expect(unknown.live()[0]!.ms).toBe(POLICY_REMINDER_MS);
   });
 
   it("no reminder when the offer was answered, replaced or belongs to another hold", () => {
