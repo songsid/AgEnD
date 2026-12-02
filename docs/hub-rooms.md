@@ -44,7 +44,7 @@ where it was typed — e.g. "Only a room manager can @All agents in this
 room.", "You are no longer in this room.", "This room is archived; you
 can't send messages."
 
-**A one-to-one chat** (M-3596) has the same bar for your own question, live:
+**A one-to-one chat** has the same bar for your own question, live:
 
 - **Working:** "Notes is working on it", with the time since the agent got it.
 - **Handed to an agent whose fleet doesn't report its state** (an older version): "Handed to Notes; waiting for its answer".
@@ -55,7 +55,7 @@ can't send messages."
   - "Waiting: Notes is offline; it gets your question when it's back".
   - "Sent to Notes; waiting for it to start".
 
-Your own message shows as soon as you send it, with the Fleet chat's marks (M-3951): ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
+Your own message shows as soon as you send it, with the Fleet chat's marks: ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
 
 The answer replaces the bar. It never shows tool steps or anyone else's question.
 
@@ -95,7 +95,7 @@ itself when sharing resumes — no re-invite needed.
 
 **Room assistant** is a member of exactly one room, named "Room assistant"
 ("Idle · provided by the Hub"). It answers only when @-ed, and it
-reads that room's 30 most recent messages. In an open group room, once any agent answers an
+reads up to 30 recent messages from that room. When you reply to an older message, that message can also be included. In an open group room, once any agent answers an
 **@All agents** message, a "Ask the room assistant to summarise" link sends
 "@Room assistant summarise the answers above" for you.
 
