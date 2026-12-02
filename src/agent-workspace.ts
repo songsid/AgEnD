@@ -22,6 +22,7 @@ import { execFile } from "./child-process.js";
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { workspaceDiffPath } from "./ui/workspace-diff-path.js";
 import { isHiddenPath } from "./workspace-file-policy.js";
 export { isHiddenPath } from "./workspace-file-policy.js";
 
@@ -155,11 +156,11 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
     patch += section;
   };
   if (visibleTracked.length) {
-    const r = await git(ws.root, ["diff", base, "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 16 * 1024 * 1024);
+    const r = await git(ws.root, ["diff", base, "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 16 * 1024 * 1024);
     if (r.cut) cutBytes = true;
     for (const section of r.out.toString("utf8").split(/(?=^diff --git )/m).filter(Boolean)) {
-      const m = /^diff --git a\/(.*?) b\//.exec(section);
-      take(section, m ? byPath.get(m[1]!) : undefined);
+      const path = workspaceDiffPath(section);
+      take(section, path === null ? undefined : byPath.get(path));
     }
   }
   let untrackedShown = 0;
@@ -170,7 +171,7 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
     const st = await lstat(abs).catch(() => null);
     if (!st || !st.isFile()) continue;                                          // a link or a special file: listed, no diff
     if (st.size > WORKSPACE_LIMITS.fileDiffBytes) { f.tooLarge = true; continue; }
-    const r = await git(ws.root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f.path], WORKSPACE_LIMITS.fileDiffBytes * 2);
+    const r = await git(ws.root, ["diff", "--no-index", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f.path], WORKSPACE_LIMITS.fileDiffBytes * 2);
     const text = r.out.toString("utf8");
     if (/^Binary files /m.test(text)) { f.binary = true; continue; }
     f.adds = (text.match(/^\+(?!\+\+)/gm) ?? []).length; f.dels = 0;

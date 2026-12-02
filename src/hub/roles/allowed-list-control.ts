@@ -67,6 +67,11 @@ export function createHubRoleAllowedListControl(options:{
   async search(input,incoming){if(!roleMode())return legacy.search?legacy.search(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
    try{const rows=await roleAdmin.search(c,{kind:"group",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,groups:rows.map(r=>({objectId:r.key.objectId,cn:r.name,dn:r.dn!})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
   },
+  async resolvePeople(input,incoming){if(!roleMode())return legacy.resolvePeople?legacy.resolvePeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
+   try{const out=await roleAdmin.resolve(c,{entries:input.entries});const proof=await admin(c);proof.assertCurrent();
+    return out.resolved===null?{ok:true,...out}:{ok:true,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(r=>({person:r.key,displayName:r.name,login:r.login??r.name}))}))};}
+   catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
+  },
   async searchPeople(input,incoming){if(!roleMode())return legacy.searchPeople?legacy.searchPeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
    try{const rows=await roleAdmin.search(c,{kind:"person",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,people:rows.map(r=>({person:r.key,displayName:r.name,login:r.login??r.name})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
   },

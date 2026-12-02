@@ -2792,7 +2792,7 @@ program
 
 // #3095 Hub (experimental, off by default): `agend hub init` sets up a team Hub on this machine. Nothing Hub-related
 // loads unless this command runs.
-const hub = program.command("hub").description("AgEnD Hub (experimental): a team Hub where colleagues sign in with the directory");
+const hub = program.command("hub").description("AgEnD Hub (experimental): a team Hub where members sign in with the directory");
 hub.command("handoff")
   .description("Show this Hub's installation record, pairing steps and stop/uninstall guidance")
   .action(async () => { const { runHubHandoffCommand } = await import("./hub/init/handoff.js"); await runHubHandoffCommand(); });

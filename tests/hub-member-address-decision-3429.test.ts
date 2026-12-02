@@ -212,3 +212,23 @@ describe("#3429 B — members that followed keep their credential (the kept set)
     expect(() => r.decision.reserveRelocation({ attempt: "three", from: FROM, to: FROM, spki, at: 3 })).toThrow();
   });
 });
+
+it("M3932 slice2 member head skips only repeated pure decode", async () => {
+  const r = await rig(), op = r.operation(); r.decision.commit(op, () => true);
+  const raw = (r.db.prepare("SELECT body FROM hub_member_address_operations WHERE id=?").get(op.id) as {body:string}).body;
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    for (let i=0;i<5;i++) expect(r.decision.head()).toEqual({operationId:op.id,revision:op.revision});
+    expect(parse.mock.calls.filter(([value]) => value === raw)).toHaveLength(1);
+    const changed=JSON.parse(raw); changed.revision++;
+    r.db.prepare("UPDATE hub_member_address_operations SET body=? WHERE id=?").run(JSON.stringify(changed),op.id);
+    expect(() => r.decision.head()).toThrow();
+  } finally { parse.mockRestore(); }
+});
+it("M3932 slice2 member close clears the scalar slot and owning lookup is isolated", async () => {
+  const r=await rig(),op=r.operation(); r.decision.commit(op,()=>true); const raw=(r.db.prepare("SELECT body FROM hub_member_address_operations WHERE id=?").get(op.id) as {body:string}).body;
+  const first=r.decision.head();expect(Object.isFrozen(first)).toBe(true);
+  expect(() => { (first as {revision:number}).revision=999; }).toThrow();
+  const owning=r.decision.lookup(op.id)!;owning.revision=999;expect(r.decision.head().revision).toBe(op.revision);
+  const parse=vi.spyOn(JSON,"parse");try{r.decision.close();r.decision.head();expect(parse.mock.calls.filter(([v])=>v===raw)).toHaveLength(1);}finally{parse.mockRestore();}
+});

@@ -325,13 +325,16 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // per event name; the stream closes with its last listener, and a refused (CLOSED) stream tells every subscriber once.
   // One dispatcher per event name per source, added when the name first listens and kept while that source lives (with no
   // listeners it reads an empty set), so a name that listens again while the stream stays open is heard once (Fable on #3848).
-  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set() };
+  // M-4023: `reopeners` — subscribers told when the stream opens AGAIN (EventSource reconnects by itself after a drop, and
+  // nothing sent meanwhile is replayed). `opened`: this source has opened before, so any later open is a reconnect — also for
+  // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
+  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
   const dispatch = (name) => (event) => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
     for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
   };
-  function listen(url, handlers, onClosed) {
+  function listen(url, handlers, onClosed, onReopened) {
     if (typeof EventSource === "undefined") return () => {};
     if (stream.source && stream.url !== url) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }   // the session changed what it may hear
     const mine = [];
@@ -342,13 +345,21 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       stream.listeners.get(name).add(fn); mine.push([name, fn]);
     }
     stream.closers.add(onClosed);
+    // The stream has opened before: whatever opens from here on is a reconnect for this subscriber.
+    const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: !!stream.source && stream.opened } : null;
+    if (reopener) stream.reopeners.add(reopener);
     if (!stream.source) {
-      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear();
+      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
       for (const name of stream.listeners.keys()) attach(name);
+      source.addEventListener("open", () => {
+        if (stream.source !== source) return;
+        stream.opened = true;
+        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } try { r.fn(); } catch { /* a subscriber's own failure */ } }
+      });
       source.addEventListener("error", () => {
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
         if (stream.source !== source || source.readyState !== 2) return;
-        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear();
+        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear(); stream.reopeners.clear();
         const closers = [...stream.closers]; stream.closers.clear();
         for (const fn of closers) { try { fn(); } catch { /* a subscriber's own failure */ } }
       });
@@ -358,6 +369,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!live) return; live = false;
       for (const [name, fn] of mine) { const set = stream.listeners.get(name); set?.delete(fn); if (set && !set.size) stream.listeners.delete(name); }
       stream.closers.delete(onClosed);
+      if (reopener) stream.reopeners.delete(reopener);
       if (!stream.listeners.size && stream.source) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }
     };
   }
@@ -389,6 +401,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     saveAppConsent(scope, request, value) { return scope && scope === csrf ? call("POST", "/hub/v1/mcp/consent", {request,...value}) : Promise.resolve(retired()); },
     aiAppsSettings(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/admin/ai-apps") : Promise.resolve(retired()); },
     saveAiAppsSettings(scope, value) { return scope && scope === csrf ? call("PATCH", "/hub/v1/admin/ai-apps", value) : Promise.resolve(retired()); },
+    resolveAiAppPeople(scope, entries) { return scope && scope === csrf ? call("POST", "/hub/v1/admin/ai-apps/resolve", { entries }) : Promise.resolve({ ok: false, code: "stale" }); },
     searchAiAppSubjects(scope, kind, q, signal) { return scope && scope === csrf ? call("GET", `/hub/v1/admin/ai-apps/search?${new URLSearchParams({kind,q})}`, undefined, signal) : Promise.resolve(retired()); },
     setRoomAiApps(scope, roomId, enabled) { return scope && scope === csrf ? call("PATCH", `/hub/v1/rooms/${id(roomId)}/ai-apps`, {enabled}) : Promise.resolve(retired()); },
     // A source captures the session CSRF: a queued write from a previous sign-in cannot use the new person's cookie.
@@ -419,6 +432,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const out = await call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind, q }, signal);
       return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
     },
+    // M-3975: a pasted list of people, resolved by each place's own route → { resolved: [{ entry, match, candidates }] }
+    // or { resolved: null, reason: "people-search-off" } while the administrator's People search is off.
+    resolveGrantSubjects(exposureId, exposureRevision, entries) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind: "person", entries }); },
     revokeGrant(grantId, revision) { return call("DELETE", `/hub/v1/grants/${id(grantId)}?revision=${id(revision)}`); },
     activity(exposureId) { return call("GET", `/hub/v1/exposures/${id(exposureId)}/activity`); },
     freeze(exposureId, revision, admin = false) { return call("POST", `/hub/v1/${admin ? "admin/" : ""}exposures/${id(exposureId)}/freeze`, { revision }); },
@@ -515,7 +531,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!roomsLive) return () => {};
       const mine = {};
       for (const name of ROOM_EVENTS) if (typeof handlers[name] === "function") mine[name] = (data) => { if (data && typeof data === "object") handlers[name](data); };
-      return listen(streamUrl(codeNotices ? 3 : 2), mine, onClosed);
+      // M-4023: `reconnected()` — the stream dropped and is open again; what was sent meanwhile is not replayed.
+      return listen(streamUrl(codeNotices ? 3 : 2), mine, onClosed, typeof handlers.reconnected === "function" ? () => handlers.reconnected() : undefined);
     },
     // Seam 3: agents enter a room by their owner's consent.
     inviteToRoom(roomId, input) { return call("POST", `/hub/v1/rooms/${id(roomId)}/invitations`, input); },
@@ -527,6 +544,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     roleSettingsV1: true,
     roleAuditFiltersV1: true,
     roles() { return call("GET", "/hub/v1/roles"); },
+    roleResolve(entries) { return call("POST", "/hub/v1/roles/resolve", { entries }); },
     roleSearch(kind,q) { return call("GET", `/hub/v1/roles/search?${new URLSearchParams({kind,q})}`); },
     rolePreview(policy) { return call("POST", "/hub/v1/roles/preview", {policy}); },
     roleApply(policy,previewDigest) { return call("POST", "/hub/v1/roles/apply", {policy,previewDigest}); },
@@ -548,6 +566,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const out = await call("GET", `/hub/v1/teams/candidates?${s}`, undefined, signal);
       return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
     },
+    teamResolve(entries, teamId) { return call("POST", "/hub/v1/teams/candidates", { kind: "person", entries, ...(teamId != null ? { teamId: String(teamId) } : {}) }); },
+    roomResolve(entries) { return call("POST", "/hub/v1/rooms/candidates", { entries }); },
     roomCreators() { return call("GET", "/hub/v1/admin/rooms/creators"); },
     saveRoomCreators(input) { return call("PUT", "/hub/v1/admin/rooms/creators", input); },
     adminRooms() { return call("GET", "/hub/v1/admin/rooms"); },
@@ -619,6 +639,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     /** M-2932 (Hub UX U2, S2): a prefix search of the directory's groups — input feedback only; choosing one still resolves its DN. */
     searchGroups(q) { return call("POST", "/hub/v1/admin/group-policy/search", { q }); },
     searchAllowedPeople(q, signal) { return call("POST", "/hub/v1/admin/group-policy/people/search", { q }, signal); },
+    resolveAllowedPeople(entries) { return call("POST", "/hub/v1/admin/group-policy/people/resolve", { entries }); },
     /** #3698 r1: the public join metadata a Fleet's discovery reads — its features name company-join-v1 only while joining is ON. */
     joinMetadata() { return call("GET", "/hub/v1/join/metadata"); },
     previewGroupPolicy(policy) { return call("POST", "/hub/v1/admin/group-policy/preview", { policy }); },
@@ -642,6 +663,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     adminDashboard({ range = "7d", timeZone = "UTC" } = {}) { return call("GET", `/hub/v1/admin/dashboard?range=${encodeURIComponent(range)}&timeZone=${encodeURIComponent(timeZone)}`); },
     // M-3141 / M-3138 (versions spec §3.1): the Hub's recommended AgEnD version — read, preview (nothing saved), save.
     // M-3592: how long a sign-in lasts (Administration → Sign-in).
+    // M-3975: the people list for search (Administration → People search): status, the switch, Refresh now.
+    peopleIndex() { return call("GET", "/hub/v1/admin/people-index"); },
+    savePeopleIndex(input) { return call("PUT", "/hub/v1/admin/people-index", input); },
+    refreshPeopleIndex() { return call("POST", "/hub/v1/admin/people-index/refresh", {}); },
     sessionLimits() { return call("GET", "/hub/v1/admin/session-limits"); },
     saveSessionLimits(input) { return call("PUT", "/hub/v1/admin/session-limits", input); },
     recommendedVersion() { return call("GET", "/hub/v1/admin/recommended-version"); },

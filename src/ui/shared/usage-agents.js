@@ -1,0 +1,99 @@
+// M-4002 (the user, 12-01: 「訂閱用量 旁邊可以氣泡框 裡面寫目前用這個 profile 的 instance」): each login's row in the AI usage
+// panel has the one info icon (info-tip.js); its bubble lists the agents that sign in with that login — Fleet and ClassicBot,
+// each with its display name and whether it is running, paused or stopped (running first, then paused, then stopped, each
+// group by name; the title says how many run of how many) — or says none does. It replaces M-3248's ⓘ,
+// which only said "No agents on this profile".
+//
+// Who is on which login comes from the page's own status frame (appStore): each instance's `backend` and `credential_profile`
+// (the account list_instances names — fleet-manager's credentialProfileLabel), matched against the row's `backend` and
+// `profile` (none, or the default login's row: the shared sign-in). Nothing is read per render. A Windows agent's login is on
+// its own computer (no usage row here): the frame gives it no `credential_profile`, so it is never listed. A guest's frame
+// carries neither field: the row then shows only what it did before (the "no agents" ⓘ the server marked).
+// Words are registered here (a new module: an older cached strings file never leaves a raw key).
+import { html } from "./app-html.js";
+import { register, t } from "./app-i18n.js";
+import { appStore, useStore } from "./app-store.js";
+import { InfoTip } from "./info-tip.js";
+
+register("usageAgents", {
+  en: {
+    title: "Running {r} / {n}",
+    none: "No agents on this profile",
+    noneAccount: "No agents use this account",
+    noneDefault: "No agents use the default sign-in",
+    more: "and {n} more",
+    label: "Agents on {name}",
+    running: "Running", paused: "Paused", stopped: "Stopped", crashed: "Crashed",
+  },
+  "zh-TW": {
+    title: "執行中 {r} / 共 {n}",
+    none: "此帳號目前沒有 Agent",
+    noneAccount: "此帳號目前沒有 Agent",
+    noneDefault: "目前沒有 Agent 使用預設登入",
+    more: "還有 {n} 個",
+    label: "{name} 的 Agent",
+    running: "執行中", paused: "已暫停", stopped: "已停止", crashed: "已當機",
+  },
+});
+const word = (key, values = {}) => {
+  let s = t(`usageAgents.${key}`);
+  for (const [k, v] of Object.entries(values)) s = s.split(`{${k}}`).join(String(v));
+  return s;
+};
+/** How many names a bubble lists before "and N more" (it is a sentence or two wide, BUBBLE_MAX in info-tip.js). */
+export const AGENTS_SHOWN = 12;
+
+/**
+ * The agents on a usage row's login, from the status frame's instances: null when the page cannot tell (the row names no
+ * CLI; the frame carries no account for any agent — a guest's, or an older fleet's; or an agent of the row's CLI has an
+ * account the fleet could not work out, `credential_profile_unknown`). A Windows agent has no account in the frame and no
+ * flag: it is on its own computer's login, never this host's, and simply not listed. A profile's row: the agents on that
+ * profile; any other row of that CLI (the default login beside profiles, or the CLI's only row): those on its shared sign-in
+ * ("default"), or on a CLI with no profiles at all (null).
+ */
+export function agentsOnRow(p, instances) {
+  if (!p || typeof p.backend !== "string" || !p.backend || !Array.isArray(instances)) return null;
+  if (!instances.some((i) => i && Object.prototype.hasOwnProperty.call(i, "credential_profile"))) return null;
+  // An agent of this CLI whose account the fleet could not work out could be on any of its logins: every login of the CLI
+  // is then unknown — never a list or a count that leaves it out (Prism on #4659). Other CLIs' rows are unaffected.
+  if (instances.some((i) => i && i.backend === p.backend && i.credential_profile_unknown === true)) return null;
+  const profile = typeof p.profile === "string" && p.profile ? p.profile : null;
+  return instances.filter((i) => i && typeof i.name === "string" && i.backend === p.backend
+      && Object.prototype.hasOwnProperty.call(i, "credential_profile")
+      && (profile ? i.credential_profile === profile : i.credential_profile === "default" || i.credential_profile === null))
+    .map((i) => ({ name: i.name, label: typeof i.display_name === "string" && i.display_name.trim() ? i.display_name.trim() : i.name, status: i.status }))
+    .sort((a, b) => stateRank(a.status) - stateRank(b.status) || a.label.localeCompare(b.label));
+}
+const STATES = new Set(["running", "paused", "stopped", "crashed"]);
+// M-4002 (the user, 12-01: 「要，執行中排前面」): running first, then paused, then stopped (crashed with stopped, then any
+// other), each by name.
+const STATE_ORDER = ["running", "paused", "stopped", "crashed"];
+const stateRank = (status) => { const i = STATE_ORDER.indexOf(status); return i < 0 ? STATE_ORDER.length : i; };
+
+/**
+ * The row's ⓘ and its bubble. `name`: the row's name as the page shows it (for the button's label). Nothing (no ⓘ) when the
+ * page cannot tell who is on the login and the server did not mark it unused.
+ */
+export function AgentsTip({ p, name }) {
+  const { instances } = useStore(appStore);
+  const agents = agentsOnRow(p, instances);
+  const isDefault = !(typeof p.profile === "string" && p.profile);
+  // Nobody on it: a profile's "No agents on this profile" (M-3248's words), the default sign-in's, or a CLI's only login's.
+  const none = word(!isDefault ? "none" : p.defaultLogin ? "noneDefault" : "noneAccount");
+  if (!agents) {
+    // As before (M-3248): the server's own mark, when this page cannot list the agents.
+    return p.noAgents ? html`<${InfoTip} text=${word("none")} label=${word("none")} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
+  }
+  const label = word("label", { name });
+  if (!agents.length) {
+    return html`<${InfoTip} text=${none} label=${`${label}: ${none}`} cls="u-na-tip u-agents-tip is-empty" below=".u-crow" />`;
+  }
+  const shown = agents.slice(0, AGENTS_SHOWN), rest = agents.length - shown.length;
+  // The title: how many of them run, of how many ("Running 6 / 25"; 「執行中 6 / 共 25」), the default sign-in's row alike.
+  const running = agents.filter((a) => a.status === "running").length;
+  const body = html`<span class="u-agents-title">${word("title", { r: running, n: agents.length })}</span>
+    ${shown.map((a) => html`<span class="u-agents-row" key=${a.name} data-agent=${a.name}><span class="u-agents-name">${a.label}</span>${STATES.has(a.status)
+      ? html`<span class=${`u-agents-state is-${a.status}`}>${word(a.status)}</span>` : null}</span>`)}
+    ${rest > 0 ? html`<span class="u-agents-more">${word("more", { n: rest })}</span>` : null}`;
+  return html`<${InfoTip} text=${body} label=${label} cls="u-agents-tip" below=".u-crow" />`;
+}

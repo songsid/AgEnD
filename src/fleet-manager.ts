@@ -570,6 +570,8 @@ interface ReconcileOutcome {
 const SELF_RESTART_DEADLINE_MS = 300_000;
 /** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
 const FRESH_UPDATE_OFFER_WAIT_MS = 10_000;
+/** M-4041: how long a run's re-check holds new update-card posts if the run never starts. */
+const UPDATE_RUN_CARD_HOLD_MS = 30_000;
 
 import {
   APPLY_FLEET_TARGET,
@@ -3032,6 +3034,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2). A typed /update
     // (`here`) is not queued: its caller answers in words instead.
     if (this.shuttingDown) return false;
+    // M-4041: a run is being launched; its re-check's offer is not posted (beginUpdateRun syncs when it starts).
+    if (!here && performance.now() < this.updateCardHoldUntil) return false;
     if (this.updateChatCardBusy) { if (!here) this.updateChatCardAgain = true; return false; }
     this.updateChatCardBusy = true;
     try {
@@ -3219,7 +3223,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const posted = this.readUpdateChatCard();
     if (posted && posted.nonce === cardNonce) this.writeUpdateChatCard({ ...posted, nonce: null, messageId: posted.messageId || String(messageId ?? "") });
     const busy = this.updateBusyNames();
-    const body = busy.length ? t("update.chatcard.now_body", busy.length, this.updateChatCardNames(busy)) : t("update.chatcard.now_body_idle");
+    const body = busy.length ? t(busy.length === 1 ? "update.chatcard.now_body_one" : "update.chatcard.now_body", busy.length, this.updateChatCardNames(busy)) : t("update.chatcard.now_body_idle");
     try {
       const nonce = await this.postNonceButtonPromptOrThrow({
         prefix: UPDATE_NOW_CALLBACK_PREFIX, alertType: "tip", instanceName: entry.instanceName, adapter: entry.adapter, adapterId: entry.adapterId,
@@ -9260,7 +9264,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.clearSettledUpdateMarker(bootUpdateMarker);
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
-    void this.parkedNotices.sweep();
+    void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
   }
 
   /**
@@ -9643,6 +9647,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       });
   }
 
+  /**
+   * M-4000 / M-4001: where a slash /update's message is, as Discord reports a press or an edit on it: in a guild, the
+   * configured guild (or, with no `group_id`, the command's own guild) as chatId and the channel or thread as threadId —
+   * the place a text /update and General's own card use. Outside a guild, the bare channel.
+   */
+  private updateSlashPlace(data: ClassicStartSlashData, adapterId: string): { chatId: string; threadId?: string } {
+    return data.guildId
+      ? { chatId: String(this.getChannelConfig(adapterId)?.group_id ?? data.guildId), threadId: data.channelId }
+      : { chatId: data.channelId };
+  }
+
   private async handleUpdateSlash(data: ClassicStartSlashData, adapterId: string): Promise<void> {
     const gate = this.fleetAdminGate(data.userId, adapterId);
     if (gate !== "ok") {
@@ -9654,7 +9669,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // M-3967: the card with its buttons, as the slash's own public reply; anything else in words.
       const adapter = this.adapters.get(adapterId) ?? this.adapter;
       if (adapter && data.respondButtons) {
-        const words = await this.showUpdateCard({ adapter, adapterId, chatId: data.channelId, respondButtons: data.respondButtons });
+        // M-4000: where the card is, as a press on it reports it (updateSlashPlace).
+        const place = this.updateSlashPlace(data, adapterId);
+        const words = await this.showUpdateCard({ adapter, adapterId, chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), respondButtons: data.respondButtons });
         if (words !== null) await data.respond(words);
         return;
       }
@@ -9664,11 +9681,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const refused = this.refuseImmediateUpdate();
     if (refused) { await data.respond(refused); return; }
     const messageId = await data.respond(t("update.progress.preparing", 0));
-    await this.refreshUpdateOffer();   // M-3964: the run's label is what it installs
+    await this.refreshUpdateOffer({ forRun: true });   // M-3964: the run's label is what it installs (M-4041: no card)
     const adapter = this.adapters.get(adapterId) ?? this.adapter;
     if (messageId && adapter) {
-      const chatId = String(this.getChannelConfig(adapterId)?.group_id ?? data.channelId);
-      this.beginUpdateProgress(adapter, chatId, data.channelId, messageId);
+      // M-4001 (Fable on #4658): the same address as the card's, so a Fleet without `group_id` records the guild too.
+      const place = this.updateSlashPlace(data, adapterId);
+      this.beginUpdateProgress(adapter, place.chatId, place.threadId ?? data.channelId, messageId);
     }
     this.beginUpdateRun();
     // Plain `agend update`: the CLI picks the channel from the version it is about to replace (a beta install
@@ -22212,6 +22230,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private parkedNoticesStore: ParkedNotices | null = null;
   private get parkedNotices(): ParkedNotices {
+    if (!this.shuttingDown && this.parkedNoticesStore?.retired()) this.parkedNoticesStore = null;
     this.parkedNoticesStore ??= new ParkedNotices({
       file: join(this.dataDir, PARKED_NOTICE_LEDGER_FILE),
       logger: this.logger,
@@ -22231,13 +22250,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * dialog stays (one live message per place, never a pile), and taken back by resolveParkedNotice.
    */
   showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null): void {
-    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText);
-    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText);
+    if (this.shuttingDown) return;
+    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
+    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
   }
 
   /** The held dialog is resolved, or the instance stopped or restarted: delete its notices (no-op when none). */
   resolveParkedNotice(instanceName: string): void {
-    void this.parkedNotices.resolve(instanceName);
+    // Owned daemons still retire their last notices while stopping; never construct a new writer during teardown.
+    const notices = this.shuttingDown ? this.parkedNoticesStore : this.parkedNotices;
+    void notices?.resolve(instanceName).catch(err => this.logger.warn({ err }, "Parked-dialog notice resolution failed"));
   }
 
   private async postParkedNotice(instanceName: string, place: "topic" | "general", text: string): Promise<{ adapterId: string; chatId: string; threadId?: string; messageId: string } | null> {
@@ -22767,6 +22789,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       && this.classicChannels?.getBackendByInstance(name, this.fleetConfig?.defaults?.backend) === backend
       && this.classicChannels.getCredentialProfileByInstance(name, this.fleetConfig?.defaults).state === "invalid") return "invalid";
     return "default";
+  }
+
+  /**
+   * M-4002: the status frame's `credential_profile` for one instance — never a failed frame. An account that cannot be
+   * worked out says so (`credential_profile_unknown`), unlike a Windows agent's (left out: its login is on its own
+   * computer): the page then lists nobody for any login of that CLI rather than a partial list (Prism on #4659).
+   */
+  statusCredentialProfile(name: string, backend: string): { credential_profile?: string | null; credential_profile_unknown?: true } {
+    try { return { credential_profile: this.credentialProfileLabel(name, backend) }; } catch { return { credential_profile_unknown: true }; }
   }
 
   /**
@@ -26731,9 +26762,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   async changeClaudeCredential(profile:string|null,revision:number,change:{kind:ClaudeCredentialKind;value:string}|"subscription"|null,actor:CredentialActor,confirmation:{restart?:boolean;consumersRevision?:string},authorized:()=>boolean,ownClaim?:import("./login-window-lock.js").LoginWindowClaim){
     if(profile!==null&&!accountFolderExists(this.dataDir,"claude-code",profile))throw new ClaudeCredentialError("profile-unknown");
     const before=this.claudeCredentialConsumers(profile);
-    if(before.users.length&&!confirmation.restart)throw new ClaudeCredentialError("in-use");
-    if(before.users.length&&confirmation.consumersRevision!==before.revision)throw new ClaudeCredentialError("conflict");
-    const targets=[...this.daemons].filter(([,d])=>{const snap=d.getConfigSnapshot();return !isWindowsInstance(snap)&&(snap.backend??this.fleetConfig?.defaults?.backend??"claude-code")==="claude-code"&&resolveCredentialProfile(snap.backend_options?.["claude-code"])===profile;}).sort(([a],[b])=>a.localeCompare(b));
+    // M-4058: choosing the subscription sign-in for an account already on it, whose stored login the CLI has ended
+    // (`expiresAt` 0 and empty tokens, e.g. `loginEnded: "time_limit"`; claudeStoreEnded), changes nothing its agents
+    // hold: they run on that dead login either way. So no agent is quiesced, stopped or restarted here, and a paused or
+    // idle one cannot refuse it as "in use". The sign-in that follows brings them back on the new login (its "done"
+    // runs recoverBackendInstances for this account). A managed token in use, or a live login, keeps the full gate.
+    const endedSubscription=change==="subscription"&&(this.claudeCredentialMetadata(profile)?.source??"subscription")==="subscription"&&this.claudeSignInEnded("claude-code",profile);
+    if(!endedSubscription&&before.users.length&&!confirmation.restart)throw new ClaudeCredentialError("in-use");
+    if(!endedSubscription&&before.users.length&&confirmation.consumersRevision!==before.revision)throw new ClaudeCredentialError("conflict");
+    const targets=endedSubscription?[]:[...this.daemons].filter(([,d])=>{const snap=d.getConfigSnapshot();return !isWindowsInstance(snap)&&(snap.backend??this.fleetConfig?.defaults?.backend??"claude-code")==="claude-code"&&resolveCredentialProfile(snap.backend_options?.["claude-code"])===profile;}).sort(([a],[b])=>a.localeCompare(b));
     const records=targets.map(([name,daemon])=>({name,daemon,epoch:this.lifecycle.epochOf(name),stopped:false,retired:false}));
     const claim=ownClaim??this.loginWindow.tryClaim("account","claude-code");if(!claim||!this.loginWindow.isCurrent(claim)||claim.backend!=="claude-code"||(ownClaim&&claim.kind!=="web"))throw new ClaudeCredentialError("in-use");
     let writerFinished!:()=>void;const writerLife=new Promise<void>(resolve=>{writerFinished=resolve;});this.accountWriters.add(writerLife);
@@ -31713,7 +31750,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await origin.complete(t("classic.mode_menu_failed"));
       return;
     }
-    const nonce = randomBytes(6).toString("hex");
+    // M-4008: 32 hex, the nonce prompt button shape (`<prefix>:<32 hex>:<action>`). The Discord adapter lets a button from
+    // outside the primary guild — a new channel of a secondary guild, where /start runs — through only in that shape; a
+    // 12-hex id was dropped at ingress, so neither choice created the room. The pending menu's own checks are unchanged.
+    const nonce = randomBytes(16).toString("hex");
     const restrictedChoice: Choice = {
       id: `${CLASSIC_MODE_CALLBACK_PREFIX}${nonce}:restricted`,
       label: t("classic.mode_restricted"),
@@ -31752,7 +31792,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** Consume a mode click. A Free click from anyone else is ignored and the menu stays up. */
   private async handleClassicModeSelection(data: AdapterCallbackData): Promise<boolean> {
     if (!data.callbackData.startsWith(CLASSIC_MODE_CALLBACK_PREFIX)) return false;
-    const match = data.callbackData.match(/^classic-mode:([0-9a-f]+):(restricted|free)$/);
+    const match = data.callbackData.match(/^classic-mode:([0-9a-f]{32}):(restricted|free)$/);
     if (!match) return true;
     const pending = this.pendingClassicStarts.get(match[1]);
     if (!pending || pending.phase !== "mode") return true;
@@ -32149,8 +32189,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.cancelButtonPublications.clear();
     for (const timer of this.cancelButtonIdleRetireTimers.values()) clearTimeout(timer);
     this.cancelButtonIdleRetireTimers.clear();
-    // #2897: notices still being retired stay in the ledger; the next fleet's sweep finishes them.
-    this.parkedNoticesStore?.dispose();
 
     if (this.topicCleanupTimer) {
       clearInterval(this.topicCleanupTimer);
@@ -32198,6 +32236,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.logger.warn({ name, err }, "Stop failed");
       }
       this.daemons.delete(name);
+    });
+
+    // Let stopped daemons retire their final notices before closing the writer and then the adapters.
+    // An unconfirmed ledger never prevents the rest of the Fleet's teardown.
+    await this.parkedNoticesStore?.dispose().catch(err => {
+      this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");
     });
 
     // Close IPC clients in parallel — serial close over a large fleet adds
@@ -34530,7 +34574,29 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * M-3964: look again before an unpinned run too, so the card names what `agend update` is about to install (the newest
    * on the line), not an offer from hours ago. At most 10 s; then the stored check stands.
    */
-  async refreshUpdateOffer(): Promise<void> {
+  /**
+   * M-4041: a run's own re-check (`/update now`, the web's Update now) must not post the update card: the check may
+   * find a newer version, and its sync would post that offer right under the run's progress line. New posts wait while a
+   * run is being launched; beginUpdateRun lets them go (the card then says the run). A run that never starts lets them go
+   * by itself after UPDATE_RUN_CARD_HOLD_MS. A typed /update's own card (`here`) is never held.
+   */
+  private updateCardHoldUntil = 0;
+  private updateCardHoldTimer: NodeJS.Timeout | undefined;
+  private holdUpdateChatCard(): void {
+    this.updateCardHoldUntil = performance.now() + UPDATE_RUN_CARD_HOLD_MS;
+    clearTimeout(this.updateCardHoldTimer);
+    this.updateCardHoldTimer = setTimeout(() => this.releaseUpdateChatCard(), UPDATE_RUN_CARD_HOLD_MS);
+    this.updateCardHoldTimer.unref?.();
+  }
+  private releaseUpdateChatCard(): void {
+    clearTimeout(this.updateCardHoldTimer); this.updateCardHoldTimer = undefined;
+    if (!this.updateCardHoldUntil) return;
+    this.updateCardHoldUntil = 0;
+    void this.syncUpdateChatCard();
+  }
+
+  async refreshUpdateOffer(opts: { forRun?: boolean } = {}): Promise<void> {
+    if (opts.forRun) this.holdUpdateChatCard();
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<void>(resolve => { timer = setTimeout(resolve, FRESH_UPDATE_OFFER_WAIT_MS); timer.unref?.(); });
     try { await Promise.race([this.checkUpdateNow().catch(() => undefined), late]); }
@@ -34544,6 +34610,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   beginUpdateRun(): void {
     try { this.ensureUpdateCard().beginRun(this.updateCheckState?.offer?.version ?? ""); }
     catch (err) { this.logger.warn({ err }, "Update card could not record the run"); }
+    this.releaseUpdateChatCard();   // M-4041: the card now says the run
   }
 
   /** M-2738: record a look's answer for the web — the same offer the card keeps. */
@@ -34635,7 +34702,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     // M-3964: an unpinned run installs the newest on the line; look again first so the card names that version.
-    if (!pin && !hubRequestId) await this.refreshUpdateOffer();
+    if (!pin && !hubRequestId) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
     if (resolveUpdates(this.fleetConfig?.updates).pin) return { ok: false, status: 409, error: "pinned" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
@@ -35678,6 +35745,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         model_source,
         ...(backend === "claude-code" ? { model_observation: this.modelObservationForInstance(name) } : {}),
         backend,
+        // M-4002: the account it signs in with, as list_instances says it (a profile, "default", "invalid", or null where the
+        // backend has none): the usage panel lists each login's agents from this. A Windows agent's login is on its own
+        // computer, never a row of this host's usage, so it has none here. A guest's frame never carries it.
+        ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an

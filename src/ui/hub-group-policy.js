@@ -17,6 +17,7 @@ import { policyRows, draftPolicySubjects, pickedPolicyRow, subjectKind, subjectI
 import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
 
 import { hr } from "./hub-read-strings.js";
+import { pasteText } from "./hub-people-paste.js";
 
 export const CAPS = [["ask_agents", "capAsk"], ["publish_agents", "capPublish"], ["pair_fleet", "capPair"]];
 const PREVIEW_DELAY_MS = 400;
@@ -168,7 +169,8 @@ export function HubGroupPolicyPage({roleShortcut=false}={}) {
           <label class="field hub-group-fleets" title=${hg("fleetsHint")}><span>${hg("fleets")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable || !g.allow.includes("pair_fleet")} onInput=${(e) => setFleets(i, e.target.value)} /></label>
           ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => setGroups(groups.filter((_, j) => j !== i))}>${hg("remove")}</button>` : null}
         </div>`)}</div>` : html`<p class="note">${hg("noGroups")}</p>`}
-        ${editable ? html`<${SubjectPicker} client=${c} disabled=${adding || saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} />` : null}
+        ${editable ? html`<${SubjectPicker} client=${c} disabled=${adding || saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked}
+          already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}
         ${editable ? html`<form class="hub-step-form" onSubmit=${add}><label class="field"><span class="sr-only">${hg("addLabel")}</span>
           <input placeholder=${hg("addPlaceholder")} aria-label=${hg("addLabel")} autocomplete="off" spellcheck=${false} autocapitalize="none" value=${dn} onInput=${(e) => { setDn(e.target.value); setAddError(""); }} /></label>
           <button type="submit" class="btn btn-sm" disabled=${!dn.trim() || adding}>${adding ? hg("resolving") : hg("add")}</button></form>` : null}

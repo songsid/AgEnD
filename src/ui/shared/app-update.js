@@ -282,9 +282,26 @@ function CardDialog() {
 }
 
 /** The app-wide line. Admins see the offer, the progress and its failure; any signed-in tab on an old version, the reload. */
+/**
+ * S-277 (beta.36): phone width, the same breakpoint as agent-sheet.js's usePhone (not imported: agent-sheet imports
+ * app-shell, which imports this module).
+ */
+const PHONE_QUERY = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
+function usePhoneWidth() {
+  const read = () => typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches;
+  const [on, setOn] = useState(read);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return undefined;
+    const mq = matchMedia(PHONE_QUERY), changed = () => setOn(mq.matches);
+    changed(); mq.addEventListener?.("change", changed);
+    return () => mq.removeEventListener?.("change", changed);
+  }, []);
+  return on;
+}
 export function UpdateLine() {
   usePolling();
   const s = useStore(updateStore);
+  const phone = usePhoneWidth();
   const nav = useStore(navStore);
   const [, tick] = useState(0);
   const info = s.info;
@@ -333,6 +350,8 @@ export function UpdateLine() {
       <button type="button" class="btn btn-sm btn-primary" disabled=${s.starting} onClick=${openUpdateDialog}>${t("update.now")}</button>
       <button type="button" class="btn btn-sm" onClick=${() => { remember(LATER_KEY, o.version); updateStore.set({ later: o.version }); }}>${t("update.later")}</button></${Line}>`;
   }
+  // S-277: on a phone, the /update card (or its question) fills the screen; the top line's own buttons would show twice.
+  if (phone && (s.cardOpen || s.cardAsking)) line = null;
   return html`${line}<${LogDialog} /><${CardDialog} /><${PickTimeHost} />`;
 }
 /** M-3770 1.4: what update-card-ui.js needs from this module, passed in (it never imports this one). */
