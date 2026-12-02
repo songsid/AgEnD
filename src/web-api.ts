@@ -718,6 +718,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   acknowledgeNeedsItem?(id: string, principal: string): { status: number; message: string };
   /** M-3632: Needs you → "Try again" on held Hub work. */
   closeHubHeld?(id: string, actor: import("./contact-auth-types.js").ContactPerson): Promise<{ status: number; code: string }>;
+  /** M-4097 P3: save P2's rendered first-policy choice (`id` + level) for a verified administrator, re-read at the save. */
+  saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string }>;
   retryHubHeld?(id: string): { status: number; code: string };
   /** alpha.2 (M-2300): agents' requests waiting for a web-only fleet's verified owner; null: not that owner. */
   webAgentProposals?(req: IncomingMessage): import("./settings-confirmation.js").SettingsPendingView[] | null;
@@ -3852,6 +3854,24 @@ export function handleWebRequest(
       if (typeof body.id !== "string" || body.id.length > 200) { json(res, 400, { error: "invalid" }); return; }
       if (!ctx.closeHubHeld) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
       const out = await ctx.closeHubHeld(body.id, actor);
+      json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
+    })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
+    return true;
+  }
+  // M-4097 P3: Needs you → a first Hub sharing policy chosen here. Only a verified administrator (contactActor, re-read
+  // inside the save); only P2's rendered choice by its id and level — the page never sends policy text.
+  if (method === "POST" && path === "/ui/needs/hub-policy") {
+    (async () => {
+      let body: Record<string, unknown>;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "invalid", code: "invalid" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!ctx.contactActor?.(req, url)) { json(res, 403, { error: "verification-required", code: "verification-required" }); return; }
+      const { agent, id, level } = body ?? {};
+      if (typeof agent !== "string" || agent.length > 200 || typeof id !== "string" || id.length > 200 || (level !== 1 && level !== 2 && level !== 3)) {
+        json(res, 400, { error: "invalid", code: "invalid" }); return;
+      }
+      if (!ctx.saveHubPolicyChoice) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
+      const out = await ctx.saveHubPolicyChoice(agent, id, level, () => ctx.contactActor?.(req, url) ?? null);
       json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
     })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
     return true;

@@ -55,6 +55,11 @@ register("needs", {
     hubRetry: "Try again", hubRetrying: "Trying again…", hubRetryDone: "Asked the Hub again.",
     hubRetryGone: "This item has already changed. The list will refresh.", hubRetryNot: "This one can't be tried again: the Hub refused it, or the agent changed. Ask the person to send the question again.",
     hubHoldDetail: "The Hub could not confirm this question before it reached the agent. Try again asks the Hub again; nothing is sent without its OK.",
+    hubPolicyAsk: "{0} Hub question(s) are waiting until you choose how it answers on the Hub. It asks you in its chat.",
+    hubPolicyChoose: "{0} Hub question(s) are waiting. Choose how it answers on the Hub; the questions go to it once you save.",
+    hubPolicyAdmin: "Only a verified Fleet administrator can save this.",
+    hubPolicySaving: "Saving…", hubPolicySaved: "Saved. The waiting questions go to the agent now.",
+    hubPolicyVerify: "Verify your admin account, then choose again.", hubPolicyForbidden: "Only a Fleet administrator can save this.",
     ageNow: "just now", ageMin: "{0} min ago", ageHour: "{0} h ago", ageDay: "{0} d ago",
     notifySection: "This device", notifyTitle: "Notify me on this device", notifyOn: "Notifications are on for this browser while a tab is open.",
     notifyOff: "Get a desktop notification when something new needs you while this tab is in the background.",
@@ -84,6 +89,11 @@ register("needs", {
     hubRetry: "再試一次", hubRetrying: "重試中…", hubRetryDone: "已重新詢問 Hub。",
     hubRetryGone: "這個項目已經有變化，清單會重新整理。", hubRetryNot: "這則無法再試：Hub 已拒絕，或 Agent 已變更。請提問的人重新送出問題。",
     hubHoldDetail: "Hub 在問題交給 Agent 之前無法確認。按「再試一次」會重新詢問 Hub，未經 Hub 同意不會送出。",
+    hubPolicyAsk: "Hub 上有 {0} 個問題在等你決定它在 Hub 上回答到什麼程度。它會在自己的聊天裡問你。",
+    hubPolicyChoose: "Hub 上有 {0} 個問題在等。請選它在 Hub 上回答到什麼程度；儲存後問題就會交給它。",
+    hubPolicyAdmin: "只有已驗證的 Fleet 管理員可以儲存。",
+    hubPolicySaving: "儲存中…", hubPolicySaved: "已儲存，等待中的問題會交給 Agent。",
+    hubPolicyVerify: "請先驗證管理員帳號，再選一次。", hubPolicyForbidden: "只有 Fleet 管理員可以儲存",
     ageNow: "剛剛", ageMin: "{0} 分鐘前", ageHour: "{0} 小時前", ageDay: "{0} 天前",
     notifySection: "這台裝置", notifyTitle: "在這台裝置通知我", notifyOn: "這個瀏覽器的通知已開啟（需要開著分頁）。",
     notifyOff: "分頁在背景時，有新的事等你處理就跳出桌面通知。",
@@ -340,6 +350,22 @@ function NeedsItem({ item, nowMs, owner }) {
     setClaim("acks", hubKey, ok ? "done" : null);
     toast(ok ? tn("hubRetryDone") : res && res.status === 404 ? tn("hubRetryGone") : res && res.status === 409 ? tn("hubRetryNot") : t("app.failed"), ok);
   };
+  // M-4097 P3: the owner chooses a first Hub sharing policy here (a room, an agent that cannot converse, P2's fallback).
+  // The server saves only P2's rendered choice (choiceId + level) for a verified administrator; never text from the page.
+  const policyKey = `hub-policy:${item.id}:${item.hubPolicy?.choiceId ?? ""}`, policyAck = c.acks[policyKey];
+  const choosePolicy = async (level) => {
+    if (claims.get().acks[policyKey] || !item.hubPolicy?.choiceId) return;
+    setClaim("acks", policyKey, "busy");
+    let res = null, body = {};
+    try {
+      res = await fetch("/ui/needs/hub-policy", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent: item.instance, id: item.hubPolicy.choiceId, level }) });
+      body = await res.json().catch(() => ({}));
+    } catch { /* a connection error: the generic failure below */ }
+    setClaim("acks", policyKey, res?.ok ? "done" : null);
+    toast(res?.ok ? tn("hubPolicySaved") : body.code === "verification-required" ? tn("hubPolicyVerify")
+      : body.code === "forbidden" ? tn("hubPolicyForbidden") : body.code === "not-found" || body.code === "conflict" ? tn("hubRetryGone") : t("app.failed"), !!res?.ok);
+  };
   const answering = (p ? p.busy && !p.confirming : fallback === "busy");
   // M-3757: Claude's usage-credits prompt in the standard layout: the question, one sentence on the bill, Claude's own
   // words folded, then its choices (named by what they do) and Open chat.
@@ -363,6 +389,8 @@ function NeedsItem({ item, nowMs, owner }) {
       ${item.type==='host'&&item.hostAlert?html`<p class="n-detail">${hostAlertText(item.hostAlert.level)} · ${hostAlertDescription(item.hostAlert)}</p>`:item.type==='host'?html`<p class="n-detail">${hostAlertText('failed')}</p>`:detailOf(item)?html`<p class="n-detail">${detailOf(item)}</p>`:null}
       ${item.type === "hub" && item.hubClose ? html`<p class="n-detail">${tn("hubCloseDetail")}</p>` : null}
       ${item.type === "hub" && item.hubRetry ? html`<p class="n-detail">${tn("hubHoldDetail")}</p>` : null}
+      ${item.type === "hub" && item.hubPolicy ? html`<p class="n-detail">${tn(item.hubPolicy.choices ? "hubPolicyChoose" : "hubPolicyAsk").replace("{0}", String(item.hubPolicy.count))}</p>` : null}
+      ${item.type === "hub" && item.hubPolicy?.choices ? html`<p class="n-detail">${tn("hubPolicyAdmin")}</p>` : null}
       ${item.type === "hub" && item.hubProposal ? html`<p class="n-detail">${item.hubProposal.action}</p><pre>${item.hubProposal.arguments}</pre><p class="n-detail">${item.hubProposal.consequences}</p>` : null}
       ${item.generalLocation ? html`<${GeneralLocation} name=${item.instance} attentionOnly=${true} />` : null}
       ${item.type==='host'?(item.hostAlert?html`<${HostAlertActions} record=${item.hostAlert}/>`:html`<a class="btn btn-sm" href=${fleetPath('host-health')}>${hostAlertText('open')}</a>`):null}
@@ -371,6 +399,8 @@ function NeedsItem({ item, nowMs, owner }) {
             disabled=${promptBusy} onClick=${() => answer(a.id)}>${(p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
         ${item.type === "hub" && item.hubRetry ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${!!hubAck || !!closeAck} onClick=${retryHub}>
             <${Icon} name="restart" size=${14} />${hubAck === "busy" ? tn("hubRetrying") : tn("hubRetry")}</button>` : null}
+        ${item.type === "hub" && item.hubPolicy?.choices ? item.hubPolicy.choices.map((ch) => html`<button key=${ch.level} type="button" class="btn btn-sm"
+            disabled=${!!policyAck} onClick=${() => choosePolicy(ch.level)}>${policyAck === "busy" ? tn("hubPolicySaving") : ch.title}</button>`) : null}
         ${item.type === "hub" && item.hubClose ? html`<button type="button" class="btn btn-sm hub-close" disabled=${!!closeAck || !!hubAck} onClick=${closeHub}>${tn(closeAck === "busy" ? "hubClosing" : "hubClose")}</button>` : null}
         ${item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing" ? html`<button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
             <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : tn("acknowledge")}</button>` : null}
