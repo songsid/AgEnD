@@ -163,5 +163,9 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_SESSION_LIMITS_MIGRATION,
   HUB_AGENT_PICTURES_MIGRATION,
   HUB_DIRECT_POSTS_MIGRATION,
+  Object.freeze({ component: "s3-direct-reopens", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_direct_reopens(id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES hub_rooms(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL, at INTEGER NOT NULL, UNIQUE(room_id,sequence))`);
+  } }),
   HUB_AGENT_CHARACTERS_MIGRATION,
 ]);

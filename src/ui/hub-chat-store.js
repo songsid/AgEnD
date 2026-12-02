@@ -35,6 +35,7 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
   if (!entry || !Number.isSafeInteger(entry.sequence)) return [];
   const stage = entry.receipt ? entry.receipt.stage : "queued", at = entry.receipt ? entry.receipt.at : undefined;
   const id = entry.sequence * 2, out = [];
+  if(entry.reopened)return [{boot:"hub",id,role:"status",sender:"",ts:iso(at),text:reason("direct-reopened"),bare:true}];
   const deliveredLine=progress&&(stage==="delivered"||stage==="consumed")?progress((room&&room.exposureName)||""):null;
   const noReply=entry.receipt?.reasonCode==="finished-without-answer";
   // D: a Hub file in the shared thread's shape (hub-attachments.js); one the renderer cannot take is left out.

@@ -358,4 +358,7 @@ it("reuses the asker's closed direct room only when they open with a current gro
   expect((await open(w.asker, fresh)).json.room).toMatchObject({ id: room, grantId: fresh, state: "active" });
   expect((await ask(key)).status).toBe(409);
   expect((await ask(randomUUID())).status).toBe(200);
+  const renewed = (await w.grant()).json.grant.id;
+  expect((await open(w.other, renewed)).status).not.toBe(200);
+  expect((await open(w.asker, renewed)).json.room).toMatchObject({ id: room, grantId: renewed, state: "active" });
 });

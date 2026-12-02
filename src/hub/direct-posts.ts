@@ -24,7 +24,8 @@ export function directPostsAvailable(db: Database.Database): boolean { return !!
 export function nextDirectSequence(db: Database.Database, room: string): number {
   const q=(db.prepare("SELECT MAX(sequence) AS n FROM hub_messages WHERE room_id=?").get(room) as {n:number|null}).n??0;
   const p=directPostsAvailable(db)?(db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_posts WHERE room_id=?").get(room) as {n:number|null}).n??0:0;
-  return Math.max(q,p)+1;
+  const reopened = db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_reopens WHERE room_id=?").get(room) as { n: number | null };
+  return Math.max(q,p,reopened.n ?? 0)+1;
 }
 export interface DirectPostRow {id:string;room_id:string;sequence:number;content_ref:string;created_at:number;exposure_id:string;owner:string;fleet_id:string;exposure_revision:number;operation_id:string;digest:string;duplicate_digest:string}
 export class HubDirectPosts {
