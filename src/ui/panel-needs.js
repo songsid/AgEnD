@@ -1,4 +1,5 @@
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
+import { dateTimeText } from "/assets/clock-text.js";
 import { modelSwitchText } from "/assets/model-observation.js";
 // #1408 step 4 = #1386 part (b): the "Needs you" panel (/ui/needs) — everything waiting on the person, from every
 // world, in one list. Behind the session gate (/ui/js/), loaded the first time it is opened.
@@ -356,7 +357,7 @@ function NeedsItem({ item, nowMs, owner }) {
     }
   };
   if (item.ownerQuestion) return html`<article class="n-item">
-    <div class="n-body"><div class="n-title"><strong>${tn("ownerQuestion")}</strong><time dateTime=${new Date(item.since).toISOString()}>${new Date(item.since).toLocaleString()}</time></div>
+    <div class="n-body"><div class="n-title"><strong>${tn("ownerQuestion")}</strong><time dateTime=${new Date(item.since).toISOString()}>${dateTimeText(item.since)}</time></div>
     <p class="n-detail">${item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
     <div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${!!ack} onClick=${() => decideOwnerQuestion("allow")}>${tn("ownerAllow", item.instance)}</button>
     <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div></div></article>`;

@@ -131,7 +131,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // missing here. The handler admits an admin session only over the link.
   if (method === "POST" && path === "/ui/needs/hub-retry") return true;
   // M-3678: same verified target-manager check as the local held-question close.
-  if (method === "POST" && path === "/ui/needs/hub-close") return true;
+  if (method === "POST" && (path === "/ui/needs/hub-close" || path === "/ui/needs/hub-owner-question")) return true;
   // #1827: the person's own name (a profile edit, which the public link may make).
   if ((method === "GET" || method === "POST") && path === "/ui/profile") return true;
   if (isPublicPrivilegedRoute(method, path)) return true;
@@ -215,7 +215,7 @@ function isPublicPrivilegedSettingsRoute(method: string, path: string): boolean 
   if (method === "GET" && path === "/api/settings/hub/browser-certificate") return true;
   if (method === "POST" && /^\/api\/settings\/hub\/browser-certificate\/(?:prepare|apply)$/.test(path)) return true;
   if (method === "GET" && /^\/api\/hub\/member\/(?:exposures|pairing|company-join(?:\/bridge)?)$/.test(path)) return true;
-  if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|sharing-policy-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
   if ((method === "GET" || method === "POST") && path === "/api/settings/general-location") return true;
   if (method === "GET" && path === "/api/settings/runtimes") return true;
   if (method === "PUT" && path === "/api/settings/fleet/runtimes") return true;
