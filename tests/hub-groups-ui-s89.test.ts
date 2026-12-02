@@ -93,7 +93,7 @@ describe("the welcome's projection: 我的 Fleet and the launcher's frame, shape
   });
   it("no actions: the launcher says so ('Contact your Hub administrator'); 我的 Fleet says connecting isn't available", async () => {
     const f = fake(); const pg = await mountWith(f.c, h(welcome.ChatLauncherFrame, {}));
-    expect(text(pg.root.querySelector('[data-welcome="no-actions"]'))).toBe("Your account can sign in, but no actions are allowed yet. Contact your Hub administrator.");
+    expect(text(pg.root.querySelector('[data-welcome="chat-off"]'))).toBe("Your group permissions do not include Chat with agents. Contact your Hub administrator.");
     const card = await mountWith(f.c, h(welcome.MyFleetsCard, {}));
     expect(text(card.root.querySelector(".hub-my-fleets"))).toContain("Contact your Hub administrator.");
     expect(card.root.querySelector(".hub-pair-steps, .hub-pair-more")).toBe(null);

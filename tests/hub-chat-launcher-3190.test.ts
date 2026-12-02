@@ -4,7 +4,7 @@
  * already have a chat with is that chat's row, not a second one), the Hub assistant, and the other people's agents in their rooms
  * (never their own). On the real shell over the seam-1 fixture (tests/support/hub-rooms-fixture.ts).
  */
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -24,12 +24,15 @@ afterEach(async () => { for (const p of mounted.splice(0).reverse()) { await p.u
 
 /** The Hub app at `path` on the fixture; `askable` answers the catalog; `myAgentIn`: the room whose members also list one of mine. */
 /** `list`: reshapes the room list's answer (GET /hub/v1/rooms) — which rooms this person has, and when each last moved. */
-async function hubAt(path: string, { askable = [] as any[], myAgentIn = "", catalogFails = 0, list = null as null | ((rooms: any[]) => any[]) } = {}) {
-  const fx = createHubRoomsFixture(), realFetch = g.fetch;
+async function hubAt(path: string, { askable = [] as any[], myAgentIn = "", catalogFails = 0, chatDenied = false, list = null as null | ((rooms: any[]) => any[]) } = {}) {
+  const fx = createHubRoomsFixture(chatDenied ? { features: ["rooms-v1", "group-policy-v1"] } : {}), realFetch = g.fetch;
   g.fetch = async (url: string, init?: any) => {
     const p = new URL(url, "http://127.0.0.1:19280").pathname;
     if (p === "/hub/v1/exposures" && catalogFails > 0) { catalogFails--; return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "unreachable" }), text: async () => "" }; }
-    if (p === "/hub/v1/exposures") return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ mine: [], askable }), text: async () => "" };
+    if (p === "/hub/v1/exposures") return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ mine: [], askable: structuredClone(askable) }), text: async () => "" };
+    if (chatDenied && p === "/hub/v1/me/welcome") return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({
+      mode: "enabled", chat: { state: "deny", reason: "no-group" }, connect: { state: "deny", reason: "no-group", fleets: [] }
+    }) };
     const res = await fx.fetch(url, init);
     if (list && p === "/hub/v1/rooms" && (!init || !init.method || init.method === "GET")) {
       const body = await res.json();
@@ -136,6 +139,29 @@ describe("M-3190: the launcher's rows", () => {
 });
 
 describe("M-3190: the launcher's catalog read", () => {
+  it("updates a visible New chat after the person joins an already shared Team", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const askable: any[] = [];
+    const { pg, restore } = await hubAt("/ui/hub?view=new", { askable });
+    try {
+      await until(() => pg.root.querySelector('[data-launch="none-shared"]'));
+      expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeTruthy();
+      askable.push({ exposure: { id: "team-agent", displayName: "Later member agent" }, grant: { id: "team-grant" } });
+      await vi.advanceTimersByTimeAsync(hubPanel.ROOMS_MS);
+      await settle(30);
+      expect(rows(pg).map(([name]) => name)).toContain("Later member agent");
+    } finally { restore(); vi.useRealTimers(); }
+  });
+
+  it("explains missing Chat with agents permission instead of asking for another share", async () => {
+    const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: true });
+    try {
+      await until(() => pg.root.querySelector('[data-welcome="no-actions"], [data-welcome="chat-off"]'));
+      expect(pg.root.textContent).toContain("Chat with agents");
+      expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeNull();
+    } finally { restore(); }
+  });
+
   // M-3567 (dev-claude2's diagnosis, 11-24): a grant given while the page was away (a Team's) showed only after a reload —
   // the 30 s poll pauses while the page is hidden. Coming back (shown again, or its window focused) reads the list again.
   it("a grant given while the page was away is listed on return; hidden reads nothing; one return, one read", async () => {
