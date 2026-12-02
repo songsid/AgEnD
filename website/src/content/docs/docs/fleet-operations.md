@@ -13,7 +13,7 @@ A Fleet administrator can type `/update` in chat to check the installed version 
 | You want a maintenance time | **Pick a time** on the web. Choose a time within seven days; the Fleet starts waiting for idle at that time. If it stays busy past the idle-wait limit, the offer reappears on the card. In a chat, **Tonight** offers a shortcut. |
 | You want to revisit later | **Not now** defers the Fleet's offer for a week. Use the version pin under **Advanced** for a specific version. |
 
-You can close the page during installation. Reopen the dashboard and reload the tab when it shows the new version. If an installation fails, open **See the full log** and check the installed version before choosing **Try again**. When the card identifies a service or login-session issue, use the remedy it offers for this installation.
+After **Update now** on the web or `/update now` in chat, follow the progress message. Bare `/update` opens the choices. If **Advanced → Version and update** cannot read the update settings, choose **Try again** before editing. You can close the page during installation. Reopen the dashboard and reload the tab when it shows the new version. If an installation fails, open **See the full log** and check the installed version before choosing **Try again**. When the card identifies a service or login-session issue, use the remedy it offers for this installation.
 
 ![Update card opened from General, showing the available version and timing choices.](/AgEnD/assets/fleet-operations/update.en.png)
 
@@ -27,9 +27,11 @@ Choose **Usage** in the dashboard header to compare subscription accounts. On a 
 
 ![Status report with named profiles, the shared default login and a dash for a backend without profiles.](/AgEnD/assets/fleet-operations/status.en.png)
 
-![Subscription usage panel showing example account rows, percentages and reset times.](/AgEnD/assets/fleet-operations/usage.en.png)
+![The usage panel shows the agents using the selected subscription account, with running agents first.](/AgEnD/assets/fleet-operations/usage.en.png)
 
 ## Connect or maintain an account
+
+If Claude has ended a subscription sign-in, choose the account and sign in again, even if idle or paused agents still use it. After sign-in, affected agents restart and paused agents wake up. In **Get a token for me**, choose **Open sign-in page**. Paste the code returned by Claude into **Authorization code**, then choose **Submit authorization code**. The helper saves the resulting token encrypted. Use the separate setup-token field only if you obtained a setup-token yourself.
 
 1. Open **Settings → AI accounts & keys → Accounts**. Select the backend and account. **Connect** or **Reconnect** opens the sign-in flow supported by that CLI. Follow the provider's authorization link or the terminal instructions shown for that account.
 2. Use **+ Add account** for another login. **Fleet default** sets the starting account for future agents; **Move agents here** lets you choose existing agents or ClassicBot rooms. Review which agents the change affects.
