@@ -19,7 +19,8 @@ register("claudeCredentials", {
   tokenLabel: "Setup token", apiLabel: "API key", paste: "Paste the credential here", local: "Only on this AgEnD computer, with a verified administrator session.",
   saved: "Stored encrypted. This does not confirm that Anthropic accepts it. No model request is made on Save.",
   runtime: "Same-user access", runtimeHint: "An agent running as the same OS user can still obtain the credential at runtime. Encryption is not isolation.",
-  cancel: "Cancel", close: "Close", continue: "Continue to sign in", save: "Save credential", done: "Saved · not verified. No model request was made.",
+  cancel: "Cancel", finish: "Done", continue: "Continue to sign in", save: "Save credential", done: "Saved · not verified. Send a message to an agent using this account. Its first successful model request verifies the credential.",
+  savedAt: "Saved on {0}.", lifetime: "A setup-token usually lasts one year from creation.",
   usage: "No subscription meters for pasted credentials. Local usage, when available, is an estimate.",
   replace: "Replace credential", replacement: "Replacement keeps this account’s name and assignments. A confirmation lists the agents that must restart. If format or storage checks fail, the earlier credential stays unchanged.",
   remove: "Remove saved credential", removeTitle: "Remove this credential?", removeHint: "The account and conversation stay. Move or stop its agents first. This removes only AgEnD’s copy; revoke the credential at Anthropic to invalidate it elsewhere.",
@@ -35,7 +36,8 @@ register("claudeCredentials", {
   tokenLabel: "Setup token", apiLabel: "API key", paste: "在這裡貼上憑證", local: "僅限在這台 AgEnD 電腦，以已驗證的管理員身分操作。",
   saved: "加密儲存不代表 Anthropic 已接受這組憑證。按儲存不會送出模型請求。",
   runtime: "同一使用者的存取範圍", runtimeHint: "以同一個作業系統使用者執行的 Agent，仍可能在執行時取得憑證。加密不代表隔離。",
-  cancel: "取消", close: "關閉", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證，沒有送出模型請求。",
+  cancel: "取消", finish: "完成", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證。請傳訊息給使用這個帳號的 Agent。第一次成功的模型請求會完成驗證。",
+  savedAt: "儲存時間：{0}。", lifetime: "setup-token 通常自建立日起有效一年。",
   usage: "貼上的憑證不顯示訂閱額度表；若有本機用量紀錄，會標明是估計值。",
   replace: "替換憑證", replacement: "替換後保留帳號名稱與 Agent 指派。確認畫面會列出需要重新啟動的 Agent；新憑證若未通過儲存檢查，原憑證保持不變。",
   remove: "移除儲存的憑證", removeTitle: "移除這組憑證？", removeHint: "保留帳號與對話。請先移走或停止使用它的 Agent。這只會移除 AgEnD 的副本；如要讓其他地方也無法使用，請到 Anthropic 撤銷憑證。",
@@ -110,15 +112,25 @@ export function ClaudeCredentialsDialog({profile,initial="subscription",continue
   }finally{if(active.current)setBusy(false);}
  };
  const d=credentialText;
- return html`<${Dialog} title=${d(initial==="subscription"?"title":"replace")} cls="credential-dialog" busy=${busy} onClose=${close} actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${d(done?"close":"cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!read?.ok||done||(method!=="subscription"&&(!hasInput||!read.local))} onClick=${save}>${d(method==="subscription"?"continue":"save")}</button>`}>
+ if(done){
+  const savedAt=read?.credential?.updatedAt;
+  const showTime=method==="oauth" && Number.isFinite(Date.parse(savedAt));
+  return html`<${Dialog} title=${d("title")} cls="credential-dialog" onClose=${close}
+    actions=${html`<button type="button" class="btn btn-primary" onClick=${close}>${d("finish")}</button>`}>
+    <p><strong>${d("profile")}: ${profile||d("default")}</strong></p>
+    <p role="status">${d("done")}</p>
+    ${method==="oauth"?html`<p class="note">${showTime?d("savedAt",clockFormat({dateStyle:"medium",timeStyle:"short"},lang()).format(new Date(savedAt)))+" ":""}${d("lifetime")}</p>`:null}
+    ${pending.length?html`<p class="note">${e("pending")} ${pending.join(", ")}</p>`:null}
+  </${Dialog}>`;
+ }
+ return html`<${Dialog} title=${d(initial==="subscription"?"title":"replace")} cls="credential-dialog" busy=${busy} onClose=${close} actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${d("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!read?.ok||(method!=="subscription"&&(!hasInput||!read.local))} onClick=${save}>${d(method==="subscription"?"continue":"save")}</button>`}>
  <p><strong>${d("profile")}: ${profile||d("default")}</strong></p>
- <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setDone(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
+ <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
  <p>${d(method+"Hint")}</p>
  ${!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
  ${method==="oauth"?html`<${ClaudeTokenFetch} key=${profile?"profile:"+profile:"default"} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
- ${method!=="subscription"?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||done||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
+ ${method!=="subscription"?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
  <p class="note credential-managed-policy">${e("managedPolicy")}</p>
- ${pending.length?html`<p role="status" class="note">${e("pending")} ${pending.join(", ")}</p>`:null}
- ${error?html`<p role="alert" class="err">${error}</p>`:null}${done?html`<p role="status">${d("done")}</p>`:null}
+ ${error?html`<p role="alert" class="err">${error}</p>`:null}
  </${Dialog}>`;
 }
