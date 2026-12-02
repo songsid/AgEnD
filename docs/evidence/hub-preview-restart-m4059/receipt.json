@@ -1,5 +1,5 @@
 {
-  "sourceHead": "08d80e1416ed411ae62fe8af3aca21f40cb01c0e",
+  "sourceHead": "c954f23499bc7cd380134ffff82b4705f1091435",
   "baseRef": "69dc0cd816ae9a1d5f13da361df7a6fc5d98e9c7",
   "dirty": [],
   "checks": [
@@ -167,7 +167,7 @@
   "pictures": [
     {
       "path": "m4059-desk-en-light-before-restart-1-card.png",
-      "sha256": "d119deac98b5d2a2e43fcd1eece5a658bb2aea1964b4561366ae61901fb2f009"
+      "sha256": "4c20f36c2e01d7e61b83638e50c6618ac03d5970109c1baa6976e9d1dc5d71eb"
     },
     {
       "path": "m4059-desk-en-light-before-restart-2-preview.png",
@@ -175,7 +175,7 @@
     },
     {
       "path": "m4059-desk-en-light-after-restart-1-card.png",
-      "sha256": "4c20f36c2e01d7e61b83638e50c6618ac03d5970109c1baa6976e9d1dc5d71eb"
+      "sha256": "d119deac98b5d2a2e43fcd1eece5a658bb2aea1964b4561366ae61901fb2f009"
     },
     {
       "path": "m4059-desk-en-light-after-restart-2-preview.png",
@@ -259,7 +259,7 @@
     },
     {
       "path": "m4059-phone-zh-TW-dark-after-foreign-2-preview.png",
-      "sha256": "ea1dc831f04f333e4db37e70c8eab1a78288667b861ba6591e711412dfe2ae23"
+      "sha256": "3186125d4c2556f3e61dd97ad3c39fb0f0f6902893bb8d7ed5f11a7c18951d57"
     }
   ]
 }
