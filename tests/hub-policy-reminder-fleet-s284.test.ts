@@ -100,3 +100,13 @@ it.each(["en", "zh-TW"] as const)("%s: Needs you carries each choice's full text
   expect(r.save.mock.calls[0]![0].text).toBe(item.fallback!.choices.find(c => c.level === 2)!.text);
   setLocale("en");
 });
+
+it("a send whose answer was lost is not posted again: it may have landed (Prism #4752 re-review)", async () => {
+  const r = rig();
+  await r.offer();
+  r.adapter.sendText.mockRejectedValueOnce(Error("socket hang up after the post was accepted"));
+  await vi.advanceTimersByTimeAsync(POLICY_REMINDER_MS + 1_000);
+  expect(r.adapter.sendText).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(POLICY_REMINDER_RETRY_MS * 4);
+  expect(r.adapter.sendText).toHaveBeenCalledTimes(1);
+});

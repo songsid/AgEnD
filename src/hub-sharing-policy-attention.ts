@@ -11,7 +11,8 @@
  * - withdraws a notice not yet taken whose hold is no longer open: every reconcile against a readable snapshot sweeps the
  *   outbox, so a withdrawal that failed, or a hold that ended while the Fleet was down, is cleaned up on the next one;
  * - reminds once, in the same conversation and under the product-posted buttons, when an offer has waited 30 minutes. A
- *   reminder that was not delivered is retried a bounded number of times; only a delivered one is recorded.
+ *   reminder that certainly was not sent (its chat connection was not up) is retried a bounded number of times; a send
+ *   that failed may still have landed, so it is recorded and never posted again.
  * - lists one Needs-you item per open hold, with the fallback choices when the agent cannot converse (a room, a paused
  *   or crashed agent, or P2's fallback after refused offers).
  *
@@ -83,7 +84,7 @@ export interface PolicyAttentionDeps {
   withdrawStale(open: ReadonlySet<string>): void;
   /**
    * Post the reminder under the offer's own message, at the offer's own destination. "unavailable": it was certainly not
-   * sent (that chat's connection is not up); a throw: the send failed.
+   * sent (that chat's connection is not up), so it may be tried again; a throw: the send failed, perhaps after it landed.
    */
   remind(agent: string, offer: PolicyOffer, count: number): Promise<"sent" | "unavailable">;
   /** Wall clock, UTC epoch ms (an offer's postedAt is one). */
@@ -100,7 +101,7 @@ export interface PolicyAttentionDeps {
 
 export const POLICY_NOTICE_PREFIX = "hub-policy-hold:";
 export const POLICY_REMINDER_MS = 30 * 60_000;
-/** A reminder that was not delivered is tried again this often, this many times in all. */
+/** A reminder that certainly was not sent is tried again this often, this many times in all. */
 export const POLICY_REMINDER_RETRY_MS = 2 * 60_000;
 export const POLICY_REMINDER_ATTEMPTS = 3;
 /** A failed admission or sweep reconciles again after this long. */
@@ -224,16 +225,22 @@ export class SharingPolicyAttention {
     if (!offer || offer.nonce !== nonce) return;
     timed.posting = true;
     timed.attempts += 1;
-    const settle = (sent: boolean, err?: unknown) => {
+    // Only "unavailable" is certain non-delivery. A failed send may have landed with its answer lost: posting again could
+    // remind twice, so it counts as the one reminder.
+    const settle = (outcome: "sent" | "unavailable" | "failed", err?: unknown) => {
       timed.posting = false;
-      if (sent) { this.deps.markReminded(nonce); return; }
-      this.deps.log?.("Could not post the Hub policy reminder", err ?? Error("its chat connection is not up"));
+      if (outcome !== "unavailable") {
+        if (outcome === "failed") this.deps.log?.("The Hub policy reminder may not have been posted; it is not sent again", err);
+        this.deps.markReminded(nonce);
+        return;
+      }
+      this.deps.log?.("Could not post the Hub policy reminder", Error("its chat connection is not up"));
       if (this.stopped || this.watched.get(holdId) !== w || w.offer !== timed) return; // a re-offer or the hold's end took over
       if (timed.attempts >= POLICY_REMINDER_ATTEMPTS) { this.deps.markReminded(nonce); return; }
       timed.timer = this.deps.setTimer(() => this.fireReminder(holdId, nonce), POLICY_REMINDER_RETRY_MS);
     };
     let posted: Promise<"sent" | "unavailable">;
-    try { posted = this.deps.remind(w.hold.agent, offer, w.hold.count); } catch (err) { settle(false, err); return; }
-    posted.then((r) => settle(r === "sent"), (err: unknown) => settle(false, err));
+    try { posted = this.deps.remind(w.hold.agent, offer, w.hold.count); } catch (err) { settle("failed", err); return; }
+    posted.then((r) => settle(r === "sent" ? "sent" : "unavailable"), (err: unknown) => settle("failed", err));
   }
 }

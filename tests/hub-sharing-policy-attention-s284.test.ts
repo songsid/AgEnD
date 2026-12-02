@@ -196,11 +196,11 @@ describe("M-4097 P3: the 30-minute reminder", () => {
     expect(outside.live()).toHaveLength(0);
   });
 
-  it("a reminder that was not delivered is retried, bounded, and recorded only once delivered (Prism #4752 3)", async () => {
+  it("a reminder that certainly was not sent is retried, bounded, and recorded once delivered (Prism #4752 3)", async () => {
     const r = rig({ holds: [hold()] });
     r.offers.set("web-dev", offer());
     r.w.reconcile();
-    r.deps.remind.mockResolvedValueOnce("unavailable").mockRejectedValueOnce(Error("503"));
+    r.deps.remind.mockResolvedValueOnce("unavailable").mockResolvedValueOnce("unavailable");
     r.live()[0]!.fn(); await Promise.resolve(); await Promise.resolve();
     expect(r.reminded.has("n1")).toBe(false);
     const second = r.live().at(-1)!;
@@ -218,6 +218,22 @@ describe("M-4097 P3: the 30-minute reminder", () => {
     expect(spent.deps.remind).toHaveBeenCalledTimes(POLICY_REMINDER_ATTEMPTS);
     expect(spent.reminded.has("n1")).toBe(true);
     expect(spent.live()).toHaveLength(POLICY_REMINDER_ATTEMPTS); // no further timer was armed after the last attempt
+  });
+
+  it("a send that failed may have landed: it is the one reminder, never posted again (Prism #4752 re-review)", async () => {
+    for (const fail of [(r: ReturnType<typeof rig>) => r.deps.remind.mockRejectedValueOnce(Error("response lost")),
+      (r: ReturnType<typeof rig>) => r.deps.remind.mockImplementationOnce(() => { throw Error("threw at once"); })]) {
+      const r = rig({ holds: [hold()] });
+      r.offers.set("web-dev", offer());
+      r.w.reconcile();
+      fail(r);
+      r.live()[0]!.fn(); await Promise.resolve(); await Promise.resolve();
+      expect(r.deps.remind).toHaveBeenCalledTimes(1);
+      expect(r.reminded.has("n1")).toBe(true);
+      expect(r.live()).toHaveLength(1); // the fired timer only: no retry armed
+      r.w.reconcile();
+      expect(r.timers).toHaveLength(1);
+    }
   });
 
   it("one post at a time; a retry rechecks the hold and the offer", async () => {
