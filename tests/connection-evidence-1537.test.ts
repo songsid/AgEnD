@@ -123,9 +123,13 @@ describe("#1537 review r2: a past login is not lent to a stopped or restarting a
     await fm.startSharedAdapter({ ...fm.fleetConfig, channels: [fm.fleetConfig.channels[1]] } as FleetConfig);
     onStart!({ username: "control_bot", id: 42 });
     expect(rowOf(fm, "tg").row, "control: logged in").toBe("connConnectedAs");
-    vi.spyOn(adapter.getBot(), "stop").mockImplementation(() => new Promise(() => {}));   // the stop is held
-    void adapter.stop();
+    let finishStop!: () => void;
+    vi.spyOn(adapter.getBot(), "stop").mockImplementation(() => new Promise<void>(resolve => { finishStop = resolve; }));
+    const stopping = adapter.stop();
     expect(rowOf(fm, "tg")).toEqual({ status: "stopped", problem: null, row: "connNotRunning" });
+    // Same-object reuse must wait for the old polling and persistence owner.
+    await expect(adapter.start()).rejects.toThrow("previous stop is still draining");
+    finishStop(); await stopping;
     onStart = undefined;
     void adapter.start();                                                                     // a new start: its onStart held
     await new Promise(r => setImmediate(r));

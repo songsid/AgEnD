@@ -683,7 +683,7 @@ General（以及 coordinator 或 full profile 的 instance）可以替你修改 
 
 獨立 gateway 只接受當前 tunnel Host 與核准面板路由；`/view` 一律要登入，不暴露 SSE、`/health`、`/agent` 或發碼 API；預覽框架也絕不從它提供（預覽有自己的通道，見 [HTML 預覽](#html-預覽)）。聊天立即輪詢。關閉會撤回該入口的碼與 session，本機 session 另行隔離。Host 只暫時允許，不寫入 `allowed_hosts`。
 
-這是完整 web-admin 權限，含終端、檔案、設定與主機操作。Cloudflare 終止 TLS，能看到流量。不要轉傳連結或碼。公開 session 啟用前，所屬 General 必須在五秒內確認收到 🔐 公開登入通知，即使 `notify_login: false` 也一樣；平台故障可能使登入不可用。公開猜碼也可能耗盡共用登入 breaker。自行設定的 proxy 仍需自己的保護。
+透過連結能做什麼取決於登入的身分：用連結的代碼登入的 Fleet 管理員可使用儀表板的管理功能，含終端、檔案、設定與主機操作，但少數操作須在 AgEnD 電腦上或從儀表板本身的網址進行（例如架設 Hub 與設定目錄、下載 Windows Runtime 套件，見下表）；訪客（須開啟訪客登入）只有訪客權限允許的範圍。Cloudflare 終止 TLS，能看到流量。不要轉傳連結或碼。公開 session 啟用前，所屬 General 必須在五秒內確認收到 🔐 公開登入通知，即使 `notify_login: false` 也一樣；平台故障可能使登入不可用。公開猜碼也可能耗盡共用登入 breaker。自行設定的 proxy 仍需自己的保護。
 
 ### 自行管理連線
 
@@ -736,7 +736,7 @@ server 只回應 `127.0.0.1`。要從別的裝置使用 dashboard，你需要開
 | 設定：agent、預設值、連線、ClassicBot 聊天室、套用與重新啟動 | ✅ 敏感的變更要等 fleet 管理員確認；已驗證的瀏覽器在帳號有權確認這項變更時，可以按套用來確認 | ✅ 這個瀏覽器在連結上有網頁授權時同 A（`web.verified_authority.quick_link`，預設開啟；固定網址看 `named_link`），也可以用管理員的驗證器代碼確認（M-3278）；否則要等 fleet 管理員確認 | ✅ 同 B |
 | 設定：網頁、外觀、訪客、網頁授權 | ✅ | ✅ 管理員可以（M-3278）。會開啟或放寬連結的變更，也能在連結上確認：按**立即套用**或用驗證器代碼，依設定角色而定（連結選項、「只有這台電腦」、嚴格開關）；被偷走的連結 session 靠登入時的保護來防：私訊代碼、登入通知的「不是我」、`/web revoke` | ✅ 同 B |
 | 設定：密鑰與 token（供應商 API 金鑰、連線 token、固定網址的 Cloudflare token） | ✅ | ✅ admin 登入（M-3278） | ✅ 同 B |
-| 設定 → Hub：連線、分享 Agent、成員資格，以及 Hub 主機的執行、預覽、保留期限與瀏覽器憑證 | ✅ | ✅ admin 登入（M-3278）；架設 Hub、它的目錄與網址仍只在 AgEnD 電腦本身上，公司登入需要這個 Fleet 自己的網址 | ✅ 同 B |
+| 設定 → Hub：連線、分享 Agent、成員資格，以及 Hub 主機的執行、預覽、保留期限與瀏覽器憑證 | ✅ | ✅ admin 登入（M-3278）；架設 Hub、它的目錄與網址仍只在 AgEnD 電腦本身上，組織登入需要這個 Fleet 自己的網址 | ✅ 同 B |
 | 登入、AI 帳號、安裝與更新 CLI、更新 AgEnD、Runtime、Windows CLI、Agent 的檔案與變更 | ✅ admin 登入 | ✅ admin 登入（M-3278），但下載 Windows Runtime 套件和複製安裝指令除外（Runtime 連到 AgEnD 電腦，不經過連結）；安裝依你在 AgEnD 電腦以外的確認偏好 | ✅ 同 B |
 | Office 編輯 | ✅ | ✅ 管理員可以（M-3278） | ✅ 同 B |
 | 辦公室分享連結（分享…、設定裡的撤銷） | ✅ | ✅ fleet 管理員；分享走它自己的通道，不是這個連結的 | ✅ 同 B |

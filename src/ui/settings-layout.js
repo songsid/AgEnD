@@ -21,7 +21,7 @@ register("settingsLayout", {
     preview: "Preview", previewHub: "The Hub is a preview in this release. It stays off until you set one up or connect to one, and its screens and behaviour may still change.",
     lead_notifications: "Choose when account usage reminders are sent, and to whom.",
     editor: "Configuration editor", effective: "Effective settings (read only)",
-    aiAccounts: "AI accounts and keys", aiAccountsHint: "Connected AI accounts and supported provider keys on the AgEnD host. Windows CLI status is shown under Runtime.",
+    aiAccounts: "AI accounts and keys", aiAccountsHint: "Listed per computer: this AgEnD host first, then each paired computer.",
     classicDefaults: "ClassicBot defaults and access",
   },
   "zh-TW": {
@@ -39,26 +39,26 @@ register("settingsLayout", {
     preview: "預覽版", previewHub: "Hub 在這個版本是預覽版。設定或連接之前不會啟用，畫面與行為之後可能還會變動。",
     lead_notifications: "設定帳號用量提醒的時機與傳送對象。",
     editor: "設定編輯器", effective: "生效設定（唯讀）",
-    aiAccounts: "AI 帳號與金鑰", aiAccountsHint: "管理 AgEnD 主機上連接的 AI 帳號與支援的供應商金鑰；Windows CLI 狀態請到 Runtime 查看。",
+    aiAccounts: "AI 帳號與金鑰", aiAccountsHint: "依電腦列出：先是這台 AgEnD 主機，再來是每台已配對電腦。",
     classicDefaults: "ClassicBot 預設行為與存取",
   },
 });
 
 register("settingsLayout", {
   en: {
-    lead_accounts: "Connect the AI accounts your agents run on, and keep the provider API keys, on the AgEnD host and paired computers.",
+    lead_accounts: "Manage AI accounts per computer. Provider API keys are stored on the AgEnD host.",
     agentsAccountsNote: "Which AI account an agent uses is chosen in its settings; connect and manage accounts and API keys in",
     agentsAccountsLink: "AI accounts & keys",
-    aiHostScope: "Credentials on the AgEnD host and paired computers", aiAccountsHint: "Connected AI accounts are listed per computer: this AgEnD host, then each paired computer. Provider API keys belong to the host.", aiWindowsLink: "Manage Windows computers and their CLIs in Runtime",
-    apiKeysTitle: "Provider API keys", apiKeysHint: "API credentials for supported provider integrations.", apiKeysUnavailableState: "Not offered", apiKeysUnavailable: "Provider API key management is not offered in this session.",
+    aiHostScope: "AI accounts on the AgEnD host and paired computers", aiAccountsHint: "Listed per computer: this AgEnD host first, then each paired computer.", aiWindowsLink: "Manage Windows computers and their CLIs in Runtime",
+    apiKeysTitle: "Provider API keys", apiKeysHint: "Stored on the AgEnD host, for supported provider integrations.", apiKeysUnavailableState: "Not offered", apiKeysUnavailable: "Provider API key management is not offered in this session.",
     apiNewPlaceholder: "Enter an API key to verify", apiReplacePlaceholder: "Enter a replacement API key",
   },
   "zh-TW": {
-    lead_accounts: "連接 Agent 使用的 AI 帳號，並管理供應商 API 金鑰；涵蓋 AgEnD 主機與已配對的電腦。",
+    lead_accounts: "AI 帳號依電腦管理。供應商 API 金鑰儲存在 AgEnD 主機上。",
     agentsAccountsNote: "Agent 要用哪個 AI 帳號，在它自己的設定裡選；連接與管理帳號、API 金鑰請到",
     agentsAccountsLink: "AI 帳號與金鑰",
-    aiHostScope: "AgEnD 主機與已配對電腦上的憑證", aiAccountsHint: "連接的 AI 帳號依電腦列出：先是這台 AgEnD 主機，再來是每台已配對電腦。供應商 API 金鑰屬於主機。", aiWindowsLink: "前往 Runtime 管理 Windows 電腦與 CLI",
-    apiKeysTitle: "供應商 API 金鑰", apiKeysHint: "供支援的供應商整合功能使用的 API 憑證。", apiKeysUnavailableState: "目前未提供", apiKeysUnavailable: "此工作階段未提供供應商 API 金鑰管理。",
+    aiHostScope: "AgEnD 主機與已配對電腦上的 AI 帳號", aiAccountsHint: "依電腦列出：先是這台 AgEnD 主機，再來是每台已配對電腦。", aiWindowsLink: "前往 Runtime 管理 Windows 電腦與 CLI",
+    apiKeysTitle: "供應商 API 金鑰", apiKeysHint: "儲存在 AgEnD 主機上，供支援的供應商整合功能使用。", apiKeysUnavailableState: "目前未提供", apiKeysUnavailable: "此工作階段未提供供應商 API 金鑰管理。",
     apiNewPlaceholder: "輸入要驗證的 API 金鑰", apiReplacePlaceholder: "輸入替換用的 API 金鑰",
   },
 });
