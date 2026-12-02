@@ -79,9 +79,36 @@ describe("Codex 0.172 versus 0.173: captured mock-provider surfaces", () => {
       expect(reading(frame(v, "usage")).errors).toEqual(["quota"]);
       expect(reading(frame(v, "e401")).errors).toEqual(["auth_error", "quota"]);
       expect(reading(frame(v, "model-not-found")).errors).toEqual(["auth_error", "model_error", "quota"]);
-      // The workspace-limit and rate-limit pickers stay owned by their dialogs, never answered with a model choice.
-      for (const name of ["ws-credits", "ws-spend"]) expect(reading(frame(v, name)).runtime.length).toBeGreaterThan(0);
-      expect(reading(frame(v, "rate-picker")).runtime.length + reading(frame(v, "rate-picker")).startup.length).toBeGreaterThan(0);
+    }
+  });
+
+  // Prism R1 (#4736): pin what the daemon will DO, not only that some dialog matches. Daemon.handleRuntimeDialogs walks
+  // getRuntimeDialogs() in order: the first match decides (a hold stops there, a keyed dialog sends its keys). On the
+  // workspace-limit prompts that is Escape (dismiss, never asking the owner). On the rate-limit picker it is Escape too
+  // (#1008: Escape selects nothing, so it keeps the current model; Enter would take the selected "switch model" row).
+  const decides = (pane: string) => backend.getRuntimeDialogs().find(d => active(d, pane));
+  const everyKey = (pane: string) => [...backend.getStartupDialogs(), ...backend.getRuntimeDialogs()]
+    .filter(d => active(d, pane)).flatMap(d => d.keys);   // `keys` is the only field that types into the pane
+  it.each([
+    ["ws-credits", "Codex workspace limit prompt — pressing Escape (never asking the owner)"],
+    ["ws-spend", "Codex workspace limit prompt — pressing Escape (never asking the owner)"],
+    ["rate-picker", "Codex rate-limit model-switch picker — Escape keeps the current model"],
+    ["rate-picker-80", "Codex rate-limit model-switch picker — Escape keeps the current model"],
+  ])("%s: the deciding dialog presses exactly Escape, no match anywhere carries another key, and delivery stays blocked", (name, description) => {
+    for (const v of versions) {
+      const pane = frame(v, name), first = decides(pane)!;
+      expect({ description: first.description, keys: first.keys, hold: !!first.holdOnly, literal: !!first.literalKeys, blocks: !!(first.blocksDelivery || first.inputBlocked) }, `${v}/${name}`)
+        .toEqual({ description, keys: ["Escape"], hold: false, literal: false, blocks: true });
+      expect(new Set(everyKey(pane)), `${v}/${name}`).toEqual(new Set(["Escape"]));
+      expect(backend.isDeliveryInputReadyPane(pane), `${v}/${name}`).toBe(false);
+    }
+  });
+  it.each(["ws-credits-dismissed", "ws-spend-dismissed", "rate-dismissed"])("%s: after Escape no dialog matches and the composer takes delivery", name => {
+    for (const v of versions) {
+      const pane = frame(v, name);
+      expect(everyKey(pane), `${v}/${name}`).toEqual([]);
+      expect(decides(pane), `${v}/${name}`).toBeUndefined();
+      expect(backend.isDeliveryInputReadyPane(pane), `${v}/${name}`).toBe(true);
     }
   });
 
