@@ -215,7 +215,9 @@ export class HubRoomsService {
         const existing = db.prepare("SELECT id FROM hub_rooms WHERE asker=? AND owner_at_creation=? AND exposure_id=? AND grant_id IS NULL AND state='active'")
           .get(me, me, exposureId) as { id: string } | undefined;
         const id = existing?.id ?? randomUUID();
-        if (!existing) {
+        if (existing) {
+          db.prepare("DELETE FROM hub_hidden_direct_chats WHERE room_id=?").run(id);
+        } else {
           db.prepare("INSERT INTO hub_rooms(id,asker,exposure_id,owner_at_creation,grant_id,state,created_at) VALUES(?,?,?,?,NULL,'active',?)")
             .run(id, me, exposureId, me, this.core.now());
           this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "room.opened",
@@ -262,7 +264,7 @@ export class HubRoomsService {
     const asker = personKeyString(await ctx.requirePerson());
     await ctx.current();
     this.core.atomic(db => {
-      const room = db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=? AND asker=?").get(roomId, asker) as Pick<RoomRow, "state" | "grant_id"> | undefined;
+      const room = db.prepare("SELECT state, grant_id FROM hub_direct_room_access WHERE id=? AND asker=?").get(roomId, asker) as Pick<RoomRow, "state" | "grant_id"> | undefined;
       if (!room) throw new HubProtocolError("not-found");
       if (room.grant_id !== grantId) throw new HubProtocolError("conflict");
       db.prepare(`INSERT INTO hub_hidden_direct_chats(room_id, grant_id) VALUES (?,?)

@@ -35,6 +35,9 @@ describe("#3370 directory grant recipients", () => {
     expect((await open(other)).status).toBe(404);
     const first = await open(w.browser);
     expect(first.status).toBe(200);
+    const hidden = await w.r.call(w.browser, "PATCH", `/hub/v1/rooms/${first.json.room.id}`, { hideChatGrant: first.json.room.grantId });
+    expect(hidden.status).toBe(200);
+    expect((await w.r.call(w.browser, "GET", "/hub/v1/rooms")).json.rooms).toEqual([]);
     expect((await open(w.browser)).json.room.id).toBe(first.json.room.id);
     expect((await w.r.call(w.browser, "GET", "/hub/v1/rooms")).json.rooms[0].state).toBe("active");
     expect((await w.r.call(w.browser, "GET", "/hub/v1/rooms/"+first.json.room.id)).status).toBe(200);
