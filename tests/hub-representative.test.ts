@@ -46,7 +46,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { endPolicyWait?: (id: string) => void; policyWait?: (id: string, exposure: string, consent: string, admittedAt: number) => void; sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
@@ -105,7 +105,7 @@ function fixture(opts: { sharingPolicyMissing?: (exposureId: string) => boolean;
     get journal() { return journal; },
     binding: () => ({ fleetId: profile.fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => live }),
     localExposure: () => current,
-    sharingPolicyMissing: opts.sharingPolicyMissing,
+    sharingPolicyMissing: opts.sharingPolicyMissing, policyWait: opts.policyWait, endPolicyWait: opts.endPolicyWait,
     agentToken: () => token,
     authorize,
     link: () => online,
@@ -161,6 +161,31 @@ it("holds new questions before any agent hand-off until the sharing policy is sa
   f.rep.pump();
   await tick();
   expect(f.handed).toEqual([true, true]);
+});
+
+it("keeps a retried stale question waiting for its sharing policy", async () => {
+  let missing = true;
+  const wait = vi.fn(), end = vi.fn();
+  const f = fixture({ sharingPolicyMissing: () => missing, policyWait: wait, endPolicyWait: end });
+  f.publish();
+  const q = f.question(), id = q.identity.messageId;
+  await f.admission.admit(q);
+  const deadline = f.rep.policyDeadline(id)!;
+  f.setToken(null);
+  f.rep.pump();
+  expect(f.state(id)).toMatchObject({state:"held", reason:"stale"});
+  expect(end).toHaveBeenCalledWith(id);
+  f.setToken("token-1");
+  f.setTime(deadline - 100);
+  expect(f.rep.retryHeld(f.rep.attentionItems()[0]!.id)).toBe("queued");
+  await tick();
+  expect(f.deliveries).toHaveLength(0);
+  expect(f.rep.policyWaiting(id)).toBe(true);
+  expect(wait).toHaveBeenCalledTimes(2);
+  expect(wait.mock.lastCall?.[3]).toBe(q.identity.issuedAt);
+  missing = false;
+  f.rep.pump();
+  await until(() => f.handed.length === 1, "saved policy releases restored question");
 });
 
 it("expires a held question at its original admission deadline without an input attempt", async () => {

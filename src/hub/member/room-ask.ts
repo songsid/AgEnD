@@ -63,7 +63,7 @@ export interface RoomAskLink {
 }
 export interface RoomAskOptions {
   sharingPolicyMissing?(exposureId: string): boolean;
-  policyWait?(messageId: string, exposureId: string, consentId: string): void;
+  policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt?: number): void;
   endPolicyWait?(messageId: string): void;
   hubId?:string;
   db: Database.Database;
@@ -285,7 +285,7 @@ export class HubRoomAskAdapter {
         return "duplicate";
       }
       if (old.state === "queued" && this.options.sharingPolicyMissing?.(ask.exposureId)) {
-        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId);
+        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId, saved.admittedAt);
         return "duplicate";
       }
       this.options.endPolicyWait?.(ask.messageId);
@@ -305,7 +305,7 @@ export class HubRoomAskAdapter {
     const waiting = this.options.sharingPolicyMissing?.(ask.exposureId);
     this.options.db.transaction(() => {
       this.save(ask.messageId, "queued", saved);
-      if (waiting) this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId);
+      if (waiting) this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId, saved.admittedAt);
     }).immediate();
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
     if (waiting) return "accepted";

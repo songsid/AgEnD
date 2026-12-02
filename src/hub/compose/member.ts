@@ -590,8 +590,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           const view = readSharingPolicy(db, exposureId, local.consentId);
           return !view.legacy && !view.policy;
         },
-        policyWait(messageId: string, exposureId: string, consentId: string) {
-          if (recordPolicyWait(db, messageId, exposureId, consentId, now())) sharingAttentionChanged();
+        policyWait(messageId: string, exposureId: string, consentId: string, admittedAt?: number) {
+          if (recordPolicyWait(db, messageId, exposureId, consentId, now(), admittedAt)) sharingAttentionChanged();
         },
         endPolicyWait(messageId: string) {
           if (db.prepare("DELETE FROM hub_sharing_waits WHERE message_id=?").run(messageId).changes) sharingAttentionChanged();

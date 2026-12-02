@@ -117,7 +117,7 @@ export interface HubRepresentativeOptions {
   /** S-244: while an update barrier is up, a queued question stays queued. No begin lease and no input intent. */
   updateHeld?: () => boolean;
   sharingPolicyMissing?(exposureId: string): boolean;
-  policyWait?(messageId: string, exposureId: string, consentId: string): void;
+  policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt: number): void;
   endPolicyWait?(messageId: string): void;
   policyReleased?(messageId: string, exposureId: string): void;
   /** attachments-v1 files: into the agent's inbox for a question, out of the agent's own paths for an answer. */
@@ -238,8 +238,8 @@ export class HubRepresentativeExecution {
         }
         const id = randomUUID();
         const waiting = this.options.sharingPolicyMissing?.(local.exposure.id);
-        if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId);
         const admittedAt = this.now();
+        if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId, admittedAt);
         db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, waiting ? "policy-wait" : "queued", admittedAt, admittedAt);
         this.options.audit({ action: "representative.queued", result: "completed", messageId: q.identity.messageId, exposureId: local.exposure.id }, db);
@@ -340,6 +340,17 @@ export class HubRepresentativeExecution {
   private async dispatch(row: Row): Promise<void> {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
+    // Retries and recovered rows also enter here. Rebuild a required wait before touching the payload.
+    if (this.options.sharingPolicyMissing?.(row.exposure_id)) {
+      const admittedAt = row.admitted_at;
+      if (admittedAt === null) { this.hold(row, "uncertain"); return; }
+      this.options.db.transaction(() => {
+        if (this.setState(row, "policy-wait", ["queued"]))
+          this.options.policyWait?.(row.message_id, row.exposure_id, row.consent_id, admittedAt);
+      }).immediate();
+      this.expirePolicyWait(row.message_id);
+      return;
+    }
     const cid = `hub-${randomUUID()}`;
     if (!this.setState(row, "dispatching", ["queued"], { cid })) return;
     const question = this.question(row);

@@ -243,6 +243,10 @@ describe("P1 representative agent (docs/design/hub-representative-agent.md): the
     recordPolicyWait(db, "second", exposureId, consentId, now + 10);
     recordPolicyWait(db, "second", exposureId, consentId, now + 20);
     expect(store.sharingPolicyHolds()).toEqual([{...first, count: 2}]);
+    db.prepare("DELETE FROM hub_sharing_waits WHERE message_id=?").run("first");
+    recordPolicyWait(db, "first", exposureId, consentId, now + 50_000, now);
+    expect(store.sharingPolicyHolds()).toEqual([{...first, count: 2}]);
+    expect(first.expiresAt).toBe(now + 86_400_000);
     const check = vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw Error("revoked"); });
     expect(() => store.saveSharingPolicy(input, actor, check)).toThrow("revoked");
     expect(store.sharingPolicy(agent)?.policy).toBeNull();
