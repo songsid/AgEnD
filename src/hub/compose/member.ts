@@ -90,11 +90,6 @@ type Execution = typeof import("../execution/index.js");
 type Exposures = typeof import("../member/exposures.js");
 type ExposureApi = typeof import("../member/exposure-api.js");
 
-async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
-  if (link.current() && link.features.has(HUB_SHARING_WAIT_CAPABILITY))
-    await link.send({ v: 1, type: "sharing-policy.wait", requestId, linkEpoch: link.linkEpoch, payload });
-}
-
 /** The slices the member side needs, imported lazily inside the factory. Missing: hub-incomplete, before any I/O. */
 export interface HubMemberComponents {
   execution?: () => Promise<Execution>;
@@ -320,6 +315,11 @@ export function createMemberBinding(deps: {
       });
     },
   };
+}
+
+async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
+  if (link.current() && link.features.has(HUB_SHARING_WAIT_CAPABILITY))
+    await link.send({ v: 1, type: "sharing-policy.wait", requestId, linkEpoch: link.linkEpoch, payload });
 }
 
 /**
