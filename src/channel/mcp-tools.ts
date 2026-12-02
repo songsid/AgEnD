@@ -251,7 +251,8 @@ const DEFS: Array<[string, ZodType, string]> = [
 
 /** The runtime schemas, including internal routing fields, for every MCP tool. */
 export const OUTBOUND_TOOL_SCHEMAS: ReadonlyMap<string, ZodType> = new Map(
-  DEFS.map(([name, schema]) => [name, schema]),
+  // The Fleet owns policy field errors and the two retries; native callers must reach that same counter.
+  DEFS.map(([name, schema]) => [name, name === "hub_offer_policy" ? z.looseObject({}) : schema]),
 );
 
 // Derive routing capability from the schemas themselves. A new schema with a

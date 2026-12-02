@@ -7941,6 +7941,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const nonce = this.hubPolicyCards.get(agent);
     const entry = nonce && this.pendingNonceButtons.get(nonce);
     if (!entry || !entry.policyOffer || !entry.web || !entry.messageId || entry.web.expiresAt <= Date.now()) return null;
+    const api = this.hubMemberExposures();
+    const view = api?.sharingPolicy?.(agent);
+    if (!view || view.exposureId !== entry.policyOffer.exposureId || view.consentId !== entry.policyOffer.consentId
+      || (view.policy?.version ?? 0) !== entry.policyOffer.version
+      || (entry.policyOffer.holdId && api?.sharingPolicyHold?.(agent)?.holdId !== entry.policyOffer.holdId)) return null;
     return { nonce, postedAt: entry.createdAt, messageId: entry.messageId, adapterId: entry.adapterId, chatId: entry.chatId,
       threadId: entry.threadId, ...entry.policyOffer };
   }
@@ -7969,6 +7974,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     assertCurrent();
     api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
       level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+    const nonce = this.hubPolicyCards.get(agent);
+    if (nonce) this.retireHubPolicyOffer(nonce, getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.");
+    this.hubPolicyCards.delete(agent);
+    this.hubPolicyAttempts.delete(agent);
     this.needsYou?.poke();
   }
 

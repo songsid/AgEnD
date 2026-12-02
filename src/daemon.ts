@@ -13754,7 +13754,7 @@ export class Daemon extends EventEmitter {
           type: "fleet_outbound",
           tool,
           args,
-          ...((operationId || (tool.startsWith("hub_room_") || tool === "hub_people_search")) ? { ...(operationId ? {operationId} : {}), sourceDaemonBootId: this.bootId } : {}),
+          ...((operationId || (tool.startsWith("hub_room_") || tool === "hub_people_search" || tool === "hub_policy" || tool === "hub_offer_policy")) ? { ...(operationId ? {operationId} : {}), sourceDaemonBootId: this.bootId } : {}),
           fleetRequestId: fleetReqId,
           senderSessionName,
         });

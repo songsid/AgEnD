@@ -44,6 +44,11 @@ export function hubPolicyChoices(levels: unknown, locale: Locale): HubPolicyChoi
   return [
     ...([1, 2] as const).map(level => {
       const raw = levels[level - 1];
+      if (raw && typeof raw === "object") {
+        for (const key of Object.keys(raw)) {
+          if (!["title", "example", "withholds"].includes(key)) throw Error(`level ${level}: unknown field ${key}`);
+        }
+      }
       return choice(level, field(raw, level, "title", 48), field(raw, level, "example", 160), field(raw, level, "withholds", 120));
     }),
     choice(3, words.ask, words.example, words.withholds),

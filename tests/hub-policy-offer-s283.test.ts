@@ -111,3 +111,29 @@ it("posts fallback only after the second retry fails and makes its identifier av
   r.fm.saveHubPolicyFallback("agent",shown.id,2,host);
   expect(r.save.mock.calls[0][0].text).toBe(shown.choices[1].text);
 });
+
+it("commits the selected paragraph through the Fleet exposure store and reads it back after both transaction checks",async()=>{
+  const [{default:Database},{randomUUID},{HubExposureStore,HUB_EXPOSURE_MIGRATION,publishExposure},{recordPolicyWait}] =
+    await Promise.all([import("better-sqlite3"),import("node:crypto"),import("../src/hub/member/exposures.js"),import("../src/hub/member/sharing-policy.js")]);
+  const db=new Database(":memory:");
+  try {
+    HUB_EXPOSURE_MIGRATION.up(db);
+    let floor=0;
+    const binding={owner:{realm:"corp",objectId:randomUUID()},fleetId:randomUUID()};
+    const store=new HubExposureStore(db,{floor:{read:()=>floor,raise:value=>{floor=value;}},views:new Map(),
+      binding:()=>binding,audit:{appendInTransaction:()=>{}}});
+    store.initialize();
+    const local=publishExposure(store,{agent:"agent",providerId:"agent",displayName:"Guide",dataViewId:"agent",allowedTools:[],expectedRevision:0},
+      c=>({ok:true,policyDigest:c.exposure.policyDigest,exposureRevision:c.exposure.revision}));
+    recordPolicyWait(db,randomUUID(),local.exposure.id,local.consentId,Date.now());
+    const r=rig();
+    r.fm.attachHubMemberExposures({sharingPolicy:store.sharingPolicy.bind(store),sharingPolicyHold:store.sharingPolicyHold.bind(store),
+      saveSharingPolicy:store.saveSharingPolicy.bind(store)} as any);
+    await r.offer();
+    const alert=r.adapter.notifyAlert.mock.calls[0][1];
+    await r.click(alert.choices[1].id,"admin");
+    expect(await r.fm.hubPolicyTool("agent","read",{},()=>true)).toMatchObject({
+      policy:{level:2,text:alert.message.split("\n\n")[1],version:1,savedBy:{platform:"telegram",id:"admin"}}});
+    expect(store.sharingPolicyHold("agent")).toBeNull();
+  } finally { db.close(); }
+});
