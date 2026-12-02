@@ -110,3 +110,17 @@ it("a send whose answer was lost is not posted again: it may have landed (Prism 
   await vi.advanceTimersByTimeAsync(POLICY_REMINDER_RETRY_MS * 4);
   expect(r.adapter.sendText).toHaveBeenCalledTimes(1);
 });
+
+it("the Needs-you save maps each refusal to its status; only an administrator's press saves (Fable #4752 A3)", async () => {
+  const r = rig();
+  vi.spyOn(r.fm, "getInstanceStatus").mockReturnValue("crashed" as any);
+  (r.fm as any).hubPolicyAttention.reconcile();
+  const id = r.fm.hubPolicyHolds()[0]!.fallback!.id;
+  const host = { platform: "host" as const, adapterId: "host", userId: "operator", label: "Operator" };
+  expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => null)).toEqual({ status: 403, code: "verification-required" });
+  expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => ({ ...host, userId: "member" }))).toEqual({ status: 403, code: "forbidden" });
+  expect(await r.fm.saveHubPolicyChoice("agent", "not-the-shown-choice", 2, () => host)).toEqual({ status: 409, code: "conflict" });
+  expect(r.save).not.toHaveBeenCalled();
+  expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => host)).toEqual({ status: 200, code: "saved" });
+  expect(r.save).toHaveBeenCalledTimes(1);
+});
