@@ -52,7 +52,7 @@ import { coredumpFilterLaunchPrefix } from "./coredump-filter.js";
 import { observeCliOomIdentity, confirmedCliOom, consecutiveSessionOoms, describeSelfOom, type SelfOomEvidence, type CliOomIdentity, type SessionOomCount } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, writeSessionOomStop, SessionOomStoppedError, sessionOomStopHint } from "./session-oom-stop.js";
 import { mcpServerState } from "./mcp-liveness.js";
-import { clearPausedMarker, writePausedMarker, type PauseReason } from "./pause-marker.js";
+import { clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import { TranscriptMonitor } from "./transcript-monitor.js";
@@ -6797,7 +6797,7 @@ export class Daemon extends EventEmitter {
       const payload = msg.payload as Record<string, unknown>;
       const meta = msg.meta as Record<string, string>;
       const deliveryEpoch = this.captureDeliveryEpoch(msg.delivery_epoch);
-      void this.wake().then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
+      void this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
         this.logger.error({ err: (err as Error).message }, "Wake failed for scheduled delivery");
       });
     } else if (msg.type === "query_instance_state") {
@@ -6920,7 +6920,7 @@ export class Daemon extends EventEmitter {
     this.pauseAllowStuck = false;
     // Why this pause, for the stop record (#927): an idle pause and an
     // auth-deferred one look the same from the pane.
-    const pauseReason = allowStuck ? "pause (auth-deferred, stuck pane)" : "pause (idle)";
+    const pauseReason = allowStuck ? "pause (auth-deferred, stuck pane)" : `pause (${reason})`;
     const pausableState = this.instanceState === "idle"
       || (allowStuck && this.instanceState === "stuck");
     if (!pausableState || this.pasteQueueDepth > 0) {
@@ -6995,11 +6995,11 @@ export class Daemon extends EventEmitter {
         this.autoPauseController.markPaused();
         writePausedMarker(this.instanceDir, this.lastPausedAt ?? Date.now(), reason);
         this.publishWorkingState("execution");
-        this.logger.info({ pausedAt: this.lastPausedAt }, "Instance auto-paused");
+        this.logger.info({ reason, pausedAt: this.lastPausedAt }, "Instance paused");
         this.broadcastFleetMessage({
           type: "instance_state", instanceName: this.name, state: "paused", pausedAt: this.lastPausedAt,
         });
-        this.emit("auto_paused", { name: this.name, pausedAt: this.lastPausedAt });
+        this.emit("auto_paused", { name: this.name, reason, pausedAt: this.lastPausedAt });
       } catch (err) {
         this.pauseWakeState = "active";
         this.healthCheckPaused = false;
@@ -7028,7 +7028,7 @@ export class Daemon extends EventEmitter {
   }
 
   /** Respawn the CLI in the preserved window and block until its prompt is ready. */
-  async wake(timeoutMs = 30_000): Promise<void> {
+  async wake(timeoutMs = 30_000, reason: WakeReason = "message"): Promise<void> {
     this.assertSessionOomAdmission();
     // An explicit wake (e.g. after the user re-logs in) cancels a deferred
     // auth pause — otherwise the instance would pause again the moment it idles.
@@ -7047,6 +7047,7 @@ export class Daemon extends EventEmitter {
       return;
     }
 
+    const startedAt = performance.now();
     this.pauseWakeState = "waking";
     this.beginSpawn();
     // A wake is a real resume launch: it gets at least the backend's resume
@@ -7094,11 +7095,12 @@ export class Daemon extends EventEmitter {
         clearPausedMarker(this.instanceDir);
         this.resumeRuntimeMonitors();
         this.publishWorkingState("execution");
-        this.logger.info("Instance auto-woke");
+        const durationMs = Math.round(performance.now() - startedAt);
+        this.logger.info({ reason, durationMs }, "Instance ready after wake");
         this.broadcastFleetMessage({
           type: "instance_state", instanceName: this.name, state: this.instanceState, pausedAt: null,
         });
-        this.emit("auto_woke", { name: this.name });
+        this.emit("auto_woke", { name: this.name, reason, durationMs });
       } catch (err) {
         if (isCurrent()) {
           this.pauseWakeState = "paused";

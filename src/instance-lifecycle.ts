@@ -44,7 +44,7 @@ import { thinkingOn } from "./log-service.js";
 import type { TmuxControlClient } from "./tmux-control.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import type { DeliveryStatus } from "./status-emojis.js";
-import { clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason, writePausedMarker, type PauseReason } from "./pause-marker.js";
+import { clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { antigravityCapKey, reportProviderRateLimit } from "./usage/provider-alerts.js";
 import { isFleetStartCommandLine } from "./fleet-lock.js";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-instance.js";
@@ -2227,17 +2227,16 @@ export class InstanceLifecycle {
       await this.pause(name, data?.reason ?? "idle");
     }, this.ctx.logger, `autoPause[${name}]`));
 
-    daemon.on("auto_paused", (data: { pausedAt: number }) => {
-      this.ctx.eventLog?.insert(name, "instance_paused", { reason: "idle", paused_at: data.pausedAt });
-      this.ctx.logger.info({ name, pausedAt: data.pausedAt }, "Instance auto-paused after idle timeout");
+    daemon.on("auto_paused", (data: { pausedAt: number; reason: PauseReason }) => {
+      this.ctx.eventLog?.insert(name, "instance_paused", { reason: data.reason, paused_at: data.pausedAt });
+      this.ctx.logger.info({ name, ...data }, "Instance paused");
       this.ctx.setTopicIcon(name, "remove");
       this.ctx.onAttentionChanged?.(name);
     });
 
-    daemon.on("auto_woke", () => {
+    daemon.on("auto_woke", (data: { reason: WakeReason; durationMs: number }) => {
       this.ctx.onAttentionChanged?.(name);
-      this.ctx.eventLog?.insert(name, "instance_resumed", { reason: "message" });
-      this.ctx.logger.info({ name }, "Instance auto-woke for delivery");
+      this.ctx.eventLog?.insert(name, "instance_resumed", { reason: data.reason, duration_ms: data.durationMs });
       this.ctx.setTopicIcon(name, "green");
       this.ctx.touchActivity(name);
     });
@@ -2308,7 +2307,10 @@ export class InstanceLifecycle {
         if(this.daemons.get(name)!==nativeDaemon||admission&&!admission.current())return;
         await this.stopInTransition(name);
         this.ctx.setNativePanePaused?.(name, true);
-        writePausedMarker(this.ctx.getInstanceDir(name), Date.now(), reason);
+        const pausedAt = Date.now();
+        writePausedMarker(this.ctx.getInstanceDir(name), pausedAt, reason);
+        this.ctx.eventLog?.insert(name, "instance_paused", { reason, paused_at: pausedAt });
+        this.ctx.logger.info({ name, pausedAt, reason }, "Instance paused");
         this.ctx.onAttentionChanged?.(name);
       });
       return;
@@ -2349,29 +2351,30 @@ export class InstanceLifecycle {
     name: string,
     timeoutMs = 30_000,
     transition?: TransitionHandle,
-    opts: { source?: "coordinator" | "external" } = {},
+    opts: { source?: "coordinator" | "external"; reason?: WakeReason } = {},
   ): Promise<void> {
-    const woke = await this.wakeInner(name, timeoutMs, transition).finally(() => this.ctx.onAttentionChanged?.(name));
+    const reason = opts.reason ?? (opts.source === "coordinator" ? "coordinator" : "operator");
+    const woke = await this.wakeInner(name, timeoutMs, reason, transition).finally(() => this.ctx.onAttentionChanged?.(name));
     // Only a successful operator/user wake lifts the coordinator's park.
     if (opts.source !== "coordinator") this.ctx.onExternalWake?.(name);
     return woke;
   }
 
-  private async wakeInner(name: string, timeoutMs: number, transition?: TransitionHandle): Promise<void> {
-    if (this.holds(name, transition)) return this.wakeInTransition(name, timeoutMs, transition);
+  private async wakeInner(name: string, timeoutMs: number, reason: WakeReason, transition?: TransitionHandle): Promise<void> {
+    if (this.holds(name, transition)) return this.wakeInTransition(name, timeoutMs, reason, transition);
     // An explicit wake that meets a restart joins it: the restart of a paused
     // instance is itself a wake (Phase 2a), and a second flight would race it.
     const restarting = this.ctx.restartInFlight?.(name);
     if (restarting) { await restarting; return; }
     const inFlight = this.wakeFlights.get(name);
     if (inFlight) return inFlight;
-    const flight = this.runTransition(name, handle => this.wakeInTransition(name, timeoutMs, handle))
+    const flight = this.runTransition(name, handle => this.wakeInTransition(name, timeoutMs, reason, handle))
       .finally(() => { if (this.wakeFlights.get(name) === flight) this.wakeFlights.delete(name); });
     this.wakeFlights.set(name, flight);
     return flight;
   }
 
-  private async wakeInTransition(name: string, timeoutMs: number, transition: TransitionHandle): Promise<void> {
+  private async wakeInTransition(name: string, timeoutMs: number, wakeReason: WakeReason, transition: TransitionHandle): Promise<void> {
     assertNoSessionOomStop(this.ctx.getInstanceDir(name));
     const epoch = this.epochOf(name);
     let daemon = this.daemons.get(name);
@@ -2401,7 +2404,7 @@ export class InstanceLifecycle {
       daemon = undefined;
     }
     if (daemon) {
-      await daemon.wake(timeoutMs);
+      await daemon.wake(timeoutMs, wakeReason);
       // A stop/restart requested while the resident CLI was respawning is
       // queued behind this wake and will tear it down next: do not open a
       // pre-claim window or restart its watchers on the way out.
@@ -2413,6 +2416,7 @@ export class InstanceLifecycle {
       const reason = readPauseReason(instanceDir);
       clearPausedMarker(instanceDir);
       this.markActivitySeedNow(name);
+      const startedAt = performance.now();
       try {
         if (isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.setNativePanePaused?.(name, false);
         await this.ctx.startPersistedPausedInstance(name, transition);
@@ -2422,6 +2426,9 @@ export class InstanceLifecycle {
         if (isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.setNativePanePaused?.(name, true);
         throw err;
       }
+      const durationMs = Math.round(performance.now() - startedAt);
+      this.ctx.logger.info({ name, reason: wakeReason, durationMs }, "Instance ready after wake");
+      this.ctx.eventLog?.insert(name, "instance_resumed", { reason: wakeReason, duration_ms: durationMs });
     }
     this.noteWokeForWork(name);
     if (!isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.startStatuslineWatcher(name);

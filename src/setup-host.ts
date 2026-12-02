@@ -37,7 +37,7 @@ import { spawn } from "./child-process.js";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadFleetConfig } from "./config.js";
+import { loadFleetConfig, NEW_FLEET_IDLE_MINUTES } from "./config.js";
 import { acquireFleetLock, releaseFleetLock, type FleetLockHandle, type FleetLockProbe } from "./fleet-lock.js";
 import { detectWizardBackends, handleQuickstartRequest, type QuickstartApiContext } from "./quickstart-api.js";
 import { markSetupComplete } from "./setup-marker.js";
@@ -309,7 +309,7 @@ export class SetupHost {
    * board, which is on); a file that does not load stays the plain blank it always was.
    */
   private readConfig() {
-    if (!existsSync(this.opts.configPath)) return { defaults: {}, instances: {} };
+    if (!existsSync(this.opts.configPath)) return { defaults: { auto_pause_after: NEW_FLEET_IDLE_MINUTES }, instances: {} };
     try { return loadFleetConfig(this.opts.configPath); }
     catch { return { defaults: {}, instances: {} }; }
   }

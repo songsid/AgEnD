@@ -10574,7 +10574,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if (this.lifecycle.isPaused(instanceName)) {
       const wakeStartedAt = Date.now();
-      await this.explicitWake(instanceName, 30_000);
+      await this.explicitWake(instanceName, 30_000, false, payload.type === "fleet_schedule_trigger" ? "schedule" : "message");
       if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
       // Waking added one to the warm count — make room by evicting a different
       // LRU idle instance (never this one; it's about to work).
@@ -11584,7 +11584,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!waitForIdle) {
       if (this.lifecycle.isPaused(instanceName)) {
         if (options.noInlineWake) { this.wakeCoordinator?.kick(); return false; }
-        await this.explicitWake(instanceName, 30_000);
+        await this.explicitWake(instanceName, 30_000, false, payload.type === "fleet_schedule_trigger" ? "schedule" : "message");
         if (!this.deliveryCurrent(instanceName, deliveryEpoch, options.stillCurrent)) return false;
         this.enforceWarmCap(instanceName); // woke one → evict a different LRU idle if over cap
       }
@@ -12090,7 +12090,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * is exactly the old lifecycle wake; otherwise it goes through the shared
    * slot admission and joins any wake already in flight for the target.
    */
-  async explicitWake(name: string, timeoutMs = 30_000, retryStoppedSession = false): Promise<void> {
+  async explicitWake(name: string, timeoutMs = 30_000, retryStoppedSession = false, reason?: "message" | "schedule"): Promise<void> {
     if (isNativeExecInstance(this.fleetConfig?.instances[name])) { this.nativeInstanceRuntime().setPaused(name,false); return; }
     if (this.sessionOomStopped(name)) {
       if (!retryStoppedSession) throw new SessionOomStoppedError(false, readSessionOomStop(this.getInstanceDir(name)));
@@ -12098,7 +12098,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const token = await this.acquireWakeSlot(name);
     try {
-      await this.lifecycle.wake(name, timeoutMs);
+      if (reason) await this.lifecycle.wake(name, timeoutMs, undefined, { reason });
+      else await this.lifecycle.wake(name, timeoutMs);
     } finally {
       this.releaseWakeSlot(name, token);
     }
@@ -27574,8 +27575,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (status !== "paused" && status !== "running") continue;
       const result = await runBeforeDeadline(async () => {
         if (status === "paused") {
-          if (this.daemons.has(name)) await this.lifecycle.wake(name, 30_000);
-          else await this.startPersistedPausedInstance(name);
+          if (this.daemons.has(name)) await this.lifecycle.wake(name, 30_000, undefined, { reason: "sign_in" });
+          else {
+            const startedAt = performance.now();
+            await this.startPersistedPausedInstance(name);
+            const durationMs = Math.round(performance.now() - startedAt);
+            this.logger.info({ name, reason: "sign_in", durationMs }, "Instance ready after wake");
+            this.eventLog?.insert(name, "instance_resumed", { reason: "sign_in", duration_ms: durationMs });
+          }
         } else {
           await this.restartSingleInstance(name);
         }
