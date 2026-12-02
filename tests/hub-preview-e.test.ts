@@ -205,6 +205,25 @@ describe("a Hub room's HTML page in the side panel", () => {
     } finally { P.init = init; pg.restore(); }
   });
 
+  it("M-4059: the page's previews recheck the Hub's shell, and a wrong boot id is said in the Hub's words", async () => {
+    const hp = await import("/ui/js/hub-preview.js");
+    const P = g.AgendPreview, init = P.init; let opts: any = null;
+    P.init = (d: unknown, o: unknown) => { opts = o; return init.call(P, d, o); };
+    const pg = page({ url: "http://127.0.0.1:19280/ui/hub" });
+    const fetch0 = g.fetch, parser0 = g.DOMParser, asked: string[] = [];
+    try {
+      hp.bootHubPreview(pg.document);
+      expect(typeof opts?.recheck).toBe("function");
+      g.fetch = async (url: string) => { asked.push(url); return { ok: true, text: async () => "<html><body data-preview-boot=\"x\"></body></html>" }; };
+      g.DOMParser = class { parseFromString() { return { body: { dataset: { dashboardOrigin: "https://h:8443", previewOrigin: "https://h:19445", previewBoot: "b".repeat(32) } } }; } };
+      expect(await opts.recheck()).toEqual({ dashboardOrigin: "https://h:8443", previewOrigin: "https://h:19445", previewBoot: "b".repeat(32) });
+      expect(asked).toEqual(["/ui/hub"]);
+      expect(opts.text("pvWrongBoot")).toMatch(/^Preview unavailable: something other than this Hub answered on its preview port\. Reload the page/);
+      i18n.setLang("zh-TW", { store: false });
+      expect(opts.text("pvWrongBoot")).toBe("無法預覽：Hub 的預覽連接埠上回應的不是這個 Hub。請重新整理頁面再試；如果一直發生，請 Hub 管理員檢查預覽連接埠。");
+    } finally { P.init = init; g.fetch = fetch0; g.DOMParser = parser0; pg.restore(); }
+  });
+
   it("leaving the room closes its page and lets go of the composer", async () => {
     const pg = await openRoom();
     await press($(pg, ".msg.agent .pv-open"));

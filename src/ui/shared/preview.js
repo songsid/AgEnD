@@ -44,6 +44,7 @@
   // #1554: the page's words. `say(key, english, …values)` asks the app's dictionary (init's opts.text) and keeps the
   // English here when it has none — so this file still works, and reads the same, without the app.
   var text = null;
+  var recheck = null;   // M-4059: init's opts.recheck — the page's server asked again (see init)
   function say(key, english) {
     var values = Array.prototype.slice.call(arguments, 2);
     var s = null;
@@ -74,6 +75,9 @@
   /**
    * What the server said about this page load (the <body data-*> attributes /ui was served with). opts.text(key,
    * …values): the app's dictionary for this file's words (#1554); without it they are the English below.
+   * opts.recheck() (M-4059): asks the page's server again for the same data (a promise of it, or of null). A frame whose
+   * boot id is not this page's is then taken only if the server now names that boot id at the same addresses: the server
+   * restarted since the page loaded, and its new listener is the one that answered.
    */
   function init(data, opts) {
     cfg = {
@@ -85,6 +89,7 @@
       detail: String((data && data.previewDetail) || ""),
     };
     if (opts && typeof opts.text === "function") text = opts.text;
+    recheck = opts && typeof opts.recheck === "function" ? opts.recheck : null;
     if (!listening && typeof root.addEventListener === "function") {
       root.addEventListener("message", onMessage);
       // The opt-in is per device: another tab of this dashboard turning it off (or clearing storage) stops the
@@ -418,13 +423,9 @@
     if (Object.keys(d).sort().join(",") !== KEYS[d.type]) return;
     if (d.type === "ready") {
       if (d.ch !== null || typeof d.boot !== "string" || card.rendered) return;
-      if (d.boot !== cfg.boot) { stop(card.key, "unavailable", say("pvWrongBoot", "Preview unavailable: something else answered on the preview port.")); return; }
-      if (!availability().ok) { stop(card.key, "unavailable", availability().reason); return; }
-      card.rendered = true;
-      root.clearTimeout(card.readyTimer); card.readyTimer = null;
-      card.iframe.contentWindow.postMessage({ v: 1, type: "render", ch: card.ch, html: card.html }, "*");
-      armWatchdog(card);
-      card.ui.state("running", "");
+      if (card.rechecking) return;
+      if (d.boot !== cfg.boot) { recheckBoot(card, d.boot); return; }
+      render(card);
       return;
     }
     if (d.ch !== card.ch || !card.rendered) return;
@@ -439,6 +440,42 @@
     if (d.type === "pick" || d.type === "pickend") { recordPick(card, d); return; }
     if (typeof d.height !== "number" || !isFinite(d.height) || Math.floor(d.height) !== d.height) return;
     requestHeight(card, d.height);
+  }
+
+  /** The frame proved it is this server's listener: send the HTML once (opt-in checked again). */
+  function render(card) {
+    if (!availability().ok) { stop(card.key, "unavailable", availability().reason); return; }
+    card.rendered = true;
+    root.clearTimeout(card.readyTimer); card.readyTimer = null;
+    card.iframe.contentWindow.postMessage({ v: 1, type: "render", ch: card.ch, html: card.html }, "*");
+    armWatchdog(card);
+    card.ui.state("running", "");
+  }
+
+  /**
+   * M-4059: a ready whose boot id is not this page's. A page opened before its server restarted holds the old id, while
+   * the new listener answers with a new one. With opts.recheck the page asks its server again, once. The frame is taken
+   * only when the server now names exactly that boot id at the same dashboard and preview addresses, so the check
+   * still proves the same thing as the page's first load did. Anything else (no recheck, a failed or late answer, another
+   * id, another address) is what it was before: something else answered, and nothing is sent.
+   */
+  function recheckBoot(card, boot) {
+    var wrong = function () { if (live.get(card.key) === card && !card.rendered) stop(card.key, "unavailable", say("pvWrongBoot", "Preview unavailable: something else answered on the preview port.")); };
+    var asked = null;
+    if (recheck) { try { asked = recheck(); } catch (e) { asked = null; } }
+    if (!asked || typeof asked.then !== "function") { wrong(); return; }
+    card.rechecking = true;
+    root.clearTimeout(card.readyTimer);
+    card.readyTimer = root.setTimeout(wrong, LIMITS.readyMs);
+    asked.then(function (data) {
+      if (live.get(card.key) !== card || card.rendered) return;
+      var next = String((data && data.previewBoot) || "");
+      if (!/^[0-9a-f]{32}$/.test(next) || next !== boot || String((data && data.previewOrigin) || "") !== cfg.previewOrigin
+        || String((data && data.dashboardOrigin) || "") !== cfg.dashboardOrigin) { wrong(); return; }
+      cfg.boot = next;
+      card.rechecking = false;
+      render(card);
+    }, wrong);
   }
 
   /** Height rules (design §4.2): clamp to [40, 4000]; ≤ 1 per animation frame and ≤ 10 per second; Δ < 2 px ignored;
