@@ -2806,7 +2806,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
   private async postHubPolicyReminder(agent: string, offer: PolicyOffer, count: number): Promise<void> {
-    const text = t("hubPolicy.reminder", count);
+    const text = count === 1 ? t("hubPolicy.reminder_one") : t("hubPolicy.reminder", count);
     const adapter = this.adapters.get(offer.adapterId);
     if (adapter) {
       await adapter.sendText(offer.chatId, text, { ...(offer.threadId ? { threadId: offer.threadId } : {}), replyTo: offer.messageId });

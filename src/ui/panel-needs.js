@@ -57,11 +57,13 @@ register("needs", {
     hubRetry: "Try again", hubRetrying: "Trying again…", hubRetryDone: "Asked the Hub again.",
     hubRetryGone: "This item has already changed. The list will refresh.", hubRetryNot: "This one can't be tried again: the Hub refused it, or the agent changed. Ask the person to send the question again.",
     hubHoldDetail: "The Hub could not confirm this question before it reached the agent. Try again asks the Hub again; nothing is sent without its OK.",
-    hubPolicyAsk: "{0} Hub question(s) are waiting until you choose how it answers on the Hub. It asks you in its chat.",
-    hubPolicyChoose: "{0} Hub question(s) are waiting. Choose how it answers on the Hub; the questions go to it once you save.",
+    hubPolicyAsk: "{0} Hub questions are waiting until you choose how this agent answers. It has asked you in its chat.",
+    hubPolicyAskOne: "1 Hub question is waiting until you choose how this agent answers. It has asked you in its chat.",
+    hubPolicyChoose: "{0} Hub questions are waiting. Pick how this agent answers on the Hub; the questions go to it as soon as you pick.",
+    hubPolicyChooseOne: "1 Hub question is waiting. Pick how this agent answers on the Hub; the question goes to it as soon as you pick.",
     hubPolicyAdmin: "Only a verified Fleet administrator can save this.",
     hubPolicySaving: "Saving…", hubPolicySaved: "Saved. The waiting questions go to the agent now.",
-    hubPolicyVerify: "Verify your admin account, then choose again.", hubPolicyForbidden: "Only a Fleet administrator can save this.",
+    hubPolicyVerify: "Verify your administrator identity in Sign-in status, then choose again.", hubPolicyForbidden: "Only a Fleet administrator can save this.",
     ageNow: "just now", ageMin: "{0} min ago", ageHour: "{0} h ago", ageDay: "{0} d ago",
     notifySection: "This device", notifyTitle: "Notify me on this device", notifyOn: "Notifications are on for this browser while a tab is open.",
     notifyOff: "Get a desktop notification when something new needs you while this tab is in the background.",
@@ -92,11 +94,13 @@ register("needs", {
     hubRetry: "再試一次", hubRetrying: "重試中…", hubRetryDone: "已重新詢問 Hub。",
     hubRetryGone: "這個項目已經有變化，清單會重新整理。", hubRetryNot: "這則無法再試：Hub 已拒絕，或 Agent 已變更。請提問的人重新送出問題。",
     hubHoldDetail: "Hub 在問題交給 Agent 之前無法確認。按「再試一次」會重新詢問 Hub，未經 Hub 同意不會送出。",
-    hubPolicyAsk: "Hub 上有 {0} 個問題在等你決定它在 Hub 上回答到什麼程度。它會在自己的聊天裡問你。",
-    hubPolicyChoose: "Hub 上有 {0} 個問題在等。請選它在 Hub 上回答到什麼程度；儲存後問題就會交給它。",
+    hubPolicyAsk: "Hub 上有 {0} 個問題在等你決定它可以回答到什麼程度。它已經在自己的聊天裡問你了。",
+    hubPolicyAskOne: "Hub 上有 1 個問題在等你決定它可以回答到什麼程度。它已經在自己的聊天裡問你了。",
+    hubPolicyChoose: "Hub 上有 {0} 個問題在等。請選它在 Hub 上可以回答到什麼程度，選了之後問題就會交給它。",
+    hubPolicyChooseOne: "Hub 上有 1 個問題在等。請選它在 Hub 上可以回答到什麼程度，選了之後問題就會交給它。",
     hubPolicyAdmin: "只有已驗證的 Fleet 管理員可以儲存。",
     hubPolicySaving: "儲存中…", hubPolicySaved: "已儲存，等待中的問題會交給 Agent。",
-    hubPolicyVerify: "請先驗證管理員帳號，再選一次。", hubPolicyForbidden: "只有 Fleet 管理員可以儲存。",
+    hubPolicyVerify: "請先在「登入狀態」驗證管理員身分，再選一次。", hubPolicyForbidden: "只有 Fleet 管理員可以儲存。",
     ageNow: "剛剛", ageMin: "{0} 分鐘前", ageHour: "{0} 小時前", ageDay: "{0} 天前",
     notifySection: "這台裝置", notifyTitle: "在這台裝置通知我", notifyOn: "這個瀏覽器的通知已開啟（需要開著分頁）。",
     notifyOff: "分頁在背景時，有新的事等你處理就跳出桌面通知。",
@@ -410,7 +414,7 @@ function NeedsItem({ item, nowMs, owner }) {
       ${item.type==='host'&&item.hostAlert?html`<p class="n-detail">${hostAlertText(item.hostAlert.level)} · ${hostAlertDescription(item.hostAlert)}</p>`:item.type==='host'?html`<p class="n-detail">${hostAlertText('failed')}</p>`:detailOf(item)?html`<p class="n-detail">${detailOf(item)}</p>`:null}
       ${item.type === "hub" && item.hubClose ? html`<p class="n-detail">${tn("hubCloseDetail")}</p>` : null}
       ${item.type === "hub" && item.hubRetry ? html`<p class="n-detail">${tn("hubHoldDetail")}</p>` : null}
-      ${item.type === "hub" && item.hubPolicy ? html`<p class="n-detail">${tn(item.hubPolicy.choices ? "hubPolicyChoose" : "hubPolicyAsk").replace("{0}", String(item.hubPolicy.count))}</p>` : null}
+      ${item.type === "hub" && item.hubPolicy ? html`<p class="n-detail">${tn((item.hubPolicy.choices ? "hubPolicyChoose" : "hubPolicyAsk") + (item.hubPolicy.count === 1 ? "One" : "")).replace("{0}", String(item.hubPolicy.count))}</p>` : null}
       ${item.type === "hub" && item.hubPolicy?.choices ? html`<p class="n-detail">${tn("hubPolicyAdmin")}</p>` : null}
       ${item.type === "hub" && item.hubProposal ? html`<p class="n-detail">${item.hubProposal.action}</p><pre>${item.hubProposal.arguments}</pre><p class="n-detail">${item.hubProposal.consequences}</p>` : null}
       ${item.generalLocation ? html`<${GeneralLocation} name=${item.instance} attentionOnly=${true} />` : null}

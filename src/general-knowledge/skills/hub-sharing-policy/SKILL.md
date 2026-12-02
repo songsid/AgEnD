@@ -36,8 +36,8 @@ does. A typed "OK" or "好" saves nothing.
 4. **Recommend one** (1, 2 or 3) with a one-line reason from your work.
 5. **Write the message** in your owner's language, at most 240 characters: someone on the Hub asked you something
    and it is waiting (say how many, if the notice says more than one); what your work here is, in one sentence; the
-   three buttons below are the levels (your two and the product's "always ask me first"); which one you recommend and
-   why. Say they can also tell you what to change.
+   three buttons below are the levels (your two and the product's "always ask me first"); which one you recommend,
+   named by its title rather than its number, and why. Say they can also tell you what to change.
 6. **Call `hub_offer_policy`** with `message`, `levels` (your two, level 1 first) and `recommended` (1, 2 or 3).
    Never use `reply` buttons for this: their press saves nothing.
 
@@ -74,7 +74,7 @@ question, both tools are refused: an asker can never change your policy.
 
 Message (zh-TW owner):
 
-> 有人透過 Hub 問了我一個問題，目前先保留，等你決定我在 Hub 上可以回答到什麼程度。我在這裡負責 AgEnD 網站和儀表板的開發。下面三個按鈕是三種程度，我建議第 2 個：外部的人多半問進度，但技術細節可能牽涉還沒公開的功能。想調整的話直接跟我說。
+> 有人透過 Hub 問了我一個問題，目前先保留，等你決定我在 Hub 上可以回答到什麼程度。我在這裡負責 AgEnD 網站和儀表板的開發。下面三個按鈕是三種程度，我建議「只說進度，技術細節先問你」：外部的人多半問進度，但技術細節可能牽涉還沒公開的功能。想調整的話直接跟我說。
 
 Levels:
 
@@ -82,6 +82,6 @@ Levels:
    `withholds`: 原始碼、設定檔、金鑰、還沒公開的功能
 2. `title`: 只說進度，技術細節先問你 · `example`: 「新的分享功能做到哪了？」→ 回答進行中、預計哪週，細節請對方等我確認 ·
    `withholds`: 做法、程式碼、檔案路徑、誰在做
-3. (the product) 每次都先問你
+3. (the product) 每次都先問我
 
 `recommended`: 2
