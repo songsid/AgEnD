@@ -21,6 +21,7 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
       stage: entry.receipt.stage === "answered" ? "answered" : ["queued", "delivered", "consumed"].includes(entry.receipt.stage) ? "working" : "not-answered",
       // M-3951: the stage its delivery mark shows. An agent that finished without replying had the question (its status line says so).
       receiptStage: entry.receipt.reasonCode === "finished-without-answer" ? "consumed" : entry.receipt.stage,
+      ...(entry.receipt.reasonCode === "sharing-policy-wait" || entry.receipt.reasonCode === "sharing-policy-expired" ? { reasonCode: entry.receipt.reasonCode } : {}),
       ...(entry.receipt.reasonCode === "access-ended" ? { reasonCode: "access-ended" as const } : {}),
       ...(entry.receipt.reasonCode === "owner-declined" ? { reasonCode: "owner-declined" as const } : {}),
       ...(entry.receipt.reasonCode === "share-needs-reshare" ? { reasonCode: "share-needs-reshare" as const } : {}),

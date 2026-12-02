@@ -41,11 +41,11 @@ export function readSharingPolicy(db: Database.Database, exposureId: string, con
 export function checkedSharingPolicy(input: HubSharingPolicyInput, savedBy: HubSharingPolicy["savedBy"], now: number): HubSharingPolicy {
   return policy.parse({ level: input.level, text: input.text, version: input.expectedVersion + 1, savedBy, savedAt: now });
 }
-export function recordPolicyWait(db: Database.Database, messageId: string, exposureId: string, consentId: string, now: number): void {
+export function recordPolicyWait(db: Database.Database, messageId: string, exposureId: string, consentId: string, now: number): boolean {
   const current = db.prepare("SELECT hold_id,since,expires_at FROM hub_sharing_waits WHERE exposure_id=? AND consent_id=? AND expires_at>? LIMIT 1")
     .get(exposureId, consentId, now) as { hold_id: string; since: number; expires_at: number } | undefined;
-  db.prepare("INSERT OR IGNORE INTO hub_sharing_waits VALUES(?,?,?,?,?,?)")
-    .run(messageId, current?.hold_id ?? randomUUID(), exposureId, consentId, current?.since ?? now, current?.expires_at ?? now + SHARING_POLICY_WAIT_MS);
+  return db.prepare("INSERT OR IGNORE INTO hub_sharing_waits VALUES(?,?,?,?,?,?)")
+    .run(messageId, current?.hold_id ?? randomUUID(), exposureId, consentId, current?.since ?? now, current?.expires_at ?? now + SHARING_POLICY_WAIT_MS).changes > 0;
 }
 export function readPolicyHold(db: Database.Database, agent: string, exposureId: string, consentId: string, now: number): HubSharingPolicyHold | null {
   const row = db.prepare("SELECT hold_id holdId,COUNT(*) count,MIN(since) since,MIN(expires_at) expiresAt FROM hub_sharing_waits WHERE exposure_id=? AND consent_id=? AND expires_at>?")
