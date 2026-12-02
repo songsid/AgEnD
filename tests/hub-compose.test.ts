@@ -5,6 +5,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { request, Server as HttpsServer } from "node:https";
+import { connect as tlsConnect } from "node:tls";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -365,6 +366,34 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       const text = JSON.stringify(logged);
       for (const secret of [owner.objectId, "Carol Secret-Name", "a".repeat(64)]) expect(text).not.toContain(secret);
     } finally { spy.mockRestore(); await service.close(); }
+  });
+
+  it("M-4079: a malformed target and a throwing handler each log the remote address and an 80-character target, and the Hub keeps serving", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
+    const create = http.entry.createHubHttp.bind(http.entry);
+    http.entry.createHubHttp = (deps, sql) => {
+      const h = create(deps, sql);
+      return { ...h, handle(req, res) { if (req.url?.startsWith("/hub/v1/boom")) throw new TypeError("secret=hunter2"); return h.handle(req, res); } };
+    };
+    const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
+    const service = await f.create(hub.config.hub, () => true);
+    try {
+      await service.start();
+      const raw = (target: string) => new Promise<string>((resolve, reject) => {
+        const s = tlsConnect({ host: "127.0.0.1", port: hub.webPort, servername: "hub.example.test", ca: hub.caPem }, () => s.end(`GET ${target} HTTP/1.1\r\nHost: hub.example.test\r\nConnection: close\r\n\r\n`));
+        let out = ""; s.on("data", (d) => (out += d)); s.on("end", () => resolve(out.split("\r\n")[0]!)); s.on("error", reject);
+      });
+      expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
+      expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
+      expect(await raw(`/hub/v1/boom?${"q".repeat(120)}`)).toBe("HTTP/1.1 500 Internal Server Error");
+      expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
+      const web = logged.filter(([, m]) => m.startsWith("Hub HTTP"));
+      expect(web).toEqual([
+        ["info", "Hub HTTP malformed request", { remote: "127.0.0.1", target: "//a:b" }], // the repeat is folded
+        ["warn", "Hub HTTP request failed", { remote: "127.0.0.1", target: `/hub/v1/boom?${"q".repeat(67)}`, cause: "TypeError" }],
+      ]);
+      expect(JSON.stringify(logged)).not.toContain("hunter2");
+    } finally { await service.close(); }
   });
 
   it("wires the sharing writer's refresh to the existing live member listener", async () => {

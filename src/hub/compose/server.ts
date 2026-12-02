@@ -67,7 +67,7 @@ import { createHubGroupAdminInventory } from "../group-policy/admin-inventory.js
 import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
 import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
-import { createLogLimiter } from "../log-lines.js";
+import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
 import { HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
@@ -707,7 +707,22 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         } });
       teardown.add("browser certificate preparation", () => browserCertificate.close());
       let retentionTimer: NodeJS.Timeout | null = null;
+      // M-4079: a malformed or failed web request names who sent it (remote address) and the first 80 characters of its
+      // target, never headers or body; repeats per address are folded.
+      const webLog = createLogLimiter(options.log);
+      const sender = (req: IncomingMessage) => ({ remote: String(req.socket?.remoteAddress ?? "unknown"), target: targetPreview(req.url) });
       const serveWeb = (req: IncomingMessage, res: ServerResponse) => {
+        try { serveWebRequest(req, res); } catch (e) {
+          // Last resort: one request's throw must not reach uncaughtException and end the Hub.
+          const who = sender(req);
+          webLog("warn", "Hub HTTP request failed", { ...who, cause: causeOf(e) }, `${who.remote} ${causeOf(e)}`);
+          try {
+            if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Server error");
+            else res.destroy();
+          } catch { /* the socket is already gone */ }
+        }
+      };
+      const serveWebRequest = (req: IncomingMessage, res: ServerResponse) => {
         if (responseListener && !responseListener.enter(req, res)) return;
         if (!live()) {
           res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end('{"code":"unavailable"}');
@@ -717,7 +732,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         // catch, so one bad request line used to end the whole Hub (uncaughtException).
         let url: URL;
         try { url = new URL(req.url ?? "/", settings.webOrigin); }
-        catch { res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return; }
+        catch {
+          const who = sender(req);
+          webLog("info", "Hub HTTP malformed request", who, who.remote);
+          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return;
+        }
         if(personalHost?.handle(req,res,url))return;
         if (http.handle(req, res)) return;
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not found");
