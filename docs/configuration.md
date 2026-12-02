@@ -533,6 +533,8 @@ instances:
 
 ## Credential profiles (multiple subscriptions of one backend)
 
+In **Settings → AI accounts & keys → Accounts**, select the named account and choose **Connect**. The host commands below are alternatives where offered.
+
 For Kiro CLI, Codex and Claude Code, `backend_options.<backend>.credential_profile` selects a
 named login isolated from the default shared login. Other backends warn that the
 option is ignored. Names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. Set it under
@@ -561,7 +563,7 @@ that name the same profile.
 
 ### Kiro
 
-Log the profile in once on the host:
+To sign in from the host terminal:
 
 ```bash
 XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login

@@ -545,6 +545,8 @@ instances:
 
 ## Credential profiles（同一 backend 的多個帳號）
 
+可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
+
 Kiro CLI、Codex 與 Claude Code 支援 `backend_options.<backend>.credential_profile`，選擇與預設
 共用登入分開的帳號。其他 backend 尚未實作，設定後會警告此選項被忽略。
 名稱必須符合 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`；可放在 instance 或 defaults：
@@ -570,7 +572,7 @@ instance，並附上為它登入的指令。繼承 defaults 後仍無有效 prof
 
 ### Kiro
 
-在主機先登入一次：
+若要從主機終端機登入：
 
 ```bash
 XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login
