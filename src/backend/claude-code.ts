@@ -1364,14 +1364,45 @@ function claudeConfirmDialogEntries(
   ];
 }
 
-const CLAUDE_TRUST_ENTRIES = [
-  { isActive: trustOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
-  { isActive: trustOnContinue, keys: ["Enter"], what: "continue without the folder's extra permissions" },
-  { isActive: trustOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
-  // Terminal-only: its rows are unnumbered, so no dashboard question card can offer it (selectionCard needs numbered
-  // options); the parked notice says what accepting means and where to choose (parkedAdvice).
-  { isActive: trustRepository, keys: [], hold: "claude-repo-trust" as const, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
-];
+/**
+ * M-4094 (defence in depth after #4735): the trust dialog's scope also comes from the filesystem. When this launch's
+ * folder is inside a git repository whose root is another folder (`fsRepositoryScope`, set by preTrust), every trust
+ * dialog of the launch is held as repository scope, whatever its wording — a Claude build or width that shows the
+ * short label without the repository text is never auto-accepted there. A plain folder or the repository root keeps the
+ * folder-scope answers.
+ */
+function claudeTrustEntries(fsRepositoryScope: () => boolean) {
+  const folder = (answer: (pane: string) => boolean) => (pane: string) => fsRepositoryScope() !== true && answer(pane);
+  const repository = (pane: string): boolean => {
+    if (trustRepository(pane)) return true;
+    const s = claudeTrustDialogState(pane);
+    return fsRepositoryScope() === true && s.active && s.cursor !== "unknown";
+  };
+  return [
+    { isActive: folder(trustOnDecline), keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
+    { isActive: folder(trustOnContinue), keys: ["Enter"], what: "continue without the folder's extra permissions" },
+    { isActive: folder(trustOnAccept), keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
+    // Terminal-only: its rows are unnumbered, so no dashboard question card can offer it (selectionCard needs numbered
+    // options); the parked notice says what accepting means and where to choose (parkedAdvice).
+    { isActive: repository, keys: [], hold: "claude-repo-trust" as const, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
+  ];
+}
+
+/**
+ * M-4094: the git repository root above `dir` when it is not `dir` itself (the folder holding the nearest `.git`, a
+ * directory or a worktree's file, walking up from the real path), else null. Filesystem only: no `git` process.
+ */
+export function claudeEnclosingRepositoryRoot(dir: string): string | null {
+  let at: string;
+  try { at = realpathSync(resolve(dir)); } catch { return null; }
+  const start = at;
+  for (;;) {
+    if (existsSync(join(at, ".git"))) return at === start ? null : at;
+    const up = dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
 const CLAUDE_BYPASS_ENTRIES = [
   { isActive: bypassOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I accept'" },
   { isActive: bypassOnAccept, keys: ["Enter"], what: "confirm 'Yes, I accept'" },
@@ -1384,6 +1415,12 @@ export const CLAUDE_RESUME_STARTUP_BUDGET_MS = 60_000;
 export class ClaudePaneDetectors {
   readonly binaryName = "claude";
   readonly replyCompletionGuard = true;
+  /**
+   * M-4094: this launch's folder is inside a git repository whose root is another folder (preTrust reads it from the
+   * filesystem): its trust dialog is held as repository scope whatever the pane says. False where no launch folder is
+   * known here (a native pane's detectors).
+   */
+  protected launchRepositoryScope = false;
 
   /**
    * Resuming needs the conversation back from the backend before anything
@@ -1638,7 +1675,7 @@ export class ClaudePaneDetectors {
       // trust pattern below, so it is named for what it is and a cursor that is
       // not on "No, exit" is never blindly navigated.
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
-      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", CLAUDE_TRUST_ENTRIES, trustUnknown),
+      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this.launchRepositoryScope), trustUnknown),
       // No loose trust/accept fallbacks: a bare /No, exit/ or /I trust/ cannot tell
       // a live dialog from a quote, and sends a key without seeing the cursor — a
       // blind Enter on "No, exit" quits the CLI. Whatever the strict entries above
@@ -1795,7 +1832,7 @@ export class ClaudePaneDetectors {
       // entry is bottom-anchored (see claudeChoiceDialogState): a transcript
       // quoting the screen never receives keys; answered stepwise (see
       // claudeConfirmDialogEntries).
-      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", CLAUDE_TRUST_ENTRIES, trustUnknown),
+      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this.launchRepositoryScope), trustUnknown),
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
       { pattern: CLAUDE_CONFIRM_IDENTITY_PATTERN, isActive: claudeUnrecognisedConfirmActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: claudeSelectionCard, description: "Claude trust/Bypass Permissions screen (unrecognised shape) — holding for a human, never auto-selecting" },
       // The sign-in screen can arrive after the startup scan ended too (theme →
@@ -2201,6 +2238,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
    */
   preTrust(workingDirectory: string, config?: CliBackendConfig): void {
     const cwd = workingDirectory?.trim();
+    this.launchRepositoryScope = !!cwd && claudeEnclosingRepositoryRoot(cwd) !== null;
     if (!cwd) return;
     // #1699: trust and onboarding are per config dir — a profile's own `.claude.json`, never the shared one.
     const profileDir = claudeProfileConfigDir(config?.backendOptions);
