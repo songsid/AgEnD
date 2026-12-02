@@ -1,3 +1,4 @@
+import { createHubHeadDecode } from "./head-decode.js";
 import { readHubSqlRow } from "./read-statement.js";
 /** Member-address SQL participant. Transport revocation, audit, durable notices and the operation share one root COMMIT. */
 import type Database from "better-sqlite3";
@@ -75,23 +76,32 @@ export const HUB_MEMBER_ADDRESS_MIGRATION: HubMigration = Object.freeze({ compon
     CREATE INDEX hub_member_address_recipient ON hub_member_address_targets(kind,target,state);`);
   readHubMemberAddressHead(db);
 } });
+function operationBody(db: Database.Database, id: string): string {
+  const row = readHubSqlRow(db, "SELECT body FROM hub_member_address_operations WHERE id=?", id) as { body: string } | undefined;
+  if (!row) return refuse();
+  return row.body;
+}
+function decodeOperation(raw: string, id: string): HubMemberAddressOperation {
+    const op = operationSchema.parse(parseStrictJson(raw, 256 * 1024));
+    if (op.id !== id || op.revision !== op.expected.revision + 1 || op.before.identitySha !== op.expected.identitySha || hubOrigin(op.webOrigin) !== op.webOrigin
+      || new Set(op.affected.map(f => f.id)).size !== op.affected.length) return refuse();
+    return op;
+}
 function readOperation(db: Database.Database, id: string): HubMemberAddressOperation {
   try {
     const row = readHubSqlRow(db, "SELECT body FROM hub_member_address_operations WHERE id=?", id) as { body: string } | undefined;
     if (!row) return refuse();
-    const op = operationSchema.parse(parseStrictJson(row.body, 256 * 1024));
-    if (op.id !== id || op.revision !== op.expected.revision + 1 || op.before.identitySha !== op.expected.identitySha || hubOrigin(op.webOrigin) !== op.webOrigin
-      || new Set(op.affected.map(f => f.id)).size !== op.affected.length) return refuse();
-    return op;
+    return decodeOperation(row.body, id);
   } catch { return refuse(); }
 }
-export function readHubMemberAddressHead(db: Database.Database): z.infer<typeof headSchema> {
+export function readHubMemberAddressHead(db: Database.Database): z.infer<typeof headSchema> { return readHead(db); }
+function readHead(db: Database.Database, memo?: ReturnType<typeof createHubHeadDecode>): z.infer<typeof headSchema> {
   try {
     const r = readHubSqlRow(db, "SELECT revision,operation_id FROM hub_member_address_head WHERE singleton=1") as { revision: number; operation_id: string | null } | undefined;
     if (!r) return refuse();
     const h = headSchema.parse({ revision: r.revision, operationId: r.operation_id });
-    if (h.revision === 0 ? h.operationId !== null : h.operationId === null || readOperation(db, h.operationId).revision !== h.revision) return refuse();
-    return h;
+    if (h.revision === 0 ? h.operationId !== null : h.operationId === null || (memo ? memo.revision(operationBody(db, h.operationId), h.operationId) : readOperation(db, h.operationId).revision) !== h.revision) return refuse();
+    return Object.freeze(h);
   } catch { return refuse(); }
 }
 function proof(current: () => boolean): void {
@@ -100,6 +110,8 @@ function proof(current: () => boolean): void {
 }
 export function createHubMemberAddressDecision(options: { db: Database.Database; home: string; hubId: string; transport: HubTransportStore; now?(): number }) {
   const { db, home, hubId, transport } = options;
+  const headDecode = createHubHeadDecode((raw, id) => decodeOperation(raw, id).revision);
+  const head = () => readHead(db, headDecode);
   const stateFleets = () => transport.read().fleets.filter(f => f.status === "active" && f.credentialHash !== null)
     .map(({ id, owner, generation, label }) => ({ id, owner, generation, ...(label === undefined ? {} : { label }) }));
   const inspect = (): HubMemberAddressExpectation => {
@@ -110,7 +122,8 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
   // Only the closed expected schema is persisted. issuerPublicKey is checked by readHubMemberTls, not duplicated.
   const snapshot = () => expectedSchema.parse(inspect());
   const api = {
-    hubId, inspect: snapshot, affected: () => structuredClone(stateFleets()), head: () => { transport.readVersion(); return readHubMemberAddressHead(db); },
+    hubId, inspect: snapshot, affected: () => structuredClone(stateFleets()), head: () => { transport.readVersion(); return head(); },
+    close: () => headDecode.close(),
     /** #3429 B: set by the mounted Hub once its member listener exists; null for a recovery decision. */
     relocator: null as HubMemberRelocator | null,
     /** #3429 B: the generation and credential binding a Fleet has now (what a kept proof is bound to), or null. */
@@ -161,6 +174,9 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
       return db.prepare("SELECT 1 FROM hub_member_address_operations WHERE id=?").get(id) ? readOperation(db, id) : null;
     },
     commit(raw: HubMemberAddressOperation, current: () => boolean, held?: HubRelocationHeld): HubMemberAddressOperation {
+      // Invalidation is hygiene; exact fresh SQL bytes remain the correctness boundary.
+      headDecode.clear();
+      try {
       const op = operationSchema.parse(raw);
       if (db.inTransaction || op.expected.hubId !== hubId || op.revision !== op.expected.revision + 1 || op.revision >= Number.MAX_SAFE_INTEGER) throw new HubMemberAddressError("invalid");
       // #3429 B: a kept Fleet is kept only while its exact ack link is (design r4's last-boundary rule): no proof, no keep.
@@ -237,6 +253,7 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
         if (!db.prepare("SELECT 1 FROM hub_member_address_targets WHERE notice_id=? AND kind='host' AND target=? AND state='unread'").get(op.id, hubId)) return refuse();
         return structuredClone(op);
       }).immediate();
+      } finally { headDecode.clear(); }
     },
     /** Internal session adapters supply an exact current recipient, never a browser-selected PersonKey. */
     notices(recipient: { kind: "host" } | { kind: "person"; person: PersonKey }, current: () => boolean, before?: number) {

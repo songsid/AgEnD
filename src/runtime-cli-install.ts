@@ -73,10 +73,10 @@ export type InstallableCli = NpmInstallableCli | DownloadInstallableCli;
 export interface ExpectedSigner { cn: string; o: string }
 export const INSTALLABLE_CLIS = Object.freeze({
   "claude-code": {
-    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.332",
+    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.333",
     integrity: {
-      "node_modules/@anthropic-ai/claude-code": "sha512-tvSh6bLvEbd97APD31AnojOrRC3AmcRj5R8sF8QIQitu3x2ucOb1kKmTkGDw41kjva+CGJfpkt+wYouk6yv56Q==",
-      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-BqPm3Fqw8LqRooC8QZUVAfaepl+jNb7JV1yp1atCyoU6kpm1CZ7z/6+IUHsrD8ljq/K2yb13obMw0mo3BA5dzw==",
+      "node_modules/@anthropic-ai/claude-code": "sha512-bJ3mSNv5ggNvqiR0aYAwx+cydq4eMogq81K85JROPJxY9JUdGSZWu5y2PKFjKnvPqQMD3t7TIDGHcNaMTiR4JA==",
+      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-Emn/3fIolv9Ym8Ij7WTcE7uv9wX7HsAvDy4GSUU479eD/I8fi2VYC7pwYFZaI0nNjOYSoFTQnzY9C8SnmFz/kg==",
     },
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
@@ -88,7 +88,7 @@ export const INSTALLABLE_CLIS = Object.freeze({
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
-  // M-3176: Claude 2.1.325 (now 2.1.332, M-3753; 2.1.331 in M-3652, 2.1.330 in M-3501, 2.1.329 in M-3477, 2.1.327 in M-3336: the same two packages, no dependencies, claude.exe at the same path) and Codex 0.172.0 (M-3815, was 0.171.0 in M-3476: the same two packages, codex.exe at the same path; their newest audited releases): each integrity is the registry's (npm view … dist.integrity), checked against a
+  // M-3176: Claude 2.1.325 (now 2.1.333, M-4043; 2.1.332 in M-3753, 2.1.331 in M-3652, 2.1.330 in M-3501, 2.1.329 in M-3477, 2.1.327 in M-3336: the same two packages, no dependencies, claude.exe at the same path) and Codex 0.172.0 (M-3815, was 0.171.0 in M-3476: the same two packages, codex.exe at the same path; their newest audited releases): each integrity is the registry's (npm view … dist.integrity), checked against a
   // downloaded tarball's own sha512, and the native path above is in that tarball; the signer is still verified at install. Antigravity 1.5.15 (M-3550, was 1.5.14 in M-3500):
   // the former windows_amd64 manifest read 2026-11-23 (version 1.5.15); the file downloaded is 239256728 bytes with that sha512, and Get-AuthenticodeSignature says Valid, CN=Google LLC, O=Google LLC. OpenCode 1.19.6 (M-3477):
   // the same three packages, each integrity the registry's and checked against its downloaded tarball, opencode.exe at the same path in the baseline one.
@@ -102,10 +102,11 @@ export const INSTALLABLE_CLIS = Object.freeze({
   // M-3930 (later): 1.5.20, the windows_amd64 manifest read 2026-11-29 (version 1.5.20, this url, this sha512): the file is 246657264 bytes (the bucket's
   // stored length) with that sha512, and Get-AuthenticodeSignature says Valid, CN=Google LLC, O=Google LLC.
   // Signer policy remains Google LLC and is enforced at install; this ledger sync did not execute a Windows binary.
+  // December 1: the 1.5.21 Windows x64 download matched the vendor manifest SHA-512.
   antigravity: {
-    id: "antigravity", kind: "download", version: "1.5.20",
-    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.20-6722198040346624/windows-x64/cli_windows_x64.exe", bytes: 246657264,
-    sha512: "6211afaf34960ef8b25650297d160362e1cc3fdab13747f84da1c33f32869a44165666f3fdbf813dc11796fcb9bbe7f7c0eac43d1ccee535bce86b95d0ad3fc5",
+    id: "antigravity", kind: "download", version: "1.5.21",
+    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-6662629461196800/windows-x64/cli_windows_x64.exe", bytes: 248598808,
+    sha512: "39731149b54eec4c838e4786edcf3461b33ab686a76485acae328b06f4fadf1c9f95b82c8f7711b7c00b14768e8b411a30ade029e432e89925fce5f1d8720e91",
     native: { path: "agy.exe", signer: { cn: "Google LLC", o: "Google LLC" } },
   },
   // AGEND-133 (#3521): OpenCode — npm `opencode-ai` (published from GitHub Actions by npm trusted publishing) and its per-platform packages. npm installs BOTH Windows x64

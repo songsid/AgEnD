@@ -5,6 +5,11 @@
  * with line numbers, an image by its own URL, why other files are not shown; "not offered" said in words; read again
  * when the agent replies; the menu entry absent over the public link and for an agent on another machine.
  */
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WORKSPACE_LIMITS, workspaceChanges } from "../src/agent-workspace.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { installDom, settle } from "./helpers/mini-dom.js";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
@@ -97,6 +102,36 @@ describe("Files & changes (#3153 P1)", () => {
     expect([...diff.querySelectorAll(".d-add")].map((s: any) => s.textContent)).toEqual(["+ const a = 2;\n", "+ console.log('more');\n"]);
     expect([...diff.querySelectorAll(".d-del")].map((s: any) => s.textContent)).toEqual(["- const a = 1;\n"]);
     expect(p.querySelector("iframe")).toBeNull();
+  });
+
+  it("expands real Git patches for Chinese and quoted filenames", async () => {
+    const root = await mkdtemp(join(tmpdir(), "workspace-paths-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "pipe" });
+    // Windows forbids literal quotes in filenames; its panel still receives the same Git header format.
+    const paths = process.platform === "win32" ? ["報告.md"] : ["報告.md", '備註"draft".md'];
+    try {
+      git("init", "-q");
+      for (const name of paths) await writeFile(join(root, name), "before " + name + "\n");
+      await writeFile(join(root, "大型.md"), "short\n");
+      git("add", "--", ...paths, "大型.md");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "baseline");
+      for (const name of paths) await writeFile(join(root, name), "after " + name + "\n");
+      await writeFile(join(root, "大型.md"), "x".repeat(WORKSPACE_LIMITS.fileDiffBytes));
+      const changes = await workspaceChanges({ root, state: null });
+      expect(changes.files.find(f => f.path === "大型.md")?.tooLarge).toBe(true);
+      serve({ "changes:": [200, changes] });
+      const doc = await chat();
+      await openWs();
+      for (const name of paths) {
+        const row = [...doc.querySelectorAll(".ws-change")].find(r => r.querySelector(".ws-path").textContent === name);
+        const button = row.querySelector("button");
+        expect(button.disabled).toBe(false);
+        button.click();
+        await settleAll();
+        expect(row.querySelector(".ws-diff .d-add").textContent).toBe("+ after " + name + "\n");
+        expect(row.querySelector(".ws-diff .d-del").textContent).toBe("- before " + name + "\n");
+      }
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
   it("Files: the tree (hidden and links not openable), a text file with line numbers, an image by its own URL", async () => {

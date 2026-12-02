@@ -131,7 +131,7 @@ export interface FleetContext {
   /** M-3964: the same words after a fresh update check (bounded; the stored one if it can't finish in time). */
   describeFreshUpdateOffer?(): Promise<string>;
   /** M-3964: a fresh update check before an unpinned `/update now` (bounded). */
-  refreshUpdateOffer?(): Promise<void>;
+  refreshUpdateOffer?(opts?: { forRun?: boolean }): Promise<void>;
   /** M-3967: bare `/update`: the update card with its buttons, posted where it was typed. Null when posted; else the words to reply. */
   showUpdateCard?(here: { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string }): Promise<string | null>;
   /** A pin refuses the immediate path. Null means it may launch. */

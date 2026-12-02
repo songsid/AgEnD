@@ -460,6 +460,12 @@ export interface RuntimeDialog {
    */
   isActive?(pane: string): boolean;
   /**
+   * M-4044: called once by the runtime poller as soon as the last of `keys` was accepted (each write accepted), before
+   * any wait or verification. A dialog whose answer is a one-time authorization (grok's Stop-subagents answer for AgEnD's own Stop)
+   * spends it here, so a dialog still showing — or an identical one replacing it — is not answered again.
+   */
+  onAnswered?(): void;
+  /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with
    * equal identity are the same request; different identities are different requests. Return null when the dialog is
@@ -1066,6 +1072,13 @@ export interface CliBackend {
    * /cancel. Values are tmux send-keys names.
    */
   getCancelKey(): string;
+
+  /**
+   * M-4044: the daemon has just sent getCancelKey() for the person's Stop (cancel button, /cancel). A backend whose CLI
+   * may answer that key with a question of its own (grok: "Subagents are still running. Stop them?") uses this to tell
+   * its own Stop from a person's key in an attached pane. Optional; side-effect free for everyone else.
+   */
+  noteCancelSent?(): void;
 
   /**
    * The CLI's live input box as drawn: its rows (none when it is empty) and the
