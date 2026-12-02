@@ -1,5 +1,5 @@
 {
-  "sourceHead": "2cc5eb78ba21e03676aa4ff4e4ceba3353c609bf",
+  "sourceHead": "a1728f24c774e945a44a1690689d62b88749a9df",
   "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
   "checks": [
     {
@@ -402,7 +402,7 @@
     },
     {
       "file": "desk-light-en-settings.png",
-      "sha256": "2c2688f6d99fbf4f03e419d052fc7edbcf5f30411ce317bc44c783e05b0b6bc1"
+      "sha256": "c6c7036174ac2df3ce0616d687893054b24e707e00197ac8349c9ba464be42b7"
     },
     {
       "file": "desk-light-en-restart-confirm.png",
@@ -434,7 +434,7 @@
     },
     {
       "file": "desk-dark-en-settings.png",
-      "sha256": "1314111592fbf4879f2b21b6e019413678b10f6df6454ff2942fbd578ec1fd3f"
+      "sha256": "d1f408006a5eb735cbaee6a7785cd63f51656a3a4be42b23d2efc3c36e334b25"
     },
     {
       "file": "desk-dark-en-restart-confirm.png",
@@ -466,7 +466,7 @@
     },
     {
       "file": "phone-light-en-settings.png",
-      "sha256": "6a6f5852f3e243afb982af10d6ea3b8820b911e851c46b4761317b14fba8a226"
+      "sha256": "55d3322578f837480595797b7b971975e26ef7ae92f57551a964b56c27e72bf1"
     },
     {
       "file": "phone-light-en-restart-confirm.png",
@@ -498,7 +498,7 @@
     },
     {
       "file": "phone-dark-en-settings.png",
-      "sha256": "7f5caa3ea2f0fda309700322371029719ba09d8b6dba71a14e1d0ac3da0c11f3"
+      "sha256": "516f41b0ba0040d83ca4d2cdb3f5dcb9fe86965ffff8420ed43faba1e6c17dc7"
     },
     {
       "file": "phone-dark-en-restart-confirm.png",
@@ -529,7 +529,7 @@
   "sourceFiles": [
     {
       "file": "src/ui/request-context-control.js",
-      "sha256": "78a4ffd14020d2720d606d42d70d088c06a8ae47e8821e8b6507048f62877aca"
+      "sha256": "7ea1aed1ee4b594316072966e28f37a3e775433434c7e961757164032006a80f"
     },
     {
       "file": "src/ui/shared/app.css",
