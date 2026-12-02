@@ -14,19 +14,40 @@ register("hubPreview", {
     notOffered: "Previews are not offered on this Hub. You can still download the page.",
     whyOrigin: "Previews are off: this page is at {0}, but the Hub believes it is at {1}.",
     whyOptin: "Previews are off in this browser. Allow them from the card's menu.",
+    wrongBoot: "Preview unavailable: something other than this Hub answered on its preview port. Reload the page and try again. If it keeps happening, ask the Hub's administrator to check the preview port.",
   },
   "zh-TW": {
     confirm: "要在這個瀏覽器允許 HTML 預覽嗎？\n\n只對這個瀏覽器裡的這個 Hub 有效。預覽會在 Hub 自己的預覽位址、一個隔離的框架裡執行 Agent 的 HTML。它用不到你的 Hub 登入，但可能把資料傳出去，也可能讓這個分頁變慢或卡住。每次仍要你按「預覽」才會執行。",
     notOffered: "這個 Hub 不提供預覽。你仍然可以下載這一頁。",
     whyOrigin: "預覽已關閉：這個頁面在 {0}，但 Hub 認為自己在 {1}。",
     whyOptin: "這個瀏覽器沒有允許預覽。可以從卡片的選單允許。",
+    wrongBoot: "無法預覽：Hub 的預覽連接埠上回應的不是這個 Hub。請重新整理頁面再試；如果一直發生，請 Hub 管理員檢查預覽連接埠。",
   },
 });
 const hp = (key, ...v) => t(`hubPreview.${key}`, ...v);
 
 const P = () => globalThis.AgendPreview;
 /** preview.js's words that name the fleet (its settings, "every device where you are signed in") say the Hub's here. */
-const OWN = { pvServer_notOffered: "notOffered", pvWhyOrigin: "whyOrigin", pvWhyOptin: "whyOptin" };
+const OWN = { pvServer_notOffered: "notOffered", pvWhyOrigin: "whyOrigin", pvWhyOptin: "whyOptin", pvWrongBoot: "wrongBoot" };
+
+/** The Hub page's server address for its shell: any of the shell's paths carries the same preview data. */
+export const HUB_SHELL_PATH = "/ui/hub";
+/**
+ * M-4059: the preview data the Hub's shell carries now, as the page's <body data-*> would read (null when it cannot be
+ * read). The Hub makes a new preview boot id each time it starts, and a page opened before a restart still holds the old
+ * one; preview.js asks this when a frame answers with another id. Same origin, no-store, the shell's own HTML: the same
+ * source and trust as the page's first load. Only a Hub shell counts (its body's data-hub="hub"): the Fleet's shell
+ * carries the same three preview attributes. DOMParser runs no script. `signal` (preview.js's) cancels the read when the
+ * preview stops, times out or is replaced.
+ */
+export async function currentHubShellData(fetchImpl = globalThis.fetch, Parser = globalThis.DOMParser, signal = undefined) {
+  if (typeof fetchImpl !== "function" || typeof Parser !== "function") return null;
+  const r = await fetchImpl(HUB_SHELL_PATH, { credentials: "same-origin", cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) });
+  if (!r || !r.ok) return null;
+  const doc = new Parser().parseFromString(await r.text(), "text/html");
+  const d = doc && doc.body ? doc.body.dataset : null;
+  return d && d.hub === "hub" ? { dashboardOrigin: d.dashboardOrigin ?? "", previewOrigin: d.previewOrigin ?? "", previewBoot: d.previewBoot ?? "" } : null;
+}
 
 let bootedFor = null;   // the document the page's previews were set up for (one per page; a test's pages are several)
 /**
@@ -42,7 +63,7 @@ export function bootHubPreview(doc = typeof document !== "undefined" ? document 
     if (Object.hasOwn(OWN, key)) return hp(OWN[key], ...v);
     const k = `chat.${key}`, s = t(k, ...v);
     return s === k ? null : s;
-  } });
+  }, recheck: (o) => currentHubShellData(globalThis.fetch, globalThis.DOMParser, o && o.signal) });
   if (typeof p.setBannerScope === "function") p.setBannerScope(null);
 }
 

@@ -1,0 +1,265 @@
+{
+  "sourceHead": "c954f23499bc7cd380134ffff82b4705f1091435",
+  "baseRef": "69dc0cd816ae9a1d5f13da361df7a6fc5d98e9c7",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-en-light-before-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before-restart: the bug — the stale tab refuses the Hub's own listener",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-before-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-restart: the page runs from the Hub's preview listener (sandbox allow-scripts)",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-restart: the page asked the Hub's shell again, once",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-foreign: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-foreign: something else on the port is refused, in the Hub's words",
+      "ok": true
+    },
+    {
+      "name": "desk-en-light-after-foreign: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-before-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-before-restart: the bug — the stale tab refuses the Hub's own listener",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-before-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-restart: the page runs from the Hub's preview listener (sandbox allow-scripts)",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-restart: the page asked the Hub's shell again, once",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-foreign: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-foreign: something else on the port is refused, in the Hub's words",
+      "ok": true
+    },
+    {
+      "name": "desk-zh-TW-dark-after-foreign: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-before-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-before-restart: the bug — the stale tab refuses the Hub's own listener",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-before-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-restart: the page runs from the Hub's preview listener (sandbox allow-scripts)",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-restart: the page asked the Hub's shell again, once",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-foreign: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-foreign: something else on the port is refused, in the Hub's words",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light-after-foreign: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before-restart: the bug — the stale tab refuses the Hub's own listener",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-before-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-restart: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-restart: the page runs from the Hub's preview listener (sandbox allow-scripts)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-restart: the page asked the Hub's shell again, once",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-restart: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-foreign: the tab loaded under the Hub generation then running",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-foreign: something else on the port is refused, in the Hub's words",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark-after-foreign: no page errors",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m4059-desk-en-light-before-restart-1-card.png",
+      "sha256": "4c20f36c2e01d7e61b83638e50c6618ac03d5970109c1baa6976e9d1dc5d71eb"
+    },
+    {
+      "path": "m4059-desk-en-light-before-restart-2-preview.png",
+      "sha256": "858653e943351d324ae7f2340696df06393ca9970fd30a86078ab7dffc122368"
+    },
+    {
+      "path": "m4059-desk-en-light-after-restart-1-card.png",
+      "sha256": "d119deac98b5d2a2e43fcd1eece5a658bb2aea1964b4561366ae61901fb2f009"
+    },
+    {
+      "path": "m4059-desk-en-light-after-restart-2-preview.png",
+      "sha256": "a7d4ee8e698fc4aaef3d1ca6e1d011b6ab2b8422c56dc4f88af2454100da1ea5"
+    },
+    {
+      "path": "m4059-desk-en-light-after-foreign-1-card.png",
+      "sha256": "d119deac98b5d2a2e43fcd1eece5a658bb2aea1964b4561366ae61901fb2f009"
+    },
+    {
+      "path": "m4059-desk-en-light-after-foreign-2-preview.png",
+      "sha256": "d7cb7fb8e359cb46404eab1cdb219754bf446b27071dd81d6314389cf8a706be"
+    },
+    {
+      "path": "m4059-desk-zh-TW-dark-before-restart-1-card.png",
+      "sha256": "00ae01b70c68662c422cd96e0fca6e25f5dfcc911ee769e5636e741b460e2dd3"
+    },
+    {
+      "path": "m4059-desk-zh-TW-dark-before-restart-2-preview.png",
+      "sha256": "4856c10d48d3710a7c4b58d188f4bd163658063eb03fe19cb23f0ebdf30dbae2"
+    },
+    {
+      "path": "m4059-desk-zh-TW-dark-after-restart-1-card.png",
+      "sha256": "00ae01b70c68662c422cd96e0fca6e25f5dfcc911ee769e5636e741b460e2dd3"
+    },
+    {
+      "path": "m4059-desk-zh-TW-dark-after-restart-2-preview.png",
+      "sha256": "07a3fc464323e9e258a0463fe4f708cdeff82f1bcfa16aeec8b5201081b5bf57"
+    },
+    {
+      "path": "m4059-desk-zh-TW-dark-after-foreign-1-card.png",
+      "sha256": "00ae01b70c68662c422cd96e0fca6e25f5dfcc911ee769e5636e741b460e2dd3"
+    },
+    {
+      "path": "m4059-desk-zh-TW-dark-after-foreign-2-preview.png",
+      "sha256": "a061cd19f6f6f567a6aedaa78553d95c825d48f02129479c09c8cef65d83d613"
+    },
+    {
+      "path": "m4059-phone-en-light-before-restart-1-card.png",
+      "sha256": "9b90dd81c6a0861e360b815bddda78e3c5c2af81437f64d82c366eeee3503c21"
+    },
+    {
+      "path": "m4059-phone-en-light-before-restart-2-preview.png",
+      "sha256": "d52c6b52cd3f0326d0ad2e73c80ca8347c8811e6bb0d5b366cae34c0cae80e30"
+    },
+    {
+      "path": "m4059-phone-en-light-after-restart-1-card.png",
+      "sha256": "9b90dd81c6a0861e360b815bddda78e3c5c2af81437f64d82c366eeee3503c21"
+    },
+    {
+      "path": "m4059-phone-en-light-after-restart-2-preview.png",
+      "sha256": "1e363fd21faa1b969868a4e7f3f1fef034e592ac82541034b6ee6e313ebcadb3"
+    },
+    {
+      "path": "m4059-phone-en-light-after-foreign-1-card.png",
+      "sha256": "9b90dd81c6a0861e360b815bddda78e3c5c2af81437f64d82c366eeee3503c21"
+    },
+    {
+      "path": "m4059-phone-en-light-after-foreign-2-preview.png",
+      "sha256": "12f2747a3302b0104e4a4a3449df95ff396ae0671f70068fb5d28559d3c2a2dc"
+    },
+    {
+      "path": "m4059-phone-zh-TW-dark-before-restart-1-card.png",
+      "sha256": "5ec7124250d480faf22a5963306eee56e11714bb0341fbcbe9cdf2a68734b989"
+    },
+    {
+      "path": "m4059-phone-zh-TW-dark-before-restart-2-preview.png",
+      "sha256": "ac7b564fd27d0551c2e86d447db54f62a86c173ff772399a7876aeec8299a0fc"
+    },
+    {
+      "path": "m4059-phone-zh-TW-dark-after-restart-1-card.png",
+      "sha256": "5ec7124250d480faf22a5963306eee56e11714bb0341fbcbe9cdf2a68734b989"
+    },
+    {
+      "path": "m4059-phone-zh-TW-dark-after-restart-2-preview.png",
+      "sha256": "29765f0256121017fc39c6cc8fb55d7145049914ed73f9edb74225d8d805c066"
+    },
+    {
+      "path": "m4059-phone-zh-TW-dark-after-foreign-1-card.png",
+      "sha256": "5ec7124250d480faf22a5963306eee56e11714bb0341fbcbe9cdf2a68734b989"
+    },
+    {
+      "path": "m4059-phone-zh-TW-dark-after-foreign-2-preview.png",
+      "sha256": "3186125d4c2556f3e61dd97ad3c39fb0f0f6902893bb8d7ed5f11a7c18951d57"
+    }
+  ]
+}
