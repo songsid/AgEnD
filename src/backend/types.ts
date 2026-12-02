@@ -1108,6 +1108,12 @@ export interface CliBackend {
   cleanup?(config: CliBackendConfig): void;
 
   /**
+   * M-4087: the launch's window was just created or respawned (respawn-window -k: the previous CLI was killed; a new
+   * window: the previous pane had died), so files only an earlier launch's CLI used can go. Best effort; never throws.
+   */
+  launchSpawned?(): void;
+
+  /**
    * List selectable models for `/model`. Best-effort — may exec the CLI's own
    * model-listing subcommand (formats vary and are UNVERIFIED for some CLIs) or
    * return a static alias set. Return [] when unknown; callers fall back to
