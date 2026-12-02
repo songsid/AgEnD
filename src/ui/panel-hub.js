@@ -1,3 +1,4 @@
+import { closedChatText } from "./hub-closed-chat-strings.js";
 import { regrantText } from "./hub-direct-regrant-strings.js";
 import { IntroNotice, introNoticeOffered } from "./hub-intro-notice.js";
 import { AgentIntroEditor, hi } from "./hub-agent-intro.js";
@@ -418,6 +419,13 @@ export function refreshRooms() {
     else roomsStore.set(r.ok ? { loaded: true, rooms: r.rooms || [], me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
   }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed") })).finally(() => { roomsReading = null; });
 }
+async function removeClosedChat(room) {
+  const result = await hubClient().updateRoom(room.id, { hideClosedGrant: room.grantId });
+  if (!result.ok) { toast(errText(result), false); return; }
+  if (roomsReading) await roomsReading;
+  await refreshRooms();
+  if (roomParam() === room.id) navigate("/ui/hub");
+}
 /** One room's unread from the stream, into the list as it is (a room the list does not hold yet waits for the next read). */
 function noteUnread(d) {
   const n = Number(d.unread), s = roomsStore.get();
@@ -505,7 +513,7 @@ export function HubNav({ onPick } = {}) {
     ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
     ${rs.loaded && !rs.error && !rs.denied && !rs.rooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
     ${rs.rooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
-    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
+    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveClosed=${removeClosedChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
   </div>`;
 }
 
@@ -593,7 +601,7 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
       ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
       ${rs.loaded && !rs.error && !rs.denied && !rs.rooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
       ${rs.rooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
-      <${HubRoomRows} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
+      <${HubRoomRows} onRemoveClosed=${removeClosedChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
     </div>
     ${/* The Fleet sidebar's filter box (instance-nav.js .v-filter): a name or an owner; Esc or ✕ clears it. Ctrl K is the search. */ ""}
     ${foot && rs.rooms.length ? html`<div class="v-filter hub-side-foot-filter">
@@ -950,7 +958,7 @@ function HubRoomView({ room: given }) {
       </header>
       <${HubThread} store=${store} name=${name} panelKey=${panelKey} threadRef=${threadRef} extra=${askExtra} />
       <div class="dock hub-dock" data-trust="composer"><div class="dock-col">
-        ${closed ? html`<p class="hub-banner danger" role="status">${hc("closed")}</p>` : null}
+        ${closed ? html`<p class="hub-banner danger" role="status">${closedChatText("closed")}</p>` : null}
         ${frozen ? html`<p class="hub-banner warn" role="status">${paused ? t("hubSharing.pausedChat", name) : hc("frozen", name)}</p>` : null}
         ${!closed ? html`<${QuotaBanner} room=${room} />` : null}
         ${denied && !closed ? html`<div class="hub-banner warn" role="status">${ha("refused")}<div class="n-actions"><button type="button" class="btn btn-sm" onClick=${() => store.refresh()}>${ha("check")}</button></div></div>` : null}

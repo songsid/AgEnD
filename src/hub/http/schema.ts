@@ -168,4 +168,8 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       sequence INTEGER NOT NULL, at INTEGER NOT NULL, UNIQUE(room_id,sequence))`);
   } }),
   HUB_AGENT_CHARACTERS_MIGRATION,
+  Object.freeze({ component: "s3-hidden-direct-chats", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_hidden_direct_chats (
+      room_id TEXT PRIMARY KEY REFERENCES hub_rooms(id) ON DELETE CASCADE, grant_id TEXT NOT NULL)`);
+  } }),
 ]);

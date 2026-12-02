@@ -1,3 +1,4 @@
+import { closedChatText } from "./hub-closed-chat-strings.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
 // M-3092 (Hub rooms, track U): the Hub's conversation list, drawn as the Fleet chat draws its roster — the same row
@@ -98,7 +99,7 @@ const listTime = (ms) => {
  * The groups as the Fleet roster draws them. `current`: the open room's id; `onGo(e, room)`: a row was chosen; `star`
  * (useRoomStar): the favourites — each row's menu stars it, Edit moves the starred ones (none: no menu, no 「最愛」).
  */
-export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null }) {
+export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveClosed = null }) {
   const favs = star ? star.ids : [];
   const filtered = !!String(q || "").trim();
   // #1664's focus rule: after a star or a move the row is drawn elsewhere — its menu button gets the focus back.
@@ -128,13 +129,21 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
           title: filtered ? tv("favFiltered") : tv("favDown", { name: v.title }), onSelect: () => { if (!filtered) { focusRow.current = r.id; star.move(r.id, 1); } } },
       ] : []),
     ] : [];
+    const chat = r.legacy || r;
+    const closedDirect = r.kind === "direct" && chat.state === "closed";
+    const subtitle = closedDirect
+      ? (r.limited ? v.line2 : [t("hubChat.tagClosed"), v.line2].filter(Boolean).join(" · "))
+      : v.archived ? `${tr("archived")} · ${v.line2}` : v.line2;
+    if (onRemoveClosed && closedDirect && chat.grantId) {
+      items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveClosed(chat) });
+    }
     return html`<li key=${r.id} class="v-li two-line" data-room=${r.id}>
         <a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
           onClick=${(e) => onGo(e, r)}>
           <span class=${`av${v.avatar.square ? " av-square" : ""}`}><span class="av-text" aria-hidden="true">${v.avatar.text}</span>${v.dot
             ? html`<span class=${`av-dot dot ${v.dot}`} aria-hidden="true"></span>` : null}</span>
           <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${v.title}>${v.title}</span><span class="v-meta">${listTime(r.lastAt)}</span></span>
-            <span class="inst-line inst-line2"><span class=${`inst-alt${r.agent?.answerOnly?" hub-answer-only-note":""}`} title=${v.line2 || undefined}>${v.archived ? `${tr("archived")} · ${v.line2}` : v.line2}</span>
+            <span class="inst-line inst-line2"><span class=${`inst-alt${r.agent?.answerOnly?" hub-answer-only-note":""}`} title=${v.line2 || undefined}>${subtitle}</span>
               ${v.mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
               ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}</span></span>
         </a>${items.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}

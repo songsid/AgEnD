@@ -239,6 +239,17 @@ export class HubRoomsService {
   async list(ctx: HubRequestContext): Promise<readonly HubRoomListItem[]> {
     return (await this.listAuthorized(ctx)).rooms;
   }
+  async hideClosedChat(ctx: HubRequestContext, roomId: string, grantId: string): Promise<void> {
+    const asker = personKeyString(await ctx.requirePerson());
+    await ctx.current();
+    this.core.atomic(db => {
+      const room = db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=? AND asker=?").get(roomId, asker) as Pick<RoomRow, "state" | "grant_id"> | undefined;
+      if (!room) throw new HubProtocolError("not-found");
+      if (room.state !== "closed" || room.grant_id !== grantId) throw new HubProtocolError("conflict");
+      db.prepare(`INSERT INTO hub_hidden_direct_chats(room_id, grant_id) VALUES (?,?)
+        ON CONFLICT(room_id) DO UPDATE SET grant_id=excluded.grant_id`).run(roomId, grantId);
+    });
+  }
   /** Internal projection carries its own short-lived proof to the synchronous quota renderer. */
   async listAuthorized(ctx: HubRequestContext): Promise<{ rooms: readonly HubRoomListItem[]; grantProof: HubGrantSubjectProof }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker), context = this.core.groupContext(ctx);
@@ -263,7 +274,9 @@ export class HubRoomsService {
           const proof = proofs.get(row.exposure_id);
           if (!proof) continue;
           proof.assertCurrent();
-          const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(row.id, me) as RoomViewRow | undefined;
+          const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?
+            AND (r.state<>'closed' OR NOT EXISTS (
+              SELECT 1 FROM hub_hidden_direct_chats h WHERE h.room_id=r.id AND h.grant_id=r.grant_id))`).get(row.id, me) as RoomViewRow | undefined;
           if (!fresh || fresh.state === "closed" && openExposures.has(fresh.exposure_id)) continue;
           if (fresh.state === "active") {
             const grant = readGrant(db, fresh.grant_id);
