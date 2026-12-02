@@ -901,7 +901,15 @@ export class InstanceLifecycle {
     // (#1699 part 2), codex's and kiro-cli's (#3212 PR 4) are signed in from chat (`/login <backend> <profile>`); any
     // other backend's on the host.
     const profileLogin = profile ? credentialProfileLoginCommand(getAgendHome(), backend, profile) : null;
-    const chatLogin = !!profileLogin && CHAT_PROFILE_LOGIN_BACKENDS.has(backend);
+    // M-4088: a Claude profile that starts on a saved token or API key launches on it whatever the CLI's own login says,
+    // and /login is refused for it: the fix is replacing the credential in Settings, so no sign-in text and no button.
+    const savedCredential = backend === "claude-code" && managedClaudeAuthVerdict(getAgendHome(), profile) !== null;
+    const chatLogin = !savedCredential && !!profileLogin && CHAT_PROFILE_LOGIN_BACKENDS.has(backend);
+    if (savedCredential) {
+      // The pane's or MCP's own headline names /login or the CLI sign-in: neither applies here.
+      this.notifyIncident(notificationTarget, "auth_error", `🔑 ${t("inst.auth_saved_credential_refused")}\n\nAffects ${scope}. ${t("inst.auth_saved_credential_replace")}`);
+      return;
+    }
     const remedy = chatLogin
       // 721ca0c3: never guide a person to type a host command — the chat sign-in is the way.
       ? `Use \`/login ${backend} ${profile}\` to sign that profile in remotely.`
