@@ -48,7 +48,7 @@ export function OwnerAgentRequestDialog({ client, roomId, roomName, onClose, onS
           <ul class="hub-room-tags" aria-labelledby="hubRequestOwnerLabel"><li class="tag">${owner.name}
             <button type="button" class="chip-btn" aria-label=${hn("remove", owner.name)} onClick=${() => { setPicked([]); setError(""); }}>×</button>
           </li></ul></div>`
-          : html`<${RoomPicker} client=${client} id="hubRequestOwner" kinds=${["person"]} label=${hrq("choose")} placeholder=${hrq("search")}
+          : html`<${RoomPicker} client=${client} id="hubRequestOwner" paste=${false} kinds=${["person"]} label=${hrq("choose")} placeholder=${hrq("search")}
             picked=${picked} onChange=${next => { setPicked(next.slice(-1)); setError(""); }} />`}
         ${owner ? html`<p class="note">${hrq("lead", owner.name)}</p>
           <label class="field" for="hubOwnerAgentNote"><span>${hrq("note")}</span>
@@ -109,11 +109,11 @@ function myAgentsHint(text) {
 }
 
 /** Feature-gated separately from legacy invitations, so cached readers keep their original API shape. */
-export function OwnerAgentRequestsList({ client, heading = true } = {}) {
+export function OwnerAgentRequestsList({ client, heading = true, onState } = {}) {
   if (client.ownerRequestsLive?.() !== true) return null;
-  return html`<${OwnerRequestList} key=${client.roomAgentRequestScope?.()} client=${client} heading=${heading} />`;
+  return html`<${OwnerRequestList} key=${client.roomAgentRequestScope?.()} client=${client} heading=${heading} onState=${onState} />`;
 }
-function OwnerRequestList({ client, heading }) {
+function OwnerRequestList({ client, heading, onState }) {
   const [scope] = useState(() => client.roomAgentRequestScope());
   const [page, setPage] = useState(null), [error, setError] = useState(false), [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
@@ -155,6 +155,9 @@ function OwnerRequestList({ client, heading }) {
     }
     return result;
   };
+  // M-4052: "empty" only after a successful read with no rows and no further page; the Invitations page waits for it.
+  const state = error ? "error" : !page ? "loading" : page.requests.length || page.next ? "some" : "empty";
+  useEffect(() => { onState?.(state); }, [state]);
   return html`<section class="hub-owner-agent-requests" aria-label=${hrq("requestsTitle")}>
     ${page?.requests.length && heading ? html`<h3>${hrq("requestsTitle")}</h3>` : null}
     ${page?.requests.map(item => html`<${OwnerRequestCard} key=${item.id} client=${client} scope=${scope} item=${item} busy=${busy} onAnswer=${answer} />`)}

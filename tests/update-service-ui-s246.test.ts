@@ -99,7 +99,7 @@ describe("S-246: Install as a service", () => {
         if (phase === "down") { phase = "back"; return "down"; }
         const body = ADMIN(phase === "back" ? SERVICE : NOT_SERVICE); preflights.push(body.preflight); return { body };
       }
-      if (r.url === "/ui/update/check") return { body: { ok: true } };
+      if (r.url === "/ui/update/check") return { body: { checkStartedAt: 10, preflight: { checks: [{ id: "P3", ok: true, checkedAt: 11 }] } } };
       return undefined;
     };
     await p.mount(h("div", {}, h(Toasts, {}))); await settle(4);
@@ -121,7 +121,7 @@ describe("S-246: Install as a service", () => {
   });
 
   it("no answer at all (AgEnD stopped first) is the hand-over too; back but still not a service → says where to look", async () => {
-    answer = r => (r.url === "/ui/update/fixes" ? "down" : r.url === "/ui/update" ? { body: ADMIN(NOT_SERVICE) } : r.url === "/ui/update/check" ? { body: {} } : undefined);
+    answer = r => (r.url === "/ui/update/fixes" ? "down" : r.url === "/ui/update" ? { body: ADMIN(NOT_SERVICE) } : r.url === "/ui/update/check" ? { body: { checkStartedAt: 10, preflight: { checks: [{ id: "P3", ok: false, code: "not-service", checkedAt: 11 }] } } } : undefined);
     await p.mount(h("div", {}, h(Toasts, {}))); await settle(4);
     upd.updateStore.set({ info: ADMIN(NOT_SERVICE) });
     const before = shown().length;
@@ -131,6 +131,26 @@ describe("S-246: Install as a service", () => {
     expect(out).toEqual({ ok: false, refused: true });
     expect(said).toEqual(["AgEnD is installing the service and restarting. This page reconnects when it's back.", "AgEnD isn't running as a service yet. What happened is in service-install.log in the AgEnD folder."]);
     expect(shown().slice(before)).toEqual([]);
+  });
+
+  it.each([
+    ["check refused", 429, null],
+    ["missing preflight", 200, null],
+    ["missing P3", 200, { checks: [{ id: "P1", ok: true, checkedAt: 11 }] }],
+    ["cached passing P3", 200, { checks: [{ id: "P3", ok: true, checkedAt: 9 }] }],
+    ["inconclusive P3", 200, { checks: [{ id: "P3", ok: false, code: "service-unknown", checkedAt: 11 }] }],
+  ])("keeps the installation unverified after reconnect with %s", async (_label, status, preflight) => {
+    answer = r => r.url === "/ui/update/fixes" ? { status: 202, body: { restarting: true } }
+      : r.url === "/ui/update/check" ? { status: Number(status), body: { checkStartedAt: 10, preflight } }
+      : { body: ADMIN(SERVICE) }; // A reachable server and an earlier passing view.
+    await p.mount(h("div", {}, h(Toasts, {})));
+    const before = shown().length;
+    const say = vi.fn();
+    const result = await uc.fixCheck("service", { id: "P3", ok: false }, upd.cardDeps, { tries: 1, sleep: async () => {}, onStatus: say });
+    await settle(4);
+    expect(result).toEqual({ ok: false, refused: true });
+    expect(say).toHaveBeenLastCalledWith("AgEnD could not verify the service installation. Check again in a minute.");
+    expect(shown().slice(before)).toEqual([["AgEnD could not verify the service installation. Check again in a minute.", false]]);
   });
 
   it("still running after the server's wait (202 pending): says to check again, never \"restarting\"; no toast, no second press (#4564 review)", async () => {
@@ -156,7 +176,7 @@ describe("S-246: Install as a service", () => {
   });
   it("the words in English and zh-TW: every key, the same placeholders; zh says 「Agent」", async () => {
     const i18n = await import("/assets/app-i18n.js");
-    const keys = ["serviceIt", "serviceBusy", "serviceTitle", "serviceAsk", "serviceGo", "serviceRestarting", "serviceBack", "serviceFailed_user-manager", "serviceFailed_other", "serviceDetails", "serviceNext_user-manager-wsl", "serviceNext_user-manager", "serviceNext_other", "serviceStill", "servicePending"];
+    const keys = ["serviceIt", "serviceBusy", "serviceTitle", "serviceAsk", "serviceGo", "serviceRestarting", "serviceBack", "serviceFailed_user-manager", "serviceFailed_other", "serviceDetails", "serviceNext_user-manager-wsl", "serviceNext_user-manager", "serviceNext_other", "serviceStill", "serviceUnverified", "servicePending"];
     for (const k of keys) {
       const en = i18n.tIn("en", `updatecard.${k}`), zh = i18n.tIn("zh-TW", `updatecard.${k}`);
       expect(en, k).not.toBe(`updatecard.${k}`);

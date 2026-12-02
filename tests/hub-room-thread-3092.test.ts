@@ -778,3 +778,45 @@ it("M3938 current direct threads show delivered text and neutral no-reply withou
  const ended=thread.toThreadMessages([{...q,ask:{total:1,answered:0,working:0,later:0,failed:1,reason:"finished-without-answer"}},{...waiting,stage:"not-answered",reasonCode:"finished-without-answer"}],{meId:"me",ids:new Map(),direct:true});
  expect(ended[0]).not.toHaveProperty("delivery");expect(ended.filter((m:any)=>m.role==="status")).toMatchObject([{bare:true,text:"Notes finished without replying to this. You can ask again."}]);expect(ended.find((m:any)=>m.action)).toBeUndefined();
 });
+
+it("M3977 direct answers draw buttons and use the negotiated direct click route",async()=>{
+  const b={id:"a".repeat(32),labels:["Keep","Revise","Stop"],state:"open",asker:{id:"me",name:"Alex"}};
+  const message={id:"q:answer",roomId:"direct",at:Date.now(),author:{kind:"agent",id:"agent",name:"Notes",owner:{name:"Owner"}},text:"Pick the next step",buttons:b};
+  expect(thread.toThreadMessages([message],{meId:"me",ids:new Map(),direct:true})[0].buttons).toMatchObject({id:b.id,labels:b.labels,state:"open"});
+  for(const enabled of [true,false]){
+    const calls:any[]=[];
+    const client={room:async()=>({ok:true,room:{id:"direct",kind:"direct",name:"Notes",features:enabled?["buttons-v1"]:[]},me:{id:"me"},members:[],settings:{}}),roomMessages:async()=>({ok:true,messages:[message],more:false}),chooseButtons:async(...args:any[])=>{calls.push(args);return {ok:true};},markRoomRead:async()=>({ok:true})};
+    const st=thread.createRoomStore("direct",{client});await until(()=>st.loaded());
+    try{const result=await st.clickButton(b.id,1);expect(result.ok).toBe(enabled);expect(calls).toHaveLength(enabled?1:0);if(enabled)expect(calls[0]).toEqual(["direct",expect.objectContaining({setId:b.id,index:1,idempotencyKey:expect.any(String)})]);else expect(result.code).toBe("unsupported");}finally{st.stop();}
+  }
+});
+
+// M-4052 (Sentinel's M-4048 #6): once the owner pauses (or freezes) the share, the asker's 1:1 chat keeps its history but
+// says so where the composer was, and its empty view no longer invites a first question; resuming brings the prompt back.
+it.each(["en","zh-TW"])("M-4052: a paused share keeps the history and explains the pause at the composer (%s)",async lang=>{
+ const {pg,fx,restore}=await roomPage("room-helper",lang);
+ try{const before=msgs(pg).length,room=fx.rooms.find(r=>r.id==="room-helper")!;
+  const box=()=>pg.root.querySelector(".hub-room-page #msgIn, .hub-room-page textarea");
+  const note=()=>pg.root.querySelector(".hub-room-page .hub-share-paused");
+  expect(box()).toBeTruthy();expect(note()).toBeNull();
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"paused"}});await until(()=>note());
+  expect(note()!.getAttribute("role")).toBe("status");expect(note()!.textContent).toBe(i18n.t("hubSharing.pausedChat",room.name));
+  expect(box()).toBeNull();expect(msgs(pg).length).toBe(before);
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"frozen"}});await until(()=>note()?.textContent!==i18n.t("hubSharing.pausedChat",room.name));
+  expect(note()!.textContent).toBe(i18n.t("hubChat.frozen",room.name));
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"published"}});await until(()=>!note());
+  expect(box()).toBeTruthy();expect(msgs(pg).length).toBe(before);
+ }finally{restore();}
+});
+
+it("M-4052: an empty 1:1 chat whose share is paused says it is paused instead of inviting a first question",async()=>{
+ const {pg,fx,restore}=await roomPage("room-helper","en",false);   // personalAnswerOnly given: the room's messages are cleared
+ try{const room=fx.rooms.find(r=>r.id==="room-helper")!;
+  const title=()=>pg.root.querySelector(".hub-room-page .empty .empty-title")?.textContent;
+  await until(()=>title());const invite=title();
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"paused"}});await until(()=>title()===i18n.t("hubSharing.paused"));
+  expect(pg.root.querySelector(".hub-room-page .empty .empty-hint")).toBeNull();   // said once, at the composer
+  expect(pg.root.querySelector(".hub-room-page .hub-share-paused")!.textContent).toBe(i18n.t("hubSharing.pausedChat",room.name));
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"published"}});await until(()=>title()===invite);
+ }finally{restore();}
+});

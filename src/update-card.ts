@@ -20,6 +20,8 @@ export const NOT_NOW_MS = 7 * 24 * 60 * 60_000;
 export const PICK_WITHIN_MS = NOT_NOW_MS;
 /** Same cadence as the Hub member's update tick: look again while a local row is waiting. */
 const IDLE_POLL_MS = 5_000;
+/** M-3970: a leftover `updating` card is settled only this long after its run started (the updater's first-marker gap). */
+export const LEFTOVER_RUN_GRACE_MS = 2 * 60_000;
 const CARD_FILE = "update-card.json";
 const QUEUE_FILE = "update-idle.sqlite";
 
@@ -56,6 +58,8 @@ export interface UpdateCardView {
   notNowUntil?: number;
   scheduledAt?: number;
   waitingFor?: string[];
+  /** M-3967: the agents at work now, for Update now's question while nothing waits (offered, scheduled). */
+  working?: string[];
   waitingSince?: number;
   lastAnswer?: { action: UpdateCardAction; at: number; by: string };
   failed?: { cause: UpdateFailCause; rolledBack: boolean };
@@ -548,12 +552,16 @@ export class UpdateOfferCard {
    * update is in progress any more. Its marker was cleared, aged out, or named another version, so nothing else will
    * settle it, and the page said "Starting the update to …" for good. Settle it against the version running now: at
    * least the card's is done (with the version that runs), older is a run that did not finish. A Hub-owned run follows
-   * its Hub row; an idle claim is reconcileIdleClaim's.
+   * its Hub row; an idle claim is reconcileIdleClaim's. A run younger than LEFTOVER_RUN_GRACE_MS is left alone (M-3970):
+   * a previous process that died right after launching may not have let the updater write its first marker yet, and a
+   * card settled `failed` then would never be revisited.
    */
   private settleLeftoverRun(): void {
     const card = this.stored;
     if (card?.state !== "updating" || card.owner === "hub") return;
     if (card.runAt !== undefined && card.runAt >= this.openedAt) return;
+    // M-3970: the updater may not have written its first marker yet, so a fresh run is left for a later tick.
+    if (card.runAt !== undefined && this.deps.now() - card.runAt < LEFTOVER_RUN_GRACE_MS) return;
     if (this.queue.pending()?.state === "updating") return;
     if (isUpdateInProgress(this.deps.dataDir, this.deps.now())) return;
     let current: string | null = null;
@@ -610,7 +618,9 @@ export class UpdateOfferCard {
   private toView(): UpdateCardView | null {
     const card = this.stored;
     if (!card) return null;
-    const waiting = card.state === "waiting-idle" ? this.deps.busyNames().filter(name => name.trim()) : [];
+    const busy = card.state === "waiting-idle" || card.state === "offered" || card.state === "scheduled" ? this.deps.busyNames().filter(name => name.trim()) : [];
+    const waiting = card.state === "waiting-idle" ? busy : [];
+    const working = card.state === "waiting-idle" ? [] : busy;
     return {
       version: card.version,
       channel: card.channel,
@@ -620,6 +630,7 @@ export class UpdateOfferCard {
       ...(card.state === "not-now" && card.notNowUntil !== undefined ? { notNowUntil: card.notNowUntil } : {}),
       ...(card.state === "scheduled" && card.scheduledAt !== undefined ? { scheduledAt: card.scheduledAt } : {}),
       ...(waiting.length ? { waitingFor: waiting } : {}),
+      ...(working.length ? { working } : {}),
       ...(card.state === "waiting-idle" && card.waitingSince !== undefined ? { waitingSince: card.waitingSince } : {}),
       ...(card.lastAnswer ? { lastAnswer: card.lastAnswer } : {}),
       ...(card.state === "failed" && card.failed ? { failed: card.failed } : {}),

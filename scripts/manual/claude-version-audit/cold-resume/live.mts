@@ -66,6 +66,11 @@ const CASES: Record<string, { v: string; width: number; flags: Record<string, un
   "332-nolookup": { v: "332", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
   "332-summary-lookup": { v: "332", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
   "332-summary-noidle": { v: "332", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
+  // 2.1.333 audit (M-4043): the same cases on 2.1.333.
+  "333-lookup": { v: "333", width: 160, flags: { tengu_amber_tally: TIER } },
+  "333-nolookup": { v: "333", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
+  "333-summary-lookup": { v: "333", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
+  "333-summary-noidle": { v: "333", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
 };
 const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as any;
 

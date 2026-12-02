@@ -125,13 +125,14 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
       dataDir: scratch(),
       // M-3964: the run looks again before it is labelled.
-      refreshUpdateOffer: async () => { order.push("refresh"); }, beginUpdateRun: () => { order.push("begin"); },
+      // M-4041: as a run's re-check (forRun), which holds the update card until the run has begun.
+      refreshUpdateOffer: async (o?: { forRun?: boolean }) => { order.push(o?.forRun ? "refresh:forRun" : "refresh"); }, beginUpdateRun: () => { order.push("begin"); },
     } as any);
     const order: string[] = [];
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
     expect(spawned).toEqual([{ cmd: "sh", args: PLAIN(prefix) }]);
-    expect(order).toEqual(["refresh", "begin"]);
+    expect(order).toEqual(["refresh:forRun", "begin"]);
   });
 
   it("bare /update and a bare slash do not launch", async () => {
@@ -394,6 +395,34 @@ describe("M-3964: bare /update answers from a fresh check", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(words).toBe("stored words");
     } finally { vi.useRealTimers(); close(); }
+  });
+
+  // M-3967: where the fleet can show the card itself, the typed /update posts it there (and says nothing more); a state
+  // with no buttons answers in words.
+  it("a typed /update shows the card where it was typed, or answers in words", async () => {
+    const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
+    const adapter = { id: "telegram-main", type: "telegram", sendText };
+    const shown: unknown[] = [];
+    let answer: string | null = null;
+    const commands = new TopicCommands({
+      adapter, adapters: new Map([["telegram-main", adapter]]),
+      fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
+      hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
+      dataDir: scratch(), describeFreshUpdateOffer: async () => "fresh words",
+      showUpdateCard: async (here: unknown) => { shown.push(here); return answer; },
+    } as any);
+    const msg = { text: "/update", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(shown).toEqual([{ adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1" }]);
+    expect(sendText).not.toHaveBeenCalled();
+    answer = "AgEnD v2.4.0 is already current.";
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(sendText).toHaveBeenCalledWith("chat", "AgEnD v2.4.0 is already current.", { threadId: "1" });
+    // A member: the same refusal as before, no card.
+    const member = { ...msg, userId: "someone" };
+    expect(await commands.handleGeneralCommand(member)).toBe(true);
+    expect(shown).toHaveLength(2);
+    expect(spawned).toEqual([]);
   });
 
   it("a Telegram /update answers with the fresh words", async () => {

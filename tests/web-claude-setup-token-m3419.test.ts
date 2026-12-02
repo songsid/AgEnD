@@ -13,6 +13,9 @@ it.each(["en","zh-TW"])("%s renders the private flow with paste retained and no 
  expect(requests[0]).toMatchObject({url:"/ui/claude-credentials/setup-token",body:{operation:"start",profile:"sample",revision:1}});
  expect(p.root.textContent).toContain(language==="en"?"Or paste a setup-token below":"或在下方貼上 setup-token");
  const link=p.root.querySelector("a");expect(link.getAttribute("target")).toBe("_blank");expect(link.getAttribute("href")).toContain("https://claude.ai/");
+ // M-4057: the field says the code from Claude's page goes here, not in the setup-token box.
+ const hint=p.root.querySelector("#claudeSetupTokenCodeHint");expect(p.root.querySelector("#claudeSetupTokenCode").getAttribute("aria-describedby")).toBe("claudeSetupTokenCodeHint");
+ expect(hint.textContent).toBe(language==="en"?"After you sign in, Claude’s page shows a code to paste into Claude Code. Paste it here. It is not a setup-token, so it does not go in the box below.":"登入後，Claude 網頁會顯示一組要貼到 Claude Code 的驗證碼。請貼在這裡的「授權碼」；它不是 setup-token，不要貼到下方的欄位。");
  const input=p.root.querySelector("input");input.value="fixture-code";
  answer=()=>({login:{id:"a".repeat(32),revision:3,phase:"done",mine:true},credential:{revision:2,kind:"setup-token"},pending:[]});
  fire(button(language==="en"?"Submit authorization code":"送出授權碼"),"click");await settle(8);

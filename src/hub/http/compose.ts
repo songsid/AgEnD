@@ -115,7 +115,9 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // M-3162: Administration → Overview (the counts dashboard), its own words.
   "hub-admin-overview.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",
   // M-3592: Administration → Sign-in.
-  "hub-session-limits.js"]);
+  "hub-session-limits.js",
+  // M-3975: Administration → People search, and the people-search rule the pickers share.
+  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js"]);
 const BODY_LIMIT = 96 * 1024;
 const UPLOADS_PER_SESSION = 2, UPLOADS_TOTAL = 8;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -386,7 +388,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }));
     }
     // Composed routes, not enrollment authority or the administrator's on/off switch. Older Hubs omit unsupported cards.
-    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1"] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1"] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
@@ -657,6 +659,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (path === "/hub/v1/roles/notices") { if(query.size)throw new HubProtocolError("invalid");return answer(await guard(() => roles.notices(ctx))); }
       } else if (method === "POST") {
         csrf(); if (query.size) throw new HubProtocolError("invalid"); const b = await body();
+        if (path === "/hub/v1/roles/resolve") return answer(await guard(() => roles.resolve(ctx,b)));
         if (path === "/hub/v1/roles/preview") { if(Object.keys(b).length !== 1 || !Object.hasOwn(b,"policy"))throw new HubProtocolError("invalid");return answer(await guard(() => roles.preview(ctx,b.policy))); }
         if (path === "/hub/v1/roles/apply") return answer(await guard(() => roles.apply(ctx,b)));
         if (path === "/hub/v1/roles/root-self/preview") { if(Object.keys(b).length)throw new HubProtocolError("invalid");return answer(await guard(() => roles.previewRootSelf(ctx))); }
@@ -674,6 +677,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if (path === "/hub/v1/teams/candidates") {
       if (!teams) throw new HttpError(404, "not-found");
+      // M-3975: POST resolves a pasted list (people only) under the same authority and rate bucket.
+      if (method === "POST") { csrf(); if ([...query.keys()].length) throw new HubProtocolError("invalid"); const b = await body(), out = await guard(() => teams.suggestions(ctx, b)); return send(res, 200, Array.isArray(out) ? { candidates: out } : out); }
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn();
       return send(res, 200, { candidates: await guard(() => teams.suggestions(ctx, {
@@ -715,6 +720,35 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       throw new HttpError(405, "method");
     }
+    if (deps.peopleIndex && (path === "/hub/v1/admin/people-index" || path === "/hub/v1/admin/people-index/refresh")) {
+      // M-3975: the people-search index is a Hub administrator's switch. Its snapshot only answers searches.
+      const index = deps.peopleIndex;
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      // Turning it on or off and Refresh now are audited, in the transaction that checks the administrator is current.
+      const audited = (permit: Awaited<ReturnType<typeof core.management>>, action: string, reasonCode: string) => core.atomic((_db, tx) => {
+        core.check(); permit.assertCurrent();
+        core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
+          action, result: "completed", reasonCode });
+      });
+      if (path.endsWith("/refresh")) {
+        if (method !== "POST") throw new HttpError(405, "method");
+        csrf(); const permit = await guard(() => core.management(ctx, "hub.admin")); permit.assertCurrent();
+        if (!index.status().enabled) throw new HubProtocolError("conflict");
+        audited(permit, "people-index.refresh-requested", "manual");
+        void index.refresh(); return send(res, 200, index.status());
+      }
+      if (method === "GET") { signedIn(); const permit = await guard(() => core.management(ctx, "hub.admin")); permit.assertCurrent(); return send(res, 200, index.status()); }
+      if (method !== "PUT") throw new HttpError(405, "method");
+      csrf(); const input = await body(), permit = await guard(() => core.management(ctx, "hub.admin"));
+      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "enabled" || typeof (input as { enabled: unknown }).enabled !== "boolean") throw new HubProtocolError("invalid");
+      permit.assertCurrent();
+      const on = (input as { enabled: boolean }).enabled, changed = on !== index.status().enabled;
+      // Audited once the switch has really changed (Fable, #4650): a refused or failed change records nothing.
+      const status = index.setEnabled(on);
+      if (changed) audited(permit, on ? "people-index.enabled" : "people-index.disabled", on ? "on" : "off");
+      if (on) void index.refresh();
+      return send(res, 200, on ? index.status() : status);
+    }
     if (path === "/hub/v1/admin/rooms/creators") {
       if (method === "GET") { signedIn(); return send(res, 200, await guard(() => roomAdmin.creators(ctx))); }
       if (method === "PUT") { csrf(); const b = await body(); return send(res, 200, await guard(() => roomAdmin.creators(ctx, b))); }
@@ -740,6 +774,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       signedIn(); return send(res, 200, { candidates: await guard(() => groupRooms.ownAgentCandidates(ctx, uuid(r![1]), query.get("q") ?? "")) });
     }
     if (path === "/hub/v1/rooms/candidates") {
+      // M-3975: POST resolves a pasted list of people (same access, rate bucket and fences as the GET search).
+      if (method === "POST") { csrf(); if ([...query.keys()].length) throw new HubProtocolError("invalid"); const b = await body(); return send(res, 200, await guard(() => groupRooms.resolveCandidates(ctx, b))); }
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn(); return send(res, 200, { candidates: await guard(() => groupRooms.candidates(ctx, query.get("q") ?? "", query.get("kind") ?? "person", !!roomDiscovery && query.get("discovery") === "1")) });
     }

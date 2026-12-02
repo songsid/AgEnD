@@ -32,7 +32,7 @@ const MEASURE = `(() => {
   var out = [];
   [].forEach.call(document.querySelectorAll('.u-cgroup[data-group="Codex"] .u-crow, .u-cgroup[data-group="Claude"] .u-crow'), function (row) {
     var R = row.getBoundingClientRect(), bad = [];
-    var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-na, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset, .u-crow-note"))
+    var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset, .u-crow-note"))
       .filter(function (e) { var s = getComputedStyle(e); return s.display !== "none" && s.visibility !== "hidden" && e.getBoundingClientRect().width > 0; });
     var box = function (e) { var r = e.getBoundingClientRect(); return { c: e.className.split(" ")[0], l: r.left, r: r.right, t: r.top, b: r.bottom }; };
     var bs = parts.map(box);
@@ -50,7 +50,7 @@ const MEASURE = `(() => {
     if (nw < 14) bad.push("name squeezed to " + Math.round(nw) + "px");
     var stale = row.classList.contains("is-stale");
     if (stale) {
-      if (!row.querySelector(".u-na")) bad.push("no ⓘ");
+      if (!row.querySelector(".u-agents-tip .info-tip-btn")) bad.push("no ⓘ");   // M-4002: the agents' ⓘ (here its no-agents case)
       if (!st) bad.push("no cached mark");
       else if (!/\\d{2}:\\d{2}/.test(st.getAttribute("title") || "") || !/\\d{2}:\\d{2}/.test(st.textContent || "")) bad.push("cached mark lost its time (title or the words read aloud)");
     }

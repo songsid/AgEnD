@@ -1,0 +1,66 @@
+precheck grok (manifest scripts/manual/cli-upstream-precheck/sources.json, 33 literals)
+  old: <download>/1.0.92 — 1 file(s), 208.5 MB
+  new: <download>/1.0.97 — 1 file(s), 210.2 MB
+
+literals in the old artifact: 19 of 33 (the rest are AgEnD's own text, or this CLI never had them)
+
+MISSING (in old, not in new): 0
+
+COUNT CHANGED: 5
+  [onboarding] 90 -> 92  "Grok Build"   (src/backend/grok.ts:212 grokSignInDialog.isActive)
+  [error] 78 -> 76  "rate_limit"   (src/backend/grok.ts:630 GrokBackend.getErrorPatterns.type)
+  [onboarding] 80 -> 83  "grok login"   (src/login-flows.ts:211 LOGIN_FLOWS.grok.command)
+  [onboarding] 30 -> 32  "Run `grok login"   (src/login-flows.ts:213 LOGIN_FLOWS.grok.loginScreenPattern)
+  [onboarding] 7 -> 9  "Signed in"   (src/login-flows.ts:219 LOGIN_FLOWS.grok.successPattern)
+
+APPEARED (not in old, in new): 0
+
+NEW PROMPT-LIKE STRINGS near a known detector literal: 3
+  [onboarding] "Approve ModeEdit Prompt in External EditorSubagents are still running. Stop them?"   near "Grok Build"; "Do you trust the contents"; "Signed in"
+  [error] "rate limit exceeded; sleeping.service not ready; poll_ready must be called firstRegistryUna"   near "rate limit"   hint: the old release has "rate limit exceeded; sleeping."… (only a neighbouring string changed?)
+  [error] "rate limit exceeded; sleeping.service not ready; poll_ready must be called firstSseIoClient"   near "rate limit"   hint: the old release has "rate limit exceeded; sleeping."… (only a neighbouring string changed?)
+
+NEW PROMPT-LIKE STRINGS elsewhere: 15
+  "Press Enter to jump to a match and Esc to dismiss./findpastePaste images (a"   hint: the old release has "Press Enter to jump to a match and Esc t"… (only a neighbouring string changed?)
+  "Press Enter to review and send]unreadable replayed subagent endxai_grok_pag"
+  "Press Esc to closefwdclear searchkeep filtercommentdeletequit planInline"
+  "Press ctrl+f to fork it here, or run /fork.https://grok.com?_s=usagehttps://"   hint: the old release has "Press ctrl+f to fork it here, or run /fo"… (only a neighbouring string changed?)
+  "Resume the paused goal<objective> | status | pause | resumeList the prompts queued behind t"   hint: the old release has "Resume the paused goal<objective> | stat"… (only a neighbouring string changed?)
+  "Yes, allow edits in this folder and memory for this sessionYesdirector"
+  "Yes, proceed"
+  "Yes, proceedNever allow:Always allow:YesYes, allow onceYes, send onceYes"   hint: the old release has "Yes, proceed"… (only a neighbouring string changed?)
+  "press Enter to insert a newline.tmux-clipboardcontrol-modebyobu-screenunsup"   hint: the old release has "press Enter to insert a newline."… (only a neighbouring string changed?)
+  "press Enter to retry.The turn was stopped; send the prompt again to retry.N"   hint: the old release has "press Enter to retry."… (only a neighbouring string changed?)
+  "press Tab to focus the scrollback, then → on the blockNo active session"   hint: the old release has "press Tab to focus the scrollback, then "… (only a neighbouring string changed?)
+  "press t to turn memory on or off and s for status.Refresh the model lis"   hint: the old release has "press t to turn memory on or off and s f"… (only a neighbouring string changed?)
+  "resume this subagentStartYes, start this subagentRunGROK_DOUBLE_PRESS_MSGROK_ESC_DOUBLE_PRES"   hint: the old release has "resume this subagent"… (only a neighbouring string changed?)
+  "usage limit as JSON"
+  "usage limit upsellmodel switch/doctor fix was cancelled because another question opened./del"
+
+POSSIBLE NEIGHBOUR REORDERS (a run of spaces inside a new hit; evidence only, the verdict is unchanged): 0
+
+PROMPT-LIKE STRINGS gone in the new artifact: 17
+  "Approve ModeEdit Prompt in External EditorOtherSubagents are still running. Stop them?"
+  "Press Enter to jump to a match and Esc to dismiss./findPaste images (and te"
+  "Press Enter to review and send]"
+  "Press Esc to closefwdclear searchkeep filtersearchcommentdeletefullscreen"
+  "Press ctrl+f to fork it here, or run /fork.This worktree can"
+  "Press h to show all.No tasks or subagents.▲▼@:CancellingAsk: Not re"
+  "Resume the paused goal<objective> | status | pause | resumemax requests in-flight; poll_rea"
+  "Yes, allow edits in this folder for this sessionYesevent crates/codege"
+  "Yes, proceedNever allow:YesYes, allow onceYes, send onceYes, run this su"
+  "press Enter to insert a newline.tmux.versiontmux.extended-keystmux.set-clip"
+  "press Enter to retry.The turn was stopped; send the prompt again to retry.a"
+  "press Tab to focus the scrollback, then → on the blockexpand/expandExpo"
+  "press t to turn memory on or off and s for status.memory/memorymemRefre"
+  "rate limit exceeded; sleeping.service not ready; poll_ready must be called first}false{"
+  "resume this subagentStartYes, start this subagentRunaskauto-reviewalways-approveevent crates"
+  "usage limit as JSONAbsentExactNeedsUpdaterequestrequested_pathtarget_pathparent_planinspecti"
+  "usage limit upsellmodel switch/doctor fix was cancelled because another question opened.perm"
+
+REASON: 3 new prompt-like string(s) on a known surface: [onboarding] "Approve ModeEdit Prompt in External EditorSubagents are stil"; [error] "rate limit exceeded; sleeping.service not ready; poll_ready "; [error] "rate limit exceeded; sleeping.service not ready; poll_ready "
+REASON: 5 literal count(s) changed
+REASON: 15 new prompt-like string(s) away from known literals
+BASIS-DETAIL: missing 0, incomplete 0, coverage 0, unhinted new prompts 1, hinted new prompts 2
+BASIS: hard=1; hinted=2
+PRECHECK: MAJOR

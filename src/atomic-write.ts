@@ -19,8 +19,16 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
+import { measureSyncWork } from "./sync-work-attribution.js";
+const observedWriteNames = new Set<string>();
+function writeLabel(path: string): string {
+  const name = basename(path).replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 96);
+  if (!observedWriteNames.has(name) && observedWriteNames.size >= 64) return "atomicWrite.other";
+  observedWriteNames.add(name);
+  return `atomicWrite.${name}`;
+}
 
 export interface AtomicWriteOpts {
   /**
@@ -48,6 +56,11 @@ export function atomicWriteFileSync(
   data: string,
   opts: AtomicWriteOpts = {},
 ): void {
+  // Basename only: attribution must not expose a home path or the file's contents.
+  return measureSyncWork(writeLabel(path), () => writeFileSyncBody(path, data, opts));
+}
+
+function writeFileSyncBody(path: string, data: string, opts: AtomicWriteOpts): void {
   const mode = opts.mode ?? 0o644;
   const fsync = opts.fsync ?? fsyncSync;
   const dir = dirname(path);
