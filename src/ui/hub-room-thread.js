@@ -333,7 +333,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     if (!st.live) return;
     if (d.ok) st.detail = d; else st.error = d.code || "failed";
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
-    else st.error = page.code || "failed";
+    else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
+      st.messages = []; st.more = false; st.loaded = true; st.error = null;
+    } else st.error = page.code || "failed";
     changed();
     if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
     void readPins();

@@ -28,7 +28,7 @@ beforeAll(async () => {
 const realES = g.EventSource;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); g.EventSource = realES; });
 
-async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolean, opts: { matchNarrow?: boolean; matchMedia?: (q: string) => any; before?: () => void; features?: string[] } = {}) {
+async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolean, opts: { closedHistory?: number; matchNarrow?: boolean; matchMedia?: (q: string) => any; before?: () => void; features?: string[] } = {}) {
   const fx = createHubRoomsFixture(opts.features ? { features: opts.features } : {}), realFetch = g.fetch;
   if(personalAnswerOnly!==undefined){
     fx.rooms.find(r=>r.id===roomId)!.messages=[];
@@ -40,7 +40,18 @@ async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolea
       return {...response,json:async()=>body};
     };
   }
-  g.fetch = (url: string, init?: any) => fx.fetch(url, init); g.EventSource = fx.EventSource;
+  g.fetch = async (url: string, init?: any) => {
+    const response = await fx.fetch(url, init);
+    if (opts.closedHistory) {
+      const path = new URL(url, "http://localhost").pathname;
+      if (path === `/hub/v1/rooms/${roomId}/messages`) return { ...response, ok: false, status: opts.closedHistory, json: async () => ({ code: opts.closedHistory === 403 ? "revoked" : "failed" }) };
+      if (path === `/hub/v1/rooms/${roomId}`) {
+        const body = await response.json();
+        return { ...response, json: async () => ({ ...body, room: { ...body.room, kind: "direct", state: "closed", archived: true } }) };
+      }
+    }
+    return response;
+  }; g.EventSource = fx.EventSource;
   const pg = page({ url: `http://127.0.0.1:19280/ui/hub?room=${roomId}`, storage: { agend_tour_done: "1" }, ...(opts.matchNarrow ? { matchNarrow: true } : {}) });
   pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
   // A test's own matchMedia (one whose answer changes: a window resized) or other globals, set before the page draws —
@@ -54,6 +65,21 @@ async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolea
   return { pg, fx, restore: () => { g.fetch = realFetch; } };
 }
 const msgs = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")] as any[];
+
+it.each([["en", "This conversation is closed."], ["zh-TW", "這段對話已關閉。"]])("an archived direct chat settles a revoked history read (%s)", async (lang, copy) => {
+  const { pg, restore } = await roomPage("room-helper", lang, undefined, { closedHistory: 403 });
+  try {
+    expect(pg.root.textContent).toContain(copy);
+    expect(pg.root.querySelector(".hub-room-page .error-state")).toBeNull();
+    expect(msgs(pg)).toHaveLength(0);
+  } finally { restore(); }
+});
+
+it("an archived direct chat still offers retry for a service failure", async () => {
+  const { pg, restore } = await roomPage("room-helper", "en", undefined, { closedHistory: 503 });
+  try { expect(pg.root.querySelector(".hub-room-page .error-state button")).toBeTruthy(); }
+  finally { restore(); }
+});
 
 describe("the thread's mapping (pure)", () => {
   it.each([
