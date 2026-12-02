@@ -67,6 +67,7 @@ import { createHubGroupAdminInventory } from "../group-policy/admin-inventory.js
 import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
 import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
+import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
 import { HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
@@ -641,6 +642,17 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         if (!live() || http.retainedContentRefs !== retainedContentRefs) throw new Error("Hub retention root provider was retired");
         return retainedContentRefs.call(http);
       } } : undefined;
+      // M-4079: a link line names the Fleet (its own label) and its owner's login, and says how long it was online or offline;
+      // repeats per Fleet and code are folded. Durations on the monotonic clock.
+      const linkLog = createLogLimiter(options.log), linkSince = new Map<string, number>(), linkHeldAt = new Map<string, number>();
+      const linkFacts = (fleetId: string): Record<string, unknown> => {
+        let fleet: ReturnType<typeof store.read>["fleets"][number] | undefined, login: string | undefined;
+        try { fleet = store.read().fleets.find((f) => f.id === fleetId); } catch { /* the id alone */ }
+        try {
+          if (fleet) login = (db.prepare("SELECT login_label FROM hub_people WHERE person=?").get(personKeyString(fleet.owner)) as { login_label?: string } | undefined)?.login_label;
+        } catch { /* the label without the login */ }
+        return { fleetId, ...(fleet?.label ? { fleet: fleet.label } : {}), ...(login ? { owner: login } : {}) };
+      };
       memberServer = new HubServer({
         home: options.home,
         displayName: settings.name,
@@ -652,10 +664,23 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         capabilities: hubLinkCapabilities(http),
         current: live,
         receive: (frame, link) => http.receive(frame, link),
-        connected: link => http.memberConnected?.(link),
+        connected: link => {
+          const at = performance.now(), held = linkHeldAt.get(link.fleetId);
+          linkSince.set(link.fleetId, at); linkHeldAt.delete(link.fleetId);
+          linkLog("info", held === undefined ? "Hub member link connected" : "Hub member link reconnected",
+            { ...linkFacts(link.fleetId), ...(held === undefined ? {} : { offlineMs: Math.round(at - held) }) }, link.fleetId);
+          return http.memberConnected?.(link);
+        },
         ready: link => http.memberReady?.(link),
         log: options.log,
-        hold: (fleetId, code) => { options.log("warn", "Hub member link held", { fleetId, code }); if (fleetId) http.memberClosed?.(fleetId); },
+        hold: (fleetId, code) => {
+          // A "replaced" close is the old link of a Fleet that just reconnected: its timing belongs to the new link.
+          const at = performance.now(), since = fleetId && code !== "replaced" ? linkSince.get(fleetId) : undefined;
+          if (fleetId && code !== "replaced") { linkSince.delete(fleetId); linkHeldAt.set(fleetId, at); }
+          linkLog("warn", "Hub member link held", { ...(fleetId ? linkFacts(fleetId) : { fleetId }), code, ...(since === undefined ? {} : { onlineMs: Math.round(at - since) }) },
+            `${fleetId ?? ""} ${code}`);
+          if (fleetId) http.memberClosed?.(fleetId);
+        },
         // M-2901: a connected Fleet learns where this Hub's pages are now (web-origin.ts), signed for its own link.
         webOrigin: (fleetId) => signHubWebOrigin({ hubId: settings.hubId, issuerKeyId: identity.issuerKeyId, fleetId, memberOrigin: settings.memberOrigin },
           settings.webOrigin, settings.webAddressRevision, issuerKey),
@@ -682,7 +707,22 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         } });
       teardown.add("browser certificate preparation", () => browserCertificate.close());
       let retentionTimer: NodeJS.Timeout | null = null;
+      // M-4079: a malformed or failed web request names who sent it (remote address) and the first 80 characters of its
+      // target, never headers or body; repeats per address are folded.
+      const webLog = createLogLimiter(options.log);
+      const sender = (req: IncomingMessage) => ({ remote: String(req.socket?.remoteAddress ?? "unknown"), target: targetPreview(req.url) });
       const serveWeb = (req: IncomingMessage, res: ServerResponse) => {
+        try { serveWebRequest(req, res); } catch (e) {
+          // Last resort: one request's throw must not reach uncaughtException and end the Hub.
+          const who = sender(req);
+          webLog("warn", "Hub HTTP request failed", { ...who, cause: causeOf(e) }, `${who.remote} ${causeOf(e)}`);
+          try {
+            if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Server error");
+            else res.destroy();
+          } catch { /* the socket is already gone */ }
+        }
+      };
+      const serveWebRequest = (req: IncomingMessage, res: ServerResponse) => {
         if (responseListener && !responseListener.enter(req, res)) return;
         if (!live()) {
           res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end('{"code":"unavailable"}');
@@ -692,7 +732,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         // catch, so one bad request line used to end the whole Hub (uncaughtException).
         let url: URL;
         try { url = new URL(req.url ?? "/", settings.webOrigin); }
-        catch { res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return; }
+        catch {
+          const who = sender(req);
+          webLog("info", "Hub HTTP malformed request", who, who.remote);
+          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return;
+        }
         if(personalHost?.handle(req,res,url))return;
         if (http.handle(req, res)) return;
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not found");

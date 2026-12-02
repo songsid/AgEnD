@@ -578,7 +578,17 @@ export class HubGroupRooms {
     const summary = { id: room.id, kind: "group" as const, name: room.name, purpose:room.purpose??"", people: counts.find(c => c.kind === "person")?.n ?? 0,
       agents: counts.find(c => c.kind === "agent")?.n ?? 0, online, unread, lastAt: last?.created_at ?? room.created_at,
       lastText: projected?.text.slice(0, 240) ?? "", ...(projected?.system ? { lastSystem: projected.system } : {}), lastAuthor: last?.author_name ?? "", mentioned, archived: room.archived === 1 };
-    return room.assistant_for ? { ...summary, kind: "direct" as const, assistant: true, presence: this.assistant.presence(room.id) } : summary;
+    return room.assistant_for ? { ...summary, kind: "direct" as const, assistant: true,
+      ...(db.prepare("SELECT 1 FROM hub_hidden_assistant_chats WHERE room_id=?").get(room.id) ? { hiddenFromList: true } : {}),
+      presence: this.assistant.presence(room.id) } : summary;
+  }
+  async setAssistantChatHidden(ctx: HubRequestContext, roomId: string, hidden: boolean): Promise<void> {
+    const person = await this.who(ctx);
+    this.core.atomic(db => {
+      if (this.room(db, roomId).assistant_for !== person) throw new HubRoomRefusal(404, "not-found");
+      if (hidden) db.prepare("INSERT OR IGNORE INTO hub_hidden_assistant_chats(room_id) VALUES(?)").run(roomId);
+      else db.prepare("DELETE FROM hub_hidden_assistant_chats WHERE room_id=?").run(roomId);
+    }, this.fence(ctx));
   }
   private addAssistant(db: DB, roomId: string): void {
     if (db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='assistant'").get(roomId)) return;

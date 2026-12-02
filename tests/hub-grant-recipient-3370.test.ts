@@ -26,6 +26,16 @@ async function world() {
   return { r, owner, recipient, other, lookup, browser, exposureId, grant, selected };
 }
 describe("#3370 directory grant recipients", () => {
+  it("grants the owner's own immutable person identity without changing the owner session or exposure", async () => {
+    const w = await world(), response = await w.grant({ login: "olivia" });
+    expect(response.status).toBe(200);
+    expect(response.json.grant).toMatchObject({ owner: w.owner, approvedBy: w.owner, exposureId: w.exposureId, exposureRevision: 1,
+      subject: { kind: "person", person: w.owner }, permissions: ["ask", "read-own-room"] });
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 1 });
+    expect(w.r.audits.filter(a => a.action === "grant.created")).toHaveLength(1);
+    for (const [table, n] of [["hub_people", 1], ["hub_sessions", 1], ["hub_rooms", 0]] as const)
+      expect(w.r.db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()).toEqual({ n });
+  });
   it("selects the exact immutable person without creating a person, session, room or pairing", async () => {
     const w = await world(), response = await w.grant({ login: "  ALEX  " });
     expect(response.status).toBe(200); expect(w.lookup).toHaveBeenCalledExactlyOnceWith("ALEX");

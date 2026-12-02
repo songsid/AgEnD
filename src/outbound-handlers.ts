@@ -27,7 +27,7 @@ import { truncatePreview } from "./channel/markdown-chunk.js";
 import { crossInstanceVisibility, hideInternalMessageIds, senderTopicNotice, targetTopicNotice } from "./cross-instance-notice.js";
 import { instanceSupportsSteer } from "./steer-capability.js";
 import { assignDisplayLabels, displayInstanceName, readStatuslineModel } from "./topic-commands.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileLogin, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileSignIn, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
 import type { CarryResult } from "./backend/claude-carry.js";
 import { kiroEngineCandidates, kiroEngineStatus } from "./kiro-engine-status.js";
 import { noPlaceMarkers, placeRef, renderPlaceRefs, stripPlaceRefs, webRoute } from "./topic-link.js";
@@ -1769,7 +1769,8 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   if ((profileSwitched || backendSwitched) && profileAfter) {
     // The same root the launcher resolves the profile under, so the store this
     // probes is the store the CLI will be pointed at.
-    const login = credentialProfileLogin(ctx.dataDir, backendAfter, profileAfter);
+    // M-4082: a profile with a saved setup-token or API key (not one that last failed) is signed in, as the launcher uses it.
+    const login = credentialProfileSignIn(ctx.dataDir, backendAfter, profileAfter);
     if (login.state === "signed-out") {
       rollback();
       // #1699 part 2: a claude-code profile can also be signed in from chat, in the browser terminal.

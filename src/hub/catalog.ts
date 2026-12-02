@@ -438,7 +438,7 @@ export class HubCatalogService {
         return { subject: { kind: "group", group: key }, label };
       }
       const key = await this.core.lookupGrantRecipient(input.login!);
-      if (!key || personKeyString(key) === me) return null;
+      if (!key) return null;
       if (input.subject?.kind === "person" && personKeyString(key) !== personKeyString(input.subject.person)) throw new HubProtocolError("conflict");
       return { subject: { kind: "person", person: key } };
     };
