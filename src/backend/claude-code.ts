@@ -723,6 +723,91 @@ const bypassOnAccept = (pane: string): boolean => { const s = claudeBypassDialog
 const bypassUnknown = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "unknown"; };
 
 /**
+ * M-4101: 2.1.334's start-up nudge in manual (default) permission mode, captured at AgEnD's 120 columns:
+ *
+ *    ────────────────────────────────
+ *      Make auto mode your default permission mode?
+ *
+ *      Auto mode lets Claude handle permission prompts automatically. …
+ *
+ *      ❯ Yes, set auto mode as my default permission mode
+ *        No, keep manual mode
+ *      Not answered yet · ↑/↓ to choose · Esc to cancel           (the footer is not always painted)
+ *
+ * Its `❯` passed for the ready prompt, so a launch was declared ready at it and the first delivery typed into it. AgEnD
+ * answers "No, keep manual mode": the permission mode stays the one the agent was launched with (Claude records
+ * `hasSeenAutoDefaultNudge` and does not ask again). Down only from the Yes row (no wrap-around), Enter only on the No
+ * row; any other shape of it is held for a person.
+ */
+export interface ClaudeAutoModeNudgeState { active: boolean; cursor: "yes" | "no" | "unknown" }
+const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ \t]*$/;
+const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
+const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep manual mode[ \t]*$/;
+const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · Esc to cancel[ \t]*$/;
+const DIALOG_TOP_RULE = /^[ \t]*─{20,}[ \t]*$/;
+/** A composer below a dialog's title means the title is a quote, not the live dialog. */
+const composerRow = (row: string): boolean => /^[ \t]*[─━╌]{20,}[ \t]*$/.test(row) || /^[ \t]*❯[ \t]*$/.test(row);
+/** The last row at or above `from` matching `title`, directly under a dialog's top rule; -1 when none. */
+function claudeDialogTitleAt(rows: readonly string[], title: RegExp, from: number): number {
+  for (let i = from; i >= 1; i--) if (title.test(rows[i]!)) return DIALOG_TOP_RULE.test(rows[i - 1]!) ? i : -1;
+  return -1;
+}
+export function claudeAutoModeNudgeState(pane: string): ClaudeAutoModeNudgeState {
+  const none: ClaudeAutoModeNudgeState = { active: false, cursor: "unknown" };
+  const rows = claudeRows(pane);
+  let end = rows.length - 1;
+  if (end >= 0 && AUTO_NUDGE_FOOTER.test(rows[end]!)) { end--; while (end >= 0 && rows[end]!.trim() === "") end--; }
+  if (end < 3) return none;
+  const yes = AUTO_NUDGE_YES.exec(rows[end - 1]!), no = AUTO_NUDGE_NO.exec(rows[end]!);
+  if (!yes || !no) return none;
+  const title = claudeDialogTitleAt(rows, AUTO_NUDGE_TITLE, end - 2);
+  if (title < 0 || end - 1 - title > 12) return none;
+  // Between the title and the options: only the dialog's own prose (or blank rows) — no option, cursor or composer.
+  if (rows.slice(title + 1, end - 1).some(row => /^[ \t]*[❯›]/.test(row) || composerRow(row))) return none;
+  const onYes = yes[1] !== undefined, onNo = no[1] !== undefined;
+  return { active: true, cursor: onYes === onNo ? "unknown" : onYes ? "yes" : "no" };
+}
+const autoNudgeOnYes = (pane: string): boolean => { const s = claudeAutoModeNudgeState(pane); return s.active && s.cursor === "yes"; };
+const autoNudgeOnNo = (pane: string): boolean => { const s = claudeAutoModeNudgeState(pane); return s.active && s.cursor === "no"; };
+/** The nudge's title live at the bottom (under its top rule, no composer below) in any shape the strict reader does not answer. */
+const autoNudgeHeld = (pane: string): boolean => {
+  const rows = claudeRows(pane);
+  const title = claudeDialogTitleAt(rows, AUTO_NUDGE_TITLE, rows.length - 1);
+  if (title < 0 || rows.length - title > 24 || rows.slice(title + 1).some(composerRow)) return false;
+  return !autoNudgeOnYes(pane) && !autoNudgeOnNo(pane);
+};
+export const CLAUDE_AUTO_MODE_NUDGE_PATTERN = /Make auto mode your default permission mode\?/;
+const CLAUDE_AUTO_MODE_NUDGE_ENTRIES: StartupDialog[] = [
+  { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnYes, keys: ["Down"], blocksDelivery: true, inputBlocked: true,
+    description: "Claude auto-mode nudge — move the cursor to 'No, keep manual mode'" },
+  { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnNo, keys: ["Enter"], blocksDelivery: true, inputBlocked: true,
+    description: "Claude auto-mode nudge — confirm 'No, keep manual mode' (the permission mode stays as launched)" },
+  { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeHeld, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+    description: "Claude auto-mode nudge (unrecognised shape) — holding for a person, never auto-selecting" },
+];
+
+/**
+ * M-4101: 2.1.334 in Auto mode behind ANTHROPIC_BASE_URL (a gateway), when a tool call needs the server-side safety check:
+ *
+ *    ────────────────────────────────
+ *      Auto mode can't check actions in this session
+ *      Auto mode's safety check runs on the server. Your requests go through <host>, and the check isn't getting through.
+ *      … (stay and approve each action yourself, or leave for accept edits mode, which has no safety check)
+ *      Enter to stay in auto mode · shift+Tab to leave for accept edits mode and stop · Esc to cancel
+ *
+ * Every key here changes how the agent's actions are approved (shift+Tab drops the safety check altogether), so AgEnD
+ * never answers it: held for a person (Needs you), and no delivery types into it. Recognised by its title under the
+ * dialog's top rule near the bottom of the pane, with no composer below it (a quote is followed by the real composer).
+ */
+const AUTO_GATEWAY_TITLE = /^[ \t]*Auto mode can't check actions in this session[ \t]*$/;
+export const CLAUDE_AUTO_MODE_GATEWAY_PATTERN = /Auto mode can't check actions in this session/;
+export function claudeAutoModeGatewayActive(pane: string): boolean {
+  const rows = claudeRows(pane);
+  const title = claudeDialogTitleAt(rows, AUTO_GATEWAY_TITLE, rows.length - 1);
+  return title >= 0 && rows.length - title <= 30 && !rows.slice(title + 1).some(composerRow);
+}
+
+/**
  * A trust / Bypass Permissions screen the strict predicates above do NOT
  * recognise (reworded footer, moved or missing cursor, renumbered options).
  * Not answerable — no key is safe without a verified cursor — but it must not
@@ -1261,12 +1346,19 @@ export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
   if (shown.some(text => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(text))) return null;
   if (/…[ \t]*\(MCP\)$/.test(prompt.tool) || !/ Tool: \(MCP\)$/.test(prompt.tool)) return null;
   if (prompt.args.some(row => /…[ \t]*$|^…|\+\d+ lines?\b|ctrl\+o/i.test(row))) return null;
-  if (prompt.options.some(option => /…$/.test(option))) return null;
+  // M-4101: the numbered card's option 2 names the launch folder ("Yes, and don't ask again for … commands in <cwd>"), and
+  // at 120 columns a folder longer than about 30 characters cuts it with "…". Only rows shown whole are offered: that row
+  // is left out, and Yes (row 1) and No (row 3) keep their own screen rows. Any other cut option leaves no card.
+  const cutRow2 = prompt.numbered && prompt.options.length === 3 && prompt.options[0] === "Yes" && prompt.options[2] === "No"
+    && /^Yes, and don't ask again for .*…$/.test(prompt.options[1]!);
+  if (prompt.options.some((option, index) => /…$/.test(option) && !(cutRow2 && index === 1))) return null;
   if (!claudeMcpToolCardRowsAccounted(prompt.rows)) return null;
   const question = [prompt.tool.replace(/ Tool: \(MCP\)$/, " (MCP)"), ...prompt.args, ...(prompt.note ? [prompt.note] : []), "Do you want to proceed?"].join("\n");
+  const shownRows = prompt.options.flatMap((title, row) => cutRow2 && row === 1 ? [] : [{ title, row }]);
   return {
     kind: "question", identity: prompt.identity, title: "Claude Code", question, page: "options",
-    options: prompt.options.map((title, index) => ({ n: index + 1, title, recommended: false, description: null })),
+    // `row` is the option's screen row (the cursor counts screen rows): with row 2 left out, No is button 2 on row 3.
+    options: shownRows.map(({ title, row }, index) => ({ n: index + 1, title, recommended: false, description: null, ...(cutRow2 ? { row } : {}) })),
     freeText: false, cursor: prompt.cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
   };
 }
@@ -1672,6 +1764,8 @@ export class ClaudePaneDetectors {
       { pattern: /Choose the text style that looks best with your terminal/, isActive: claudeThemePickerActive, keys: ["Enter"], description: "Claude onboarding theme picker — accept the highlighted theme" },
       { pattern: /Press Enter to continue/, isActive: claudeSecurityNotesActive, keys: ["Enter"], description: "Claude onboarding security notes — continue" },
       { pattern: /Use Claude Code's terminal setup\?/, isActive: claudeTerminalSetupActive, keys: ["Escape"], description: "Claude onboarding terminal-setup offer — skip" },
+      // M-4101: 2.1.334's auto-mode nudge in manual mode (its `❯` passed for ready): "No, keep manual mode".
+      ...CLAUDE_AUTO_MODE_NUDGE_ENTRIES,
       // The Bypass Permissions warning has the same `❯ No, exit` / Yes shape as
       // the trust dialog (cursor on the exiting option). Own entries, ahead of the
       // trust pattern below, so it is named for what it is and a cursor that is
@@ -1836,6 +1930,11 @@ export class ClaudePaneDetectors {
       // claudeConfirmDialogEntries).
       ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this?.launchRepositoryScope === true), trustUnknown),
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
+      // M-4101: the auto-mode nudge can come after the startup scan ended too (same answers); the Auto-mode gateway
+      // screen comes at a tool call. Never answered: every key there changes how actions are approved.
+      ...CLAUDE_AUTO_MODE_NUDGE_ENTRIES,
+      { pattern: CLAUDE_AUTO_MODE_GATEWAY_PATTERN, isActive: claudeAutoModeGatewayActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+        description: "Claude Auto mode can't check actions (gateway) — waiting for a person, never auto-answered" },
       { pattern: CLAUDE_CONFIRM_IDENTITY_PATTERN, isActive: claudeUnrecognisedConfirmActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: claudeSelectionCard, description: "Claude trust/Bypass Permissions screen (unrecognised shape) — holding for a human, never auto-selecting" },
       // The sign-in screen can arrive after the startup scan ended too (theme →
       // login on a first run). No key answers it: hold delivery; the daemon's

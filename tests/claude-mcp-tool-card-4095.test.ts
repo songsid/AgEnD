@@ -87,12 +87,15 @@ describe("M-4095 part 2: the MCP tool permission card, answered by a person", ()
     expect(toolCut).not.toBe(live);
     expect(claudeMcpToolPrompt(toolCut)).not.toBeNull();
     expect(claudeMcpToolCard(toolCut)).toBeNull();
-    // #4748 review K3: only option 2 clipped on the wide 3-option card.
+    // #4748 review K3: only option 2 clipped on the wide 3-option card. M-4101: that row is left out — the card offers
+    // the rows shown whole, Yes and No, on their own screen rows (claude-auto-mode-screens-4101.test.ts) — never the cut row.
     const wide = pane("mcp-permission-3opt-wide");
     const optionCut = wide.replace("2. Yes, and don't ask again for claude-artifacts — Delete this artifact commands in /scratch/cwd", "2. Yes, and don't ask again for claude-artifacts…");
     expect(optionCut).not.toBe(wide);
     expect(claudeMcpToolPrompt(optionCut)).not.toBeNull();
-    expect(claudeMcpToolCard(optionCut)).toBeNull();
+    expect(claudeMcpToolCard(optionCut)!.options.map(o => [o.n, o.title, o.row])).toEqual([[1, "Yes", 0], [2, "No", 2]]);
+    // Any other option clipped still leaves no card.
+    expect(claudeMcpToolCard(wide.replace("   3. No\n", "   3. N…\n"))).toBeNull();
     expect(claudeMcpToolCard(live.replace("   Yes\n", " ❯ Yes\n"))).toBeNull();                 // two cursors
     expect(claudeMcpToolCard(live.replace(" ❯ No\n", "   No\n"))).toBeNull();                   // none
     expect(claudeMcpToolCard(live.replace('"Example artifact"', '"Example\x07artifact"'))).toBeNull();

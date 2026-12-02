@@ -160,7 +160,9 @@ describe("M-4095: Claude's MCP tool permission card", () => {
     const others = readdirSync(fixtures).filter(f => f.startsWith("claude") && f.endsWith(".txt") && !ALL.some(n => f === `claude-2.1.334-${n}.pane.txt`));
     expect(others.length).toBeGreaterThan(300);
     const hits = others.filter(f => claudeMcpToolPrompt(readFileSync(join(fixtures, f), "utf8")) !== null);
-    expect(hits.filter(f => !f.includes("-file-send-"))).toEqual(["claude-2.1.317-mcp-permission.pane.txt"]);
+    // M-4101's cut-row captures are this card too (claude-auto-mode-screens-4101.test.ts holds them).
+    expect(hits.filter(f => !f.includes("-file-send-"))).toEqual(["claude-2.1.317-mcp-permission.pane.txt",
+      "claude-2.1.334-mcp-permission-3opt-cut-down.pane.txt", "claude-2.1.334-mcp-permission-3opt-cut.pane.txt"]);
     for (const f of hits.filter(f => f.includes("-file-send-"))) {
       const p = readFileSync(join(fixtures, f), "utf8");
       expect(claudeFileSendCardActive(p), f).toBe(true);
