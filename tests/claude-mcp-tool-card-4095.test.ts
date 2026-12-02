@@ -82,6 +82,17 @@ describe("M-4095 part 2: the MCP tool permission card, answered by a person", ()
     }
     expect(claudeMcpToolCard(live.replace('artifact_title: "Example artifact"', 'artifact_title: "Example arti…'))).toBeNull();
     expect(claudeMcpToolCard(live.replace('artifact_title: "Example artifact"', 'artifact_title: "Example artifact"\n … +12 lines (ctrl+o to expand)'))).toBeNull();
+    // #4748 review K1: only the tool row truncated (arguments and note whole) — the approver would not see the tool's name.
+    const toolCut = live.replace("claude-artifacts — Delete this artifact Tool: (MCP)", "claude-artifacts — Delete this arti… (MCP)");
+    expect(toolCut).not.toBe(live);
+    expect(claudeMcpToolPrompt(toolCut)).not.toBeNull();
+    expect(claudeMcpToolCard(toolCut)).toBeNull();
+    // #4748 review K3: only option 2 clipped on the wide 3-option card.
+    const wide = pane("mcp-permission-3opt-wide");
+    const optionCut = wide.replace("2. Yes, and don't ask again for claude-artifacts — Delete this artifact commands in /scratch/cwd", "2. Yes, and don't ask again for claude-artifacts…");
+    expect(optionCut).not.toBe(wide);
+    expect(claudeMcpToolPrompt(optionCut)).not.toBeNull();
+    expect(claudeMcpToolCard(optionCut)).toBeNull();
     expect(claudeMcpToolCard(live.replace("   Yes\n", " ❯ Yes\n"))).toBeNull();                 // two cursors
     expect(claudeMcpToolCard(live.replace(" ❯ No\n", "   No\n"))).toBeNull();                   // none
     expect(claudeMcpToolCard(live.replace('"Example artifact"', '"Example\x07artifact"'))).toBeNull();
