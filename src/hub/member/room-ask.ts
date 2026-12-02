@@ -61,6 +61,9 @@ export interface RoomAskLink {
   contextInput?(value: HubRoomContextInput): Promise<HubRoomContextInputResult>;
 }
 export interface RoomAskOptions {
+  sharingPolicyMissing?(exposureId: string): boolean;
+  policyWait?(messageId: string, exposureId: string, consentId: string): void;
+  endPolicyWait?(messageId: string): void;
   hubId?:string;
   db: Database.Database;
   /** Optional separately encrypted provenance; never changes the strict legacy row. */
@@ -276,6 +279,11 @@ export class HubRoomAskAdapter {
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
+      if (old.state === "queued" && this.options.sharingPolicyMissing?.(ask.exposureId)) {
+        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId);
+        return "duplicate";
+      }
+      this.options.endPolicyWait?.(ask.messageId);
       this.admitted.set(ask.messageId, source);
       if (old.state === "queued") this.kick(ask.messageId);
       return "duplicate";
@@ -291,6 +299,10 @@ export class HubRoomAskAdapter {
     if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,false);
     this.save(ask.messageId,"queued",saved);
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
+    if (this.options.sharingPolicyMissing?.(ask.exposureId)) {
+      this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId);
+      return "accepted";
+    }
     this.admitted.set(ask.messageId, source); this.kick(ask.messageId);
     return "accepted";
   }

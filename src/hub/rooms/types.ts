@@ -21,7 +21,7 @@ export interface RoomMessage {
   acknowledgedByReaction?: true;
   /** The immediate question's person-member id (same identity as room.me.id), never an agent owner's id. */
   askedBy?: string;
-  reasonCode?: "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare";
+  reasonCode?: "sharing-policy-wait" | "sharing-policy-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare";
   stage?: "queued" | "working" | "answered" | "not-answered";
   /** M-3951, a 1:1 question (the asker's own): the Hub's receipt stage its delivery mark shows (Fleet chat ticks). */
   receiptStage?: import("../types.js").HubReceiptStage;
