@@ -47,17 +47,36 @@ for v in $OLD $NEW; do for c in $cases; do kill1 tr$c-$v; done; done
 # the repository text where the root is not the launch folder, and no dialog at all when pre-trusted.
 want() { grep -qE "$2" "$out/$1" || bad "$1: expected /$2/"; }
 never() { ! grep -qE "$2" "$out/$1" || bad "$1: unexpected /$2/"; }
+# The ready composer, not just the banner (a blocked startup screen also shows the banner): an empty `❯` input row
+# between two full-width rules, below the version banner. (2.1.334 paints the empty row as `❯` + a no-break space.)
+isready() { python3 -I - "$1" "$2" <<'PY'
+import re, sys
+rows = open(sys.argv[1], encoding="utf-8").read().split("\n"); banner = "Claude Code v2.1." + sys.argv[2]
+rule = re.compile(r"^─{20,}$")
+top = next((i for i, r in enumerate(rows) if banner in r), None)
+ok = top is not None and any(rule.match(rows[i - 1]) and re.match(r"^❯[ \u00a0]*$", rows[i]) and rule.match(rows[i + 1]) for i in range(top + 1, len(rows) - 1))
+sys.exit(0 if ok else 1)
+PY
+}
+ready() { isready "$out/$1" "$2" || bad "$1: expected the ready composer (empty ❯ row between rules) under the 2.1.$2 banner"; }
 for v in $OLD $NEW; do
   for c in sub narrow root; do want $v-95-trust-repo-$c.txt '^ ❯ No, exit$'; want $v-95-trust-repo-$c.txt '^   Yes, I trust this folder'; done
   want $v-96-trust-repo-sub-accept.txt '^ ❯ Yes, I trust this folder'
-  want $v-97-trust-repo-sub-after.txt "Claude Code v2\\.1\\.$v"; never $v-97-trust-repo-sub-after.txt 'Yes, I trust this folder'
+  ready $v-97-trust-repo-sub-after.txt $v; never $v-97-trust-repo-sub-after.txt 'Yes, I trust this folder'
   never $v-95-trust-repo-root.txt 'part of the repository'
-  for c in ptsub ptroot; do want $v-95-trust-repo-$c.txt "Claude Code v2\\.1\\.$v"; never $v-95-trust-repo-$c.txt 'Yes, I trust this folder'; done
+  for c in ptsub ptroot; do ready $v-95-trust-repo-$c.txt $v; never $v-95-trust-repo-$c.txt 'Yes, I trust this folder'; done
 done
 want $NEW-95-trust-repo-sub.txt '^   Yes, I trust this folder and its repository$'
 want $NEW-95-trust-repo-sub.txt 'This folder is part of the repository'
 want $NEW-95-trust-repo-narrow.txt '^   Yes, I trust this folder$'
 want $NEW-95-trust-repo-narrow.txt 'This folder is part of the repository'
+# Negative control: the same ready screen with its composer rows removed (the banner alone) must NOT pass as ready.
+for v in $OLD $NEW; do
+  grep -v '^❯' "$out/$v-97-trust-repo-sub-after.txt" > "$out/control-$v-banner-only.txt"
+  grep -q "Claude Code v2\\.1\\.$v" "$out/control-$v-banner-only.txt" || bad "control-$v: the banner is missing from the control"
+  ! isready "$out/control-$v-banner-only.txt" $v || bad "control-$v: a banner-only screen passed as ready (the check is too weak)"
+  rm -f "$out/control-$v-banner-only.txt"
+done
 if [ $fail != 0 ]; then echo "trust-repo: captures left in $out; earlier evidence in $A/cap unchanged" >&2; exit 1; fi
 
 mv -f "$out"/*.txt "$A/cap/" && rmdir "$out"

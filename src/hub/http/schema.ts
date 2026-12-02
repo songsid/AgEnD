@@ -193,4 +193,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       CREATE VIEW hub_direct_room_access AS SELECT id,asker,exposure_id,owner_at_creation,
         COALESCE(grant_id,id) AS grant_id,state,created_at FROM hub_rooms;`);
   } }),
+  Object.freeze({ component: "s3-room-creation-everyone", version: 1, up(db: Database.Database) {
+    db.exec("CREATE TABLE hub_room_creation_everyone(enabled INTEGER PRIMARY KEY CHECK(enabled=1))");
+  } }),
 ]);

@@ -272,7 +272,7 @@ export class HubRoomsService {
     });
   }
   /** Internal projection carries its own short-lived proof to the synchronous quota renderer. */
-  async listAuthorized(ctx: HubRequestContext): Promise<{ rooms: readonly HubRoomListItem[]; hasRemovedChat: boolean; grantProof: HubGrantSubjectProof }> {
+  async listAuthorized(ctx: HubRequestContext): Promise<{ rooms: readonly HubRoomListItem[]; hasRemovedChat: boolean; chatUse: { person: string; permit: HubOperationPermit }; grantProof: HubGrantSubjectProof }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker), context = this.core.groupContext(ctx);
     const askerPermit = await this.core.groupAsker(asker, context);
     const proofs = new Map<string, HubOperationPermit | null>();
@@ -320,7 +320,7 @@ export class HubRoomsService {
       assertSelectionCurrent() { for (const p of pages) p.assertSelectionCurrent(); },
     };
     grantProof.assertCurrent();
-    return { rooms: [...selected.values()], hasRemovedChat, grantProof };
+    return { rooms: [...selected.values()], hasRemovedChat, chatUse: { person: me, permit: askerPermit }, grantProof };
   }
 
   /**

@@ -16,7 +16,7 @@ import { HubCatalogService, exposureOf, readExposure } from "../catalog.js";
 import { RoomPostReplies } from "./post-replies.js";
 import { HubGrantSearch } from "../grant-search.js";
 import { HubRoomAssistant } from "./assistant.js";
-import { canCreateRoom, prepareRoomCreation } from "./admin.js";
+import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admin.js";
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
 import { personKeyString } from "../identity.js";
 import { HubCore, personFromString, type HubOperationPermit } from "../http/core.js";
@@ -620,7 +620,12 @@ export class HubGroupRooms {
     let hint = this.creationHints.get(key);
     if (!hint) {
       const value = (async () => {
-        try { const access = await prepareRoomCreation(this.core, ctx, me); return this.core.atomic(db => access.allows(db)); }
+        try {
+          const role = await provider.requireRoomCreation(ctx);
+          if (provider !== this.core.deps.roomCreation) return false;
+          role.assertCurrent();
+          return true;
+        }
         catch { return false; } // An unavailable display hint never narrows membership reads.
       })();
       hint = { wall, elapsed, provider, value };
@@ -630,15 +635,22 @@ export class HubGroupRooms {
     const result = await hint.value;
     assertSession(); return result;
   }
-  async list(ctx: HubRequestContext) {
+  async list(ctx: HubRequestContext, chatUse?: { person: string; permit: HubOperationPermit }) {
     const me = await this.who(ctx);
     let roleHint = false;
     try { roleHint = await this.creationHint(ctx, me); } catch { /* Membership/session read retains its own fence. */ }
+    let everyone: Awaited<ReturnType<typeof everyoneRoomCreation>>;
+    if (!roleHint && !this.core.atomic(db => canCreateRoom(this.core, db, me))) {
+      try { everyone = await everyoneRoomCreation(this.core, ctx, me, chatUse); } catch { /* A missing create hint does not hide existing rooms. */ }
+    }
     this.agents.sweep();
     return this.core.atomic(db => {
       if(!ctx.application)this.assistantRoom(db, me);
       let canCreateRooms = canCreateRoom(this.core, db, me);
       canCreateRooms ||= roleHint;
+      if (!canCreateRooms && everyone) {
+        try { canCreateRooms = everyone(db); } catch { /* Permission changed while loading the list. */ }
+      }
       return { rooms: (db.prepare("SELECT * FROM hub_room_members WHERE kind='person' AND subject=?").all(me) as MemberRow[])
         .map(m => this.summary(db, this.room(db, m.room_id), m)).sort((a, b) => b.lastAt - a.lastAt),
         me: { canCreateRooms, assistant: this.assistant.availability()?.enabled === true }, invitations: 0 };
