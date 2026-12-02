@@ -97,6 +97,6 @@ export interface OwnerQuestionInbox {
 }
 
 export interface OwnerQuestionGate {
-  inspect(input: { scope: "direct" | "room"; agent: string; messageId: string; exposureId: string; consentId: string; since: number }):
+  inspect(input: { scope: "direct" | "room"; agent: string; messageId: string; exposureId: string; consentId: string; deadline: number | null }):
     { outcome: "waiting" | "allow" | "decline" | "expired"; policyVersion: number } | null;
 }

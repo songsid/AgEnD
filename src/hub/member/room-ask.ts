@@ -1,4 +1,5 @@
 import { ownerQuestionFinalText, type OwnerQuestionGate } from "./owner-question-decision.js";
+import { SHARING_POLICY_WAIT_MS } from "./sharing-policy.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import { RoomReactionAcks } from "./room-reaction-acks.js";
 import {requestHubQuestionMatches} from "../../request-hub-output.js";
@@ -63,6 +64,9 @@ export interface RoomAskLink {
 }
 export interface RoomAskOptions {
   ownerGate?: OwnerQuestionGate;
+  sharingPolicyMissing?(exposureId: string): boolean;
+  policyWait?(messageId: string, exposureId: string, consentId: string): void;
+  endPolicyWait?(messageId: string): void;
   hubId?:string;
   db: Database.Database;
   /** Optional separately encrypted provenance; never changes the strict legacy row. */
@@ -105,10 +109,10 @@ const askSchema = z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uu
   contextState: roomContextStateSchema.optional(),
   brief:roomBriefSchema.optional(),
 });
-const savedSchema = z.strictObject({ ask: askSchema,
+const savedSchema = z.strictObject({ ask: askSchema, admittedAt: epoch.optional(),
   local: z.strictObject({ agent: z.string().min(1), consentId: z.string().min(1), revision: epoch, token: z.string().min(1) }),
   cid: z.string().regex(/^hub-room-[a-f0-9-]{36}$/),
-  acceptedAt:epoch.optional(), inputAt:epoch.optional(),owed:z.strictObject({lastTurn:z.string().max(256),phase:z.union([z.literal(1),z.literal(2)]),reminderInput:z.literal(true).optional(),markerId:uuid.optional(),markerAcked:z.literal(true).optional()}).optional(),
+  inputAt:epoch.optional(),owed:z.strictObject({lastTurn:z.string().max(256),phase:z.union([z.literal(1),z.literal(2)]),reminderInput:z.literal(true).optional(),markerId:uuid.optional(),markerAcked:z.literal(true).optional()}).optional(),
   generation: uuid.optional(), inputConfirmed: z.literal(true).optional(), contextAcked: z.literal(true).optional(),
   answer: z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), buttons: answerButtonsSchema.optional(),
     attachments: z.array(attachmentRefSchema).min(1).max(10).optional() }).optional(),
@@ -278,6 +282,11 @@ export class HubRoomAskAdapter {
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
+      if (old.state === "queued" && this.options.sharingPolicyMissing?.(ask.exposureId)) {
+        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId);
+        return "duplicate";
+      }
+      this.options.endPolicyWait?.(ask.messageId);
       this.admitted.set(ask.messageId, source);
       if (old.state === "queued") this.kick(ask.messageId);
       return "duplicate";
@@ -289,12 +298,21 @@ export class HubRoomAskAdapter {
     if (ask.contextState && (!generation || ask.contextState.generation!==generation || !source.contextState || !source.contextInput)) throw new HubProtocolError("stale");
     const pending = this.options.db.prepare("SELECT count(*) AS n FROM hub_room_asks WHERE state NOT IN ('acked','held')").get() as { n: number };
     if (pending.n >= 4096) throw new HubProtocolError("backpressure");
-    const saved:Saved={ ask, acceptedAt: this.options.now?.() ?? Date.now(), local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
+    const saved:Saved={ ask, admittedAt: (this.options.now ?? Date.now)(), local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
     if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,false);
     this.save(ask.messageId,"queued",saved);
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
+    if (this.options.sharingPolicyMissing?.(ask.exposureId)) {
+      this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId);
+      return "accepted";
+    }
     this.admitted.set(ask.messageId, source); this.kick(ask.messageId);
     return "accepted";
+  }
+  policyDeadline(messageId: string): number | null {
+    const row = this.row(messageId);
+    const at = row && this.read(row).admittedAt;
+    return at == null ? null : at + SHARING_POLICY_WAIT_MS;
   }
   private kick(id: string): void {
     if (this.running.has(id)) return;
@@ -307,7 +325,7 @@ export class HubRoomAskAdapter {
     if (!row || row.state !== "queued" || !source || !this.usable(source) || this.options.updateHeld?.()) return;
     const saved = this.read(row);
     if (!this.current(saved)||!this.provenanceReady(saved)) return;
-    const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, since: saved.acceptedAt ?? this.options.now?.() ?? Date.now() });
+    const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, deadline: this.policyDeadline(id) });
     if (gate?.outcome === "waiting") return;
     if (gate && gate.outcome !== "allow") {
       this.save(id, "input", saved);

@@ -47,7 +47,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { ownerDecision?: boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { ownerDecision?: boolean; sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
@@ -105,13 +105,14 @@ function fixture(opts: { ownerDecision?: boolean; wireReceipts?:boolean; beforeD
   if (opts.ownerDecision) OWNER_QUESTION_MIGRATION.up(db);
   const rep = new HubRepresentativeExecution({
     ...(opts.ownerDecision ? { ownerGate: { inspect(input) {
-      const decision = decisions.open({ ...input, policyVersion: 2 }, input.since)!;
+      const decision = decisions.open({ ...input, policyVersion: 2 }, input.deadline! - 86_400_000)!;
       return { outcome: decision.outcome, policyVersion: 2 };
     } } } : {}),
     db,hubId:profile.hub.hubId,
     get journal() { return journal; },
     binding: () => ({ fleetId: profile.fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => live }),
     localExposure: () => current,
+    sharingPolicyMissing: opts.sharingPolicyMissing,
     agentToken: () => token,
     authorize,
     link: () => online,
@@ -172,6 +173,24 @@ describe("owner approval before a direct Hub turn", () => {
       expect(f.deliveries).toEqual([]);
     }
   });
+});
+
+it("holds new questions before any agent hand-off until the sharing policy is saved", async () => {
+  let missing = true;
+  const f = fixture({ sharingPolicyMissing: () => missing });
+  f.publish();
+  const a = f.question(), b = f.question("Second question");
+  await f.admission.admit(a);
+  await f.admission.admit(b);
+  await tick(); await tick();
+  expect(f.deliveries).toHaveLength(0);
+  expect(f.authorize.mock.calls.some(([r]) => r.phase === "begin")).toBe(false);
+  missing = false;
+  f.rep.pump();
+  await until(() => f.handed.length === 2, "both admitted questions delivered");
+  f.rep.pump();
+  await tick();
+  expect(f.handed).toEqual([true, true]);
 });
 
 describe("M-3632 a Hub that could not answer before input", () => {
