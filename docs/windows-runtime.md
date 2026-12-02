@@ -12,7 +12,7 @@ Install Windows Node.js and sign in to the supported CLI as the Windows user who
 
 ## Connect a different PC
 
-Install Windows Node.js 22.14 or later on the target PC before using either installation method.
+Install a supported Node.js version for Windows (22.14 or later in 22.x, 23.6 or later in 23.x, or 24 and later) on the target PC before using either installation method.
 
 1. In **Settings → Runtime**, allow other Windows computers to pair, then choose **Connect a computer**. Enter the Fleet's HTTPS address as the other PC can reach it. A loopback HTTP address is suitable only with a local tunnel on that PC.
 2. On the **Windows (PowerShell)** tab, copy the one-time install command. Run it as the Windows user who owns the CLIs. The command checks the installer hash and uses a short-lived, single-use token to connect immediately. Keep the whole command private.

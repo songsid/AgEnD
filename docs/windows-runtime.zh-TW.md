@@ -12,7 +12,7 @@
 
 ## 連接另一台電腦
 
-無論使用 PowerShell 或 ZIP，請先在要連接的電腦安裝 Windows 版 Node.js 22.14 或更新版本。
+無論使用 PowerShell 或 ZIP，請先在要連接的電腦安裝 支援的 Windows 版 Node.js（22.x 需為 22.14 以上，23.x 需為 23.6 以上，或使用 24 以上版本）。
 
 1. 在「設定 → Runtime」開啟「允許其他 Windows 電腦配對」，按「連接電腦」。請填入另一台電腦能連到的 Fleet HTTPS 位址。若使用該電腦上的本機通道，才可填回送 HTTP 位址。
 2. 在「Windows（PowerShell）」分頁複製一次性安裝指令，以已登入 CLI 的 Windows 使用者執行。指令會檢查安裝腳本的雜湊，並透過短效且限用一次的 token 直接連線。請妥善保管整行指令。
