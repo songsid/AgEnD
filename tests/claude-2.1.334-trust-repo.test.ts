@@ -11,13 +11,23 @@
  * home, a scratch `git init` repository, launched in <repo>/pkg/sub at 160 and 40 columns and at the root (the control),
  * and with `projects[<sub>]` or `projects[<root>]` pre-trusted as preTrust() writes it.
  */
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCodeBackend, claudeTrustDialogState, claudeTrustRepositoryScope } from "../src/backend/claude-code.js";
+import { Daemon } from "../src/daemon.js";
+import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
+import { setLocale } from "../src/locale.js";
+
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), "agend-4735-")); dirs.push(d); return d; };
+afterEach(() => { vi.useRealTimers(); setLocale("en"); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 const pane = (name: string, v = "2.1.334") => readFileSync(new URL(`./fixtures/claude-${v}-${name}.pane.txt`, import.meta.url), "utf8");
 const backend = new ClaudeCodeBackend("/tmp/agend-claude-2.1.334-fixture");
-type Dialog = { pattern: RegExp; isActive?: (pane: string) => boolean; description: string; keys?: string[]; holdOnly?: boolean; blocksDelivery?: boolean; remoteCard?: unknown };
+type Dialog = { pattern: RegExp; isActive?: (pane: string) => boolean; description: string; keys?: string[]; holdOnly?: boolean; blocksDelivery?: boolean; remoteCard?: unknown; parkedAdvice?: string };
 const tables = () => [["startup", backend.getStartupDialogs()], ["runtime", backend.getRuntimeDialogs()]] as Array<[string, Dialog[]]>;
 /** The first entry of each table that acts on a pane (the order the watchers use), or null. */
 const first = (p: string) => tables().map(([name, t]) => [name, t.find(d => d.isActive ? d.isActive(p) : d.pattern.test(p)) ?? null] as const);
@@ -43,7 +53,7 @@ describe("Claude Code 2.1.334: the trust dialog in a subfolder of a git reposito
     expect(claudeTrustDialogState(pane("trust-repo-subfolder-cursor-accept")).cursor).toBe("accept");
   });
 
-  it("an unapproved repository is held for a person in both tables, at both widths and either cursor: no key, delivery blocked, a dashboard card", () => {
+  it("an unapproved repository is held for a person in both tables, at both widths and either cursor: no key, delivery blocked, the terminal notice", () => {
     for (const [label, name] of Object.entries(repoPanes)) {
       const p = pane(name);
       expect(answer(p), label).toEqual(["hold", "hold"]);
@@ -51,7 +61,10 @@ describe("Claude Code 2.1.334: the trust dialog in a subfolder of a git reposito
         expect(d!.description, `${label} ${table}`).toMatch(/^Claude workspace trust dialog — for a whole git repository — holding for a person/);
         expect(d!.keys, `${label} ${table}`).toEqual([]);
         expect(d!.blocksDelivery, `${label} ${table}`).toBe(true);
-        expect(typeof d!.remoteCard, `${label} ${table}`).toBe("function");
+        // #4735 review P2: its rows are unnumbered, so no dashboard card can offer it — none is advertised; the parked
+        // notice (below) is the recovery surface.
+        expect(d!.remoteCard, `${label} ${table}`).toBeUndefined();
+        expect(d!.parkedAdvice, `${label} ${table}`).toBe("claude-repo-trust");
       }
       // No entry of either table would send a key to it.
       for (const [table, t] of tables()) {
@@ -93,5 +106,71 @@ describe("Claude Code 2.1.334: the trust dialog in a subfolder of a git reposito
     for (const row of ["Yes, I trust this folder and its repository and more", "Yes, I trust this repository", "Yes, I trust this folder and its repo"]) {
       expect(claudeTrustDialogState(p.replace("Yes, I trust this folder and its repository", row)).active, row).toBe(false);
     }
+  });
+
+  describe("#4735 review P2: the recovery surface — what a person is told, in the real Daemon and its notice", () => {
+    function makeDaemon(initial: string) {
+      const dir = tmp();
+      writeFileSync(join(dir, "window-id"), "@9");
+      const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+      const daemon = new Daemon("claude-4735", {
+        working_directory: "/tmp", backend: "claude-code",
+        restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
+        context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
+        hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
+        log_level: "silent",
+      } as any, dir, false, new ClaudeCodeBackend(dir), undefined, { child: () => logger } as any) as any;
+      const tmux = {
+        capturePane: vi.fn(async () => initial), isWindowAlive: vi.fn(async () => true),
+        sendSpecialKey: vi.fn(async () => true), sendKeys: vi.fn(async () => true),
+        pasteText: vi.fn(async () => true), pasteBuffer: vi.fn(async () => true),
+        getWindowId: () => "@9", getLastPasteError: () => null, isLastPasteFailureRecoverable: () => true, getLastSendSpecialKeyError: () => null,
+      };
+      daemon.tmux = tmux;
+      daemon.isPaneIdleForDelivery = vi.fn(() => true);
+      const parked: any[] = [], cards: any[] = [];
+      daemon.on("dialog_parked", (e: any) => parked.push(e));
+      daemon.on("remote_card", (e: any) => cards.push(e));
+      return { daemon, tmux, parked, cards };
+    }
+
+    it.each(Object.entries(repoPanes))("%s: no key, no card; after the grace one parked notice carries the repository advice", async (_label, name) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+      const { daemon, tmux, parked, cards } = makeDaemon(pane(name));
+      daemon.startErrorMonitor();
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(tmux.sendKeys).not.toHaveBeenCalled();
+      expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
+      expect(tmux.pasteText).not.toHaveBeenCalled();
+      expect(cards).toEqual([]);
+      expect(parked).toEqual([expect.objectContaining({ holdOnly: true, advice: "claude-repo-trust",
+        description: expect.stringMatching(/^Claude workspace trust dialog — for a whole git repository/) })]);
+      daemon.freezeRuntimeMonitors();
+    });
+
+    function lifecycle() {
+      const notifyInstanceTopic = vi.fn();
+      const ctx = {
+        fleetConfig: { instances: { worker: { backend: "claude-code" } }, defaults: {} },
+        logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: null, isPlannedRestart: () => false, notifyInstanceTopic,
+        webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
+        getInstanceDir: (n: string) => `/nonexistent/${n}`,
+      } as unknown as LifecycleContext;
+      const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn() });
+      new InstanceLifecycle(ctx).attachIncidentHandlers("worker", daemon as any);
+      return { daemon, text: () => String(notifyInstanceTopic.mock.calls.at(-1)?.[1] ?? "") };
+    }
+
+    it.each([
+      ["en", /whole git repository/, /entire repository/, /pane on the host/, /No, exit/, /no dashboard button/],
+      ["zh-TW", /整個 git 儲存庫/, /信任整個儲存庫/, /主機上它的窗格/, /No, exit/, /儀表板上沒有對應的按鈕/],
+    ] as const)("%s: the notice says what accepting means, that AgEnD will not answer, and where to choose — not 'not recognised'", (lang, ...want) => {
+      setLocale(lang);
+      const d = (backend.getRuntimeDialogs() as Dialog[]).find(x => x.parkedAdvice === "claude-repo-trust")!;
+      const { daemon, text } = lifecycle();
+      daemon.emit("dialog_parked", { name: "worker", description: d.description, holdOnly: true, advice: d.parkedAdvice });
+      for (const re of want) expect(text()).toMatch(re);
+      expect(text()).not.toMatch(/does NOT recognise|認不準/);
+    });
   });
 });

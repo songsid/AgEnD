@@ -1139,7 +1139,7 @@ const claudeSelectionCard = (pane: string) => selectionCard(pane, "Claude Code")
 function claudeConfirmDialogEntries(
   pattern: RegExp,
   name: string,
-  known: Array<{ isActive: (pane: string) => boolean; keys: string[]; what: string; hold?: boolean }>,
+  known: Array<{ isActive: (pane: string) => boolean; keys: string[]; what: string; hold?: "claude-repo-trust" }>,
   unknown: (pane: string) => boolean,
 ): StartupDialog[] {
   return [
@@ -1150,7 +1150,7 @@ function claudeConfirmDialogEntries(
       description: `${name} — ${k.what}`,
       blocksDelivery: true,
       inputBlocked: true,
-      ...(k.hold ? { holdOnly: true, remoteCard: claudeSelectionCard } : {}),
+      ...(k.hold ? { holdOnly: true, parkedAdvice: k.hold } : {}),
     })),
     {
       pattern,
@@ -1169,7 +1169,9 @@ const CLAUDE_TRUST_ENTRIES = [
   { isActive: trustOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
   { isActive: trustOnContinue, keys: ["Enter"], what: "continue without the folder's extra permissions" },
   { isActive: trustOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
-  { isActive: trustRepository, keys: [], hold: true, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
+  // Terminal-only: its rows are unnumbered, so no dashboard question card can offer it (selectionCard needs numbered
+  // options); the parked notice says what accepting means and where to choose (parkedAdvice).
+  { isActive: trustRepository, keys: [], hold: "claude-repo-trust" as const, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
 ];
 const CLAUDE_BYPASS_ENTRIES = [
   { isActive: bypassOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I accept'" },
