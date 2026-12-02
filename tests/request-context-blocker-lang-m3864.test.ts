@@ -21,7 +21,7 @@ describe("M-3864 R3: the turn-on's blockers name their agents", () => {
     setLang("en");
     const p = page();
     await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, blockers: [working] }, onCheck: () => {} }));
-    expect(p.root.textContent).toContain("Turning this on has to wait for these first:");
+    expect(p.root.textContent).toContain("Turning this on waits for these first:");
     expect(p.root.textContent).toContain("Wait for them to finish, or restart an agent that stays busy.");
     await p.unmount();
     await p.mount(h(RequestContextBlocked, { state: { phase: "blocked", attempted: false, everActivated: false, blockers: [{ id: "legacy-pending", kind: "legacy", labels: ["R1"], action: "inspect" }, working] }, onCheck: () => {} }));
