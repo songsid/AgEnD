@@ -7171,9 +7171,6 @@ export class Daemon extends EventEmitter {
   }
 
   private applyInstanceStateSnapshot(snapshot: InstanceStateSnapshot, pane?: string): void {
-    // A refused send returns Claude to its ready prompt. Preserve pending work and
-    // the armed turn (including the original input) until the operator repairs the session.
-    if (this.claudeSessionIssue()) return;
     const previous = this.instanceState;
     // A live safety menu owns stdin.  It may still contain Claude's persistent
     // `❯` ready marker, but that is not an idle turn and must not clear pending
@@ -7245,7 +7242,9 @@ export class Daemon extends EventEmitter {
     // Only a transition back to idle completes pending work. Repeated idle
     // observations between enqueue and paste must not clear a newer inbound.
     if (snapshot.state === "idle" && previous !== "idle") {
-      const acceptedIdle = this.pendingWork.recordIdle(snapshot.observedAt);
+      // Claude can return to idle without having sent the input. Publish the real pane state
+      // while keeping that input pending for the operator.
+      const acceptedIdle = !this.claudeSessionIssue() && this.pendingWork.recordIdle(snapshot.observedAt);
       // The turn is over. A transcript can end on a tool_use with no matching
       // tool_result (interrupted, crashed, cancelled), which would otherwise leave
       // the last tool pinned to the progress line for the rest of the session.
@@ -7308,7 +7307,7 @@ export class Daemon extends EventEmitter {
     // fleet just woke for queued work, or one with a submission in flight, must
     // not be put back to sleep before that work reaches it. The auth-deferred
     // pause above and operator pauses never consult it.
-    if (!this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
+    if (!this.claudeSessionIssue() && !this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
       && !this.workLeaseActive()) {
       this.pauseRequested = true;
       this.emit("auto_pause_requested", { name: this.name, idleSince: snapshot.stateChangedAt, reason: "idle" satisfies PauseReason });

@@ -34,7 +34,8 @@ about.
 If Claude refuses a resumed session because it belongs to another AI account,
 Needs you shows the refusal. Start a fresh session on the current account or
 switch back to the account that started the conversation, then resend the
-original message from chat.
+original message from chat. If you switched accounts inside Claude’s terminal,
+restart the agent before resending.
 
 ## Is a profile already set up?
 

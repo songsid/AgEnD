@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { IN_FLIGHT_TURN_FILE, writeInFlightTurnMarker } from "../src/turn-resume.js";
 import { Daemon } from "../src/daemon.js";
 
 // User-visible diagnostics and native error fields from the 2.1.332 / 2.1.333 binaries.
@@ -25,7 +26,7 @@ function setup() {
   const row = (text: string) => ({ type: "assistant", sessionId, isSidechain: false, isApiErrorMessage: true,
     error: "invalid_request", apiError: "stored_login_refused", timestamp: new Date(at).toISOString(),
     message: { role: "assistant", content: [{ type: "text", text }] } });
-  return { d, monitor, row, at };
+  return { d, monitor, row, at, dir };
 }
 
 it.each([old, ...[ordinary, fixed].flatMap(body => [prefix + body + ".", prefix + body + copy])])(
@@ -34,14 +35,17 @@ it.each([old, ...[ordinary, fixed].flatMap(body => [prefix + body + ".", prefix 
     d.turnReplyGuard.arm({ chatId: "test", deliveredText: "original message", deliveredAt: at }, at);
     monitor.processEntry(row(text));
     expect(d.claudeSessionIssue()).toEqual({ since: at });
-    d.applyInstanceStateSnapshot({ state: "idle", observedAt: at + 60000 });
+    d.instanceState = "working";
+    d.applyInstanceStateSnapshot({ state: "idle", observedAt: at + 60000, stateChangedAt: at, unchangedForMs: 60000 });
+    expect(d.getInstanceState()).toBe("idle");
+    expect(d.acceptedInstanceSnapshot.state).toBe("idle");
     d.maybeProxyReplyOnTurnEnd();
     expect(d.turnReplyGuard.snapshot()?.target.deliveredText).toBe("original message");
     expect(d.pendingWork.hasPendingWork()).toBe(true);
     const verdict = { reached: false, durableAttempt: true };
     expect(d.refuseBlockedDelivery(verdict)).toBe(true);
     expect(verdict).toMatchObject({ phase: "pre-write", proof: "claude-session-refused" });
-    expect(d.notAcceptingReason()).toContain("switch back");
+    expect(d.notAcceptingReason()).toContain("restart the agent before resending");
     monitor.emit("model_context", "original");
     expect(d.claudeSessionIssue()).toEqual({ since: at });
     monitor.emit("model_context", "fresh");
@@ -60,4 +64,14 @@ it("ignores conversation quotes, unrelated diagnostics, subagents, history and a
   d.transcriptMonitor = d.buildTranscriptMonitor(null);
   monitor.processEntry(row(old));
   expect(d.claudeSessionIssue()).toBeNull();
+});
+
+
+it("removes the on-disk continuation marker when Claude refuses the send", () => {
+  const { monitor, row, at, dir } = setup();
+  const path = join(dir, IN_FLIGHT_TURN_FILE);
+  writeInFlightTurnMarker(dir, { version: 1, chatId: "test", backend: "claude-code", cwd: dir, armedAt: at, before: null });
+  expect(existsSync(path)).toBe(true);
+  monitor.processEntry(row(old));
+  expect(existsSync(path)).toBe(false);
 });
