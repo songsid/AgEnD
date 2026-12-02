@@ -855,6 +855,27 @@ describe("M-4041: /update now posts only its progress; /update still posts the c
     } finally { await f.stop(); }
   });
 
+  // M-4042 (Fable on #4681): the 30 s timer alone would also let the card go, but late; the run's start lets it go at once.
+  it("the run's start lets the held card go at once, not after the 30 s fallback", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      offer(f, "2.3.5-beta.3"); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      vi.spyOn(f.fm, "checkUpdateNow").mockImplementation(async () => { f.fm.recordUpdateCheck("2.3.5-beta.2", { target: "2.3.5-beta.4", fromChannel: true }); return { ok: true }; });
+      await f.fm.refreshUpdateOffer({ forRun: true });
+      await vi.advanceTimersByTimeAsync(100);
+      expect([g.alerts.length, g.edits.length, g.retired.length]).toEqual([1, 0, 0]);   // held while the run is launched
+      f.fm.beginUpdateRun();
+      await vi.advanceTimersByTimeAsync(100);                              // far inside the 30 s fallback
+      expect(g.retired).toEqual(["Updating to 2.3.5-beta.4…"]);            // the card says the run now
+      expect(g.alerts).toHaveLength(1);                                    // and the newer offer is never posted under it
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect([g.alerts.length, g.retired.length]).toEqual([1, 1]);         // the fallback adds nothing later
+    } finally { vi.useRealTimers(); await f.stop(); }
+  });
+
   it("a run that never starts lets the card go by itself", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     setLocale("en");
