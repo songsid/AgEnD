@@ -140,6 +140,11 @@ describe("M-3965: the card's lines and buttons",()=>{
   expect(requestContextBlockerLines(busyBlocker).slice(1)).toEqual(["已暫停：Napper（可喚醒，或停止）。","意外停止：Fallen（可再次啟動，或停止）。",
    "Stale：上一段對話已有一段時間無法確認是否結束。重新啟動會結束可能仍在進行的對話，不會重送任何訊息。"]);
   setLang("en");
+  // Prism on #4642: a stopped ClassicBot room is offered Restart only; its line says so (wording: the leader, 12/2).
+  const room={...busyBlocker,agents:[{id:"cove",label:"Cove Room",reasons:["not-running"],actions:["restart"]}]};
+  expect(requestContextBlockerLines(room)).toEqual(["Cove Room (a ClassicBot room) isn't running. Restart brings it back."]);
+  setLang("zh-TW");expect(requestContextBlockerLines(room)).toEqual(["Cove Room（ClassicBot 房間）沒有在執行，按「重新啟動」就會恢復。"]);
+  setLang("en");
  });
  it("only someone who may change the card sees the buttons",async()=>{
   setLang("en");const p=page();

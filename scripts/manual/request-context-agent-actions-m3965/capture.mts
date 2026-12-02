@@ -105,7 +105,7 @@ try{
     for(const label of [en(c,"Wake Ember","喚醒 Ember"),en(c,"Stop Ember","停止 Ember"),en(c,"Start Flint","啟動 Flint"),en(c,"Stop Flint","停止 Flint"),en(c,"Restart Harbor","重新啟動 Harbor"),en(c,"Restart Cove Room","重新啟動 Cove Room")])
      check(`${tag}: ${label}`,await card.getByRole("button",{name:label,exact:true}).count()===1);
     check(`${tag}: no Start, Stop or Wake for the room`,await card.getByRole("button",{name:/Cove/}).count()===1);
-    check(`${tag}: the room's line`,await card.getByText(en(c,"Cove Room (a ClassicBot room) isn't running. Restart it to start it again.","Cove Room（ClassicBot 房間）沒有在執行。重新啟動它就會恢復。"),{exact:true}).count()===1);
+    check(`${tag}: the room's line`,await card.getByText(en(c,"Cove Room (a ClassicBot room) isn't running. Restart brings it back.","Cove Room（ClassicBot 房間）沒有在執行，按「重新啟動」就會恢復。"),{exact:true}).count()===1);
     check(`${tag}: no button for the agent that is replying`,await card.getByRole("button",{name:/Atlas/}).count()===0);
     const shown=await card.locator(".request-context-agent-list button").evaluateAll((els:any[])=>els.map(e=>e.textContent.trim()));
     check(`${tag}: the buttons show the verb only (user 12/2)`,JSON.stringify(shown)===JSON.stringify(c.lang==="en"?["Wake","Stop","Start","Stop","Restart","Restart"]:["喚醒","停止","啟動","停止","重新啟動","重新啟動"]));

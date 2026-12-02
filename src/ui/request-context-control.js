@@ -41,7 +41,7 @@ register("requestContextControl", {
     "agent-wake-name": "Wake {0}", "agent-start-name": "Start {0}", "agent-restart-name": "Restart {0}", "agent-stop-name": "Stop {0}",
     agentStopTitle: "Stop {0}?", agentStopBody: "It stays stopped until someone starts it, and turning this on no longer waits for it.",
     agentRestartTitle: "Restart {0}?", agentRestartBody: "A turn that may still be running is ended. Its conversation is kept, and nothing is resent.",
-    roomRestart: "{0} (a ClassicBot room) isn't running. Restart it to start it again.",
+    roomRestart: "{0} (a ClassicBot room) isn't running. Restart brings it back.",
     agentRestartRoomBody: "It starts again, and its conversation is kept.",
     agentWithdrawn: "Nothing was done: {0}'s status changed, and this is no longer offered.",
     agentFailed: "That didn't work: {0}", floor: "You can no longer downgrade to older AgEnD versions.",
@@ -91,7 +91,7 @@ register("requestContextControl", {
     "agent-wake-name": "喚醒 {0}", "agent-start-name": "啟動 {0}", "agent-restart-name": "重新啟動 {0}", "agent-stop-name": "停止 {0}",
     agentStopTitle: "停止 {0}？", agentStopBody: "它會保持停止，直到有人再啟動它；開啟時也不會再等它。",
     agentRestartTitle: "重新啟動 {0}？", agentRestartBody: "可能仍在進行的對話會被結束。對話紀錄會保留，不會重送任何訊息。",
-    roomRestart: "{0}（ClassicBot 房間）沒有在執行。重新啟動它就會恢復。",
+    roomRestart: "{0}（ClassicBot 房間）沒有在執行，按「重新啟動」就會恢復。",
     agentRestartRoomBody: "它會重新啟動，對話紀錄會保留。",
     agentWithdrawn: "沒有執行：{0} 的狀態已改變，這個動作已不再提供。",
     agentFailed: "沒有成功：{0}", floor: "已不能再降回舊版 AgEnD。",
@@ -151,7 +151,9 @@ function requestContextBusyLines(blocker, { rows = false } = {}) {
   // rows: the agents with a way out get their own row (their line and buttons), so they are left out here.
   const agents = (blocker.agents || []).filter(agent => !rows || !agent.actions?.length), names = (list) => list.map(agent => agent.label).join(separator);
   const paused = agents.filter(agent => stopped(agent) && agentHas(agent, "wake")), crashed = agents.filter(agent => stopped(agent) && agentHas(agent, "start"));
-  const idle = agents.filter(agent => stopped(agent) && !paused.includes(agent) && !crashed.includes(agent));
+  // Prism on #4642: a stopped ClassicBot room is offered Restart only, so its line never says Start or Stop (one line each).
+  const rooms = agents.filter(agent => stopped(agent) && !paused.includes(agent) && !crashed.includes(agent) && agentHas(agent, "restart"));
+  const idle = agents.filter(agent => stopped(agent) && !paused.includes(agent) && !crashed.includes(agent) && !rooms.includes(agent));
   const unconfirmed = agents.filter(agent => !stopped(agent) && agentHas(agent, "restart"));
   const working = agents.filter(agent => !stopped(agent) && !unconfirmed.includes(agent));
   const lines = [];
@@ -159,6 +161,7 @@ function requestContextBusyLines(blocker, { rows = false } = {}) {
     ? `${agent.label}${zh ? "（" : " ("}${agent.reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(separator)}${zh ? "）" : ")"}` : agent.label).join(separator)));
   if (paused.length) lines.push(requestContextControlText("paused", names(paused)));
   if (crashed.length) lines.push(requestContextControlText("crashed", names(crashed)));
+  for (const room of rooms) lines.push(requestContextControlText("roomRestart", room.label));
   if (idle.length) lines.push(requestContextControlText("notRunning", names(idle)));
   if (unconfirmed.length) lines.push(requestContextControlText("unconfirmedEnd", names(unconfirmed)));
   return lines;
