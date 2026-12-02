@@ -72,13 +72,17 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     daemon.backend = Object.assign(Object.create(CodexBackend.prototype), { isolatedCodexHome: root,
       codexTranscriptLocation: daemon.backend.codexTranscriptLocation });
     const mode = vi.fn().mockResolvedValue(true);
-    daemon.tmux = { paneInMode: mode, capturePane: async () => pane };
+    const capture = vi.fn(async () => pane);
+    daemon.tmux = { paneInMode: mode, capturePane: capture };
     daemon.instanceStateMonitorActive = true;
     daemon.instanceStateMachine = {};
     daemon.observeInteractionPane = () => false;
     await daemon.captureAndEvaluateInstanceState("initial");
     expect((await monitor.reconciliationCheckpoint())?.path).toBe(path);
     mode.mockResolvedValue(false);
+    capture.mockResolvedValueOnce(pane).mockResolvedValueOnce(pane.replace(nextId, id));
+    await daemon.captureAndEvaluateInstanceState("initial");
+    expect((await monitor.reconciliationCheckpoint())?.path).toBe(path);
     await daemon.captureAndEvaluateInstanceState("initial");
     expect((await monitor.reconciliationCheckpoint())?.path).toBe(next);
     await monitor.pollIncrement();
@@ -94,8 +98,20 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()?.model).toBe("claude-haiku-5-5");
     expect(toolUse).toHaveBeenCalledWith("example", {});
+    // Codex may show the next thread in the pane before writing its first rollout.
+    const delayedId = "01a03758-0000-4000-8000-000000000004";
+    capture.mockResolvedValue(pane.replace(nextId, delayedId));
+    await daemon.captureAndEvaluateInstanceState("initial");
+    expect(monitor.pinnedCodexThread()).toBe(delayedId);
+    expect(await monitor.reconciliationCheckpoint()).toBeNull();
+    const delayed = join(day, `rollout-${delayedId}.jsonl`);
+    writeFileSync(delayed, meta(delayedId));
+    events(delayed, { type: "task_complete", last_agent_message: "first answer" });
+    await monitor.pollIncrement();
+    expect(monitor.currentPath()).toBe(delayed);
+    expect(daemon.codexModelIssue()).toBeNull();
     daemon.spawnGeneration++;
-    events(next, refused);
+    events(delayed, refused);
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toBeNull();
   } finally { monitor.stop(); }
