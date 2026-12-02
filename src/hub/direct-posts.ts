@@ -24,7 +24,8 @@ export function directPostsAvailable(db: Database.Database): boolean { return !!
 export function nextDirectSequence(db: Database.Database, room: string): number {
   const q=(db.prepare("SELECT MAX(sequence) AS n FROM hub_messages WHERE room_id=?").get(room) as {n:number|null}).n??0;
   const p=directPostsAvailable(db)?(db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_posts WHERE room_id=?").get(room) as {n:number|null}).n??0:0;
-  return Math.max(q,p)+1;
+  const reopened = db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_reopens WHERE room_id=?").get(room) as { n: number | null };
+  return Math.max(q,p,reopened.n ?? 0)+1;
 }
 export interface DirectPostRow {id:string;room_id:string;sequence:number;content_ref:string;created_at:number;exposure_id:string;owner:string;fleet_id:string;exposure_revision:number;operation_id:string;digest:string;duplicate_digest:string}
 export class HubDirectPosts {
@@ -40,7 +41,7 @@ export class HubDirectPosts {
   }
   async rooms(exposureId:string,link:HubLinkContext):Promise<{id:string;name:string;kind:"direct"}[]> {
     const rows=this.core.atomic(db=>db.prepare(`SELECT r.id,r.asker,r.grant_id FROM hub_rooms r JOIN hub_exposures e ON e.id=r.exposure_id
-      WHERE r.exposure_id=? AND e.owner=? AND e.fleet_id=? AND r.owner_at_creation=e.owner AND r.state='active' AND EXISTS(SELECT 1 FROM hub_messages m WHERE m.room_id=r.id) ORDER BY r.created_at DESC LIMIT 201`).all(exposureId,personKeyString(link.owner),link.fleetId) as {id:string;asker:string;grant_id:string}[]);
+      WHERE r.exposure_id=? AND e.owner=? AND e.fleet_id=? AND r.owner_at_creation=e.owner AND r.state='active' AND EXISTS(SELECT 1 FROM hub_messages m WHERE m.room_id=r.id AND m.grant_id=r.grant_id) ORDER BY r.created_at DESC LIMIT 201`).all(exposureId,personKeyString(link.owner),link.fleetId) as {id:string;asker:string;grant_id:string}[]);
     const out:{id:string;name:string;kind:"direct"}[]=[];
     for(const r of rows){try{
       if(!await this.core.eligible(personFromString(r.asker)))continue;
@@ -73,13 +74,13 @@ export class HubDirectPosts {
     let added=false;
     const result=this.core.atomic((db,tx):HubRoomPostResult=>{
       permit.assertCurrent();if(!current())throw new HubProtocolError("stale");
-      const e=owned(),r=db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room.id) as {state:string};
+      const e=owned(),r=db.prepare("SELECT state,grant_id FROM hub_rooms WHERE id=?").get(room.id) as {state:string;grant_id:string};
       if(e.revision!==source.revision||e.state!=="published"||e.frozen_through>=e.revision)return refuse("revoked","This agent's sharing changed; its owner needs to share it again.");
       if(e.sharing_paused)return refuse("denied","The owner paused this agent's sharing.");
-      if(r.state!=="active")return refuse("revoked","This one-to-one chat is closed.");
+      if(r.state!=="active"||r.grant_id!==room.grant_id)return refuse("revoked","This one-to-one chat is closed.");
       const g=readGrant(db,room.grant_id);
       if(!g||!grantApplies(grantOf(g),exposureOf(e),personFromString(room.asker),this.core.now(),permit.grant))return refuse("revoked","The person is no longer allowed to ask this agent, or their permission expired.");
-      if(!db.prepare("SELECT 1 FROM hub_messages WHERE room_id=? LIMIT 1").get(room.id))return refuse("not-found","The person must ask this agent in this chat first.");
+      if(!db.prepare("SELECT 1 FROM hub_messages WHERE room_id=? AND grant_id=? LIMIT 1").get(room.id,room.grant_id))return refuse("not-found","The person must ask this agent in this chat first.");
       if(this.muted(room.id))return refuse("denied","The person turned off this agent's own messages in this chat.");
       const old=db.prepare("SELECT * FROM hub_direct_posts WHERE exposure_id=? AND operation_id=?").get(e.id,body.idempotencyKey) as DirectPostRow|undefined;
       if(old){if(old.digest!==digest||old.exposure_revision!==e.revision||old.owner!==e.owner||old.fleet_id!==link.fleetId)return refuse("conflict","This operation already names a different message.");return {ok:true,roomId:room.id,messageId:old.id,at:old.created_at,message:`Delivered to ${personName}.`};}

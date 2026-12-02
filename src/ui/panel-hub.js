@@ -1,3 +1,4 @@
+import { regrantText } from "./hub-direct-regrant-strings.js";
 import { IntroNotice, introNoticeOffered } from "./hub-intro-notice.js";
 import { AgentIntroEditor, hi } from "./hub-agent-intro.js";
 import {hp,personalAgentQuestionHint} from "./hub-personal-agent-strings.js";
@@ -816,7 +817,12 @@ function HubRoomLoading({ error } = {}) {
 /** The thread's words are the fleet chat's; its delivery marks say the Hub's stages. */
 const threadT = (key, ...a) => (key.startsWith("chat.tick_") ? hc(key.slice(5), ...a) : t(key, ...a));
 const REASONS = { "share-needs-reshare": "reason_reshare", expired: "reason_expired", revoked: "reason_revoked", frozen: "reason_frozen", withdrawn: "reason_withdrawn" };
-const reasonText = (code, stage, agent) => (code==="finished-without-answer"?hc("finishedNoReply",agent||""):stage === "uncertain" ? hc("uncertain") : hc("notAnswered", hc(REASONS[code] || "reason_unknown")));
+export function reasonText(code, stage, agent) {
+  if (code === "direct-reopened") return regrantText("reopened");
+  if (code === "access-ended") return regrantText("ended");
+  if (code === "finished-without-answer") return hc("finishedNoReply", agent || "");
+  return stage === "uncertain" ? hc("uncertain") : hc("notAnswered", hc(REASONS[code] || "reason_unknown"));
+}
 async function copyText(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
 
 /** One room: its header, the thread, what blocks asking, the working line and the composer; the panel beside it. */

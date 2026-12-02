@@ -1,3 +1,4 @@
+import { reopenDirectRoom } from "./direct-room-regrant.js";
 import { roomDiscoverySupported, roomDiscoverySnapshot, roomFindable } from "./room-agent-discovery-model.js";
 import { carryLapsePermissions, catalogLapse, consumeLapse, hasLapse, HUB_LAPSE_CARRY } from "./lapse-carry.js";
 import { settleSharingWithdrawal, type SharingSettlement } from "./sharing-withdrawal.js";
@@ -457,10 +458,13 @@ export class HubCatalogService {
       const grant: HubGrant = { id: randomUUID(), revision: 1, owner, exposureId: exposure.id, exposureRevision: exposure.revision,
         approvedBy: owner, approvedAt: now, subject, ...(selected.label ? { subjectLabel: selected.label } : {}), permissions: [...PERMISSIONS],
         startsAt: now, expiresAt: now + input.days * 86_400_000, state: "active" };
-      for (const g of db.prepare("SELECT id FROM hub_grants WHERE exposure_id=? AND subject=? AND subject_kind=? AND state='active' AND exposure_revision=?").all(exposure.id, subjectId, subject.kind, exposure.revision) as { id: string }[])
+      for (const g of db.prepare("SELECT id FROM hub_grants WHERE exposure_id=? AND subject=? AND subject_kind=? AND state='active' AND exposure_revision=?").all(exposure.id, subjectId, subject.kind, exposure.revision) as { id: string }[]) {
         db.prepare("UPDATE hub_grants SET state='revoked', revision=revision+1 WHERE id=?").run(g.id);
+        db.prepare("UPDATE hub_rooms SET state='closed' WHERE grant_id=?").run(g.id);
+      }
       db.prepare(`INSERT INTO hub_grants(id, revision, owner, exposure_id, exposure_revision, approved_by, approved_at, subject, permissions, starts_at, expires_at, state, subject_kind, subject_label)
         VALUES(?,?,?,?,?,?,?,?,?,?,?, 'active',?,?)`).run(grant.id, 1, me, exposure.id, exposure.revision, me, now, subjectId, JSON.stringify(grant.permissions), grant.startsAt, grant.expiresAt, subject.kind, selected.label ?? "");
+      if (subject.kind === "person") reopenDirectRoom(db, grant.id, now);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.created", result: "completed",
         fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: owner, grantId: grant.id, grantRevision: 1 });
       return grant;

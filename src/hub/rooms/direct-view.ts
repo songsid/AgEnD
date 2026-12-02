@@ -12,14 +12,16 @@ export function directRoomView(room: HubRoomListItem, presence: "idle" | "workin
     agent: { ...intro, ...(room.answerOnly?{answerOnly:true}:{}), ...(room.agentKind?{agentKind:room.agentKind}:{}), exposureId: room.exposureId, owner: { name: room.ownerName }, presence, ...(reported ? { reported: true } : {}) } };
 }
 export function directMessages(room: HubRoomListItem, entries: readonly HubRoomEntryView[], askerName: string): RoomMessage[] {
-  return entries.flatMap(entry => {
+  return entries.flatMap<RoomMessage>(entry => {
     const base = { roomId: room.id, mentions: [] as string[] };
+    if(entry.reopened)return [{...base,id:entry.messageId,at:entry.receipt.at,author:{kind:"system" as const,id:"hub",name:""},system:{kind:"direct-reopened" as const,name:""},text:"Reopened"}];
     if(entry.ownPost)return [{...base,id:entry.messageId,at:entry.receipt.at,author:{kind:"agent" as const,id:room.exposureId,name:room.exposureName,owner:{name:room.ownerName}},text:entry.answer??"",...(entry.answerFiles?.length?{files:entry.answerFiles}:{})}];
     const question: RoomMessage = { ...base, id: entry.messageId, at: entry.askedAt ?? entry.receipt.at,
       author: { kind: "person", id: personKeyString(room.asker), name: askerName,...(entry.via?{via:{...entry.via,kind:"app" as const}}:{}) }, text: entry.question ?? "",
       stage: entry.receipt.stage === "answered" ? "answered" : ["queued", "delivered", "consumed"].includes(entry.receipt.stage) ? "working" : "not-answered",
       // M-3951: the stage its delivery mark shows. An agent that finished without replying had the question (its status line says so).
       receiptStage: entry.receipt.reasonCode === "finished-without-answer" ? "consumed" : entry.receipt.stage,
+      ...(entry.receipt.reasonCode === "access-ended" ? { reasonCode: "access-ended" as const } : {}),
       ...(entry.receipt.reasonCode === "owner-declined" ? { reasonCode: "owner-declined" as const } : {}),
       ...(entry.receipt.reasonCode === "share-needs-reshare" ? { reasonCode: "share-needs-reshare" as const } : {}),
       ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}), ...(entry.questionFiles?.length ? { files: entry.questionFiles } : {}) };
@@ -47,7 +49,8 @@ export function markDirectRead(core: HubCore, roomId: string, upTo: string): voi
   core.atomic(db => {
     const answer = upTo.endsWith(":answer"), id = upTo.replace(/:answer$/, "");
     const own=directPostsAvailable(db)?db.prepare("SELECT sequence FROM hub_direct_posts WHERE room_id=? AND id=?").get(roomId,id) as {sequence:number}|undefined:undefined;
-    const target = own??db.prepare("SELECT sequence,answer_id FROM hub_messages WHERE room_id=? AND id=?").get(roomId, id) as { sequence: number; answer_id: string | null } | undefined;
+    const marker = db.prepare("SELECT sequence FROM hub_direct_reopens WHERE room_id=? AND id=?").get(roomId,id) as {sequence:number}|undefined;
+    const target = marker??own??db.prepare("SELECT sequence,answer_id FROM hub_messages WHERE room_id=? AND id=?").get(roomId, id) as { sequence: number; answer_id: string | null } | undefined;
     if (!target || answer && !("answer_id" in target&&target.answer_id)) throw new HubProtocolError("not-found");
     if(directPostsAvailable(db))db.prepare(`INSERT OR IGNORE INTO hub_direct_post_reads(post_id) SELECT id FROM hub_direct_posts WHERE room_id=? AND sequence${own||answer?"<=":"<"}?`).run(roomId,target.sequence);
     db.prepare(`INSERT INTO hub_direct_room_reads(room_id,message_id,answer_id)
