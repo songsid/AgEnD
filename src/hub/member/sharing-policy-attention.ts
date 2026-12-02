@@ -32,7 +32,7 @@ export interface PolicyHold {
 /** P2's open product-posted offer for an agent: where its buttons are. */
 export interface PolicyOffer {
   nonce: string;
-  /** P1's hold this offer belongs to, when P2 knows it. */
+  /** P1's hold this offer belongs to; an offer posted outside a hold has none and is never timed. */
   holdId?: string;
   messageId: string;
   adapterId: string;
@@ -152,7 +152,7 @@ export class SharingPolicyAttention {
       if (direct) {
         let fallback: PolicyFallback | null = null;
         try { fallback = this.deps.fallbackFor(hold.agent); } catch { fallback = null; }
-        if (fallback && fallback.choices.length && (fallback.holdId === undefined || fallback.holdId === hold.holdId)) item.fallback = fallback;
+        if (fallback && fallback.choices.length && fallback.holdId === hold.holdId) item.fallback = fallback;
       }
       return item;
     });
@@ -174,7 +174,7 @@ export class SharingPolicyAttention {
   private offerOf(hold: PolicyHold): PolicyOffer | null {
     let offer: PolicyOffer | null = null;
     try { offer = this.deps.offerFor(hold.agent); } catch { offer = null; }
-    return offer && (offer.holdId === undefined || offer.holdId === hold.holdId) ? offer : null;
+    return offer && offer.holdId === hold.holdId ? offer : null;
   }
 
   /** A new offer (or a re-offer) starts the 30 minutes again, counted from when it was posted; one reminder per offer. */

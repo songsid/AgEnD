@@ -149,6 +149,10 @@ describe("M-4097 P3: the 30-minute reminder", () => {
     other.offers.set("web-dev", offer({ holdId: "old-hold" }));
     other.w.reconcile();
     expect(other.live()).toHaveLength(0);
+    const outside = rig({ holds: [hold()] });
+    outside.offers.set("web-dev", offer({ holdId: undefined }));
+    outside.w.reconcile();
+    expect(outside.live()).toHaveLength(0);
   });
 
   it("the hold ending cancels the reminder", () => {
