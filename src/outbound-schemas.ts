@@ -633,10 +633,6 @@ const ForwardMessageIds = z.array(z.string().min(1).max(256).regex(/^[^\s\u0000-
   .max(16).refine(ids => new Set(ids).size === ids.length, "Each forwarded message ID must appear only once")
   .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
 
-const Steer = z.boolean().optional().describe(
-  "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
-);
-
 export const SendToInstanceArgs = z.object({
   detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   instance_name: NonEmptyString.describe(
@@ -644,7 +640,9 @@ export const SendToInstanceArgs = z.object({
   ),
   message: NonEmptyString.describe("The message to send to the target instance."),
   forwards: ForwardMessageIds,
-  steer: Steer,
+  steer: z.boolean().optional().describe(
+    "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
+  ),
   request_kind: z.enum(["query", "task", "report", "update"]).optional().describe(
     "Message intent.",
   ),
@@ -695,7 +693,9 @@ export const DelegateTaskArgs = z.object({
   target_instance: NonEmptyString.describe("Name of the instance to delegate to."),
   task: NonEmptyString.describe("Description of the task to perform."),
   forwards: ForwardMessageIds,
-  steer: Steer,
+  steer: z.boolean().optional().describe(
+    "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
+  ),
   success_criteria: z.string().optional()
     .describe("How the recipient should judge if the task is complete."),
   context: z.string().optional().describe("Optional background context for the task."),
