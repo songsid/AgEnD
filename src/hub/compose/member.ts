@@ -317,7 +317,7 @@ export function createMemberBinding(deps: {
   };
 }
 
-async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
+export async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
   if (link.current() && link.features.has(HUB_SHARING_WAIT_CAPABILITY))
     await link.send({ v: 1, type: "sharing-policy.wait", requestId, linkEpoch: link.linkEpoch, payload });
 }

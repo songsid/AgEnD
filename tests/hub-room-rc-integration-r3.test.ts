@@ -9,7 +9,8 @@ import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink, type RoomAnswer }
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 
-import { HUB_SHARING_WAIT_CAPABILITY, sendSharingPolicyWait } from "../src/hub/sharing-wait-model.js";
+import { sendSharingPolicyWait } from "../src/hub/compose/member.js";
+import { HUB_SHARING_WAIT_CAPABILITY } from "../src/hub/sharing-wait-model.js";
 import { OWNER_QUESTION_MIGRATION, OwnerQuestionDecisions, type OwnerQuestionGate } from "../src/hub/member/owner-question-decision.js";
 import { SHARING_POLICY_WAIT_MS } from "../src/hub/member/sharing-policy.js";
 
