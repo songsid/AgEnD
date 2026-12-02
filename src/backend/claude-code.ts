@@ -683,9 +683,23 @@ const TRUST_TITLE = /Accessing workspace:|Quick safety check: Is this a project 
 // "No, exit" normally; "No, continue without these permissions" when the folder
 // was already trusted but its repo config still asks for confirmation (backstop).
 const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without these permissions)[ \t]*$/;
-const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder[ \t]*$/;
+// 2.1.334 (M-4089): launched in a subfolder of a git repository (its root is not the launch folder; flag tengu_quiet_zebra,
+// default on), the row reads "Yes, I trust this folder and its repository" when it fits the width, else the short label.
+const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder(?: and its repository)?[ \t]*$/;
 export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
   claudeChoiceDialogState(pane, TRUST_TITLE, TRUST_DECLINE_ROW, TRUST_ACCEPT_ROW);
+// #4735 review: that dialog trusts the WHOLE repository ("Saying yes trusts that whole repository, including anything added
+// there later, and its settings can run commands"), at every width — narrow, it keeps the short label. preTrust() records
+// only the launch folder, so AgEnD never accepts that scope on its own: held for a person. (A launch folder or repository
+// root already trusted shows no dialog at all — captured on 2.1.334 — so there is no approved case to auto-answer.)
+// Read from the last dialog title down, with line wraps folded, so a narrow pane still matches and a quote above does not.
+const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository/;
+export const claudeTrustRepositoryScope = (pane: string): boolean => {
+  const lines = pane.split("\n");
+  let title = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (TRUST_TITLE.test(lines[i]!)) { title = i; break; }
+  return title >= 0 && TRUST_REPO_SCOPE.test(lines.slice(title).join(" ").replace(/\s+/g, " "));
+};
 
 const BYPASS_TITLE = /WARNING: Claude Code running in Bypass Permissions mode/;
 const BYPASS_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit)[ \t]*$/;
@@ -695,11 +709,14 @@ export const claudeBypassDialogState = (pane: string): ClaudeChoiceDialogState =
 
 // Down+Enter lands on the accepting row ONLY from the declining row; with the
 // cursor already on the accepting row a Down would wrap it back to "No, exit".
-const trustOnDecline = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "decline" && s.declineLabel === "No, exit"; };
+// Folder scope only: a repository-scope dialog is held (trustRepository below).
+const trustFolder = (pane: string): ClaudeChoiceDialogState | null => { const s = claudeTrustDialogState(pane); return s.active && !claudeTrustRepositoryScope(pane) ? s : null; };
+const trustOnDecline = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "decline" && s.declineLabel === "No, exit"; };
 // "No, continue without these permissions" keeps the existing trust and just
 // moves on — it is the safe, non-exiting answer, so a bare Enter is right.
-const trustOnContinue = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "decline" && s.declineLabel !== "No, exit"; };
-const trustOnAccept = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "accept"; };
+const trustOnContinue = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "decline" && s.declineLabel !== "No, exit"; };
+const trustOnAccept = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "accept"; };
+const trustRepository = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor !== "unknown" && claudeTrustRepositoryScope(pane); };
 const trustUnknown = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "unknown"; };
 const bypassOnDecline = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "decline"; };
 const bypassOnAccept = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "accept"; };
@@ -1122,7 +1139,7 @@ const claudeSelectionCard = (pane: string) => selectionCard(pane, "Claude Code")
 function claudeConfirmDialogEntries(
   pattern: RegExp,
   name: string,
-  known: Array<{ isActive: (pane: string) => boolean; keys: string[]; what: string }>,
+  known: Array<{ isActive: (pane: string) => boolean; keys: string[]; what: string; hold?: boolean }>,
   unknown: (pane: string) => boolean,
 ): StartupDialog[] {
   return [
@@ -1133,6 +1150,7 @@ function claudeConfirmDialogEntries(
       description: `${name} — ${k.what}`,
       blocksDelivery: true,
       inputBlocked: true,
+      ...(k.hold ? { holdOnly: true, remoteCard: claudeSelectionCard } : {}),
     })),
     {
       pattern,
@@ -1151,6 +1169,7 @@ const CLAUDE_TRUST_ENTRIES = [
   { isActive: trustOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
   { isActive: trustOnContinue, keys: ["Enter"], what: "continue without the folder's extra permissions" },
   { isActive: trustOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
+  { isActive: trustRepository, keys: [], hold: true, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
 ];
 const CLAUDE_BYPASS_ENTRIES = [
   { isActive: bypassOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I accept'" },
