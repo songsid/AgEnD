@@ -106,10 +106,12 @@ it("posts fallback only after the second retry fails and makes its identifier av
   expect(r.adapter.notifyAlert).toHaveBeenCalledTimes(1);
   const shown=r.fm.hubPolicyFallbackFor("agent")!;
   const host=()=>({platform:"host" as const,adapterId:"host",userId:"operator",label:"Operator"});
-  expect(()=>r.fm.saveHubPolicyFallback("agent","stale",2,host)).toThrow();
-  expect(()=>r.fm.saveHubPolicyFallback("agent",shown.id,2,()=>null)).toThrow();
+  expect(()=>r.fm.saveHubPolicyFallback("agent","stale",2,host)).toThrow(/^conflict$/);
+  expect(()=>r.fm.saveHubPolicyFallback("agent",shown.id,2,()=>null)).toThrow(/^verification-required$/);
+  expect(()=>r.fm.saveHubPolicyFallback("agent",shown.id,2,()=>({...host(),userId:"member"}))).toThrow(/^forbidden$/);
   r.fm.saveHubPolicyFallback("agent",shown.id,2,host);
   expect(r.save.mock.calls[0][0].text).toBe(shown.choices[1].text);
+  expect(()=>r.fm.saveHubPolicyFallback("agent",shown.id,2,host)).toThrow(/^conflict$/);
 });
 
 it("commits the selected paragraph through the Fleet exposure store and reads it back after both transaction checks",async()=>{

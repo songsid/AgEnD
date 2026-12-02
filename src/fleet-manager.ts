@@ -7962,14 +7962,22 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): void {
-    const api = this.hubMemberExposures(), shown = this.hubPolicyFallbackFor(agent), person = verifiedActor();
+    const person = verifiedActor();
+    if (!person) throw Error("verification-required");
+    if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
+    const api = this.hubMemberExposures();
+    if (!api?.saveSharingPolicy || !api.sharingPolicy || !api.sharingPolicyHold) throw Error("unavailable");
+    if (!api.sharingPolicy(agent)) throw Error("not-found");
+    const shown = this.hubPolicyFallbackFor(agent);
     const choice = shown?.choices.find(item => item.level === level);
-    if (!api?.saveSharingPolicy || !shown || shown.id !== id || !person || !choice) throw Error("Sharing policy offer expired");
+    if (!shown || shown.id !== id || !choice) throw Error("conflict");
     const assertCurrent = () => {
       const latest = verifiedActor();
-      if (this.shuttingDown || api !== this.hubMemberExposures() || Date.now() >= shown.expiresAt
-        || !latest || latest.platform !== person.platform || latest.adapterId !== person.adapterId
-        || latest.userId !== person.userId || !this.isHubPolicyAdmin(latest)) throw Error("Sharing policy offer expired");
+      if (!latest) throw Error("verification-required");
+      if (latest.platform !== person.platform || latest.adapterId !== person.adapterId
+        || latest.userId !== person.userId || !this.isHubPolicyAdmin(latest)) throw Error("forbidden");
+      if (this.shuttingDown || api !== this.hubMemberExposures()) throw Error("unavailable");
+      if (Date.now() >= shown.expiresAt) throw Error("conflict");
     };
     assertCurrent();
     api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
