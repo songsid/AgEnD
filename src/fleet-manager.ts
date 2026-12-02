@@ -19116,7 +19116,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         chatId: meta.chat_id ?? "",
         threadId: meta.thread_id || null,
         adapterId: meta.adapter_id || null,
-        silent: !!(payload.silent),
       });
       ipc.send({ type: "fleet_schedule_response", fleetRequestId, result });
     } catch (err) {
@@ -19302,7 +19301,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     caller: string,
     op: "create" | "list" | "update" | "delete",
     args: Record<string, unknown>,
-    reply: { chatId: string; threadId: string | null; adapterId?: string | null; silent?: boolean; requestContextAdmission?:import("./request-context-call.js").RequestContextCallAdmission },
+    reply: { chatId: string; threadId: string | null; adapterId?: string | null; requestContextAdmission?:import("./request-context-call.js").RequestContextCallAdmission },
   ): unknown {
     if(this.requestContextPolicy)requireRequestContextPolicy(this,caller,op==="list"?"list_schedules":`${op}_schedule`,args,reply.requestContextAdmission);
     const scheduler = this.scheduler!;
@@ -19328,6 +19327,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (op === "create" || op === "update") {
       const known = new Set([...Object.keys((op === "create" ? CreateScheduleArgs : UpdateScheduleArgs).shape), "source"]);
       const unknown = Object.keys(args).filter(k => !known.has(k));
+      if (op === "create" && args.silent !== undefined && typeof args.silent !== "boolean") throw new Error(`${op}_schedule: "silent" must be true or false. Nothing was changed.`);
       if (unknown.length) throw new Error(`${op}_schedule: unknown key${unknown.length > 1 ? "s" : ""} ${unknown.map(k => `"${k}"`).join(", ")}. Valid keys: ${[...known].filter(k => k !== "source").join(", ")}. Nothing was changed.`);
     }
     const requestedTarget = args.target as string | undefined;
@@ -19358,7 +19358,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           ...(reply.adapterId !== undefined ? { reply_adapter_id: reply.adapterId } : {}),
           label: args.label as string | undefined,
           timezone: args.timezone as string | undefined,
-          ...(reply.silent !== undefined ? { silent: reply.silent } : {}),
+          // Both adapters (IPC and the agent endpoint) read `silent` here, so neither can drop it (Prism R2 on #4749).
+          ...(args.silent !== undefined ? { silent: args.silent as boolean } : {}),
         });
       case "list":
         return scheduleListAnswer(scheduler.list(requestedTarget), args);

@@ -81,4 +81,25 @@ describe("M-4098 R1: an agent's schedule refuses keys it does not know", () => {
     await m.handleScheduleCrudHttp("source", "update", { id: "s-1", enabled: false });
     expect(m.scheduler.update).toHaveBeenCalledWith("s-1", { id: "s-1", enabled: false });
   });
+
+  // Prism R2: the agent endpoint (HTTP) never passed `silent` on, so a silent schedule was stored as posting to the chat.
+  const viaHttp = async (m: any, extra: object) => m.handleScheduleCrudHttp("source", "create", { cron: "0 7 * * *", message: "beat", ...extra });
+  const viaIpc = async (m: any, extra: object) => m.handleScheduleCrud("source", { type: "fleet_schedule_create", fleetRequestId: "s", payload: { cron: "0 7 * * *", message: "beat", ...extra }, meta: {} });
+  it.each([
+    ["HTTP", "true", true], ["HTTP", "false", false], ["HTTP", "omitted", undefined],
+    ["IPC", "true", true], ["IPC", "false", false], ["IPC", "omitted", undefined],
+  ] as const)("%s: create keeps silent: %s exactly as sent", async (adapter, _, silent) => {
+    const via = adapter === "HTTP" ? viaHttp : viaIpc;
+    const { m } = manager();
+    await via(m, silent === undefined ? {} : { silent });
+    const params = m.scheduler.create.mock.calls[0][0];
+    if (silent === undefined) expect(params).not.toHaveProperty("silent"); else expect(params.silent).toBe(silent);
+  });
+  it("a non-boolean silent is refused on both adapters, not coerced", async () => {
+    const { m, ipc } = manager();
+    await expect(viaHttp(m, { silent: "yes" })).rejects.toThrow('create_schedule: "silent" must be true or false. Nothing was changed.');
+    await viaIpc(m, { silent: 1 });
+    expect(ipc.send).toHaveBeenCalledWith(expect.objectContaining({ error: 'create_schedule: "silent" must be true or false. Nothing was changed.' }));
+    expect(m.scheduler.create).not.toHaveBeenCalled();
+  });
 });
