@@ -8,13 +8,15 @@ On the AgEnD computer, run `agend web` to open the dashboard. On WSL, enter the 
 
 In **Settings → Access & security**, open **Owner verification** to enroll your authenticator on the trusted computer. Scan the enrollment code with your app and verify its six-digit code. At sign-in, enter your authenticator code or the device sign-in code. Review the device and origin when approving another browser. A sign-in link by itself does not identify the person opening it.
 
-For a phone or another computer, enable only the outside access you need. A fixed address and a temporary link have separate controls. The overview lists the signed-in devices, active link and shared pages. Sign out an unfamiliar device, stop sharing a page or close the link there. Closure ends sessions on that link. Public sessions default to eight hours and 30 minutes unused, bounded by the account and link lifetimes. Extended limits require a fixed hostname.
+For a phone or another computer, enable only the outside access you need. A fixed address and a temporary link have separate controls. The overview lists the signed-in devices, active link and shared pages. On a chat Fleet, administrators can sign out guests and their own other devices. On a web-only Fleet, the verified owner can sign out other devices and close the outside connection under **Owner verification → Connections from outside**. A fixed address can reopen after restart if configured. Closure ends sessions on that link. Public sessions default to eight hours and 30 minutes unused, bounded by the account and link lifetimes. Extended limits require a fixed hostname.
 
 When guests are enabled, their chat-platform access determines which agents and rooms they see until you configure explicit grants. Once configured, guests see only the agents and rooms you grant them. Verification confirms the guest’s identity. Their role stays **Guest**, with no administrator privileges. Use **Needs you** to review the requesting agent, intended recipient and purpose of a contact before approving it once or granting ongoing contact. Inspect existing authorizations when a project's team changes. Request-based contact approvals cannot be enabled in 2.4.0.
 
 ![Guest menu showing when account verification expires. The verified session still has the guest role.](/AgEnD/assets/dashboard-access/guest.en.png)
 
 ## Use the dashboard at your desk or on your phone
+
+On iPhone, a dashboard added to the Home Screen keeps the composer above the keyboard after you rotate back to portrait. Scroll within a long draft to reach earlier lines.
 
 - In a desktop chat, open **⋯ → Split chat**, or choose **Open beside** from another agent's sidebar menu. Use the pane controls to swap sides or focus the other conversation. A phone shows one chat. From a reply, open a file preview or the agent's **Files & changes** to inspect the relevant lines.
 - Pin a message you will need again. Use the chat activity display to follow a long-running reply; when delivery is uncertain, check its status before retrying. For a separate app window, install the dashboard through your browser. Change palette and sidebar preferences under **Settings → Look**.
