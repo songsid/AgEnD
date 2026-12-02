@@ -10,6 +10,7 @@ Behaviour is chosen by a keyword in the last user text:
   E400LONG HTTP 400 invalid_request_error "prompt is too long: … tokens > … maximum" (the API's context-limit error)
   E400BAD  HTTP 400 invalid_request_error with another message (2.1.306: no longer shown as "prompt is too long")
   BIG      reply with huge usage numbers (to make the session look large)
+  MCPART   tool_use mcp__claude-artifacts__delete_artifact (mcp-tool-prompt.sh's MCP permission card, M-4095)
   EDITDEMO <file>  Read <file>, Edit it ("two" → "TWO"), Bash `echo edit-probe`, then a text reply: a settled screen with
            a prompt, a reply, an edit diff and a tool result, for the View-history check (view-history-sample.mts)
 otherwise a short text reply. Every request is appended to requests.log.
@@ -112,6 +113,8 @@ class H(BaseHTTPRequestHandler):
             blocks = [("text", "Edited the file and printed the marker.")]
         elif tool_result:
             blocks = [("text", "tool finished")]
+        elif "MCPART" in text:
+            blocks = [("named", ("mcp__claude-artifacts__delete_artifact", {"slug": "00000000-0000-4000-8000-000000000001", "artifact_title": "Example artifact with a fairly long title for wrapping"}))]; stop = "tool_use"
         elif "BASHPERM" in text:
             blocks = [("tool", {"command": "touch perm-probe.txt", "description": "Create a marker file"})]; stop = "tool_use"
         elif "DANGER" in text:
