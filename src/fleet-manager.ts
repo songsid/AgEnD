@@ -144,6 +144,7 @@ import type { CpuProfile } from "./cpu-profile.js";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync, statSync, accessSync, realpathSync, lstatSync, constants as fsConstants, type Dirent, openSync, closeSync, fsyncSync } from "node:fs";
 import { HubContactWindows } from "./hub-contact-windows.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { POLICY_NOTICE_PREFIX, SharingPolicyAttention, type PolicyOffer } from "./hub-sharing-policy-attention.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
@@ -2720,7 +2721,108 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** S3c (S-55): the member's exposure API, attached by S5's member composition (null: no Hub member here). */
   private hubMemberExposureApi: import("./hub/member/exposure-api.js").HubMemberExposureApi | null = null;
   hubMemberExposures(): import("./hub/member/exposure-api.js").HubMemberExposureApi | null { return this.hubMemberExposureApi; }
-  attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void { this.hubMemberExposureApi = api; }
+  attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void {
+    this.hubMemberExposureApi = api;
+    this.hubPolicyAttentionOf()?.reconcile();
+  }
+
+  /**
+   * M-4097 P3 (S-284): while a shared agent's first Hub questions wait for a sharing policy — one notice to the agent per
+   * hold (never the question or the asker), a reminder under an offer that waited 30 minutes, and a Needs-you item per
+   * hold. Reconciled when the exposure API mounts and on every Hub attention poke (P1 pokes after a committed hold change).
+   */
+  private hubPolicyAttention: SharingPolicyAttention | null = null;
+  private hubPolicyReminded: Set<string> | null = null;
+  private hubPolicyRemindedFile(): string { return join(this.dataDir, "hub-policy-reminded.json"); }
+  private hubPolicyAttentionOf(): SharingPolicyAttention | null {
+    if (this.shuttingDown) return null;
+    if (this.hubPolicyAttention) return this.hubPolicyAttention;
+    const reminded = (): Set<string> => {
+      if (this.hubPolicyReminded) return this.hubPolicyReminded;
+      let list: unknown = [];
+      try { list = JSON.parse(readFileSync(this.hubPolicyRemindedFile(), "utf8")); } catch { list = []; }
+      return (this.hubPolicyReminded = new Set(Array.isArray(list) ? list.filter((n): n is string => typeof n === "string").slice(-256) : []));
+    };
+    this.hubPolicyAttention = new SharingPolicyAttention({
+      // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
+      holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
+      isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
+      unavailable: agent => {
+        const status = this.getInstanceStatus(agent);
+        if (status === "crashed" || status === "stopped") return true;
+        if (status !== "paused") return false;
+        // An idle pause wakes for the notice; a sign-in pause does not (wake-coordinator), so the owner chooses here.
+        const reason = readPauseReason(this.getInstanceDir(agent));
+        return reason === "auth" || reason === "stale_auth";
+      },
+      offerFor: agent => this.hubPolicyOfferFor(agent),
+      fallbackFor: agent => this.hubPolicyFallbackFor(agent),
+      admitNotice: (agent, key, text) => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.admitSystemNotice(agent, key, text);
+      },
+      withdrawStale: open => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.withdrawWaitingNotices(POLICY_NOTICE_PREFIX, sourceKey => !open.has(sourceKey), "The Hub question is no longer held");
+      },
+      remind: (agent, offer, count) => this.postHubPolicyReminder(agent, offer, count),
+      now: () => Date.now(),
+      wasReminded: nonce => reminded().has(nonce),
+      markReminded: nonce => {
+        const set = reminded();
+        set.add(nonce);
+        while (set.size > 256) set.delete(set.values().next().value as string);
+        try { atomicWriteFileSync(this.hubPolicyRemindedFile(), JSON.stringify([...set]), { mode: 0o600 }); }
+        catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not record a Hub policy reminder"); }
+      },
+      setTimer: (fn, ms) => { const timer = setTimeout(fn, ms); timer.unref?.(); return timer; },
+      clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      poke: () => this.needsYou?.poke(),
+      log: (message, err) => this.logger.warn({ err: (err as Error | undefined)?.message }, message),
+    });
+    return this.hubPolicyAttention;
+  }
+
+  /** The Needs-you input: one per open hold, with P2's choices when the owner chooses there. */
+  hubPolicyHolds(): import("./needs-you.js").HubPolicyHoldInput[] {
+    return (this.hubPolicyAttention?.items() ?? []).map(item => ({
+      agent: item.agent, holdId: item.holdId, since: item.since, expiresAt: item.expiresAt, count: item.count,
+      ...(item.fallback ? { fallback: { id: item.fallback.id, choices: item.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } } : {}),
+    }));
+  }
+
+  /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string }> {
+    try { this.saveHubPolicyFallback(agent, id, level, actor); }
+    catch (err) {
+      const code = (err as Error)?.message;
+      if (code === "verification-required" || code === "forbidden") return { status: 403, code };
+      if (code === "not-found") return { status: 404, code };
+      if (code === "conflict") return { status: 409, code };
+      this.logger.warn({ err: code, agent }, "Saving a Hub sharing policy from Needs you failed");
+      return { status: 503, code: "unavailable" };
+    }
+    this.hubPolicyAttention?.reconcile();
+    return { status: 200, code: "saved" };
+  }
+
+  /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
+  private async postHubPolicyReminder(agent: string, offer: PolicyOffer, count: number): Promise<"sent" | "unavailable"> {
+    const text = count === 1 ? t("hubPolicy.reminder_one") : t("hubPolicy.reminder", count);
+    // The reminder goes where the offer is: the web chat only for an offer posted there (a web-only Fleet).
+    if (offer.adapterId === "web") {
+      this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
+      return "sent";
+    }
+    const adapter = this.adapters.get(offer.adapterId);
+    if (!adapter) return "unavailable";
+    await adapter.sendText(offer.chatId, text, { ...(offer.threadId ? { threadId: offer.threadId } : {}), replyTo: offer.messageId });
+    return "sent";
+  }
   /** M-2687: local host-session setup; controller creation stays lazy while the Hub is off. */
   private hubSetupController: import("./hub/init/web.js").HubWebInitializer | null = null;
   private hubSetupInit: Promise<import("./hub/init/web.js").HubWebInitializer> | null = null;
@@ -3965,7 +4067,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           attachRecommendations: read => { this.hubRecommendationRead = read; },
           recommendationChanged: () => this.hubRecommendationChanged(),
           attachPairingNotices: read => { this.hubPairingNotices = read; },
-          pokeAttention: () => this.needsYou?.poke(),
+          // M-4097 P3: a committed hold change re-reads the holds (which pokes Needs you); else Needs you alone.
+          pokeAttention: () => { const attention = this.hubPolicyAttentionOf(); if (attention) attention.reconcile(); else this.needsYou?.poke(); },
           linkState: (state, digest) => { this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null; },
         },
       });
@@ -8087,7 +8190,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.hubPolicyCards.set(agent, nonce);
       if (previous) this.retireHubPolicyOffer(previous, expire);
       if (!fallback) attempt.failures = 0;
-      this.needsYou?.poke();
+      // P3 (S-284) times the 30-minute reminder from this offer, and Needs you shows its choices if it fell back.
+      if (this.hubPolicyAttention) this.hubPolicyAttention.reconcile(); else this.needsYou?.poke();
       return { status: fallback ? "fallback_posted" : "posted", messageId: this.pendingNonceButtons.get(nonce)?.messageId };
     } catch (error) {
       if (nonce) this.retireHubPolicyOffer(nonce, expire);
@@ -23361,6 +23465,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       signInKeepAlive: () => this.keepAliveAttention(),
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
+      hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
       hubHolds: () => this.hubHolds.map(h => {
         // A provider hold carries a bounded setup reason; its guidance (S4b's copy) when present, else the code's text.
