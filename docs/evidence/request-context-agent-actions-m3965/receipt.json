@@ -1,5 +1,5 @@
 {
-  "sourceHead": "a1728f24c774e945a44a1690689d62b88749a9df",
+  "sourceHead": "0b4fa7244f8d8585dc36ae53515e24d0361a76d7",
   "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
   "checks": [
     {
@@ -32,6 +32,10 @@
     },
     {
       "label": "desk-light-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the buttons show the verb only (user 12/2)",
       "ok": true
     },
     {
@@ -83,6 +87,10 @@
       "ok": true
     },
     {
+      "label": "desk-light-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
       "label": "desk-light-zh-TW: nothing runs past the card or window",
       "ok": true
     },
@@ -128,6 +136,10 @@
     },
     {
       "label": "desk-dark-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the buttons show the verb only (user 12/2)",
       "ok": true
     },
     {
@@ -179,6 +191,10 @@
       "ok": true
     },
     {
+      "label": "desk-dark-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
       "label": "desk-dark-zh-TW: nothing runs past the card or window",
       "ok": true
     },
@@ -224,6 +240,10 @@
     },
     {
       "label": "phone-light-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the buttons show the verb only (user 12/2)",
       "ok": true
     },
     {
@@ -275,6 +295,10 @@
       "ok": true
     },
     {
+      "label": "phone-light-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
       "label": "phone-light-zh-TW: nothing runs past the card or window",
       "ok": true
     },
@@ -320,6 +344,10 @@
     },
     {
       "label": "phone-dark-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the buttons show the verb only (user 12/2)",
       "ok": true
     },
     {
@@ -371,6 +399,10 @@
       "ok": true
     },
     {
+      "label": "phone-dark-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
       "label": "phone-dark-zh-TW: nothing runs past the card or window",
       "ok": true
     },
@@ -402,15 +434,15 @@
     },
     {
       "file": "desk-light-en-settings.png",
-      "sha256": "c6c7036174ac2df3ce0616d687893054b24e707e00197ac8349c9ba464be42b7"
+      "sha256": "a8c68b19e26b4ddaaa5b533d5eeb67a12efdb88132e617f6f90864a48b5c8fa3"
     },
     {
       "file": "desk-light-en-restart-confirm.png",
-      "sha256": "f068f8f7e55112814dae85efa2618780071ecc7d839b583061b0056793882dae"
+      "sha256": "f44a45459b2558951e66942d54ae084cb677e463665fe7e596e0074a6c214d3a"
     },
     {
       "file": "desk-light-en-stop-confirm.png",
-      "sha256": "41b124399099c1c2167bf29145003df67b293e1c33e80ca227ce43d3ca81edc6"
+      "sha256": "de91b35f621aedfe8b8aa8f26d7a1d8d52984c5e5250b1916d582a881a0d10de"
     },
     {
       "file": "desk-light-zh-TW-locked.png",
@@ -418,15 +450,15 @@
     },
     {
       "file": "desk-light-zh-TW-settings.png",
-      "sha256": "d1c466e52cb3684e060653fe20aa315d32c9677a3cb591499026c4598734f606"
+      "sha256": "842df7fa74d00c0229f750d0a37a1c6245569346a3c6aa63bd27ca11715e6ae8"
     },
     {
       "file": "desk-light-zh-TW-restart-confirm.png",
-      "sha256": "dd79cb099f0fc56736e80a2152b94a6912f1ac7080e3c7ac5bb9399e380bfba2"
+      "sha256": "7ba262e3d22a2c29e38c29ace6558e89f4546cc500fe57d1d28a8a285a17120e"
     },
     {
       "file": "desk-light-zh-TW-stop-confirm.png",
-      "sha256": "6d7a67476603c724326be30bb10adb22977dac43d5370a433022a49e7d4e49a4"
+      "sha256": "65c8596539a06a73a4f700763235f28cd62a013924b6575aada56f14c76281ac"
     },
     {
       "file": "desk-dark-en-locked.png",
@@ -434,15 +466,15 @@
     },
     {
       "file": "desk-dark-en-settings.png",
-      "sha256": "d1f408006a5eb735cbaee6a7785cd63f51656a3a4be42b23d2efc3c36e334b25"
+      "sha256": "18799c9899aa6250aef5bb9114ceb7b0fe43f8fead76e97ec285c0384c898cd0"
     },
     {
       "file": "desk-dark-en-restart-confirm.png",
-      "sha256": "396dba1a93b9811852456eb0eb59ebdc8d1562f0842ecc4c7c0bf962c5c4fca4"
+      "sha256": "edfb2136733634fcbf5ec4b8b0c68f86832ea5bcc3d50d5dbd4fe97d9ba45583"
     },
     {
       "file": "desk-dark-en-stop-confirm.png",
-      "sha256": "531b8050482baa16d16ac5c2802b8d6314b50856f15caa8f285c1ee07cfa9f61"
+      "sha256": "c8816210ce11b9885168fcb922e86c799ddc13c5a84f92c25b614b21661ae35b"
     },
     {
       "file": "desk-dark-zh-TW-locked.png",
@@ -450,15 +482,15 @@
     },
     {
       "file": "desk-dark-zh-TW-settings.png",
-      "sha256": "904d6d9e181f1020b174a3c3a3223c32405795cbc81564f54e2a4537b2ce7a59"
+      "sha256": "fc6fd4b8d3b218e863dbb313bfd173cf7e3323268437b22a93b7c582eaa1960a"
     },
     {
       "file": "desk-dark-zh-TW-restart-confirm.png",
-      "sha256": "d5ac98100480766df0cf6f1dd45ef3d626c6b17e3fcc43120452ba16c8b7b14e"
+      "sha256": "a09a0f899c92d91421bb6b2737f70e98adbf4fbdde198eaeac6c7ef895e245cd"
     },
     {
       "file": "desk-dark-zh-TW-stop-confirm.png",
-      "sha256": "9ba758dfb9c5e379bb8016def99e798e7d68527fe86c2b3b98e67eabe2cd6513"
+      "sha256": "be5d704a466a092c90ac963357270dff36c6f2677d528057fa157e1898a8f641"
     },
     {
       "file": "phone-light-en-locked.png",
@@ -466,15 +498,15 @@
     },
     {
       "file": "phone-light-en-settings.png",
-      "sha256": "55d3322578f837480595797b7b971975e26ef7ae92f57551a964b56c27e72bf1"
+      "sha256": "d0bc884cd0084f29e82f211b85b6258f32eadef973ec055c9603c12e3cfe8883"
     },
     {
       "file": "phone-light-en-restart-confirm.png",
-      "sha256": "4870061b52b9dbf9bef9a885758c7eae2be69c9b26e072eba8ab7496f9d97c7f"
+      "sha256": "7f901be71dccd6c2c83e597511b96581ed8a138b9fba2a0c0e3d1d2402e9303f"
     },
     {
       "file": "phone-light-en-stop-confirm.png",
-      "sha256": "4b63600f7ba549bf8af09a762f65d982881911b73f103a6191e6cada2da805c2"
+      "sha256": "798c4c2ad520004f740e9d3938e9680d2fff44946e0c90695a170ba73ade9b85"
     },
     {
       "file": "phone-light-zh-TW-locked.png",
@@ -482,15 +514,15 @@
     },
     {
       "file": "phone-light-zh-TW-settings.png",
-      "sha256": "229f466e6b3d0cc2c716752a95f7a273eac4d830de49f2de66cb73202b1b8a79"
+      "sha256": "f3af23b04c5747ae979aefbbd721b6bee7094875f8035f2950820da1992a3e03"
     },
     {
       "file": "phone-light-zh-TW-restart-confirm.png",
-      "sha256": "6ebe1c484bdf6f6e1ab5a0bb2f7eed4df93cc5bc0851bdeecae7acacf8d979e3"
+      "sha256": "c9ad863013c1a8b4dce230d3a692a080880081bd03471916951df32ec4e53244"
     },
     {
       "file": "phone-light-zh-TW-stop-confirm.png",
-      "sha256": "62e27433d3b22d282fe7ad9a5a09d673e057dbeb875494e48b349f641b8d537a"
+      "sha256": "578dbb05c2a92b49698fb72e1ec3f513d0af9324dd35dae8a45122e9f43c1415"
     },
     {
       "file": "phone-dark-en-locked.png",
@@ -498,15 +530,15 @@
     },
     {
       "file": "phone-dark-en-settings.png",
-      "sha256": "516f41b0ba0040d83ca4d2cdb3f5dcb9fe86965ffff8420ed43faba1e6c17dc7"
+      "sha256": "5f00464b51486576de4b9a88be98b4470515da0954b0b6d838244b1043c0cd3d"
     },
     {
       "file": "phone-dark-en-restart-confirm.png",
-      "sha256": "f6522e9883d039a3b6ab264cf6cf8078ab8b0947229b565aa188484de816b529"
+      "sha256": "3d580729211e2bfd30795aaea738a31053bcdabb3d34c1fa7a115dd452f9e36c"
     },
     {
       "file": "phone-dark-en-stop-confirm.png",
-      "sha256": "023f1e1f942a23f8da67cc636290935f0b11072a1e17c07154203c9ff722049f"
+      "sha256": "78fd7ff81a31d5c126e9218185a92602a31b7acefdcd2e95a424625b717ffb24"
     },
     {
       "file": "phone-dark-zh-TW-locked.png",
@@ -514,22 +546,22 @@
     },
     {
       "file": "phone-dark-zh-TW-settings.png",
-      "sha256": "cb655586530dd348c9a3b0eff2cb24564ff5baabe87e84f0f98ebf14e2e7d5eb"
+      "sha256": "bfd616b95ac143dd0835801de6fbd8f7471706c40dc1fe7da33f79f59f77e6f2"
     },
     {
       "file": "phone-dark-zh-TW-restart-confirm.png",
-      "sha256": "00454c6bc43f1d04a7c488e285ec25ec63d95cdb2efc70496f9a2212834bd7d8"
+      "sha256": "90d0a8654267fd11a22e2c4163d7589b978e972595f991a94a5f2c1a048ee4a9"
     },
     {
       "file": "phone-dark-zh-TW-stop-confirm.png",
-      "sha256": "624913597e0f3a739cb4fc194466bf5d706a6ff45c5a037553cfe6334b4f6287"
+      "sha256": "a6090a5ecce8666bf6f0a383095fe56acfac49e0c7553cfe0c9b5074fdb80499"
     }
   ],
   "sourceClean": true,
   "sourceFiles": [
     {
       "file": "src/ui/request-context-control.js",
-      "sha256": "7ea1aed1ee4b594316072966e28f37a3e775433434c7e961757164032006a80f"
+      "sha256": "6b15818e13fcd23c3c1e8553115dbed2766528704b084c9f0b4b51028bb2600a"
     },
     {
       "file": "src/ui/shared/app.css",

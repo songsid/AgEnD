@@ -21,7 +21,8 @@ The inert web fixture served that status to the real web UI. Agent names are syn
   - Flint: **Start** or **Stop**;
   - Harbor: **Restart**.
   - Stop and Restart are red.
-- `*-restart-confirm.png`: Restart asks first. The turn that may still be running is ended; the conversation is kept and nothing is resent.
+  - The buttons show the verb only (the user, 12/2). The agent's name is on its row and in each button's accessible name, for example "Wake Ember".
+- `*-restart-confirm.png`: Restart asks first, naming the agent in the title, with a plain **Restart** button. The turn that may still be running is ended; the conversation is kept and nothing is resent.
 - `*-stop-confirm.png`: Stop asks first. The agent stays stopped until someone starts it, and turning this on no longer waits for it.
 - `*-locked.png`: as 2.4.0 serves it. This version can't turn the switch on, so there is no list and there are no buttons (unchanged from M-3963).
 
