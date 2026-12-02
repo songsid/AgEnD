@@ -1,0 +1,63 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { Daemon } from "../src/daemon.js";
+
+// User-visible diagnostics and native error fields from the 2.1.332 / 2.1.333 binaries.
+const old = "This session belongs to another account, so nothing was sent. Send a message to choose which account to use.";
+const prefix = "Nothing was sent: this session can't continue on your current sign-in. ";
+const ordinary = "To continue it here, sign in again with the account or API key it began with. To keep your current sign-in, start a new session";
+const fixed = "ANTHROPIC_PROFILE or a workload identity sets that sign-in, so a claude.ai login won't take its place. To continue this session, change ANTHROPIC_PROFILE or the workload identity. To keep your current sign-in, start a new session";
+const copy = ", or run /fork to continue in a copy. The copy sends this session's earlier messages with your current sign-in.";
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "session-refusal-")); dirs.push(dir);
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const d = new Daemon("worker", { working_directory: dir, backend: "claude-code",
+    restart_policy: { max_retries: 0 }, context_guardian: { grace_period_ms: 600000 } } as any,
+    dir, false, undefined, undefined, { child: () => logger } as any) as any;
+  const monitor = d.buildTranscriptMonitor(null);
+  d.transcriptMonitor = monitor;
+  const at = Date.now(), sessionId = "original";
+  const row = (text: string) => ({ type: "assistant", sessionId, isSidechain: false, isApiErrorMessage: true,
+    error: "invalid_request", apiError: "stored_login_refused", timestamp: new Date(at).toISOString(),
+    message: { role: "assistant", content: [{ type: "text", text }] } });
+  return { d, monitor, row, at };
+}
+
+it.each([old, ...[ordinary, fixed].flatMap(body => [prefix + body + ".", prefix + body + copy])])(
+  "keeps the original message pending on Claude's diagnostic %s", text => {
+    const { d, monitor, row, at } = setup();
+    d.turnReplyGuard.arm({ chatId: "test", deliveredText: "original message", deliveredAt: at }, at);
+    monitor.processEntry(row(text));
+    expect(d.claudeSessionIssue()).toEqual({ since: at });
+    d.applyInstanceStateSnapshot({ state: "idle", observedAt: at + 60000 });
+    d.maybeProxyReplyOnTurnEnd();
+    expect(d.turnReplyGuard.snapshot()?.target.deliveredText).toBe("original message");
+    expect(d.pendingWork.hasPendingWork()).toBe(true);
+    const verdict = { reached: false, durableAttempt: true };
+    expect(d.refuseBlockedDelivery(verdict)).toBe(true);
+    expect(verdict).toMatchObject({ phase: "pre-write", proof: "claude-session-refused" });
+    expect(d.notAcceptingReason()).toContain("switch back");
+    monitor.emit("model_context", "original");
+    expect(d.claudeSessionIssue()).toEqual({ since: at });
+    monitor.emit("model_context", "fresh");
+    expect(d.claudeSessionIssue()).toBeNull();
+    expect(d.turnReplyGuard.snapshot()).toBeNull();
+  });
+
+it("ignores conversation quotes, unrelated diagnostics, subagents, history and a superseded monitor", () => {
+  const { d, monitor, row, at } = setup();
+  for (const patch of [{ isApiErrorMessage: false }, { type: "user" }, { agentId: "child" }, { isSidechain: true },
+    { apiError: "named_profile_unusable" }, { timestamp: "invalid" }]) monitor.processEntry({ ...row(old), ...patch });
+  monitor.processEntry(row("Nothing was sent: this session's sign-in couldn't be confirmed. Try again."));
+  monitor.historyBefore = at;
+  monitor.processEntry(row(old));
+  monitor.historyBefore = 0;
+  d.transcriptMonitor = d.buildTranscriptMonitor(null);
+  monitor.processEntry(row(old));
+  expect(d.claudeSessionIssue()).toBeNull();
+});

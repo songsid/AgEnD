@@ -355,7 +355,7 @@ export class TranscriptMonitor extends EventEmitter {
       // A copied record with no timestamp cannot prove that its file activity belongs to this launch.
       if (event[0] === "workspace_follow" && this.historyBefore > 0 && !Number.isFinite(at)) return;
       // Claude's alarm records (its status notes, its failed API calls) read from a start: history is not told again.
-      if (history && (event[0] === "system_informational" || event[0] === "api_error" || event[0] === "workspace_follow")) {
+      if (history && (event[0] === "system_informational" || event[0] === "api_error" || event[0] === "claude_session_refused" || event[0] === "workspace_follow")) {
         this.logger.debug({ at: entry.timestamp, event: event[0] }, "Transcript history: an old alarm record is not told again");
         return;
       }

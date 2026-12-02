@@ -31,6 +31,11 @@ Code behaves like Kiro: the profile is its whole config directory, conversations
 included, so switching is a new conversation. Say which one you are talking
 about.
 
+If Claude refuses a resumed session because it belongs to another AI account,
+Needs you shows the refusal. Start a fresh session on the current account or
+switch back to the account that started the conversation, then resend the
+original message from chat.
+
 ## Is a profile already set up?
 
 A profile exists once someone has logged into it on the host. AgEnD cannot log
