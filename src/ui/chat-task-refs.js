@@ -96,18 +96,21 @@ export function createTaskRefIndex(fetchImpl) {
     }
   }
 
+  function askMessages(msgs, refresh) {
+    const want = new Set();
+    for (const x of msgs || []) {
+      if (!x || (x.role !== "user" && x.role !== "agent") || typeof x.text !== "string" || x.text.length < 3) continue;
+      for (const code of taskRefCodes(x.text)) if (refresh || !asked.has(code)) want.add(code);
+    }
+    if (want.size) ask([...want]);
+  }
+
   return {
     /** The card a number is, or null (not asked yet, not a card, or the board cannot be read here). */
     get: (code) => known.get(code) || null,
     /** Ask for the numbers in these messages (a person's words or an agent's reply) that have not been asked about yet. */
-    ensure(msgs) {
-      const want = [];
-      for (const x of msgs || []) {
-        if (!x || (x.role !== "user" && x.role !== "agent") || typeof x.text !== "string" || x.text.length < 3) continue;
-        for (const c of taskRefCodes(x.text)) if (!asked.has(c) && !want.includes(c)) want.push(c);
-      }
-      if (want.length) ask(want);
-    },
+    ensure(msgs) { askMessages(msgs, false); },
+    refreshMessages(msgs) { if (!inFlight) askMessages(msgs, true); },
     /** The board changed: the numbers asked about are asked again (the status and title in a chip follow the card). */
     refresh() {
       const again = [...asked];
