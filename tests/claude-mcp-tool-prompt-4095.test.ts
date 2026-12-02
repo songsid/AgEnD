@@ -19,7 +19,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ClaudeCodeBackend, claudeDangerousCommandPromptState, claudeFileSendCardActive, claudeMcpToolPrompt } from "../src/backend/claude-code.js";
+import { ClaudeCodeBackend, claudeDangerousCommandPromptState, claudeFileSendCardActive, claudeMcpToolPrompt, claudeShellCommandCardProven } from "../src/backend/claude-code.js";
 import { Daemon } from "../src/daemon.js";
 
 const dirs: string[] = [];
@@ -116,6 +116,44 @@ describe("M-4095: Claude's MCP tool permission card", () => {
     const n = pane("mcp-permission-3opt-wide");
     expect(claudeMcpToolPrompt(n.replace("   3. No", "   4. No"))).toBeNull();                       // numbering must run 1..n
     expect(claudeMcpToolPrompt(n.replace("   3. No", "   3. Later"))).toBeNull();
+  });
+
+  it("#4745 review P2: a numbered Yes/No menu not proven a shell command's card is held, never keyed — a long or clipped MCP card", () => {
+    const p = pane("mcp-permission-2opt-narrow60");
+    const sending = (q: string) => acting(q).filter(d => (d.keys?.length ?? 0) > 0).map(d => d.description);
+    // A long argument list: 80 more wrapped rows, more than a pane shows (the reader still finds the card's top rule).
+    const long = p.replace("   │ wrapping\n", `   │ wrapping\n${Array.from({ length: 80 }, (_, i) => `   │ row ${i}`).join("\n")}\n`);
+    expect(claudeMcpToolPrompt(long)).not.toBeNull();
+    expect(sending(long)).toEqual([]);
+    // A clipped capture: the card's header (its top rule, "Tool use", the tool row) is above what was captured.
+    const rows = p.split("\n");
+    const clipped = rows.slice(rows.findIndex(r => r.startsWith(" slug:"))).join("\n");
+    expect(claudeMcpToolPrompt(clipped)).toBeNull();
+    expect(claudeDangerousCommandPromptState(clipped).active).toBe(true);           // only the footer is left
+    expect(claudeShellCommandCardProven(clipped)).toBe(false);
+    expect(sending(clipped)).toEqual([]);
+    expect(acting(clipped)[0]).toMatchObject({ holdOnly: true, keys: [] });
+    // Another card's header, not a shell command's.
+    const other = p.replace(" Tool use\n claude-artifacts — Delete this artifact Tool: (MCP)\n", " Something else\n");
+    expect(claudeShellCommandCardProven(other)).toBe(false);
+    expect(sending(other)).toEqual([]);
+    // The genuine shell control: the dangerous rm menu (a "Bash command" card) is still answered No.
+    for (const v of ["2.1.316", "2.1.333"]) {
+      const rm = readFileSync(join(fixtures, `claude-${v}-bypass-dangerous-rm-prompt.pane.txt`), "utf8");
+      expect(claudeShellCommandCardProven(rm), v).toBe(true);
+      expect(acting(rm)[0].keys, v).toEqual(["Down", "Enter"]);
+      const onNo = readFileSync(join(fixtures, `claude-${v}-danger-enter-swallowed.pane.txt`), "utf8");
+      expect(acting(onNo)[0].keys, v).toEqual(["Enter"]);
+    }
+  });
+
+  it("#4745 review P3: a ❯ or › inside an argument or the note is part of the request (only the option selector is blanked)", () => {
+    const p = pane("mcp-confirm-live-wide");
+    const id = (q: string) => claudeMcpToolPrompt(q)!.identity;
+    expect(id(p.replace('"Example artifact"', '"Example ❯ artifact"'))).not.toBe(id(p.replace('"Example artifact"', '"Example   artifact"')));
+    expect(id(p.replace('"Example artifact"', '"Example › artifact"'))).not.toBe(id(p.replace('"Example artifact"', '"Example ❯ artifact"')));
+    expect(id(p.replace("artifact/0000", "artifact/❯000"))).not.toBe(id(p.replace("artifact/0000", "artifact/ 000")));
+    expect(id(p)).toBe(id(pane("mcp-confirm-derived-wide-cursor-yes")));             // the cursor moving stays one request
   });
 
   it("no other Claude fixture is this card, except the older real MCP and file-send cards (the file-send entry still comes first)", () => {

@@ -1139,7 +1139,7 @@ export interface ClaudeMcpToolPrompt {
   numbered: boolean;
   /** The option row holding `❯`; null when no row or more than one row has it. */
   cursor: number | null;
-  /** The card from its top rule to its last option, the cursor glyph blanked, hashed: stable while the cursor moves. */
+  /** The card from its top rule to its last option, the option rows' selector blanked, hashed: stable while the cursor moves. */
   identity: string;
 }
 const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
@@ -1174,9 +1174,9 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   if (numbered) {
     if (options.length < 2 || options.length > 3 || !/^Yes\b/.test(options[0]) || options[options.length - 1] !== "No") return null;
   } else if (options.length !== 2 || !options.includes("Yes") || !options.includes("No")) return null;
-  // The card: up from the question to its top rule (at most 60 rows), "Tool use" its first row, the (MCP) tool row next.
+  // The card: up from the question to its top rule, "Tool use" its first row, the (MCP) tool row next.
   let top = -1;
-  for (let i = question - 1; i >= Math.max(0, question - 60); i--) {
+  for (let i = question - 1; i >= 0; i--) {
     if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
   }
   if (top < 0) return null;
@@ -1194,7 +1194,8 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   // A wrapped URL is cut mid-word: join wrapped rows with a space only where the row above ends a word.
   const note = isNote ? noteRows.reduce((text, row) => text === "" ? row : (/\s$/.test(text) || /^https?:\/\/\S*$/.test(text.split(" ").pop()!) ? text + row : `${text} ${row}`), "") : null;
   // The footer is left out: its hint changes with the cursor ("Esc to cancel · Tab to amend" on option 1 only).
-  const body = rows.slice(top, footer).map(row => row.replace(/[❯›]/g, " ").trimEnd());
+  // #4745 review P3: only the option rows' selector is blanked — a ❯ or › inside an argument or the note is the request.
+  const body = rows.slice(top, footer).map((row, i) => (top + i > question ? row.replace(/^([ \t]*)[❯›]/, "$1 ") : row).trimEnd());
   return {
     tool: filled[1].row.trim(),
     note,
@@ -1207,17 +1208,44 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
 }
 const claudeMcpToolPromptActive = (pane: string): boolean => claudeMcpToolPrompt(pane) !== null;
 
-const dangerPromptOnYes = (pane: string): boolean => {
+/**
+ * #4745 review P2: the dangerous-command menu is answered (Down, Enter → No) only on positive evidence that it is a shell
+ * command's card: its top rule above the question, with "Bash command" (or "PowerShell command") as the card's first row,
+ * and no MCP tool row in it. The two-row Yes/No footer alone is shared with other cards (an MCP tool's, whose header a
+ * long argument list or a clipped capture can push out of sight): without that proof the menu is held for a person.
+ */
+export function claudeShellCommandCardProven(pane: string): boolean {
+  const rows = claudeRows(pane);
+  let question = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
+  }
+  if (question < 0) return false;
+  let top = -1;
+  for (let i = question - 1; i >= 0; i--) {
+    if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
+  }
+  if (top < 0) return false;
+  const card = rows.slice(top + 1, question).filter(row => row.trim() !== "");
+  return card.length > 0 && /^[ \t]*(?:Bash|PowerShell) command[ \t]*$/.test(card[0])
+    && !card.some(row => /^[ \t]*Tool use[ \t]*$/.test(row) || /\(MCP\)[ \t]*$/.test(row));
+}
+const dangerPromptCandidate = (pane: string): ClaudeDangerousCommandPromptState | null => {
   const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "yes" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
+  return state.active && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane) ? state : null;
+};
+const dangerPromptOnYes = (pane: string): boolean => {
+  const state = dangerPromptCandidate(pane);
+  return state?.cursor === "yes" && claudeShellCommandCardProven(pane);
 };
 const dangerPromptOnNo = (pane: string): boolean => {
-  const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "no" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
+  const state = dangerPromptCandidate(pane);
+  return state?.cursor === "no" && claudeShellCommandCardProven(pane);
 };
+/** An unknown cursor, or a menu not proven a shell command's card: held for a person, never a key. */
 const dangerPromptUnknown = (pane: string): boolean => {
-  const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "unknown" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
+  const state = dangerPromptCandidate(pane);
+  return state !== null && (state.cursor === "unknown" || !claudeShellCommandCardProven(pane));
 };
 
 /** This text is code-owned and intentionally never includes the command. */
@@ -1670,7 +1698,7 @@ export class ClaudePaneDetectors {
         holdOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
-        description: "Claude dangerous-command prompt (unknown cursor) — holding for a human, never auto-selecting",
+        description: "Claude dangerous-command prompt (unknown cursor, or not proven a shell command's card) — holding for a human, never auto-selecting",
         autoResolutionKey: "claude-dangerous-command",
       },
       {
