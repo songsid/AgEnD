@@ -480,6 +480,20 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
     return { ack, run: f.fm.handleUpdateNowCallback({ callbackData: id, userId, username: userId === "1" ? "Example owner" : "someone", chatId: "-100", threadId: "7", messageId: `m${g.alerts.length}`, ack }, "tg", g.adapter) };
   };
 
+  it("S-277: one working agent — the question says '1 agent is working (…). It stops …' (singular)", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      vi.spyOn(f.fm, "updateBusyNames").mockReturnValue(["Alpha helper"]);
+      vi.spyOn(f.fm, "startWebUpdate").mockResolvedValue({ ok: true });
+      offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      expect(await press(f, g, "now").run).toBe(true);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      expect(g.alerts[1].message).toBe("Update AgEnD to 2.3.5-beta.3 now?\n1 agent is working (Alpha helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    } finally { await f.stop(); }
+  });
+
   it("Update now asks once naming who works; the card is not posted again meanwhile; Cancel leaves it, Update now answers the card's Update now", async () => {
     setLocale("en");
     const f = await fleet();
@@ -615,5 +629,246 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       expect(g.alerts[1].message).toBe("現在就把 AgEnD 更新到 2.3.5-beta.3？\n有 3 個 Agent 正在工作（Alpha helper、Beta helper，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
       expect(g.alerts[1].choices.map((c: any) => c.label)).toEqual(["立即更新", "取消"]);
     } finally { await f.stop(); setLocale("en"); }
+  });
+});
+
+// M-4000: on Discord, /update's card refused every press with "wrong place". The slash recorded the card at the bare
+// channel (chatId = channel), while a Discord button press reports the configured guild as chatId and the channel as
+// threadId — so the chatId check failed. The card is now recorded the way a press reports it, in a channel or a thread,
+// and a version check slower than Discord's 3 s window does not change that.
+describe("M-4000: a Discord slash /update's card takes its presses", () => {
+  const GUILD = "900000000000000001";
+  async function slashCard(where: { channelId: string }, slowMs = 0) {
+    setLocale("en");
+    const f = await fleet();
+    const g = await general(f);
+    f.fm.fleetConfig.channels = [{ id: "discord-main", type: "discord", group_id: GUILD }];
+    vi.spyOn(f.fm, "fleetAdminGate").mockImplementation((...a: unknown[]) => (a[0] === "1" ? "ok" : "denied"));
+    vi.spyOn(f.fm, "refreshUpdateOffer").mockImplementation(() => new Promise(r => setTimeout(r, slowMs)));
+    offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+    // The Discord adapter's own shape: notifyAlert/editMessage address (guild, channel as thread).
+    const discordAlerts: any[] = [];
+    const discord = { notifyAlert: vi.fn(async (chat: string, alert: any, opts?: { threadId?: string }) => { discordAlerts.push(alert); return { chatId: chat, threadId: opts?.threadId, messageId: `d${discordAlerts.length}` }; }),
+      editMessage: vi.fn(async () => {}), editMessageRemoveButtons: vi.fn(async () => {}) };
+    f.fm.adapters.set("discord-main", discord);
+    let card: any = null;
+    const respondButtons = vi.fn(async (_text: string, choices: any[]) => { card = { choices }; return "reply1"; }), respond = vi.fn();
+    await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: where.channelId, userId: "1", respond, respondButtons }, "discord-main");
+    expect(respond).not.toHaveBeenCalled();
+    expect(card?.choices.map((c: any) => c.label)).toEqual(["Update now", "Update when idle", "Tonight", "Not now"]);
+    // A press, exactly as src/channel/adapters/discord.ts emits it for a guild channel or thread.
+    const press = (action: string, userId = "1") => {
+      const ack = vi.fn();
+      const id = card.choices.find((c: any) => c.id.endsWith(`:${action}`)).id as string;
+      return { ack, run: f.fm.handleUpdateCardCallback({ callbackData: id, userId, username: "Example owner", chatId: GUILD, threadId: where.channelId, messageId: "reply1", ack }, "discord-main", discord) };
+    };
+    return { f, g, press, discordAlerts };
+  }
+
+  it.each([
+    ["a guild channel", { channelId: "800000000000000002" }],
+    ["a thread", { channelId: "800000000000000003" }],
+  ])("in %s: the card is recorded at (guild, channel), and Update when idle is accepted", async (_where, where) => {
+    const { f, press } = await slashCard(where);
+    try {
+      expect(f.fm.readUpdateChatCard()).toMatchObject({ adapterId: "discord-main", chatId: GUILD, threadId: where.channelId, messageId: "reply1" });
+      const { ack, run } = press("when-idle");
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe("waiting-idle"));
+    } finally { await f.stop(); }
+  });
+
+  it.each(["tonight", "not-now"])("%s is accepted from the slash card", async action => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      const { ack, run } = press(action);
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe(action === "tonight" ? "scheduled" : "not-now"));
+    } finally { await f.stop(); }
+  });
+
+  it("Update now is accepted: its one question is asked in the same channel", async () => {
+    const { f, press, discordAlerts } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      vi.spyOn(f.fm, "updateBusyNames").mockReturnValue(["Alpha helper"]);
+      const { ack, run } = press("now");
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(discordAlerts.at(-1)?.message).toContain("Update AgEnD to 2.3.5-beta.3 now?"));
+    } finally { await f.stop(); }
+  });
+
+  it("a version check slower than Discord's 3 s window: the card still posts and its press is accepted", async () => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" }, 3_200);
+    try {
+      const { ack, run } = press("when-idle");
+      expect(await run).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe("waiting-idle"));
+    } finally { await f.stop(); }
+  }, 15_000);
+
+  it("/update again replaces the card cleanly: the first is retired at (guild, channel) as moved, the new one takes its press", async () => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      const retire = vi.mocked(f.fm.retireNonceButtons);
+      retire.mockClear();
+      let second: any = null;
+      const respondButtons = vi.fn(async (_t: string, choices: any[]) => { second = { choices }; return "reply2"; });
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: "800000000000000002", userId: "1", respond: vi.fn(), respondButtons }, "discord-main");
+      expect(second?.choices).toHaveLength(4);
+      const [entry, messageId, text] = retire.mock.calls.at(-1) as [any, string, string];
+      expect({ chatId: entry.chatId, threadId: entry.threadId, messageId, text })
+        .toEqual({ chatId: GUILD, threadId: "800000000000000002", messageId: "reply1", text: "The update card was posted again where /update was typed." });
+      expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: GUILD, threadId: "800000000000000002", messageId: "reply2" });
+      // The first card's button is spent; the second card's is accepted.
+      const old = press("when-idle");
+      expect(await old.run).toBe(true);
+      expect(old.ack).toHaveBeenCalledWith(expect.stringContaining("expired"));
+      const ack = vi.fn();
+      const id = second.choices.find((c: any) => c.id.endsWith(":when-idle")).id as string;
+      expect(await f.fm.handleUpdateCardCallback({ callbackData: id, userId: "1", username: "Example owner", chatId: GUILD, threadId: "800000000000000002", messageId: "reply2", ack }, "discord-main", f.fm.adapters.get("discord-main"))).toBe(true);
+      expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
+      await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe("waiting-idle"));
+    } finally { await f.stop(); }
+  });
+
+  it("a non-admin's press is told privately and the buttons stay (the gate is unchanged)", async () => {
+    const { f, press } = await slashCard({ channelId: "800000000000000002" });
+    try {
+      const { ack, run } = press("when-idle", "2");
+      expect(await run).toBe(true);
+      expect(ack).toHaveBeenCalledWith(expect.stringMatching(/admin/i));
+      expect(f.fm.updateOfferView()?.state).toBe("offered");
+    } finally { await f.stop(); }
+  });
+});
+
+// M-4001 (Fable on #4658): with no `group_id` configured, /update now's progress recorded (channel, channel) while the
+// card recorded (guild, channel). One address for both now: the command's own guild and its channel.
+describe("M-4001: a slash /update's card and /update now's progress share one address", () => {
+  it("no group_id: the card and the progress are both at (the command's guild, its channel)", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      const GUILD = "900000000000000009", CHANNEL = "800000000000000009";
+      f.fm.fleetConfig.channels = [{ id: "discord-main", type: "discord" }];   // no group_id
+      vi.spyOn(f.fm, "fleetAdminGate").mockReturnValue("ok");
+      vi.spyOn(f.fm, "refreshUpdateOffer").mockResolvedValue(undefined);
+      offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      const discord = { notifyAlert: vi.fn(), editMessage: vi.fn(), editMessageRemoveButtons: vi.fn(async () => {}) };
+      f.fm.adapters.set("discord-main", discord);
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, userId: "1", respond: vi.fn(), respondButtons: vi.fn(async () => "card1") }, "discord-main");
+      expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: GUILD, threadId: CHANNEL, messageId: "card1" });
+      // /update now: its progress message is recorded at the same address.
+      vi.spyOn(f.fm, "refuseImmediateUpdate").mockReturnValue(null);
+      const progress = vi.spyOn(f.fm, "beginUpdateProgress").mockImplementation(() => {});
+      vi.spyOn(f.fm, "beginUpdateRun").mockImplementation(() => {});
+      vi.spyOn(f.fm, "launchInstalledUpdate").mockResolvedValue(undefined);
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, userId: "1", options: { now: true }, respond: vi.fn(async () => "prog1") }, "discord-main");
+      expect(progress).toHaveBeenCalledWith(discord, GUILD, CHANNEL, "prog1");
+    } finally { await f.stop(); }
+  });
+});
+
+// M-4041: on HanBot, `/update now` posted its progress line — and, in the same minute, a whole update card for the
+// newer version its own re-check had just found (M-3964's look before an unpinned run). That check's sync posted the
+// offer under the run. A run's re-check now holds new card posts until the run has begun (the card then says the run);
+// plain `/update` still posts the card. Through the real Discord adapter: its interactionCreate handler emits the slash.
+describe("M-4041: /update now posts only its progress; /update still posts the card", () => {
+  async function discordSlash(f: any) {
+    const { DiscordAdapter } = await import("../src/channel/adapters/discord.js");
+    const { AccessManager } = await import("../src/channel/access-manager.js");
+    const dir = mkdtempSync(join(tmpdir(), "agend-m4041-")); dirs.push(dir);
+    const adapter = new DiscordAdapter({ id: "discord", botToken: "test-token", inboxDir: dir, guildId: "900000000000000041", registerCommands: false,
+      accessManager: new AccessManager({ mode: "open", allowed_users: [], max_pending_codes: 0, code_expiry_minutes: 10 }, join(dir, "access.json")) } as any);
+    f.fm.adapters.set("discord", adapter);
+    f.fm.fleetConfig.channels = [{ id: "discord", type: "discord", group_id: "900000000000000041" }];
+    const handled: Promise<unknown>[] = [];
+    adapter.on("slash_command", (data: any) => { handled.push(f.fm.handleUpdateSlash(data, "discord")); });
+    const run = async (now: boolean) => {
+      const editReply = vi.fn(async (_o: unknown) => ({ id: `reply-${now ? "now" : "card"}` }));
+      (adapter as any).client.emit("interactionCreate", {
+        isButton: () => false, isStringSelectMenu: () => false, isChatInputCommand: () => true,
+        commandName: "update", guildId: "900000000000000041", channelId: "800000000000000041", createdTimestamp: Date.now() - 50,
+        channel: { name: "general", send: vi.fn() }, user: { id: "1", username: "owner", bot: false },
+        options: { data: now ? [{ name: "now", value: true }] : [], getString: () => null },
+        deferReply: vi.fn(async () => undefined), followUp: vi.fn(async () => undefined), editReply, deleteReply: vi.fn(),
+      });
+      await vi.waitFor(() => expect(handled.length).toBeGreaterThan(0));
+      await Promise.all(handled.splice(0));
+      return editReply;
+    };
+    return { adapter, run };
+  }
+
+  it("/update now: its re-check finds a newer version; only the progress line, no card (the card then says the run)", async () => {
+    setLocale("en");
+    const f = await fleet();
+    const { adapter, run } = await discordSlash(f);
+    try {
+      const g = await general(f);
+      offer(f, "2.3.5-beta.3"); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));    // the day's card, in General
+      vi.spyOn(f.fm, "fleetAdminGate").mockReturnValue("ok");
+      vi.spyOn(f.fm, "refuseImmediateUpdate").mockReturnValue(null);
+      // The run's own re-check finds beta.4 (as HanBot's found beta.39).
+      vi.spyOn(f.fm, "checkUpdateNow").mockImplementation(async () => { f.fm.recordUpdateCheck("2.3.5-beta.2", { target: "2.3.5-beta.4", fromChannel: true }); return { ok: true }; });
+      vi.spyOn(f.fm, "beginUpdateProgress").mockImplementation(() => {});
+      vi.spyOn(f.fm, "launchInstalledUpdate").mockResolvedValue(undefined);
+      const reply = await run(true);
+      await settle(); await settle();
+      // The slash's reply is the progress line, with no buttons; no card was posted anywhere.
+      expect(reply).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(reply.mock.calls[0]![0])).not.toContain("custom_id");
+      expect(g.alerts).toHaveLength(1);
+      expect(f.fm.updateOfferView()).toMatchObject({ state: "updating", version: "2.3.5-beta.4" });
+    } finally { await adapter.stop(); await f.stop(); }
+  });
+
+  it("plain /update: the card is the slash's reply, with its buttons", async () => {
+    setLocale("en");
+    const f = await fleet();
+    const { adapter, run } = await discordSlash(f);
+    try {
+      const g = await general(f);
+      offer(f, "2.3.5-beta.3"); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      vi.spyOn(f.fm, "fleetAdminGate").mockReturnValue("ok");
+      vi.spyOn(f.fm, "checkUpdateNow").mockImplementation(async () => { f.fm.recordUpdateCheck("2.3.5-beta.2", { target: "2.3.5-beta.4", fromChannel: true }); return { ok: true }; });
+      const reply = await run(false);
+      await settle();
+      expect(JSON.stringify(reply.mock.calls.at(-1)![0])).toContain("update-card:");
+      expect(JSON.stringify(reply.mock.calls.at(-1)![0])).toContain("2.3.5-beta.4");
+    } finally { await adapter.stop(); await f.stop(); }
+  });
+
+  it("the web's Update now re-checks as a run too (forRun)", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      await general(f);
+      const refresh = vi.spyOn(f.fm, "refreshUpdateOffer").mockResolvedValue(undefined);
+      await f.fm.startWebUpdate("Example owner", () => true).catch(() => undefined);
+      expect(refresh).toHaveBeenCalledWith({ forRun: true });
+    } finally { await f.stop(); }
+  });
+
+  it("a run that never starts lets the card go by itself", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      offer(f, "2.3.5-beta.3"); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      vi.spyOn(f.fm, "checkUpdateNow").mockImplementation(async () => { f.fm.recordUpdateCheck("2.3.5-beta.2", { target: "2.3.5-beta.4", fromChannel: true }); return { ok: true }; });
+      await f.fm.refreshUpdateOffer({ forRun: true });          // …and then the run is refused (say, the machine changed)
+      await vi.advanceTimersByTimeAsync(100);
+      expect(g.alerts).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      expect(g.alerts[1].message).toContain("2.3.5-beta.4");
+    } finally { vi.useRealTimers(); await f.stop(); }
   });
 });

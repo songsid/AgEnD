@@ -87,6 +87,14 @@
 .hub-launch-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .hub-launch-pill { min-height: 36px; border-radius: 999px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 a.hub-launch-pill { border: 1px solid var(--border); background: transparent; color: var(--text); }
+/* M-4052 (the leader's capture check): a link pill keeps its role's look. The rule above outranked .btn-primary, so the main
+   action looked like the ghost one, and on hover the primary fill showed under this rule's dark text. */
+a.hub-launch-pill.btn-primary { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
+a.hub-launch-pill.btn-ghost { border-color: transparent; color: var(--text-2); }
+a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
+/* Where "View my rooms" landed: a programmatic focus after a click shows no :focus-visible ring, so the row is marked until
+   focus leaves it. */
+.hub-rooms > [data-room] > a.hub-landed { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (hover: none) { .hub-launch-go { opacity: 1; } }
 @media (max-width: 899px), (pointer: coarse) { .hub-launch-pill { min-height: var(--tap); } }   /* a fingertip on a phone */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {

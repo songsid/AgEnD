@@ -5285,7 +5285,7 @@ export class Daemon extends EventEmitter {
             this.noteRetrySafeSend(dialog);
             this.logger.info(Daemon.answerDetailOf(dialog, currentPane), `Auto-dismissing runtime dialog: ${dialog.description}`);
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
-            for (const key of dialog.keys) {
+            for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
@@ -5297,6 +5297,9 @@ export class Daemon extends EventEmitter {
               } else {
                 sent = await pollTmux.pasteText(key, this.systemPasteOptions());
               }
+              // M-4044: the last key was accepted: a one-time answer is spent at once — before the stale check and any
+              // wait, so a freeze or a stale poll cannot leave it authorized, whatever the screen does next.
+              if (sent && keyIndex === dialog.keys.length - 1) { try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ } }
               if (stale()) return;
               if (!sent) {
                 if (dialog.verifyAfterKeys && autoKey && !dialog.oncePerLaunch) {
@@ -5674,16 +5677,19 @@ export class Daemon extends EventEmitter {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
     if (!tmux) return;
+    // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer — told only once
+    // the key is confirmed sent (a failed or withheld write never arms an answer to someone else's question).
+    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } };
     if (this.nativePaneLifecycle) {
       // A native pane's composer proof cannot see a permission dialog, so an unproved key is withheld there. The cancel
       // is the person's own interrupt, keyed on the screen read just before (as the dialog answer path is): what Esc
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
       if (screen === null) return;
-      await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true });
+      noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }));
       return;
     }
-    await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c");
+    noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c"));
   }
 
   /**

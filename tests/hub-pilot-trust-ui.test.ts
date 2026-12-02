@@ -47,13 +47,13 @@ describe("self-signed Hub trust in the one address box", () => {
   it.each([{ ok: false, reason: "certificate" }, { ok: false, reason: "certificate", selfSigned: true }])("ordinary failure or the setting off offers no trust action (%j)", async answer => {
     const p = await world(answer);
     expect(p.root.querySelector(".hub-pilot-trust")).toBeNull();
-    expect(button(p, "Sign in with company account").disabled).toBe(true);
+    expect(button(p, "Sign in with organization account").disabled).toBe(true);
     if ("selfSigned" in answer && answer.selfSigned) expect(p.root.textContent).toContain("doesn't allow trusting one");
     else expect(p.root.textContent).toContain("certificate");
   });
   it("shows the testing hint only when the probe actually used the saved pin", async () => {
     const p = await world({ ok: true, hubName: "Pilot", companyJoin: true, identity: "known", separateHosts: true, suggestedLabel: "Fleet", features: [], pilotTrusted: true });
     expect(p.root.textContent).toContain("You trusted this Hub's self-signed certificate (for testing).");
-    expect(p.root.querySelector(".hub-pilot-trust")).toBeNull(); expect(button(p, "Sign in with company account").disabled).toBe(false);
+    expect(p.root.querySelector(".hub-pilot-trust")).toBeNull(); expect(button(p, "Sign in with organization account").disabled).toBe(false);
   });
 });

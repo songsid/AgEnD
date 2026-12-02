@@ -89,6 +89,8 @@ export interface HubHttpDeps {
   /** Original security-notice recipients; independent of operational group or administrator permissions. */
   memberAddressNotices?: import("../settings-member-address-notices.js").HubMemberAddressNotices;
   directoryNotices?: Pick<import("../settings-directory-notices.js").HubDirectoryNotices, "forSession" | "acknowledgeSession">;
+  /** M-3975: the people-search index. Admin-only status, switch and refresh; searches go through the directory. */
+  peopleIndex?: import("../directory/people-index.js").HubPeopleIndex;
   store: HubTransportStore;
   /** Reconnect member links only after a committed authorization-version change. Absent: no resumable sharing. */
   refreshAuthorization?(): void;
