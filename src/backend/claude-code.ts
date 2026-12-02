@@ -3,7 +3,7 @@ import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
-import { selectionCard } from "../selection-card.js";
+import { SELECTION_REQUEST_MAX, selectionCard } from "../selection-card.js";
 import { flagEffort } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
@@ -17,7 +17,7 @@ import { t } from "../locale.js";
 import { selectedGeneralHostSession } from "../general-binding.js";
 import { ResumeBlockedError, UnsupportedCliError } from "./types.js";
 import { claudeOneMillionOffered } from "./claude-context.js";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 
 /** Mirror Claude Code's ~/.claude/projects key for a working directory. Exported for the detection-signal seam. */
 export function claudeProjectKey(cwd: string): string {
@@ -1141,6 +1141,8 @@ export interface ClaudeMcpToolPrompt {
   cursor: number | null;
   /** The card from its top rule to its last option, the option rows' selector blanked, hashed: stable while the cursor moves. */
   identity: string;
+  /** The card's rows between its top rule and the question, as shown (for the card reader's every-row check). */
+  rows: string[];
 }
 const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
 const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
@@ -1200,6 +1202,7 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
     tool: filled[1].row.trim(),
     note,
     args,
+    rows: card,
     options,
     numbered,
     cursor: cursors.length === 1 ? cursors[0] : null,
@@ -1207,6 +1210,66 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   };
 }
 const claudeMcpToolPromptActive = (pane: string): boolean => claudeMcpToolPrompt(pane) !== null;
+
+/**
+ * #4748 review (F1–F3): every non-blank row of the card above the question is one the card shows or one it may leave out,
+ * in this order, or there is no card: "Tool use"; the tool row; one clean pair of dashed rules around the arguments
+ * (shown); the description block ("About the …", its `│` rows, "(ctrl+o to expand description)": the tool's own help,
+ * left out); then, after a blank row, the note right above the question (shown), never clipped. Another row anywhere
+ * (an argument outside the rules, a second dashed section, an extra paragraph), more or fewer than two rules, or a note
+ * with `…`, `+N lines` or `ctrl+o` leaves the hold terminal-only. A tool with no arguments (no dashed block) has no
+ * captured shape yet, so it has no card either.
+ */
+function claudeMcpToolCardRowsAccounted(card: string[]): boolean {
+  const rows = card.map(row => row.trim());
+  const filled = rows.map((row, index) => ({ row, index })).filter(r => r.row !== "");
+  if (filled.length < 4 || filled[0].row !== "Tool use" || !/\(MCP\)$/.test(filled[1].row)) return false;
+  const dashed = filled.filter(r => /^╌{8,}$/.test(r.row));
+  if (dashed.length !== 2 || dashed[0] !== filled[2]) return false;
+  // After the second rule: the description block, then (after a blank row) the note, then the question.
+  let i = filled.indexOf(dashed[1]) + 1;
+  if (i < filled.length && /^About the .+ Tool:$/.test(filled[i].row)) {
+    i++;
+    while (i < filled.length && /^[│┃]/.test(filled[i].row)) i++;
+    if (i < filled.length && filled[i].row === "(ctrl+o to expand description)") i++;
+  }
+  const rest = filled.slice(i);
+  if (rest.length === 0) return true;
+  // The rest is the note: one run of rows, right above the question, after a blank row.
+  const first = rest[0].index, last = rest[rest.length - 1].index;
+  if (last !== rows.length - 1 || rows.slice(first, last + 1).some(row => row === "")) return false;
+  if (first === 0 || rows[first - 1] !== "") return false;
+  return !rest.some(r => /…|\+\d+ lines?\b|ctrl\+o/i.test(r.row));
+}
+
+/**
+ * M-4095 part 2: the MCP tool permission card as a Needs-you / chat card, its own options as buttons (No / Yes, or the
+ * numbered card's), keyed in by remote-card-answer.ts on a verified cursor. The question names the tool and its target:
+ * the tool row, the call's arguments, the tool's own note, then "Do you want to proceed?".
+ *
+ * #2968: a person must approve the complete request. The card's identity hashes every row from its top rule to its last
+ * option (cursor and footer aside), and the card is refused — the hold stays, answered at the terminal — when any part of
+ * the request is not shown whole: a truncated tool row (`… (MCP)` on a narrow pane), an argument row clipped (`…`) or
+ * folded (`+N lines`, `ctrl+o`), no cursor or more than one, control characters, or an oversized pane. Never an Esc
+ * (`noSkip`); answered only by a signed-in person (`humanOnly`; in chat, fleet-admin authority: `webOnly`).
+ */
+export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const prompt = claudeMcpToolPrompt(pane);
+  if (!prompt || prompt.cursor === null) return null;
+  const shown = [prompt.tool, ...prompt.args, prompt.note ?? "", ...prompt.options];
+  if (shown.some(text => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(text))) return null;
+  if (/…[ \t]*\(MCP\)$/.test(prompt.tool) || !/ Tool: \(MCP\)$/.test(prompt.tool)) return null;
+  if (prompt.args.some(row => /…[ \t]*$|^…|\+\d+ lines?\b|ctrl\+o/i.test(row))) return null;
+  if (prompt.options.some(option => /…$/.test(option))) return null;
+  if (!claudeMcpToolCardRowsAccounted(prompt.rows)) return null;
+  const question = [prompt.tool.replace(/ Tool: \(MCP\)$/, " (MCP)"), ...prompt.args, ...(prompt.note ? [prompt.note] : []), "Do you want to proceed?"].join("\n");
+  return {
+    kind: "question", identity: prompt.identity, title: "Claude Code", question, page: "options",
+    options: prompt.options.map((title, index) => ({ n: index + 1, title, recommended: false, description: null })),
+    freeText: false, cursor: prompt.cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
 
 /**
  * #4745 review P2: the dangerous-command menu is answered (Down, Enter → No) only on positive evidence that it is a shell
@@ -1647,7 +1710,8 @@ export class ClaudePaneDetectors {
         description: "Claude connector file-send approval — waiting for a human choice, never auto-approving",
       },
       // M-4095: an MCP tool's permission card, numbered or not — ahead of the dangerous-command entries, whose two-row
-      // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD.
+      // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD; a person
+      // answers on its card (claudeMcpToolCard), keyed in on a verified cursor.
       {
         pattern: CLAUDE_MCP_TOOL_PROMPT_PATTERN,
         isActive: claudeMcpToolPromptActive,
@@ -1657,7 +1721,7 @@ export class ClaudePaneDetectors {
         holdOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
-        remoteCard: claudeSelectionCard,
+        remoteCard: claudeMcpToolCard,
         description: "Claude MCP tool permission — waiting for a person, never auto-answered",
       },
       // Claude's shell-command safety menu is the one runtime prompt AgEnD is
