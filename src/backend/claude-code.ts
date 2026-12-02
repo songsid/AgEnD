@@ -3,7 +3,7 @@ import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
-import { selectionCard } from "../selection-card.js";
+import { SELECTION_REQUEST_MAX, selectionCard } from "../selection-card.js";
 import { flagEffort } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
@@ -17,7 +17,7 @@ import { t } from "../locale.js";
 import { selectedGeneralHostSession } from "../general-binding.js";
 import { ResumeBlockedError, UnsupportedCliError } from "./types.js";
 import { claudeOneMillionOffered } from "./claude-context.js";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 
 /** Mirror Claude Code's ~/.claude/projects key for a working directory. Exported for the detection-signal seam. */
 export function claudeProjectKey(cwd: string): string {
@@ -1207,6 +1207,34 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
 }
 const claudeMcpToolPromptActive = (pane: string): boolean => claudeMcpToolPrompt(pane) !== null;
 
+/**
+ * M-4095 part 2: the MCP tool permission card as a Needs-you / chat card, its own options as buttons (No / Yes, or the
+ * numbered card's), keyed in by remote-card-answer.ts on a verified cursor. The question names the tool and its target:
+ * the tool row, the call's arguments, the tool's own note, then "Do you want to proceed?".
+ *
+ * #2968: a person must approve the complete request. The card's identity hashes every row from its top rule to its last
+ * option (cursor and footer aside), and the card is refused — the hold stays, answered at the terminal — when any part of
+ * the request is not shown whole: a truncated tool row (`… (MCP)` on a narrow pane), an argument row clipped (`…`) or
+ * folded (`+N lines`, `ctrl+o`), no cursor or more than one, control characters, or an oversized pane. Never an Esc
+ * (`noSkip`); answered only by a signed-in person (`humanOnly`; in chat, fleet-admin authority: `webOnly`).
+ */
+export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const prompt = claudeMcpToolPrompt(pane);
+  if (!prompt || prompt.cursor === null) return null;
+  const shown = [prompt.tool, ...prompt.args, prompt.note ?? "", ...prompt.options];
+  if (shown.some(text => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(text))) return null;
+  if (/…[ \t]*\(MCP\)$/.test(prompt.tool) || !/ Tool: \(MCP\)$/.test(prompt.tool)) return null;
+  if (prompt.args.some(row => /…[ \t]*$|^…|\+\d+ lines?\b|ctrl\+o/i.test(row))) return null;
+  if (prompt.options.some(option => /…$/.test(option))) return null;
+  const question = [prompt.tool.replace(/ Tool: \(MCP\)$/, " (MCP)"), ...prompt.args, ...(prompt.note ? [prompt.note] : []), "Do you want to proceed?"].join("\n");
+  return {
+    kind: "question", identity: prompt.identity, title: "Claude Code", question, page: "options",
+    options: prompt.options.map((title, index) => ({ n: index + 1, title, recommended: false, description: null })),
+    freeText: false, cursor: prompt.cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
+
 const dangerPromptOnYes = (pane: string): boolean => {
   const state = claudeDangerousCommandPromptState(pane);
   return state.active && state.cursor === "yes" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
@@ -1619,7 +1647,8 @@ export class ClaudePaneDetectors {
         description: "Claude connector file-send approval — waiting for a human choice, never auto-approving",
       },
       // M-4095: an MCP tool's permission card, numbered or not — ahead of the dangerous-command entries, whose two-row
-      // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD.
+      // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD; a person
+      // answers on its card (claudeMcpToolCard), keyed in on a verified cursor.
       {
         pattern: CLAUDE_MCP_TOOL_PROMPT_PATTERN,
         isActive: claudeMcpToolPromptActive,
@@ -1629,7 +1658,7 @@ export class ClaudePaneDetectors {
         holdOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
-        remoteCard: claudeSelectionCard,
+        remoteCard: claudeMcpToolCard,
         description: "Claude MCP tool permission — waiting for a person, never auto-answered",
       },
       // Claude's shell-command safety menu is the one runtime prompt AgEnD is
