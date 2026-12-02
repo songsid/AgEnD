@@ -14,7 +14,7 @@ async function world() {
 }
 it("lets a current selected person create rooms, and removal affects future creation only", async () => {
   const w = await world(), path = "/hub/v1/admin/rooms/creators", selected = { people: [personKeyString(w.alex)], teams: [] };
-  expect((await r!.call(w.admin, "GET", path)).json).toEqual({ people: [], teams: [] });
+  expect((await r!.call(w.admin, "GET", path)).json).toEqual({ everyone: false, people: [], teams: [] });
   expect((await r!.call(w.a, "PUT", path, selected)).status).toBe(403);
   expect((await r!.call(w.admin, "PUT", path, selected)).json).toEqual(selected);
   expect((await r!.call(w.a, "GET", "/hub/v1/rooms?v=2")).json.me.canCreateRooms).toBe(true);
@@ -48,7 +48,7 @@ it("archives through the admin metadata route without changing room memberships 
 it("requires current eligibility and required audit to change creator assignments", async () => {
   const w = await world(), path = "/hub/v1/admin/rooms/creators", body = { people: [personKeyString(w.alex)], teams: [] };
   r!.setAuditFails(true, "room.creators"); expect((await r!.call(w.admin, "PUT", path, body)).status).toBe(500);
-  expect((await r!.call(w.admin, "GET", path)).json).toEqual({ people: [], teams: [] });
+  expect((await r!.call(w.admin, "GET", path)).json).toEqual({ everyone: false, people: [], teams: [] });
   r!.setAuditFails(false); r!.setEligible("alex", false);
   expect((await r!.call(w.admin, "PUT", path, body)).status).toBe(400);
 });
@@ -78,4 +78,25 @@ it("withholds a held assistant admin read after the actual browser signs out", a
   try { await started; expect((await r!.call(w.admin, "DELETE", "/hub/v1/session")).status).toBe(200); }
   finally { release(); }
   const refused = await result; expect(refused.status).toBe(401); expect(refused.text).not.toContain("privatePicker");
+});
+
+it("allows every eligible member to create while enabled and keeps existing rooms after switching off", async () => {
+  const w = await world(), path = "/hub/v1/admin/rooms/creators";
+  const create = (who: typeof w.a) => r!.call(who, "POST", "/hub/v1/rooms", { name: "Planning" });
+  expect((await create(w.a)).status).toBe(403);
+  expect((await r!.call(w.a, "PUT", path, { everyone: true })).status).toBe(403);
+  expect((await r!.call(w.admin, "PUT", path, { everyone: true })).status).toBe(200);
+  // An older tab editing only named creators must preserve the new switch.
+  await r!.call(w.admin, "PUT", path, { people: [], teams: [] });
+  expect((await r!.call(w.admin, "GET", path)).json.everyone).toBe(true);
+  expect((await r!.call(w.a, "GET", "/hub/v1/rooms?v=2")).json.me.canCreateRooms).toBe(true);
+  const made = await create(w.a);
+  expect(made.status).toBe(200);
+  r!.setEligible("cara", false);
+  expect((await create(w.c)).status).toBe(401);
+  await r!.restartHttp();
+  expect((await r!.call(w.admin, "GET", path)).json.everyone).toBe(true);
+  expect((await r!.call(w.admin, "PUT", path, { everyone: false })).status).toBe(200);
+  expect((await create(w.a)).status).toBe(403);
+  expect((await r!.call(w.a, "GET", "/hub/v1/rooms/" + made.json.room.id)).json.me.role).toBe("manager");
 });

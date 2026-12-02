@@ -5252,6 +5252,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 .hub-setup-fingerprint > span { display: inline-block; white-space: nowrap; }
 @media (max-width: 600px) {
+  .hub-admin-creators label.check { min-height: var(--tap); }
   .hub-setup :is(input:not([type="checkbox"]), select) { min-height: var(--tap); }
 }
 
