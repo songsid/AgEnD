@@ -128,3 +128,36 @@ describe("createLogLimiter", () => {
     vi.restoreAllMocks();
   });
 });
+
+it("logs a sharing request sent and its result as ids and counts, an administrator stop and a Fleet removal — nothing else", async () => {
+  const logged: Line[] = [];
+  r = await s3bRig({ log: (level, message, meta) => { logged.push([level, message, meta as Record<string, any>]); } });
+  const owner = r.addPerson("owner", "Owner Secret-Name"), fleetId = randomUUID();
+  r.store.mutate({ requestId: randomUUID(), at: Date.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => {
+    state.fleets.push({ id: fleetId, owner, generation: 1, credentialHash: "a".repeat(64), status: "active" });
+  });
+  const link = r.link(fleetId, owner, 1, ["welcome-caps-v1", "room-ask-v1", "agent-catalog-v1", "exposure-request-v1"]);
+  r.http.memberConnected!(link);
+  const exposureId = randomUUID(), revision = "1".padStart(64, "0");
+  await r.http.receive(r.frame("agent.catalog", { enabled: true, requests: true, revision, agents: [{ instance: "Docs", displayName: "Private Helper Name",
+    description: "Secret description", avatar: null, kind: "agent", general: false, shareable: true, exposure: null }] }, link) as never, link);
+  const browser = await r.signIn("owner"), admin = await r.signIn("admin");
+  const input = { idempotencyKey: randomUUID(), fleetId, catalogRevision: revision, share: ["Docs"], stop: [] };
+  expect((await r.call(browser, "POST", "/hub/v1/me/agent-sharing", input)).status).toBe(200);
+  const results = [{ instance: "Docs", ok: true, before: null, after: { id: exposureId, revision: 1, state: "published" } }];
+  const now = Date.now();
+  await r.http.receive({ ...r.frame("exposure.request-result", { noticeAt: now, undoUntil: now + 86_400_000, results }, link), requestId: input.idempotencyKey } as never, link);
+  const exposure = { id: exposureId, fleetId, owner, displayName: "Private Helper Name", revision: 1, state: "published" as const, dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
+  await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
+  expect((await r.call(admin, "POST", `/hub/v1/admin/exposures/${exposureId}/freeze`, { revision: 1 })).status).toBe(200);
+  expect((await r.call(admin, "POST", `/hub/v1/admin/fleets/${fleetId}/revoke`, {})).status).toBe(200);
+  const outcomes = logged.filter(([, m]) => ["Hub sharing request sent", "Hub sharing request result", "Hub sharing stopped", "Hub Fleet removed"].includes(m));
+  expect(outcomes).toEqual([
+    ["info", "Hub sharing request sent", { requestId: input.idempotencyKey, fleetId, state: "queued", by: personTag(owner) }],
+    ["info", "Hub sharing request result", { requestId: input.idempotencyKey, fleetId, ok: 1, failed: 0 }],
+    ["info", "Hub sharing stopped", { exposureId, role: "administrator", by: personTag(r.admin) }],
+    ["info", "Hub Fleet removed", { fleetId, by: personTag(r.admin) }],
+  ]);
+  const text = JSON.stringify(logged);
+  for (const secret of ["Owner Secret-Name", "Private Helper Name", "Secret description", "pw-owner", browser.csrf, admin.csrf, owner.objectId, r.admin.objectId]) expect(text).not.toContain(secret);
+});
