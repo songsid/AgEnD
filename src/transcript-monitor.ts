@@ -57,6 +57,12 @@ export class TranscriptMonitor extends EventEmitter {
   /** The newest record timestamp read from any transcript (what a replacement's copy of it already was). */
   private seenThrough = 0;
 
+  /**
+   * M-4083: the launch a credential request is proven against, read live (the daemon's current backend launch). Model
+   * observation keeps its own launch; credentials must follow every wake and respawn. Unset: the model launch.
+   */
+  credentialLaunch?: () => ClaudeModelLaunch | undefined;
+
   constructor(
     private instanceDir: string,
     private logger: Logger,
@@ -392,7 +398,7 @@ export class TranscriptMonitor extends EventEmitter {
   }
 
   private processCredentialEntry(entry:any):void {
-    const record=parseClaudeRequestObservation(entry),launch=this.modelLaunch?.();
+    const record=parseClaudeRequestObservation(entry),launch=(this.credentialLaunch??this.modelLaunch)?.();
     if(!record||!launch||record.at<launch.startedAt||record.at<=this.modelResetAt||record.at>Date.now())return;
     try{
       const path=join(this.instanceDir,"statusline.json");if(statSync(path).size>65536)return;

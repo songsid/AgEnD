@@ -6529,6 +6529,15 @@ export class Daemon extends EventEmitter {
     if(!this.footprintEnabled||!cached||cached.pane!==this.tmux||cached.owner!==JSON.stringify(this.interactionOwner())||this.isPaused||this.spawning||this.healthCheckPaused||this.runtimeMonitorsFrozen||Date.now()-cached.observedAt>120000)return null;
     return {pid:cached.pid,owner:cached.owner,observedAt:cached.observedAt};
   }
+  /** M-4083: the launch whose credential requests may be observed, and the owner it was issued under. */
+  private credentialObservationOwner?: { launchId: string; owner: string };
+  /** Records the current backend launch as the observable one (after a launch command; `replace: false` only fills a gap). */
+  private markCredentialObservationLaunch(replace = true): void {
+    if (!replace && this.credentialObservationOwner) return;
+    const launchId = this.backend?.modelObservationLaunch?.()?.id;
+    this.credentialObservationOwner = typeof launchId === "string" ? { launchId, owner: launchIdentity(this.interactionOwner()) } : undefined;
+  }
+
   private interactionOwner(): InteractionOwner {
     return { bootId: this.bootId, spawnGeneration: this.spawnGeneration,
       launchAttempt: this.launchAttempt, launchFenceEpoch: this.launchFenceEpoch };
@@ -7894,9 +7903,20 @@ export class Daemon extends EventEmitter {
     this.claudeModelObserver = modelObserver;
     this.modelObservationBound = false;
     const owner = launchIdentity(this.interactionOwner());
-    const credentialLaunch=source||!this.isClaudeCodeBackend()?null:this.backend?.credentialObservationLaunch?.();
+    // M-4083: the credential launch is read when a request is observed, not when this monitor is built: the monitor
+    // outlives every wake and respawn, and each of those writes a new launch (new id, new managed binding). The owner
+    // proof is the one taken when that launch was issued (markCredentialObservationLaunch), so a stop, pause or fence
+    // since then still drops the record.
+    if(!source&&this.isClaudeCodeBackend()){
+      this.markCredentialObservationLaunch(false);
+      monitor.credentialLaunch=()=>this.backend?.modelObservationLaunch?.();
+    }
     monitor.on("claude_request",(record:ClaudeRequestObservation,launchId:string)=>{
-      if(!credentialLaunch||credentialLaunch.binding.kind==="subscription"||this.transcriptMonitor!==monitor||owner!==launchIdentity(this.interactionOwner())||this.deliveryWritesStopping||this.startupAborted||launchId!==credentialLaunch.launch.id||this.backend?.credentialObservationLaunch?.()?.launch.id!==launchId||record.at<credentialLaunch.launch.startedAt||!credentialLaunch.sourceCurrent())return;
+      if(source||!this.isClaudeCodeBackend())return;
+      const credentialLaunch=this.backend?.credentialObservationLaunch?.(),issued=this.credentialObservationOwner;
+      if(!credentialLaunch||credentialLaunch.binding.kind==="subscription"||this.transcriptMonitor!==monitor||this.deliveryWritesStopping||this.startupAborted
+        ||launchId!==credentialLaunch.launch.id||!issued||issued.launchId!==launchId||issued.owner!==launchIdentity(this.interactionOwner())
+        ||record.at<credentialLaunch.launch.startedAt||!credentialLaunch.sourceCurrent())return;
       this.emit("claude_credential_request",{binding:credentialLaunch.binding,record,owner:this.interactionOwner()});
     });
     let reminderSession = modelObserver?.checkpoint().sessionId ?? null;
@@ -15268,6 +15288,7 @@ export class Daemon extends EventEmitter {
     admit();
     await this.prepareQuotaReplayHistory(reuseWindow); admit();
     this.interactionObservation.reset(this.interactionOwner());
+    this.markCredentialObservationLaunch();
     this.clearInteractionConfirmation();
     // A launch that cannot paint a passive transient (Codex: a fresh start
     // never shows "Resuming session…") must not honour one quoted on screen.
