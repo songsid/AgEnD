@@ -8396,6 +8396,23 @@ export class Daemon extends EventEmitter {
     }, delay);
   }
 
+  private async observeCodexPaneThread(pane: string, current: () => boolean): Promise<void> {
+    const monitor = this.roomModelMonitor ?? this.transcriptMonitor;
+    const pinned = monitor?.pinnedCodexThread?.();
+    const tmux = this.tmux, backend = this.backend;
+    if (!monitor || !pinned || !tmux || !backend?.readRawPasteSession || this.nativePaneLifecycle || this.ownSwitch) return;
+    const session = backend.readRawPasteSession(pane);
+    if (!session || session.sessionId === pinned) return;
+    // Check copy mode and re-read this pane only for a possible switch.
+    // History, a stale capture, and an unverified footer cannot move the monitor.
+    if (await tmux.paneInMode?.() !== false || !current()) return;
+    const confirmed = backend.readRawPasteSession(await tmux.capturePane());
+    if (confirmed?.sessionId === session.sessionId && confirmed.sessionsDir === session.sessionsDir && current()
+        && !this.ownSwitch && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
+      monitor.observeCodexPaneThread(session.sessionId);
+    }
+  }
+
   private async captureAndEvaluateInstanceState(reason: string, expectedOutputAt = 0): Promise<void> {
     if (!this.instanceStateMonitorActive || this.runtimeMonitorsFrozen || !this.tmux || !this.instanceStateMachine || this.spawning) return;
     if (this.statePollInFlight) {
@@ -8417,6 +8434,12 @@ export class Daemon extends EventEmitter {
       const pane = reason === "interaction_confirmation"
         ? await captureTmux.capturePane(1_000) : await captureTmux.capturePane();
       if (!currentDeliveryCapture() || !sameInteractionOwner(interactionOwner, this.interactionOwner())) return;
+      if (this.config.backend === "codex") {
+        const current = () => currentDeliveryCapture() && sameInteractionOwner(interactionOwner, this.interactionOwner())
+          && (!this.instanceStateLastOutputAt || this.instanceStateLastOutputAt < captureStartedAt);
+        if (current()) await this.observeCodexPaneThread(pane, current);
+        if (!currentDeliveryCapture()) return;
+      }
       // Delivery's unknown-footer proof also awaits the TTY mode. Validate
       // output and launch freshness AFTER both awaits, before accepting it.
       const deliveryCandidate = reason === "delivery_idle_gate"

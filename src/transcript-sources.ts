@@ -69,6 +69,9 @@ export interface TranscriptCheckpoint {
 }
 
 export interface TranscriptSource {
+  /** A local Codex source pinned to an explicit thread. Native sources own their selection elsewhere. */
+  pinnedCodexThread?(): string | null;
+  forCodexPaneThread?(id: string): TranscriptSource;
   /** Native model metadata is owned by this exact still-current pinned session, even on partial batches. */
   modelObservationSession?(): string | null;
   /** Read events that appeared since the previous call. Invoked serially. */
@@ -235,12 +238,13 @@ export class CodexRolloutSource implements TranscriptSource {
   constructor(
     private workingDirectory: string,
     private sessionsDir = join(process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), "sessions"),
-    _now = Date.now(),
+    private attachedAt = Date.now(),
     index?: RolloutIndex,
     private readonly launchLocation?: () => CodexTranscriptLocation | undefined,
+    paneThread?: { id: string; since: number },
   ) {
     this.index = index ?? sharedRolloutIndex(sessionsDir);
-    this.snapshotExistingFiles();
+    this.snapshotExistingFiles(paneThread);
   }
 
   /** #1641: the last poll found this instance's rollout and read it (see TranscriptSource.following). */
@@ -265,6 +269,7 @@ export class CodexRolloutSource implements TranscriptSource {
   }
 
   reset(): void {
+    this.attachedAt = Date.now();
     this.lastPollFollowed = false;
     this.openTurn = null;
     this.turnKnown = false;
@@ -352,8 +357,18 @@ export class CodexRolloutSource implements TranscriptSource {
   private expectedThreadId: string | null = null;
   private selectedRollout: { path: string; dev: number; ino: number } | null = null;
 
-  private snapshotExistingFiles(): void {
-    const selected = this.launchLocation?.()?.resumed;
+  pinnedCodexThread(): string | null { return this.expectedThreadId; }
+
+  forCodexPaneThread(id: string): CodexRolloutSource {
+    return new CodexRolloutSource(this.workingDirectory, this.sessionsDir, Date.now(), this.index, this.launchLocation, { id, since: this.attachedAt });
+  }
+
+  private paneSelectedSince: number | undefined;
+
+  private snapshotExistingFiles(paneThread?: { id: string; since: number }): void {
+    this.paneSelectedSince = paneThread?.since;
+    const launch = this.launchLocation?.()?.resumed;
+    const selected = paneThread && paneThread.id !== launch?.id.toLowerCase() ? { id: paneThread.id, path: null } : launch;
     this.expectedThreadId = selected?.id.toLowerCase() ?? null;
     this.selectedRollout = null;
     this.initialOffsets.clear();
@@ -362,11 +377,14 @@ export class CodexRolloutSource implements TranscriptSource {
       return;
     }
 
+    this.pinSelectedRollout(selected.path);
+  }
+
+  private pinSelectedRollout(path: string | null): void {
     // An explicit resume owns one thread. An old row can lack a usable path;
     // only a unique candidate for the requested ID may supply it.
-    let path = selected.path;
     if (!path) {
-      const candidates = this.candidateFiles(true).filter(file => file.path.toLowerCase().endsWith(`-${this.expectedThreadId}.jsonl`));
+      const candidates = this.candidateFiles().filter(file => file.path.toLowerCase().endsWith(`-${this.expectedThreadId}.jsonl`));
       if (candidates.length !== 1) return;
       path = candidates[0].path;
     }
@@ -376,7 +394,12 @@ export class CodexRolloutSource implements TranscriptSource {
       if (info.isFile() && meta?.id.toLowerCase() === this.expectedThreadId && meta?.source === "cli"
           && meta.cwd === codexProcessCwd(this.workingDirectory) && meta.threadSource !== "subagent") {
         this.selectedRollout = { path, dev: info.dev, ino: info.ino };
-        this.initialOffsets.set(path, info.size);
+        if (this.paneSelectedSince !== undefined && info.birthtimeMs > this.paneSelectedSince) {
+          // /new can finish its first turn before the ready footer is sampled.
+          // The file was born during this launch; its first records belong to it.
+          this.currentFile = path;
+          this.turnKnown = true;
+        } else this.initialOffsets.set(path, info.size);
       }
     } catch { /* Unverified or missing: wait for a new launch selection. */ }
   }
@@ -398,8 +421,8 @@ export class CodexRolloutSource implements TranscriptSource {
 
   private async activeRollout(fresh = false): Promise<{ path: string } | undefined> {
     if (this.expectedThreadId === null) return this.firstOwned(this.candidateFiles(fresh));
-    // A new CLI can use the same cwd. Only a new launch selection at reset
-    // changes the explicit thread whose events may reach this monitor.
+    // The pane may publish its new ID just before its rollout becomes visible.
+    if (!this.selectedRollout && this.paneSelectedSince !== undefined) this.pinSelectedRollout(null);
     const selected = this.selectedRollout;
     if (!selected) return undefined;
     try {

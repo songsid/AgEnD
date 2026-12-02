@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, renameSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { resetSharedRolloutIndexesForTests } from "../src/rollout-index.js";
 import { CodexRolloutSource } from "../src/transcript-sources.js";
+import { CodexBackend } from "../src/backend/codex.js";
 import { Daemon } from "../src/daemon.js";
 import { selectedCodexRolloutPath } from "../src/backend/codex-quota-history.js";
 
@@ -62,11 +63,39 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     events(path, { ...refused, turn_id: "b" });
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toEqual(issue);
-    events(path, { type: "task_complete", last_agent_message: "ok" });
+    const nextId = "01a03758-0000-4000-8000-000000000003";
+    const next = join(day, `rollout-${nextId}.jsonl`);
+    writeFileSync(next, meta(nextId));
+    events(next, { type: "task_started", turn_id: "c" }, { type: "task_complete", turn_id: "c", last_agent_message: "ok" });
+    const pane = readFileSync(new URL("./fixtures/codex-pane-owner-2301/after-ready-100.pane.txt", import.meta.url), "utf8")
+      .replace("01a1c81a-35be-7fc0-9a6d-f53f7d6c4c07", nextId);
+    daemon.backend = Object.assign(Object.create(CodexBackend.prototype), { isolatedCodexHome: root,
+      codexTranscriptLocation: daemon.backend.codexTranscriptLocation });
+    const mode = vi.fn().mockResolvedValue(true);
+    daemon.tmux = { paneInMode: mode, capturePane: async () => pane };
+    daemon.instanceStateMonitorActive = true;
+    daemon.instanceStateMachine = {};
+    daemon.observeInteractionPane = () => false;
+    await daemon.captureAndEvaluateInstanceState("initial");
+    expect((await monitor.reconciliationCheckpoint())?.path).toBe(path);
+    mode.mockResolvedValue(false);
+    await daemon.captureAndEvaluateInstanceState("initial");
+    expect((await monitor.reconciliationCheckpoint())?.path).toBe(next);
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toBeNull();
-    daemon.spawnGeneration++;
     events(path, refused);
+    events(decoy, refused);
+    await monitor.pollIncrement();
+    expect(daemon.codexModelIssue()).toBeNull();
+    const toolUse = vi.fn();
+    monitor.on("tool_use", toolUse);
+    appendFileSync(next, JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "example", arguments: "{}" } }) + "\n");
+    events(next, settings, refused);
+    await monitor.pollIncrement();
+    expect(daemon.codexModelIssue()?.model).toBe("claude-haiku-5-5");
+    expect(toolUse).toHaveBeenCalledWith("example", {});
+    daemon.spawnGeneration++;
+    events(next, refused);
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toBeNull();
   } finally { monitor.stop(); }
@@ -95,4 +124,22 @@ it("requires the selected ID in session_meta even when the index supplies the pa
   events(path, refused);
   events(otherPath, settings, refused);
   expect((await source.poll()).records).toContainEqual(["codex_model_status", "unavailable", "claude-haiku-5-5"]);
+});
+
+it.each(["wrong cwd", "subagent", "replaced inode"])("rejects a selected rollout with %s", async problem => {
+  const path = join(root, "selected.jsonl");
+  const meta = JSON.stringify({ type: "session_meta", payload: {
+    id, cwd: problem === "wrong cwd" ? tmpdir() : root, source: "cli", thread_source: problem === "subagent" ? "subagent" : "user",
+  } }) + "\n";
+  writeFileSync(path, meta);
+  const source = new CodexRolloutSource(root, root, undefined, undefined, () => ({ sessionsDir: root, resumed: { id, path } }));
+  if (problem === "replaced inode") {
+    expect((await source.checkpoint())?.path).toBe(path);
+    renameSync(path, path + ".old");
+    writeFileSync(path, meta);
+  }
+  events(path, refused);
+  expect(await source.checkpoint()).toBeNull();
+  expect((await source.poll()).records ?? []).toEqual([]);
+  expect(source.following()).toBe(false);
 });

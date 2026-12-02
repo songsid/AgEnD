@@ -102,6 +102,19 @@ export class TranscriptMonitor extends EventEmitter {
   /** #1218: the transcript followed now — the source's, or claude-code's own — for the Log tab's on-demand read. */
   currentPath(): string | null { return this.source ? this.source.currentPath?.() ?? null : this.transcriptPath; }
 
+  pinnedCodexThread(): string | null { return this.source?.pinnedCodexThread?.() ?? null; }
+
+  observeCodexPaneThread(id: string): void {
+    const previous = this.pinnedCodexThread();
+    if (!previous || previous === id || !this.source?.forCodexPaneThread) return;
+    // An old read can still be awaiting I/O. Its source and cursor stay isolated,
+    // and both poll and checkpoint discard its result on the generation check.
+    this.generation++;
+    this.source = this.source.forCodexPaneThread(id);
+    this.emit("reset");
+    this.emit("workspace_reset");
+  }
+
   async resolveTranscriptPath(): Promise<string | null> {
     const statusFile = join(this.instanceDir, "statusline.json");
     if (existsSync(statusFile)) {
