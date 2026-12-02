@@ -713,7 +713,12 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end('{"code":"unavailable"}');
           return;
         }
-        if(personalHost?.handle(req,res,new URL(req.url??"/",settings.webOrigin)))return;
+        // M-4078: a target that `new URL` cannot parse ("//", "//a:b", "http://[x") is a 400, never a throw: this listener has no
+        // catch, so one bad request line used to end the whole Hub (uncaughtException).
+        let url: URL;
+        try { url = new URL(req.url ?? "/", settings.webOrigin); }
+        catch { res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return; }
+        if(personalHost?.handle(req,res,url))return;
         if (http.handle(req, res)) return;
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not found");
       };

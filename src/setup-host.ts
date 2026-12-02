@@ -537,7 +537,10 @@ export class SetupHost {
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-    const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.boundPort}`);
+    // M-4078: an unparseable target is a 400, never a throw out of this synchronous listener.
+    let url: URL;
+    try { url = new URL(req.url ?? "/", `http://127.0.0.1:${this.boundPort}`); }
+    catch { res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", Connection: "close" }).end("Bad request"); return; }
 
     // Everything below the sid, and nothing else. Checked before the idle timer
     // is touched, or a scanner that cannot find the page could still keep it
