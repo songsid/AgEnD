@@ -211,3 +211,124 @@ describe("M-3567: useRead — the newest read wins", () => {
     expect(typeof seen.data.error).toBe("string");
   });
 });
+
+// M-4052 (Sentinel's M-4048 #7): nobody shared an agent with this person. In rooms already, "View my rooms" is the main
+// action (the room list); without rooms the hint says the agent's owner grants access. Sharing one's own agent is secondary.
+describe("M-4052: New chat with nothing shared to ask", () => {
+  const none = (pg: AppPage) => pg.root.querySelector('[data-launch="none-shared"]') as any;
+  it.each(["en", "zh-TW"] as const)("in rooms: View my rooms is the main action and opens the room list; Share is a quiet link (%s)", async (lang) => {
+    i18n.setLang(lang, { store: false });
+    const { pg, writes, restore } = await hubAt("/ui/hub?view=new");
+    try {
+      await until(() => none(pg));
+      expect(none(pg).querySelector("p").textContent).toBe(i18n.t("hubChat.launchNoneHintRooms"));
+      const primary = [...none(pg).querySelectorAll(".btn-primary")] as any[];
+      expect(primary).toHaveLength(1);
+      expect(primary[0].getAttribute("data-launch")).toBe("my-rooms"); expect(primary[0].getAttribute("href")).toBe("/ui/hub");
+      expect(primary[0].textContent).toBe(i18n.t("hubChat.launchMyRooms"));
+      const share = none(pg).querySelector(".hub-launch-share");
+      expect(share.classList.contains("btn-ghost")).toBe(true); expect(share.classList.contains("btn-primary")).toBe(false);
+      fire(primary[0], "click"); await settle(10);
+      expect(writes.at(-1)).toEqual(["pushState", "/ui/hub"]);
+    } finally { restore(); }
+  });
+
+  it("without rooms: the hint says the agent's owner gives access; no View my rooms", async () => {
+    const { pg, restore } = await hubAt("/ui/hub?view=new", { list: (rooms) => rooms.filter((r: any) => r.kind !== "group") });
+    try {
+      await until(() => none(pg));
+      expect(none(pg).querySelector("p").textContent).toBe("Ask the agent's owner to give you access in My agents.");
+      expect(none(pg).querySelector('[data-launch="my-rooms"]')).toBeNull();
+      expect(none(pg).querySelector(".hub-launch-share").classList.contains("btn-primary")).toBe(false);
+    } finally { restore(); }
+  });
+});
+
+describe("M-4052 (Prism on #4687): View my rooms always lands on a room", () => {
+  it("from New chat and again from the home route, focus moves to my newest room's row", async () => {
+    const { pg, restore } = await hubAt("/ui/hub?view=new");
+    try {
+      const btn = () => pg.root.querySelector('[data-launch="my-rooms"]') as any;
+      await until(() => btn());
+      const newest = btn() && (pg.root.querySelector(".hub-rooms > [data-room] > a") as any);
+      expect(newest).toBeTruthy();
+      fire(btn(), "click"); await settle(10);
+      const focused = () => pg.document.activeElement as any;
+      await until(() => focused()?.parentElement?.getAttribute?.("data-room"));
+      const roomId = focused().parentElement.getAttribute("data-room");
+      expect(focused().tagName.toLowerCase()).toBe("a");
+      pg.document.activeElement = pg.document.body;
+      if (btn()) {                                                            // the home route still draws the launcher (wide screen)
+        fire(btn(), "click"); await settle(10);
+        await until(() => focused()?.parentElement?.getAttribute?.("data-room"));
+        expect(focused().parentElement.getAttribute("data-room")).toBe(roomId);
+      }
+    } finally { restore(); }
+  });
+});
+
+describe("M-4052 (Prism on #4687, round 2): focusMyRooms picks the copy the person can see", () => {
+  const build = (pg: AppPage, scope: string, ids: string[], visible: boolean) => {
+    const d = pg.document, box = d.createElement("div"); box.setAttribute("class", scope);
+    const ul = d.createElement("ul"); ul.setAttribute("class", "hub-rooms"); box.appendChild(ul);
+    for (const id of ids) { const li = d.createElement("li"); li.setAttribute("data-room", id); const a = d.createElement("a") as any; a.checkVisibility = () => visible; li.appendChild(a); ul.appendChild(li); }
+    d.body.appendChild(box); return ul;
+  };
+  const rowOf = (ul: any, id: string) => [...ul.childNodes].find((li: any) => li.getAttribute("data-room") === id).firstChild;
+  it("a closed phone drawer's hidden sidebar copy loses to the visible home list (390 px, drawer closed)", async () => {
+    const pg = page(); mounted.push(pg);
+    const side = build(pg, "hub-side-rooms", ["r1"], false), home = build(pg, "hub-home-list", ["r1"], true);
+    hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
+    expect(pg.document.activeElement).toBe(rowOf(home, "r1")); expect(pg.document.activeElement).not.toBe(rowOf(side, "r1"));
+    const landed = rowOf(home, "r1");                                       // marked where it landed, until focus leaves
+    expect(landed.classList.contains("hub-landed")).toBe(true);
+    fire(landed, "blur"); expect(landed.classList.contains("hub-landed")).toBe(false);
+  });
+  it("the launcher's link pills keep their roles: the main one filled with readable text, Share quiet (capture check)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/ui/shared/hub-chat.css", import.meta.url), "utf8");
+    expect(css).toMatch(/a\.hub-launch-pill\.btn-primary \{ background: var\(--accent-fill\); color: var\(--on-accent\);/);
+    expect(css).toMatch(/a\.hub-launch-pill\.btn-ghost \{ border-color: transparent;/);
+    expect(css).toMatch(/a\.hub-landed \{ outline: 2px solid var\(--focus\)/);
+  });
+  it("a hidden copy is never focused, even when it is the only one", async () => {
+    const pg = page(); mounted.push(pg);
+    build(pg, "hub-side-rooms", ["r1"], false);
+    hubPanel.focusMyRooms("r1"); await settle(500);
+    expect(pg.document.activeElement).toBe(pg.document.body);
+  });
+  it("a desktop sidebar filter that hides the room is cleared, then the room is focused", async () => {
+    const pg = page(); mounted.push(pg);
+    const side = build(pg, "hub-side-rooms", ["other"], true);
+    const label = pg.document.createElement("label"); label.setAttribute("class", "hub-search");
+    const input = pg.document.createElement("input") as any; input.value = "zz"; input.checkVisibility = () => true; label.appendChild(input); pg.document.body.appendChild(label);
+    input.addEventListener("input", () => { if (input.value === "") { const li = pg.document.createElement("li"); li.setAttribute("data-room", "r1"); const a = pg.document.createElement("a") as any; a.checkVisibility = () => true; li.appendChild(a); side.appendChild(li); } });
+    hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
+    expect(input.value).toBe(""); expect(pg.document.activeElement).toBe(rowOf(side, "r1"));
+  });
+  it("a collapsed desktop sidebar, filtered: opened once, its filter cleared once it draws, then the room focused", async () => {
+    const pg = page(); mounted.push(pg); const d = pg.document;
+    let opens = 0, clears = 0;
+    const toggle = d.createElement("button") as any; toggle.setAttribute("id", "sbOpen"); toggle.checkVisibility = () => true; d.body.appendChild(toggle);
+    toggle.addEventListener("click", () => { opens++; queueMicrotask(() => {                // the shell draws the sidebar a little later
+      const side = build(pg, "hub-side-rooms", ["other"], true);
+      const box = d.createElement("label"); box.setAttribute("class", "v-filter-box");
+      const clear = d.createElement("button") as any; clear.setAttribute("class", "icon-btn v-filter-clear"); clear.checkVisibility = () => true;
+      clear.addEventListener("click", () => { clears++; const li = d.createElement("li"); li.setAttribute("data-room", "r1"); const a = d.createElement("a") as any; a.checkVisibility = () => true; li.appendChild(a); side.appendChild(li); });
+      box.appendChild(clear); d.body.appendChild(box);
+    }); });
+    hubPanel.focusMyRooms("r1"); await until(() => d.activeElement !== d.body);
+    expect((d.activeElement as any).parentElement.getAttribute("data-room")).toBe("r1");
+    expect(opens).toBe(1); expect(clears).toBe(1);
+  });
+  it("the sidebar's own filter is cleared with its Clear button", async () => {
+    const pg = page(); mounted.push(pg);
+    const side = build(pg, "hub-side-rooms", ["other"], true);
+    const box = pg.document.createElement("label"); box.setAttribute("class", "v-filter-box");
+    const clear = pg.document.createElement("button") as any; clear.setAttribute("class", "icon-btn v-filter-clear"); clear.checkVisibility = () => true;
+    clear.addEventListener("click", () => { const li = pg.document.createElement("li"); li.setAttribute("data-room", "r1"); const a = pg.document.createElement("a") as any; a.checkVisibility = () => true; li.appendChild(a); side.appendChild(li); });
+    box.appendChild(clear); pg.document.body.appendChild(box);
+    hubPanel.focusMyRooms("r1"); await until(() => pg.document.activeElement !== pg.document.body);
+    expect(pg.document.activeElement).toBe(rowOf(side, "r1"));
+  });
+});

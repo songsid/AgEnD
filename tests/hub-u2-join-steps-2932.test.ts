@@ -24,7 +24,7 @@ describe("step 3 and the join-code slot", () => {
     expect(b.disabled).toBe(true); expect(b.getAttribute("aria-describedby")).toBe("hubJoinStep3Off");
     expect(p.root.textContent).toContain("Finish steps 1 and 2 first.");
   });
-  it.each([["en", "In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the company account."], ["zh-TW", "在 AgEnD 的「設定 → Hub」輸入 hub.example.com，再用公司帳號登入。"]])("steps done (%s): the sentence and its copy", async (lang, sentence) => {
+  it.each([["en", "In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the organization account."], ["zh-TW", "在 AgEnD 的「設定 → Hub」輸入 hub.example.com，再用組織帳號登入。"]])("steps done (%s): the sentence and its copy", async (lang, sentence) => {
     const p = await mount(js.JoinStep3, { webOrigin: "https://hub.example.com:443", step1: true, step2: true }, lang);
     const writeText = vi.fn(async () => {}); vi.stubGlobal("navigator", { clipboard: { writeText } });
     expect(p.root.querySelector(".hub-join-sentence").textContent).toBe(sentence);
@@ -140,7 +140,7 @@ describe("step 2: who can join", () => {
     await settle(10);
     expect([...p.root.querySelectorAll("li[data-step] .tag.ok")].length).toBe(2);
     expect(p.root.querySelector("li[data-step='3'] button").disabled).toBe(false);
-    expect(p.root.querySelector(".hub-join-sentence").textContent).toBe("In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the company account.");
+    expect(p.root.querySelector(".hub-join-sentence").textContent).toBe("In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the organization account.");
   });
 });
 

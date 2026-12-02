@@ -50,7 +50,10 @@ export class RuntimeTranscriptDeltaReader {
       const proof = transcriptDeltaNeedle(text, before.provider, this.needle);
       this.reference = { ...before, cursor: batch.cursor }; this.gap ||= batch.gap;
       // A genuine complete user record after a gap remains positive evidence. Missing records prove no absence.
-      return proof ?? (this.gap ? "unavailable" : "no-match");
+      if (proof) return proof;
+      if (this.gap) return "unavailable";
+      // A partial final line leaves the cursor unchanged until the writer appends its newline.
+      return batch.complete ? "no-match" : "pending";
     } catch { return "unavailable"; }
     finally { abandoned = true; clearTimeout(timer); void read.catch(() => {}); }
   }

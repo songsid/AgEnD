@@ -14,6 +14,8 @@ register("hubInvitations", {
     leaveFailed: "It did not leave the room. Try again.",
     readsRecent: "When @-ed, it reads the room's recent messages.",
     invitations: "Invitations",
+    none: "No pending invitations",
+    backToChats: "Back to Chats",
   },
   "zh-TW": {
     leadOne: "房間裡的 1 個人可以在那裡 @ 它；它的回答房間裡的人都看得到。",
@@ -25,6 +27,8 @@ register("hubInvitations", {
     leaveFailed: "沒有退出房間，請再試一次。",
     readsRecent: "被 @ 時，它會讀到房間最近的訊息。",
     invitations: "邀請",
+    none: "目前沒有待處理的邀請",
+    backToChats: "返回聊天",
   },
 });
 export const hi = (key, ...args) => t(`hubInvitations.${key}`, ...args);

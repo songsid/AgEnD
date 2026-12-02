@@ -87,9 +87,13 @@ describe("Windows runtime download archive",()=>{
     expect(()=>createRuntimeBundle(f)).toThrow("checksum");
   });
   it("uses standard ZIP CRC32 for the known check vector and deterministic package bytes",()=>{
-    const f=fixture(),a=createRuntimeBundle(f),b=createRuntimeBundle(f);
+    const f=fixture();
+    // Pin the check vector to the explicit first member, regardless of which
+    // dependency leads the runtime module inventory.
+    writeFileSync(join(f.moduleDirectory,RUNTIME_BUNDLE_MODULES[0]!),"123456789");
+    const a=createRuntimeBundle(f),b=createRuntimeBundle(f);
     expect(a.bytes.equals(b.bytes)).toBe(true);expect(a.sha256).toBe(b.sha256);
-    // The first member is runtime-cli.js containing the standard CRC32 check string.
+    // The first member contains the standard CRC32 check string.
     expect(a.bytes.readUInt32LE(14)).toBe(0xcbf43926);
     writeFileSync(join(f.moduleDirectory,"runtime-client.js"),"// changed installed runtime\n");
     expect(createRuntimeBundle(f).sha256).not.toBe(a.sha256);
