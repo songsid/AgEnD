@@ -3,6 +3,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { resetSharedRolloutIndexesForTests } from "../src/rollout-index.js";
+import { CodexRolloutSource } from "../src/transcript-sources.js";
 import { Daemon } from "../src/daemon.js";
 import { selectedCodexRolloutPath } from "../src/backend/codex-quota-history.js";
 
@@ -13,7 +15,7 @@ const refused = { type: "task_complete", last_agent_message: null, error: { mess
 function events(path: string, ...payloads: object[]) {
   for (const payload of payloads) appendFileSync(path, JSON.stringify({ type: "event_msg", payload }) + "\n");
 }
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "agend-m4068-")); });
+beforeEach(() => { resetSharedRolloutIndexesForTests(0); root = mkdtempSync(join(tmpdir(), "agend-m4068-")); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 it("observes new model failures on the exact resumed thread outside the ClassicBot's isolated home", async () => {
@@ -24,7 +26,6 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
   const decoy = join(day, "rollout-decoy.jsonl");
   const meta = (thread: string) => JSON.stringify({ type: "session_meta", payload: { id: thread, cwd: root, source: "cli", thread_source: "user" } }) + "\n";
   writeFileSync(path, meta(id));
-  writeFileSync(decoy, meta("01a03758-0000-4000-8000-000000000002"));
   events(path, settings, refused);
   const dbPath = join(root, "state_5.sqlite");
   const db = new Database(dbPath);
@@ -43,6 +44,7 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
   try {
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toBeNull();
+    writeFileSync(decoy, meta("01a03758-0000-4000-8000-000000000002"));
     events(decoy, settings, refused);
     events(path, settings, { type: "task_started", turn_id: "a", turn_trigger: "user" }, { type: "item_completed", item: { type: "UserMessage" } });
     await monitor.pollIncrement();
@@ -54,6 +56,9 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     await monitor.pollIncrement();
     const issue = daemon.codexModelIssue();
     expect(issue).toMatchObject({ model: "claude-haiku-5-5", since: expect.any(Number) });
+    events(decoy, { type: "task_complete", last_agent_message: "other CLI succeeded" });
+    await monitor.pollIncrement();
+    expect(daemon.codexModelIssue()).toEqual(issue);
     events(path, { ...refused, turn_id: "b" });
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toEqual(issue);
@@ -65,4 +70,29 @@ it("observes new model failures on the exact resumed thread outside the ClassicB
     await monitor.pollIncrement();
     expect(daemon.codexModelIssue()).toBeNull();
   } finally { monitor.stop(); }
+});
+
+it("requires the selected ID in session_meta even when the index supplies the path", async () => {
+  const other = "01a03758-0000-4000-8000-000000000003";
+  const path = join(root, `rollout-${id}.jsonl`);
+  const otherPath = join(root, `rollout-${other}.jsonl`);
+  const session = (thread: string) => JSON.stringify({ type: "session_meta", payload: { id: thread, cwd: root, source: "cli" } }) + "\n";
+  writeFileSync(path, session(other));
+  writeFileSync(otherPath, session(other));
+  let selected = id;
+  const source = new CodexRolloutSource(root, root, undefined, undefined,
+    () => ({ sessionsDir: root, resumed: { id: selected, path: null } }));
+  events(path, refused);
+  events(otherPath, refused);
+  expect(await source.checkpoint()).toBeNull();
+  await source.poll();
+  expect(source.following()).toBe(false);
+
+  // A new launch supplies affirmative evidence for a switch.
+  selected = other;
+  source.reset();
+  expect((await source.checkpoint())?.path).toBe(otherPath);
+  events(path, refused);
+  events(otherPath, settings, refused);
+  expect((await source.poll()).records).toContainEqual(["codex_model_status", "unavailable", "claude-haiku-5-5"]);
 });

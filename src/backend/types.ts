@@ -13,7 +13,7 @@ export type InstanceState = "idle" | "working" | "stuck";
 export type InteractionKind = "permission" | "dangerous_command" | "login" | "dialog" | "kiro_choice" | "suspected_terminal_input" | "safety_review";
 export interface CodexTranscriptLocation {
   sessionsDir: string;
-  resumed: { path: string; id: string } | null;
+  resumed: { path: string | null; id: string } | null;
 }
 export interface InteractionOwner {
   bootId: string;

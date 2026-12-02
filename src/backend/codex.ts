@@ -24,7 +24,7 @@ import { promisify } from "node:util";
 import { basename, dirname, join, resolve } from "node:path";
 import { stripCodexPassiveHintRow, withCodexPassiveHintTail, CODEX_EMPTY_PASSIVE_COMPOSER, codexFooterlessResumeComposer, isCodexStatusAutocompleteComposer } from "./codex-footer-hints.js";
 import { codexPackageWarning } from "./codex-package.js";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputUnavailableTransient, type McpServerEntry, type ModelOption, type RuntimeDialog, type StartupDialog, probeCliVersion, resolveBinary, shellQuote, validateModel, validateProvider, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type CodexTranscriptLocation, type ErrorPattern, type InputUnavailableTransient, type McpServerEntry, type ModelOption, type RuntimeDialog, type StartupDialog, probeCliVersion, resolveBinary, shellQuote, validateModel, validateProvider, warnIfModelMismatch } from "./types.js";
 import {
   credentialHomeSpec,
   credentialProfileHome,
@@ -1815,7 +1815,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   private authorizedTrust: { cwd: string; root: string } | null = null;
   /** Set by buildCommand when the resume plan fell back; read once by the daemon. */
   private launchWarning: string | null = null;
-  private resumedRollout: { path: string; id: string } | null = null;
+  private resumedRollout: CodexTranscriptLocation["resumed"] = null;
   codexTranscriptLocation() {
     return { sessionsDir: join(this.isolatedCodexHome, "sessions"), resumed: this.resumedRollout };
   }
@@ -2556,7 +2556,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     this.lastLaunchResumes = plan.mode === "resume" || plan.mode === "last";
     if (plan.mode === "resume") {
       const path = selectedCodexRolloutPath(this.stateDbPath(), config.workingDirectory, plan.id);
-      this.resumedRollout = path ? { path, id: plan.id } : null;
+      this.resumedRollout = { path, id: plan.id };
       this.quotaReplay = path ? snapshotCodexQuotaHistory(path) : null;
       return `${this.binaryPath} resume ${shellQuote(plan.id)} ${approvalFlag}`;
     }

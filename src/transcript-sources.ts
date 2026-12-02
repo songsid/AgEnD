@@ -349,24 +349,36 @@ export class CodexRolloutSource implements TranscriptSource {
     return handled;
   }
 
+  private expectedThreadId: string | null = null;
   private selectedRollout: { path: string; dev: number; ino: number } | null = null;
 
   private snapshotExistingFiles(): void {
-    this.initialOffsets = new Map(this.candidateFiles(true).map(file => [file.path, file.size]));
-    this.selectedRollout = null;
     const selected = this.launchLocation?.()?.resumed;
-    if (selected) {
-      const { path, id } = selected;
-      try {
-        const info = statSync(path);
-        const meta = rolloutSessionMeta(path);
-        if (info.isFile() && meta?.id.toLowerCase() === id.toLowerCase() && meta.source === "cli"
-            && meta.cwd === codexProcessCwd(this.workingDirectory) && meta.threadSource !== "subagent") {
-          this.selectedRollout = { path, dev: info.dev, ino: info.ino };
-          this.initialOffsets.set(path, info.size);
-        }
-      } catch { /* The selected file may already have disappeared. */ }
+    this.expectedThreadId = selected?.id.toLowerCase() ?? null;
+    this.selectedRollout = null;
+    this.initialOffsets.clear();
+    if (!selected) {
+      this.initialOffsets = new Map(this.candidateFiles(true).map(file => [file.path, file.size]));
+      return;
     }
+
+    // An explicit resume owns one thread. An old row can lack a usable path;
+    // only a unique candidate for the requested ID may supply it.
+    let path = selected.path;
+    if (!path) {
+      const candidates = this.candidateFiles(true).filter(file => file.path.toLowerCase().endsWith(`-${this.expectedThreadId}.jsonl`));
+      if (candidates.length !== 1) return;
+      path = candidates[0].path;
+    }
+    try {
+      const info = statSync(path);
+      const meta = rolloutSessionMeta(path);
+      if (info.isFile() && meta?.id.toLowerCase() === this.expectedThreadId && meta?.source === "cli"
+          && meta.cwd === codexProcessCwd(this.workingDirectory) && meta.threadSource !== "subagent") {
+        this.selectedRollout = { path, dev: info.dev, ino: info.ino };
+        this.initialOffsets.set(path, info.size);
+      }
+    } catch { /* Unverified or missing: wait for a new launch selection. */ }
   }
 
   /**
@@ -385,13 +397,10 @@ export class CodexRolloutSource implements TranscriptSource {
   }
 
   private async activeRollout(fresh = false): Promise<{ path: string } | undefined> {
-    const files = this.candidateFiles(fresh);
+    if (this.expectedThreadId === null) return this.firstOwned(this.candidateFiles(fresh));
+    // A new CLI can use the same cwd. Only a new launch selection at reset
+    // changes the explicit thread whose events may reach this monitor.
     const selected = this.selectedRollout;
-    if (!this.launchLocation?.()?.resumed) return this.firstOwned(files);
-    // A newly created main rollout takes over on /new. A pre-existing same-cwd
-    // thread cannot displace the exact thread selected by the resume command.
-    const next = await this.firstOwned(files.filter(file => !this.initialOffsets.has(file.path)));
-    if (next) return next;
     if (!selected) return undefined;
     try {
       const info = await stat(selected.path);
