@@ -332,6 +332,18 @@ describe("M-2921 (spec 1.3, O1): the connected card's reconnect and 「移除這
     expect(w.pushes.at(-1)).toMatchObject({ label: "My Fleet", supersedes: { fleetId: profile.fleetId, credential: profile.credential } });
     w.controller.close();
   });
+  it("an interrupted Reconnect retains only its identity and profile digests, and refuses a changed target", async () => {
+    const w = await joined(["join-supersedes-v1"]);
+    w.client.discover.mockRejectedValueOnce(Error("unreachable"));
+    await expect(w.controller.reconnect({ ...w.shown, address: w.metadata.hub.webOrigin, fleetOrigin: "http://127.0.0.1:4444" }, w.authority, w.pairing)).rejects.toThrow();
+    const path = join(w.directory, "hub-member/state.json");
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    expect(state.retryReconnect).toEqual({ hubId: w.shown.hubId, profile: state.retired[0].profile, identity: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    state.retryReconnect.identity = "0".repeat(64);
+    writeJoinPrivate(w.directory, "hub-member/state.json", JSON.stringify(state), () => true);
+    await expect(w.start()).rejects.toThrow();
+    expect(w.pushes).toHaveLength(0);
+  });
   it("an older Hub (no join-supersedes-v1): the push carries no supersedes (its push schema is strict)", async () => {
     const w = await joined();
     await w.controller.reconnect({ ...w.shown, address: w.metadata.hub.webOrigin, fleetOrigin: "http://127.0.0.1:4444" }, w.authority, w.pairing);
