@@ -276,12 +276,16 @@ export class HubGroupRooms {
           WHERE p.id=? AND p.room_id=? AND p.author_kind='person' AND NOT EXISTS
           (SELECT 1 FROM hub_room_agent_operations op WHERE op.post_id=p.id AND op.member_id=p.author_id)`)
           .get(row.answer_to, row.room_id) as { id: string } | undefined : undefined;
-        const stopped = row.delivery_id && row.stage === "not-answered" ? db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='owner-stopped-sharing'").get(row.delivery_id) : null;
-        const missing=row.delivery_id&&row.stage==="not-answered"?db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='finished-without-answer'").get(row.delivery_id):null;
-        const lapsed = row.delivery_id && row.stage === "not-answered" ? db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='share-needs-reshare'").get(row.delivery_id) : null;
-        const reactionAck = row.delivery_id && row.stage === "answered" ? db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND state='answered' AND reason_code='acknowledged-by-reaction' AND answer_id IS NULL").get(row.delivery_id) : null;
+        const delivery = row.delivery_id ? db.prepare("SELECT state,reason_code,answer_id FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as
+          {state: string; reason_code: string | null; answer_id: string | null} | undefined : undefined;
+        const reason = delivery?.reason_code;
+        const policyStatus = reason === "sharing-policy-expired" || reason === "sharing-policy-wait" || reason === "sharing-owner-decision" ? reason : undefined;
+        const stopped = row.stage === "not-answered" && reason === "owner-stopped-sharing";
+        const missing = row.stage === "not-answered" && reason === "finished-without-answer";
+        const lapsed = row.stage === "not-answered" && reason === "share-needs-reshare";
+        const reactionAck = row.stage === "answered" && delivery?.state === "answered" && reason === "acknowledged-by-reaction" && delivery.answer_id === null;
         const reactions = this.reactions(db, row.id), buttons = row.author_kind === "agent" ? this.buttons.view(db, row.id, id => this.memberName(db, id)) : undefined;
-        return { ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
+        return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
   }
   /** M-3127: a post's reactions, each emoji in the order it first appeared, its members in the order they reacted. */
   private reactions(db: DB, postId: string): NonNullable<RoomMessage["reactions"]> {

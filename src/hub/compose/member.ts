@@ -1,6 +1,8 @@
+import { HUB_SHARING_WAIT_CAPABILITY, type HubSharingWait } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
+import { recordPolicyWait, readSharingPolicy } from "../member/sharing-policy.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
@@ -311,6 +313,11 @@ export function createMemberBinding(deps: {
   };
 }
 
+async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
+  if (link.current() && link.features.has(HUB_SHARING_WAIT_CAPABILITY))
+    await link.send({ v: 1, type: "sharing-policy.wait", requestId, linkEpoch: link.linkEpoch, payload });
+}
+
 /**
  * S5's receive routing for the member link (agreed with S1, hub-s51-compose): question → admit → the receipt on the
  * same link, answering the question's own requestId; revoke → fence; receipt (the Hub's ACK) → journal.acknowledge;
@@ -335,6 +342,7 @@ export function createMemberReceive(deps: {
   /** M-3313: see HubMemberFactoryOptions.sawText. */
   sawText?(text: string): void;
   /** M-3594: where a 1:1 question's Hub-verified asker name waits for the representative's hand-off. */
+  policyWaiting?(messageId: string): boolean;
   askerNames?: Pick<HubAskerNames, "remember">;
 }) {
   return async (frame: Exclude<HubServerFrame, { type: "welcome" }>, l: HubMemberLink): Promise<void> => {
@@ -360,6 +368,8 @@ export function createMemberReceive(deps: {
       }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
+      if (receipt.stage === "queued" && deps.policyWaiting)
+        await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: deps.policyWaiting(question.identity.messageId) });
       return;
     }
     if (frame.type === "revoke") return deps.admission.fence(frame.payload);
@@ -568,7 +578,36 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const memberFiles = options.representative.files ? new HubMemberFiles(options.representative.files) : undefined;
       const askerNames = new HubAskerNames();
       const directRooms = new HubDirectRooms(db);
+      let sharingAttentionPending = false;
+      const sharingAttentionChanged = () => {
+        if (sharingAttentionPending) return;
+        sharingAttentionPending = true;
+        // Readers rebuild from committed rows after the synchronous journal transaction finishes.
+        queueMicrotask(() => {
+          sharingAttentionPending = false;
+          if (live()) options.pokeAttention();
+        });
+      };
+      const sharingGate = {
+        sharingPolicyMissing(exposureId: string) {
+          const local = exposures.localExposure(exposureId);
+          if (!local) return true;
+          const view = readSharingPolicy(db, exposureId, local.consentId);
+          return !view.legacy && !view.policy;
+        },
+        policyWait(messageId: string, exposureId: string, consentId: string, admittedAt?: number) {
+          if (recordPolicyWait(db, messageId, exposureId, consentId, now(), admittedAt)) sharingAttentionChanged();
+        },
+        endPolicyWait(messageId: string) {
+          if (db.prepare("DELETE FROM hub_sharing_waits WHERE message_id=?").run(messageId).changes) sharingAttentionChanged();
+        },
+      };
       const service = new HubRepresentativeExecution({
+        ...sharingGate,
+        policyReleased(messageId, exposureId) {
+          if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "direct", messageId, exposureId, waiting: false })
+            .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
+        },
         db,hubId,
         journal,
         askerName: (messageId) => askerNames.get(messageId),directRooms,
@@ -619,7 +658,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const askerStore=options.representative.readState ? new HubRoomAskerStore({home:options.home,binding:roomBinding,encryptionKey:roomKey,now,
         identity:{hubId,issuerKeyId:profile.issuerKeyId,issuerPublicKey:createPublicKey(profile.hub.issuerPublicKey),fleetId:profile.fleetId}}) : undefined;
       teardown.add("room author provenance",()=>askerStore?.close());
-      const room = new HubRoomAskAdapter({ hubId,askerStore,db,now,attentionChanged:options.pokeAttention, bindingKey: roomBinding, encryptionKey: roomKey, current: roomCurrent,
+      const room = new HubRoomAskAdapter({ ...sharingGate, hubId,askerStore,db,now,attentionChanged:options.pokeAttention, bindingKey: roomBinding, encryptionKey: roomKey, current: roomCurrent,
         locale: options.representative.locale, generation: options.roomConversationGeneration,feedback:receiveFeedback,
         maxCrossInstanceMessageBytes: options.maxCrossInstanceMessageBytes,remind:options.roomNotify,
         localExposure: id => {
@@ -689,7 +728,19 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       };
       let roomTimer: NodeJS.Timeout | null = null;
       const stopRooms = () => { if (roomTimer) clearInterval(roomTimer); roomTimer = null; room.connected(null); roomState.connected(null); posts.connected(null); };
-      const refreshRooms = () => {feedback.flush();return Promise.all([room.flush(), roomState.refresh(), posts.flushAnswers(), room.refreshContexts(roomExposures())]).then(() => undefined);};
+      const refreshRooms = () => { feedback.flush(); return Promise.all([room.flush(), roomState.refresh(), posts.flushAnswers(), room.refreshContexts(roomExposures())]).then(() => undefined); };
+      // Expiry applies while disconnected and on a direct-only link too.
+      const expirePolicyWaits = () => {
+        if (!live()) return;
+        try {
+          for (const row of db.prepare("SELECT message_id FROM hub_sharing_waits WHERE expires_at<=?").all(now()) as {message_id: string}[]) {
+            if (!service.expirePolicyWait(row.message_id)) room.expirePolicyWait(row.message_id);
+          }
+        } catch (error) { options.log("warn", "Hub sharing hold expiry could not finish", { error: String(error) }); }
+      };
+      const expiryTimer = setInterval(expirePolicyWaits, 5_000);
+      expiryTimer.unref();
+      teardown.add("sharing policy expiry", () => clearInterval(expiryTimer));
       let postLink: import("../member/room-post.js").RoomPostLink | null = null;
       const startRooms = (l: HubMemberLink) => {
         stopRooms();
@@ -784,7 +835,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         try { completeRelocationPin(options.home, profile, profileDigest, webNow(), live, trust); }
         catch (err) { options.log("warn", "A company pin left behind by a relocation was not completed", { error: (err as Error).message }); }
       }
-      const receive = createMemberReceive({ admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
+      const receive = createMemberReceive({ policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
         publicationRefused: (requestId, code) => sender.refused(requestId, code),
         relocate: async (statement, requestId, l) => {
           if (!live() || !l.current() || !profileDigest) return;
@@ -802,10 +853,11 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       options.attachAgentIntro?.(intro);
       teardown.add("agent introductions",()=>{intro.close();options.attachAgentIntro?.(null);});
       const api = exposureMods.api.createHubMemberExposureApi({
+        policySaved: () => { sharingAttentionChanged(); service.pump(); },
         store: exposures,
         // P1 representative agent (docs/design/hub-representative-agent.md): the owner shares a configured agent.
         agents: options.agents,
-        afterCommit: async () => { const result = await sender.afterCommit(); void refreshRooms().catch(() => {}); void intro.defaults(); return result; },
+        afterCommit: async () => { sharingAttentionChanged(); const result = await sender.afterCommit(); void refreshRooms().catch(() => {}); void intro.defaults(); return result; },
         refused: () => sender.isRefused(),
         lapsed: agent => shareLapsed(agent),
         // S5's readiness: the agent's lifecycle token, recorded against the consent inside S3c's atomic publish.
@@ -923,7 +975,13 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             return Promise.resolve();
           }
           if (frame.type === "room.ask") {
-            try { room.accept(frame.payload, roomLink(l)); }
+            try {
+              const waitingBefore = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
+              room.accept(frame.payload, roomLink(l));
+              const waiting = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
+              if (waiting || waitingBefore) return sendSharingPolicyWait(l, frame.requestId,
+                { scope: "room", exposureId: frame.payload.exposureId, messageId: frame.payload.messageId, waiting });
+            }
             catch (error) {
               // A racing withdrawal or unready agent refuses only this ask, not unrelated work on the shared link.
               if (!(error instanceof HubProtocolError) || error.code === "backpressure") throw error;
@@ -1059,7 +1117,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
  * welcome-caps-v2: this member reads a welcome longer than 32 names.
  */
 export function memberLinkCapabilities(f: { updates: boolean; askerIdentity: boolean; roomAsk: boolean; roomPost: boolean }): string[] {
-  return [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY,
+  return [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY,
     ...(f.updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...(f.askerIdentity ? [HUB_ROOM_ASKER_IDENTITY_CAPABILITY] : []), ...(f.roomAsk && f.roomPost ? [HUB_DIRECT_POST_CAPABILITY] : [])] : []),
     ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
 }
