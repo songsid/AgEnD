@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -15,6 +15,19 @@ const paragraph = (text: string, marker: string) => {
   return text.slice(start, end < 0 ? undefined : end);
 };
 const WRONG = [/machine that runs AgEnD/i, /executing AgEnD/i, /執行 AgEnD 的那台/, /local administrator/i, /本機管理員/];
+// The 2.4.0 section of a changelog: where the entries live once their fragments are assembled.
+const release240 = (changelog: string): string => {
+  const text = read(changelog);
+  const at = text.indexOf("## [2.4.0]");
+  expect(at, `${changelog} has a 2.4.0 section`).toBeGreaterThanOrEqual(0);
+  return text.slice(at, text.indexOf("\n## [", at + 1));
+};
+// One entry, selected inside 2.4.0 only; its marker must occur exactly once there.
+const entry = (changelog: string, marker: string): string => {
+  const section = release240(changelog);
+  expect(section.split(marker).length - 1, `${marker} occurs once in 2.4.0`).toBe(1);
+  return paragraph(section, marker);
+};
 
 describe("the account-identity audience in the docs", () => {
   it("says a fleet admin on the directly reached dashboard, and who is left out, in English", () => {
@@ -34,7 +47,14 @@ describe("the account-identity audience in the docs", () => {
     expect(read("docs/web-dashboard.zh-TW.md")).toMatch(/^## 三種連線方式比較$/m);
   });
   it("keeps the wrong wording out of the changelog fragments and the code the audience is decided in", () => {
-    for (const file of ["changes/3190-account-identity-followups.md", "changes/3190-account-identity-followups.zh-TW.md", "changes/3190-account-identity-full-email.md", "changes/3190-account-identity-full-email.zh-TW.md"]) for (const wrong of WRONG) expect(read(file), `${file} ${wrong}`).not.toMatch(wrong);
+    // Before the 2.4.0 assembly each entry is its fragment file; after it, the same line of the 2.4.0 section of the matching changelog.
+    const ENTRIES: [string, string, string][] = [
+      ["changes/3190-account-identity-followups.md", "docs/CHANGELOG.md", "**The Runtime page's account list (credential "],
+      ["changes/3190-account-identity-followups.zh-TW.md", "docs/CHANGELOG.zh-TW.md", "**Runtime 頁的帳號清單（credential"],
+      ["changes/3190-account-identity-full-email.md", "docs/CHANGELOG.md", "**Settings → Accounts (and the Runtime page"],
+      ["changes/3190-account-identity-full-email.zh-TW.md", "docs/CHANGELOG.zh-TW.md", "**設定 → 帳號（以及 Runtime 頁與"],
+    ];
+    for (const [file, changelog, marker] of ENTRIES) for (const wrong of WRONG) expect(file.startsWith("changes/") && !existsSync(file) ? entry(changelog, marker) : read(file), `${file} ${wrong}`).not.toMatch(wrong);
     const gate = paragraph(read("src/windows-cli-api.ts"), " * Who may be shown WHICH account");
     expect(gate).not.toMatch(/local administrator/i);
   });

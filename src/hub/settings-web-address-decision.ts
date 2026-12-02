@@ -1,3 +1,4 @@
+import { createHubHeadDecode } from "./head-decode.js";
 import { readHubSqlRow } from "./read-statement.js";
 /** #3428 SQL participant of the sealed-settings writer. It never writes files or authorizes an HTTP caller. */
 import type Database from "better-sqlite3";
@@ -34,6 +35,17 @@ export const HUB_WEB_ADDRESS_MIGRATION: HubMigration = Object.freeze({ component
     CREATE TABLE hub_web_address_operations(id TEXT PRIMARY KEY,body TEXT NOT NULL);`);
         readHubWebAddressHead(db);
     } });
+function operationBody(db: Database.Database, id: string): string {
+  const row = readHubSqlRow(db, "SELECT body FROM hub_web_address_operations WHERE id=?", id) as { body: string } | undefined;
+  if (!row) return refuse();
+  return row.body;
+}
+function decodeOperation(raw: string, opId: string): HubWebAddressOperation {
+        const parsed = operation.parse(JSON.parse(raw));
+        if (parsed.id !== opId || parsed.revision !== parsed.expected.revision + 1)
+            return refuse();
+        return parsed;
+}
 function readOperation(db: Database.Database, opId: string): HubWebAddressOperation {
     try {
         const row = readHubSqlRow(db, "SELECT body FROM hub_web_address_operations WHERE id=?", opId) as {
@@ -41,19 +53,14 @@ function readOperation(db: Database.Database, opId: string): HubWebAddressOperat
         } | undefined;
         if (!row)
             return refuse();
-        const parsed = operation.parse(JSON.parse(row.body));
-        if (parsed.id !== opId || parsed.revision !== parsed.expected.revision + 1)
-            return refuse();
-        return parsed;
+        return decodeOperation(row.body, opId);
     }
     catch {
         return refuse();
     }
 }
-export function readHubWebAddressHead(db: Database.Database): {
-    revision: number;
-    operationId: string | null;
-} {
+export function readHubWebAddressHead(db: Database.Database): { revision: number; operationId: string | null } { return readHead(db); }
+function readHead(db: Database.Database, memo?: ReturnType<typeof createHubHeadDecode>): { revision: number; operationId: string | null } {
     try {
         const row = readHubSqlRow(db, "SELECT revision,operation_id FROM hub_web_address_head WHERE singleton=1") as {
             revision: number;
@@ -61,9 +68,9 @@ export function readHubWebAddressHead(db: Database.Database): {
         } | undefined;
         if (!row || !revision.safeParse(row.revision).success || (row.revision === 0 ? row.operation_id !== null : !id.safeParse(row.operation_id).success))
             return refuse();
-        if (row.operation_id !== null && readOperation(db, row.operation_id).revision !== row.revision)
+        if (row.operation_id !== null && (memo ? memo.revision(operationBody(db, row.operation_id), row.operation_id) : readOperation(db, row.operation_id).revision) !== row.revision)
             return refuse();
-        return { revision: row.revision, operationId: row.operation_id };
+        return Object.freeze({ revision: row.revision, operationId: row.operation_id });
     }
     catch {
         return refuse();
@@ -81,6 +88,8 @@ export function createHubWebAddressDecision(options: {
     now?(): number;
 }) {
     const { db, home, hubId } = options, initial = { ...options.initial };
+    const headDecode = createHubHeadDecode((raw, id) => decodeOperation(raw, id).revision);
+    const head = () => readHead(db, headDecode);
     const tls = () => {
         const row = readHubSqlRow(db, "SELECT hub_id,revision,material_id,material_digest FROM hub_browser_tls WHERE singleton=1") as {
             hub_id: string;
@@ -108,8 +117,8 @@ export function createHubWebAddressDecision(options: {
         return { selector: s, material: p.data, materialSha: hubWebAddressSha(text) };
     };
     const inspect = (): HubWebAddressExpectation => {
-        const head = readHubWebAddressHead(db), m = material();
-        return { ...head, selector: m.selector, materialSha: m.materialSha };
+        const currentHead = readHubWebAddressHead(db), m = material();
+        return { ...currentHead, selector: m.selector, materialSha: m.materialSha };
     };
     const assertExpected = (value: HubWebAddressExpectation) => {
         if (!same(inspect(), value))
@@ -118,7 +127,8 @@ export function createHubWebAddressDecision(options: {
     return {
         hubId, inspect,
         material: () => structuredClone(material().material),
-        head: () => readHubWebAddressHead(db),
+        head,
+        close: () => headDecode.close(),
         assertMounted(raw: unknown): void {
             const hub = raw as Record<string, unknown>, head = readHubWebAddressHead(db);
             if (head.operationId === null) {
@@ -148,6 +158,9 @@ export function createHubWebAddressDecision(options: {
             return db.prepare("SELECT 1 FROM hub_web_address_operations WHERE id=?").get(opId) ? readOperation(db, opId) : null;
         },
         commit(raw: HubWebAddressOperation, current: () => boolean): HubWebAddressOperation {
+            // Invalidation is hygiene; exact fresh SQL bytes remain the correctness boundary.
+            headDecode.clear();
+            try {
             const input = operation.parse(raw);
             if (input.revision !== input.expected.revision + 1 || input.expected.selector.revision === Number.MAX_SAFE_INTEGER || db.inTransaction)
                 throw new HubWebAddressError("invalid");
@@ -193,6 +206,7 @@ export function createHubWebAddressDecision(options: {
                     throw new HubWebAddressError("stale");
                 return structuredClone(input);
             }).immediate();
+            } finally { headDecode.clear(); }
         },
     };
 }

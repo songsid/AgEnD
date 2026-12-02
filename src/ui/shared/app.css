@@ -1446,7 +1446,13 @@ img.amb-p { object-fit: contain; }
 .composer textarea {
   flex: 1; min-width: 0; background: transparent; color: var(--text); border: 0; padding: 7px var(--s-1); outline: none; user-select: text; -webkit-user-select: text;
   font-size: var(--fs-md); line-height: var(--lh-md); resize: none; min-height: 24px; max-height: 240px; overflow-y: auto;
+  overscroll-behavior: contain;   /* M-4055: a drag at the draft's start or end never moves the page */
 }
+/* M-4055: with the keyboard up the shell is the visible view (--view-h, app-shell.js): the box takes what the view has
+   left after the title bar, the chat's header, a little of the conversation and the composer's own rows (~300px), between
+   two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
+   ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
+.shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
@@ -4879,7 +4885,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-chat-section-head .s-list-toolbar > span { font-size: var(--fs-xs); color: var(--text-3); }
 .p-settings .s-chat-empty { display: flex; align-items: center; gap: 12px; padding: 20px 16px; min-height: 76px; border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--text-3); }
 .p-settings .s-chat-empty > svg { flex: none; }
-.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
+.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; min-width: 0; }
+/* M-4053: Clear filter / New connection beside the empty line: its own size on a phone, at the row's end. */
+.p-settings .s-chat-empty > .btn { flex: none; margin-left: auto; }
 .p-settings .s-classic-area { display: grid; gap: 20px; }
 .p-settings [data-section="chat"] .s-web-chat { margin: 0; padding: 24px; gap: 12px; }
 .p-settings [data-section="chat"] .s-web-chat > h3 { font-size: var(--fs-lg); color: var(--text); letter-spacing: 0; text-transform: none; }

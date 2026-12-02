@@ -230,7 +230,7 @@ export function HubPanel({ route }) {
   // M-3092: the owner's invitations (spec §8), a page of the chats like Notices.
   if (s && tab === "ask" && view === "invitations" && roomsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-invitations">
     <${PanelHeader} title=${hroom("invitationsTitle")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
-      <${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), heading: false }} /></div></div></div>`;
+      <${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), heading: false, emptyState: true }} /></div></div></div>`;
   if (s && tab === "ask" && view === "teams" && teamsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-teams">
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
@@ -694,6 +694,42 @@ function HubChats() {
  * room's members); a row opens (or reopens) its chat or room. With no agent shared directly, a compact card says the next step.
  * On a Hub with group permissions the welcome's frame adds its notes and the Fleet status line (hub-welcome.js).
  */
+/** M-4052 (Prism on #4687): "View my rooms" goes to the room list — a phone's own page, but on a wide screen the home route
+ *  is this launcher again and the list is the sidebar's. So after the route settles, focus my newest room's row where the
+ *  person can see it: the phone's home list first, else the sidebar (a closed drawer is hidden, not gone: visibility counts;
+ *  a drawer is opened, and a sidebar filter that hides the room is cleared), so the action always lands on a room. */
+export function focusMyRooms(roomId, tries = 8) {
+  if (!roomId) return;
+  const shown = (el) => {
+    if (!el) return false;
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
+    if (typeof el.getClientRects === "function" && !el.getClientRects().length) return false;
+    return typeof getComputedStyle !== "function" || getComputedStyle(el).visibility !== "hidden";
+  };
+  const rowIn = (scope) => [...document.querySelectorAll(`${scope} .hub-rooms > [data-room] > a`)]
+    .find((a) => a.parentElement.getAttribute("data-room") === roomId && shown(a));
+  let opened = false, cleared = false;   // each once; the sidebar may only draw after the drawer opens, so clearing is retried
+  const step = (left) => setTimeout(() => {
+    const row = rowIn(".hub-home-list") || rowIn(".hub-side-rooms");
+    if (row) {
+      row.classList?.add("hub-landed");   // seen, not only focused (no :focus-visible after a pointer click)
+      row.addEventListener?.("blur", () => row.classList?.remove("hub-landed"), { once: true });
+      row.focus({ focusVisible: true }); row.scrollIntoView?.({ block: "nearest" }); return;
+    }
+    const open = document.getElementById("sbOpen");
+    const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
+    if (!opened && !homeList && shown(open) && open.tagName === "BUTTON") { opened = true; open.click(); }   // no list on the page: open the drawer
+    if (!cleared) {
+      // The sidebar's filter (its own Clear button), or the older list's search box.
+      const clear = [...document.querySelectorAll(".v-filter-box .v-filter-clear")].find(shown);
+      const filter = [...document.querySelectorAll(".hub-search input")].find((x) => x.value && shown(x));
+      if (clear) { cleared = true; clear.click(); }
+      if (filter) { cleared = true; filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
+    }
+    if (left > 0) step(left - 1);
+  }, 40);
+  step(tries);
+}
 function ChatLauncher() {
   const s = useSession(), rs = useRooms();
   const [cat, reloadCat] = useRead(() => hubClient().catalog());
@@ -739,10 +775,13 @@ function ChatLauncher() {
         <span class="hub-launch-text"><strong>${r.name}</strong><small>${r.sub}</small></span><span class="hub-launch-go" aria-hidden="true">${hc("launchGo")}</span></a>`)}</div>
       ${rows.length && !shown.length ? html`<p class="note">${hc("launchNoMatch")}</p>` : null}`}
     ${cat && cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reloadCat} />` : null}
+    ${/* M-4052 (Sentinel's M-4048 #7): someone with nothing shared to ask is here to ask, not to share. In rooms already: their
+       rooms first (the list — a phone's own page). The owner grants access; sharing one's own agent is a quiet link after. */ ""}
     ${cat && !cat.error && !askable.length ? html`<section class="hub-launch-empty" data-launch="none-shared"><strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
-      <p>${hc("launchNoneHint")}</p>
-      <div class="hub-launch-actions">${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class="btn btn-primary hub-launch-pill" onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
-        <a class="btn hub-launch-pill" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null}
+      <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>
+      <div class="hub-launch-actions">${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
+        ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
+        <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null}
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
       onClose: () => setNewRoom(false), onOpenRoom: (rid) => { setNewRoom(false); void refreshRooms(); navigate(roomPath(rid)); } }} />` : null}`;
