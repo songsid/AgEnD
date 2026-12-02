@@ -46,6 +46,14 @@ export function claudeSubscriptionSuppressed(home:string,profile:string|null):bo
  try{const m=readClaudeCredentialSelection(home,profile);return !!m&&m.source!=="subscription";}catch{return true;}
 }
 
+/**
+ * M-4082: does this profile start on a verified managed credential (a saved setup-token or API key)? The launcher binds
+ * any managed record (managedClaudeBinding), so such a profile does not stop at a sign-in prompt even when the CLI's own
+ * login file is ended. Unverified, replaced or unreadable state is not counted: the guard keeps refusing those.
+ */
+export function managedClaudeVerified(home:string,profile:string|null):boolean{
+ try{const m=readClaudeCredentialSelection(home,profile);return !!m&&m.source==="managed"&&m.kind!==null&&m.state==="verified";}catch{return false;}
+}
 export function currentManagedClaude(binding: ManagedClaudeBinding): boolean {
  const v=new ClaudeCredentialVault(binding.home);try{const m=v.metadata(binding.profile);return !!m&&m.id===binding.id&&m.revision===binding.revision&&(binding.kind==="subscription"?m.source==="subscription"&&m.kind===null:m.source==="managed"&&m.kind===binding.kind);}finally{v.close();}
 }
