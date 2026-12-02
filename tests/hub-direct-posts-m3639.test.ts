@@ -83,3 +83,18 @@ it("does not repeat an ordinary answer as a standalone post within a minute",asy
  await r!.http.receive(r!.frame("answer",{messageId:q.id,answerId,text,contentDigest:digest,releaseLease:release.payload.lease},w.link) as never,w.link);
  expect(await w.post(text)).toMatchObject({ok:false,code:"conflict"});expect(await w.post("Extra details")).toMatchObject({ok:true});
 });
+
+it("restores a removed chat on a new agent post and keeps it hidden on a replay", async () => {
+  const w = await world(); await w.ask();
+  const hide = () => r!.call(w.a, "PATCH", `/hub/v1/rooms/${w.room}`, { hideChatGrant: w.grantId });
+  const listed = async () => (await r!.call(w.a, "GET", "/hub/v1/rooms")).json.rooms.map((room: {id:string}) => room.id);
+  expect((await hide()).status).toBe(200);
+  expect(await listed()).toEqual([]);
+  const key = randomUUID();
+  const posted = await w.post("New message", {idempotencyKey:key});
+  expect(posted.ok).toBe(true);
+  expect(await listed()).toEqual([w.room]);
+  await hide();
+  expect(await w.post("New message", {idempotencyKey:key})).toEqual(posted);
+  expect(await listed()).toEqual([]);
+});

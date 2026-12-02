@@ -279,6 +279,43 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     const fresh = await rig.signIn("alex");          // a session of its own: the room's reads are paced per session
     expect((await rig.call(fresh, "GET", `/hub/v1/rooms/${R1}/messages?after=0`)).status).toBe(403);
   });
+  it("removes only the asker's closed chat from both lists and shows it again on a fresh grant", async () => {
+    rig.addPerson("returning-reader", "Returning Reader");
+    const reader = await rig.signIn("returning-reader"), owner = await rig.signIn("olivia");
+    const grant = async () => (await rig.call(owner, "POST", "/hub/v1/grants", {
+      exposureId, exposureRevision: 1, days: 7, login: "returning-reader",
+    })).json.grant;
+    const first = await grant();
+    const room = (await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id;
+    const hide = (who: typeof reader, grantId: string) => rig.call(who, "PATCH", `/hub/v1/rooms/${room}`, { hideChatGrant: grantId });
+    expect((await hide(reader, first.id)).status).toBe(200);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toEqual([]);
+    const asked = await rig.call(reader, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Keep this question", idempotencyKey: randomUUID() });
+    expect(asked.status).toBe(200);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    await hide(reader, first.id);
+    const messageId = asked.json.receipt.messageId, answerId = randomUUID(), text = "Here is the reply.";
+    const lease = await rig.http.receive(rig.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer", answer: { answerId, contentDigest: sha(text) } }, link), link);
+    await rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest: sha(text), releaseLease: lease.payload.lease }, link), link);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    await hide(reader, first.id);
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id).toBe(room);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    const revoke = (id: string) => rig.call(owner, "DELETE", `/hub/v1/grants/${id}?revision=1`);
+    expect((await revoke(first.id)).status).toBe(200);
+    expect((await hide(owner, first.id)).status).toBe(404);
+    expect((await hide(reader, first.id)).status).toBe(200);
+    expect((await hide(reader, first.id)).status).toBe(200);
+    for (const path of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
+      expect((await rig.call(reader, "GET", path)).json).toMatchObject({ rooms: [], hasRemovedChat: true });
+    }
+    expect(rig.db.prepare("SELECT room_id FROM hub_messages WHERE id=?").get(asked.json.id)).toEqual({ room_id: room });
+    const next = await grant();
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room, state: "active" }]);
+    expect((await revoke(next.id)).status).toBe(200);
+    expect((await hide(reader, first.id)).status).toBe(409);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room, state: "closed" }]);
+  });
   it("reopens the same direct chat on a fresh person grant and keeps old question authority retired", async () => {
     rig.addPerson("returning", "Returning member");
     await rig.signIn("returning");

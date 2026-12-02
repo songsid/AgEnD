@@ -42,12 +42,12 @@ it.each([["first","second"],[undefined,"default"]])("reused profile %s → %s re
  fire(button("Get a token for me"),"click");await settle(4);
  await p.mount(h(C.ClaudeCredentialsDialog,{profile:second,initial:"oauth"}));await settle(8);
  release({started:oldId,login:{id:oldId,revision:2,phase:"done",mine:true},credential:{revision:999,kind:"setup-token"},pending:[]});await settle(12);
- expect(p.root.textContent).not.toContain("Token saved.");
+ expect(p.root.textContent).not.toContain("Saved · not verified");
  expect(requests.filter(r=>r.body?.operation==="cancel").map(r=>r.body.id)).toEqual([oldId]);
  fire(button("Get a token for me"),"click");await settle(8);
  expect(requests.filter(r=>r.body?.operation==="start").map(r=>r.body)).toEqual([{operation:"start",profile:first||null,revision:5},{operation:"start",profile:second,revision:7}]);
  const input=p.root.querySelector("#claudeSetupTokenCode");input.value="current-code";fire(button("Submit authorization code"),"click");await settle(8);
- expect(p.root.textContent).toContain("Token saved.");
+ expect(p.root.textContent).toContain("Saved · not verified");
  expect(requests.filter(r=>r.body?.operation==="input").map(r=>r.body.id)).toEqual([newId]);
  expect(requests.filter(r=>r.body?.operation==="cancel").map(r=>r.body.id)).toEqual([oldId]);
 });
