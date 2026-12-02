@@ -309,6 +309,17 @@ export class HubRoomAgents {
       if (row && row.state === "retired") this.update(row);
     }
   }
+  policyWait(body: import("../sharing-wait-model.js").HubSharingWait, link: HubLinkContext): void {
+    const delivery = this.core.atomic(db => {
+      if (!link.current()) return;
+      const d = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=? AND exposure_id=? AND fleet_id=? AND sent_epoch=? AND state='sent'")
+        .get(body.messageId, body.exposureId, link.fleetId, link.linkEpoch) as Delivery | undefined;
+      if (!d || this.core.now() >= d.expires_at || d.reason_code !== (body.waiting ? null : "sharing-policy-wait")) return;
+      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? "sharing-policy-wait" : null, d.id);
+      return d;
+    });
+    if (delivery) this.update(delivery);
+  }
   private update(d: Delivery, added = false): void {
     const data = this.core.atomic(db => {
       const reply = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(d.reply_id) as RoomPostRow;
@@ -332,7 +343,7 @@ export class HubRoomAgents {
         const exposure = readExposure(db, d.exposure_id);
         const publicationChanged = !expired && exposure && exposure.revision > d.exposure_revision
           && this.valid(db, { ...d, exposure_revision: exposure.revision });
-        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
+        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", expired && d.reason_code === "sharing-policy-wait" ? "sharing-policy-expired" : lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
         db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(d.reply_id); return true;
       });
     });

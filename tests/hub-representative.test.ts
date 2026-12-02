@@ -46,7 +46,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
@@ -105,6 +105,7 @@ function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepre
     get journal() { return journal; },
     binding: () => ({ fleetId: profile.fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => live }),
     localExposure: () => current,
+    sharingPolicyMissing: opts.sharingPolicyMissing,
     agentToken: () => token,
     authorize,
     link: () => online,
@@ -143,6 +144,24 @@ function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepre
     setHandOff: (v: boolean) => { handOff = v; }, whileWaiting: (fn: () => void) => { onDeliver = fn; },
     failAuditOf: (action: string | null) => { failAudit = action; }, exchange: (mode: "ok" | "reject" | "bad-ack") => { exchangeMode = mode; } };
 }
+
+it("holds new questions before any agent hand-off until the sharing policy is saved", async () => {
+  let missing = true;
+  const f = fixture({ sharingPolicyMissing: () => missing });
+  f.publish();
+  const a = f.question(), b = f.question("Second question");
+  await f.admission.admit(a);
+  await f.admission.admit(b);
+  await tick(); await tick();
+  expect(f.deliveries).toHaveLength(0);
+  expect(f.authorize.mock.calls.some(([r]) => r.phase === "begin")).toBe(false);
+  missing = false;
+  f.rep.pump();
+  await until(() => f.handed.length === 2, "both admitted questions delivered");
+  f.rep.pump();
+  await tick();
+  expect(f.handed).toEqual([true, true]);
+});
 
 describe("M-3632 a Hub that could not answer before input", () => {
   afterEach(() => { vi.useRealTimers(); });
