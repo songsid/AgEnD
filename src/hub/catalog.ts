@@ -365,12 +365,6 @@ export class HubCatalogService {
       try { proofs.push(await this.core.groupExposure(candidate.exposure.id, null, context)); askable.push(candidate); }
       catch (e) { if (!(e instanceof HubProtocolError && (e.code === "denied" || e.code === "revoked"))) throw e; }
     }
-    const ownDirect = new Set<string>();
-    for (const exposure of canAsk ? mine : []) {
-      if (exposure.state !== "published") continue;
-      try { proofs.push(await this.core.groupExposure(exposure.id, null, context)); ownDirect.add(exposure.id); }
-      catch (e) { if (!(e instanceof HubProtocolError && (e.code === "denied" || e.code === "revoked"))) throw e; }
-    }
     const discovered: typeof initial.findable = [];
     // A direct grant is independent of discovery and its owner opt-out. Do not bind an already askable row to
     // the narrower discovery preference (including changes made while its ordinary permission read is held).
@@ -397,15 +391,20 @@ export class HubCatalogService {
     // Recheck ordinary grants after all asynchronous group reads too. A person row witnesses successful Hub
     // sign-in permanently; directory eligibility checks and ended sessions cannot manufacture or erase it.
     return this.core.atomic(db => {
-      const fleets = this.core.deps.store.read().fleets;
-      return use({ mine: mine.filter(candidate => {
-      const row = readExposure(db, candidate.id);
-      return row && row.owner === me && row.state !== "withdrawn" && row.revision === candidate.revision
-        && fleets.find(f => f.id === row.fleet_id)?.status !== "revoked";
-    }).map(exposure => ({ ...exposure, ...(ownDirect.has(exposure.id) ? { canAskAsOwner: true as const } : {}), grants: exposure.grants.filter(grant => {
-      const row = readGrant(db, grant.id);
-      return row && row.revision === grant.revision && row.state === "active" && row.expires_at > this.core.now();
-    }).map(grant => grant.subject.kind === "person" ? ({ ...grant, subjectSignedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(personKeyString(grant.subject.person)) }) : grant) })), askable: selectAskable(db, askable.filter(candidate => {
+      const retired = new Set(this.core.deps.store.read().fleets.filter(f => f.status === "revoked").map(f => f.id));
+      const visibleMine = mine.flatMap(candidate => {
+        const row = readExposure(db, candidate.id);
+        if (!row || row.owner !== me || row.state === "withdrawn" || row.revision !== candidate.revision
+          || (row.fleet_id !== null && retired.has(row.fleet_id))) return [];
+        const exposure = exposureOf(row);
+        const grants = candidate.grants.filter(grant => {
+          const stored = readGrant(db, grant.id);
+          return stored && stored.revision === grant.revision && stored.state === "active" && stored.expires_at > this.core.now();
+        }).map(grant => grant.subject.kind === "person" ? ({ ...grant, subjectSignedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(personKeyString(grant.subject.person)) }) : grant);
+        // New chat uses this hint for discovery. Opening the room checks the exact exposure and asker together.
+        return [{ ...exposure, grants, ...(canAsk && exposure.state === "published" ? { canAskAsOwner: true as const } : {}) }];
+      });
+      return use({ mine: visibleMine, askable: selectAskable(db, askable.filter(candidate => {
       const e = readExposure(db, candidate.exposure.id), g = readGrant(db, candidate.grant.id);
       return e && g && exposureOf(e).state === "published" && grantOf(g).revision === candidate.grant.revision
         && grantApplies(grantOf(g), exposureOf(e), person, this.core.now(), subjectProof);

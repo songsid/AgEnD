@@ -1,6 +1,7 @@
 /** Exact owner-scoped grant selection; real HTTP/session/SQLite fences and an inert directory. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
+import { HubProtocolError } from "../src/hub/validation.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import type { DirectoryLookupResult } from "../src/hub/directory/types.js";
 
@@ -69,6 +70,23 @@ describe("#3370 directory grant recipients", () => {
     w.r.setEligible("olivia", false);
     expect((await open(w.browser)).status).toBeGreaterThanOrEqual(400);
     expect(w.r.db.prepare("SELECT count(*) AS n FROM hub_grants").get()).toEqual({ n: 0 });
+  });
+  it("omits the owner chat hint and refuses opening when group policy denies asking", async () => {
+    const w = await world();
+    w.r.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.fleet", result: "completed" }, state => {
+      state.fleets.push({ id: w.link.fleetId, owner: w.owner, status: "active", generation: 1, credentialHash: "a".repeat(64) });
+    });
+    const asker = vi.fn(async () => { throw new HubProtocolError("denied"); });
+    w.r.httpDeps.groups = { asker, check: async () => ({ source: "legacy", assertCurrent() {} }) } as never;
+    const catalog = await w.r.call(w.browser, "GET", "/hub/v1/exposures");
+    expect(catalog.status).toBe(200);
+    expect(catalog.json.mine[0].id).toBe(w.exposureId);
+    expect(catalog.json.mine[0]).not.toHaveProperty("canAskAsOwner");
+    asker.mockClear();
+    const open = await w.r.call(w.browser, "POST", "/hub/v1/rooms", { exposureId: w.exposureId });
+    expect(open.status).toBe(403);
+    expect(asker).toHaveBeenCalledWith(w.owner, expect.anything());
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_rooms").get()).toEqual({ n: 0 });
   });
   it("keeps the owner's chat private when another person's grant is issued and revoked", async () => {
     const w = await world(), member = await w.r.signIn("alex");
