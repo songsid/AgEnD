@@ -361,6 +361,12 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     expect(rig.db.prepare("SELECT answer_ref, stage FROM hub_messages WHERE id=?").get(messageId)).toEqual({ answer_ref: null, stage: "queued" });
     expect([...rig.contents.values()].some((c) => c.answer !== undefined)).toBe(false);
     expect(rig.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(roomId)).toEqual({ state: "closed" });
+    const next = await rig.call(o, "POST", "/hub/v1/grants", { exposureId: grant.exposureId, exposureRevision: 1, login: "alex", days: 7 });
+    expect(next.status).toBe(200);
+    expect(rig.db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=?").get(roomId)).toEqual({ state: "active", grant_id: next.json.grant.id });
+    await expect(rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest: sha(text), releaseLease: r.payload.lease }, link) as never, link))
+      .rejects.toMatchObject({ code: "revoked" });
+    expect(rig.db.prepare("SELECT answer_ref FROM hub_messages WHERE id=?").get(messageId)).toEqual({ answer_ref: null });
   });
 
   it("an expired grant can no longer read its room (nor ask in it)", async () => {

@@ -1,3 +1,4 @@
+import { reopenDirectRoom } from "./direct-room-regrant.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClose, type HubQuestionCloseResult } from "./question-close-model.js";
 /**
  * AgEnD Hub P1, slice 3: one-asker/one-exposure rooms and the Hub's half of durable delivery (hub.md §2, §5 HubRooms).
@@ -211,6 +212,8 @@ export class HubRoomsService {
       if (!e || !g) throw new HubProtocolError("not-found");
       const exposure = exposureOf(e), grant = grantOf(g);
       if (exposure.state !== "published" || !grantApplies(grant, exposure, asker, this.core.now(), permit.grant)) throw new HubProtocolError("not-found");
+      // A grant issued before this version may already be valid while its old chat is still closed.
+      if (grant.subject.kind === "person") reopenDirectRoom(db, grant.id, this.core.now());
       const found = db.prepare("SELECT * FROM hub_rooms WHERE asker=? AND exposure_id=? AND grant_id=?").get(me, exposureId, grantId) as RoomRow | undefined;
       if (found) {
         if (found.state !== "active") throw new HubProtocolError("revoked");
@@ -333,6 +336,7 @@ export class HubRoomsService {
     const { exposure, grant } = this.askerRoom(db, roomId, asker, now, "ask", input.grantProof);
     const dup = db.prepare("SELECT * FROM hub_messages WHERE room_id=? AND idempotency_key=?").get(roomId, idempotencyKey) as MessageRow | undefined;
     if (dup) {
+      if (dup.grant_id !== grant.id || dup.grant_revision !== grant.revision) throw new HubProtocolError("conflict");
       const bound = store?.forMessage(db, dup.id, "question") ?? [];
       if (dup.content_digest !== messageContentDigest("question", text, { attachments: bound }) || bound.map(f => f.id).join() !== fileIds.join()) throw new HubProtocolError("conflict");
       return { receipt: receiptOf(dup), fleet: null };

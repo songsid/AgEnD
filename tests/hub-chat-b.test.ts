@@ -279,6 +279,25 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     const fresh = await rig.signIn("alex");          // a session of its own: the room's reads are paced per session
     expect((await rig.call(fresh, "GET", `/hub/v1/rooms/${R1}/messages?after=0`)).status).toBe(403);
   });
+  it("reopens the same direct chat on a fresh person grant and keeps old question authority retired", async () => {
+    const owner = await rig.signIn("olivia");
+    const oldGrant = rig.db.prepare("SELECT grant_id FROM hub_rooms WHERE id=?").get(R1).grant_id;
+    const oldQuestion = rig.db.prepare("SELECT id, idempotency_key FROM hub_messages WHERE room_id=?").get(R1);
+    const allow = async (login: string) => (await rig.call(owner, "POST", "/hub/v1/grants", {
+      exposureId, exposureRevision: 1, days: 7, login,
+    })).json.grant;
+    await allow("ben");
+    expect(rig.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(R1).state).toBe("closed");
+    const fresh = await allow("alex");
+    const reader = await rig.signIn("alex");
+    const rooms = (await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms;
+    expect(rooms.map((r: any) => [r.id, r.state])).toEqual([[R1, "active"]]);
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: fresh.id })).json.room.id).toBe(R1);
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: oldGrant })).status).not.toBe(200);
+    expect((await rig.call(reader, "POST", `/hub/v1/rooms/${R1}/messages`, { idempotencyKey: oldQuestion.idempotency_key, text: "Q3?" })).status).toBe(409);
+    expect((await rig.call(reader, "POST", `/hub/v1/rooms/${R1}/messages`, { idempotencyKey: randomUUID(), text: "Again?" })).status).toBe(200);
+    expect(rig.db.prepare("SELECT grant_id FROM hub_messages WHERE id=?").get(oldQuestion.id).grant_id).toBe(oldGrant);
+  });
 });
 it("M-3639: raw standalone entry maps to one agent message without an invented user question",()=>{
  const messages=S.hubEntryToMessages({ownPost:true,messageId:"direct-post",sequence:2,answer:"An update",receipt:{stage:"answered",at:1}}, {id:"room",exposureName:"Demo agent"},{me:"Demo reader"});
