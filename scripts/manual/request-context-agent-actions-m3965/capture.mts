@@ -4,7 +4,7 @@
  * Fable's call (A): the busy test is unchanged; the row names the way out through the existing lifecycle actions.
  * Prism on #4642: plus a ClassicBot room (in classicBot.yaml only) that stopped: Restart only, through /ui/restart; and an
  * open confirm whose offer a newer status withdraws (closed, nothing posted, a toast says why). Round 2: Drift stopped
- * but still holds work on a connected computer, so it has no button and its line names both reasons. Synthetic agent names.
+ * but still holds work on a connected computer: no button, and its own line only says to wait for it (round 3). Synthetic agent names.
  *
  * The status is the REAL server's (FleetManager.requestContextBlockers through the real controller), served to the real
  * web UI by the inert web fixture. Lifecycle and change ports refuse; nothing is started, woken, stopped or restarted
@@ -112,8 +112,8 @@ try{
      check(`${tag}: ${label}`,await card.getByRole("button",{name:label,exact:true}).count()===1);
     check(`${tag}: no Start, Stop or Wake for the room`,await card.getByRole("button",{name:/Cove/}).count()===1);
     check(`${tag}: the room's line`,await card.getByText(en(c,"Cove Room (a ClassicBot room) isn't running. Restart brings it back.","Cove Room（ClassicBot 房間）沒有在執行，按「重新啟動」就會恢復。"),{exact:true}).count()===1);
-    check(`${tag}: no button for Drift, and its line names both reasons`,await card.getByRole("button",{name:/Drift/}).count()===0&&
-     (await card.innerText()).includes(en(c,"Drift (not running, work on a connected computer)","Drift（未在執行、連線電腦上的工作）")));
+    check(`${tag}: no button for Drift; its own line says to wait for the connected computer`,await card.getByRole("button",{name:/Drift/}).count()===0&&
+     (await card.innerText()).includes(en(c,"Work on a connected computer: Drift (not running). Wait for it to finish, then check again.","已連接的電腦上有工作：Drift（未在執行）。等工作結束後，再確認一次。")));
     check(`${tag}: no button for the agent that is replying`,await card.getByRole("button",{name:/Atlas/}).count()===0);
     const shown=await card.locator(".request-context-agent-list button").evaluateAll((els:any[])=>els.map(e=>e.textContent.trim()));
     check(`${tag}: the buttons show the verb only (user 12/2)`,JSON.stringify(shown)===JSON.stringify(c.lang==="en"?["Wake","Stop","Start","Stop","Restart","Restart"]:["喚醒","停止","啟動","停止","重新啟動","重新啟動"]));

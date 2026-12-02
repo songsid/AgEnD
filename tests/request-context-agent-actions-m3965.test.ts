@@ -120,7 +120,7 @@ describe("M-3965: the busy row names its way out; the busy test is unchanged",()
 });
 
 const {setLang}=await import("/assets/app-i18n.js") as any;
-const {RequestContextBlocked,requestContextBlockerLines}=await import("/ui/js/request-context-control.js") as any;
+const {RequestContextBlocked,requestContextBlockerLines,requestContextControlText}=await import("/ui/js/request-context-control.js") as any;
 const {confirmStore,answerConfirm}=await import("/assets/ui-confirm.js") as any;
 const busyBlocker={id:"busy",kind:"owners",ownerCause:"work",action:"inspect",labels:["Lead","Napper","Fallen","Stale"],agents:[
  {id:"lead",label:"Lead",reasons:["turn"]},{id:"napper",label:"Napper",reasons:["not-running"],actions:["wake","stop"]},
@@ -147,9 +147,13 @@ describe("M-3965: the card's lines and buttons",()=>{
   setLang("en");
   // Prism on #4642 (round 2): not running but still holding work on a connected computer has no button (the server offers
   // none); it is named with both reasons in the shared line, never told to Start or Stop.
+  // Round 3: no restart can end that work, so its line only says to wait for it and check again.
   const remote={...busyBlocker,agents:[{id:"cove",label:"Cove",reasons:["not-running","connected-computer"]}]};
-  expect(requestContextBlockerLines(remote)).toEqual(["Finish the current work for these agents first: Cove (not running, work on a connected computer). Wait for them to finish, or restart an agent that stays busy."]);
-  setLang("zh-TW");expect(requestContextBlockerLines(remote)).toEqual(["請先等這些 Agent 完成目前的工作：Cove（未在執行、連線電腦上的工作）。請等它們完成，或重新啟動一直忙碌的 Agent。"]);
+  expect(requestContextBlockerLines(remote)).toEqual(["Work on a connected computer: Cove (not running). Wait for it to finish, then check again."]);
+  const both={...busyBlocker,agents:[{id:"lead",label:"Lead",reasons:["turn"]},{id:"cove",label:"Cove",reasons:["connected-computer"]}]};
+  expect(requestContextBlockerLines(both)).toEqual(["Finish the current work for these agents first: Lead (working on a reply). Wait for them to finish, or restart an agent that stays busy.",
+   "Work on a connected computer: Cove. Wait for it to finish, then check again."]);
+  setLang("zh-TW");expect(requestContextBlockerLines(remote)).toEqual(["已連接的電腦上有工作：Cove（未在執行）。等工作結束後，再確認一次。"]);
   setLang("en");
  });
  it("only someone who may change the card sees the buttons",async()=>{
@@ -252,7 +256,14 @@ describe("M-3965: the card's lines and buttons",()=>{
   const KINDS:Record<string,Agent>={"fleet-asleep":{status:"paused"},"fleet-awake":{status:"paused",asleep:false},"fleet-crashed":{status:"crashed"},"fleet-running":{status:"running",quiet:LONG*2},
    "room-asleep":{status:"paused"},"room-crashed":{status:"crashed"},"room-running":{status:"running",quiet:LONG*2}};
   const r=rig(KINDS,{},Object.keys(KINDS).filter(k=>k.startsWith("room")));
-  const advised=(line:string)=>new Set([[/Wake it/,"wake"],[/Start it/,"start"],[/stop it/,"stop"],[/Restart brings|Restarting it/,"restart"]].filter(([re])=>(re as RegExp).test(line)).map(([,v])=>v as string));
+  // Round 3 (Prism): every verb the sentence names, in either language, the generic "restart an agent that stays busy"
+  // included; the reason words ("starting", 「停止中」…) are taken out first so only advice is read.
+  const reasonWords=()=>REASONS.map(x=>requestContextControlText(`busy-${x}`)).sort((a:string,b:string)=>b.length-a.length);
+  const advised=(raw:string)=>{const line=reasonWords().reduce((s:string,w:string)=>/^[\x00-\x7f]+$/.test(w)?s.replace(new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}\\b`,"g")," "):s.split(w).join(" "),raw);
+   const zh=/[\u4e00-\u9fff]/.test(line.replace(/X/g,""));
+   const found=zh?[[/喚醒/,"wake"],[/(?<!重新)啟動/,"start"],[/停止/,"stop"],[/重新啟動/,"restart"]]:[[/\bwake\b/i,"wake"],[/\bstart\b/i,"start"],[/\bstop\b/i,"stop"],[/\brestart(ing)?\b/i,"restart"]];
+   return new Set(found.filter(([re])=>(re as RegExp).test(line)).map(([,v])=>v as string));};
+  const generic=(line:string)=>line.startsWith("Finish the current work")||line.startsWith("請先等這些 Agent 完成目前的工作");
   const rows:any[]=[];let cases=0,offered=0;
   for(const kind of Object.keys(KINDS))for(const why of sets){
    const actions:string[]=r.m.requestContextAgentActions(kind,r.m.lifecycle.daemons.get(kind),why,0);cases++;if(actions.length)offered++;
@@ -263,10 +274,14 @@ describe("M-3965: the card's lines and buttons",()=>{
    if(why.some(x=>["starting","stopping","connected-computer"].includes(x)))expect(actions,tag).toEqual([]);
    if(kind.startsWith("room"))expect(actions.every(x=>x==="restart"),tag).toBe(true);
    if(actions.includes("restart")&&!why.includes("not-running"))expect(why,tag).toEqual(["unconfirmed-end"]);
-   // Text-only (someone who may not change the card): never advises a verb that isn't offered; names a connected computer.
-   const [line]=requestContextBlockerLines({...busyBlocker,agents:[agent]});
-   for(const v of advised(line))expect(actions,`${tag}: "${line}"`).toContain(v);
-   if(why.includes("connected-computer"))expect(line,tag).toContain("work on a connected computer");
+   // Text-only (someone who may not change the card), in both languages: never advises a verb that isn't offered. The
+   // shared "finish the current work" line may point to Restart in Details, except for work no restart ends.
+   for(const l of ["en","zh-TW"]){setLang(l);
+    const [line]=requestContextBlockerLines({...busyBlocker,agents:[agent]});
+    for(const v of advised(line))expect(v==="restart"&&generic(line)&&!why.includes("connected-computer")||actions.includes(v),`${tag}: "${line}" advises ${v}`).toBe(true);
+    if(why.includes("connected-computer"))expect([...advised(line)],`${tag}: "${line}"`).toEqual([]);
+   }
+   setLang("en");
   }
   // Rows (the owner): each row's line explains exactly the buttons it carries.
   const p=page();

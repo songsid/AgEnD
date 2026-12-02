@@ -44,6 +44,7 @@ register("requestContextControl", {
     roomRestart: "{0} (a ClassicBot room) isn't running. Restart brings it back.",
     agentRestartRoomBody: "It starts again, and its conversation is kept.",
     agentWithdrawn: "Nothing was done: {0}'s status changed, and this is no longer offered.",
+    connectedWork: "Work on a connected computer: {0}. Wait for it to finish, then check again.",
     agentChanged: "Nothing was done: {0}'s status changed, and so has what this does. Read it again before you choose.",
     agentFailed: "That didn't work: {0}", floor: "You can no longer downgrade to older AgEnD versions.",
     floorBefore: "Note: once on, you can't go back to an older AgEnD, even if you turn this off later.",
@@ -95,6 +96,7 @@ register("requestContextControl", {
     roomRestart: "{0}（ClassicBot 房間）沒有在執行，按「重新啟動」就會恢復。",
     agentRestartRoomBody: "它會重新啟動，對話紀錄會保留。",
     agentWithdrawn: "沒有執行：{0} 的狀態已改變，這個動作已不再提供。",
+    connectedWork: "已連接的電腦上有工作：{0}。等工作結束後，再確認一次。",
     agentChanged: "沒有執行：{0} 的狀態已改變，這個動作的影響也不同了。請重新閱讀說明後再選擇。",
     agentFailed: "沒有成功：{0}", floor: "已不能再降回舊版 AgEnD。",
     floorBefore: "注意：開啟後就不能再降回舊版 AgEnD，之後關閉也一樣。",
@@ -159,10 +161,17 @@ function requestContextBusyLines(blocker, { rows = false } = {}) {
   const rooms = agents.filter(agent => stopped(agent) && !paused.includes(agent) && !crashed.includes(agent) && agentHas(agent, "restart"));
   const idle = agents.filter(agent => stopped(agent) && !paused.includes(agent) && !crashed.includes(agent) && !rooms.includes(agent));
   const unconfirmed = agents.filter(agent => !stopped(agent) && agentHas(agent, "restart"));
-  const working = agents.filter(agent => !stopped(agent) && !unconfirmed.includes(agent));
+  // Prism on #4642 (round 3): work on a connected computer isn't ended by any restart here, so those agents get their own
+  // line that only says to wait for it (never "restart an agent that stays busy"), with their other reasons beside them.
+  const remote = agents.filter(agent => agent.reasons?.includes("connected-computer") && !agent.actions?.length);
+  const working = agents.filter(agent => !stopped(agent) && !unconfirmed.includes(agent) && !remote.includes(agent));
+  const why = (agent, skip = "") => {
+    const reasons = (agent.reasons || []).filter(reason => reason !== skip);
+    return reasons.length ? `${agent.label}${zh ? "（" : " ("}${reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(separator)}${zh ? "）" : ")"}` : agent.label;
+  };
   const lines = [];
-  if (working.length) lines.push(requestContextControlText("ownersWork", working.map(agent => agent.reasons?.length
-    ? `${agent.label}${zh ? "（" : " ("}${agent.reasons.map(reason => requestContextControlText(`busy-${reason}`)).join(separator)}${zh ? "）" : ")"}` : agent.label).join(separator)));
+  if (working.length) lines.push(requestContextControlText("ownersWork", working.map(agent => why(agent)).join(separator)));
+  if (remote.length) lines.push(requestContextControlText("connectedWork", remote.map(agent => why(agent, "connected-computer")).join(separator)));
   if (paused.length) lines.push(requestContextControlText("paused", names(paused)));
   if (crashed.length) lines.push(requestContextControlText("crashed", names(crashed)));
   for (const room of rooms) lines.push(requestContextControlText("roomRestart", room.label));
