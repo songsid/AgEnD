@@ -31,9 +31,9 @@ register("claudeCredentials", {
   title: "連接 Claude Code", profile: "帳號", default: "預設連接",
   help: "這是什麼？", method: "連接方式", subscription: "訂閱帳號登入", oauth: "貼上 setup-token", api: "貼上 Anthropic API key",
   subscriptionHint: "前往 Claude 官方網站完成登入。",
-  oauthHint: "貼上你已透過 setup-token 取得的訂閱 token。這會使用 Claude 訂閱，仍受訂閱額度限制。",
+  oauthHint: "貼上你已透過 setup-token 取得的訂閱權杖。這會使用 Claude 訂閱，仍受訂閱額度限制。",
   apiHint: "在 Anthropic Console 建立 API key。API 用量另行計費，不包含在 Claude 訂閱中。",
-  tokenLabel: "Setup token", apiLabel: "API key", paste: "在這裡貼上憑證", local: "僅限在這台 AgEnD 電腦，以已驗證的管理員身分操作。",
+  tokenLabel: "setup-token", apiLabel: "API key", paste: "在這裡貼上憑證", local: "僅限在這台 AgEnD 電腦，以已驗證的管理員身分操作。",
   saved: "加密儲存不代表 Anthropic 已接受這組憑證。按儲存不會送出模型請求。",
   runtime: "同一使用者的存取範圍", runtimeHint: "以同一個作業系統使用者執行的 Agent，仍可能在執行時取得憑證。加密不代表隔離。",
   cancel: "取消", finish: "完成", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證。請傳訊息給使用這個帳號的 Agent。第一次成功的模型請求會完成驗證。",
@@ -42,7 +42,7 @@ register("claudeCredentials", {
   replace: "替換憑證", replacement: "替換後保留帳號名稱與 Agent 指派。確認畫面會列出需要重新啟動的 Agent；新憑證若未通過儲存檢查，原憑證保持不變。",
   remove: "移除儲存的憑證", removeTitle: "移除這組憑證？", removeHint: "保留帳號與對話。請先移走或停止使用它的 Agent。這只會移除 AgEnD 的副本；如要讓其他地方也無法使用，請到 Anthropic 撤銷憑證。",
   verified: "已驗證", verifiedAt: "驗證時間：{0}", needsReplacement: "需要替換憑證", requestUnknown: "未知・尚未確認請求", authHint: "上次請求被拒絕，錯誤碼：401/403。請替換儲存的憑證，再繼續原本的工作。", requestUnknownHint: "無法確認上次請求。連線錯誤不代表憑證失效。",
-  tokenTag: "訂閱 token", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在這台電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
+  tokenTag: "訂閱權杖", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在這台電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
  }
 });
 
