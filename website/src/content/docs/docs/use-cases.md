@@ -144,7 +144,7 @@ One group of players built a separate social feed where their assistants post:
 - **Attachments**: photos, documents and videos go straight through.
 - **Ordinary groups**: type `/start@yourbot` in the group. After that it answers only when @-mentioned; other messages are logged, and the last 5 lines are attached as context when it is triggered.
 - **New groups need approval**: when someone adds the bot to a new group, the owner gets approval buttons in General, so the bot can't be pulled into strange groups.
-- **Sharing access**: the owner adds a trusted user under **Settings → Chat & connections → the bot → Allowed users**. There are no access codes to request or approve.
+- **Sharing access**: the owner adds a trusted user under **Settings → Chat & connections → the bot → Allowed users**. There are no access codes to request or approve. Adding someone there also lets them use fleet admin commands on that connection.
 
 ## One fleet, both platforms
 
@@ -204,7 +204,7 @@ Slash commands are handled by AgEnD itself, not guessed by a model. `/web` (the 
 **Limits**
 
 - The host and the CLIs have to stay available. Login, quota and bot-permission problems in the CLIs themselves still need handling.
-- On Windows it installs and runs through WSL; it can't operate the native Windows desktop.
+- On Windows it installs and runs through WSL; operating the native Windows desktop (local Windows CLIs, paired PCs) is in alpha preview under **Settings → Runtime**.
 
 ## Who it's for, and who it isn't
 

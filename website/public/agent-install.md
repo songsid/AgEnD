@@ -1,6 +1,6 @@
-# 安裝並設定 AgEnD：給 AI 程式代理的步驟
+# 安裝並設定 AgEnD：給 AI 程式 Agent的步驟
 
-> 這份文件是寫給 AI 程式代理（Claude Code、Codex 等）照著做的。使用者會對你說「請閱讀這份文件，照著幫我在這台電腦安裝並設定 AgEnD」。
+> 這份文件是寫給 AI 程式 Agent（Claude Code、Codex 等）照著做的。使用者會對你說「請閱讀這份文件，照著幫我在這台電腦安裝並設定 AgEnD」。
 > English: https://songsid.github.io/AgEnD/agent-install.en.md
 
 你的工作：在**使用者正在用的這台電腦**上安裝 AgEnD，讓它跑起來，並讓使用者登入它的網頁儀表板。
@@ -10,7 +10,7 @@
 - 每一步做完，用一兩句話告訴使用者目前進度。
 - 看到 **⛔ 停下** 時，把該說的話告訴使用者，然後**結束你這一輪**，等他回覆再繼續。不要自己繞過。
 
-AgEnD 是什麼：在這台電腦上同時管理多個 AI 程式代理（Claude Code、Codex、Kiro CLI 等），從網頁儀表板，或 Telegram／Discord 指派工作。
+AgEnD 是什麼：在這台電腦上同時管理多個 AI 程式 Agent（Claude Code、Codex、Kiro CLI 等），從網頁儀表板，或 Telegram／Discord 指派工作。
 
 ---
 

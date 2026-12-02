@@ -5,6 +5,8 @@ description: 安裝 AgEnD、接上 bot，用手機跑第一個 agent。
 
 AgEnD 把你的 AI coding agent 變成系統服務，放進 Telegram 或 Discord。一個 bot、一個專案一個 agent，全部從手機操作。
 
+[在 Windows 上執行 Agent](../windows-runtime/)
+
 ## 環境需求
 
 - Node.js 和 npm。在 macOS（11 以上）和 glibc 2.28 以上的 Linux（x64 或 arm64）上，AgEnD 會安裝並使用自己的 Node 22，不論執行 npm 的是哪個 Node。其他環境需要 Node 22.14+、23.6+ 或 24+。
@@ -12,7 +14,7 @@ AgEnD 把你的 AI coding agent 變成系統服務，放進 Telegram 或 Discord
 - 要從 Telegram 或 Discord 聊天：Telegram bot token（跟 [@BotFather](https://t.me/BotFather) 要）或 Discord bot token。沒有 bot 也能只用網頁儀表板，見[網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)。
 - 至少一個已安裝並登入的 AI coding CLI — 見[安裝後端](#安裝後端)
 
-支援 macOS 和 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機：AgEnD 也許裝得起來，但沒有測試過，也不保證能用。同樣不支援原生 Windows：請在 WSL 裡執行 AgEnD，[Windows 安裝指南](/AgEnD/zh-tw/install-windows/)會幫你設好。
+支援 macOS 和 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機：AgEnD 也許裝得起來，但沒有測試過，也不保證能用。原生 Windows 是 alpha 預覽功能：AgEnD 可以用這台電腦的 Windows CLI 和已配對的 Windows 電腦（見**設定 → Runtime**）。否則請在 WSL 裡執行 AgEnD，[Windows 安裝指南](/AgEnD/zh-tw/install-windows/)會幫你設好。
 
 ## 安裝
 
@@ -28,7 +30,7 @@ curl -fsSL https://songsid.github.io/AgEnD/install.sh | bash
 powershell -ExecutionPolicy ByPass -c "irm https://songsid.github.io/AgEnD/install.ps1 | iex"
 ```
 
-Windows 全新安裝要試用 beta：先在同一個 PowerShell 視窗執行 `$env:AGEND_VERSION = 'beta'`，再執行上面的安裝指令。也接受 `latest` 或完整版本號，例如 `2.3.2`。未設定時使用 latest；取得系統管理員權限和重新開機接續時都會保留選擇。已安裝的 AgEnD 請用 `agend update --beta`。
+Windows 全新安裝要試用 beta：先在同一個 PowerShell 視窗執行 `$env:AGEND_VERSION = 'beta'`，再執行上面的安裝指令。也接受 `latest` 或完整版本號，例如 `2.4.0`。未設定時使用 latest；取得系統管理員權限和重新開機接續時都會保留選擇。已安裝的 AgEnD 請用 `agend update --beta`。
 
 已經有 Node 和 tmux：
 
@@ -65,7 +67,7 @@ AgEnD 是驅動你本來就在用的 CLI。先裝一個並登入，再跑設定�
 agend backend doctor claude-code
 ```
 
-fleet 跑起來之後，也可以在聊天裡做這件事：在 General 用 `/login`，會安裝缺少的 CLI 並登入（Claude Code、Codex、Kiro CLI、Grok），不需要 SSH。OpenCode 和 Muse 在那裡只能安裝，Antigravity 要在主機上登入。
+fleet 跑起來之後，也可以在聊天裡做這件事：在 General 用 `/login`，會安裝缺少的 CLI 並登入（Claude Code、Codex、Kiro CLI、Grok），不需要 SSH。OpenCode 和 Muse 在那裡只能安裝；Antigravity 帳號在**設定 → AI 帳號與金鑰 → 帳號**連接。
 
 ## 設定
 
@@ -75,7 +77,7 @@ agend quickstart
 
 它會先問你要怎麼使用 AgEnD：
 
-- **1. Web only（只用網頁）**（預設——直接按 Enter）：不用 bot、不用 token。它會設定你的 AI coding CLI、你的第一個 agent（名稱，以及它自己的工作區或你指定的資料夾）和專案位置，寫好沒有聊天連線的 fleet，最後顯示 `agend web --code` 的登入碼（或網址加上那個指令），讓你登入網頁儀表板。其他事情——更多 agent、排程、設定——都在那裡完成；之後也可以在設定裡加上 Telegram 或 Discord bot。
+- **1. Web only（只用網頁）**（預設——直接按 Enter）：不用 bot、不用 token。它會設定你的 AI coding CLI、你的第一個 agent（名稱，以及它自己的工作區或你指定的資料夾）和專案位置，寫好沒有聊天連線的 fleet，最後顯示 `agend web --code` 的裝置登入碼（或網址加上那個指令），讓你登入網頁儀表板。其他事情——更多 agent、排程、設定——都在那裡完成；之後也可以在設定裡加上 Telegram 或 Discord bot。
 - **2. 接 Discord 或 Telegram bot**：照下面四步。
 
 接 bot 時分四步：
@@ -89,7 +91,7 @@ agend quickstart
 
 逐步的 bot 設定教學：[Telegram](/AgEnD/zh-tw/setup-telegram/)、[Discord](/AgEnD/zh-tw/setup-discord/)。
 
-之後要在現有設定加第二個平台或 Discord persona bot，再跑一次 `agend quickstart`；加第二個平台時，它也會替那個平台提供它自己的 General。要讓更多人使用 bot，請在儀表板的「設定 → 聊天與連線 → 該 bot → **允許使用者**」新增。
+之後要在現有設定加第二個平台或 Discord persona bot，再跑一次 `agend quickstart`；加上第二個平台時，它會詢問是否為該平台建立專屬的 General。要讓更多人使用 bot，請在儀表板的「設定 → 聊天與連線 → 該 bot → **允許使用者**」新增。把使用者加進這份名單，也會讓對方能在這個連線上使用 Fleet 管理指令。
 
 想用手機設定而不是在終端機設定，見 [`agend setup --tunnel`](/AgEnD/zh-tw/docs/cli/#web-儀表板)。設定頁（`agend setup`）也有 **Web only (no bot)**：不用 token，只寫入第一個 agent，其餘都在網頁儀表板完成。用 Telegram 或 Discord bot 時，你設定的第一個 agent 若工作目錄留空，就是 fleet 的 General，會在聊天的 General topic 或頻道回覆；填了目錄時它是那個專案的 worker，fleet 會自己另外建立 General。
 
@@ -126,7 +128,7 @@ agend web          # 在這台機器上：印出裝置登入碼並打開登入�
 agend web --code   # 只印出來
 ```
 
-或在 General 傳 `/web`（fleet 管理員）。bot 會私訊給你連結和裝置登入碼；手機連不到這台機器時，也可以選臨時公開連結。裝置登入碼只能用一次、5 分鐘內有效。直接連到儀表板的登入預設維持 48 小時；透過公開連結的登入最多維持 8 小時（閒置 30 分鐘），連結關閉時也會結束。
+或在 General 傳 `/web`（fleet 管理員）。bot 會私訊給你連結和裝置登入碼；手機連不到這台機器時，也可以選臨時公開連結。裝置登入碼只能用一次、5 分鐘內有效。直接連到儀表板的登入預設維持 48 小時；透過公開連結的登入最多維持 8 小時（閒置 30 分鐘），連結關閉時也會結束 — 用自己的網域可以更久（`web.session.public_link`）。
 
 儀表板只聽 `127.0.0.1`。要用手機開啟，以及登入期限和登出，見[網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)。
 
@@ -138,15 +140,15 @@ agend health
 
 ## 更新
 
-有新版時，fleet 管理員可以在儀表板按 **立即更新**（或在「設定 → 進階 → **版本與更新**」按 **檢查更新**）、在 General 或任何網頁聊天傳 `/update`，或在主機上執行：
+在 General 或任何網頁聊天傳 `/update`（fleet 管理員），或在主機上執行。儀表板也會有 **Update now** 橫幅，**設定 → 進階** 的版本與更新區可以 **Check for updates**。
 
 ```bash
 agend update
 ```
 
-它會留在你安裝的頻道（beta 就留在 beta），安裝新版、檢查它，然後重啟 fleet。沒有網路時約一分鐘內就會停下，不做任何變更。從 2.2.x 升級，請先看[從 2.2 升級到 2.3](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.zh-TW.md)和[2.3 更新重點](/AgEnD/zh-tw/docs/whats-new/)，裡面有 root 與 WSL 類主機的說明：那裡的 `agend update` 需要設定 `XDG_RUNTIME_DIR`。從 2.1 升級，請先看[從 2.1 升級到 2.2](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.2.zh-TW.md)。從 2.1.0–2.1.11 升級，或主機沒有 AgEnD 內建的 Node 時，請改照它的手動步驟。
+它會留在你安裝的頻道（beta 就留在 beta），安裝新版、檢查它，然後重啟 fleet。使用預設 npm 設定時，沒有網路的更新約一分鐘內就會停止，不做任何變更。從 2.3.x 升級，請先看[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)。從 2.2.x 升級，請先看[從 2.2 升級到 2.3](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.zh-TW.md)和[2.3 更新重點](/AgEnD/zh-tw/docs/whats-new-2-3/)，裡面有 root 與 WSL 類主機的說明：那裡的 `agend update` 需要設定 `XDG_RUNTIME_DIR`。從 2.1 升級，請先看[從 2.1 升級到 2.2](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.2.zh-TW.md)。從 2.1.0–2.1.11 升級，或主機沒有 AgEnD 內建的 Node 時，請改照它的手動步驟。
 
-在 Windows 上，桌面捷徑 **AgEnD 儀表板**（打開儀表板並帶入登入碼）和 **AgEnD 重新啟動**（先詢問再重啟）是由 Windows 安裝程式建立的。如果你是之前安裝的，再貼一次 [Windows 一行安裝指令](/AgEnD/zh-tw/install-windows/)：它會偵測到 AgEnD 已經裝好，只提供新增或更新捷徑。也可以在 WSL 裡執行 `agend shortcuts`。在還沒有捷徑的 WSL 終端機裡執行 `agend update` 之後，會出現一行提示，只會出現一次；除非你自己執行上面其中一種方式，否則不會在桌面上放任何東西。如果是 `agend` 指令本身不能用了（例如更新中途被打斷，出現 `agend: command not found`），同一行指令也會就地修復，保留 fleet 的設定和資料，不會再問任何設定的問題。
+在 Windows 上，桌面捷徑 **AgEnD 儀表板**（打開儀表板並帶入裝置登入碼）和 **AgEnD 重新啟動**（先詢問再重啟）是由 Windows 安裝程式建立的。如果你是之前安裝的，再貼一次 [Windows 一行安裝指令](/AgEnD/zh-tw/install-windows/)：它會偵測到 AgEnD 已經裝好，只提供新增或更新捷徑。也可以在 WSL 裡執行 `agend shortcuts`。在還沒有捷徑的 WSL 終端機裡執行 `agend update` 之後，會出現一行提示，只會出現一次；除非你自己執行上面其中一種方式，否則不會在桌面上放任何東西。如果是 `agend` 指令本身不能用了（例如更新中途被打斷，出現 `agend: command not found`），同一行指令也會就地修復，保留 fleet 的設定和資料，不會再問任何設定的問題。
 
 如果更新進行到一半時機器停止（斷電或作業系統強制重新開機），之後服務起不來（systemd 回報 `status=203/EXEC`，或 npm 全域目錄下 `@songsid/agend` 的檔案都是 0 bytes）：先執行 `systemctl --user reset-failed com.agend.fleet`，再執行一次安裝指令（或只執行安裝程式：`npm exec --yes --package @songsid/agend@<版本> -- agend-install`；直接 `npm install -g` 在這裡可能以 `ENOTEMPTY` 失敗）。安裝程式會先把 npm 移到旁邊、仍然完整的那份（`@songsid/.agend-…`）放回去，再安裝並啟動服務；若 fleet 仍未執行，執行 `agend restart`。設定與資料都會保留。
 

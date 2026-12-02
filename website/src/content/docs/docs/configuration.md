@@ -38,17 +38,17 @@ The most used keys. The [full reference](https://github.com/songsid/AgEnD/blob/m
 | Key | Default | What it does |
 |---|---|---|
 | `web.usage_panel` | `true` | `false` hides subscription usage everywhere and disables `/api/ai-usage` |
-| `web.log_tab` | `false` | Turns on each instance's **Log** tab. For Claude Code and Codex it shows the prompts, replies, tool calls and errors from the agent's transcript, secrets masked. Other backends (Kiro included) show fleet events only, with the reason |
+| `web.log_tab` | `false` | Turns on each instance's **Log** tab. For Claude Code, Codex, Antigravity and Grok it shows the prompts, replies, tool calls and errors from the agent's transcript, secrets masked. Other backends (Kiro included) show fleet events only, with the reason |
 | `web.allowed_hosts` | — | Extra `Host` names the dashboard answers to behind a reverse proxy or port forward. Any other `Host` gets 403 |
 | `web.view_access` | `open` | `session` closes `/view` to anyone not signed in |
 | `web.notify_login` | `true` | `false` stops General being told about each local web sign-in |
-| `web.session.local.absolute_hours` / `.idle_hours` | `48` / `48` | How long a sign-in on the directly reached dashboard lasts (up to 720). A public-link session lasts at most 8 h / 30 min idle |
+| `web.session.local.absolute_hours` / `.idle_hours` | `48` / `48` | How long a sign-in on the directly reached dashboard lasts (up to 720). A public-link session lasts at most 8 h / 30 min idle, longer with your own domain (`web.session.public_link`: absolute 1–168 h, idle 5–1440 min) |
 | `web.preview` | `true` | `false` turns off HTML previews in web chat |
 | `web.public_link.allow_public` | `true` | `false` removes the temporary public link from `/web` and closes one already open |
 | `web.public_link.ttl_minutes` | `120` | Lifetime of a public link: 1–480 on a quick tunnel; 1–10080, or `0` for no expiry, with your own domain |
 | `web.public_link.hostname` | — | Your own domain for a named Cloudflare tunnel. The link keeps the same address each time. The tunnel token is set in Settings and never shown back |
 | `web.public_link.auto_open` | `false` | With your own domain: reopen the public link after a fleet restart, for the admin who opened it last |
-| `web.verified_authority.named_link` | `false` | Lets a browser you have verified act with your account, through your own domain only. A quick tunnel is `quick_link`'s |
+| `web.verified_authority.named_link` | `true` | Lets a browser you have verified act with your account, through your own domain only. A quick tunnel is `quick_link`'s |
 | `web.verified_authority.quick_link` | `true` | Lets a browser you have verified act with your account over the temporary public link `/web` opens (each browser still confirmed in your DM). `false` turns it off |
 | `web.search.retention_days` | `90` in 2.3.0; unset (`0`) from 2.3.1 | From 2.3.1, unset and `0` = no age limit (300,000-row cap still applies); 1–3650 age-prunes. 2.3.0 default is 90 days |
 | `web.experimental.canvas_worker` | — | Ignored: Canvas Worker effects were removed (#2793). A saved value still loads. The built-in ambient effects are not affected |
@@ -76,7 +76,7 @@ The token itself never goes in the file. `bot_token_env` names the variable in `
 
 #### access
 
-**Leaving out the whole `access` block lets everyone in** (`open`). `agend quickstart` writes `mode: locked` with your user ID. An `access` block you write is not filled in field by field, so set `mode` and `allowed_users` yourself. To let someone in, add them under **Settings → Chat & connections → the bot → Allowed users**.
+**Leaving out the whole `access` block lets everyone in** (`open`). `agend quickstart` writes `mode: locked` with your user ID. An `access` block you write is not filled in field by field, so set `mode` and `allowed_users` yourself. To let someone in, add them under **Settings → Chat & connections → the bot → Allowed users**; that also lets them use fleet admin commands on that connection.
 
 | Field | Type | When the block is left out | What it does |
 |---|---|---|---|
@@ -85,7 +85,7 @@ The token itself never goes in the file. `bot_token_env` names the variable in `
 | `max_pending_codes` | number | `0` | Kept for older configs; unused |
 | `code_expiry_minutes` | number | `0` | Kept for older configs; unused |
 
-- **The saved state wins over `fleet.yaml`.** `agend access lock`/`unlock` writes the mode to `~/.agend/access/access.json` (`access-<id>.json` for other bots). From then on the saved mode is used, and the saved users are added to `allowed_users`. To take someone out, remove them from both.
+- **The saved state wins over `fleet.yaml`.** `agend access lock`/`unlock` writes the mode to `~/.agend/access/access.json` in topic mode, or to `~/.agend/instances/<name>/access.json` otherwise. A second bot keeps its own saved state in `~/.agend/access/access-<id>.json`. From then on the saved mode is used, and the saved users are added to `allowed_users`. To take someone out, remove them from both.
 - **Fleet admin is separate.** Admin commands (`/update`, `/login`, `/web`, …) need the user in that bot's `allowed_users` in `fleet.yaml`. `open` access or a saved chat grant does not make anyone an admin.
 
 #### options
@@ -256,7 +256,7 @@ The events sent are `hang`, `mcp_died`, `pty_error`, `pty_recovered`, `cost_warn
 
 ## Credential profiles
 
-A CLI backend keeps its login in one place, so every instance shares one account. For **Kiro CLI, Codex and Claude Code**, `credential_profile` gives an instance a named, separate login. Other backends ignore it, with a warning.
+A CLI backend keeps its login in one place, so every instance shares one account. For **Kiro CLI, Codex, Claude Code and Antigravity**, `credential_profile` gives an instance a named, separate login. Other backends ignore it, with a warning.
 
 ```yaml
 instances:
@@ -272,15 +272,18 @@ instances:
         credential_profile: personal
 ```
 
-Instances naming the same profile share a login. An instance without its own `credential_profile` inherits the fleet default. Only an effective empty/unset profile uses the shared login without creating a profile directory. Profiles live under `~/.agend/credential-profiles/<backend>/<profile>`.
+Instances naming the same profile share a login. An instance without its own `credential_profile` inherits the fleet default. Only an effective empty/unset profile uses the shared login without creating a profile directory. Profiles live under `~/.agend/credential-profiles/<backend>/<profile>`. Saved (managed) credentials are kept in a private host store and managed in **Settings → AI accounts & keys → Accounts**; their usage rows show no subscription meters.
 
-Log a profile in once:
+In **Settings → AI accounts & keys → Accounts**, select the named account and choose **Connect**. The host commands below are alternatives where offered.
+
+[Update the Fleet, inspect usage and manage AI accounts](../fleet-operations/).
 
 | Backend | How |
 |---|---|
 | Claude Code | `/login claude-code work` from chat (works from a phone), or on the host: `CLAUDE_CONFIG_DIR=~/.agend/credential-profiles/claude-code/work claude auth login` |
 | Kiro CLI | On the host: `XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login` |
 | Codex | On the host: `CODEX_HOME=~/.agend/credential-profiles/codex/work codex login` |
+| Antigravity | In **Settings → AI accounts & keys → Accounts** (default and named accounts) |
 
 To move an existing agent, ask General in plain language, for example "move research-a to the personal subscription". AgEnD changes the config and restarts a running agent; a paused/stopped agent uses it on the next start. **A config change that switches to a profile that was never logged in is refused**,  and the error carries the command that logs it in. `credential_profile: null` clears the agent's own setting, so it follows the fleet default again (normally the shared login). Going back to the shared login is never refused.
 
