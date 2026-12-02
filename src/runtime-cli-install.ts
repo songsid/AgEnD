@@ -73,10 +73,10 @@ export type InstallableCli = NpmInstallableCli | DownloadInstallableCli;
 export interface ExpectedSigner { cn: string; o: string }
 export const INSTALLABLE_CLIS = Object.freeze({
   "claude-code": {
-    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.333",
+    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.334",
     integrity: {
-      "node_modules/@anthropic-ai/claude-code": "sha512-bJ3mSNv5ggNvqiR0aYAwx+cydq4eMogq81K85JROPJxY9JUdGSZWu5y2PKFjKnvPqQMD3t7TIDGHcNaMTiR4JA==",
-      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-Emn/3fIolv9Ym8Ij7WTcE7uv9wX7HsAvDy4GSUU479eD/I8fi2VYC7pwYFZaI0nNjOYSoFTQnzY9C8SnmFz/kg==",
+      "node_modules/@anthropic-ai/claude-code": "sha512-yMCkuvXBNicF9La9cXZyo2J1Szz1tbiihk5Bu9bGf5+QkC+xvd7ECx5UEuHVFY/f8w+pVN90HRKyWYtyMZuHRw==",
+      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-/hAjnTrT9cs5+J33ElJMArNXa/mL0oh+FrccrkkIiN62gPXpvfqi9zOGLmdiLq0sm6ObY6lT7+6UMuOdnPbD+Q==",
     },
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
@@ -88,7 +88,7 @@ export const INSTALLABLE_CLIS = Object.freeze({
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
-  // M-3176: Claude 2.1.325 (now 2.1.333, M-4043; 2.1.332 in M-3753, 2.1.331 in M-3652, 2.1.330 in M-3501, 2.1.329 in M-3477, 2.1.327 in M-3336: the same two packages, no dependencies, claude.exe at the same path) and Codex 0.173.0 (M-4090; 0.172.0 in M-3815, 0.171.0 in M-3476: the same two packages, codex.exe at the same path; their newest audited releases): each integrity is the registry's (npm view … dist.integrity), checked against a
+  // M-3176: Claude 2.1.325 (now 2.1.334, M-4089; 2.1.333 in M-4043, 2.1.332 in M-3753, 2.1.331 in M-3652, 2.1.330 in M-3501, 2.1.329 in M-3477, 2.1.327 in M-3336: the same two packages, no dependencies, claude.exe at the same path) and Codex 0.173.0 (M-4090; 0.172.0 in M-3815, 0.171.0 in M-3476: the same two packages, codex.exe at the same path; their newest audited releases): each integrity is the registry's (npm view … dist.integrity), checked against a
   // downloaded tarball's own sha512, and the native path above is in that tarball; the signer is still verified at install. Antigravity 1.5.15 (M-3550, was 1.5.14 in M-3500):
   // the former windows_amd64 manifest read 2026-11-23 (version 1.5.15); the file downloaded is 239256728 bytes with that sha512, and Get-AuthenticodeSignature says Valid, CN=Google LLC, O=Google LLC. OpenCode 1.19.6 (M-3477):
   // the same three packages, each integrity the registry's and checked against its downloaded tarball, opencode.exe at the same path in the baseline one.
