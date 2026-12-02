@@ -194,7 +194,17 @@ describe("a task card in a message", () => {
     expect(chips[0].getAttribute("title")).toBe("M-1 · Build the login API · In progress · @dev-a");
     expect(reads.filter((u) => u.startsWith("/ui/tasks/refs?codes="))).toEqual([`/ui/tasks/refs?codes=${encodeURIComponent("M-1,S-2")}`]);
   });
-  it("refreshes a visible chip after a healthy poll with no new messages", async () => {
+  it.each([false, true])("refreshes a visible chip after a healthy poll (release index: %s)", async legacy => {
+    if (legacy) {
+      vi.doMock("../src/ui/chat-task-refs.js", async importOriginal => {
+        const original = await importOriginal<Record<string, any>>();
+        return { ...original, createTaskRefIndex: (...args: any[]) => {
+          const index = original.createTaskRefIndex(...args);
+          delete index.refreshMessages;
+          return index;
+        } };
+      });
+    }
     const c = await open([row(1, "agent", "see #M-1")]);
     await vi.waitFor(() => expect(c.chips()[0]?.querySelector(".tb-pill.st-claimed")).toBeTruthy());
     const original = CARDS["M-1"];
@@ -205,7 +215,28 @@ describe("a task card in a message", () => {
         expect(c.chips()[0].querySelector(".task-ref-title").textContent).toBe("Login shipped");
         expect(c.chips()[0].querySelector(".tb-pill.st-done")).toBeTruthy();
       });
-    } finally { CARDS["M-1"] = original; }
+    } finally { CARDS["M-1"] = original; vi.doUnmock("../src/ui/chat-task-refs.js"); }
+  });
+  it("updates task chips in both mounted chat panes on the same empty poll", async () => {
+    await boot();
+    const names = ["w", "second"];
+    appStore.set({ instances: names.map(name => ({ name, status: "running", state: "idle", backend: "claude-code" })) });
+    panel.store.state.msgs.w = [row(1, "agent", "see #M-1")];
+    panel.store.state.msgs.second = [{ ...row(2, "agent", "see #S-2"), instance: "second" }];
+    await current!.mount(harness.h("div", {}, ...names.map(name =>
+      harness.h(panel.ChatPanel, { key: name, navKey: name, route: { instance: name } }))));
+    const titles = () => Array.from(current!.root.querySelectorAll(".task-ref-title"), (el: any) => el.textContent);
+    await vi.waitFor(() => expect(titles()).toEqual(["Build the login API", "Write the tests"]));
+    const original = { ...CARDS };
+    try {
+      CARDS["M-1"] = { ...original["M-1"], title: "Login shipped", status: "done" };
+      CARDS["S-2"] = { ...original["S-2"], title: "Tests shipped", status: "done" };
+      await stream._pollOnce();
+      await vi.waitFor(() => {
+        expect(titles()).toEqual(["Login shipped", "Tests shipped"]);
+        expect(current!.root.querySelectorAll(".task-ref .st-done")).toHaveLength(2);
+      });
+    } finally { Object.assign(CARDS, original); }
   });
   it("a healthy poll on a guest page never reads the board", async () => {
     guest = true;
