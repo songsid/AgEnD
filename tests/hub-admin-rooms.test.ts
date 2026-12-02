@@ -127,3 +127,18 @@ it.each(["en", "zh-TW"] as const)("explains independent role/list grants with un
  expect(text).toContain(lang === "en" ? "does not remove their role grant" : "不會移除他的角色授權");
  expect(text).toContain(lang === "en" ? "does not remove them from this list" : "不會將他從這份名單移除");
 });
+
+it.each(["en", "zh-TW"] as const)("edits the everyone switch independently of named creator grants (%s)", async lang => {
+  let enabled = false;
+  const { pg, calls } = await fixture(lang, (path, init) => {
+    if (path !== "/hub/v1/admin/rooms/creators") return null;
+    if (init.method === "PUT") enabled = JSON.parse(init.body).everyone;
+    return { status: 200, body: { people: [], teams: [], everyone: enabled } };
+  });
+  const input = pg.root.querySelector(".hub-admin-creators input[type=checkbox]") as HTMLInputElement;
+  expect(input.parentElement!.textContent).toContain(lang === "en" ? "Everyone who can use this Hub" : "所有可以使用 Hub 的人");
+  expect(input.checked).toBe(false);
+  input.checked = true; fire(input, "change"); await settle(20);
+  expect(writes(calls)).toEqual([["PUT", "/hub/v1/admin/rooms/creators", { everyone: true }]]);
+  expect(input.checked).toBe(true);
+});

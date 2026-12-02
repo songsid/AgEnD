@@ -185,3 +185,39 @@ it("does not share a hint between sessions or actors", async () => {
  expect((await w.rooms.list(otherSession)).me.canCreateRooms).toBe(false);
  expect((await w.rooms.list(otherActor)).me.canCreateRooms).toBe(false); expect(w.groups).toHaveBeenCalledTimes(3);
 });
+
+it("requires current chat use for everyone while keeping an independent rooms.create grant", async () => {
+  const w = await world();
+  const { createHubGroupAuthorization } = await import("../src/hub/group-policy/authorization.js");
+  const { inspectHubGroupPolicyBinding } = await import("../src/hub/group-policy/store.js");
+  w.core.deps.groups = createHubGroupAuthorization({
+    db: w.db, administrator: w.root, policy: () => w.pool, directory: w.directory,
+    binding: () => inspectHubGroupPolicyBinding(w.db, w.hubId, "corp", "g1"),
+    audit: w.audit, current: w.options.current, version: w.options.version, now: w.options.now,
+    advanceAuthorization: w.advance, refreshAuthorization() {},
+  });
+  w.db.prepare("INSERT INTO hub_room_creation_everyone VALUES(1)").run();
+  const role = w.policy.roles.find(r => r.id === "room-creators")!;
+  role.permissions = []; w.save(w.policy);
+  const create = () => w.rooms.create(w.ctx, { name: "Planning" });
+  await expect(create()).rejects.toBeDefined();
+  role.permissions = ["ask_agents"]; w.save(w.policy);
+  await expect(create()).resolves.toHaveProperty("room.id");
+  w.policy.denies = [{ person: w.admin, deny: ["ask_agents"] }]; w.save(w.policy);
+  await expect(create()).rejects.toBeDefined();
+  role.permissions.push("rooms.create"); w.save(w.policy);
+  await expect(create()).resolves.toHaveProperty("room.id");
+});
+
+it("rolls back a room if the everyone switch closes during its creation audit", async () => {
+  const w = await world();
+  w.policy.assignments = []; w.save(w.policy);
+  w.db.prepare("INSERT INTO hub_room_creation_everyone VALUES(1)").run();
+  const append = w.core.deps.audit.append.bind(w.core.deps.audit);
+  vi.spyOn(w.core.deps.audit, "append").mockImplementation((tx, event) => {
+    append(tx, event);
+    if (event.action === "room.created") w.db.prepare("DELETE FROM hub_room_creation_everyone").run();
+  });
+  await expect(w.rooms.create(w.ctx, { name: "Interrupted" })).rejects.toMatchObject({ code: "denied" });
+  expect(w.db.prepare("SELECT id FROM hub_group_rooms WHERE name='Interrupted'").get()).toBeUndefined();
+});
