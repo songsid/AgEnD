@@ -135,7 +135,7 @@ it.each(["en", "zh-TW"] as const)("edits the everyone switch independently of na
     if (init.method === "PUT") enabled = JSON.parse(init.body).everyone;
     return { status: 200, body: { people: [], teams: [], everyone: enabled } };
   });
-  const input = pg.root.querySelector(".hub-admin-creators input[type=checkbox]") as HTMLInputElement;
+  const input = pg.root.querySelector(".hub-admin-creators input[type=checkbox]")!;
   expect(input.parentElement!.textContent).toContain(lang === "en" ? "Everyone who can use this Hub" : "所有可以使用 Hub 的人");
   expect(input.checked).toBe(false);
   input.checked = true; fire(input, "change"); await settle(20);

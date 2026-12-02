@@ -200,11 +200,11 @@ it("requires current chat use for everyone while keeping an independent rooms.cr
   const role = w.policy.roles.find(r => r.id === "room-creators")!;
   role.permissions = []; w.save(w.policy);
   const create = () => w.rooms.create(w.ctx, { name: "Planning" });
-  await expect(create()).rejects.toBeDefined();
+  await expect(create()).rejects.toMatchObject({ code: "denied" });
   role.permissions = ["ask_agents"]; w.save(w.policy);
   await expect(create()).resolves.toHaveProperty("room.id");
   w.policy.denies = [{ person: w.admin, deny: ["ask_agents"] }]; w.save(w.policy);
-  await expect(create()).rejects.toBeDefined();
+  await expect(create()).rejects.toMatchObject({ code: "denied" });
   role.permissions.push("rooms.create"); w.save(w.policy);
   await expect(create()).resolves.toHaveProperty("room.id");
 });

@@ -41,11 +41,12 @@ export async function prepareRoomCreation(core: HubCore, ctx: HubRequestContext,
   const provider = core.deps.roomCreation;
   let everyone: Awaited<ReturnType<typeof everyoneRoomCreation>>;
   let failure: unknown;
-  if (!core.atomic(legacy)) {
+  const alreadyAllowed = core.atomic(legacy);
+  if (!alreadyAllowed) {
     try { everyone = await everyoneRoomCreation(core, ctx, person); }
     catch (error) { failure = error; }
   }
-  if (!everyone && !core.atomic(legacy) && provider) {
+  if (!alreadyAllowed && !everyone && provider) {
     try { role = await provider.requireRoomCreation(ctx); }
     catch (error) {
       // An optional role service cannot narrow an independently current legacy grant.
