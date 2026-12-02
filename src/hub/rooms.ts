@@ -1,4 +1,4 @@
-import { reopenDirectRoom } from "./direct-room-regrant.js";
+import { reopenDirectRoom, reopenMembershipRoom } from "./direct-room-regrant.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClose, type HubQuestionCloseResult } from "./question-close-model.js";
 /**
  * AgEnD Hub P1, slice 3: one-asker/one-exposure rooms and the Hub's half of durable delivery (hub.md §2, §5 HubRooms).
@@ -214,6 +214,7 @@ export class HubRoomsService {
       if (exposure.state !== "published" || !grantApplies(grant, exposure, asker, this.core.now(), permit.grant)) throw new HubProtocolError("not-found");
       // A grant issued before this version may already be valid while its old chat is still closed.
       if (grant.subject.kind === "person") reopenDirectRoom(db, grant.id, this.core.now());
+      else reopenMembershipRoom(db, me, exposureId, e.owner, grantId);
       const found = db.prepare("SELECT * FROM hub_rooms WHERE asker=? AND exposure_id=? AND grant_id=?").get(me, exposureId, grantId) as RoomRow | undefined;
       if (found) {
         if (found.state !== "active") throw new HubProtocolError("revoked");
