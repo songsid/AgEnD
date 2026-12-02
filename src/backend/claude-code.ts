@@ -1633,6 +1633,8 @@ export class ClaudePaneDetectors {
     ];
   }
 
+  // The tables are also read without an instance (`getStartupDialogs.call(null)` in the tests and the native pane's
+  // parity reader): the launch scope is then unknown, read as false (`this?.`), never a throw.
   getStartupDialogs(): StartupDialog[] {
     return [
       // A corrupt claude.json shows a modal whose only options are "1. Exit and
@@ -1675,7 +1677,7 @@ export class ClaudePaneDetectors {
       // trust pattern below, so it is named for what it is and a cursor that is
       // not on "No, exit" is never blindly navigated.
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
-      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this.launchRepositoryScope), trustUnknown),
+      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this?.launchRepositoryScope === true), trustUnknown),
       // No loose trust/accept fallbacks: a bare /No, exit/ or /I trust/ cannot tell
       // a live dialog from a quote, and sends a key without seeing the cursor — a
       // blind Enter on "No, exit" quits the CLI. Whatever the strict entries above
@@ -1832,7 +1834,7 @@ export class ClaudePaneDetectors {
       // entry is bottom-anchored (see claudeChoiceDialogState): a transcript
       // quoting the screen never receives keys; answered stepwise (see
       // claudeConfirmDialogEntries).
-      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this.launchRepositoryScope), trustUnknown),
+      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this?.launchRepositoryScope === true), trustUnknown),
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
       { pattern: CLAUDE_CONFIRM_IDENTITY_PATTERN, isActive: claudeUnrecognisedConfirmActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: claudeSelectionCard, description: "Claude trust/Bypass Permissions screen (unrecognised shape) — holding for a human, never auto-selecting" },
       // The sign-in screen can arrive after the startup scan ended too (theme →

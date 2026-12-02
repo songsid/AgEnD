@@ -109,3 +109,13 @@ describe("M-4094: the trust dialog's repository scope from the filesystem", () =
     expect(d.keys).toEqual(["Down"]);
   });
 });
+
+describe("M-4094: the tables read without an instance", () => {
+  it("getStartupDialogs / getRuntimeDialogs called on no instance answer as today and never throw", () => {
+    for (const read of [ClaudeCodeBackend.prototype.getStartupDialogs, ClaudeCodeBackend.prototype.getRuntimeDialogs]) {
+      const table = read.call(null) as Array<{ pattern: RegExp; isActive?: (p: string) => boolean; keys?: string[] }>;
+      const d = table.find(e => (e.isActive ? e.isActive(SHORT) : e.pattern.test(SHORT)))!;
+      expect(d.keys).toEqual(["Down"]);
+    }
+  });
+});
