@@ -9264,7 +9264,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.clearSettledUpdateMarker(bootUpdateMarker);
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
-    void this.parkedNotices.sweep();
+    void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
   }
 
   /**
@@ -22230,6 +22230,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private parkedNoticesStore: ParkedNotices | null = null;
   private get parkedNotices(): ParkedNotices {
+    if (!this.shuttingDown && this.parkedNoticesStore?.retired()) this.parkedNoticesStore = null;
     this.parkedNoticesStore ??= new ParkedNotices({
       file: join(this.dataDir, PARKED_NOTICE_LEDGER_FILE),
       logger: this.logger,
@@ -22249,13 +22250,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * dialog stays (one live message per place, never a pile), and taken back by resolveParkedNotice.
    */
   showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null): void {
-    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText);
-    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText);
+    if (this.shuttingDown) return;
+    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
+    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
   }
 
   /** The held dialog is resolved, or the instance stopped or restarted: delete its notices (no-op when none). */
   resolveParkedNotice(instanceName: string): void {
-    void this.parkedNotices.resolve(instanceName);
+    // Owned daemons still retire their last notices while stopping; never construct a new writer during teardown.
+    const notices = this.shuttingDown ? this.parkedNoticesStore : this.parkedNotices;
+    void notices?.resolve(instanceName).catch(err => this.logger.warn({ err }, "Parked-dialog notice resolution failed"));
   }
 
   private async postParkedNotice(instanceName: string, place: "topic" | "general", text: string): Promise<{ adapterId: string; chatId: string; threadId?: string; messageId: string } | null> {
@@ -32185,8 +32189,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.cancelButtonPublications.clear();
     for (const timer of this.cancelButtonIdleRetireTimers.values()) clearTimeout(timer);
     this.cancelButtonIdleRetireTimers.clear();
-    // #2897: notices still being retired stay in the ledger; the next fleet's sweep finishes them.
-    this.parkedNoticesStore?.dispose();
 
     if (this.topicCleanupTimer) {
       clearInterval(this.topicCleanupTimer);
@@ -32234,6 +32236,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.logger.warn({ name, err }, "Stop failed");
       }
       this.daemons.delete(name);
+    });
+
+    // Let stopped daemons retire their final notices before closing the writer and then the adapters.
+    // An unconfirmed ledger never prevents the rest of the Fleet's teardown.
+    await this.parkedNoticesStore?.dispose().catch(err => {
+      this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");
     });
 
     // Close IPC clients in parallel — serial close over a large fleet adds
