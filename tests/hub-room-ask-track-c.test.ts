@@ -118,7 +118,7 @@ describe("Track C durable room adapter (injectable Track R seam)", () => {
     }
     f.adapter.close();
   });
-  it.each(["save", "expire"])("holds an ask across replay and restart until %s", async action => {
+  it.each(["save", "expire", "expire-on-replay"])("holds an ask across replay and restart until %s", async action => {
     const f = member();
     let clock = 10_000, missing = true;
     f.options.now = () => clock;
@@ -132,11 +132,13 @@ describe("Track C durable room adapter (injectable Track R seam)", () => {
     const resumed = new HubRoomAskAdapter(f.options);
     resumed.connected(f.link);
     clock = deadline! - 1;
+    resumed.expirePolicyWait(f.ask.messageId); // one millisecond early
     resumed.accept(f.ask, f.link);
     expect(resumed.policyDeadline(f.ask.messageId)).toBe(deadline);
     await resumed.settled();
     expect(f.inputs).toHaveLength(0);
     if (action === "expire") { clock++; resumed.expirePolicyWait(f.ask.messageId); }
+    if (action === "expire-on-replay") clock++;
     missing = false;
     resumed.accept(f.ask, f.link);
     await resumed.settled();
