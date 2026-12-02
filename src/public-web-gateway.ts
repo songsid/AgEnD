@@ -131,7 +131,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // missing here. The handler admits an admin session only over the link.
   if (method === "POST" && path === "/ui/needs/hub-retry") return true;
   // M-3678: same verified target-manager check as the local held-question close.
-  if (method === "POST" && path === "/ui/needs/hub-close") return true;
+  if (method === "POST" && (path === "/ui/needs/hub-close" || path === "/ui/needs/hub-owner-question")) return true;
   // #1827: the person's own name (a profile edit, which the public link may make).
   if ((method === "GET" || method === "POST") && path === "/ui/profile") return true;
   if (isPublicPrivilegedRoute(method, path)) return true;

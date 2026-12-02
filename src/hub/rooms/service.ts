@@ -279,7 +279,7 @@ export class HubGroupRooms {
         const delivery = row.delivery_id ? db.prepare("SELECT state,reason_code,answer_id FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as
           {state: string; reason_code: string | null; answer_id: string | null} | undefined : undefined;
         const reason = delivery?.reason_code;
-        const policyStatus = reason === "sharing-policy-expired" || reason === "sharing-policy-wait" || reason === "sharing-owner-decision" ? reason : undefined;
+        const policyStatus = reason === "sharing-owner-expired" || reason === "sharing-policy-expired" || reason === "sharing-policy-wait" || reason === "sharing-owner-decision" ? reason : undefined;
         const stopped = row.stage === "not-answered" && reason === "owner-stopped-sharing";
         const missing = row.stage === "not-answered" && reason === "finished-without-answer";
         const lapsed = row.stage === "not-answered" && reason === "share-needs-reshare";

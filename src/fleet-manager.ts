@@ -3950,6 +3950,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
           }, caller.agent, receiptId),
           attachExposures: api => this.attachHubMemberExposures(api),
+          attachOwnerQuestions: inbox => { this.ownerQuestionInbox = inbox; },
+          ownerQuestionsChanged: () => this.emitSseEvent("needs", { items: this.needsYouItems() }),
+          ownerQuestionPing: agent => {
+            this.postFleetSecurityNotice(t("hub_owner.waiting", agent));
+          },
           attachAttention: (read, retry, close) => this.attachHubExecutionAttention(read, retry, close),
           updates: { idle: () => this.hubUpdateIdle(), busy: () => !!this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !!this.updateCard?.blocksAdmission(),
             canInstall: () => this.hubUpdateCanInstall(), launch: (row, control, pressed) => this.launchHubUpdate(row, control, pressed),
@@ -4448,6 +4453,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (this.shuttingDown || !config) return false;
     // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
     if (isNativeExecInstance(config)) return false;
+    const consent = input.sharingConsent;
+    const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
+    const view = readView();
+    if (consent && (!view || view.exposureId !== consent.exposureId || view.consentId !== consent.consentId || (!view.legacy && !view.policy))) return false;
+    const policy = view?.policy;
+    const policyCurrent = () => {
+      if (!consent) return true;
+      const latest = readView();
+      return !!latest && latest.exposureId === consent.exposureId && latest.consentId === consent.consentId
+        && (latest.policy ? latest.policy.version === policy?.version : latest.legacy && !policy);
+    };
+    // Relay-only questions must never reach a model as ordinary Hub questions.
+    if (policy?.level === 3 && input.ownerDecisionVersion !== policy.version) return false;
     const scoped=requestContextPolicyInstalled(this.requestContextPolicy)?this.requestContextHubAdmission?.(input):undefined;
     if(requestContextPolicyInstalled(this.requestContextPolicy)&&!scoped)throw Error("Hub request input admission is unavailable");
     const ipcMeta: Record<string, string> = {
@@ -4464,12 +4482,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       requires_reply: "true",
       task_summary: "A question from the Hub",
     };
+    if (policy) ipcMeta.hub_sharing_policy = "answer-only";
     if (input.roomContextGeneration) ipcMeta.hub_room_context_generation = input.roomContextGeneration;
     // M-3660: the share's opt-out travels with the question; its daemon's hub_question_input then opens no window.
     if (input.contactLimit === false) ipcMeta.hub_contact_limit = "off";
     const replyInputId=input.acceptedHubRequest?randomUUID():undefined;
     let registeredDaemon:Daemon|undefined;
-    const screenedText=this.screenHubText(input.text);
+    const question = this.screenHubText(input.text);
+    const screenedText = policy
+      ? `[Sharing policy · level ${policy.level} · v${policy.version}]\n${policy.text}\n[End sharing policy]\n\n${question}`
+      : question;
     const result = await this.deliverToInstance(input.agent, { ...(replyInputId?{hub_reply_input_id:replyInputId}:{}), type: "fleet_inbound", targetSession: input.agent, content: screenedText, meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
       { isCrossInstance: true, stillCurrent: input.stillCurrent, beforeInput: async () => {
         const classic=this.isClassicInstance(input.agent);
@@ -4478,7 +4500,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if(classic&&!await idle())return false;
         if(!ipcMeta.hub_room_context_generation&&/^hub-room-[a-f0-9-]{36}$/.test(input.correlationId)){const generation=this.daemons.get(input.agent)?.roomConversationGeneration();if(generation)ipcMeta.hub_room_context_generation=generation;}
         if(scoped&&!await scoped.waitBeforeInput())return false;
-        if (!(await input.beforeInput())) return false;
+        if (!policyCurrent() || !(await input.beforeInput()) || !policyCurrent()) return false;
         if(classic){if(!await idle())return false;this.classicPrivacy().begin(input.agent,input.correlationId);}
         // M-3660: the window covers only the turn that answers the question. The agent's daemon (Classic rooms' too)
         // writes it only into an idle pane, as a turn of its own, and says so just before the write (hub_question_input),
@@ -22932,6 +22954,27 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * M-3632: Needs you → "Try again" on held Hub work (`hub:hold:<row>`). The question goes back through the member's whole
    * hand-off, including the Hub's begin lease; nothing is delivered without it.
    */
+  private ownerQuestionInbox: import("./hub/member/owner-question-decision.js").OwnerQuestionInbox | null = null;
+  ownerQuestionNeeds() {
+    return (this.ownerQuestionInbox?.list() ?? []).map(item => ({
+      id: "hub-owner:" + item.id, type: "hub", reason: "hub_owner_question", instance: item.agent, since: item.since,
+      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text) },
+    }));
+  }
+  decideOwnerQuestion(id: string, decision: "allow" | "decline", currentActor: () => ContactPerson | null): boolean {
+    if (!id.startsWith("hub-owner:")) return false;
+    const inbox = this.ownerQuestionInbox, item = inbox?.list().find(row => "hub-owner:" + row.id === id);
+    if (!inbox || !item) return false;
+    const actor = currentActor();
+    if (!actor) return false;
+    const ok = inbox.decide(item.id, decision, () => {
+      const latest = currentActor();
+      if (this.ownerQuestionInbox !== inbox || !latest || latest.platform !== actor.platform ||
+          latest.adapterId !== actor.adapterId || latest.userId !== actor.userId) throw Error("Owner authority changed");
+    });
+    if (ok) this.emitSseEvent("needs", { items: this.needsYouItems() });
+    return ok;
+  }
   async closeHubHeld(itemId: string, actor: ContactPerson): Promise<{ status: number; code: string }> {
     const item = this.hubExecutionAttention?.().find(i => `hub:${i.id}` === itemId && i.kind === "hold");
     if (!item || !this.hubHeldClose) return { status: 404, code: "not-found" };

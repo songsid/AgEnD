@@ -88,6 +88,47 @@ describe("isHubQuestionMeta", () => {
 });
 
 describe("a Hub question is a turn of its own (M-3660)", () => {
+  it("restores the saved-policy restriction for the same Hub turn until the idle edge", async () => {
+    const { d, root, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`;
+    setQuiet(true);
+    d.pushChannelMessage("Hub question", { ...hub(cid), hub_sharing_policy: "answer-only" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(d.hubAnswerTurn).toMatchObject({ correlationId: cid, answerOnly: true });
+    const resumed = rig({ root });
+    expect(resumed.d.hubAnswerTurn).toMatchObject({ correlationId: cid, answerOnly: true, restored: true });
+    resumed.d.noteTurnEdge("idle");
+    expect(resumed.d.hubAnswerTurn).toBeNull();
+  });
+
+  it("checks tool calls before dispatch for live, restored and unreadable answer turns", async () => {
+    const first = rig(), cid = `hub-${randomUUID()}`;
+    first.setQuiet(true);
+    first.d.pushChannelMessage("Hub question", { ...first.hub(cid), hub_sharing_policy: "answer-only" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    const exact = { target_instance: "agend-hub", correlation_id: cid };
+    function call(d: typeof first.d, tool: string, args: Record<string, string>) {
+      const send = vi.fn(() => true);
+      const dispatch = vi.fn((_tool, _args, respond) => { respond("accepted"); return true; });
+      d.handleTrackedToolCall({ tool, args, requestId: 1 }, undefined, { current: () => true, send, dispatch });
+      return { send, dispatch };
+    }
+    for (const daemon of [first.d, rig({ root: first.root }).d]) {
+      for (const denied of [call(daemon, "send_to_instance", exact),
+        call(daemon, "report_result", { ...exact, correlation_id: "hub-other" })]) {
+        expect(denied.dispatch).not.toHaveBeenCalled();
+        expect(denied.send).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
+      }
+      const allowed = call(daemon, "report_result", exact);
+      expect(allowed.dispatch).toHaveBeenCalledOnce();
+      expect(allowed.send).toHaveBeenCalledWith(expect.objectContaining({ result: "accepted", error: undefined }));
+    }
+    writeFileSync(join(first.root, "instances", "rep", "hub-answer-turn.json"), "{");
+    const unknown = call(rig({ root: first.root }).d, "report_result", exact);
+    expect(unknown.dispatch).not.toHaveBeenCalled();
+    expect(unknown.send).toHaveBeenCalledWith(expect.objectContaining({ error: expect.stringContaining("could not be verified") }));
+  });
+
   it("into a busy Claude pane it is never handed to the native queue: it waits for idle, then the turn's window opens just before its write", async () => {
     const { d, events, hub, human, setQuiet } = rig();
     // Baseline: an ordinary message into the same busy pane is handed into the running turn at once.

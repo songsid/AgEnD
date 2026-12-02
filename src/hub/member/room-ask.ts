@@ -1,3 +1,4 @@
+import { ownerQuestionFinalText, type OwnerQuestionGate } from "./owner-question-decision.js";
 import { SHARING_POLICY_WAIT_MS } from "./sharing-policy.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import { RoomReactionAcks } from "./room-reaction-acks.js";
@@ -62,6 +63,7 @@ export interface RoomAskLink {
   contextInput?(value: HubRoomContextInput): Promise<HubRoomContextInputResult>;
 }
 export interface RoomAskOptions {
+  ownerGate?: OwnerQuestionGate;
   sharingPolicyMissing?(exposureId: string): boolean;
   policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt?: number): void;
   endPolicyWait?(messageId: string): void;
@@ -338,6 +340,13 @@ export class HubRoomAskAdapter {
     if (!row || row.state !== "queued" || !source || !this.usable(source) || this.options.updateHeld?.()) return;
     const saved = this.read(row);
     if (!this.current(saved)||!this.provenanceReady(saved)) return;
+    const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, deadline: this.policyDeadline(id) });
+    if (gate?.outcome === "waiting") return;
+    if (gate && gate.outcome !== "allow") {
+      this.save(id, "input", saved);
+      await this.report({ caller: saved.local.agent, correlationId: saved.cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.current(saved) && this.usable(source) });
+      return;
+    }
     this.save(id, "dispatching", saved);
     const current = () => this.usable(source) && this.admitted.get(id) === source && this.current(saved) && this.provenanceReady(saved);
     try {
@@ -358,7 +367,7 @@ export class HubRoomAskAdapter {
       let acceptedHubRequest:HubRequestSnapshotV1|undefined;
       if(verifiedHubAsker)try{const accepted=this.accepted(saved);acceptedHubRequest=freezeHubRequestSnapshot({version:1,kind:"room",messageId:id,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,
         actor:{...verifiedHubAsker,platform:"hub"},destination:accepted.destination,questionSha256:accepted.journalDigest});}catch{/* no schema-compatible accepted capture */}
-      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false, replyQuestionBeginning:saved.ask.text.slice(0,320),
+      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: saved.ask.exposureId, consentId: saved.local.consentId }, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false, replyQuestionBeginning:saved.ask.text.slice(0,320),
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
@@ -383,6 +392,16 @@ export class HubRoomAskAdapter {
       else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
     } finally { this.admitted.delete(id); }
   }
+  ownerQuestionDetails(id: string) {
+    const row = this.row(id);
+    if (!row || row.state !== "queued") return null;
+    const saved = this.read(row);
+    if (!this.current(saved) || !this.provenanceReady(saved)) return null;
+    const asker = this.verifiedAsker(id, this.accepted(saved).destination);
+    return { agent: saved.local.agent, exposureId: saved.ask.exposureId, consentId: saved.local.consentId,
+      asker: asker?.displayName ?? asker?.id ?? saved.ask.asker.name, text: saved.ask.text };
+  }
+  wakeOwnerQuestion(id: string): void { if (this.admitted.has(id)) this.kick(id); }
   async settled(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()]); }
   private ensureContext(link: RoomAskLink, exposureId: string, agent: string, generation: string): Promise<boolean> {
     if (!this.usable(link) || !link.features?.has(HUB_ROOM_CONTEXT_CAPABILITY) || !link.contextState || this.options.generation?.(agent)!==generation) return Promise.resolve(false);

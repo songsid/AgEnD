@@ -7,7 +7,7 @@ import type { RequestContextAdmissionPort,RequestContextContinuation } from "./r
 import { RequestContextPendingWork } from "./request-context-pending-work.js";
 import { requestContextProcessGroupGone, type RequestContextLaunchRetirement, type RequestContextLaunchIdle } from "./request-context-retirement.js";
 import { ReplyDraft } from "./reply-draft.js";
-import {requireRequestContextPolicy,requestContextInstructionMode,type RequestContextPolicyPort} from "./request-context-policy.js";
+import {assertSharingPolicyAnswer,requireRequestContextPolicy,requestContextInstructionMode,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { RequestContextReferenceMap } from "./request-context-fence.js";
 import type { ClaudeRequestObservation } from "./claude-request-observation.js";
 import { managedClaudeBinding } from "./claude-credential-launch.js";
@@ -1471,16 +1471,16 @@ const FLEET_RESPONSE_TYPES = new Set([
 ]);
 
 /** M-3660: the Hub question a pane is answering as its own turn. `restored`: taken up again after a daemon restart. */
-interface HubAnswerTurn { correlationId: string; contactLimit: boolean; sawWorking: boolean; restored: boolean; failed?: boolean; startedAt?: number }
+interface HubAnswerTurn { answerOnly?: boolean; correlationId: string; contactLimit: boolean; sawWorking: boolean; restored: boolean; failed?: boolean; startedAt?: number }
 /** null: no record (no turn). "unknown": a record that cannot be read or makes no sense — a turn may be running. */
 function readHubAnswerTurn(file: string): HubAnswerTurn | null | "unknown" {
   let text: string;
   try { text = readFileSync(file, "utf8"); }
   catch (err) { return (err as NodeJS.ErrnoException).code === "ENOENT" ? null : "unknown"; }
   try {
-    const r = JSON.parse(text) as { correlationId?: unknown; contactLimit?: unknown };
+    const r = JSON.parse(text) as { correlationId?: unknown; contactLimit?: unknown; answerOnly?: unknown };
     if (!r || typeof r.correlationId !== "string" || !/^hub-[A-Za-z0-9-]+$/.test(r.correlationId)) return "unknown";
-    return { correlationId: r.correlationId, contactLimit: r.contactLimit !== false, sawWorking: true, restored: true };
+    return { correlationId: r.correlationId, contactLimit: r.contactLimit !== false, answerOnly: r.answerOnly === true, sawWorking: true, restored: true };
   } catch { return "unknown"; }
 }
 /**
@@ -7818,7 +7818,7 @@ export class Daemon extends EventEmitter {
     const file = this.hubAnswerTurnFile();
     if (!file) return;
     try {
-      if (turn) atomicWriteFileSync(file, JSON.stringify({ correlationId: turn.correlationId, contactLimit: turn.contactLimit }), { mode: 0o600 });
+      if (turn) atomicWriteFileSync(file, JSON.stringify({ correlationId: turn.correlationId, contactLimit: turn.contactLimit, ...(turn.answerOnly ? { answerOnly: true } : {}) }), { mode: 0o600 });
       else rmSync(file, { force: true });
     } catch (err) {
       // Prism #4420 P2-2: a turn that cannot be recorded is not begun — its question is not written (the caller throws).
@@ -7826,13 +7826,13 @@ export class Daemon extends EventEmitter {
       this.logger.warn({ err }, "Hub answer turn end could not be saved; a restart reads it as a turn that ends at its first idle edge");
     }
   }
-  private hubAnswerTurnBegins(correlationId: string | undefined, contactLimit = true): void {
+  private hubAnswerTurnBegins(correlationId: string | undefined, contactLimit = true, answerOnly = false): void {
     if (correlationId !== undefined && this.hubAnswerTurn?.correlationId === correlationId) return; // a retried write
     this.resolveUnknownHubAnswerTurn();   // written into the idle pane: whatever might have run is over
     this.endHubAnswerTurn();
     if (correlationId === undefined) return;
     // Throws when the turn cannot be recorded: the question is then not written, and its delivery fails (reported).
-    this.setHubAnswerTurn({ correlationId, contactLimit, sawWorking: false, restored: false, startedAt: Date.now() });
+    this.setHubAnswerTurn({ correlationId, contactLimit, answerOnly, sawWorking: false, restored: false, startedAt: Date.now() });
     this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit });
   }
   /** Fresh current-source error or explicit cancel is turn evidence, but the next input still needs a proven idle pane. */
@@ -9615,7 +9615,7 @@ export class Daemon extends EventEmitter {
             deliveryEpoch,
             submissionId: meta.message_id,
             ...(requestContextInputId?{requestContextInputId}:{}),
-            ...(isHubQuestionMeta(meta) ? { hubQuestion: meta.correlation_id, hubContactLimit: meta.hub_contact_limit !== "off" } : {}),
+            ...(isHubQuestionMeta(meta) ? { hubQuestion: meta.correlation_id, hubContactLimit: meta.hub_contact_limit !== "off", hubAnswerOnly: meta.hub_sharing_policy === "answer-only" } : {}),
             ...(meta.hub_room_context_generation ? { roomContextGeneration: meta.hub_room_context_generation } : {}),
             ...(meta.verification_id ? { humanVerificationId: meta.verification_id, humanMeta: meta } : {}),
             verdict,
@@ -9711,6 +9711,7 @@ export class Daemon extends EventEmitter {
       hubQuestion?: string;
       /** M-3660: false when the share opted out of the contact limit (the fleet's meta hub_contact_limit=off). */
       hubContactLimit?: boolean;
+      hubAnswerOnly?: boolean;
       /** Server-owned registered recovery/input key only; never derived from the text or correlation. */
       requestContextInputId?: string;
       requestContextRecovery?: { inputId: string; parent: RequestContextTurnSnapshot; current: () => boolean };
@@ -9978,7 +9979,7 @@ export class Daemon extends EventEmitter {
               const humanId=opts?.humanMeta?.human_receipt_id;
               if(humanId && verdict.pendingReply)this.requestContextHumanReplies.set(humanId,{pending:verdict.pendingReply,accepted:false});
             }
-            if (!handingOffToNativeQueue && !opts?.hubReplyRecovery) this.hubAnswerTurnBegins(opts?.hubQuestion, opts?.hubContactLimit !== false);
+            if (!handingOffToNativeQueue && !opts?.hubReplyRecovery) this.hubAnswerTurnBegins(opts?.hubQuestion, opts?.hubContactLimit !== false, opts?.hubAnswerOnly);
             opts?.beforePaneWrite?.();
           },
           opts?.lookBeforePaneWrite,
@@ -13534,6 +13535,15 @@ export class Daemon extends EventEmitter {
       }
       this.broadcastFleetMessage(originatingCall ? { ...message, requestContextCallId: originatingCall.id, sourceDaemonBootId: this.bootId } : message);
     };
+    const sharingTurn = this.hubAnswerTurn;
+    if (this.hubAnswerTurnUnknown) {
+      respond(null, "The active Hub answer policy could not be verified.");
+      return;
+    }
+    if (sharingTurn?.answerOnly) {
+      try { assertSharingPolicyAnswer(sharingTurn.correlationId, tool, args); }
+      catch (error) { respond(null, (error as Error).message); return; }
+    }
     try{if(this.requestContextPolicy)requireRequestContextPolicy(this,this.name,tool,args,originatingCall?.admission,originatingCall?.replyRoute);}catch(error){respond(null,(error as Error).message);return;}
     if (this.requestContextLifecycle && !peer && !originatingCall || originatingCall && !originatingCall.current()) {
       respond(null, "Originating request context is unavailable"); return;

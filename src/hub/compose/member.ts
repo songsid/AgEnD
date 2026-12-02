@@ -1,3 +1,4 @@
+import { OWNER_QUESTION_MIGRATION, OwnerQuestionDecisions, type OwnerQuestionGate, type OwnerQuestionInbox } from "../member/owner-question-decision.js";
 import { HUB_SHARING_WAIT_CAPABILITY, type HubSharingWait } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
@@ -142,6 +143,9 @@ export interface HubMemberFactoryOptions {
   sawText?(text: string): void;
   attachExposures(api: import("../member/exposure-api.js").HubMemberExposureApi | null): void;
   /** M-3632: `retry` sends one held question back through the Hub's checks (Needs you → "Try again"). */
+  attachOwnerQuestions?(inbox: OwnerQuestionInbox | null): void;
+  ownerQuestionsChanged?(): void;
+  ownerQuestionPing?(agent: string): void;
   attachAttention(read: (() => import("../../needs-you.js").HubExecutionAttentionInput[]) | null, retry?: (id: string) => "queued" | "not-found" | "not-retryable", close?: (id: string) => Promise<HubHeldCloseOutcome>): void;
   /** Security inbox is available to the current binding's local Settings page, on chat and web-only fleets. */
   attachPairingNotices?(read: (() => import("../types.js").HubPairingNotice[]) | null): void;
@@ -313,7 +317,7 @@ export function createMemberBinding(deps: {
   };
 }
 
-async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
+export async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
   if (link.current() && link.features.has(HUB_SHARING_WAIT_CAPABILITY))
     await link.send({ v: 1, type: "sharing-policy.wait", requestId, linkEpoch: link.linkEpoch, payload });
 }
@@ -343,6 +347,7 @@ export function createMemberReceive(deps: {
   sawText?(text: string): void;
   /** M-3594: where a 1:1 question's Hub-verified asker name waits for the representative's hand-off. */
   policyWaiting?(messageId: string): boolean;
+  ownerWaiting?(messageId: string, exposureId: string): boolean;
   askerNames?: Pick<HubAskerNames, "remember">;
 }) {
   return async (frame: Exclude<HubServerFrame, { type: "welcome" }>, l: HubMemberLink): Promise<void> => {
@@ -368,7 +373,9 @@ export function createMemberReceive(deps: {
       }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
-      if (receipt.stage === "queued" && deps.policyWaiting)
+      if (receipt.stage === "queued" && deps.ownerWaiting?.(question.identity.messageId, question.identity.exposureId))
+        await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true, reason: "owner-decision" });
+      else if (receipt.stage === "queued" && deps.policyWaiting)
         await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: deps.policyWaiting(question.identity.messageId) });
       return;
     }
@@ -409,7 +416,7 @@ function openMemberState(options: {
       }
       applyHubMigrations(db, [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_MEMBER_JOURNAL_MIGRATION,
         { component: "s4-execution", version: 1, up: execution.migrateHubExecution }, exposureStore.HUB_EXPOSURE_MIGRATION,
-        HUB_REPRESENTATIVE_MIGRATION, HUB_PAIRING_INBOX_MIGRATION, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, HUB_MEMBER_RECOMMENDATION_MIGRATION, IDLE_UPDATE_MIGRATION, HUB_MEMBER_UPDATES_MIGRATION,HUB_ROOM_MENTION_FEEDBACK_MIGRATION,HUB_MEMBER_SHARING_MIGRATION]);
+        OWNER_QUESTION_MIGRATION, HUB_REPRESENTATIVE_MIGRATION, HUB_PAIRING_INBOX_MIGRATION, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, HUB_MEMBER_RECOMMENDATION_MIGRATION, IDLE_UPDATE_MIGRATION, HUB_MEMBER_UPDATES_MIGRATION,HUB_ROOM_MENTION_FEEDBACK_MIGRATION,HUB_MEMBER_SHARING_MIGRATION]);
       bindHubInstance(db, hubId, state, now());
       // P1 never initialized S4, so its absent meta row is valid only with the untouched zero floor.
       const executionMeta = db.prepare("SELECT revision FROM hub_execution_meta WHERE singleton=1").get() as { revision: number } | undefined;
@@ -578,6 +585,40 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const memberFiles = options.representative.files ? new HubMemberFiles(options.representative.files) : undefined;
       const askerNames = new HubAskerNames();
       const directRooms = new HubDirectRooms(db);
+      const decisions = new OwnerQuestionDecisions(db, now);
+      decisions.pruneForgottenQuestions();
+      let ownerExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+      function scheduleExpiry() {
+        clearTimeout(ownerExpiryTimer);
+        const deadline = decisions.nextDeadline();
+        if (deadline === null || !live()) return;
+        ownerExpiryTimer = setTimeout(() => {
+          if (!live()) return;
+          const expired = decisions.expireDue();
+          if (expired.some(row => row.scope === "direct")) service.pump();
+          for (const row of expired) if (row.scope === "room") room.wakeOwnerQuestion(row.messageId);
+          if (expired.length) options.ownerQuestionsChanged?.();
+          scheduleExpiry();
+        }, Math.max(0, deadline - now()));
+        ownerExpiryTimer.unref();
+      }
+      teardown.add("Hub owner question deadline", () => clearTimeout(ownerExpiryTimer));
+      function notifyOwnerWait(scope: "direct" | "room", messageId: string, exposureId: string, waiting: boolean) {
+        const link = online;
+        if (link?.current()) void sendSharingPolicyWait(link, randomUUID(), { scope, messageId, exposureId, waiting, reason: "owner-decision" })
+          .catch(() => options.log("warn", "Hub owner decision progress could not be sent", { messageId }));
+      }
+      const ownerGate: OwnerQuestionGate = {
+        inspect(input) {
+          const view = exposures.sharingPolicy(input.agent);
+          return decisions.inspect(input, view, () => {
+            notifyOwnerWait(input.scope, input.messageId, input.exposureId, true);
+            scheduleExpiry();
+            options.ownerQuestionPing?.(input.agent);
+            options.ownerQuestionsChanged?.();
+          });
+        },
+      };
       let sharingAttentionPending = false;
       const sharingAttentionChanged = () => {
         if (sharingAttentionPending) return;
@@ -603,7 +644,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
       };
       const service = new HubRepresentativeExecution({
-        ...sharingGate,
+        ...sharingGate, ownerGate,
         policyReleased(messageId, exposureId) {
           if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "direct", messageId, exposureId, waiting: false })
             .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
@@ -658,7 +699,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const askerStore=options.representative.readState ? new HubRoomAskerStore({home:options.home,binding:roomBinding,encryptionKey:roomKey,now,
         identity:{hubId,issuerKeyId:profile.issuerKeyId,issuerPublicKey:createPublicKey(profile.hub.issuerPublicKey),fleetId:profile.fleetId}}) : undefined;
       teardown.add("room author provenance",()=>askerStore?.close());
-      const room = new HubRoomAskAdapter({ ...sharingGate, hubId,askerStore,db,now,attentionChanged:options.pokeAttention, bindingKey: roomBinding, encryptionKey: roomKey, current: roomCurrent,
+      const room = new HubRoomAskAdapter({ ...sharingGate, ownerGate, hubId,askerStore,db,now,attentionChanged:options.pokeAttention, bindingKey: roomBinding, encryptionKey: roomKey, current: roomCurrent,
         locale: options.representative.locale, generation: options.roomConversationGeneration,feedback:receiveFeedback,
         maxCrossInstanceMessageBytes: options.maxCrossInstanceMessageBytes,remind:options.roomNotify,
         localExposure: id => {
@@ -671,6 +712,33 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
         deliver: input => options.representative.deliver(input), ...(memberFiles ? { files: memberFiles } : {}),
         ...(options.representative.updateHeld ? { updateHeld: options.representative.updateHeld } : {}) });
+      function pendingOwnerQuestions() {
+        return decisions.waiting().flatMap(key => {
+          const details = key.scope === "direct" ? service.ownerQuestionDetails(key.messageId) : room.ownerQuestionDetails(key.messageId);
+          if (!details || details.exposureId !== key.exposureId || details.consentId !== key.consentId) return [];
+          const view = exposures.sharingPolicy(details.agent);
+          if (view?.exposureId !== key.exposureId || view.consentId !== key.consentId ||
+              view.policy?.level !== 3 || view.policy.version !== key.policyVersion) return [];
+          return [{ key, details }];
+        });
+      }
+      const ownerInbox: OwnerQuestionInbox = {
+        list: () => live() ? pendingOwnerQuestions().map(({ key, details }) => ({
+          id: key.id, since: key.since, agent: details.agent, asker: details.asker, text: details.text,
+        })) : [],
+        decide(id, decision, assertAdmin) {
+          if (!live()) return false;
+          const pending = db.transaction(() => {
+            const item = pendingOwnerQuestions().find(({ key }) => key.id === id);
+            return item && decisions.decide(id, item.key, decision, assertAdmin) ? item : null;
+          }).immediate();
+          if (!pending) return false;
+          notifyOwnerWait(pending.key.scope, pending.key.messageId, pending.key.exposureId, false);
+          if (pending.key.scope === "direct") service.pump();
+          else room.wakeOwnerQuestion(pending.key.messageId);
+          return true;
+        },
+      };
       // M-3543: a published share whose consent no longer matches its agent — the agent's backend or folder changed since
       // it was shared (#3147: consent never carries over). Only this case: no share, no link or no token is not "lapsed".
       const shareLapsed = (agent: string): boolean => {
@@ -835,7 +903,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         try { completeRelocationPin(options.home, profile, profileDigest, webNow(), live, trust); }
         catch (err) { options.log("warn", "A company pin left behind by a relocation was not completed", { error: (err as Error).message }); }
       }
-      const receive = createMemberReceive({ policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
+      const receive = createMemberReceive({ ownerWaiting: (id, exposureId) => decisions.isWaiting("direct", id, exposureId), policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
         publicationRefused: (requestId, code) => sender.refused(requestId, code),
         relocate: async (statement, requestId, l) => {
           if (!live() || !l.current() || !profileDigest) return;
@@ -977,7 +1045,10 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           if (frame.type === "room.ask") {
             try {
               const waitingBefore = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
-              room.accept(frame.payload, roomLink(l));
+              const admission = room.accept(frame.payload, roomLink(l));
+              if (admission === "duplicate" && decisions.isWaiting("room", frame.payload.messageId, frame.payload.exposureId))
+                return sendSharingPolicyWait(l, frame.requestId, { scope: "room", exposureId: frame.payload.exposureId,
+                  messageId: frame.payload.messageId, waiting: true, reason: "owner-decision" });
               const waiting = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
               if (waiting || waitingBefore) return sendSharingPolicyWait(l, frame.requestId,
                 { scope: "room", exposureId: frame.payload.exposureId, messageId: frame.payload.messageId, waiting });
@@ -1030,6 +1101,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         async leave(expected: import("../types.js").HubMemberLeaveBinding) { return live() && await client!.leave(expected); },
         async start() {
           if (!live()) throw new HubStateError("service-unavailable", "the Hub member was switched off while starting");
+          options.attachOwnerQuestions?.(ownerInbox);
+          scheduleExpiry();
           options.attachAttention(() => [...service.attentionItems(),...room.attentionItems()], (id) => service.retryHeld(id), (id) => service.closeHeld(id));
           options.attachExposures(api);
           options.attachSharing?.(sharingController);
@@ -1061,6 +1134,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             intro.connected(null);
             options.attachAgentRooms?.(null);
             options.attachShareLapse?.(null);
+            options.attachOwnerQuestions?.(null);
             options.attachAttention(null);
           });
           options.attachUpdates?.(updates);
