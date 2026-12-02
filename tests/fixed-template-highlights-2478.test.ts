@@ -22,7 +22,9 @@ describe("#2478: the fixed template — the straight bar and a flat background, 
     [".search-recent-item", [".search-recent-item:hover", ".search-recent-item:focus-visible"]],
     [".search-ctx-line", [".search-ctx-line.here"]],
     [".tw-line", [".tw-line:hover", ".tw-line:focus-visible"]],
-    [".u-crow", [".u-crow:focus-visible"]],
+    // M-4002: a compact row is a box whose name is its button (the ⓘ beside it a control of its own): the row hosts the bar
+    // while that button has the keyboard's focus.
+    [".u-crow", [".u-crow:has(.u-crow-open:focus-visible)"]],
     // #2347: Settings' section nav and its search results.
     [".p-settings .s-nav .seg-item", [".p-settings .s-nav .seg-item.active"]],
     [".s-find-item", [".s-find-item.on"]],
@@ -44,7 +46,7 @@ describe("#2478: the fixed template — the straight bar and a flat background, 
     }
     // Prism r1: the compact usage rows are inside .u-cgroup (rounded, overflow hidden): the bar alone marks focus, moved
     // clear of the 12 px corners, with no full-width underline whose ends the corner would round.
-    expect([decl(".u-crow:focus-visible", "outline"), decl(".u-crow:focus-visible", "box-shadow"), decl(".u-crow:focus-visible", "--lbar-left"), decl(".u-crow:focus-visible", "--lbar-inset")])
+    expect([decl(".u-crow:has(.u-crow-open:focus-visible)", "outline"), decl(".u-crow:has(.u-crow-open:focus-visible)", "box-shadow"), decl(".u-crow:has(.u-crow-open:focus-visible)", "--lbar-left"), decl(".u-crow:has(.u-crow-open:focus-visible)", "--lbar-inset")])
       .toEqual(["none", null, "var(--s-1)", "6px"]);
     expect([decl(".u-cgroup", "overflow"), decl(".u-cgroup", "border-radius")]).toEqual(["hidden", "var(--r-md)"]);
   });

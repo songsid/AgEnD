@@ -4,6 +4,8 @@
 // follows the rooms stream's invitation.changed, so an answer given in another tab, or an invitation that lapsed after
 // 7 days, leaves both places at once.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { navigate } from "/assets/app-nav.js";
+import { Empty } from "/assets/ui-states.js";
 import { hubClient } from "./hub-client.js";
 import { hi } from "./hub-invitations-strings.js";
 import { hroom } from "./hub-room-strings.js";
@@ -43,14 +45,26 @@ const valid = (x) => x && typeof x.id === "string" && x.room && typeof x.room.na
  * The invitations themselves, each with 同意 / 不要. Nothing when there are none (My shared agents shows no empty box).
  * heading: the list's own 「邀請」 title — false where the page already says it (the invitations page's header).
  */
-export function InvitationsList({ client = hubClient(), heading = true } = {}) {
-  return html`<${OwnerAgentRequestsList} client=${client} heading=${heading} /><${LegacyInvitationsList} client=${client} heading=${heading} />`;
+export function InvitationsList({ client = hubClient(), heading = true, emptyState = false } = {}) {
+  // M-4052 (Sentinel's M-4048 #9): on the Invitations page (emptyState), once every list offered here has read empty,
+  // say so and offer the way back to the chats: a bare title read as "still loading". Loading, a failed read (with its
+  // own retry) and a populated list keep their states; My shared agents (no emptyState) stays quiet when there are none.
+  const owner = client.ownerRequestsLive?.() === true;
+  const [states, setStates] = useState({});
+  const report = (key) => (state) => setStates(old => old[key] === state ? old : { ...old, [key]: state });
+  const allEmpty = emptyState && states.legacy === "empty" && (!owner || states.owner === "empty");
+  return html`<${OwnerAgentRequestsList} client=${client} heading=${heading} onState=${report("owner")} /><${LegacyInvitationsList} client=${client} heading=${heading} onState=${report("legacy")} />
+    ${allEmpty ? html`<div class="hub-invitations-empty" role="status"><${Empty} icon="inbox" title=${hi("none")} action=${html`<a class="btn btn-primary"
+      href="/ui/hub" data-invitations="back-to-chats" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); }}>${hi("backToChats")}</a>`} /></div>` : null}`;
 }
-function LegacyInvitationsList({ client, heading }) {   // onOpenRoom: not used — the owner is not a member of the inviting room
+function LegacyInvitationsList({ client, heading, onState }) {   // onOpenRoom: not used — the owner is not a member of the inviting room
   const { list, error, reload, answer } = useInvitations(client);
   const [busy, setBusy] = useState(null), [note, setNote] = useState(null), inflight = useRef(false);
-  if (error && !list) return html`<p class="note hub-invitations-error" role="alert">${hi("loadFailed")} <button type="button" class="btn btn-link" onClick=${() => { void reload(); }}>${hi("retry")}</button></p>`;
-  if (!list?.length) return note ? html`<p class="note" role="status">${note.text}</p>` : null;
+  // A failed read wins over an older list (Prism on #4687): rows already read stay, but never "none" and never without Retry.
+  const state = error ? "error" : !list ? "loading" : list.length ? "some" : "empty";
+  useEffect(() => { onState?.(state); }, [state]);
+  const failed = error ? html`<p class="note hub-invitations-error" role="alert">${hi("loadFailed")} <button type="button" class="btn btn-link" onClick=${() => { void reload(); }}>${hi("retry")}</button></p>` : null;
+  if (!list?.length) return failed || (note ? html`<p class="note" role="status">${note.text}</p>` : null);
   const act = async (item, accept) => {
     if (inflight.current) return; // one answer at a time, even before the disabled buttons are drawn
     inflight.current = true; setBusy(item.id); setNote(null);
@@ -71,6 +85,7 @@ function LegacyInvitationsList({ client, heading }) {   // onOpenRoom: not used 
       </div>
     </article>`)}
     ${note && !list.some(x => x.id === note.id) ? html`<p class="note" role="status">${note.text}</p>` : null}
+    ${failed}
   </section>`;
 }
 

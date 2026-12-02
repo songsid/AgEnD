@@ -31,6 +31,7 @@ import { checkQuiet, checkSharing, checkSpace, procUidBy, type HostDeps } from "
 import { lockHolderAt } from "./home-update-lock.js";
 import { isUpdateInProgress } from "./update-marker.js";
 import { readCurrent } from "./update-journal.js";
+import { launchdSessionType } from "./launchd-service-domain.js";
 import { createRequire } from "node:module";
 
 export type PreflightClass = "self" | "admin-only" | "stop";
@@ -269,10 +270,18 @@ async function checkService(d: ReadinessDeps): Promise<PreflightCheck | null> {
 
 const LAUNCHD_LABEL = "com.agend.fleet";
 
-/** macOS: launchd names its job in XPC_SERVICE_NAME, and the job must be loaded and running. A parent of 1 alone proves nothing. */
+/**
+ * macOS: launchd names its job in XPC_SERVICE_NAME, and the job must be loaded and running. A parent of 1 alone proves nothing.
+ * M-4011: the job is looked up in the domain its plist selects, as `agend install` and `agend restart` do
+ * (launchd-service-domain.ts): a Background plist (a headless Hub's) lives in `user/<uid>`, every other one in `gui/<uid>`.
+ * A plist that can't be read is looked up in `gui/<uid>` as before; an ambiguous one is unproven.
+ */
 async function checkLaunchd(d: ReadinessDeps): Promise<PreflightCheck> {
   if (d.env.XPC_SERVICE_NAME !== LAUNCHD_LABEL) return { id: "P3", ok: false, code: d.ppid === 1 ? "service-unknown" : "not-service" };
-  const r = await d.run("launchctl", ["print", `gui/${d.uid}/${LAUNCHD_LABEL}`], 5000);
+  let domain: "user" | "gui";
+  try { domain = launchdSessionType(await d.readText(join(d.homeDir, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`))) ? "user" : "gui"; }
+  catch { return { id: "P3", ok: false, code: "service-unknown" }; }
+  const r = await d.run("launchctl", ["print", `${domain}/${d.uid}/${LAUNCHD_LABEL}`], 5000);
   return r.status === 0 && /^\s*state = running\s*$/m.test(r.stdout) ? { id: "P3", ok: true } : { id: "P3", ok: false, code: "service-unknown" };
 }
 

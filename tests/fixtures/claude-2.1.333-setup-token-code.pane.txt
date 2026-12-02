@@ -1,0 +1,47 @@
+WelcometoClaudeCodev2.1.333
+..........................................................
+
+*█████▓▓░
+*███▓░░░
+░░░░░░███▓░
+░░░░░░░░░░░░░███▓░
+░░░░░░░░░░░░░░░░░░░*██▓░░▓
+░▓▓███▓▓░
+ *░░░░
+ ░░░░░░░░
+ ░░░░░░░░░░░░░░░░
+ █████████*
+██▄█████▄██*
+ █████████*
+.......████..........................................
+
+Thiswillguideyouthroughlong-lived(1-year)authtokensetupforyourClaudeaccount.Claudesubscriptionrequired.
+
+·Openingbrowsertosignin…
+0q$p$p✢
+*
+✶
+✻
+✽
+✻
+✶
+*
+✢
+·
+✢
+*
+✻
+✽
+✻
+✶
+*
+✢
+·
+Browser didn't open?Use the URLbelowtosignin(c to copy)
+
+https://claude.ai/oauth/authorize?code=true&client_id=00000000-0000-4000-8000-000000000000&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=SYNTHETICchallengeSYNTHETICchallenge00000&code_challenge_method=S256&state=SYNTHETICstate000000000000000000000000000
+
+Pastecodehereifprompted
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

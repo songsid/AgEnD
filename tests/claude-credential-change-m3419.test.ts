@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changeIdleClaudeCredential } from "../src/claude-credential-change.js";
@@ -155,4 +155,34 @@ it("logical turn admission is fresh after both pane awaits and retains completed
  }
  const {daemon}=logicalTurnDaemon();daemon.paneHost.getPanePid.mockImplementation(async()=>{daemon.deliveryEpoch++;return 123;});
  expect(await daemon.quiesceClaudeCredential()).toBe(false);expect(daemon.deliveryWritesStopping).toBe(false);
+});
+
+// M-4058: an account whose subscription login the CLI has ended (Claude 2.1.333 time-limit clear) — its paused or
+// idle agents run on that dead login either way, so choosing the subscription sign-in must not be refused as in use.
+function endedLogin(home:string,ended=true){
+ mkdirSync(join(home,"claude"),{recursive:true});
+ writeFileSync(join(home,"claude",".credentials.json"),JSON.stringify({claudeAiOauth:ended?{accessToken:"",refreshToken:"",expiresAt:0,loginEnded:"time_limit",scopes:[]}:{accessToken:"synthetic-access",refreshToken:"synthetic-refresh",expiresAt:Date.now()+3_600_000,scopes:[]}}));
+}
+function onSubscription(r:ReturnType<typeof rig>){const v=new ClaudeCredentialVault(r.home);v.write(null,1,"subscription",actor);v.close();}
+it("M-4058: an ended subscription login lets a paused agent's account choose the sign-in without stopping anyone",async()=>{
+ const r=rig();onSubscription(r);endedLogin(r.home);r.daemon.quiesceClaudeCredential.mockResolvedValue(false);
+ const out=await r.fm.changeClaudeCredential(null,2,"subscription",actor,{},()=>true);
+ expect(out).toMatchObject({credential:{source:"subscription",revision:3},restarted:[],pending:[]});
+ expect(r.daemon.quiesceClaudeCredential).not.toHaveBeenCalled();expect(r.fm.stopInstance).not.toHaveBeenCalled();expect(r.fm.startInstance).not.toHaveBeenCalled();
+ expect(r.fm.daemons.has("helper")).toBe(true);expect(r.fm.loginWindow.holderFor("claude-code")).toBeNull();expect(r.fm.claudeCredentialChanges.size).toBe(0);
+});
+it("M-4058: a live login, a managed token or a non-subscription change keeps the in-use gate for a paused agent",async()=>{
+ const live=rig();onSubscription(live);endedLogin(live.home,false);live.daemon.quiesceClaudeCredential.mockResolvedValue(false);
+ await expect(live.fm.changeClaudeCredential(null,2,"subscription",actor,{},()=>true)).rejects.toThrow("in-use");
+ const view=live.fm.claudeCredentialConsumers(null);
+ await expect(live.fm.changeClaudeCredential(null,2,"subscription",actor,{restart:true,consumersRevision:view.revision},()=>true)).rejects.toThrow("in-use");
+ expect(live.fm.claudeCredentialMetadata(null)).toMatchObject({source:"subscription",revision:2});
+ const managed=rig();endedLogin(managed.home);managed.daemon.quiesceClaudeCredential.mockResolvedValue(false);
+ await expect(managed.fm.changeClaudeCredential(null,1,"subscription",actor,{restart:true,consumersRevision:managed.view.revision},()=>true)).rejects.toThrow("in-use");
+ expect(managed.fm.claudeCredentialMetadata(null)).toMatchObject({kind:"api-key",revision:1});
+ const token=rig();onSubscription(token);endedLogin(token.home);token.daemon.quiesceClaudeCredential.mockResolvedValue(false);
+ const tv=token.fm.claudeCredentialConsumers(null);
+ await expect(token.fm.changeClaudeCredential(null,2,{kind:"setup-token",value},actor,{restart:true,consumersRevision:tv.revision},()=>true)).rejects.toThrow("in-use");
+ await expect(token.fm.changeClaudeCredential(null,2,{kind:"setup-token",value},actor,{},()=>true)).rejects.toThrow("in-use");
+ expect(token.fm.claudeCredentialMetadata(null)).toMatchObject({source:"subscription",revision:2});
 });
