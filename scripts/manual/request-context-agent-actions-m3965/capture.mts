@@ -2,13 +2,14 @@
  * M-3965 captures: Settings → Access & security before the first On, with four agents still held: one replying, one
  * paused, one that stopped unexpectedly, and one idle whose last conversation's end has stayed unconfirmed for minutes.
  * Fable's call (A): the busy test is unchanged; the row names the way out through the existing lifecycle actions.
- * Synthetic agent names.
+ * Prism on #4642: plus a ClassicBot room (in classicBot.yaml only) that stopped: Restart only, through /ui/restart; and an
+ * open confirm whose offer a newer status withdraws (closed, nothing posted, a toast says why). Synthetic agent names.
  *
  * The status is the REAL server's (FleetManager.requestContextBlockers through the real controller), served to the real
  * web UI by the inert web fixture. Lifecycle and change ports refuse; nothing is started, woken, stopped or restarted
  * (the confirms are opened and dismissed). Run it against a checkout of the base commit for the before frames
  * (BASE=1 STATES=settings).
- *   REPO=<checkout> OUT=<dir> PW_DIR=<dir with playwright-core> [CHROME=<path>] [MATRIX=full|quick] [STATES=locked,settings,restart-confirm,stop-confirm]
+ *   REPO=<checkout> OUT=<dir> PW_DIR=<dir with playwright-core> [CHROME=<path>] [MATRIX=full|quick] [STATES=locked,settings,restart-confirm,stop-confirm,room-confirm,withdrawn]
  *   npx tsx scripts/manual/request-context-agent-actions-m3965/capture.mts
  */
 import {createHash} from "node:crypto";
@@ -19,16 +20,16 @@ import {join} from "node:path";
 import {bootFixture,matrix,caseName,shotPath} from "../smoke-fixture/index.mts";
 const REPO=process.env.REPO!,OUT=process.env.OUT!,name="request-context-agent-actions-m3965",BASE=process.env.BASE==="1";
 if(!REPO||!OUT)throw Error("REPO and OUT required");
-const STATES=new Set((process.env.STATES??"locked,settings,restart-confirm,stop-confirm").split(","));
+const STATES=new Set((process.env.STATES??"locked,settings,restart-confirm,stop-confirm,room-confirm,withdrawn").split(","));
 const receipt:any={sourceHead:execFileSync("git",["-C",REPO,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),
- scope:"Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",checks:[],pictures:[]};
+ scope:"Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end; and a stopped ClassicBot room) rendered by the real web UI; lifecycle and changes refused, confirms dismissed or withdrawn.",checks:[],pictures:[]};
 const check=(label:string,ok:boolean)=>{receipt.checks.push({label,ok});if(!ok)throw Error(label);};
 const dirty=execFileSync("git",["-C",REPO,"status","--porcelain","--","src","scripts"],{encoding:"utf8"}).trim();
 receipt.sourceClean=dirty==="";
 if(!receipt.sourceClean&&process.env.ALLOW_DIRTY!=="1")throw Error(`uncommitted source under ${REPO}; commit first:\n${dirty}`);
 receipt.sourceFiles=["src/ui/request-context-control.js","src/ui/shared/app.css","src/fleet-manager.ts","src/daemon.ts","src/request-context-control-api.ts"]
  .map(file=>{try{return {file,sha256:createHash("sha256").update(readFileSync(join(REPO,file))).digest("hex")};}catch{return {file,sha256:null};}});
-const NAMES:Record<string,string>={atlas:"Atlas Lead Agent",ember:"Ember",flint:"Flint",harbor:"Harbor"};
+const NAMES:Record<string,string>={atlas:"Atlas Lead Agent",ember:"Ember",flint:"Flint",harbor:"Harbor"},ROOM={id:"cove",label:"Cove Room"};
 const fx=await bootFixture({port:0,classic:false,host:true,roster:[{name:"general",displayName:"General",backend:"mock"},...Object.entries(NAMES).map(([name,displayName])=>({name,displayName,backend:"claude-code"}))]});
 
 async function realView(){
@@ -48,8 +49,10 @@ async function realView(){
    ["atlas",held("running",{transcriptOpen:true},{executionState:"busy"})],   // replying: clears by itself, no button
    ["ember",held("stopped")],                                                 // paused (asleep)
    ["flint",held("crashed")],                                                 // stopped unexpectedly
-   ["harbor",held("running",{transcriptOpen:true},{},10*60_000)]]),           // idle, end unconfirmed for ten minutes
+   ["harbor",held("running",{transcriptOpen:true},{},10*60_000)],             // idle, end unconfirmed for ten minutes
+   [ROOM.id,held("crashed")]]),                                               // a ClassicBot room (classicBot.yaml only) that stopped
    isPaused:(id:string)=>id==="ember",wakeInFlight:()=>false},
+  classicChannels:{getChannelIdByInstance:(id:string)=>id===ROOM.id?"channel-cove":undefined,getAll:()=>[{instanceName:ROOM.id,displayName:ROOM.label}],getBackendByInstance:()=>"claude-code"},
   instanceProcessStatus:new Map(),restartsInFlight:new Map(),stopsInFlight:new Map(),
   requestContextPendingWork:new RequestContextPendingWork(),requestContextFleetCalls:new RequestContextReferenceMap((row:any)=>row.root,(_row:any,id:string)=>id),instanceIpcClients:new Map(),
   requestContextRetirementProofs:new Map(),requestContextRootRetired:()=>false,requestContextCutoverErrors:[],settingsRuntimeRevision:0,
@@ -68,7 +71,7 @@ const view=await realView();
 const busy=view.blockers.find((b:any)=>b.id==="busy");
 receipt.view={phase:view.phase,canChange:view.canChange,busy:busy?.agents?.map((a:any)=>({id:a.id,reasons:a.reasons??[],actions:a.actions??[]}))};
 console.log(JSON.stringify(receipt.view));
-if(!BASE)check("the real server offers each held agent its way out",JSON.stringify(receipt.view.busy.map((a:any)=>[a.id,a.actions]))===JSON.stringify([["atlas",[]],["ember",["wake","stop"]],["flint",["start","stop"]],["harbor",["restart"]]]));
+if(!BASE)check("the real server offers each held agent its way out",JSON.stringify(receipt.view.busy.map((a:any)=>[a.id,a.actions]))===JSON.stringify([["atlas",[]],["ember",["wake","stop"]],["flint",["start","stop"]],["harbor",["restart"]],["cove",["restart"]]]));
 
 const actions:string[]=[];
 for(const method of ["startInstance","stopInstance","restartInstance","restartSingleInstance","wakeInstance","pauseInstance","reconcile","prepareRequestContextFirstOnAssembly"])
@@ -99,21 +102,37 @@ try{
    served={...view,enableUnavailable:false};await page.reload();const card=page.locator("#request-context");
    await card.getByText("Atlas Lead Agent",{exact:false}).first().waitFor();await card.scrollIntoViewIfNeeded();
    if(!BASE){
-    for(const label of [en(c,"Wake Ember","喚醒 Ember"),en(c,"Stop Ember","停止 Ember"),en(c,"Start Flint","啟動 Flint"),en(c,"Stop Flint","停止 Flint"),en(c,"Restart Harbor","重新啟動 Harbor")])
+    for(const label of [en(c,"Wake Ember","喚醒 Ember"),en(c,"Stop Ember","停止 Ember"),en(c,"Start Flint","啟動 Flint"),en(c,"Stop Flint","停止 Flint"),en(c,"Restart Harbor","重新啟動 Harbor"),en(c,"Restart Cove Room","重新啟動 Cove Room")])
      check(`${tag}: ${label}`,await card.getByRole("button",{name:label,exact:true}).count()===1);
+    check(`${tag}: no Start, Stop or Wake for the room`,await card.getByRole("button",{name:/Cove/}).count()===1);
+    check(`${tag}: the room's line`,await card.getByText(en(c,"Cove Room (a ClassicBot room) isn't running. Restart it to start it again.","Cove Room（ClassicBot 房間）沒有在執行。重新啟動它就會恢復。"),{exact:true}).count()===1);
     check(`${tag}: no button for the agent that is replying`,await card.getByRole("button",{name:/Atlas/}).count()===0);
     const shown=await card.locator(".request-context-agent-list button").evaluateAll((els:any[])=>els.map(e=>e.textContent.trim()));
-    check(`${tag}: the buttons show the verb only (user 12/2)`,JSON.stringify(shown)===JSON.stringify(c.lang==="en"?["Wake","Stop","Start","Stop","Restart"]:["喚醒","停止","啟動","停止","重新啟動"]));
+    check(`${tag}: the buttons show the verb only (user 12/2)`,JSON.stringify(shown)===JSON.stringify(c.lang==="en"?["Wake","Stop","Start","Stop","Restart","Restart"]:["喚醒","停止","啟動","停止","重新啟動","重新啟動"]));
    }
    const cut=await card.evaluate((root:any)=>{const box=root.getBoundingClientRect(),vw=document.documentElement.clientWidth;
     return [...root.querySelectorAll("p,li,span,button,a")].filter((el:any)=>{const r=el.getBoundingClientRect();return r.width>0&&(r.right>box.right+0.5||r.right>vw+0.5);}).map((el:any)=>el.textContent.trim().slice(0,60));});
    check(`${tag}: nothing runs past the card or window`,cut.length===0);
    if(STATES.has("settings"))await take(page,card,c,"settings");
-   for(const [state,label,says] of [["restart-confirm",en(c,"Restart Harbor","重新啟動 Harbor"),en(c,"nothing is resent","不會重送任何訊息")],["stop-confirm",en(c,"Stop Flint","停止 Flint"),en(c,"no longer waits for it","不會再等它")]] as const){
+   for(const [state,label,says] of [["restart-confirm",en(c,"Restart Harbor","重新啟動 Harbor"),en(c,"nothing is resent","不會重送任何訊息")],["stop-confirm",en(c,"Stop Flint","停止 Flint"),en(c,"no longer waits for it","不會再等它")],["room-confirm",en(c,"Restart Cove Room","重新啟動 Cove Room"),en(c,"its conversation is kept","對話紀錄會保留")]] as const){
     if(BASE||!STATES.has(state))continue;
     await card.getByRole("button",{name:label,exact:true}).click();const dialog=page.getByRole("dialog");await dialog.waitFor();
     check(`${tag}: ${state} says what it ends`,(await dialog.innerText()).includes(says));
     await take(page,dialog,c,state);await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});
+   }
+   if(!BASE&&STATES.has("withdrawn")){
+    // Prism on #4642: Harbor's end is confirmed while its Restart is open. The newer status arrives where the poll puts
+    // it (the app store's request-context slot); the card closes the confirm, posts nothing, and says why.
+    await card.getByRole("button",{name:en(c,"Restart Harbor","重新啟動 Harbor"),exact:true}).click();const dialog=page.getByRole("dialog");await dialog.waitFor();
+    const newer={...view,enableUnavailable:false,revision:(view.revision??0)+1,blockers:view.blockers.map((b:any)=>b.id!=="busy"?b:{...b,
+     labels:b.labels.filter((l:string)=>l!=="Harbor"),agents:b.agents.filter((a:any)=>a.id!=="harbor")})};
+    await page.evaluate(async(v:any)=>{const {appStore}=await import("/assets/app-store.js" as any);appStore.set({requestContextCutover:v});},newer);
+    await dialog.waitFor({state:"hidden"});
+    const toast=page.locator(".toast").filter({hasText:en(c,"Nothing was done: Harbor's status changed, and this is no longer offered.","沒有執行：Harbor 的狀態已改變，這個動作已不再提供。")});
+    await toast.waitFor();check(`${tag}: withdrawn closes the confirm and says why`,await card.getByRole("button",{name:/Harbor/}).count()===0);
+    // The whole window, so the toast shows where it really is (its corner), with the card's list scrolled into view.
+    await card.locator(".request-context-agent-list").scrollIntoViewIfNeeded();
+    const path=shotPath(name,c,"withdrawn");await page.screenshot({path});pictures.push(path);
    }
    check(`${tag}: a dismissed confirm calls nothing`,posted.length===0);
    check(`${tag}: no page errors`,errors.length===0);
