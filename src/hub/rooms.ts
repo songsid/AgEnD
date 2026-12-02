@@ -1,3 +1,4 @@
+import { sharingWaitReason, type HubSharingWait } from "./sharing-wait-model.js";
 import { reopenDirectRoom, reopenMembershipRoom } from "./direct-room-regrant.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClose, type HubQuestionCloseResult } from "./question-close-model.js";
 /**
@@ -664,10 +665,10 @@ export class HubRoomsService {
     });
   }
 
-  policyWait(messageId: string, exposureId: string, link: HubLinkContext): boolean {
-    return this.core.atomic(db => link.current() && db.prepare(`UPDATE hub_messages SET reason_code='sharing-policy-wait'
-      WHERE id=? AND exposure_id=? AND fleet_id=? AND sent_epoch=? AND stage='queued' AND reason_code IS NULL`)
-      .run(messageId, exposureId, link.fleetId, link.linkEpoch).changes === 1);
+  policyWait(body: HubSharingWait, link: HubLinkContext): boolean {
+    return this.core.atomic(db => link.current() && db.prepare(`UPDATE hub_messages SET reason_code=?
+      WHERE id=? AND exposure_id=? AND fleet_id=? AND sent_epoch=? AND stage='queued' AND (reason_code IS NULL OR reason_code IN ('sharing-policy-wait','sharing-owner-decision')) AND reason_code IS NOT ?`)
+      .run(body.waiting ? sharingWaitReason(body) : null, body.messageId, body.exposureId, link.fleetId, link.linkEpoch, body.waiting ? sharingWaitReason(body) : null).changes === 1);
   }
 
   /** A member's receipt: its own durable evidence for one of the messages sent to it. Echoed back as the ACK. */
@@ -688,8 +689,10 @@ export class HubRoomsService {
       db.prepare("INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)")
         .run(link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
       const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined");
+      const policyExpired = r.stage === "failed" && (msg.reason_code === "sharing-policy-expired"
+        || msg.reason_code === "sharing-policy-wait" && now >= msg.expires_at);
       const stage = stopped ? msg.stage : msg.stage === "answered" && r.stage !== "answered" && !TERMINAL.has(r.stage) ? msg.stage : r.stage;
-      db.prepare("UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?").run(stage, r.sequence, stopped ? msg.reason_code : msg.reason_code === "sharing-policy-wait" && r.stage === "failed" && now >= msg.expires_at ? "sharing-policy-expired" : r.reasonCode ?? null, stopped ? msg.stage_at : now, msg.id);
+      db.prepare("UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?").run(stage, r.sequence, stopped ? msg.reason_code : policyExpired ? "sharing-policy-expired" : r.reasonCode ?? null, stopped ? msg.stage_at : now, msg.id);
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: `receipt.${r.stage}`, result: r.stage === "uncertain" ? "held" : "completed",
         reasonCode: r.reasonCode, messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner),
         grantId: msg.grant_id, grantRevision: msg.grant_revision });

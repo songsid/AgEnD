@@ -641,7 +641,7 @@ export const SendToInstanceArgs = z.object({
   message: NonEmptyString.describe("The message to send to the target instance."),
   forwards: ForwardMessageIds,
   steer: z.boolean().optional().describe(
-    "Supplement the current turn. Omit for new tasks. Idle or unsupported targets receive it normally.",
+    "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
   ),
   request_kind: z.enum(["query", "task", "report", "update"]).optional().describe(
     "Message intent.",
@@ -694,7 +694,7 @@ export const DelegateTaskArgs = z.object({
   task: NonEmptyString.describe("Description of the task to perform."),
   forwards: ForwardMessageIds,
   steer: z.boolean().optional().describe(
-    "Supplement the current turn. Omit for new tasks. Idle or unsupported targets receive it normally.",
+    "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
   ),
   success_criteria: z.string().optional()
     .describe("How the recipient should judge if the task is complete."),

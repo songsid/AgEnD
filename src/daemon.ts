@@ -15369,6 +15369,8 @@ export class Daemon extends EventEmitter {
     admit();
     if(helperLaunch)this.requestContextHelper!.confirm(helperLaunch);
     this.writeWindowId(windowId);
+    // M-4087: the previous launch's CLI is gone now (respawned with -k, or a crashed pane): its files can go.
+    try { this.backend!.launchSpawned?.(); } catch (err) { this.logger.debug({ err }, "Clearing the previous launch's files failed"); }
 
     // Enable remain-on-exit to capture exit codes on crash
     await this.tmux!.setRemainOnExit().catch(err => {

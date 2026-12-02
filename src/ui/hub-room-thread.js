@@ -217,7 +217,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     if (!m || typeof m.id !== "string") continue;
     if (m.answerTo && m.acknowledgedByReaction === true) continue;
     const author = m.author || {}, kind = author.kind;
-    const policyLine = m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
+    const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
     if (policyLine && m.answerTo && !m.text) {
       out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
       continue;
@@ -511,7 +511,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     /** M-3596: the answer rows still without text (a 1:1 room's open question: working or queued), for its status line. */
     pendingAnswers() { return st.messages.filter((m) => m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")); },
     /** The same, as members ({ kind, name }) — what workingLine() words (the room assistant by its own name). */
-    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
+    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && !m.reasonCode && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
     /**
      * M-3127: add or take back my reaction on a message of this group room. The answer's reactions are drawn at once (the
      * stream's message.updated brings the same); a refusal leaves the message as it was → the client's answer.

@@ -117,8 +117,9 @@ export interface HubRepresentativeOptions {
   /** S-244: while an update barrier is up, a queued question stays queued. No begin lease and no input intent. */
   updateHeld?: () => boolean;
   sharingPolicyMissing?(exposureId: string): boolean;
-  policyWait?(messageId: string, exposureId: string, consentId: string): void;
+  policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt: number): void;
   endPolicyWait?(messageId: string): void;
+  policyReleased?(messageId: string, exposureId: string): void;
   /** attachments-v1 files: into the agent's inbox for a question, out of the agent's own paths for an answer. */
   files?: HubMemberFiles;
   audit(event: { action: string; result: "completed" | "held" | "denied"; messageId?: string; exposureId?: string; reasonCode?: string }, db: Database.Database): void;
@@ -237,8 +238,8 @@ export class HubRepresentativeExecution {
         }
         const id = randomUUID();
         const waiting = this.options.sharingPolicyMissing?.(local.exposure.id);
-        if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId);
         const admittedAt = this.now();
+        if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId, admittedAt);
         db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, waiting ? "policy-wait" : "queued", admittedAt, admittedAt);
         this.options.audit({ action: "representative.queued", result: "completed", messageId: q.identity.messageId, exposureId: local.exposure.id }, db);
@@ -301,20 +302,27 @@ export class HubRepresentativeExecution {
   private refreshPolicyWaits(): void {
     for (const row of this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state='policy-wait' ORDER BY at,rowid").all() as Row[]) {
       if (!this.currentFor(row)) { this.hold(row, "stale"); continue; }
-      if (this.now() >= row.at + SHARING_POLICY_WAIT_MS) {
-        this.options.db.transaction(() => {
-          this.options.journal.failBeforeInput(row.message_id);
-          this.setState(row, "released", ["policy-wait"], { reason: "sharing-policy-expired" });
-          this.options.endPolicyWait?.(row.message_id);
-        }).immediate();
-        this.pushReceipts();
-      } else if (!this.options.sharingPolicyMissing?.(row.exposure_id)) {
+      if (this.expirePolicyWait(row.message_id)) continue;
+      if (!this.options.sharingPolicyMissing?.(row.exposure_id)) {
         this.options.db.transaction(() => {
           this.setState(row, "queued", ["policy-wait"]);
           this.options.endPolicyWait?.(row.message_id);
         }).immediate();
+        this.options.policyReleased?.(row.message_id, row.exposure_id);
       }
     }
+  }
+  expirePolicyWait(messageId: string): boolean {
+    const row = this.row("message_id", messageId);
+    if (row?.state !== "policy-wait" || this.now() < (row.admitted_at ?? row.at) + SHARING_POLICY_WAIT_MS) return false;
+    // Raising the journal floor commits independently. A restart before local cleanup repeats only the terminal transition.
+    this.options.journal.failBeforeInput(messageId);
+    this.options.db.transaction(() => {
+      this.setState(row, "released", ["policy-wait"], { reason: "sharing-policy-expired" });
+      this.options.endPolicyWait?.(messageId);
+    }).immediate();
+    this.pushReceipts();
+    return true;
   }
   policyDeadline(messageId: string): number | null {
     const at = this.row("message_id", messageId)?.admitted_at;
@@ -332,6 +340,17 @@ export class HubRepresentativeExecution {
   private async dispatch(row: Row): Promise<void> {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
+    // Retries and recovered rows also enter here. Rebuild a required wait before touching the payload.
+    if (this.options.sharingPolicyMissing?.(row.exposure_id)) {
+      const admittedAt = row.admitted_at;
+      if (admittedAt === null) { this.hold(row, "uncertain"); return; }
+      this.options.db.transaction(() => {
+        if (this.setState(row, "policy-wait", ["queued"]))
+          this.options.policyWait?.(row.message_id, row.exposure_id, row.consent_id, admittedAt);
+      }).immediate();
+      this.expirePolicyWait(row.message_id);
+      return;
+    }
     const cid = `hub-${randomUUID()}`;
     if (!this.setState(row, "dispatching", ["queued"], { cid })) return;
     const question = this.question(row);
