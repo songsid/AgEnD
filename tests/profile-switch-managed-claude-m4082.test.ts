@@ -1,8 +1,8 @@
 /**
  * M-4082: a Claude profile whose CLI login file is ended but that has a verified saved setup-token or API key (the
  * managed credential vault) starts on that credential — the launcher binds it — so the profile-switch guard, Settings
- * and New agent treat it as signed in. A profile with neither, or with only an unverified / failed / subscription
- * record, is still refused. No token value is ever read back here.
+ * and New agent treat it as signed in, verified or not yet (only a run verifies it). A profile with neither, or with a
+ * credential whose last request failed, a removed or a subscription record, is still refused. No token value is ever read back here.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { outboundHandlers, type OutboundContext } from "../src/outbound-handlers.js";
 import { credentialProfileSignIn, credentialProfileStoreHome, signedOutCredentialProfile } from "../src/backend/credential-profile.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
-import { managedClaudeVerified } from "../src/claude-credential-launch.js";
+import { managedClaudeUsable } from "../src/claude-credential-launch.js";
 import { resolveCreateAccount } from "../src/create-host-account.js";
 import { switchClassicRoomProfile, type SettingsApiContext } from "../src/settings-api.js";
 
@@ -20,7 +20,7 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 const actor = { adapterId: "web", userId: "tester" };
 
 /** A data dir whose claude-code profile "han2" has an ENDED CLI login (as /logout leaves it) and, optionally, a vault record. */
-function home(vault: "none" | "verified" | "unverified" | "needs-replacement" | "subscription" | "removed" = "none", kind: "setup-token" | "api-key" = "setup-token") {
+function home(vault: "none" | "verified" | "unverified" | "unknown" | "needs-replacement" | "subscription" | "removed" = "none", kind: "setup-token" | "api-key" = "setup-token") {
   const dataDir = mkdtempSync(join(tmpdir(), "agend-m4082-")); dirs.push(dataDir);
   const store = credentialProfileStoreHome(dataDir, "claude-code", "han2");
   mkdirSync(store, { recursive: true });
@@ -29,8 +29,8 @@ function home(vault: "none" | "verified" | "unverified" | "needs-replacement" | 
     const v = new ClaudeCredentialVault(dataDir);
     try {
       const m = v.write("han2", 0, vault === "subscription" ? "subscription" : { kind, value: "sk-ant-oat01-" + "x".repeat(40) }, actor);
-      if (vault === "verified" || vault === "needs-replacement") {
-        v.observeRequest("han2", m.id, m.revision, kind, { at: 1, outcome: vault === "verified" ? "success" : "auth-error" });
+      if (vault === "verified" || vault === "needs-replacement" || vault === "unknown") {
+        v.observeRequest("han2", m.id, m.revision, kind, { at: 1, outcome: vault === "verified" ? "success" : vault === "unknown" ? "unknown" : "auth-error" });
       }
       if (vault === "removed") v.write("han2", m.revision, null, actor);
     } finally { v.close(); }
@@ -38,17 +38,21 @@ function home(vault: "none" | "verified" | "unverified" | "needs-replacement" | 
   return dataDir;
 }
 
+/** The vault's own state word for han2 (metadata only). */
+function stateOf(dataDir: string) { const v = new ClaudeCredentialVault(dataDir); try { return v.metadata("han2")?.state; } finally { v.close(); } }
+
 describe("credentialProfileSignIn / signedOutCredentialProfile", () => {
-  it("a verified saved setup-token or API key signs the profile in even though the CLI login file is ended", () => {
-    for (const kind of ["setup-token", "api-key"] as const) {
-      const dataDir = home("verified", kind);
-      expect(managedClaudeVerified(dataDir, "han2")).toBe(true);
+  it("a saved setup-token or API key — verified, not yet verified, or of unknown outcome — signs the profile in even though the CLI login file is ended", () => {
+    for (const [vault, kind] of [["verified", "setup-token"], ["verified", "api-key"], ["unverified", "setup-token"], ["unverified", "api-key"], ["unknown", "setup-token"]] as const) {
+      const dataDir = home(vault, kind);
+      expect(stateOf(dataDir), vault).toBe(vault === "unverified" ? "saved-unverified" : vault);
+      expect(managedClaudeUsable(dataDir, "han2")).toBe(true);
       expect(credentialProfileSignIn(dataDir, "claude-code", "han2")).toEqual({ state: "logged-in" });
       expect(signedOutCredentialProfile(dataDir, "claude-code", "han2")).toBeNull();
     }
   });
-  it("no vault, an unverified, failed, removed or subscription record: still signed out, with the login command", () => {
-    for (const vault of ["none", "unverified", "needs-replacement", "removed", "subscription"] as const) {
+  it("no vault, a failed (needs-replacement), removed or subscription record: still signed out, with the login command", () => {
+    for (const vault of ["none", "needs-replacement", "removed", "subscription"] as const) {
       const dataDir = home(vault);
       expect(credentialProfileSignIn(dataDir, "claude-code", "han2"), vault).toMatchObject({ state: "signed-out", loginCommand: expect.stringContaining("claude") });
       expect(signedOutCredentialProfile(dataDir, "claude-code", "han2"), vault).toMatchObject({ loginCommand: expect.any(String) });
@@ -64,14 +68,14 @@ describe("credentialProfileSignIn / signedOutCredentialProfile", () => {
   it("an unreadable vault is not a sign-in", () => {
     const dataDir = home("none");
     mkdirSync(join(dataDir, "credential-vault"), { recursive: true }); // a vault directory without its database: unavailable
-    expect(managedClaudeVerified(dataDir, "han2")).toBe(false);
+    expect(managedClaudeUsable(dataDir, "han2")).toBe(false);
     expect(signedOutCredentialProfile(dataDir, "claude-code", "han2")).not.toBeNull();
   });
 });
 
 describe("New agent and Settings go by the same answer", () => {
   it("New agent creates on the profile with a verified saved credential and refuses one without", () => {
-    expect(resolveCreateAccount(home("verified"), { credentialProfile: "han2" }, "claude-code"))
+    expect(resolveCreateAccount(home("unverified"), { credentialProfile: "han2" }, "claude-code"))
       .toEqual({ ok: true, backendOptions: { "claude-code": { credential_profile: "han2" } } });
     expect(resolveCreateAccount(home("none"), { credentialProfile: "han2" }, "claude-code"))
       .toMatchObject({ ok: false, status: 409, code: "credential_profile_signed_out", profile: "han2" });
@@ -99,15 +103,17 @@ describe("update_instance_config's profile-switch guard", () => {
       (r, e) => { result = r; error = e; }, {} as never);
     return { result, error, instance, saveFleetConfig };
   }
-  it("passes for a profile with only a verified saved setup-token", async () => {
-    const s = await switchTo(home("verified"));
-    expect(s.error).toBeUndefined();
-    expect(s.result).toMatchObject({ success: true });
-    expect(s.instance.backend_options).toEqual({ "claude-code": { credential_profile: "han2" } });
-    expect(s.saveFleetConfig).toHaveBeenCalledOnce();
+  it("passes for a profile with only a saved setup-token, verified or not yet (a freshly saved token is not a dead end)", async () => {
+    for (const vault of ["verified", "unverified"] as const) {
+      const s = await switchTo(home(vault));
+      expect(s.error, vault).toBeUndefined();
+      expect(s.result, vault).toMatchObject({ success: true });
+      expect(s.instance.backend_options, vault).toEqual({ "claude-code": { credential_profile: "han2" } });
+      expect(s.saveFleetConfig, vault).toHaveBeenCalledOnce();
+    }
   });
-  it("still refuses a profile with neither a CLI login nor a verified saved credential, and rolls back", async () => {
-    for (const vault of ["none", "unverified", "needs-replacement"] as const) {
+  it("still refuses a profile with neither a CLI login nor a usable saved credential, and rolls back", async () => {
+    for (const vault of ["none", "needs-replacement", "removed", "subscription"] as const) {
       const s = await switchTo(home(vault));
       expect(s.error, vault).toContain('credential profile "han2" has no claude-code login yet');
       expect(s.instance.backend_options, vault).toBeUndefined();

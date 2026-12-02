@@ -1769,7 +1769,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   if ((profileSwitched || backendSwitched) && profileAfter) {
     // The same root the launcher resolves the profile under, so the store this
     // probes is the store the CLI will be pointed at.
-    // M-4082: a profile signed in by a verified saved setup-token or API key is signed in, as the launcher uses it.
+    // M-4082: a profile with a saved setup-token or API key (not one that last failed) is signed in, as the launcher uses it.
     const login = credentialProfileSignIn(ctx.dataDir, backendAfter, profileAfter);
     if (login.state === "signed-out") {
       rollback();

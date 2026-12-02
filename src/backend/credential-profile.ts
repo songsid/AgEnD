@@ -28,7 +28,7 @@ import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSyn
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { hostFacts, hostIds } from "../cli-registry.js";
-import { managedClaudeVerified } from "../claude-credential-launch.js";
+import { managedClaudeUsable } from "../claude-credential-launch.js";
 import { antigravityStoreHasLogin } from "../antigravity-store.js";
 import { kiroStoreHasLogin } from "./kiro-auth-store.js";
 
@@ -629,12 +629,12 @@ export function credentialProfileLogin(
 }
 
 /**
- * M-4082: the login a switch or a picker should go by — the CLI's own login, or for claude-code a verified managed
- * credential (setup-token or API key) the launcher would start on even when the CLI's login file is ended.
+ * M-4082: the login a switch or a picker should go by — the CLI's own login, or for claude-code a saved managed
+ * credential (setup-token or API key, not one that last failed) the launcher would start on even when the CLI's login file is ended.
  */
 export function credentialProfileSignIn(dataDir: string, backendName: string, profile: string): CredentialProfileLogin {
   const login = credentialProfileLogin(dataDir, backendName, profile);
-  if (login.state === "signed-out" && backendName === "claude-code" && managedClaudeVerified(dataDir, profile)) return { state: "logged-in" };
+  if (login.state === "signed-out" && backendName === "claude-code" && managedClaudeUsable(dataDir, profile)) return { state: "logged-in" };
   return login;
 }
 
