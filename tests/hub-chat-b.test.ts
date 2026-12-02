@@ -298,6 +298,17 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     expect((await rig.call(reader, "POST", `/hub/v1/rooms/${R1}/messages`, { idempotencyKey: randomUUID(), text: "Again?" })).status).toBe(200);
     expect(rig.db.prepare("SELECT grant_id FROM hub_messages WHERE id=?").get(oldQuestion.id).grant_id).toBe(oldGrant);
   });
+  it("folds a pre-upgrade closed chat behind the open chat for the same asker and exposure without changing stored history", async () => {
+    const archived = randomUUID();
+    const previous = rig.db.prepare("SELECT grant_id FROM hub_messages WHERE room_id=? ORDER BY sequence LIMIT 1").get(R1);
+    rig.db.prepare(`INSERT INTO hub_rooms(id,asker,exposure_id,owner_at_creation,grant_id,state,created_at)
+      SELECT ?,asker,exposure_id,owner_at_creation,?,'closed',created_at-1 FROM hub_rooms WHERE id=?`).run(archived, previous.grant_id, R1);
+    const reader = await rig.signIn("alex");
+    for (const path of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
+      expect((await rig.call(reader, "GET", path)).json.rooms.map((r: any) => r.id)).toEqual([R1]);
+    }
+    expect(rig.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(archived)).toEqual({ state: "closed" });
+  });
 });
 it("M-3639: raw standalone entry maps to one agent message without an invented user question",()=>{
  const messages=S.hubEntryToMessages({ownPost:true,messageId:"direct-post",sequence:2,answer:"An update",receipt:{stage:"answered",at:1}}, {id:"room",exposureName:"Demo agent"},{me:"Demo reader"});

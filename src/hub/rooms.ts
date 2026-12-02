@@ -3,7 +3,7 @@ import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClo
 /**
  * AgEnD Hub P1, slice 3: one-asker/one-exposure rooms and the Hub's half of durable delivery (hub.md §2, §5 HubRooms).
  *
- * - A room is keyed by its immutable asker, exposure and grant. It has no shared audience and inherits no history.
+ * - A direct room keeps its asker and exposure. An owner may reopen it under a fresh person grant; each question keeps its original grant.
  * - `ask` commits the question (an encrypted content ref, never the text) with its audit before answering "queued".
  *   A repeat of the same idempotency key with the same text returns the same message; different text is a conflict.
  * - Questions go to the member over the current link once it has reconciled. Each send carries a freshly signed
@@ -260,7 +260,10 @@ export class HubRoomsService {
       }
       return fresh ? [this.roomListItem(fresh, this.featuresOf(fresh.fleet_id))] : [];
     }), { assertCurrent() { askerPermit.assertCurrent(); subjectProof.assertCurrent(); } });
-    return { rooms, grantProof: subjectProof };
+    // Fold only after projecting access: a held conversation cannot displace a closed one.
+    // The query is scoped to this asker and orders active rows before closed rows.
+    const openExposures = new Set(rooms.filter(room => room.state === "active").map(room => room.exposureId));
+    return { rooms: rooms.filter(room => room.state !== "closed" || !openExposures.has(room.exposureId)), grantProof: subjectProof };
   }
 
   /**
