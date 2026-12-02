@@ -37,7 +37,8 @@ register("requestContextControl", {
     notRunning: "Not running: {0}. Start it, or stop it.", paused: "Paused: {0}. Wake it, or stop it.",
     crashed: "Stopped unexpectedly: {0}. Start it again, or stop it.",
     unconfirmedEnd: "{0}: the end of its last conversation hasn't been confirmed for a while. Restarting it ends a turn that may still be running; nothing is resent.",
-    "agent-wake": "Wake {0}", "agent-start": "Start {0}", "agent-restart": "Restart {0}", "agent-stop": "Stop {0}",
+    "agent-wake": "Wake", "agent-start": "Start", "agent-restart": "Restart", "agent-stop": "Stop",
+    "agent-wake-name": "Wake {0}", "agent-start-name": "Start {0}", "agent-restart-name": "Restart {0}", "agent-stop-name": "Stop {0}",
     agentStopTitle: "Stop {0}?", agentStopBody: "It stays stopped until someone starts it, and turning this on no longer waits for it.",
     agentRestartTitle: "Restart {0}?", agentRestartBody: "A turn that may still be running is ended. Its conversation is kept, and nothing is resent.",
     agentFailed: "That didn't work: {0}", floor: "You can no longer downgrade to older AgEnD versions.",
@@ -83,7 +84,8 @@ register("requestContextControl", {
     notRunning: "未在執行：{0}（請啟動它，或把它停止）。", paused: "已暫停：{0}（可喚醒，或停止）。",
     crashed: "意外停止：{0}（可再次啟動，或停止）。",
     unconfirmedEnd: "{0}：上一段對話已有一段時間無法確認是否結束。重新啟動會結束可能仍在進行的對話，不會重送任何訊息。",
-    "agent-wake": "喚醒 {0}", "agent-start": "啟動 {0}", "agent-restart": "重新啟動 {0}", "agent-stop": "停止 {0}",
+    "agent-wake": "喚醒", "agent-start": "啟動", "agent-restart": "重新啟動", "agent-stop": "停止",
+    "agent-wake-name": "喚醒 {0}", "agent-start-name": "啟動 {0}", "agent-restart-name": "重新啟動 {0}", "agent-stop-name": "停止 {0}",
     agentStopTitle: "停止 {0}？", agentStopBody: "它會保持停止，直到有人再啟動它；開啟時也不會再等它。",
     agentRestartTitle: "重新啟動 {0}？", agentRestartBody: "可能仍在進行的對話會被結束。對話紀錄會保留，不會重送任何訊息。",
     agentFailed: "沒有成功：{0}", floor: "已不能再降回舊版 AgEnD。",
@@ -160,7 +162,7 @@ const AGENT_ACTION_CONFIRM = { stop: ["agentStopTitle", "agentStopBody"], restar
 async function runAgentAction(agent, action) {
   const confirm = AGENT_ACTION_CONFIRM[action];
   if (confirm && !await confirmDialog({ title: requestContextControlText(confirm[0], agent.label), message: requestContextControlText(confirm[1]),
-    confirmLabel: requestContextControlText(`agent-${action}`, agent.label), danger: true })) return false;
+    confirmLabel: requestContextControlText(`agent-${action}`), danger: true })) return false;
   const url = action === "wake" ? `/api/settings/instances/${encodeURIComponent(agent.id)}/wake` : `/ui/${action}/${encodeURIComponent(agent.id)}`;
   let body = {};
   try {
@@ -212,7 +214,8 @@ export function RequestContextBlocked({ state, onCheck, onResolve, busy = false,
     ${listed.map(blocker => html`<div key=${blocker.id}>${(rowsOf(blocker).length ? requestContextBusyLines(blocker, { rows: true }) : requestContextBlockerLines(blocker)).map(line => html`<p>${line}</p>`)}
       ${rowsOf(blocker).length ? html`<ul class="request-context-uncertain-list request-context-agent-list">${rowsOf(blocker).map(agent => html`<li key=${agent.id}><span>${requestContextAgentLine(agent)}</span>
         ${canAcknowledge ? html`<span class="request-context-agent-buttons">${agent.actions.map(action => html`<button type="button" key=${action} class=${`btn btn-sm ${action === "stop" || action === "restart" ? "btn-danger" : ""}`}
-          disabled=${busy || !!acting} onClick=${() => act({ agent, action })}>${requestContextControlText(`agent-${action}`, agent.label)}</button>`)}</span>` : null}</li>`)}</ul>` : null}
+          aria-label=${requestContextControlText(`agent-${action}-name`, agent.label)}
+          disabled=${busy || !!acting} onClick=${() => act({ agent, action })}>${requestContextControlText(`agent-${action}`)}</button>`)}</span>` : null}</li>`)}</ul>` : null}
       ${blocker.action === "stop-waiting" ? html`<p>${requestContextControlText("waitBody")}</p>` : null}</div>`)}
     ${groups.length ? html`<div class="request-context-uncertain"><p>${requestContextControlText("uncertainIntro")}</p>
       ${all && canAcknowledge ? html`<div class="request-context-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => onResolve(all)}>${requestContextControlText("acknowledgeAll", all.count)}</button></div>` : null}

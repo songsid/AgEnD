@@ -102,6 +102,8 @@ try{
     for(const label of [en(c,"Wake Ember","喚醒 Ember"),en(c,"Stop Ember","停止 Ember"),en(c,"Start Flint","啟動 Flint"),en(c,"Stop Flint","停止 Flint"),en(c,"Restart Harbor","重新啟動 Harbor")])
      check(`${tag}: ${label}`,await card.getByRole("button",{name:label,exact:true}).count()===1);
     check(`${tag}: no button for the agent that is replying`,await card.getByRole("button",{name:/Atlas/}).count()===0);
+    const shown=await card.locator(".request-context-agent-list button").evaluateAll((els:any[])=>els.map(e=>e.textContent.trim()));
+    check(`${tag}: the buttons show the verb only (user 12/2)`,JSON.stringify(shown)===JSON.stringify(c.lang==="en"?["Wake","Stop","Start","Stop","Restart"]:["喚醒","停止","啟動","停止","重新啟動"]));
    }
    const cut=await card.evaluate((root:any)=>{const box=root.getBoundingClientRect(),vw=document.documentElement.clientWidth;
     return [...root.querySelectorAll("p,li,span,button,a")].filter((el:any)=>{const r=el.getBoundingClientRect();return r.width>0&&(r.right>box.right+0.5||r.right>vw+0.5);}).map((el:any)=>el.textContent.trim().slice(0,60));});

@@ -112,13 +112,23 @@ describe("M-3965: the card's lines and buttons",()=>{
   expect(p.root.querySelectorAll(".request-context-agent-list > li").length).toBe(3);   // the lines stay; only the buttons go
   await p.unmount();
   await p.mount(h(RequestContextBlocked,{state:state(true),onCheck:()=>{},onResolve:()=>{}}));
-  expect([...p.root.querySelectorAll("button")].map((b:any)=>b.textContent.trim())).toEqual(["Wake Napper","Stop Napper","Start Fallen","Stop Fallen","Restart Stale","Check again"]);
+  // The user (12/2): the visible label is the verb only; the agent's name stays on its row and in each button's accessible name.
+  expect([...p.root.querySelectorAll("button")].map((b:any)=>b.textContent.trim())).toEqual(["Wake","Stop","Start","Stop","Restart","Check again"]);
+  expect([...p.root.querySelectorAll(".request-context-agent-list button")].map((b:any)=>b.getAttribute("aria-label"))).toEqual(["Wake Napper","Stop Napper","Start Fallen","Stop Fallen","Restart Stale"]);
   // Each agent's buttons sit on its own row, beside its own line; the agent still replying stays in the shared line.
   expect([...p.root.querySelectorAll(".request-context-agent-list > li")].map((li:any)=>[li.querySelector("span").textContent,[...li.querySelectorAll("button")].map((b:any)=>b.textContent.trim())])).toEqual([
-   ["Paused: Napper. Wake it, or stop it.",["Wake Napper","Stop Napper"]],["Stopped unexpectedly: Fallen. Start it again, or stop it.",["Start Fallen","Stop Fallen"]],
-   ["Stale: the end of its last conversation hasn't been confirmed for a while. Restarting it ends a turn that may still be running; nothing is resent.",["Restart Stale"]]]);
+   ["Paused: Napper. Wake it, or stop it.",["Wake","Stop"]],["Stopped unexpectedly: Fallen. Start it again, or stop it.",["Start","Stop"]],
+   ["Stale: the end of its last conversation hasn't been confirmed for a while. Restarting it ends a turn that may still be running; nothing is resent.",["Restart"]]]);
   expect([...p.root.querySelectorAll(".request-context-blocked > div > p")].map((n:any)=>n.textContent)).toEqual(["Finish the current work for these agents first: Lead (working on a reply). Wait for them to finish, or restart an agent that stays busy."]);
   await p.unmount();
+ });
+ it("zh-TW: the buttons say only the verb, in the UI's own words; the name stays in the accessible name",async()=>{
+  setLang("zh-TW");const p=page();
+  await p.mount(h(RequestContextBlocked,{state:state(true),onCheck:()=>{},onResolve:()=>{}}));
+  const buttons=[...p.root.querySelectorAll(".request-context-agent-list button")] as any[];
+  expect(buttons.map(b=>b.textContent.trim())).toEqual(["喚醒","停止","啟動","停止","重新啟動"]);
+  expect(buttons.map(b=>b.getAttribute("aria-label"))).toEqual(["喚醒 Napper","停止 Napper","啟動 Fallen","停止 Fallen","重新啟動 Stale"]);
+  await p.unmount();setLang("en");
  });
  it("Wake calls the existing wake route at once; Stop and Restart ask first, saying what they end, then call the existing route and check again",async()=>{
   setLang("en");const calls:string[]=[],asked:any[]=[];let answer=false;
@@ -128,11 +138,11 @@ describe("M-3965: the card's lines and buttons",()=>{
   const check=vi.fn();const p=page();
   vi.stubGlobal("confirm",()=>answer);   // after page(): its DOM installs its own
   await p.mount(h(RequestContextBlocked,{state:state(true),onCheck:check,onResolve:()=>{}}));
-  const press=async(label:string)=>{([...p.root.querySelectorAll("button")].find((b:any)=>b.textContent.trim()===label) as any).click();await flush();};
+  const press=async(label:string)=>{([...p.root.querySelectorAll("button")].find((b:any)=>b.getAttribute("aria-label")===label) as any).click();await flush();};
   await press("Wake Napper");
   expect(asked).toEqual([]);expect(calls).toEqual(["POST /api/settings/instances/napper/wake"]);expect(check).toHaveBeenCalledTimes(1);
   await press("Restart Stale");
-  expect(asked.map(q=>[q.title,q.message,q.confirmLabel,q.danger])).toEqual([["Restart Stale?","A turn that may still be running is ended. Its conversation is kept, and nothing is resent.","Restart Stale",true]]);
+  expect(asked.map(q=>[q.title,q.message,q.confirmLabel,q.danger])).toEqual([["Restart Stale?","A turn that may still be running is ended. Its conversation is kept, and nothing is resent.","Restart",true]]);   // the name stays in the title
   expect(calls).toHaveLength(1);expect(check).toHaveBeenCalledTimes(1);   // a No changes nothing
   answer=true;await press("Stop Fallen");
   expect(asked.at(-1).title).toBe("Stop Fallen?");
