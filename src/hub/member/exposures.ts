@@ -12,6 +12,7 @@
  *   out, which the Hub's receiveSnapshot reads as withdrawn. Never staged rows, never instance inventory.
  * No file opening or migration on import; composition (S5) supplies the DB, floor, audit and the views registry.
  */
+import { checkedSharingPolicy, migrateSharingPolicies, readPolicyHold, readSharingPolicy, type HubSharingPolicy, type HubSharingPolicyInput } from "./sharing-policy.js";
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { canonicalArguments } from "../identity.js";
@@ -29,10 +30,11 @@ export const HUB_EXPOSURE_MAX = 64;
 
 export const HUB_EXPOSURE_MIGRATION: HubMigration = {
   component: "s3c-exposures",
-  version: 1,
+  version: 2,
   up(db) {
     db.exec(`CREATE TABLE IF NOT EXISTS hub_exposure_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS hub_exposures(id TEXT PRIMARY KEY, agent TEXT UNIQUE NOT NULL, committed TEXT, staged TEXT);`);
+    migrateSharingPolicies(db);
   },
 };
 
@@ -153,6 +155,42 @@ export class HubExposureStore {
     });
   }
 
+  sharingPolicy(agent: string) {
+    this.check();
+    const local = parse(this.rowOf(agent)?.committed ?? null);
+    return local?.providerId === HUB_AGENT_MODE && local.exposure.state === "published"
+      ? readSharingPolicy(this.database, local.exposure.id, local.consentId) : null;
+  }
+  sharingPolicyHold(agent: string) {
+    const share = this.sharingPolicy(agent);
+    return share && !share.legacy && !share.policy
+      ? readPolicyHold(this.database, agent, share.exposureId, share.consentId, (this.options.now ?? Date.now)()) : null;
+  }
+  sharingPolicyHolds() {
+    return this.list().flatMap(({ agent }) => this.sharingPolicyHold(agent) ?? []);
+  }
+  saveSharingPolicy(input: HubSharingPolicyInput, savedBy: HubSharingPolicy["savedBy"], assertCurrent: () => void) {
+    return this.change("exposure.sharing-policy-saved", input.exposureId, () => {
+      assertCurrent();
+      const share = this.sharingPolicy(input.agent);
+      if (!share || share.exposureId !== input.exposureId || share.consentId !== input.consentId
+        || (share.policy?.version ?? 0) !== input.expectedVersion) throw new HubExposureRefusal("conflict");
+      const value = checkedSharingPolicy(input, savedBy, (this.options.now ?? Date.now)());
+      this.database.prepare("UPDATE hub_sharing_policies SET legacy=0,notice=0,policy=? WHERE exposure_id=?").run(JSON.stringify(value), share.exposureId);
+      assertCurrent();
+      return value;
+    });
+  }
+  sharingPolicyNotice(): boolean {
+    this.check();
+    return !!this.database.prepare("SELECT 1 FROM hub_sharing_policies WHERE notice=1 LIMIT 1").get();
+  }
+  acknowledgeSharingPolicyNotice(): void {
+    if (this.sharingPolicyNotice()) this.change("exposure.sharing-policy-notice-seen", undefined, () => {
+      this.database.prepare("UPDATE hub_sharing_policies SET notice=0 WHERE notice=1").run();
+    });
+  }
+
   // ── Readers (unchanged signatures for S1 and S4) ──
   /** S1 admission: the COMMITTED exposure only (a staged candidate is never visible; a withdrawn one says so). */
   exposure(id: string): HubExposure | null {
@@ -222,6 +260,9 @@ export class HubExposureStore {
       if (!(committed && committed.exposure.state === "published") && this.published() >= HUB_EXPOSURE_MAX) throw new HubExposureRefusal("limit");
       const published: HubLocalExposure = { ...candidate, exposure: { ...candidate.exposure, state: "published" } };
       this.database.prepare("UPDATE hub_exposures SET committed=?, staged=NULL WHERE id=?").run(JSON.stringify(published), id);
+      if (published.providerId === HUB_AGENT_MODE) {
+        this.database.prepare("INSERT OR IGNORE INTO hub_sharing_policies(exposure_id,legacy,notice) VALUES(?,0,0)").run(id);
+      }
       this.committed(receipt, published);
       return published;
     }, receipt);
@@ -245,6 +286,8 @@ export class HubExposureStore {
       if (!committed || committed.exposure.revision !== expectedRevision || committed.exposure.state === "withdrawn") throw new HubExposureRefusal("conflict");
       const out: HubLocalExposure = { ...committed, exposure: { ...committed.exposure, revision: committed.exposure.revision + 1, state: "withdrawn" } };
       this.database.prepare("UPDATE hub_exposures SET committed=?, staged=NULL WHERE id=?").run(JSON.stringify(out), id);
+      this.database.prepare("DELETE FROM hub_sharing_policies WHERE exposure_id=?").run(id);
+      this.database.prepare("DELETE FROM hub_sharing_waits WHERE exposure_id=?").run(id);
       this.committed(receipt, out);
       return out;
     }, receipt);

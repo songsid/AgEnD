@@ -20,7 +20,7 @@ export interface HubExposureView {
   agent: string; display: string; kind?: "classic-room"; exposureId: string | null; revision: number;
   state: "published" | "withdrawn" | "frozen"; policy: { dataView: string; tools: string[] } | null;
   enforceable: boolean; reason?: string;
-  contactLimit?: boolean; contactLimitNotice?: boolean;
+  contactLimit?: boolean; contactLimitNotice?: boolean; sharingPolicyNotice?: boolean;
   /** What the owner can share for this agent: the agent itself (one "agent" entry) and no Hub tools. */
   choices: { dataViews: Array<{ id: string; label: string }>; tools: Array<{ name: string; label: string }> };
   /** A publish waiting for the owner's Settings confirmation (the confirmation layer's), or null. */
@@ -31,6 +31,11 @@ export interface HubMemberAgent { name: string; display: string; kind?: "classic
 export interface HubPublishInput { agent: string; dataViewId: string; tools: string[]; expectedRevision: number; contactLimit?: boolean }
 export interface HubMemberExposureApi {
   list(): HubExposureView[];
+  sharingPolicy?: HubExposureStore["sharingPolicy"];
+  sharingPolicyHolds?: HubExposureStore["sharingPolicyHolds"];
+  sharingPolicyHold?: HubExposureStore["sharingPolicyHold"];
+  saveSharingPolicy?: HubExposureStore["saveSharingPolicy"];
+  acknowledgeSharingPolicyNotice?(): void;
   acknowledgeContactLimitNotice?(): void;
   /** The confirmation's summary for a publish (checked: a refusal throws HubExposureRefusal). */
   preview(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
@@ -52,6 +57,7 @@ export function publishInput(raw: unknown): HubPublishInput {
 
 export function createHubMemberExposureApi(deps: {
   store: HubExposureStore;
+  policySaved?(): void;
   /** This fleet's configured agents that normal delivery accepts (never the Hub's inventory, never the Hub daemon). */
   agents(): HubMemberAgent[];
   /** S1: after a commit, the snapshot to the Hub (pending). */
@@ -85,6 +91,7 @@ export function createHubMemberExposureApi(deps: {
     const reason = legacy ? "republish_required" : lapsed ? "share_lapsed" : !deps.readinessCandidate ? "delivery_unavailable"
       : e?.state === "published" && deps.refused?.() ? "hub_refused" : null;
     return { agent: a.name, display: a.display, ...(a.kind?{kind:a.kind}:{}), exposureId: e?.id ?? null, revision: e?.revision ?? 0, state: e?.state ?? "withdrawn",
+      sharingPolicyNotice: deps.store.sharingPolicyNotice?.() || undefined,
       contactLimit: c?.contactLimit !== false, contactLimitNotice: deps.store.contactLimitNotice?.() ?? false,
       policy: e && e.state !== "withdrawn" ? { dataView: e.dataViewId, tools: [...e.allowedTools] } : null,
       enforceable: !reason || reason === "hub_refused", ...(reason ? { reason } : {}),
@@ -100,6 +107,15 @@ export function createHubMemberExposureApi(deps: {
   };
   return {
     list: () => deps.agents().map(viewOf),
+    sharingPolicy: agent => deps.store.sharingPolicy(agent),
+    sharingPolicyHolds: () => deps.store.sharingPolicyHolds(),
+    sharingPolicyHold: agent => deps.store.sharingPolicyHold(agent),
+    saveSharingPolicy(input, actor, current) {
+      const policy = deps.store.saveSharingPolicy(input, actor, current);
+      deps.policySaved?.();
+      return policy;
+    },
+    acknowledgeSharingPolicyNotice: () => deps.store.acknowledgeSharingPolicyNotice(),
     acknowledgeContactLimitNotice: () => deps.store.acknowledgeContactLimitNotice(),
     preview(raw) {
       const { input, a } = checked(raw);
