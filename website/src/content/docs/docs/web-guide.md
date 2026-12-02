@@ -32,7 +32,7 @@ If the browser does not open (a server, or WSL without one), use the page and co
 The dashboard listens only on the AgEnD computer (`127.0.0.1`), so a phone cannot open the 💻 link. **🌐 Other device (temporary public)** opens a temporary public link through Cloudflare:
 
 - Nothing is exposed until you press it. With your own domain and **Reopen the public link when AgEnD starts** on, it also reopens by itself after a restart.
-- Cloudflare handles the TLS and can see the traffic. The link opens the sign-in page, and **what someone can do depends on how they sign in**: a fleet admin gets the dashboard's admin tools, including terminals, files and settings, except a few that stay on the AgEnD computer; a guest (only while guest sign-in is on) gets only the chats guest access allows. Do not forward the link or the code.
+- Cloudflare handles the TLS and can see the traffic. The link opens the sign-in page, and **what someone can do depends on how they sign in**: a fleet admin gets the dashboard's admin tools, including terminals, files and settings, except a few that stay on the AgEnD computer or need the dashboard's own address; a guest (only while guest sign-in is on) gets only the chats guest access allows. Do not forward the link or the code.
 - The link closes by itself after **2 hours** (Settings can set 1–480 minutes). With your own domain (a named Cloudflare tunnel, `web.public_link.hostname`), the address stays the same every time, and the link can last up to 7 days or until you close it. Close it sooner with **Close public link** in your private message or in a new `/web` menu, or with `/web revoke`.
 - Every sign-in through it is announced in General.
 
