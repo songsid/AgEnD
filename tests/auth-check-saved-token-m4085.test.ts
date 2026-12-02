@@ -37,13 +37,13 @@ function save(profile: string | null, state: Saved) {
     if (state === "removed") v.write(profile, m.revision, null, actor);
   } finally { v.close(); }
 }
-/** One claude-code agent on profile Han2; the CLI's own login probe always says signed out (as on the live Han2). */
+/** One claude-code agent on profile work; the CLI's own login probe always says signed out (as on a real setup-token profile). */
 function rig() {
   const probes: unknown[] = [];
   setAuthCheckRunnerForTests(async (_argv, _ms, env) => { probes.push(env); return { code: 0, output: '{"loggedIn": false}' }; });
   const notifyInstanceTopic = vi.fn();
   const ctx = {
-    fleetConfig: { instances: { dev1: { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "Han2" } } } }, defaults: {} },
+    fleetConfig: { instances: { agent: { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "work" } } } }, defaults: {} },
     logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: null, isPlannedRestart: () => false,
     notifyInstanceTopic, offerBackendLogin: vi.fn(async () => {}), webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {},
     restartSingleInstance: async () => {}, getInstanceDir: (n: string) => `/nonexistent/${n}`,
@@ -51,16 +51,16 @@ function rig() {
   } as unknown as LifecycleContext;
   const lc = new InstanceLifecycle(ctx);
   const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn(), clearSuspectedAuthFailure: vi.fn(() => true), confirmAuthFailure: vi.fn() });
-  lc.attachIncidentHandlers("dev1", daemon as any); lc.daemons.set("dev1", daemon as any);
+  lc.attachIncidentHandlers("agent", daemon as any); lc.daemons.set("agent", daemon as any);
   // The pane matched "Login expired | Not logged in | Please run /login" (the real pattern's pty_error).
-  const paneAuthText = () => daemon.emit("pty_error", { name: "dev1", type: "auth_error", action: "pause", message: "Claude login expired — needs re-login (/login)" });
+  const paneAuthText = () => daemon.emit("pty_error", { name: "agent", type: "auth_error", action: "pause", message: "Claude login expired — needs re-login (/login)" });
   return { lc, daemon, probes, notifyInstanceTopic, paneAuthText };
 }
 const settle = () => new Promise(res => setTimeout(res, 30));
 
 describe("M-4085: the auth check on a saved-token Claude profile answers from the vault", () => {
   it.each(["unverified", "verified", "unknown"] as const)("a %s saved token: pane auth text neither pauses nor alerts, and the CLI login is not asked", async state => {
-    save("Han2", state);
+    save("work", state);
     const r = rig(); r.paneAuthText(); await settle();
     expect(r.daemon.clearSuspectedAuthFailure).toHaveBeenCalled();
     expect(r.daemon.requestPauseWhenIdle).not.toHaveBeenCalled();
@@ -69,33 +69,33 @@ describe("M-4085: the auth check on a saved-token Claude profile answers from th
     expect(r.probes).toEqual([]);
   });
   it("a token whose last request was refused (needs-replacement) is still an auth failure: alert and pause", async () => {
-    save("Han2", "needs-replacement");
+    save("work", "needs-replacement");
     const r = rig(); r.paneAuthText();
     await vi.waitFor(() => expect(r.notifyInstanceTopic).toHaveBeenCalled());
     await vi.waitFor(() => expect(r.daemon.requestPauseWhenIdle).toHaveBeenCalled());
     expect(r.daemon.confirmAuthFailure).toHaveBeenCalled();
     expect(r.probes).toEqual([]);
-    expect(await r.lc.verifyBackendAuth("claude-code", "Han2")).toBe("invalid");
+    expect(await r.lc.verifyBackendAuth("claude-code", "work")).toBe("invalid");
   });
   it.each(["none", "removed", "subscription"] as const)("no saved token (%s): the CLI login is asked as before (here: ended → alert and pause)", async state => {
-    save("Han2", state);
+    save("work", state);
     const r = rig(); r.paneAuthText();
     await vi.waitFor(() => expect(r.daemon.requestPauseWhenIdle).toHaveBeenCalled());
     expect(r.probes).toHaveLength(1);
   });
   it("the vault is read each time, not cached: a token refused after a valid answer turns invalid", async () => {
-    save("Han2", "verified");
+    save("work", "verified");
     const r = rig();
-    expect(await r.lc.verifyBackendAuth("claude-code", "Han2")).toBe("valid");
+    expect(await r.lc.verifyBackendAuth("claude-code", "work")).toBe("valid");
     const v = new ClaudeCredentialVault(agendHome);
-    try { const m = v.metadata("Han2")!; v.observeRequest("Han2", m.id, m.revision, "setup-token", { at: 2, outcome: "auth-error" }); } finally { v.close(); }
-    expect(await r.lc.verifyBackendAuth("claude-code", "Han2")).toBe("invalid");
+    try { const m = v.metadata("work")!; v.observeRequest("work", m.id, m.revision, "setup-token", { at: 2, outcome: "auth-error" }); } finally { v.close(); }
+    expect(await r.lc.verifyBackendAuth("claude-code", "work")).toBe("invalid");
   });
   it("the default login (no profile) follows its own saved token too; other backends are untouched", async () => {
     save(null, "unverified");
     const r = rig();
     expect(await r.lc.verifyBackendAuth("claude-code", null)).toBe("valid");
-    expect(managedClaudeAuthVerdict(agendHome, "Han2")).toBeNull();
+    expect(managedClaudeAuthVerdict(agendHome, "work")).toBeNull();
     expect(r.probes).toHaveLength(0);
     await r.lc.verifyBackendAuth("codex", null);
     expect(r.probes, "codex still asks its own CLI").toHaveLength(1);
