@@ -19,8 +19,15 @@ import { retireSystemCopy } from "../src/update-install.js";
 import { setLocale } from "../src/locale.js";
 
 const roots:string[]=[];
+const managers: { parkedNoticesStore?: { dispose(): Promise<void> } }[] = [];
 beforeEach(()=>{setLocale("en");vi.useFakeTimers();vi.setSystemTime(1_000_000);});
-afterEach(()=>{vi.useRealTimers();for(const dir of roots.splice(0)) fs.rmSync(dir,{recursive:true,force:true});});
+afterEach(async () => {
+ vi.useRealTimers();
+ // finishStartup starts the real parked-notice sweep in the background.
+ // Drain its writer before removing the Fleet data directory that this fixture owns.
+ for (const fm of managers.splice(0)) await fm.parkedNoticesStore?.dispose();
+ for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
 const WARNING="cleanup owed",COMMAND="sudo '/inert/npm' uninstall -g @songsid/agend";
 function deferred(){let resolve!:()=>void;const promise=new Promise<void>(r=>resolve=r);return {promise,resolve};}
 function scratch(){const dir=fs.mkdtempSync(join(tmpdir(),"agend-1737-"));roots.push(dir);return dir;}
@@ -34,6 +41,7 @@ function inertManager(dataDir:string, editMessage:any){
  lifecycle:{isPaused:()=>false,daemons:new Map([["one",{}],["two",{}]])},findGeneralInstance:()=>null,tipsEnabled:()=>false,
  updateCleanupWatch:null,updateProgressTimer:null,updateProgressEditRunning:false,lastUpdateProgressText:null,updateCompletionTipText:null,
  sendFleetStartCompletionFallback:async(_chat:string,text:string)=>{await adapter.sendText("c",text);return true;}});
+ managers.push(fm);
  return {fm,adapter};
 }
 async function completion(fm:any, adapter:any, pending:any, resume=true){
