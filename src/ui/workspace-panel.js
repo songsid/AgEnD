@@ -38,10 +38,17 @@ async function read(instance, op, path, extra) {
   let body = null;
   try { body = await r.json(); } catch { body = null; }
   if (!r.ok) return { ok: false, status: r.status, error: (body && typeof body.error === "string" && body.error) || "failed" };
-  // M-4024: a 200 whose body broke off (the connection dropped mid-JSON) is a failed read, not an empty success.
-  if (!body || typeof body !== "object") return { ok: false, status: r.status, error: "network" };
+  // M-4024: a 200 whose body broke off (the connection dropped mid-JSON), or that lacks the shape its view reads, is a
+  // failed read, not an empty success.
+  if (!body || typeof body !== "object" || Array.isArray(body) || !(SHAPES[op] || (() => true))(body)) return { ok: false, status: r.status, error: "network" };
   return { ok: true, body };
 }
+/** What each view dereferences: a listing's entries, a repo's changed files, a file's kind (and a text file's text). */
+const SHAPES = {
+  list: (b) => Array.isArray(b.entries),
+  changes: (b) => !b.repo || Array.isArray(b.files),
+  file: (b) => typeof b.kind === "string" && (b.kind !== "text" || typeof b.text === "string"),
+};
 const ERRORS = { workspace_not_offered: "chat.wsNotOffered", not_found: "chat.wsNotFound", not_a_directory: "chat.wsNotFound", hidden: "chat.wsHidden",
   symlink: "chat.wsSymlink", outside: "chat.wsOutside", not_a_file: "chat.wsNotAFile", network: "chat.wsFailed", failed: "chat.wsFailed" };
 const errText = (e) => t(ERRORS[e] || "chat.wsFailed");

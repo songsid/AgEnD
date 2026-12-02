@@ -2,6 +2,8 @@
  * M-4024 / M-4025: Files & changes over a faked /ui/workspace (the real modules).
  * - M-4024: a 200 whose body breaks off after the headers is a failed read in Changes, Files and the viewer (never a
  *   crash on the missing body), and Refresh then reads it again.
+ * - Prism on #4701: a whole 200 body without the shape its view reads ({}, [], a repo without files, a file without
+ *   kind) is a failed read too.
  * - M-4025: a failed first listing of Files shows the failure, not loading rows forever, and Refresh lists the folder.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -45,7 +47,7 @@ function broken(): Response {
   const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"repo":true,"fi')); c.error(new Error("socket hang up")); } });
   return new Response(stream, { status: 200, headers: { "content-type": "application/json" } });
 }
-type Mode = "ok" | "broken" | 503;
+type Mode = "ok" | "broken" | 503 | { body: unknown };
 const modes: Record<string, Mode> = {};
 function serve() {
   globalThis.fetch = vi.fn(async (url: string) => {
@@ -53,6 +55,7 @@ function serve() {
     const mode = modes[op] ?? "ok";
     if (mode === "broken") return broken();
     if (mode === 503) return new Response(JSON.stringify({ error: "failed" }), { status: 503 });
+    if (typeof mode === "object") return new Response(JSON.stringify(mode.body), { status: 200 });
     const body = op === "changes" ? CHANGES : op === "list" ? LIST : op === "file" ? FILE : op === "follow" ? { supported: true, running: true, turn: 1, steps: [], last: 0 } : null;
     return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
   }) as any;
@@ -110,5 +113,32 @@ describe("Workspace read failures (M-4024, M-4025)", () => {
     modes.list = "ok"; await refresh(doc);
     expect(alertText(doc)).toBeNull();
     expect([...doc.querySelectorAll(".ws-entry .ws-name")].map((e: any) => e.textContent)).toEqual(["a.ts"]);
+  });
+
+  it("a complete 200 body without the shape its view reads ({} or [] for a folder, a repo without files, a file without kind) fails; Refresh recovers", async () => {
+    const entries = (doc: any) => [...doc.querySelectorAll(".ws-entry .ws-name")].map((e: any) => e.textContent);
+    for (const bad of [{}, []]) {
+      for (const k of Object.keys(modes)) delete modes[k];
+      serve(); modes.list = { body: bad }; modes.changes = { body: Array.isArray(bad) ? [] : { repo: true } };
+      const doc = await chat();
+      await openWs();
+      expect(alertText(doc), JSON.stringify(bad)).toBe(FAILED);
+      modes.changes = "ok"; await refresh(doc);
+      expect(doc.querySelector(".ws-summary").textContent).toBe("1 changed files on main");
+      tabs(doc)[1].click(); await settleAll();
+      expect(alertText(doc), JSON.stringify(bad)).toBe(FAILED);
+      modes.list = "ok"; await refresh(doc);
+      expect(entries(doc)).toEqual(["a.ts"]);
+      modes.list = { body: bad }; await refresh(doc);                  // a later bad listing replaces it with the failure
+      expect(alertText(doc), JSON.stringify(bad)).toBe(FAILED);
+      modes.list = "ok"; await refresh(doc);
+      expect(entries(doc)).toEqual(["a.ts"]);
+      modes.file = { body: bad };
+      doc.querySelector(".ws-entry .ws-entry-btn").click(); await settleAll();
+      expect(alertText(doc), JSON.stringify(bad)).toBe(FAILED);
+      modes.file = "ok"; await refresh(doc);
+      expect(doc.querySelector(".ws-text").textContent).toContain("hello");
+      pp.closePanel(); await current?.unmount(); current?.restore(); current = null;
+    }
   });
 });
