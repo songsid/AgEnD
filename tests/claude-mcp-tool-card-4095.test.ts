@@ -88,6 +88,37 @@ describe("M-4095 part 2: the MCP tool permission card, answered by a person", ()
     expect(claudeMcpToolCard(live + " ".repeat(130_000))).toBeNull();
   });
 
+  it("#4748 review F1–F3: every row of the request is on the card, or there is no card (the hold stays, no key)", () => {
+    const rule = /^╌+$/m.exec(live)![0];
+    const variants: Record<string, string> = {
+      // V2: the arguments without their dashed rules — they would vanish from the question.
+      "V2 no dashed rules": live.split("\n").filter(row => row !== rule).join("\n"),
+      // V5: a second dashed section after the first.
+      "V5 second dashed section": live.replace(`${rule}\n About the`, `${rule}\n also_delete_versions: true\n${rule}\n About the`),
+      // An argument row outside the rules (above the first).
+      "argument above the rules": live.replace(`(MCP)\n${rule}\n`, `(MCP)\n force: true\n${rule}\n`),
+      // F2 / V3: the note clipped — the destructive target is cut.
+      "V3 clipped note": live.replace(NOTE, "Permanently delete https://claude.ai/artifact/0000…?"),
+      "note folded": live.replace(` ${NOTE}\n`, ` ${NOTE}\n … +2 lines (ctrl+o to expand)\n`),
+      // F3 / V4: a paragraph between the description and the note.
+      "V4 extra paragraph": live.replace(`\n\n ${NOTE}`, `\n\n This also deletes every version and shared link.\n\n ${NOTE}`),
+      // The note not separated from the description by a blank row.
+      "note glued to the description": live.replace(`(ctrl+o to expand description)\n\n ${NOTE}`, `(ctrl+o to expand description)\n ${NOTE}`),
+    };
+    for (const [label, p] of Object.entries(variants)) {
+      expect(p, label).not.toBe(live);
+      expect(claudeMcpToolCard(p), label).toBeNull();
+      if (claudeMcpToolPrompt(p) !== null) {
+        expect(entry().isActive!(p), label).toBe(true);                         // still held
+        expect(entry().remoteCard!(p), label).toBeNull();
+      }
+      const sending = backend.getRuntimeDialogs!().filter(d => (d.isActive ? d.isActive(p) : d.pattern.test(p)) && (d.keys?.length ?? 0) > 0);
+      expect(sending.map(d => d.description), label).toEqual([]);              // and no entry keys it
+    }
+    // Controls: the live card, the wide 3-option card (no "ctrl+o" row) and the 60-column card still read whole.
+    for (const p of [live, pane("mcp-permission-3opt-wide"), pane("mcp-confirm-derived-narrow60")]) expect(claudeMcpToolCard(p)).not.toBeNull();
+  });
+
   describe("answered on a verified cursor (remote-card-answer.ts)", () => {
     function screen() {
       let cursor = 0, closed = false, ticks = 0;

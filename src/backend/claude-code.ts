@@ -1141,6 +1141,8 @@ export interface ClaudeMcpToolPrompt {
   cursor: number | null;
   /** The card from its top rule to its last option, the option rows' selector blanked, hashed: stable while the cursor moves. */
   identity: string;
+  /** The card's rows between its top rule and the question, as shown (for the card reader's every-row check). */
+  rows: string[];
 }
 const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
 const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
@@ -1200,6 +1202,7 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
     tool: filled[1].row.trim(),
     note,
     args,
+    rows: card,
     options,
     numbered,
     cursor: cursors.length === 1 ? cursors[0] : null,
@@ -1207,6 +1210,37 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   };
 }
 const claudeMcpToolPromptActive = (pane: string): boolean => claudeMcpToolPrompt(pane) !== null;
+
+/**
+ * #4748 review (F1–F3): every non-blank row of the card above the question is one the card shows or one it may leave out,
+ * in this order, or there is no card: "Tool use"; the tool row; one clean pair of dashed rules around the arguments
+ * (shown); the description block ("About the …", its `│` rows, "(ctrl+o to expand description)": the tool's own help,
+ * left out); then, after a blank row, the note right above the question (shown), never clipped. Another row anywhere
+ * (an argument outside the rules, a second dashed section, an extra paragraph), more or fewer than two rules, or a note
+ * with `…`, `+N lines` or `ctrl+o` leaves the hold terminal-only. A tool with no arguments (no dashed block) has no
+ * captured shape yet, so it has no card either.
+ */
+function claudeMcpToolCardRowsAccounted(card: string[]): boolean {
+  const rows = card.map(row => row.trim());
+  const filled = rows.map((row, index) => ({ row, index })).filter(r => r.row !== "");
+  if (filled.length < 4 || filled[0].row !== "Tool use" || !/\(MCP\)$/.test(filled[1].row)) return false;
+  const dashed = filled.filter(r => /^╌{8,}$/.test(r.row));
+  if (dashed.length !== 2 || dashed[0] !== filled[2]) return false;
+  // After the second rule: the description block, then (after a blank row) the note, then the question.
+  let i = filled.indexOf(dashed[1]) + 1;
+  if (i < filled.length && /^About the .+ Tool:$/.test(filled[i].row)) {
+    i++;
+    while (i < filled.length && /^[│┃]/.test(filled[i].row)) i++;
+    if (i < filled.length && filled[i].row === "(ctrl+o to expand description)") i++;
+  }
+  const rest = filled.slice(i);
+  if (rest.length === 0) return true;
+  // The rest is the note: one run of rows, right above the question, after a blank row.
+  const first = rest[0].index, last = rest[rest.length - 1].index;
+  if (last !== rows.length - 1 || rows.slice(first, last + 1).some(row => row === "")) return false;
+  if (first === 0 || rows[first - 1] !== "") return false;
+  return !rest.some(r => /…|\+\d+ lines?\b|ctrl\+o/i.test(r.row));
+}
 
 /**
  * M-4095 part 2: the MCP tool permission card as a Needs-you / chat card, its own options as buttons (No / Yes, or the
@@ -1228,6 +1262,7 @@ export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
   if (/…[ \t]*\(MCP\)$/.test(prompt.tool) || !/ Tool: \(MCP\)$/.test(prompt.tool)) return null;
   if (prompt.args.some(row => /…[ \t]*$|^…|\+\d+ lines?\b|ctrl\+o/i.test(row))) return null;
   if (prompt.options.some(option => /…$/.test(option))) return null;
+  if (!claudeMcpToolCardRowsAccounted(prompt.rows)) return null;
   const question = [prompt.tool.replace(/ Tool: \(MCP\)$/, " (MCP)"), ...prompt.args, ...(prompt.note ? [prompt.note] : []), "Do you want to proceed?"].join("\n");
   return {
     kind: "question", identity: prompt.identity, title: "Claude Code", question, page: "options",
