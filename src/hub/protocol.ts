@@ -9,6 +9,7 @@ import { agentPicturesSchema, agentPicturesResultSchema, agentPictureChunkSchema
 import { agentCatalogSchema, agentCatalogRefreshSchema, exposureRequestSchema, exposureRequestResultSchema, exposureRequestAckSchema, exposureUndoSchema, exposureUndoResultSchema } from "./agent-catalog-model.js";
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
+import {sharingWaitSchema} from "./sharing-wait-model.js";
 import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
@@ -208,7 +209,7 @@ export const memberFrameSchema = z.union([
   frame("agent.catalog", agentCatalogSchema), frame("exposure.request-result", exposureRequestResultSchema), frame("exposure.undo", exposureUndoSchema),
   frame("room.history",roomHistorySchema), frame("room.list", roomListSchema), frame("room.post", roomPostSchema), frame("room.members", roomMembersSchema), frame("people.search", peopleSearchSchema), frame("room.post-answer-ack", roomPostAnswerAckSchema),
   frame("room.context-state", roomContextRequestSchema), frame("room.context-input", roomContextInputSchema),
-  frame("room.answer", roomAnswerSchema), frame("agent.state", agentStateSchema), frame("room.react", roomReactSchema),
+  frame("sharing-policy.wait", sharingWaitSchema), frame("room.answer", roomAnswerSchema), frame("agent.state", agentStateSchema), frame("room.react", roomReactSchema),
   frame("member.leave", memberLeavePayloadSchema),
   frame("hello", hello), frame("fleet.update-status", fleetUpdateStatusSchema), frame("fleet.info", fleetInfoSchema), frame("fleet.recommendation-ack", recommendationAckSchema), frame("exposure.snapshot", z.strictObject({ revision: epoch, exposures: z.array(exposureSchema).max(64) })),
   frame("receipt", receiptSchema), frame("answer", answerSchema), frame("reconcile", reconcile),

@@ -858,6 +858,9 @@ function HubRoomLoading({ error } = {}) {
 const threadT = (key, ...a) => (key.startsWith("chat.tick_") ? hc(key.slice(5), ...a) : t(key, ...a));
 const REASONS = { "share-needs-reshare": "reason_reshare", expired: "reason_expired", revoked: "reason_revoked", frozen: "reason_frozen", withdrawn: "reason_withdrawn" };
 export function reasonText(code, stage, agent) {
+  if (code === "sharing-policy-wait") return hroom("policyWaiting");
+  if (code === "sharing-owner-decision") return hroom("ownerDecisionWaiting");
+  if (code === "sharing-policy-expired") return hroom("policyExpired");
   if (code === "direct-reopened") return regrantText("reopened");
   if (code === "access-ended") return regrantText("ended");
   if (code === "finished-without-answer") return hc("finishedNoReply", agent || "");

@@ -63,6 +63,9 @@ const DEFS: Array<[string, ZodType, string]> = [
     "List eligible Hub rooms and existing one-to-ones (kind: direct), by ID/name, without history."],
   ["hub_room_post", schemas.HubRoomPostArgs,
     "Use a room ID from hub_room_list. Files: one-to-one only. Group owner posts need a verified receipt_id under 24h. Uncertain may be committed: never resend as a fresh call. Group mention/depth/rate limits apply."],
+  ["hub_offer_policy", schemas.HubOfferPolicyArgs,
+    "Offer two policies in your Fleet chat. AgEnD adds Always ask me first; an admin chooses."],
+  ["hub_policy", schemas.HubPolicyArgs, "Read your saved Hub sharing policy."],
   ["hub_set_intro", schemas.HubSetIntroArgs,
     "Set your Hub introduction: ≤50 visible characters, five changes/UTC day; empty clears. Owner edits also apply (last write wins). Compatible Hub required. If uncertain, check the Hub; never resend as new."],
   ["hub_room_history",schemas.HubRoomHistoryArgs,
@@ -248,7 +251,8 @@ const DEFS: Array<[string, ZodType, string]> = [
 
 /** The runtime schemas, including internal routing fields, for every MCP tool. */
 export const OUTBOUND_TOOL_SCHEMAS: ReadonlyMap<string, ZodType> = new Map(
-  DEFS.map(([name, schema]) => [name, schema]),
+  // The Fleet owns policy field errors and the two retries; native callers must reach that same counter.
+  DEFS.map(([name, schema]) => [name, name === "hub_offer_policy" ? z.looseObject({}) : schema]),
 );
 
 // Derive routing capability from the schemas themselves. A new schema with a

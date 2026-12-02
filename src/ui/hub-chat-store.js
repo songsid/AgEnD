@@ -47,7 +47,7 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
   if (entry.answer !== undefined) {
     out.push({ boot: "hub", id: id + 1, role: "agent", sender: (room && room.exposureName) || "", ts: iso(at), text: String(entry.answer),
       ...files(entry.answerFiles), ...(entry.buttons ? { buttons: entry.buttons } : {}) });
-  } else if (stage === "rejected" || stage === "cancelled" || stage === "failed" || stage === "uncertain") {
+  } else if ((stage === "queued" && ["sharing-policy-wait","sharing-owner-decision"].includes(entry.receipt?.reasonCode)) || stage === "rejected" || stage === "cancelled" || stage === "failed" || stage === "uncertain") {
     out.push({ boot: "hub", id: id + 1, role: "status", sender: "", ts: iso(at), text: reason(entry.receipt && entry.receipt.reasonCode, stage, (room&&room.exposureName)||""), ...(noReply?{bare:true}:{}) });
   }
   if(deliveredLine&&entry.answer===undefined)out.push({boot:"hub",id:id+1,role:"status",sender:"",text:deliveredLine,bare:true});

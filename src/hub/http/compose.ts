@@ -1413,6 +1413,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           if (error instanceof HubProtocolError && ["unavailable", "backpressure", "revoked", "not-found", "stale"].includes(error.code)) return;
           throw error;
         }
+      case "sharing-policy.wait": {
+        const body = frame.payload;
+        if (body.scope === "room") groupRooms.agents.policyWait(body, link);
+        else if (rooms.policyWait(body, link)) directChanged(body.messageId, false);
+        return;
+      }
       case "agent.state": {
         const finishTiming = core.sendTiming?.start("agent.state");
         try { groupRooms.agents.state(frame.payload, link); directAgentChanged(frame.payload.exposureId); return; }
