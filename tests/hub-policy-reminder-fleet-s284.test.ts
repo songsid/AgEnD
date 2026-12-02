@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
 import { hubPolicyFallback } from "../src/hub/member/policy-offer.js";
-import { POLICY_REMINDER_MS } from "../src/hub/member/sharing-policy-attention.js";
+import { POLICY_REMINDER_MS } from "../src/hub-sharing-policy-attention.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });

@@ -149,6 +149,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("hub-assistant", "post-commit", "Hub room assistant"),
   home("hub-classic-private.json", "post-commit", "Hub ClassicBot sharing"),
   home("hub-contact-windows.json", "post-commit", "Hub contact windows"),
+  home("hub-policy-reminded.json", "post-commit", "Hub sharing-policy reminders already sent (M-4097 P3)"),
   home("pending-owner-notices.json", "post-commit", "owner notices"),
   home("skipped-skills.json", "post-commit", "skill sync"),
   home("web-app-icon", "post-commit", "web settings"),

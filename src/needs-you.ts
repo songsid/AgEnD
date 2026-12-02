@@ -110,7 +110,7 @@ export interface TmuxHoldInput { instance: string | null; key: string; detail: s
  * agent's incarnation: one item per change; it goes once the person shares the agent again.
  */
 export interface HubShareLapseInput { agent: string; key: string; since: number }
-/** M-4097 P3: one open hold for a first sharing policy (sharing-policy-attention.ts). */
+/** M-4097 P3: one open hold for a first sharing policy (hub-sharing-policy-attention.ts). */
 export interface HubPolicyHoldInput {
   agent: string; holdId: string; since: number; expiresAt: number; count: number;
   fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string }> };

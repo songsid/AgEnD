@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   POLICY_NOTICE_PREFIX, POLICY_REMINDER_MS, SharingPolicyAttention, policyNoticeKey, policyNoticeText,
   type PolicyAttentionDeps, type PolicyFallback, type PolicyHold, type PolicyOffer,
-} from "../src/hub/member/sharing-policy-attention.js";
+} from "../src/hub-sharing-policy-attention.js";
 
 function rig(start: { holds?: PolicyHold[]; rooms?: string[] } = {}) {
   let holds = start.holds ?? [];
