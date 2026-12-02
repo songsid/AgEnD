@@ -138,6 +138,24 @@ describe("#12 / #16: the Hub administrator's approve and revoke", () => {
       expect(said.mock.calls.map(x => x[0]).at(-1)).toBe("Revoke Dave's fleet? It disconnects and everything it shares is withdrawn.");
     } finally { i18n.register("hub", saved); }
   });
+  it.each([["en", "Online now", "No connection recorded", "Joined"], ["zh-TW", "目前在線", "沒有連線紀錄", "加入時間"]])("distinguishes same-name active Fleets through revoke confirmation (%s)", async (lang, online, unseen, joined) => {
+    const first = { id: "old-fleet", status: "active", label: "Office", owner: { name: "Dave" }, createdAt: Date.UTC(2026, 10, 1), connected: false, lastConnectedAt: null };
+    const second = { ...first, id: "new-fleet", createdAt: Date.UTC(2026, 10, 2), connected: true };
+    const { pg, c } = await admin({ adminOverview: async () => ({ ok: true, pairings: [], fleets: [first, second] }) }, lang);
+    const old = pg.root.querySelector('[data-fleet="old-fleet"]')!;
+    const live = pg.root.querySelector('[data-fleet="new-fleet"]')!;
+    expect(old.textContent).toContain(unseen);
+    expect(old.textContent).toContain(joined);
+    expect(live.textContent).toContain(online);
+    const said = asked();
+    fire(old.querySelector('[aria-haspopup=menu]') as any, "click");
+    await until(() => old.querySelector('[role=menuitem]'));
+    fire(old.querySelector('[role=menuitem]') as any, "click");
+    await until(() => c.revokeFleet.mock.calls.length);
+    expect(said.mock.calls[0]?.[0]).toContain(first.id);
+    expect(said.mock.calls[0]?.[0]).toContain(unseen);
+    expect(c.revokeFleet).toHaveBeenCalledExactlyOnceWith(first.id);
+  });
   it.each([["a1", "Revoke Dave's fleet “build-box”? It disconnects and everything it shares is withdrawn."],
     ["a2", "Revoke Erin's fleet? It disconnects and everything it shares is withdrawn."]])("revoking %s names the Fleet as its row does", async (fleet, words) => {
     const { pg, c } = await admin(); const said = asked();

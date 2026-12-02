@@ -96,7 +96,10 @@ register("hubSharing", {
 // when the Hub's session says "group-policy-v1" and this tab's client has the calls — a Hub without them never serves or loads them.
 // The one group-permissions sentence this module draws itself (shown when the lazy modules are NOT loaded: this Hub lacks them).
 // Hub UX U2 (spec 1.2): the fleet list's own words (an older cached owner dictionary has none of them).
-register("hubFleetList", { en: { revoked: "Revoked ({0})" }, "zh-TW": { revoked: "已撤銷（{0}）" } });
+register("hubFleetList", {
+  en: { revoked: "Revoked ({0})", joined: "Joined {0}", online: "Online now", lastConnected: "Last connected {0}", noConnection: "No connection recorded" },
+  "zh-TW": { revoked: "已撤銷（{0}）", joined: "加入時間：{0}", online: "目前在線", lastConnected: "上次連線：{0}", noConnection: "沒有連線紀錄" },
+});
 register("hubGroupsNote", {
   en: { unavailable: "Group permissions aren't available on this Hub yet. Update the Hub, then try again." },
   "zh-TW": { unavailable: "這個 Hub 還沒有群組權限。請更新 Hub 後再試。" },
@@ -1404,11 +1407,21 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
     if (!r.ok) setMsg(r.code === "denied" && p.owner && p.owner.name ? newer("approveOwnerDenied", [p.owner.name], () => errText(r)) : errText(r));
     reload();
   };
+  const fleetDetail = (f) => {
+    const details = [];
+    if (Number.isFinite(f.createdAt)) details.push(t("hubFleetList.joined", when(f.createdAt)));
+    if (f.connected === true) details.push(t("hubFleetList.online"));
+    else if (Number.isFinite(f.lastConnectedAt)) details.push(t("hubFleetList.lastConnected", when(f.lastConnectedAt)));
+    else if (f.connected === false) details.push(t("hubFleetList.noConnection"));
+    if (f.label && view.fleets.some(other => other.id !== f.id && other.label === f.label)) details.push(f.id);
+    return details.join(" · ");
+  };
   const revoke = async (f) => {
     // M-2988 #16: name the Fleet as the list does, so one owner's two Fleets can be told apart.
     const who = f.owner ? f.owner.name : f.id;
     const message = typeof f.label === "string" && f.label ? newer("revokeFleetNamedAsk", [f.label, who], () => hw("revokeFleetAsk", who)) : hw("revokeFleetAsk", who);
-    if (!(await confirmDialog({ message, confirmLabel: hw("revoke"), danger: true }))) return;
+    const detail = fleetDetail(f);
+    if (!(await confirmDialog({ message: detail ? message + "\n" + detail : message, confirmLabel: hw("revoke"), danger: true }))) return;
     setMsg(null);
     const r = await hubClient().revokeFleet(f.id);
     if (!r.ok) setMsg(errText(r));
@@ -1450,7 +1463,7 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
           // Spec 1.2: the row's title is the Fleet's label (S1 overview), its subtitle the owner; active first, revoked folded.
           const row = (f) => html`<div key=${f.id} class="s-row hub-row" data-fleet=${f.id}>
             <${Avatar} name=${f.owner ? f.owner.name : "?"} size="sm" />
-            <span class="hub-row-text"><strong>${typeof f.label === "string" && f.label ? f.label : ho("fleetOf", f.owner ? f.owner.name : "—")}</strong>${f.owner ? html`<small class="note">${f.owner.name}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}</span>
+            <span class="hub-row-text"><strong>${typeof f.label === "string" && f.label ? f.label : ho("fleetOf", f.owner ? f.owner.name : "—")}</strong>${f.owner ? html`<small class="note">${f.owner.name}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}${fleetDetail(f) && html`<small class="note">${fleetDetail(f)}</small>`}</span>
             ${hasVersions(fleets) && f.status !== "revoked" ? html`<${FleetVersionCells} fleet=${f} recommended=${view.recommendedVersion ?? null} />` : null}
             ${hasUpdates(fleets) && f.status === "active" ? html`<${FleetUpdateCell} fleet=${f} recommended=${view.recommendedVersion ?? null} revision=${view.recommendationRevision ?? 0} client=${hubClient()} onChanged=${reload} />` : null}
             ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
