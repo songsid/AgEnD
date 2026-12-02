@@ -459,6 +459,33 @@ describe("M-2921 (spec 1.3, O1): the connected card's reconnect and 「移除這
     return { ...w, old, store, pinBefore, pushesBefore: w.pushes.length };
   }
   const reconnect = (w: any) => w.controller.reconnect({ ...w.shown, address: w.old.webOrigin, fleetOrigin: "http://127.0.0.1:4444" }, w.authority, w.pairing);
+  it.each([false, true])("a confirmed retry follows the issuer-signed member move after interrupted discovery (already pinned=%s)", async alreadyPinned => {
+    const w = await memberMoved();
+    try {
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      expect(w.pairing.boundHub()).toBeNull();
+      expect(w.pushes).toHaveLength(w.pushesBefore);
+      if (alreadyPinned) w.store.repair(w.metadata.hub, w.metadata.identityDigest, () => true);
+      await w.start();
+      const retired = JSON.parse(readFileSync(join(w.directory, "hub-member", w.shown.hubId, "pairing.json"), "utf8"));
+      expect(w.pushes.at(-1)?.supersedes).toEqual({ fleetId: retired.fleetId, credential: retired.credential });
+      expect(JSON.parse(w.store.pinBytes(w.old.webOrigin)!).fingerprint).toBe(w.metadata.identityDigest);
+    } finally { w.controller.close(); }
+  });
+  it.each([
+    { descriptor: "none" as const }, { descriptor: "other-key" as const },
+    { newIssuer: true }, { change: { spkiSha256: "f".repeat(64) } },
+  ])("a retry refuses an unproven member move (%j) before sending the retired credential", async opts => {
+    const w = await memberMoved(opts);
+    try {
+      w.client.discover.mockRejectedValueOnce(Error("synthetic discovery interruption"));
+      await expect(reconnect(w)).rejects.toThrow();
+      await expect(w.start()).rejects.toThrow();
+      expect(w.store.pinBytes(w.old.webOrigin)).toBe(w.pinBefore);
+      expect(w.pushes).toHaveLength(w.pushesBefore);
+    } finally { w.controller.close(); }
+  });
   it("#3429: the Hub's member address moved — Reconnect asks for the signed descriptor, follows it, and re-pins exactly that identity", async () => {
     const w = await memberMoved();
     expect(w.pinBefore).not.toBeNull();

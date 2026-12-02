@@ -355,7 +355,7 @@ export class CompanyJoinController {
    * digest is never its own proof: every field is compared with the anchor. A pin for this web address, when there is one,
    * is replaced only if it is still exactly the bytes read before the binding retired. Returns the new expected digest.
    */
-  private reanchor(anchor: { hub: JoinIdentity; pin: string | null }, metadata: { hub: JoinIdentity; descriptor?: unknown }, current: () => boolean): string {
+  private reanchor(anchor: { hub: JoinIdentity; pin: string | null }, metadata: { hub: JoinIdentity; descriptor?: unknown }, current: () => boolean, acceptAlreadyPinned = false): string {
     const a = anchor.hub, h = metadata.hub;
     if (!metadata.descriptor || !current()) throw new CompanyIdentityChanged();
     let d: ReturnType<typeof verifyCompanyDescriptor>;
@@ -365,6 +365,8 @@ export class CompanyJoinController {
       || h.hubId !== a.hubId || h.spkiSha256 !== a.spkiSha256 || h.issuerPublicKey !== a.issuerPublicKey || d.hub.issuerPublicKey !== a.issuerPublicKey
       || h.webOrigin !== a.webOrigin || h.memberOrigin === a.memberOrigin) throw new CompanyIdentityChanged();
     const store = new CompanyTrustStore(this.options.home);
+    // A previous retry may have pinned this signed move before enrollment failed.
+    if (acceptAlreadyPinned && anchor.pin !== null && store.pinBytes(h.webOrigin) === anchor.pin && store.peek(h, null) === "known") return next;
     if (anchor.pin === null) { if (store.pinBytes(h.webOrigin) !== null) throw new CompanyIdentityChanged(); }   // none then, none now: a first pin
     else store.reanchor(a, h, anchor.pin, current);
     if (!current()) throw new HubProtocolError("stale");
@@ -401,7 +403,10 @@ export class CompanyJoinController {
       if (code && address.invitation) throw new HubProtocolError("invalid");   // B1: a code and an invitation together are refused
       requireSeparateJoinHosts(body.fleetOrigin, address.webOrigin);
       if (body.trust && !this.pilotEnabled()) throw new HubProtocolError("denied");
-      const { metadata, pilot } = await this.discover(address.webOrigin, current, false, body.trust, !!internal.anchor);
+      const retry = internal.anchor ? undefined : this.memberState().retryReconnect;
+      const trust = new CompanyTrustStore(this.options.home);
+      const previousPin = retry ? trust.pinBytes(address.webOrigin) : null;
+      const { metadata, pilot } = await this.discover(address.webOrigin, current, false, body.trust, !!internal.anchor || !!retry);
       if (!current()) throw new HubProtocolError("stale");
       requireSeparateJoinHosts(body.fleetOrigin, metadata.hub.webOrigin);
       if (code && !metadata.features.includes("enrolment-code-v1")) throw new CompanyJoinRemoteError("incompatible");   // before any pin or journal
@@ -419,22 +424,30 @@ export class CompanyJoinController {
       // else stays a changed identity (the checks below refuse it).
       if (internal.anchor && address.expected === null && expected !== null && companyIdentityDigest(metadata.hub) !== expected)
         expected = this.reanchor(internal.anchor, metadata, current);
-      new CompanyTrustStore(this.options.home).checkAndPin(metadata.hub, expected, existing, current);
-      if (pilot && body.trust) new CompanyCertificateTrust(this.options.home).save(address.webOrigin, body.trust, () => current() && this.pilotEnabled());
-      if (!current() || pilot && !this.pilotEnabled()) throw new HubProtocolError("stale");
       const replaceProfile = this.retiredProfile(metadata.hub.hubId);
       let supersedes = internal.supersedes;
-      if (!supersedes && replaceProfile && metadata.features.includes("join-supersedes-v1")) {
-        const retry = this.memberState().retryReconnect;
-        if (retry?.hubId === metadata.hub.hubId && retry.profile === replaceProfile) {
-          if (retry.identity !== companyIdentityDigest(metadata.hub)) throw new CompanyIdentityChanged();
-          // The marker contains no credential. Only the exact retired profile may finish this confirmed Reconnect.
+      if (!supersedes && replaceProfile && retry?.hubId === metadata.hub.hubId && retry.profile === replaceProfile) {
+        const next = companyIdentityDigest(metadata.hub);
+        if (retry.identity !== next && (!metadata.features.includes("join-supersedes-v1") || (expected !== null && expected !== next)))
+          throw new CompanyIdentityChanged();
+        if (metadata.features.includes("join-supersedes-v1")) {
           const bytes = readPrivateFile(this.options.home, `hub-member/${retry.hubId}/pairing.json`);
           if (sha256(bytes) !== replaceProfile) throw new HubProtocolError("conflict");
           const profile = validateHubBinding(validated(profileSchema, parseStrictJson(bytes)), null);
+          if (retry.identity !== next) {
+            const web = this.movedWebOrigin(retry.hubId, profile)?.webOrigin ?? profile.hub.webOrigin;
+            const relocation = new HubMemberRelocationStore(this.options.home, retry.hubId).read(profile, replaceProfile);
+            if (relocation?.kind === "corrupt") throw new CompanyIdentityChanged();
+            const hub = { ...profile.hub, webOrigin: web, memberOrigin: relocation?.anchor ?? profile.hub.memberOrigin };
+            if (companyIdentityDigest(hub) !== retry.identity || address.webOrigin !== web) throw new CompanyIdentityChanged();
+            expected = this.reanchor({ hub, pin: previousPin }, metadata, current, true);
+          }
           supersedes = { fleetId: profile.fleetId, credential: profile.credential };
         }
       }
+      trust.checkAndPin(metadata.hub, expected, existing, current);
+      if (pilot && body.trust) new CompanyCertificateTrust(this.options.home).save(address.webOrigin, body.trust, () => current() && this.pilotEnabled());
+      if (!current() || pilot && !this.pilotEnabled()) throw new HubProtocolError("stale");
       const folder = ensurePrivateDirectory(this.options.home, "hub-member/company-joins");
       if (readdirSync(folder).length >= 1024) throw new HubProtocolError("backpressure");
       const key = generateKeyPairSync("ed25519"), verifier = randomBytes(32).toString("base64url"), operationId = randomUUID(), browserState = randomBytes(32).toString("hex");
