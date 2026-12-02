@@ -92,7 +92,7 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 
 - `/model` and `/effort` change an instance's model and reasoning effort from a menu.
 - `/backend` moves an instance to another CLI backend installed on the host: backend → model → effort → confirm. The instance restarts once, in a fresh session — a conversation does not carry across backends.
-- `/login` signs a backend CLI in (and installs it if missing) without SSH: a device code in the chat for Codex and Grok, a one-time browser terminal for Claude Code and Kiro CLI.
+- `/login` signs a backend CLI in (and installs it if missing) without SSH: the provider's authorization code in the chat for Codex and Grok, a one-time browser terminal for Claude Code and Kiro CLI.
 - **Credential profiles** give an instance its own login — a second subscription — for Kiro CLI, Codex, Claude Code and Antigravity (`backend_options.<backend>.credential_profile`). `/usage` and the dashboard show one row per subscription.
 
 Details: [commands.md](https://github.com/songsid/AgEnD/blob/main/docs/commands.md), [credential profiles](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
@@ -218,7 +218,7 @@ When a new version is out, General posts one update card: **Update now**, **Upda
 |---|---|
 | Claude Code | The most complete integration |
 | OpenAI Codex | Native input queue; resumes sessions |
-| Kiro CLI | `kiro_ui` chooses legacy or tui; v3 is not supported yet |
+| Kiro CLI | `kiro_ui` chooses legacy or tui. On kiro-cli 3.x only tui agents run: a classic one is held in Needs you with how to move it (`migrate_kiro_instance`, on 2.x) |
 | Antigravity CLI | MCP by default; `agent_mode: cli` to use agend-agent commands |
 | Grok Build | Needs Grok CLI 1.0.13 or later (`grok update`) |
 | Meta Muse Code | Escape cancels; Ctrl+C quits |
