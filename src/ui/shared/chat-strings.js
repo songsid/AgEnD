@@ -43,7 +43,7 @@ register("chat", {
     // M-3271: pinned messages (the message menu, the header's 📌 and its list).
     pin: "Pin", unpin: "Unpin", pinned: "Pinned", unpinned: "Unpinned", pinsTitle: "Pinned messages", pinsButton: "Pinned messages: {0}",
     pinsEmpty: "Nothing pinned yet. Right-click a message (or press and hold it on a phone) and choose Pin.",
-    pinsFull: "This agent already has {0} pinned messages — unpin one first.", pinFailed: "Couldn't change the pin. Try again.",
+    pinsFull: "This agent already has {0} pinned messages — unpin one first.", pinUnconfirmed: "Couldn't confirm the change. Checking pins again.", pinFailed: "Couldn't change the pin. Try again.",
     pinUnpin: "Unpin “{0}”", pinShow: "Show this message", pinFiles: "Files: {0}",
     pinCopyTitle: "Pinned message", pinCopyNote: "This message is no longer in the chat. This is the copy kept with the pin.",
 
@@ -222,7 +222,7 @@ register("chat", {
     replyGone: "那則訊息已不在這個聊天裡。", replyJump: "顯示被回覆的訊息", copyText: "複製文字", copyLink: "複製連結", msgMenu: "訊息",
     pin: "釘選", unpin: "取消釘選", pinned: "已釘選", unpinned: "已取消釘選", pinsTitle: "釘選的訊息", pinsButton: "釘選的訊息：{0}",
     pinsEmpty: "還沒有釘選的訊息。在訊息上按右鍵（手機上長按），選「釘選」。",
-    pinsFull: "這個 Agent 已有 {0} 則釘選訊息——請先取消一則。", pinFailed: "釘選沒有變更成功，請再試一次。",
+    pinsFull: "這個 Agent 已有 {0} 則釘選訊息——請先取消一則。", pinUnconfirmed: "無法確認變更，正在重新讀取釘選訊息。", pinFailed: "釘選沒有變更成功，請再試一次。",
     pinUnpin: "取消釘選「{0}」", pinShow: "顯示這則訊息", pinFiles: "檔案：{0}",
     pinCopyTitle: "釘選的訊息", pinCopyNote: "這則訊息已不在聊天裡，以下是釘選時保留的副本。",
 
