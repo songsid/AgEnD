@@ -28,6 +28,7 @@ export default defineConfig({
         { label: "What's new in 2.2", translations: { 'zh-TW': '2.2 更新重點' }, slug: 'docs/whats-new-2-2' },
         { label: 'Getting Started', slug: 'docs/getting-started' },
         { label: 'Web Guide', translations: { 'zh-TW': '網頁使用說明' }, slug: 'docs/web-guide' },
+        { label: 'Settings guide', translations: { 'zh-TW': '設定指南' }, slug: 'docs/settings-guide' },
         { label: 'Office', translations: { 'zh-TW': '辦公室' }, slug: 'docs/office' },
         { label: 'Set up and join a Hub (preview)', translations: { 'zh-TW': '設定與加入 Hub（預覽版）' }, slug: 'docs/hub-join' },
         { label: 'Hub Group Permissions (preview)', translations: { 'zh-TW': 'Hub 群組權限（預覽版）' }, slug: 'docs/hub-group-permissions' },
