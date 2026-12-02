@@ -1567,6 +1567,11 @@ export class InstanceLifecycle {
       if (daemon.usesNativePane?.()) {
         // Native credentials and quotas belong to its runner. Never probe a Linux login or group its peers with it.
         if (this.daemons.get(name) !== daemon) return;
+        // M-4093: a low-usage reminder is a record on a native pane too: the webhook, no topic post, no action.
+        if (data.quotaAdvisory) {
+          this.ctx.webhookEmit("pty_error", name, { type: data.type, action: data.action, message: data.message });
+          return;
+        }
         this.notifyIncident(name, data.type, data.notice ?? data.message);
         if (data.action === "pause") {
           if (data.type === "auth_error") { daemon.confirmAuthFailure?.(); daemon.requestPauseWhenIdle({ reconfirmAuth: true, reason: "auth" }); }
@@ -1702,6 +1707,9 @@ export class InstanceLifecycle {
           : t("inst.notification", emoji, name, incidentMessage, data.action));
       }
       this.ctx.webhookEmit("pty_error", name, { type: data.type, action: data.action, message: data.message });
+      // M-4093: a low-usage reminder interrupted nothing: the turn and its Cancel button go on, and no action follows.
+      // The account's usage evaluator, not this event, tells the person.
+      if (data.quotaAdvisory) return;
 
       // The CLI interrupted itself on this error, so any pending Cancel button is
       // now useless — retire it. We only reach here when the error wasn't
