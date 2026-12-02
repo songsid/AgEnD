@@ -138,12 +138,14 @@ describe("#12 / #16: the Hub administrator's approve and revoke", () => {
       expect(said.mock.calls.map(x => x[0]).at(-1)).toBe("Revoke Dave's fleet? It disconnects and everything it shares is withdrawn.");
     } finally { i18n.register("hub", saved); }
   });
-  it.each([["en", "Online now", "No connection recorded", "Joined"], ["zh-TW", "目前在線", "沒有連線紀錄", "加入時間"]])("distinguishes same-name active Fleets through revoke confirmation (%s)", async (lang, online, unseen, joined) => {
-    const first = { id: "old-fleet", status: "active", label: "Office", owner: { name: "Dave" }, createdAt: Date.UTC(2026, 10, 1), connected: false, lastConnectedAt: null };
-    const second = { ...first, id: "new-fleet", createdAt: Date.UTC(2026, 10, 2), connected: true };
+  it.each([["en", "Online now", "No connection recorded", "Joined"], ["zh-TW", "目前在線", "沒有連接紀錄", "加入時間"]])("distinguishes same-name active Fleets through revoke confirmation (%s)", async (lang, online, unseen, joined) => {
+    const first = { id: "11111111-1111-4111-8111-111111111111", status: "active", label: "Office", owner: { name: "Dave" }, createdAt: Date.UTC(2026, 10, 1), connected: false, lastConnectedAt: null };
+    const second = { ...first, id: "22222222-2222-4222-8222-222222222222", createdAt: Date.UTC(2026, 10, 2), connected: true };
     const { pg, c } = await admin({ adminOverview: async () => ({ ok: true, pairings: [], fleets: [first, second] }) }, lang);
-    const old = pg.root.querySelector('[data-fleet="old-fleet"]')!;
-    const live = pg.root.querySelector('[data-fleet="new-fleet"]')!;
+    const old = pg.root.querySelector(`[data-fleet="${first.id}"]`)!;
+    const live = pg.root.querySelector(`[data-fleet="${second.id}"]`)!;
+    expect(old.textContent).toContain("ID 11111111");
+    expect(old.textContent).not.toContain(first.id);
     expect(old.textContent).toContain(unseen);
     expect(old.textContent).toContain(joined);
     expect(live.textContent).toContain(online);
@@ -155,6 +157,24 @@ describe("#12 / #16: the Hub administrator's approve and revoke", () => {
     expect(said.mock.calls[0]?.[0]).toContain(first.id);
     expect(said.mock.calls[0]?.[0]).toContain(unseen);
     expect(c.revokeFleet).toHaveBeenCalledExactlyOnceWith(first.id);
+  });
+  it.each(["en", "zh-TW"])("distinguishes two unlabeled Fleets with the same displayed owner (%s)", async lang => {
+    const first = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", label: null, status: "active", owner: { name: "Dave" } };
+    const second = { ...first, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+    const { pg, c } = await admin({ adminOverview: async () => ({ ok: true, pairings: [], fleets: [first, second] }) }, lang);
+    const said = asked().mockReturnValueOnce(false);
+    for (const fleet of [first, second]) {
+      const row = pg.root.querySelector(`[data-fleet="${fleet.id}"]`)!;
+      expect(row.textContent).toContain("ID " + fleet.id.slice(0, 8));
+      fire(row.querySelector('[aria-haspopup=menu]') as any, "click");
+      await until(() => row.querySelector('[role=menuitem]'));
+      fire(row.querySelector('[role=menuitem]') as any, "click");
+      await until(() => said.mock.calls.some(([words]) => words.includes(fleet.id)));
+      expect(said.mock.calls.at(-1)?.[0]).toContain(fleet.id);
+      if (fleet === first) expect(c.revokeFleet).not.toHaveBeenCalled();
+    }
+    await until(() => c.revokeFleet.mock.calls.length);
+    expect(c.revokeFleet).toHaveBeenCalledExactlyOnceWith(second.id);
   });
   it.each([["a1", "Revoke Dave's fleet “build-box”? It disconnects and everything it shares is withdrawn."],
     ["a2", "Revoke Erin's fleet? It disconnects and everything it shares is withdrawn."]])("revoking %s names the Fleet as its row does", async (fleet, words) => {
