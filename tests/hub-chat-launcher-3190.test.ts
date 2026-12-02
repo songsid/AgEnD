@@ -24,8 +24,9 @@ afterEach(async () => { for (const p of mounted.splice(0).reverse()) { await p.u
 
 /** The Hub app at `path` on the fixture; `askable` answers the catalog; `myAgentIn`: the room whose members also list one of mine. */
 /** `list`: reshapes the room list's answer (GET /hub/v1/rooms) — which rooms this person has, and when each last moved. */
-async function hubAt(path: string, { askable = [] as any[], myAgentIn = "", catalogFails = 0, list = null as null | ((rooms: any[]) => any[]) } = {}) {
+async function hubAt(path: string, { askable = [] as any[], myAgentIn = "", canCreateRooms = true, catalogFails = 0, list = null as null | ((rooms: any[]) => any[]) } = {}) {
   const fx = createHubRoomsFixture(), realFetch = g.fetch;
+  if (!canCreateRooms) await fx.fetch("/hub/v1/admin/rooms/creators", { method: "PUT", headers: { "x-agend-hub-csrf": fx.csrf }, body: JSON.stringify({ people: [], teams: [] }) });
   g.fetch = async (url: string, init?: any) => {
     const p = new URL(url, "http://127.0.0.1:19280").pathname;
     if (p === "/hub/v1/exposures" && catalogFails > 0) { catalogFails--; return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "unreachable" }), text: async () => "" }; }
@@ -97,6 +98,25 @@ it.each(["en", "zh-TW"])("the hidden assistant alone leaves the phone launcher a
     expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeNull();
     expect(pg.root.querySelector('[data-launch="removed"]')?.textContent).toContain(lang === "en" ? "New chat" : "新對話");
     expect(rows(pg)).toHaveLength(1);
+    const removed = pg.root.querySelector('[data-launch="removed"]')!;
+    expect(removed.querySelector(".hub-launch-share")?.getAttribute("href")).toBe("/ui/hub/exposures");
+    const create = removed.querySelector("button")!;
+    expect(create.textContent).toBe(i18n.t("hubChat.launchNewRoom"));
+    fire(create, "click");
+    await until(() => pg.document.querySelector('dialog.hub-room-new'));
+    expect(pg.document.querySelector('dialog.hub-room-new')?.textContent).toContain(i18n.t("hubRoom.newRoomTitle"));
+  } finally { restore(); }
+});
+
+it("retains Share without offering room creation to a non-creator after removal", async () => {
+  const { pg, restore } = await hubAt("/ui/hub", { canCreateRooms: false,
+    list: rooms => rooms.filter(r => r.assistant).map(r => ({ ...r, hiddenFromList: true })),
+  });
+  try {
+    await until(() => pg.root.querySelector('[data-launch="removed"]'));
+    const removed = pg.root.querySelector('[data-launch="removed"]')!;
+    expect(removed.querySelector(".hub-launch-share")?.getAttribute("href")).toBe("/ui/hub/exposures");
+    expect(removed.querySelector("button")).toBeNull();
   } finally { restore(); }
 });
 

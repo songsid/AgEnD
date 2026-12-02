@@ -768,6 +768,7 @@ function ChatLauncher() {
   const removedEmpty = rs.loaded && (rs.hasRemovedChat || rs.rooms.some(r => r.hiddenFromList))
     && rs.rooms.every(r => r.hiddenFromList);
   const askable = cat && Array.isArray(cat.askable) ? cat.askable : [];
+  const emptyCatalog = cat && !cat.error && !askable.length;
   const open = async (it) => {
     if (busy) return;
     setBusy(true); setMsg(null);
@@ -804,9 +805,9 @@ function ChatLauncher() {
     ${cat && cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reloadCat} />` : null}
     ${/* M-4052 (Sentinel's M-4048 #7): someone with nothing shared to ask is here to ask, not to share. In rooms already: their
        rooms first (the list — a phone's own page). The owner grants access; sharing one's own agent is a quiet link after. */ ""}
-    ${removedEmpty ? html`<p class="hub-launch-empty" data-launch="removed">${closedChatText("removed")}</p>`
-      : cat && !cat.error && !askable.length ? html`<section class="hub-launch-empty" data-launch="none-shared"><strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
-      <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>
+    ${removedEmpty || emptyCatalog ? html`<section class="hub-launch-empty" data-launch=${removedEmpty ? "removed" : "none-shared"}>
+      ${removedEmpty ? html`<p>${closedChatText("removed")}</p>` : html`<strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
+        <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>`}
       <div class="hub-launch-actions">${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
         ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
         <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null}
