@@ -683,7 +683,9 @@ const TRUST_TITLE = /Accessing workspace:|Quick safety check: Is this a project 
 // "No, exit" normally; "No, continue without these permissions" when the folder
 // was already trusted but its repo config still asks for confirmation (backstop).
 const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without these permissions)[ \t]*$/;
-const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder[ \t]*$/;
+// 2.1.334 (M-4089): launched in a subfolder of a git repository (its root is not the launch folder; flag tengu_quiet_zebra,
+// default on), the row reads "Yes, I trust this folder and its repository" when it fits the width, else the short label.
+const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder(?: and its repository)?[ \t]*$/;
 export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
   claudeChoiceDialogState(pane, TRUST_TITLE, TRUST_DECLINE_ROW, TRUST_ACCEPT_ROW);
 
@@ -1148,9 +1150,9 @@ function claudeConfirmDialogEntries(
 }
 
 const CLAUDE_TRUST_ENTRIES = [
-  { isActive: trustOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
+  { isActive: trustOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder' (… and its repository)" },
   { isActive: trustOnContinue, keys: ["Enter"], what: "continue without the folder's extra permissions" },
-  { isActive: trustOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
+  { isActive: trustOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this folder' (… and its repository)" },
 ];
 const CLAUDE_BYPASS_ENTRIES = [
   { isActive: bypassOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I accept'" },
