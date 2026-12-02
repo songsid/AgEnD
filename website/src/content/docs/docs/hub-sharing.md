@@ -23,6 +23,8 @@ In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 
 
 ## Pause, stop or share again
 
+When you pause a share, an existing chat keeps its history and tells the member that sharing is paused.
+
 **Pause sharing** stops new questions. People with access can read their conversations, and grant expiry dates keep running. Choose **Resume sharing** to accept questions from people who still have access. Work already underway can finish.
 
 Choose **Stop sharing…** to end the publication and clear its ask list. Review the choices when sharing it again. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again** on the Fleet. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
@@ -38,6 +40,8 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 ![People picker for the allowed list, with the candidate matches shown before anyone is added.](/AgEnD/assets/hub-sharing/allowed.en.png)
 
 ## Optional apps and personal agents
+
+If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.
 
 If the administrator enables **Let people connect their own AI apps**, eligible members can open **My AI apps → Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
