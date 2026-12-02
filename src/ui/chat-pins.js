@@ -5,13 +5,19 @@
 // Here: the store, Pin / Unpin (the message menu, the list), the header's 📌 with its count (only when something is
 // pinned), the list (click: the message, flashed; one no longer in the chat: the copy the pin kept) and that copy.
 import { html, useEffect } from "/assets/app-html.js";
-import { lang, t } from "/assets/app-i18n.js";
+import { lang, register, t } from "/assets/app-i18n.js";
 import { appStore, createStore, guestPage, useStore } from "/assets/app-store.js";
 import { useCanCreate } from "/assets/app-shell.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { dateTimeText } from "/assets/clock-text.js";
+
+// Keep this notice with its consumer so it is available even with a cached chat dictionary.
+register("chatPins", {
+  en: { unconfirmed: "Couldn't confirm the change. Checking pins again." },
+  "zh-TW": { unconfirmed: "無法確認變更，正在重新讀取釘選訊息。" },
+});
 
 /** Pins per agent (web-pin-store.ts PINS_MAX): the host says pins_full past it. */
 export const PINS_MAX = 50;
@@ -40,7 +46,7 @@ function applyPins(name, snapshot, request) {
   const current = pinsStore.get()[name];
   if (request <= (current?.clearedThrough || 0)) return;
   if (snapshot.rev < current?.rev) return;
-  put(name, { confirmedAt: request, offered: true, pins: snapshot.pins, rev: snapshot.rev });
+  put(name, { confirmedAt: Math.max(current?.confirmedAt || 0, request), offered: true, pins: snapshot.pins, rev: snapshot.rev });
 }
 
 /** Read the current authorized view. A broken response leaves the last confirmed snapshot in place. */
@@ -79,7 +85,7 @@ export async function setPin(name, key, on, fetcher = (u, o) => fetch(u, o)) {
     toast(t(on ? "chat.pinned" : "chat.unpinned"));
     return true;
   } catch {
-    toast(t("chat.pinUnconfirmed"), false);
+    toast(t("chatPins.unconfirmed"), false);
     if (request > (pinsStore.get()[name]?.clearedThrough || 0)) await readPins(name, fetcher);
     return false;
   }

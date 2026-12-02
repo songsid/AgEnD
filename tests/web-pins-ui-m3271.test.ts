@@ -141,6 +141,39 @@ describe("chat-pins.js", () => {
     expect(m.pinOffered("alpha")).toBe(true);
   });
 
+  it("an equal-revision reply from the first read cannot roll back the third read's authorization", async () => {
+    const { m, pg } = await mod();
+    await pg.mount(h(m.PinsButton, { name: "alpha", onOpen() {} }));
+    const releases: Array<() => void> = [];
+    const valid = answer(200, { rev: 2, pins: [pinA] });
+    const reads = [valid, answer(403, {}), valid].map(reply =>
+      m.readPins("alpha", async () => {
+        await new Promise<void>(resolve => releases.push(resolve));
+        return reply();
+      }));
+    for (const index of [2, 0, 1]) { releases[index](); await reads[index]; }
+    await settle(2);
+    expect(m.isPinned("alpha", pinA.key)).toBe(true);
+    expect(m.pinOffered("alpha")).toBe(true);
+    expect(pg.root.querySelector(".chat-pins-count")?.textContent).toBe("1");
+  });
+
+  it.each([
+    ["en", "Couldn't confirm the change. Checking pins again."],
+    ["zh-TW", "無法確認變更，正在重新讀取釘選訊息。"],
+  ] as const)("localizes an uncertain write with the release chat dictionary in %s", async (language, expected) => {
+    const { pg, m, toast } = await mod();
+    const { register } = await import("/assets/app-i18n.js");
+    // The release chat namespace has no pinUnconfirmed entry in either language.
+    register("chat", { en: { pinUnconfirmed: undefined }, "zh-TW": { pinUnconfirmed: undefined } });
+    await i18n(language);
+    await pg.mount(h(toast.Toasts, {}));
+    const fetcher = async (_url: string, init: any) => init.method === "POST"
+      ? answer(200, {})() : answer(200, { rev: 2, pins: [pinA] })();
+    expect(await m.setPin("alpha", pinA.key, true, fetcher)).toBe(false);
+    await settle(2);
+    expect(pg.root.querySelectorAll(".toast").at(-1)?.textContent).toBe(expected);
+  });
   it("malformed replies preserve the confirmed pin count and an uncertain write reconciles by GET", async () => {
     const { pg, m, toast } = await mod();
     await pg.mount(h("div", {}, h(m.PinsButton, { name: "alpha", onOpen() {} }), h(toast.Toasts, {})));
