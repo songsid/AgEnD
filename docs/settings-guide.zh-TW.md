@@ -56,7 +56,7 @@ Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 
 
 - **使用這台電腦 Windows 上的 CLI** 使用 AgEnD 所在電腦的 Windows CLI。**允許其他 Windows 電腦配對**則開放其他電腦連線。**每台 Windows 電腦同時執行的 Agent 數**限制每台電腦的常駐終端機 Agent，預設 4，可選 1–16。逐則訊息執行的 Agent 另有執行上限。
 - **連接電腦**提供一次性 PowerShell 安裝指令；也可到「手動選項」取得配對碼或 ZIP。在 AgEnD 電腦上複製安裝指令或下載套件。手動配對須核對指紋，再核准該電腦。
-- **這台電腦**顯示 CLI 診斷，在支援的環境可重新偵測。**已連接的電腦**起初是空清單。可重新整理電腦或 CLI 清單、查看版本與帳號、安裝或更新支援的 CLI、修復安裝或撤銷配對。離線時顯示最後一次取得的清單。[Windows Runtime 指南](https://github.com/songsid/AgEnD/blob/377da269b1b1acd9cc7f3fda739c4cb267a1f3f4/docs/windows-runtime.zh-TW.md)
+- **這台電腦**顯示 CLI 診斷，在支援的環境可重新偵測。**已連接的電腦**起初是空清單。可重新整理電腦或 CLI 清單、查看版本與帳號、安裝或更新支援的 CLI、修復安裝或撤銷配對。離線時顯示最後一次取得的清單。[Windows Runtime 指南](https://github.com/songsid/AgEnD/blob/c2f0f2614d9d3222297d3871fa247465a1c133fd/docs/windows-runtime.zh-TW.md)
 
 ![Runtime 分頁](../website/public/assets/settings-guide/runtimes.zh-TW.png)
 
@@ -68,7 +68,7 @@ Fleet 管理員在此依電腦查看帳號：先列 AgEnD 主機，再列配對�
 
 - **連接／重新連接**開啟該供應商支援的流程。支援的 CLI 可用「新增帳號」建立具名設定檔。可選擇 Fleet 預設、替單一 Agent 切換帳號，或使用「移入 Agent」。「撤銷連接」會登出；「移除」刪除已無人使用的具名設定檔。操作前請核對 Agent 與 ClassicBot 房間清單。
 - **保持連接**依帳號啟用，預設關閉。Claude 備援續期所用的小型請求也預設關閉。可用操作取決於後端和電腦：缺少 CLI 時可能提供「安裝」；版本較舊時可能提供「更新」。用 npm 安裝的 Claude 可切換為原生安裝，再另行清除舊版本。
-- **供應商 API 金鑰**屬於 AgEnD 主機。管理功能預設關閉（`web.provider_secrets`）；啟用後管理員可驗證並套用金鑰，供新程序使用。訂閱帳號的具名設定檔另外管理。[Fleet 維運](https://github.com/songsid/AgEnD/blob/355692c86aeb2e92eb873c7ab9e840b5dbb6d01e/docs/fleet-operations.zh-TW.md)
+- **供應商 API 金鑰**屬於 AgEnD 主機。管理功能預設關閉（`web.provider_secrets`）；啟用後管理員可驗證並套用金鑰，供新程序使用。訂閱帳號的具名設定檔另外管理。[Fleet 維運](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.zh-TW.md)
 
 ![AI 帳號與金鑰分頁](../website/public/assets/settings-guide/accounts.zh-TW.png)
 
@@ -79,7 +79,7 @@ Fleet 管理員在此設定個別 Agent 可繼承的值，以及全 Fleet 共用
 - **General 執行位置**預設為 AgEnD 主機。可選擇符合條件的 Windows 電腦再儲存。**預設後端**為 Claude Code，除非初次設定時選過其他後端。**預設模型**採 CLI 本身的預設；可重新整理模型清單。變更後端或模型時，預設下次啟動才採用；若選擇立即重新啟動執行中的 Agent，會先列出名單請你確認。
 - **自動暫停**預設 0 分鐘（關閉），**工具進度**預設關閉。**語言（bot 回覆）** 預設自動，General 的**每日提示**預設開啟。**專案資料夾**起初為空，可使用任何資料夾；新增或移除允許的根目錄後儲存。
 - **進階**中的 Agent 模式預設 MCP，未指定工具組時依角色決定，紀錄層級預設 info。Agent 互傳訊息預設完整顯示、要求送達回覆預設開啟、原生回覆觸發 ClassicBot 預設關閉。「網頁儀表板權限」預設開啟任務看板與網頁設定，關閉外觀、辦公室與辦公室素材包。
-- **卡住偵測**預設開啟，逾時 10 分鐘。任務看板因留言或進度而喚醒 Agent 的兩個開關預設都開啟，未指定看板負責人。已完成項目預設 3 天後封存。「接手者停下來時」的「通知派工者」預設開啟，安靜、提示未回應、當機寬限時間分別為 60、10、5 分鐘。
+- **卡住偵測**預設開啟，逾時 10 分鐘。任務看板因留言或進度而喚醒 Agent 的兩個開關預設都開啟，未指定看板負責人。預設在主任務結束 3 天後，就能在「封存」中找到它。「接手者停下來時」的「通知派工者」預設開啟，安靜、提示未回應、當機寬限時間分別為 60、10、5 分鐘。
 - **啟動併發數**預設依資源自動決定（2–10），也能手動設為 1–20。**錯開延遲**預設 500 毫秒。變更啟動設定可能需要重新啟動 Fleet。
 
 ![Agent 共用設定分頁](../website/public/assets/settings-guide/agent-defaults.zh-TW.png)
@@ -131,7 +131,7 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 - **網頁授權**預設開啟，**只有這台電腦**預設關閉；固定與臨時公開連結的授權預設開啟，有效時間最長預設 48 小時。可撤銷其他裝置的授權。**瀏覽器終端機**預設開啟，每次 10 分鐘。
 - **訪客**：訪客登入預設關閉；開放登入後，訪客聊天預設開啟。工作階段預設最長 12 小時，閒置 120 分鐘登出。尚未設定個別授權時，依聊天平台的存取權顯示 Agent 和房間。可從目前訪客開始或新增人員，再指定可見的 Agent、房間與權限等級；若明確設定的名單為空，就沒有人取得存取權。調整前可先看最近的異動。
 - **公開與分享**：提供臨時公開連結預設開啟，須有人要求才會開啟連結。臨時連結預設 120 分鐘、使用 HTTP/2。固定主機名稱、預覽位址與連接器憑證起初未設定；固定網址的來源連接埠預設 19282，自動重開連結預設關閉。需要時可設定或清除連接器憑證、測試預覽位址。辦公室連結與分享的預覽頁面都是唯讀，可停止分享以撤銷連結。
-- 2.4.0 無法啟用「依請求核准聯絡」。[儀表板存取](https://github.com/songsid/AgEnD/blob/9669270b6fb85c1a7c05fb9e9f5c0c1a76560c12/docs/dashboard-access.zh-TW.md)
+- 2.4.0 無法啟用「依請求核准聯絡」。[儀表板存取](https://github.com/songsid/AgEnD/blob/e69ed60c7d19b8b4155c93b2b21844e2ce2184b6/docs/dashboard-access.zh-TW.md)
 
 ![存取與安全分頁](../website/public/assets/settings-guide/access.zh-TW.png)
 
@@ -140,8 +140,8 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 Hub 是實驗性功能，預設關閉。可將 Fleet 連接至現有 Hub，也可在 AgEnD 電腦上架設 Hub。Fleet 管理員與 Hub 管理員是不同角色。
 
 - **允許這個 Fleet 連接 Hub**原本關閉。輸入 Hub 位址並以組織帳號登入，或開啟手動配對選項；成功連接後會啟用成員功能。信任自簽憑證是獨立的測試選項，在穩定版預設關閉。已連接的 Fleet 可依狀態開啟 Hub、暫停、恢復、重新連接或中斷連線。
-- **允許我從 Hub 頁面分享 Agent**在加入後預設開啟。成員仍須選擇分享哪些 Agent、誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/a8bad159333c0fc9ef305aabc98449c4e078643b/docs/hub-sharing.zh-TW.md)
-- **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/596ccdb4ae0be34095f60a65f52e7fba8ca91f29/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/ca581967ed9d69e5e37eb8904a41883eac2cbec2/docs/hub-rooms.zh-TW.md)
+- **允許我從 Hub 頁面分享 Agent**在加入後預設開啟。成員仍須選擇分享哪些 Agent、誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.zh-TW.md)
+- **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/4cdf2e19cff016465f759ea17d35b9a1c637d4ed/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/8919e6382668d855fa52468e90ea3cc485689e5e/docs/hub-rooms.zh-TW.md)
 
 ![Hub 分頁](../website/public/assets/settings-guide/hub.zh-TW.png)
 
@@ -149,7 +149,7 @@ Hub 是實驗性功能，預設關閉。可將 Fleet 連接至現有 Hub，也�
 
 Fleet 管理員在此檢查更新、調整更新規則或編輯支援的設定。截圖中安裝版本是示範資料。
 
-- **版本與更新**顯示目前版本、更新管道、最新版本及上次檢查時間。「檢查更新」會重新取得更新選項。支援時可選「立即更新」、「閒置時更新」、「選個時間」或「先不要」（一週）。「這些時段不更新」起初未設定，可加入日期與時段，也能固定版本或設定等候閒置的最長時間（預設 24 小時）。未指定時不固定版本。[Fleet 維運](https://github.com/songsid/AgEnD/blob/355692c86aeb2e92eb873c7ab9e840b5dbb6d01e/docs/fleet-operations.zh-TW.md)
+- **版本與更新**顯示目前版本、更新管道、最新版本及上次檢查時間。「檢查更新」會重新取得更新選項。支援時可選「立即更新」、「閒置時更新」、「選個時間」或「先不要」（一週）。「這些時段不更新」起初未設定，可加入日期與時段，也能固定版本或設定等候閒置的最長時間（預設 24 小時）。未指定時不固定版本。[Fleet 維運](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.zh-TW.md)
 - **設定檔編輯器**預設唯讀。可選 YAML 或 JSON，複製或下載檔案；按「編輯」才能修改。「套用」先加入待儲存變更，「儲存」才寫入。原始設定檔變更還在等待時，相關表單和設定精靈會鎖定，直到儲存或捨棄為止。
 - **生效設定**（唯讀）列出實際值及來源。內建值包括：主機允許名單為空、檢視頁開放、預覽啟用、預覽埠依儀表板埠決定、未指定固定預覽來源、公開連結可預覽、用量面板啟用。搜尋預設不限年齡，索引最多 30 萬列。供應商金鑰管理預設關閉。上傳上限每檔 50 MB、合計 100 MB。封存訊息預設沒有年齡限制，附件共用 5 GB。瀏覽器終端機綁定回送位址，不使用通道。
 
