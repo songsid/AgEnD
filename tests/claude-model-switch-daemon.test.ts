@@ -182,12 +182,12 @@ it("actual monitor reset invalidates an outstanding stamp only for the attached 
 });
 
 /** M-4086: a wake/respawn on the same daemon and monitor, as trySpawn issues it: a new launch id and a new owner. */
-function respawn(r: ReturnType<typeof rig>, id: string) {
-  const next = { id, startedAt: Date.now() - 50 };
+function respawn(r: ReturnType<typeof rig>, id: string, model?: string, statusModel = model ?? "claude-opus-4-8") {
+  const next = { id, startedAt: Date.now() - 50, ...(model ? { model } : {}) };
   r.backend.modelObservationLaunch = () => next;
   r.d.launchFenceEpoch++; r.d.spawnGeneration++; r.d.launchAttempt++;   // paused, then woken into a new launch
   r.d.issuedLaunchOwner = JSON.stringify([r.d.bootId, r.d.spawnGeneration, r.d.launchAttempt, r.d.launchFenceEpoch]);   // what trySpawn records
-  writeFileSync(join(r.dir, "statusline.json"), JSON.stringify({ _agendLaunchId: id, session_id: "session-A", transcript_path: join(r.dir, "session-A.jsonl"), model: { id: "claude-opus-4-8" } }));
+  writeFileSync(join(r.dir, "statusline.json"), JSON.stringify({ _agendLaunchId: id, session_id: "session-A", transcript_path: join(r.dir, "session-A.jsonl"), model: { id: statusModel } }));
   return next;
 }
 it("M-4086: after a wake/respawn the same monitor still records the new launch's model observation", () => {
@@ -224,4 +224,36 @@ it("M-4086: the real spawn path records the owner each launch is issued under, f
     await expect(d.trySpawnInsideGate()).rejects.toThrow(/stop after the launch is issued/);
     expect(d.issuedLaunchOwner).toBe(JSON.stringify([d.bootId, d.spawnGeneration, d.launchAttempt, d.launchFenceEpoch]));
   }
+});
+
+const servedBy = (id: string, model: string) => ({ type: "assistant", sessionId: "session-A", uuid: `record-${id}`, timestamp: new Date().toISOString(),
+  message: { id, role: "assistant", model, content: [], stop_reason: "end_turn" } });
+it("M-4086: a respawn that explicitly launches another model is that launch's baseline, not a switch from the first launch", () => {
+  const r = rig(); r.m.processEntry(r.record);   // launch A (claude-opus-5-5) fell back: a live switch
+  expect(r.d.modelObservation().active).toMatchObject({ original: "claude-opus-5-5", cause: "safeguards" });
+  respawn(r, "launch-B", "claude-opus-4-8");
+  r.m.processEntry(servedBy("b-first", "claude-opus-4-8"));
+  expect(r.d.modelObservation()).toMatchObject({ launch: "claude-opus-4-8", lastServed: "claude-opus-4-8", active: null });
+  expect(JSON.parse(readFileSync(join(r.dir, "claude-model-observation.json"), "utf8"))).toMatchObject({ launch: "claude-opus-4-8", expected: "claude-opus-4-8", active: null });
+});
+it("M-4086: after that relaunch a genuine fallback or an unexplained served model still surfaces against the new launch", () => {
+  const r = rig(); respawn(r, "launch-B", "claude-opus-4-8");
+  r.m.processEntry({ ...r.record, uuid: "b-fallback", originalModel: "claude-opus-4-8", fallbackModel: "claude-sonnet-5-5" });
+  expect(r.d.modelObservation().active).toMatchObject({ original: "claude-opus-4-8", served: "claude-sonnet-5-5", cause: "safeguards" });
+  const s = rig(); respawn(s, "launch-B", "claude-opus-4-8");
+  s.m.processEntry(servedBy("b-unexplained", "claude-sonnet-5-5"));
+  expect(s.d.modelObservation().active).toMatchObject({ original: "claude-opus-4-8", served: "claude-sonnet-5-5", cause: "observed" });
+});
+it("M-4086: a same-model resume keeps a pending intentional switch and a live fallback", () => {
+  const r = rig();
+  r.m.processEntry({ type: "user", uuid: "pending-intent", sessionId: "session-A", timestamp: new Date().toISOString(),
+    message: { role: "user", content: "<command-message>model</command-message>\n<command-name>/model</command-name><command-args>claude-sonnet-5-5</command-args>" } });
+  respawn(r, "launch-B", "claude-opus-5-5", "claude-sonnet-5-5");
+  r.m.processEntry(servedBy("b-intended", "claude-sonnet-5-5"));
+  r.m.processEntry(servedBy("b-intended-2", "claude-sonnet-5-5"));
+  expect(r.d.modelObservation()).toMatchObject({ launch: "claude-opus-5-5", lastServed: "claude-sonnet-5-5", active: null });
+  const f = rig(); f.m.processEntry(f.record);
+  respawn(f, "launch-B", "claude-opus-5-5");
+  f.m.processEntry(servedBy("b-still-fallen-back", "claude-opus-4-8"));
+  expect(f.d.modelObservation().active).toMatchObject({ original: "claude-opus-5-5", served: "claude-opus-4-8", cause: "safeguards" });
 });

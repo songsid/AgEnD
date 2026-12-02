@@ -7937,16 +7937,20 @@ export class Daemon extends EventEmitter {
       reminderSession = sessionId;
       if (changed) this.resetInboundPresentation();
     };
+    // M-4086: a record accepted from a later launch is read against that launch's model, never the first one's.
+    const followLaunch = (observer: ClaudeModelObserver) => observer.relaunch(this.backend?.modelObservationLaunch?.()?.model);
     monitor.on("model_context", (sessionId, sessionModel) => {
       if (!modelObserver || this.transcriptMonitor !== monitor || !ownsLaunch() || !modelCurrent()) return;
       const before = modelObserver.snapshot();
+      followLaunch(modelObserver);
       modelObserver.bindSession(sessionId, sessionModel); this.modelObservationBound = true;
       observeReminderBoundary(sessionId, before, modelObserver.snapshot());
     });
     monitor.on("model_observation", (record, sessionModel, allowInference = true) => {
       if (!modelObserver || this.transcriptMonitor !== monitor || !ownsLaunch() || !modelCurrent()) return;
       const before = modelObserver.snapshot();
-      const changed = modelObserver.observe(record, sessionModel, allowInference); this.modelObservationBound = true;
+      const relaunched = followLaunch(modelObserver);
+      const changed = modelObserver.observe(record, sessionModel, allowInference) || relaunched; this.modelObservationBound = true;
       observeReminderBoundary(record.sessionId, before, modelObserver.snapshot());
       try {
         const path = join(this.instanceDir, "claude-model-observation.json"), temp = `${path}.tmp`;
