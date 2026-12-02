@@ -19,7 +19,7 @@ export function reopenDirectRoom(db: Database.Database, grantId: string, now: nu
 /** Only from open(), after grantApplies verifies the requesting person's current group or team membership. */
 export function reopenMembershipRoom(db: Database.Database, asker: string, exposure: string, owner: string, grantId: string, now: number): void {
   const latest = db.prepare(`SELECT id,state FROM hub_rooms
-    WHERE asker=? AND exposure_id=? AND owner_at_creation=?
+    WHERE asker=? AND exposure_id=? AND owner_at_creation=? AND grant_id IS NOT NULL
     ORDER BY created_at DESC,id DESC LIMIT 1`).get(asker, exposure, owner) as { id: string; state: string } | undefined;
   if (latest?.state !== "closed") return;
   const existing = db.prepare(`SELECT 1 FROM hub_rooms WHERE asker=? AND exposure_id=?

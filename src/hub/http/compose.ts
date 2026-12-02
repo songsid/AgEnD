@@ -944,7 +944,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "POST") {
         csrf(); const b = await body();
         if (b.exposureId === undefined) return send(res, 200, await guard(() => groupRooms.create(ctx, b)));
-        const room = await guard(() => rooms.open(ctx, uuid(b.exposureId), uuid(b.grantId)));
+        const room = await guard(() => rooms.open(ctx, uuid(b.exposureId), b.grantId === undefined ? undefined : uuid(b.grantId)));
         return send(res, 200, { room: { id: room.id, exposureId: room.exposureId, grantId: room.grantId, state: room.state, exposureName: room.exposure.displayName, features: rooms.features(room.exposure.fleetId), ...intros.projection(room.exposureId), ...quota.roomProjection(room, room.grantProof) } });
       }
       throw new HttpError(405, "method");

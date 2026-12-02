@@ -168,4 +168,11 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       sequence INTEGER NOT NULL, at INTEGER NOT NULL, UNIQUE(room_id,sequence))`);
   } }),
   HUB_AGENT_CHARACTERS_MIGRATION,
+  Object.freeze({ component: "s3-owner-direct", version: 1, up(db: Database.Database) {
+    db.exec(`ALTER TABLE hub_rooms ALTER COLUMN grant_id DROP NOT NULL;
+      CREATE UNIQUE INDEX hub_owner_direct_active ON hub_rooms(asker,exposure_id)
+        WHERE grant_id IS NULL AND state='active';
+      CREATE VIEW hub_direct_room_access AS SELECT id,asker,exposure_id,owner_at_creation,
+        COALESCE(grant_id,id) AS grant_id,state,created_at FROM hub_rooms;`);
+  } }),
 ]);

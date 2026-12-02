@@ -14,7 +14,7 @@ import { operationDigest, personKeyString } from "./identity.js";
 import { validateAuthorization } from "./protocol.js";
 import type { HubAuthorizationLease, HubAuthorizationRequest, HubAuthorizationResult, HubExposure, HubGrant } from "./types.js";
 import type { HubLinkContext } from "./server.js";
-import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
+import { exposureOf, grantApplies, grantOf, readExposure, readDirectAccess } from "./catalog.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 
 /** Mint and persist the same shorter lease so unchanged Fleets tolerate a Hub clock up to 1s ahead. */
@@ -54,9 +54,9 @@ export type Facts = { ok: true; exposure: HubExposure; grant: HubGrant } | { ok:
 export function messageFacts(db: Database.Database, msg: MessageRow, now: number, permit?: HubOperationPermit): Facts {
   if (msg.expires_at <= now) return { ok: false, reason: "expired" };
   if (TERMINAL.has(msg.stage)) return { ok: false, reason: "denied" };
-  const room = db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=?").get(msg.room_id) as { state: string; grant_id: string } | undefined;
+  const room = db.prepare("SELECT state, grant_id FROM hub_direct_room_access WHERE id=?").get(msg.room_id) as { state: string; grant_id: string } | undefined;
   if (!room || room.state !== "active" || room.grant_id !== msg.grant_id) return { ok: false, reason: "revoked" };
-  const g = readGrant(db, msg.grant_id), e = readExposure(db, msg.exposure_id);
+  const g = readDirectAccess(db, msg.grant_id), e = readExposure(db, msg.exposure_id);
   if (!g || !e) return { ok: false, reason: "revoked" };
   const grant = grantOf(g), exposure = exposureOf(e);
   if (grant.revision !== msg.grant_revision || exposure.revision !== msg.exposure_revision) return { ok: false, reason: "stale" };

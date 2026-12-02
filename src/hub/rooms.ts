@@ -27,7 +27,7 @@ import type { HubAttachmentStore } from "./attachments/store.js";
 import { isInlineImage } from "./attachments/limits.js";
 import type { HubAnswer, HubExposure, HubGrant, HubReceipt, HubReconcile, HubReconcileReply, HubRequestContext, HubRoom, HubRoomEntry, HubServerFrame } from "./types.js";
 import type { HubLinkContext } from "./server.js";
-import { exposureOf, grantApplies, grantSubjectApplies, grantOf, readExposure, readGrant } from "./catalog.js";
+import { exposureOf, grantApplies, grantSubjectApplies, grantOf, readExposure, readGrant, readDirectAccess } from "./catalog.js";
 import type { HubGrantSubjectProof } from "./grant-access.js";
 import { LEASE_MS, POSITIVE, QUESTION_LIFETIME_MS, TERMINAL, messageFacts, readMessage, type HubPolicyService, type MessageRow } from "./policy.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
@@ -55,7 +55,7 @@ const ROOM_VIEW_SQL = `SELECT r.*, e.answer_only, e.fleet_id AS fleet_id, e.disp
   p.display_name AS owner_name, g.expires_at AS grant_expires_at,
   COALESCE((SELECT MAX(m.stage_at) FROM hub_messages m WHERE m.room_id = r.id), r.created_at) AS last_at,
   EXISTS (SELECT 1 FROM hub_messages m WHERE m.room_id = r.id AND m.grant_id=r.grant_id AND m.stage IN ('queued','delivered','consumed')) AS waiting
-  FROM hub_rooms r JOIN hub_exposures e ON e.id = r.exposure_id LEFT JOIN hub_people p ON p.person = e.owner LEFT JOIN hub_grants g ON g.id = r.grant_id`;
+  FROM hub_direct_room_access r JOIN hub_exposures e ON e.id = r.exposure_id LEFT JOIN hub_people p ON p.person = e.owner LEFT JOIN hub_grants g ON g.id = r.grant_id`;
 function roomListItem(r: RoomViewRow, features: readonly string[]): HubRoomListItem {
   // A closed room says which chat it was (its agent, its owner) and when it last moved (the list's order) — nothing of
   // its grant, its link or whether a question waited (#3246 review).
@@ -140,10 +140,10 @@ export class HubRoomsService {
   private requireFiles(fleetId: string|null): asserts fleetId is string { if (!fleetId||!this.features(fleetId).includes(FILES)) throw new HubProtocolError("incompatible"); }
   /** The asker's room, its grant applying now with `permission`, inside a transaction. */
   private askerRoom(db: Parameters<Parameters<HubCore["atomic"]>[0]>[0], roomId: string, asker: import("./types.js").PersonKey, now: number, permission: "ask" | "read-own-room", proof?: HubGrantSubjectProof) {
-    const r = db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(roomId) as RoomRow | undefined;
+    const r = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined;
     if (!r || r.asker !== personKeyString(asker)) throw new HubProtocolError("not-found");
     if (r.state !== "active") throw new HubProtocolError("revoked");
-    const e = readExposure(db, r.exposure_id), g = readGrant(db, r.grant_id);
+    const e = readExposure(db, r.exposure_id), g = readDirectAccess(db, r.grant_id);
     if (!e || !g) throw new HubProtocolError("revoked");
     const exposure = exposureOf(e), grant = grantOf(g);
     if (permission === "ask" && exposure.state === "paused" && grantApplies(grant, exposure, asker, now, proof)) throw new HubSharingPaused();
@@ -154,7 +154,7 @@ export class HubRoomsService {
   }
   private async ownerEligible(ctx: HubRequestContext, roomId: string): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; permit: HubOperationPermit }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(roomId) as RoomRow | undefined);
+    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
     if (!room || room.asker !== me) throw new HubProtocolError("not-found");
     const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
@@ -200,12 +200,30 @@ export class HubRoomsService {
     }, permit);
   }
 
-  /** Open (or find) the asker's room for one exposure under one grant that applies to them now. */
-  async open(ctx: HubRequestContext, exposureId: string, grantId: string): Promise<HubRoom & { exposure: HubExposure; grantProof?: HubGrantSubjectProof }> {
+  /** Open (or find) the asker's room for one exposure under a current grant or their own published exposure. */
+  async open(ctx: HubRequestContext, exposureId: string, grantId: string | undefined): Promise<HubRoom & { exposure: HubExposure; grantProof?: HubGrantSubjectProof }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker), now = this.core.now();
     const owner = this.core.atomic((db) => readExposure(db, exposureId)?.owner);
-    if (!owner || !(await this.core.eligible(personFromString(owner)))) throw new HubProtocolError("not-found");
+    if (!owner || (grantId === undefined && owner !== me) || !(await this.core.eligible(personFromString(owner)))) throw new HubProtocolError("not-found");
     await ctx.current();
+    if (grantId === undefined) {
+      const permit = await this.core.groupExposure(exposureId, asker, this.core.groupContext(ctx));
+      return this.core.atomic((db, tx) => {
+        const row = readExposure(db, exposureId);
+        if (!row || row.owner !== me || exposureOf(row).state !== "published") throw new HubProtocolError("not-found");
+        const exposure = exposureOf(row);
+        const existing = db.prepare("SELECT id FROM hub_rooms WHERE asker=? AND owner_at_creation=? AND exposure_id=? AND grant_id IS NULL AND state='active'")
+          .get(me, me, exposureId) as { id: string } | undefined;
+        const id = existing?.id ?? randomUUID();
+        if (!existing) {
+          db.prepare("INSERT INTO hub_rooms(id,asker,exposure_id,owner_at_creation,grant_id,state,created_at) VALUES(?,?,?,?,NULL,'active',?)")
+            .run(id, me, exposureId, me, this.core.now());
+          this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "room.opened",
+            result: "completed", roomId: id, exposureId, ownerAtEvent: asker });
+        }
+        return { id, asker, ownerAtCreation: asker, grantId: id, state: "active" as const, exposureId, exposure };
+      }, permit);
+    }
     const permit = await this.core.exposureGrant(exposureId, grantId, asker, this.core.groupContext(ctx), "not-found");
     return this.core.atomic((db, tx) => {
       const e = readExposure(db, exposureId), g = readGrant(db, grantId);
@@ -266,7 +284,7 @@ export class HubRoomsService {
           const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(row.id, me) as RoomViewRow | undefined;
           if (!fresh || fresh.state === "closed" && openExposures.has(fresh.exposure_id)) continue;
           if (fresh.state === "active") {
-            const grant = readGrant(db, fresh.grant_id);
+            const grant = readDirectAccess(db, fresh.grant_id);
             if (grant && grantSubjectApplies(grantOf(grant), asker, subject)) openExposures.add(fresh.exposure_id);
             else fresh.state = "held";
           }
@@ -320,7 +338,7 @@ export class HubRoomsService {
       const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, me) as RoomViewRow | undefined;
       if (!fresh) throw new HubProtocolError("not-found");
       if (fresh.state === "active") {
-        const grant = readGrant(db, fresh.grant_id);
+        const grant = readDirectAccess(db, fresh.grant_id);
         if (!grant || !grantSubjectApplies(grantOf(grant), asker, permit.grant)) return this.roomListItem({ ...fresh, state: "held" }, []);
       }
       return this.roomListItem(fresh, this.featuresOf(fresh.fleet_id));
@@ -338,7 +356,7 @@ export class HubRoomsService {
     if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text)) throw new HubProtocolError("invalid");
     if (!/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(roomId) as RoomRow | undefined);
+    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
     if (!room || room.asker !== me) throw new HubProtocolError("not-found");
     const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
@@ -444,7 +462,7 @@ export class HubRoomsService {
     if (page && (!Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 100)) throw new HubProtocolError("invalid");
     if (page?.messageId !== undefined && (typeof page.messageId !== "string" || page.before !== null || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(page.messageId))) throw new HubProtocolError("invalid");
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(roomId) as RoomRow | undefined);
+    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
     if (!room || room.asker !== me) throw new HubProtocolError("not-found");
     const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
@@ -455,8 +473,8 @@ export class HubRoomsService {
     let selectedCount=0;
     const rows = this.core.atomic((db) => {
       const now = this.core.now(); // A grant may have expired while the directory/group checks were in flight.
-      const r = db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(roomId) as RoomRow;
-      const e = readExposure(db, r.exposure_id), g = readGrant(db, r.grant_id);
+      const r = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow;
+      const e = readExposure(db, r.exposure_id), g = readDirectAccess(db, r.grant_id);
       if (r.state !== "active" || !e || !g) throw new HubProtocolError("revoked");
       const grant = grantOf(g), exposure = exposureOf(e);
       // History stays readable while the grant does (a later exposure revision or a freeze stops new questions only).

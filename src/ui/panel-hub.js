@@ -356,6 +356,11 @@ function HubSignIn() {
   </section></main>`;
 }
 
+function directChatChoices(catalog) {
+  const granted = Array.isArray(catalog?.askable) ? catalog.askable : [];
+  const own = (Array.isArray(catalog?.mine) ? catalog.mine : []).filter(e => e.canAskAsOwner && !granted.some(row => row.exposure.id === e.id));
+  return [...granted, ...own.map(exposure => ({ exposure, ownerName: hc("you") }))];
+}
 /**
  * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新對話
  * starts it (their grant for that agent, from the catalog). Resolves to whether it opened; says why not when it did not.
@@ -366,9 +371,9 @@ export async function openDirectChat(member, rooms = []) {
   const have = rooms.find((r) => r && r.kind === "direct" && !r.archived && (r.agent || r.legacy || {}).exposureId === id);
   if (have) { navigate(roomPath(have.id)); return true; }
   const cat = await hubClient().catalog().catch(() => null);
-  const it = cat && Array.isArray(cat.askable) ? cat.askable.find((x) => x && x.exposure && x.exposure.id === id && x.grant) : null;
+  const it = directChatChoices(cat).find(x => x.exposure.id === id);
   if (!it) { toast(hw("errNotFound"), false); return false; }
-  const r = await hubClient().openRoom(it.exposure.id, it.grant.id);
+  const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
   if (!r.ok) { toast(errText(r), false); return false; }
   await refreshRooms(); navigate(roomPath(r.room.id));
   return true;
@@ -751,11 +756,11 @@ function ChatLauncher() {
       .then((all) => { if (live) setInRooms(all.flat()); });
     return () => { live = false; };
   }, [groupKey]);
-  const askable = cat && Array.isArray(cat.askable) ? cat.askable : [];
+  const askable = directChatChoices(cat);
   const open = async (it) => {
     if (busy) return;
     setBusy(true); setMsg(null);
-    const r = await hubClient().openRoom(it.exposure.id, it.grant.id);
+    const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
     setBusy(false);
     if (!r.ok) { setMsg(errText(r)); return; }
     await refreshRooms(); navigate(roomPath(r.room.id));
@@ -765,7 +770,7 @@ function ChatLauncher() {
   const rows = [
     ...chats.map((r) => ({ key: r.id, name: r.assistant ? hroom("hubAssistant") : r.name, sub: r.assistant ? hi("assistant") : [r.agent?.intro,r.agent?.owner?.name ? hc("launchOwner", r.agent.owner.name) : ""].filter(Boolean).join(" · "),
       href: roomPath(r.id), online: r.assistant ? (r.presence || "idle") !== "unavailable" : r.agent?.presence === "online" })),
-    ...askable.filter((it) => !shownIn.has(it.exposure.id)).map((it) => ({ key: it.grant.id, name: it.exposure.displayName, sub: [it.exposure.intro,it.exposure.answerOnly ? hp("answerOnlyAsker") : hc("launchOwner", it.ownerName || "—")].filter(Boolean).join(" · "), ask: it })),
+    ...askable.filter((it) => !shownIn.has(it.exposure.id)).map((it) => ({ key: it.exposure.id, name: it.exposure.displayName, sub: [it.exposure.intro,it.exposure.answerOnly ? hp("answerOnlyAsker") : hc("launchOwner", it.ownerName || "—")].filter(Boolean).join(" · "), ask: it })),
     ...inRooms,
   ];
   const needle = q.trim().toLowerCase();

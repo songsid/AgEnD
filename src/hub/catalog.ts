@@ -91,6 +91,23 @@ export function grantOf(row: GrantRow): HubGrant {
 }
 export const readExposure = (db: Database.Database, id: string) => db.prepare("SELECT * FROM hub_exposures WHERE id=?").get(id) as ExposureRow | undefined;
 export const readGrant = (db: Database.Database, id: string) => db.prepare("SELECT * FROM hub_grants WHERE id=?").get(id) as GrantRow | undefined;
+/** Direct-room operations share a proof shape. An owner room binds its own server-generated
+ * ID to the current exposure owner; it never creates an editable or delegable grant. */
+export function readDirectAccess(db: Database.Database, id: string): GrantRow | undefined {
+  const explicit = readGrant(db, id);
+  if (explicit) return explicit;
+  const room = db.prepare(`SELECT e.id AS exposure_id,e.owner,e.revision,r.created_at
+    FROM hub_rooms r JOIN hub_exposures e ON e.id=r.exposure_id
+    WHERE r.id=? AND r.grant_id IS NULL AND r.state='active'
+      AND r.asker=e.owner AND r.owner_at_creation=e.owner AND e.state='published'`)
+    .get(id) as Pick<GrantRow, "exposure_id" | "owner" | "revision"> & { created_at: number } | undefined;
+  if (!room) return undefined;
+  return {
+    id, revision: room.revision, exposure_id: room.exposure_id, exposure_revision: room.revision,
+    owner: room.owner, approved_by: room.owner, approved_at: room.created_at, subject: room.owner,
+    permissions: '["ask","read-own-room"]', starts_at: room.created_at, expires_at: Number.MAX_SAFE_INTEGER, state: "active",
+  };
+}
 /** The canonical bytes of a snapshot: a repeat of a revision must match them exactly. */
 const snapshotDigest = (s: HubExposureSnapshot) => createHash("sha256").update(JSON.stringify([s.revision, [...s.exposures].sort((a, b) => (a.id < b.id ? -1 : 1))
   .map((e) => [e.id, e.fleetId, e.owner.realm, e.owner.objectId, e.displayName, e.revision, e.state, e.dataViewId, [...e.allowedTools], e.policyDigest])])).digest("hex");
@@ -107,7 +124,7 @@ export function grantApplies(grant: HubGrant, exposure: HubExposure, asker: Pers
 }
 
 export interface HubCatalogView {
-  mine: readonly (HubExposure & { grants: readonly (HubGrant & { subjectName: string; subjectLogin: string; subjectSignedIn?: boolean })[] })[];
+  mine: readonly (HubExposure & { canAskAsOwner?: true; grants: readonly (HubGrant & { subjectName: string; subjectLogin: string; subjectSignedIn?: boolean })[] })[];
   askable: readonly { exposure: HubExposure; grant: HubGrant; ownerName: string }[];
   /** Present only in an explicitly selected room-picker/invitation view. Never a direct-chat grant. */
   findable?: readonly { exposure: HubExposure; ownerName: string }[];
@@ -348,6 +365,12 @@ export class HubCatalogService {
       try { proofs.push(await this.core.groupExposure(candidate.exposure.id, null, context)); askable.push(candidate); }
       catch (e) { if (!(e instanceof HubProtocolError && (e.code === "denied" || e.code === "revoked"))) throw e; }
     }
+    const ownDirect = new Set<string>();
+    for (const exposure of canAsk ? mine : []) {
+      if (exposure.state !== "published") continue;
+      try { proofs.push(await this.core.groupExposure(exposure.id, null, context)); ownDirect.add(exposure.id); }
+      catch (e) { if (!(e instanceof HubProtocolError && (e.code === "denied" || e.code === "revoked"))) throw e; }
+    }
     const discovered: typeof initial.findable = [];
     // A direct grant is independent of discovery and its owner opt-out. Do not bind an already askable row to
     // the narrower discovery preference (including changes made while its ordinary permission read is held).
@@ -379,7 +402,7 @@ export class HubCatalogService {
       const row = readExposure(db, candidate.id);
       return row && row.owner === me && row.state !== "withdrawn" && row.revision === candidate.revision
         && fleets.find(f => f.id === row.fleet_id)?.status !== "revoked";
-    }).map(exposure => ({ ...exposure, grants: exposure.grants.filter(grant => {
+    }).map(exposure => ({ ...exposure, ...(ownDirect.has(exposure.id) ? { canAskAsOwner: true as const } : {}), grants: exposure.grants.filter(grant => {
       const row = readGrant(db, grant.id);
       return row && row.revision === grant.revision && row.state === "active" && row.expires_at > this.core.now();
     }).map(grant => grant.subject.kind === "person" ? ({ ...grant, subjectSignedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(personKeyString(grant.subject.person)) }) : grant) })), askable: selectAskable(db, askable.filter(candidate => {

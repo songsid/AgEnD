@@ -1,6 +1,6 @@
 /** Exact owner-scoped grant selection; real HTTP/session/SQLite fences and an inert directory. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import type { DirectoryLookupResult } from "../src/hub/directory/types.js";
 
@@ -23,9 +23,69 @@ async function world() {
   const input = { exposureId, exposureRevision: 1, login: "alex", days: 7 };
   const grant = (over: Partial<typeof input> = {}, b: typeof browser | null = browser, headers: Record<string, string> = {}) => r.call(b, "POST", "/hub/v1/grants", { ...input, ...over }, headers);
   const selected: DirectoryLookupResult = { ok: true, person: { key: recipient, login: "alex", dn: "private directory data", groups: [] } };
-  return { r, owner, recipient, other, lookup, browser, exposureId, grant, selected };
+  return { r, owner, recipient, other, lookup, browser, exposureId, grant, selected, link };
 }
 describe("#3370 directory grant recipients", () => {
+  it("opens the owner's published agent without a grant and keeps it private", async () => {
+    const w = await world(), other = await w.r.signIn("other");
+    const list = (who: typeof other) => w.r.call(who, "GET", "/hub/v1/exposures");
+    const open = (who: typeof other) => w.r.call(who, "POST", "/hub/v1/rooms", { exposureId: w.exposureId });
+    expect((await list(w.browser)).json.mine[0].canAskAsOwner).toBe(true);
+    expect((await list(other)).json.askable).toEqual([]);
+    expect((await open(other)).status).toBe(404);
+    const first = await open(w.browser);
+    expect(first.status).toBe(200);
+    expect((await open(w.browser)).json.room.id).toBe(first.json.room.id);
+    expect((await w.r.call(w.browser, "GET", "/hub/v1/rooms")).json.rooms[0].state).toBe("active");
+    expect((await w.r.call(w.browser, "GET", "/hub/v1/rooms/"+first.json.room.id)).status).toBe(200);
+    expect((await w.r.call(other, "GET", "/hub/v1/rooms/"+first.json.room.id)).status).toBe(404);
+    await w.r.http.receive(w.r.frame("reconcile", { afterReceiptSequence: 0, messages: [] }, w.link) as never, w.link);
+    const messages = `/hub/v1/rooms/${first.json.room.id}/messages`;
+    const question = { idempotencyKey: randomUUID(), text: "Check my calendar" };
+    const receipt = (await w.r.call(w.browser, "POST", messages, question)).json.receipt;
+    expect(receipt).toMatchObject({ stage: "queued" });
+    await vi.waitFor(() => expect(w.r.sent.some(({frame}) => frame.type === "question")).toBe(true));
+    const authorize = () => w.r.http.receive(w.r.frame("authorize.request", {
+      messageId: receipt.messageId, operationId: randomUUID(), exposureRevision: 1, phase: "admit",
+    }, w.link) as never, w.link);
+    expect(await authorize()).toMatchObject({ payload: { ok: true } });
+    expect((await w.r.call(w.browser, "GET", messages)).status).toBe(200);
+    expect((await w.r.call(other, "POST", messages, question)).status).toBe(404);
+    const text = "Your calendar is clear.", answerId = randomUUID();
+    const contentDigest = createHash("sha256").update(text).digest("hex");
+    const release = await w.r.http.receive(w.r.frame("authorize.request", {
+      messageId: receipt.messageId, operationId: randomUUID(), exposureRevision: 1,
+      phase: "release-answer", answer: { answerId, contentDigest },
+    }, w.link) as never, w.link);
+    if (release?.type !== "authorize.result" || !release.payload.ok) throw Error("Missing answer lease");
+    const answer = await w.r.http.receive(w.r.frame("answer", {
+      messageId: receipt.messageId, answerId, text, contentDigest, releaseLease: release.payload.lease,
+    }, w.link) as never, w.link);
+    expect(answer).toMatchObject({ type: "receipt", payload: { stage: "answered" } });
+    expect((await w.r.call(w.browser, "GET", messages)).text).toContain(text);
+    w.r.setEligible("olivia", false);
+    expect((await open(w.browser)).status).toBeGreaterThanOrEqual(400);
+    expect(w.r.db.prepare("SELECT count(*) AS n FROM hub_grants").get()).toEqual({ n: 0 });
+  });
+  it("keeps the owner's chat private when another person's grant is issued and revoked", async () => {
+    const w = await world(), member = await w.r.signIn("alex");
+    const own = await w.r.call(w.browser, "POST", "/hub/v1/rooms", { exposureId: w.exposureId });
+    const grant = (await w.grant()).json.grant;
+    const shared = await w.r.call(member, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: grant.id });
+    expect(shared.status).toBe(200);
+    expect(shared.json.room.id).not.toBe(own.json.room.id);
+    expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${grant.id}?revision=1`)).status).toBe(200);
+    const ask = (who: typeof member, roomId: string) => w.r.call(who, "POST", `/hub/v1/rooms/${roomId}/messages`, {
+      text: "Hello", idempotencyKey: randomUUID(),
+    });
+    expect((await ask(member, shared.json.room.id)).status).toBe(403);
+    expect((await ask(member, own.json.room.id)).status).toBe(404);
+    expect((await ask(w.browser, own.json.room.id)).json.receipt.stage).toBe("queued");
+    expect((await w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/freeze`, { revision: 1 })).status).toBe(200);
+    expect((await w.r.call(w.browser, "GET", "/hub/v1/exposures")).json.mine[0].canAskAsOwner).toBeUndefined();
+    expect((await w.r.call(w.browser, "POST", "/hub/v1/rooms", { exposureId: w.exposureId })).status).toBe(404);
+    expect((await ask(w.browser, own.json.room.id)).status).toBeGreaterThanOrEqual(400);
+  });
   it("grants the owner's own immutable person identity without changing the owner session or exposure", async () => {
     const w = await world(), response = await w.grant({ login: "olivia" });
     expect(response.status).toBe(200);
