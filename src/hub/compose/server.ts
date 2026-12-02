@@ -391,9 +391,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const directoryBarrier = createHubDirectoryMountBarrier({ home: options.home, hub: cfg, decision: directoryDecision, current: owned });
       teardown.add("directory material barrier", () => directoryBarrier.close());
       const addressDecision = createHubWebAddressDecision({ db, home: options.home, hubId: settings.hubId, initial: settings.webTls, audit });
+      teardown.add("web address head decode", () => addressDecision.close());
       addressDecision.assertMounted(cfg);
       const addressHead = addressDecision.head();
       const memberAddressDecision = createHubMemberAddressDecision({ db, home: options.home, hubId: settings.hubId, transport: store, now });
+      teardown.add("member address head decode", () => memberAddressDecision.close());
       memberAddressDecision.assertMounted(cfg);
       const memberAddressHead = memberAddressDecision.head();
       // A SQL decision closes old sign-in flights before any file hook, await or listener replacement.

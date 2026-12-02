@@ -1,0 +1,63 @@
+{
+  "focused": {
+    "files": 4,
+    "passed": 58,
+    "helperStrengthening": {
+      "passed": 6,
+      "overlaps": true
+    }
+  },
+  "baseline": {
+    "assertionRed": 4,
+    "retainedPass": 48,
+    "newHelperExcluded": "The helper module is new; no missing-module setup failure counted."
+  },
+  "typesExit": 0,
+  "fullNativeBuildExit": {
+    "baseBeforeProductionEdit": 0,
+    "candidate": 0
+  },
+  "mutants": [
+    {
+      "mutant": "body-ignored",
+      "control": "keys a hit",
+      "assertionRed": true,
+      "exit": 1
+    },
+    {
+      "mutant": "malformed-serves-old-success",
+      "control": "refuses same-length",
+      "assertionRed": true,
+      "exit": 1
+    },
+    {
+      "mutant": "failure-cached",
+      "control": "never caches a failure",
+      "assertionRed": true,
+      "exit": 1
+    },
+    {
+      "mutant": "id-omitted",
+      "control": "keys a hit",
+      "assertionRed": true,
+      "exit": 1
+    },
+    {
+      "mutant": "lent-mutable-head",
+      "control": "slice2 member close clears",
+      "assertionRed": true,
+      "exit": 1
+    },
+    {
+      "mutant": "slot-survives-close",
+      "control": "clears on writes and close",
+      "assertionRed": true,
+      "exit": 1
+    }
+  ],
+  "restoredSha256": {
+    "src/hub/head-decode.ts": "b87be4067f259bcd10265fa156df3ea843ff93d814ed451bd32b158f1567473e",
+    "src/hub/settings-member-address-decision.ts": "00600943b37f575aa0e0c1ebf2d8e570fa787dfa1ec3b568aa25af806f10e92a"
+  },
+  "retained": "SQL freshness, parameters, same/external writes, rollback, floor, path and sticky checks remain green."
+}
