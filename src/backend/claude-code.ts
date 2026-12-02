@@ -1099,17 +1099,125 @@ export function claudeFileSendCardActive(pane: string): boolean {
   return false;
 }
 
+/**
+ * M-4095: Claude Code's MCP tool permission card (2.1.334, captured live and in a private rig):
+ *
+ *    ────────────────────────────────
+ *     Tool use
+ *     claude-artifacts — Delete this artifact Tool: (MCP)     (a narrow pane truncates it: "… Delete this arti… (MCP)")
+ *    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ *     slug: "<uuid>"                                          (the call's arguments)
+ *    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ *     About the claude-artifacts — Delete this artifact Tool:
+ *     │ Permanently delete an artifact the user owns. …
+ *     (ctrl+o to expand description)
+ *
+ *     Permanently delete https://claude.ai/artifact/<id>?     (the tool's own permission note, when it sets one)
+ *     Do you want to proceed?
+ *     ❯ No                                                    (unnumbered, cursor on No: a tool that always asks,
+ *       Yes                                                    even under bypass permissions)
+ *
+ *     Esc to cancel · Tab to amend
+ *
+ * Or numbered, in default permission mode: `1. Yes / 2. Yes, and don't ask again for … / 3. No`, which a pane too
+ * narrow for option 2 shows as `1. Yes / 2. No` — the same two rows as the dangerous-command menu, which AgEnD answers
+ * Down, Enter (No): that silently refused the agent's tool call. Never answered by AgEnD in any shape: an Enter picks
+ * whichever row has the cursor (No here, Yes there), and Down, Enter can approve a delete. Held for a person.
+ *
+ * Recognised only as a whole, at the bottom of the pane: the card's top rule, "Tool use" as its first row and the
+ * `(MCP)` tool row under it, "Do you want to proceed?", then only its Yes/No options and the "Esc to cancel" footer.
+ */
+export interface ClaudeMcpToolPrompt {
+  /** The tool row as shown ("<server> — <title> Tool: (MCP)"; truncated with "…" on a narrow pane). */
+  tool: string;
+  /** The tool's own note right above the question ("Permanently delete <url>?"), wrapped rows joined; null without one. */
+  note: string | null;
+  /** The call's arguments as shown between the dashed rules (each row trimmed). */
+  args: string[];
+  /** Option labels in screen order (numbers dropped). */
+  options: string[];
+  numbered: boolean;
+  /** The option row holding `❯`; null when no row or more than one row has it. */
+  cursor: number | null;
+  /** The card from its top rule to its last option, the cursor glyph blanked, hashed: stable while the cursor moves. */
+  identity: string;
+}
+const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
+const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
+/** Pre-filter only (anywhere in the pane, wrap-tolerant); claudeMcpToolPrompt decides. */
+export const CLAUDE_MCP_TOOL_PROMPT_PATTERN = /Do\s+you\s+want\s+to\s+proceed\?/;
+export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
+  const rows = claudeRows(pane);
+  const footer = rows.length - 1;
+  if (footer < 4 || !/^[ \t]*Esc(?:ape)? to cancel\b/.test(rows[footer])) return null;
+  let question = -1;
+  for (let i = footer - 1; i >= Math.max(0, footer - 16); i--) {
+    if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
+  }
+  if (question < 0) return null;
+  // The options: every non-blank row between the question and the footer. Numbered rows may wrap (option 2 names
+  // the working directory): a deeper-indented row with no number continues the option above.
+  const optionRows = rows.slice(question + 1, footer).filter(row => row.trim() !== "");
+  const options: string[] = [];
+  const cursors: number[] = [];
+  const numbered = optionRows.length > 0 && MCP_OPTION_NUMBERED.test(optionRows[0]);
+  for (const row of optionRows) {
+    const m = numbered ? MCP_OPTION_NUMBERED.exec(row) : MCP_OPTION_PLAIN.exec(row);
+    if (m) {
+      if (numbered && Number(m[2]) !== options.length + 1) return null;
+      if (m[1]) cursors.push(options.length);
+      options.push(numbered ? m[3] : m[2]);
+    } else if (numbered && options.length && /^[ \t]{4,}\S/.test(row)) {
+      options[options.length - 1] += ` ${row.trim()}`;
+    } else return null;
+  }
+  if (numbered) {
+    if (options.length < 2 || options.length > 3 || !/^Yes\b/.test(options[0]) || options[options.length - 1] !== "No") return null;
+  } else if (options.length !== 2 || !options.includes("Yes") || !options.includes("No")) return null;
+  // The card: up from the question to its top rule (at most 60 rows), "Tool use" its first row, the (MCP) tool row next.
+  let top = -1;
+  for (let i = question - 1; i >= Math.max(0, question - 60); i--) {
+    if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
+  }
+  if (top < 0) return null;
+  const card = rows.slice(top + 1, question);
+  if (card.some(row => /^[ \t]*(?:Bash|PowerShell) command[ \t]*$/.test(row))) return null;
+  const filled = card.map((row, index) => ({ row, index })).filter(r => r.row.trim() !== "");
+  if (filled.length < 2 || !/^[ \t]*Tool use[ \t]*$/.test(filled[0].row) || !/\(MCP\)[ \t]*$/.test(filled[1].row)) return null;
+  const dashed = card.flatMap((row, index) => /^[ \t]*╌{8,}[ \t]*$/.test(row) ? [index] : []);
+  const args = dashed.length >= 2 ? card.slice(dashed[0] + 1, dashed[1]).map(row => row.trim()).filter(Boolean) : [];
+  // The note: the rows right above the question, with no blank row between (the description block above it ends with
+  // "(ctrl+o to expand description)" or a `│` row, and a blank row).
+  const noteRows: string[] = [];
+  for (let i = card.length - 1; i >= 0 && card[i].trim() !== ""; i--) noteRows.unshift(card[i].trim());
+  const isNote = noteRows.length > 0 && !noteRows.some(row => /^[│┃]|^\(ctrl\+o to expand|^About the |^╌/.test(row));
+  // A wrapped URL is cut mid-word: join wrapped rows with a space only where the row above ends a word.
+  const note = isNote ? noteRows.reduce((text, row) => text === "" ? row : (/\s$/.test(text) || /^https?:\/\/\S*$/.test(text.split(" ").pop()!) ? text + row : `${text} ${row}`), "") : null;
+  // The footer is left out: its hint changes with the cursor ("Esc to cancel · Tab to amend" on option 1 only).
+  const body = rows.slice(top, footer).map(row => row.replace(/[❯›]/g, " ").trimEnd());
+  return {
+    tool: filled[1].row.trim(),
+    note,
+    args,
+    options,
+    numbered,
+    cursor: cursors.length === 1 ? cursors[0] : null,
+    identity: `mcp-tool:${createHash("sha256").update(JSON.stringify(body)).digest("hex")}`,
+  };
+}
+const claudeMcpToolPromptActive = (pane: string): boolean => claudeMcpToolPrompt(pane) !== null;
+
 const dangerPromptOnYes = (pane: string): boolean => {
   const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "yes" && !claudeFileSendCardActive(pane);
+  return state.active && state.cursor === "yes" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
 };
 const dangerPromptOnNo = (pane: string): boolean => {
   const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "no" && !claudeFileSendCardActive(pane);
+  return state.active && state.cursor === "no" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
 };
 const dangerPromptUnknown = (pane: string): boolean => {
   const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "unknown" && !claudeFileSendCardActive(pane);
+  return state.active && state.cursor === "unknown" && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane);
 };
 
 /** This text is code-owned and intentionally never includes the command. */
@@ -1509,6 +1617,20 @@ export class ClaudePaneDetectors {
         inputBlocked: true,
         remoteCard: claudeSelectionCard,
         description: "Claude connector file-send approval — waiting for a human choice, never auto-approving",
+      },
+      // M-4095: an MCP tool's permission card, numbered or not — ahead of the dangerous-command entries, whose two-row
+      // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD.
+      {
+        pattern: CLAUDE_MCP_TOOL_PROMPT_PATTERN,
+        isActive: claudeMcpToolPromptActive,
+        requestIdentity: pane => claudeMcpToolPrompt(pane)?.identity ?? null,
+        interactionKind: "permission",
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        remoteCard: claudeSelectionCard,
+        description: "Claude MCP tool permission — waiting for a person, never auto-answered",
       },
       // Claude's shell-command safety menu is the one runtime prompt AgEnD is
       // allowed to answer automatically. Keep cursor-known entries ahead of
