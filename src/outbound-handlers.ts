@@ -2132,9 +2132,13 @@ const replaceInstance: Handler = async (ctx, rawArgs, respond) => {
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(BroadcastArgs, rawArgs, "broadcast");
   if (!v.ok) { respond(null, v.error); return; }
-  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply } = v.data;
+  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply, all } = v.data;
   if (ctx.hubContactRestricted?.(meta.instanceName)) { respond(null, hubContactRefusal(ctx, meta.instanceName)); return; }
   if (rejectOversizedCrossInstanceMessage(ctx, message, respond)) return;
+  // M-4098: every running instance only on an explicit all:true; an empty list is no list.
+  const scoped = !!teamName || !!targets?.length || !!filterTags?.length;
+  if (!scoped && !all) { respond(null, "broadcast needs recipients: pass team, targets or tags, or all: true to reach every running instance. Nothing was sent."); return; }
+  if (scoped && all) { respond(null, "broadcast: all: true cannot be combined with team, targets or tags. Nothing was sent."); return; }
 
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
   const operationId = ctx.admitDurableDelivery ? meta.operationId ?? randomUUID() : meta.operationId;
@@ -2261,11 +2265,12 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
     sent_to: sentTo,
     failed,
     count: sentTo.length,
+    recipients: targetNames.length,
     queued: true,
     ...(held.length ? { held } : {}),
     ...(operationId ? { operation_id: operationId } : {}),
     ...(ctx.admitDurableDelivery ? { durable: true, delivery_state: "queued" } : { durable: false }),
-  } : { sent: sentTo.length, queued: sentTo.length > 0, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
+  } : { sent: sentTo.length, queued: sentTo.length > 0, to: teamName ? `team ${teamName}` : targets?.length ? "targets" : filterTags?.length ? "tags" : "all running", recipients: targetNames.length, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
 };
 
 // ── Teams ────────────────────────────────────────────────────────────────

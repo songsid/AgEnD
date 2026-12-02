@@ -557,7 +557,8 @@ export const UpdateFleetDefaultsArgs = z.object({
   }).describe("Fields to merge-patch into fleet defaults"),
 });
 
-export const DeleteInstanceArgs = z.object({
+// M-4098: strict — delete_topic defaults to true, so a misspelt "keep the topic" key must not be dropped silently.
+export const DeleteInstanceArgs = z.strictObject({
   name: NonEmptyString.describe("The instance name to delete (from list_instances)"),
   delete_topic: z.boolean().optional()
     .describe("Also delete the agent's own chat topic, through its own bot. Defaults to true; false keeps the topic. "
@@ -662,10 +663,12 @@ export const SendToInstanceArgs = z.object({
 // send_to_instance accepts all four inline.
 const BroadcastRequestKind = z.enum(["query", "task", "update"]);
 
-export const BroadcastArgs = z.object({
+// M-4098: strict, and "everyone" is never a default. A misspelt key (`instances` for `targets`) used to be dropped,
+// and the omission then meant all running instances: one typo reached the whole fleet.
+export const BroadcastArgs = z.strictObject({
   detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
   message: NonEmptyString.describe("Message to send"),
-  targets: z.array(z.string()).optional().describe("Instance names. Omit for all running."),
+  targets: z.array(z.string()).optional().describe("Instance names."),
   team: z.string().optional()
     .describe("Team name. Send to all running members of this team. Overrides targets."),
   tags: z.array(z.string()).optional()
@@ -673,6 +676,7 @@ export const BroadcastArgs = z.object({
   task_summary: z.string().optional().describe("Brief summary shown in logs"),
   request_kind: BroadcastRequestKind.optional().describe("Message intent"),
   requires_reply: z.boolean().optional().describe("Whether recipients should reply"),
+  all: z.literal(true).optional().describe("Every running instance (required for that)."),
 });
 
 // `correlation_id` is optional on both: omit it and one is minted, or pass the id
@@ -814,8 +818,10 @@ export function validateArgs<T>(
 ): { ok: true; data: T } | { ok: false; error: string } {
   const parsed = schema.safeParse(args);
   if (parsed.success) return { ok: true, data: parsed.data };
+  // M-4098: an unknown key names the keys the tool takes, so a typo is fixed from the message.
+  const shape = schema instanceof z.ZodObject ? Object.keys(schema.shape) : [];
   const detail = parsed.error.issues
-    .map((i) => `${i.path.join(".") || "(args)"}: ${i.message}`)
+    .map((i) => `${i.path.join(".") || "(args)"}: ${i.message}${i.code === "unrecognized_keys" && i.path.length === 0 && shape.length ? `. Valid keys: ${shape.join(", ")}` : ""}`)
     .join("; ");
   return { ok: false, error: `Invalid args for ${toolName}: ${detail}` };
 }

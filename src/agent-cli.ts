@@ -295,8 +295,8 @@ async function main(): Promise<void> {
       break;
     }
     case "broadcast": {
-      const { flags, positional } = splitFlags(rest, [], ["--detail"]);
-      args = { message: positional[0] ?? "", team: positional[1], ...(flags["--detail"] ? { detail: true } : {}) };
+      const { flags, positional } = splitFlags(rest, [], ["--detail", "--all"]);
+      args = { message: positional[0] ?? "", team: positional[1], ...(flags["--all"] ? { all: true } : {}), ...(flags["--detail"] ? { detail: true } : {}) };
       break;
     }
 

@@ -40,6 +40,13 @@ describe("CLI explicit references", () => {
     expect(JSON.stringify(h.requests[0].args)).toContain("worker");
     expect(JSON.stringify(h.requests[0].args)).not.toContain("--detail");
   });
+  it("M-4098: broadcast reaches everyone only with --all; a bare message names no recipients", async () => {
+    const h = await client();
+    await h.invoke("broadcast", "to everyone", "--all");
+    await h.invoke("broadcast", "to the crew", "crew");
+    await h.invoke("broadcast", "to nobody yet");
+    expect(h.requests.map(r => r.args)).toEqual([{ message: "to everyone", all: true }, { message: "to the crew", team: "crew" }, { message: "to nobody yet" }]);
+  });
   it("delivery-status forwards contains and bare detail without consuming the selector", async () => {
     const h = await client(); await h.invoke("delivery-status", "--detail", "--message-id", "hmsg-test", "--content-includes", "exact SHA");
     expect(h.requests[0]).toMatchObject({ op: "delivery-status", args: { message_id: "hmsg-test", detail: true, content_includes: "exact SHA" } });
