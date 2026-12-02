@@ -1,6 +1,6 @@
 {
-  "sourceHead": "0b4fa7244f8d8585dc36ae53515e24d0361a76d7",
-  "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
+  "sourceHead": "ecd4f9c90fa1ddbd848a2dc4586e1d35811d755a",
+  "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end; and a stopped ClassicBot room) rendered by the real web UI; lifecycle and changes refused, confirms dismissed or withdrawn.",
   "checks": [
     {
       "label": "the real server offers each held agent its way out",
@@ -31,6 +31,22 @@
       "ok": true
     },
     {
+      "label": "desk-light-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "desk-light-en: no button for the agent that is replying",
       "ok": true
     },
@@ -48,6 +64,18 @@
     },
     {
       "label": "desk-light-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -83,6 +111,22 @@
       "ok": true
     },
     {
+      "label": "desk-light-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "desk-light-zh-TW: no button for the agent that is replying",
       "ok": true
     },
@@ -100,6 +144,18 @@
     },
     {
       "label": "desk-light-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -135,6 +191,22 @@
       "ok": true
     },
     {
+      "label": "desk-dark-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "desk-dark-en: no button for the agent that is replying",
       "ok": true
     },
@@ -152,6 +224,18 @@
     },
     {
       "label": "desk-dark-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -187,6 +271,22 @@
       "ok": true
     },
     {
+      "label": "desk-dark-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "desk-dark-zh-TW: no button for the agent that is replying",
       "ok": true
     },
@@ -204,6 +304,18 @@
     },
     {
       "label": "desk-dark-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -239,6 +351,22 @@
       "ok": true
     },
     {
+      "label": "phone-light-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "phone-light-en: no button for the agent that is replying",
       "ok": true
     },
@@ -256,6 +384,18 @@
     },
     {
       "label": "phone-light-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -291,6 +431,22 @@
       "ok": true
     },
     {
+      "label": "phone-light-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "phone-light-zh-TW: no button for the agent that is replying",
       "ok": true
     },
@@ -308,6 +464,18 @@
     },
     {
       "label": "phone-light-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -343,6 +511,22 @@
       "ok": true
     },
     {
+      "label": "phone-dark-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "phone-dark-en: no button for the agent that is replying",
       "ok": true
     },
@@ -360,6 +544,18 @@
     },
     {
       "label": "phone-dark-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -395,6 +591,22 @@
       "ok": true
     },
     {
+      "label": "phone-dark-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no button for Drift, and its line names both reasons",
+      "ok": true
+    },
+    {
       "label": "phone-dark-zh-TW: no button for the agent that is replying",
       "ok": true
     },
@@ -412,6 +624,18 @@
     },
     {
       "label": "phone-dark-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: the reason is shown whole (not cut off)",
       "ok": true
     },
     {
@@ -434,15 +658,23 @@
     },
     {
       "file": "desk-light-en-settings.png",
-      "sha256": "a8c68b19e26b4ddaaa5b533d5eeb67a12efdb88132e617f6f90864a48b5c8fa3"
+      "sha256": "dba4385360670e4d4bc49b1a9399e7144504a5cb10e4eaaa36f065c82d03d385"
     },
     {
       "file": "desk-light-en-restart-confirm.png",
-      "sha256": "f44a45459b2558951e66942d54ae084cb677e463665fe7e596e0074a6c214d3a"
+      "sha256": "d2a29dcf8feb3d25a4a37d9969fab96579148861da016fe48f8c5cde53e05f40"
     },
     {
       "file": "desk-light-en-stop-confirm.png",
-      "sha256": "de91b35f621aedfe8b8aa8f26d7a1d8d52984c5e5250b1916d582a881a0d10de"
+      "sha256": "e12b9437bab1b389ca356fc621c6b6803b4f9414061ab147d7f0b0da6caac894"
+    },
+    {
+      "file": "desk-light-en-room-confirm.png",
+      "sha256": "84ef18ea50f3466f26ef095bfda2f8ac410cf63e53701f6c2a15016e22c1cc0a"
+    },
+    {
+      "file": "desk-light-en-withdrawn.png",
+      "sha256": "f9175f7bd53dcafe3b31003c6f0596884d6b7311a4a6c977d966d2f29a08d03c"
     },
     {
       "file": "desk-light-zh-TW-locked.png",
@@ -450,15 +682,23 @@
     },
     {
       "file": "desk-light-zh-TW-settings.png",
-      "sha256": "842df7fa74d00c0229f750d0a37a1c6245569346a3c6aa63bd27ca11715e6ae8"
+      "sha256": "2afc1c995fe21e5b742756607b2646064a522efffd044755725397a43e5b7b74"
     },
     {
       "file": "desk-light-zh-TW-restart-confirm.png",
-      "sha256": "7ba262e3d22a2c29e38c29ace6558e89f4546cc500fe57d1d28a8a285a17120e"
+      "sha256": "7c8b58ae858d3d4e2383e3120eed9853555a64ba32fcd3100ca53ce9a3a839f8"
     },
     {
       "file": "desk-light-zh-TW-stop-confirm.png",
-      "sha256": "65c8596539a06a73a4f700763235f28cd62a013924b6575aada56f14c76281ac"
+      "sha256": "a5b1cb8d375db7bd5fc8c7042e92e14033ab48f76e81b79b7ee097170aaea70c"
+    },
+    {
+      "file": "desk-light-zh-TW-room-confirm.png",
+      "sha256": "9a6848b23097c22ad80d5c9f92b96608a82a00adfe2f0b91c6b4b7d64b9a9789"
+    },
+    {
+      "file": "desk-light-zh-TW-withdrawn.png",
+      "sha256": "4fe21bcc574063dd1bdb10c7800b2a7c0d6d33ff681ec465034162d9a023e727"
     },
     {
       "file": "desk-dark-en-locked.png",
@@ -466,15 +706,23 @@
     },
     {
       "file": "desk-dark-en-settings.png",
-      "sha256": "18799c9899aa6250aef5bb9114ceb7b0fe43f8fead76e97ec285c0384c898cd0"
+      "sha256": "f48d3e736d4080541d0116b9b4125772ddf2c10b4bd8e466a1e0980e60dddb82"
     },
     {
       "file": "desk-dark-en-restart-confirm.png",
-      "sha256": "edfb2136733634fcbf5ec4b8b0c68f86832ea5bcc3d50d5dbd4fe97d9ba45583"
+      "sha256": "e52302e3d67aa56a7589dc78b8f0c54b70ab12eae9ec5a1aa4f42079f9075700"
     },
     {
       "file": "desk-dark-en-stop-confirm.png",
-      "sha256": "c8816210ce11b9885168fcb922e86c799ddc13c5a84f92c25b614b21661ae35b"
+      "sha256": "80fb4d36731ea80a4b4c8af42d3d0741eefc76a71a10c2dd12f694b15df60526"
+    },
+    {
+      "file": "desk-dark-en-room-confirm.png",
+      "sha256": "bc47764b6bc7f1308ea4191e32d20f1dfd5dada9c503e7bdf520a69aae434a3c"
+    },
+    {
+      "file": "desk-dark-en-withdrawn.png",
+      "sha256": "f61421f5375612cc3c9a9c83dafbd3f618242f48ea2de1d11e2e1ae8d1133c62"
     },
     {
       "file": "desk-dark-zh-TW-locked.png",
@@ -482,15 +730,23 @@
     },
     {
       "file": "desk-dark-zh-TW-settings.png",
-      "sha256": "fc6fd4b8d3b218e863dbb313bfd173cf7e3323268437b22a93b7c582eaa1960a"
+      "sha256": "119892f84b3c97a957b974e5f651368bdedda2ebe446b3a967977014f77e252f"
     },
     {
       "file": "desk-dark-zh-TW-restart-confirm.png",
-      "sha256": "a09a0f899c92d91421bb6b2737f70e98adbf4fbdde198eaeac6c7ef895e245cd"
+      "sha256": "a5b8c391badca180659f2f477b7ff5274bad625264b61a55573114b0a3c57189"
     },
     {
       "file": "desk-dark-zh-TW-stop-confirm.png",
-      "sha256": "be5d704a466a092c90ac963357270dff36c6f2677d528057fa157e1898a8f641"
+      "sha256": "3d1041f148dedd553a2384dab403abe34d22ad0da45033f8a60fea949b3ce2bd"
+    },
+    {
+      "file": "desk-dark-zh-TW-room-confirm.png",
+      "sha256": "8e93d1d9d7fa8d37a3042653a54d06aa6e0b5a34963ea05cafc2887afda35c7d"
+    },
+    {
+      "file": "desk-dark-zh-TW-withdrawn.png",
+      "sha256": "9254af30fd9b00d87f24996d7c2ea4780faf9c32cba432cb006daa40cf4a355b"
     },
     {
       "file": "phone-light-en-locked.png",
@@ -498,7 +754,7 @@
     },
     {
       "file": "phone-light-en-settings.png",
-      "sha256": "d0bc884cd0084f29e82f211b85b6258f32eadef973ec055c9603c12e3cfe8883"
+      "sha256": "792cef039142ca9d584efe7f17e24cf498bb1bd3b389b7ea837e923b158ad8dd"
     },
     {
       "file": "phone-light-en-restart-confirm.png",
@@ -509,12 +765,20 @@
       "sha256": "798c4c2ad520004f740e9d3938e9680d2fff44946e0c90695a170ba73ade9b85"
     },
     {
+      "file": "phone-light-en-room-confirm.png",
+      "sha256": "d905427e40473c7118385c966968ca9c7bb712121d6e87edda2e097b144a5021"
+    },
+    {
+      "file": "phone-light-en-withdrawn.png",
+      "sha256": "d3f7b75ddf3a0f2a6c43e141642ff48a762d40b8e1cc0da3d01d2e31a394f766"
+    },
+    {
       "file": "phone-light-zh-TW-locked.png",
       "sha256": "234e198594e087221834c782c7d687a60ea491f760385f9ea4ce4812ad115931"
     },
     {
       "file": "phone-light-zh-TW-settings.png",
-      "sha256": "f3af23b04c5747ae979aefbbd721b6bee7094875f8035f2950820da1992a3e03"
+      "sha256": "097aaa2d51c5832de62434d7eba15453756c769d3262c7e11f8e9519a981db8c"
     },
     {
       "file": "phone-light-zh-TW-restart-confirm.png",
@@ -525,12 +789,20 @@
       "sha256": "578dbb05c2a92b49698fb72e1ec3f513d0af9324dd35dae8a45122e9f43c1415"
     },
     {
+      "file": "phone-light-zh-TW-room-confirm.png",
+      "sha256": "f017e1e5340318dec7ec7a6e585e171fcfb1086f9d8818aa644eb742219c73ea"
+    },
+    {
+      "file": "phone-light-zh-TW-withdrawn.png",
+      "sha256": "6584c040e9d1ce7f6a64549695dde14bd57a1fff63c3aa16773f8523087794fc"
+    },
+    {
       "file": "phone-dark-en-locked.png",
       "sha256": "22c427e334fd9eb97097e9303652ac05e3ed4b5249be5d22497ddb73396ae595"
     },
     {
       "file": "phone-dark-en-settings.png",
-      "sha256": "5f00464b51486576de4b9a88be98b4470515da0954b0b6d838244b1043c0cd3d"
+      "sha256": "11ff2176ecde929536aa44eaed4d385e9cd85ff4a1d70dd653d76cb77a988386"
     },
     {
       "file": "phone-dark-en-restart-confirm.png",
@@ -541,12 +813,20 @@
       "sha256": "78fd7ff81a31d5c126e9218185a92602a31b7acefdcd2e95a424625b717ffb24"
     },
     {
+      "file": "phone-dark-en-room-confirm.png",
+      "sha256": "278f76d5261d3c57a1b145a1b49fc757d73b31998ed40ee5e176e4e5214f9d0c"
+    },
+    {
+      "file": "phone-dark-en-withdrawn.png",
+      "sha256": "3a0d3453ce9dcaa4c9207850c9587a02306a48558038cf1d0b2d3db70ea92fa3"
+    },
+    {
       "file": "phone-dark-zh-TW-locked.png",
       "sha256": "90a1089d909b1f5e52ed5b5783733f7b76c26256db3bb3a4a8597566fc4101a6"
     },
     {
       "file": "phone-dark-zh-TW-settings.png",
-      "sha256": "bfd616b95ac143dd0835801de6fbd8f7471706c40dc1fe7da33f79f59f77e6f2"
+      "sha256": "2d77b548b761a8fe532d70eafa99d96850f73c00d5c1955672a1281243ee9cf6"
     },
     {
       "file": "phone-dark-zh-TW-restart-confirm.png",
@@ -555,13 +835,21 @@
     {
       "file": "phone-dark-zh-TW-stop-confirm.png",
       "sha256": "a6090a5ecce8666bf6f0a383095fe56acfac49e0c7553cfe0c9b5074fdb80499"
+    },
+    {
+      "file": "phone-dark-zh-TW-room-confirm.png",
+      "sha256": "0d159e0531dbdfc7c3234d45b1978cb9f585821b1b8da1efc7e6715aca6f30f8"
+    },
+    {
+      "file": "phone-dark-zh-TW-withdrawn.png",
+      "sha256": "acf6ef34aa9b13ec8578cb5d699c05d370d6a13cb69b8dd670e336578f62345d"
     }
   ],
   "sourceClean": true,
   "sourceFiles": [
     {
       "file": "src/ui/request-context-control.js",
-      "sha256": "6b15818e13fcd23c3c1e8553115dbed2766528704b084c9f0b4b51028bb2600a"
+      "sha256": "532ec4dd7592a22e598dfe723117aba651255fce94545e19db39bfa22d500131"
     },
     {
       "file": "src/ui/shared/app.css",
@@ -569,7 +857,7 @@
     },
     {
       "file": "src/fleet-manager.ts",
-      "sha256": "81bea0e57f6c6c449b3c64096d2f80c81316b84784737dbea16895e31c4f2358"
+      "sha256": "46afeaaa9c5131641d96649c71e65f216397c4f94564379c6313d04d92f9496f"
     },
     {
       "file": "src/daemon.ts",
@@ -619,6 +907,23 @@
         "actions": [
           "restart"
         ]
+      },
+      {
+        "id": "cove",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": [
+          "restart"
+        ]
+      },
+      {
+        "id": "drift",
+        "reasons": [
+          "not-running",
+          "connected-computer"
+        ],
+        "actions": []
       }
     ]
   }
