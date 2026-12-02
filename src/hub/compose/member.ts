@@ -582,12 +582,12 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const directRooms = new HubDirectRooms(db);
       const decisions = new OwnerQuestionDecisions(db, now);
       decisions.pruneForgottenQuestions();
-      let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+      let ownerExpiryTimer: ReturnType<typeof setTimeout> | undefined;
       function scheduleExpiry() {
-        clearTimeout(expiryTimer);
+        clearTimeout(ownerExpiryTimer);
         const deadline = decisions.nextDeadline();
         if (deadline === null || !live()) return;
-        expiryTimer = setTimeout(() => {
+        ownerExpiryTimer = setTimeout(() => {
           if (!live()) return;
           const expired = decisions.expireDue();
           if (expired.some(row => row.scope === "direct")) service.pump();
@@ -595,9 +595,9 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           if (expired.length) options.ownerQuestionsChanged?.();
           scheduleExpiry();
         }, Math.max(0, deadline - now()));
-        expiryTimer.unref();
+        ownerExpiryTimer.unref();
       }
-      teardown.add("Hub owner question deadline", () => clearTimeout(expiryTimer));
+      teardown.add("Hub owner question deadline", () => clearTimeout(ownerExpiryTimer));
       function notifyOwnerWait(scope: "direct" | "room", messageId: string, exposureId: string, waiting: boolean) {
         const link = online;
         if (link?.current()) void sendSharingPolicyWait(link, randomUUID(), { scope, messageId, exposureId, waiting, reason: "owner-decision" })
