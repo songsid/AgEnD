@@ -777,6 +777,8 @@ const autoNudgeHeld = (pane: string): boolean => {
   return !autoNudgeOnYes(pane) && !autoNudgeOnNo(pane);
 };
 export const CLAUDE_AUTO_MODE_NUDGE_PATTERN = /Make auto mode your default permission mode\?/;
+// Each entry stands on its own (#4753 review N2): Down is active only on the Yes cursor and Enter only on the No cursor,
+// whatever the order the tables read them in.
 const CLAUDE_AUTO_MODE_NUDGE_ENTRIES: StartupDialog[] = [
   { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnYes, keys: ["Down"], blocksDelivery: true, inputBlocked: true,
     description: "Claude auto-mode nudge — move the cursor to 'No, keep manual mode'" },

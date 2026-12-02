@@ -67,6 +67,36 @@ describe("1. the auto-mode nudge: answered 'No, keep manual mode'", () => {
     expect(first(runtime(), quoted)).toBeNull();
   });
 
+  it("#4753 review N2–N4: each entry stands on its own; a nudge not shown whole, or not under its rule, gets no key", () => {
+    // N2: the Enter entry alone never takes the Yes cursor (the table order is not what keeps Enter off "Yes").
+    for (const table of [startup(), runtime()]) {
+      const enter = table.find(d => d.keys.length === 1 && d.keys[0] === "Enter" && d.description.includes("auto-mode nudge"))!;
+      const downKey = table.find(d => d.keys.length === 1 && d.keys[0] === "Down" && d.description.includes("auto-mode nudge"))!;
+      expect(enter.isActive!(nudge)).toBe(false);
+      expect(enter.isActive!(withFooter)).toBe(false);
+      expect(enter.isActive!(down)).toBe(true);
+      expect(downKey.isActive!(down)).toBe(false);
+    }
+    const lines = nudge.split("\n");
+    const title = lines.findIndex(l => l.includes("Make auto mode your default permission mode?"));
+    expect(lines[title - 1]).toMatch(/^─{20,}$/);
+    const variants: Record<string, string> = {
+      // N3: another option or a composer between the title and Yes/No.
+      "extra ❯ option": nudge.replace("  ❯ Yes, set auto mode", "  ❯ Ask me every time\n    Yes, set auto mode"),
+      "composer row between": nudge.replace("\n  Auto mode lets Claude", `\n${"─".repeat(120)}\n❯ \n${"─".repeat(120)}\n  Auto mode lets Claude`),
+      // N4: the title not under the dialog's top rule (a quote, a reply's text).
+      "no top rule": [...lines.slice(0, title - 1), "", ...lines.slice(title)].join("\n"),
+    };
+    for (const [label, p] of Object.entries(variants)) {
+      expect(p, label).not.toBe(nudge);
+      expect(claudeAutoModeNudgeState(p).active, label).toBe(false);
+      for (const table of [startup(), runtime()]) expect(table.filter(d => matches(d, p) && d.keys.length > 0).map(d => d.description), label).toEqual([]);
+    }
+    // Without its rule it is not held either (it is not the live dialog); with an extra option it is held for a person.
+    expect(first(runtime(), variants["no top rule"]!)).toBeNull();
+    expect(first(runtime(), variants["extra ❯ option"]!)).toMatchObject({ keys: [], holdOnly: true });
+  });
+
   it("the real Daemon's runtime monitor: Down, then Enter on No, then nothing (fake tmux following the keys)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
     let screen = nudge;
