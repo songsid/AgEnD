@@ -7966,7 +7966,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!person) throw Error("verification-required");
     if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
     const api = this.hubMemberExposures();
-    if (!api?.saveSharingPolicy || !api.sharingPolicy || !api.sharingPolicyHold) throw Error("unavailable");
+    if (!api) throw Error("not-found");
+    if (!api.saveSharingPolicy || !api.sharingPolicy || !api.sharingPolicyHold) throw Error("unavailable");
     if (!api.sharingPolicy(agent)) throw Error("not-found");
     const shown = this.hubPolicyFallbackFor(agent);
     const choice = shown?.choices.find(item => item.level === level);

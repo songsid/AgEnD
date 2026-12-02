@@ -156,6 +156,17 @@ it("posts fallback only after the second retry fails and makes its identifier av
   expect(()=>r.fm.saveHubPolicyFallback("agent",shown.id,2,host)).toThrow(/^conflict$/);
 });
 
+it("reports a missing share only after checking the dashboard actor", () => {
+  const { fm } = rig();
+  const host = () => ({ platform: "host" as const, adapterId: "host", userId: "operator", label: "Operator" });
+  const api = fm.hubMemberExposures()!;
+  vi.spyOn(api, "sharingPolicy").mockReturnValue(null);
+  expect(() => fm.saveHubPolicyFallback("agent", "old", 1, host)).toThrow(/^not-found$/);
+  fm.attachHubMemberExposures(null);
+  expect(() => fm.saveHubPolicyFallback("agent", "old", 1, () => null)).toThrow(/^verification-required$/);
+  expect(() => fm.saveHubPolicyFallback("agent", "old", 1, host)).toThrow(/^not-found$/);
+});
+
 it("commits the selected paragraph through the Fleet exposure store and reads it back after both transaction checks",async()=>{
   const [{default:Database},{randomUUID},{HubExposureStore,HUB_EXPOSURE_MIGRATION,publishExposure},{recordPolicyWait}] =
     await Promise.all([import("better-sqlite3"),import("node:crypto"),import("../src/hub/member/exposures.js"),import("../src/hub/member/sharing-policy.js")]);
