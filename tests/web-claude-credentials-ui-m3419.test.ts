@@ -50,6 +50,47 @@ it.each(["en", "zh-TW"])("shows one saved status and one completion action for e
   expect(closed).toBe(true);
  }
 });
+it.each(["before", "after"])("keeps the next account editable when a PUT finishes %s the profile switch", async timing => {
+ let finish!: () => void;
+ const saved = new Promise<void>(resolve => { finish = resolve; });
+ const writes: string[] = [];
+ globalThis.fetch = (async (_url, init) => {
+  if (init?.method !== "PUT") return Response.json({credential:null});
+  writes.push(JSON.parse(String(init.body)).profile);
+  await saved;
+  return Response.json({credential:{kind:"api-key", revision:1}, pending:["first-agent"]});
+ }) as typeof fetch;
+ await mount("api");
+ const input = p.root.querySelector("#claudeCredentialSecret") as any;
+ input.value = "synthetic-credential-for-tests";
+ fire(input, "input");
+ await settle(4);
+ fire(button("Save credential"), "click");
+ await settle(4);
+ expect(writes).toEqual(["spare"]);
+ if (timing === "before") {
+  finish();
+  await settle(12);
+  expect(text()).toContain("first-agent");
+  expect(button("Done")).toBeTruthy();
+ }
+ await p.mount(h(C.ClaudeCredentialsDialog,{profile:"second",initial:"oauth"}));
+ await settle(12);
+ if (timing === "after") {
+  finish();
+  await settle(12);
+ }
+ expect(text()).toContain("second");
+ expect(button("Get a token for me")).toBeTruthy();
+ expect(text()).not.toContain("first-agent");
+ expect(button("Done")).toBeFalsy();
+ const next = p.root.querySelector("#claudeCredentialSecret") as any;
+ expect(next.value).toBe("");
+ next.value = "another-synthetic-credential";
+ fire(next, "input");
+ await settle(4);
+ expect(button("Save credential").disabled).toBe(false);
+});
 it("method switch, close and unmount clear a typed value without sending it",async()=>{
  let closed=0;await mount("oauth",()=>closed++);let input=p.root.querySelector('input[type="password"]') as any;input.value="synthetic-"+"x".repeat(48);
  fire([...p.root.querySelectorAll("input")].find((el:any)=>el.value==="api"),"change");await settle(8);expect(input.value).toBe("");

@@ -84,7 +84,11 @@ export async function removeClaudeCredential(profile){
  const saved=await api(profile,"DELETE",{profile:profile||null,revision:result.credential?.revision||0,confirm:true,...(result.consumers?.users?.length?{restart:true,consumersRevision:result.consumers.revision}:{})});
  if(!saved.ok){toast(credentialError(saved.error));return;}changed();toast(e("removed"),true);
 }
-export function ClaudeCredentialsDialog({profile,initial="subscription",continueSubscription,onClose}){
+export function ClaudeCredentialsDialog(props){
+ const accountKey=props.profile ? "profile:"+props.profile : "default";
+ return html`<${ClaudeCredentialForm} key=${accountKey} ...${props} />`;
+}
+function ClaudeCredentialForm({profile,initial="subscription",continueSubscription,onClose}){
  const [method,setMethod]=useState(initial),[read,setRead]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false),[pending,setPending]=useState([]),[hasInput,setHasInput]=useState(false),input=useRef(null),active=useRef(true);
  const inputRef=useRef(node=>{if(input.current&&input.current!==node)input.current.value="";input.current=node;});
  const close=()=>{if(input.current)input.current.value="";active.current=false;(onClose||closeDialog)();};
@@ -128,7 +132,7 @@ export function ClaudeCredentialsDialog({profile,initial="subscription",continue
  <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
  <p>${d(method+"Hint")}</p>
  ${!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
- ${method==="oauth"?html`<${ClaudeTokenFetch} key=${profile?"profile:"+profile:"default"} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
+ ${method==="oauth"?html`<${ClaudeTokenFetch} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
  ${method!=="subscription"?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
  <p class="note credential-managed-policy">${e("managedPolicy")}</p>
  ${error?html`<p role="alert" class="err">${error}</p>`:null}
