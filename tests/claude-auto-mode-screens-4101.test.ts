@@ -86,6 +86,8 @@ describe("1. the auto-mode nudge: answered 'No, keep manual mode'", () => {
       "composer row between": nudge.replace("\n  Auto mode lets Claude", `\n${"─".repeat(120)}\n❯ \n${"─".repeat(120)}\n  Auto mode lets Claude`),
       // N4: the title not under the dialog's top rule (a quote, a reply's text).
       "no top rule": [...lines.slice(0, title - 1), "", ...lines.slice(title)].join("\n"),
+      // N14: the title far above Yes/No (more than 12 rows of prose between them).
+      "title far off": nudge.replace("\n  Auto mode lets Claude", `\n${"  More text about auto mode.\n".repeat(12)}  Auto mode lets Claude`),
     };
     for (const [label, p] of Object.entries(variants)) {
       expect(p, label).not.toBe(nudge);
@@ -131,6 +133,14 @@ describe("2. Auto mode can't check actions (gateway): held for a person", () => 
     const quoted = pane("auto-start").replace("\n────", `\n${gateway.slice(gateway.indexOf("  Auto mode can't check")).trimEnd()}\n\n────`);
     expect(quoted).toContain("Auto mode can't check actions in this session");
     expect(claudeAutoModeGatewayActive(quoted)).toBe(false);
+    // #4753 review N8: the whole screen, its top rule included, with the real composer under it — a quote, not held.
+    const section = gateway.trimEnd().split("\n");
+    const top = section.findIndex(l => l.includes("Auto mode can't check actions in this session")) - 1;
+    expect(section[top]).toMatch(/^─{20,}$/);
+    const quotedWhole = pane("auto-start").replace("\n────", `\n${section.slice(top).join("\n")}\n\n────`);
+    expect(quotedWhole).toMatch(/─{20,}\n  Auto mode can't check actions in this session/);
+    expect(claudeAutoModeGatewayActive(quotedWhole)).toBe(false);
+    expect(first(runtime(), quotedWhole)).toBeNull();
   });
 
   it("the real Daemon: no key in 3 minutes, and the hold is reported for a person", async () => {
@@ -179,6 +189,8 @@ describe("3. the 3-option MCP prompt with row 2 cut: a card from the rows shown 
     const variants: Record<string, string> = {
       "row 1 cut": cut.replace(" ❯ 1. Yes\n", " ❯ 1. Ye…\n"),
       "row 3 cut": cut.replace("   3. No\n", "   3. N…\n"),
+      // #4753 review N15: row 3 whole but not "No" — only Yes and No are ever offered beside a left-out row 2.
+      "row 3 not No": cut.replace("   3. No\n", "   3. No, and tell Claude what to do differently\n"),
       "row 2 another option, cut": cut.replace("2. Yes, and don't ask again for", "2. Yes, and allow every tool from"),
       "the tool row cut": cut.replace("claude-artifacts — Delete this artifact Tool: (MCP)", "claude-artifacts — Delete this arti… (MCP)"),
       "an argument cut": cut.replace('fairly long title for wrapping"', "fairly long ti…"),
