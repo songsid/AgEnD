@@ -52,9 +52,9 @@ describe("#2906 Test connection on the page", () => {
     i18n.setLang("zh-TW");
     answer = steps([["values", true, "ok"], ["origin", true, "ok"], ["tunnel", false, "auth"]]);
     expect(await run()).toEqual([
-      "✓ 網域、連接埠與 token — 填寫正確。",
+      "✓ 網域、連接埠與權杖 — 填寫正確。",
       "✓ 這台主機在連接埠 19282 回應 — 這次測試有回應。",
-      "✗ 通道連上 Cloudflare — Cloudflare 拒絕這個 token：它是錯的或已被更換。請到 Cloudflare 的通道頁面複製目前的 token 再貼上。",
+      "✗ 通道連上 Cloudflare — Cloudflare 拒絕這個權杖：它是錯的或已被更換。請到 Cloudflare 的通道頁面複製目前的權杖再貼上。",
       "– 查得到 agend.example.com — 未測試（前面的步驟失敗）。",
       "– agend.example.com 連得到這台 AgEnD — 未測試（前面的步驟失敗）。",
     ]);
