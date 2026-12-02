@@ -703,6 +703,13 @@ export const DelegateTaskArgs = z.object({
     .describe("Optional: thread this onto an existing exchange (from an inbound block)."),
 });
 
+// Field validation belongs to the Fleet so every failed attempt can advance the fallback.
+export const HubOfferPolicyArgs = z.strictObject({
+  levels: z.array(z.strictObject({title:z.string(), example:z.string(), withholds:z.string()})).length(2),
+  recommended: z.number().optional(),
+  message: z.string().optional(),
+});
+export const HubPolicyArgs = z.strictObject({});
 export const HubSetIntroArgs = z.strictObject({text:z.string().describe("Your public introduction: one line, at most 50 visible characters; empty clears it.")});
 export const HubRoomListArgs = z.strictObject({});
 const HubRoomSelector = z.string().min(1).refine(value => Buffer.byteLength(value,"utf8") <= 128 && !/[\u0000-\u001f\u007f]/.test(value) && value.trim().length > 0);

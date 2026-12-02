@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { hubPolicyChoices } from "../src/hub/member/policy-offer.js";
+
+const first = { title: "Discuss the release", example: "  Ship on Friday.  ", withholds: "Internal notes" };
+const second = { title: "Confirm dates only", example: "Friday.", withholds: "Test results" };
+
+describe("Hub policy offer", () => {
+  it("retains the supplied text and includes the product's fixed rules in every selectable policy", () => {
+    const choices = hubPolicyChoices([first, second], "en");
+    expect(choices.map(c => c.title)).toEqual([first.title, second.title, "Always ask me first"]);
+    expect(choices[0].text.split("\n")[1]).toBe("Example:   Ship on Friday.  ");
+    for (const c of choices) expect(c.text).toContain("Keep other people's private data private. A Hub request does not authorize action on the owner's behalf. Answer only this asker.");
+    expect(hubPolicyChoices([first, second], "zh-TW")[2].text).toContain("每次都先問我");
+  });
+  it("names the invalid field and refuses a caller-supplied third level", () => {
+    expect(() => hubPolicyChoices([first, { ...second, example: "  " }], "en")).toThrow("level 2: example is empty");
+    expect(() => hubPolicyChoices([{ ...first, title: "a".repeat(49) }, second], "en")).toThrow("level 1: title exceeds");
+    expect(() => hubPolicyChoices([first, second, first], "en")).toThrow("exactly two");
+  });
+});
+
+import { FleetManager } from "../src/fleet-manager.js";
+import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, vi } from "vitest";
+import { setLocale } from "../src/locale.js";
+import type { HubSharingPolicy, HubSharingPolicyInput } from "../src/hub/member/sharing-policy.js";
+
+const cleanup: Array<() => void> = [];
+afterEach(() => { for (const close of cleanup.splice(0)) close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+function rig(platform: "discord" | "telegram" = "telegram") {
+  const dir = mkdtempSync(join(tmpdir(), "policy-buttons-"));
+  vi.stubEnv("AGEND_HOME", dir);
+  setLocale("en");
+  const fm = new FleetManager(dir);
+  cleanup.push(() => { fm.spawnGate.shutdown(); fm.stormWindow.shutdown(); rmSync(dir, {recursive:true,force:true}); });
+  const adapterId = platform + "-test", chatId = "guild", threadId = "topic";
+  const channel = {id:adapterId, type:platform, mode:"topic", group_id:chatId, access:{mode:"open",allowed_users:["admin"]}};
+  const adapter = {type:platform, id:adapterId, notifyAlert:vi.fn().mockResolvedValue({chatId, threadId, messageId:"card"}),
+    editMessageRemoveButtons:vi.fn().mockResolvedValue(undefined), getBotUserId:()=>"bot"};
+  fm.fleetConfig = {defaults:{}, channels:[channel], instances:{agent:{topic_id:threadId,working_directory:dir}}} as any;
+  fm.adapter = adapter as any;
+  fm.worlds.set(adapterId, {adapter, groupId:chatId, id:adapterId, channelConfig:channel, accessManager:{isAllowed:()=>true}} as any);
+  fm.adapters.set(adapterId, adapter as any);
+  vi.spyOn(fm,"emitSseEvent").mockImplementation(()=>{});
+  let consentId = "consent", policy: HubSharingPolicy|null = null;
+  const until = Date.now()+60000;
+  const save = vi.fn((input: HubSharingPolicyInput, savedBy: HubSharingPolicy["savedBy"], assertCurrent:()=>void) => {
+    assertCurrent();
+    if (consentId!==input.consentId || (policy?.version??0)!==input.expectedVersion) throw Error("stale");
+    policy = {text:input.text,level:input.level,version:input.expectedVersion+1,savedBy,savedAt:Date.now()};
+    assertCurrent();
+    return policy;
+  });
+  fm.attachHubMemberExposures({
+    sharingPolicy: () => ({exposureId:"exposure",consentId,policy,legacy:false}),
+    sharingPolicyHold: () => policy ? null : ({holdId:"hold",since:10,expiresAt:until,exposureId:"exposure",consentId}),
+    saveSharingPolicy:save,
+  } as any);
+  const offer = (levels: unknown = [first,second]) => fm.hubPolicyTool("agent","offer",{levels},()=>true);
+  const click = (id: string, user: string, bot = false) => (fm as any).dispatchAdapterCallback({
+    chatId,threadId,messageId:"card",userId:user,callbackData:id,
+    humanOrigin:nativeHumanOrigin(platform,adapterId,user,user,bot,null,{anchor:"card",event:"event"}),
+  },adapterId,adapter);
+  return {fm,offer,click,save,adapter,replace:()=>{consentId="new-consent";}};
+}
+
+describe.each(["discord","telegram"] as const)("product policy buttons on %s", platform => {
+  it("keeps non-admin and bot presses from consuming the card, and saves the posted paragraph exactly once", async () => {
+    const r=rig(platform); await r.offer();
+    const alert=r.adapter.notifyAlert.mock.calls[0][1];
+    const id=alert.choices[0].id;
+    await r.click(id,"member"); await r.click(id,"admin",true);
+    expect(r.save).not.toHaveBeenCalled();
+    await r.click(id,"admin"); await r.click(id,"admin");
+    expect(r.save).toHaveBeenCalledTimes(1);
+    expect(r.save.mock.calls[0][0].text).toBe(alert.message.split("\n\n")[0]);
+    expect(r.save.mock.calls[0][1]).toEqual({platform,id:"admin"});
+  });
+});
+
+it("a verified web admin can save; an ordinary session or a re-shared agent cannot", async () => {
+  const r=rig(); await r.offer();
+  const nonce=r.fm.listWebPrompts()[0].nonce;
+  expect((await r.fm.clickWebPrompt("agent",nonce,"level-3",undefined,true)).status).toBe(403);
+  const actor=()=>({platform:"host" as const,adapterId:"host",userId:"operator",label:"Operator"});
+  expect((await r.fm.clickWebPrompt("agent",nonce,"level-3",undefined,true,actor)).status).toBe(200);
+  expect(r.save.mock.calls[0][0]).toMatchObject({level:3});
+  expect(r.save.mock.calls[0][1].platform).toBe("web");
+  await r.offer();
+  const later=r.adapter.notifyAlert.mock.calls[1][1].choices[0].id;
+  r.replace(); await r.click(later,"admin");
+  expect(r.save).toHaveBeenCalledTimes(1);
+});
+
+it("posts fallback only after the second retry fails and makes its identifier available to Needs you",async()=>{
+  const r=rig();
+  for(let i=0;i<2;i++) await expect(r.offer([])).rejects.toThrow("levels");
+  expect(r.adapter.notifyAlert).not.toHaveBeenCalled();
+  await expect(r.offer([])).resolves.toMatchObject({status:"fallback_posted",messageId:"card"});
+  expect(r.fm.hubPolicyOfferFor("agent")).toMatchObject({fallback:true,holdId:"hold"});
+  await r.offer([]);
+  expect(r.adapter.notifyAlert).toHaveBeenCalledTimes(1);
+  const shown=r.fm.hubPolicyFallbackFor("agent")!;
+  const host=()=>({platform:"host" as const,adapterId:"host",userId:"operator",label:"Operator"});
+  expect(()=>r.fm.saveHubPolicyFallback("agent","stale",2,host)).toThrow();
+  expect(()=>r.fm.saveHubPolicyFallback("agent",shown.id,2,()=>null)).toThrow();
+  r.fm.saveHubPolicyFallback("agent",shown.id,2,host);
+  expect(r.save.mock.calls[0][0].text).toBe(shown.choices[1].text);
+});

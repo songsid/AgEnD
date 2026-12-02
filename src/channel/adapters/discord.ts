@@ -2242,7 +2242,11 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       const channelId = opts?.threadId ?? chatId;
       const channel = await this._fetchTextChannel(channelId);
 
-      const msg = await channel.send({ content: stripPlaceRefs(alert.message), components: buttonRows(alert.choices) });
+      const msg = await channel.send({
+        content: alert.literalText ? alert.message : stripPlaceRefs(alert.message),
+        ...(alert.literalText ? { allowedMentions: { parse: [] } } : {}),
+        components: buttonRows(alert.choices),
+      });
       // The address this adapter's own callbacks report for these buttons
       // (guild + channel as thread), not the caller's spelling of it (#1131).
       // A native slash command addresses its channel as the chat; the button

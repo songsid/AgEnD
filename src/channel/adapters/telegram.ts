@@ -1795,7 +1795,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         if (alert.type === "login" && index > 0 && index % 2 === 0) keyboard.row();
         keyboard.text(choice.label, choice.id);
       }
-      const message = stripPlaceRefs(alert.message);
+      const message = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
       const links = plainTextLinks(message, opts);
       const msg = await this.bot.api.sendMessage(Number(chatId), message, {
         ...threadOptions(threadId),
