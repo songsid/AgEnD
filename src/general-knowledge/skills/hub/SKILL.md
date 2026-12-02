@@ -915,7 +915,7 @@ Say plainly that these are not in the product yet:
 - **Connected, but the share switch says Not shared.** The Hub has not allowed you to share agents; with group
   permissions on, no group gives you **Share agents**. This is expected after joining by code alone; ask the Hub
   administrator.
-- **Nothing to ask in New chat.** No owner has allowed you yet; being connected is not enough.
+- **Nothing to ask in New chat.** If a team already has an agent shared with it, a newly added member can see it on the next refresh of the open New chat list (within about 30 seconds). If the page says your group permissions lack **Chat with agents**, ask your Hub administrator about that permission. Otherwise ask the agent owner to check who they shared it with.
 - **A question stays at "Waiting for the owner's fleet".** It has not reached the owner's Fleet yet; ask the owner
   whether their AgEnD is running and connected.
 - **The Set up a Hub card has no button.** Only this computer's own sign-in can set up a Hub: run `agend web` on the

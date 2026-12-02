@@ -388,17 +388,25 @@ export function rememberLogin(login, password) {
 }
 
 /** Load a list from the client; `reload` reads it again. null while loading, { error } on failure. */
-export function useRead(read) {
+export function useRead(read, pollMs = 0) {
   const [data, setData] = useState(null);
-  const live = useRef(true), latest = useRef(0);
+  const live = useRef(true), latest = useRef(0), pending = useRef(false);
   // M-3567 (Prism): only the newest read may answer. A return reads again while the first read can still be on its way; that
   // older answer, success or failure, landing last must not undo the fresh one (a grant given while away would vanish).
   const reload = () => {
     const n = ++latest.current, current = () => live.current && n === latest.current;
     const failed = (error) => { if (current()) setData((old) => ({ ...old, error })); };
-    return read().then((r) => { if (current()) { if (r.ok) setData(r); else failed(errText(r)); } }, () => failed(hw("errFailed")));
+    pending.current = true;
+    return read().then((r) => { if (current()) { if (r.ok) setData(r); else failed(errText(r)); } }, () => failed(hw("errFailed"))).finally(() => { if (current()) pending.current = false; });
   };
-  useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, []);
+  useEffect(() => {
+    live.current = true;
+    reload();
+    const timer = pollMs && setInterval(() => {
+      if (!document.hidden && !pending.current) void reload();
+    }, pollMs);
+    return () => { live.current = false; if (timer) clearInterval(timer); };
+  }, [pollMs]);
   return [data, reload];
 }
 
@@ -750,7 +758,7 @@ export function focusMyRooms(roomId, tries = 8) {
 }
 function ChatLauncher() {
   const s = useSession(), rs = useRooms();
-  const [cat, reloadCat] = useRead(() => hubClient().catalog());
+  const [cat, reloadCat] = useRead(() => hubClient().catalog(), ROOMS_MS);
   // M-3567: a grant given while the page was away (a Team's, a person's) is listed on return, with no reload.
   useOnReturn(() => reloadCat());
   const [inRooms, setInRooms] = useState([]);
@@ -795,6 +803,13 @@ function ChatLauncher() {
       await refreshRoomsAfterWrite(); navigate(r.href); return;
     }
     if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
+  const roomActions = html`${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
+    ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}`;
+  const emptyState = removedEmpty || emptyCatalog ? html`<section class="hub-launch-empty" data-launch=${removedEmpty ? "removed" : "none-shared"}>
+      ${removedEmpty ? html`<p>${closedChatText("removed")}</p>` : html`<strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
+        <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>`}
+      <div class="hub-launch-actions">${roomActions}
+        <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null;
   const list = html`<h2 class="hub-launch-title">${hc("launchTitle")}</h2>
     ${rows.length > 8 ? html`<label class="field hub-launch-filter"><span class="sr-only">${hc("launchFilter")}</span><input type="search" placeholder=${hc("launchFilter")} value=${q} onInput=${(e) => setQ(e.target.value)} /></label>` : null}
     ${!cat || !rs.loaded ? html`<${Skeleton} variant="rows" lines=${3} />` : html`<div class="hub-launch-rows" role="list">${shown.map((r) => html`<a key=${r.key} role="listitem" class="hub-launch-row"
@@ -803,19 +818,14 @@ function ChatLauncher() {
         <span class="hub-launch-text"><strong>${r.name}</strong><small>${r.sub}</small></span><span class="hub-launch-go" aria-hidden="true">${hc("launchGo")}</span></a>`)}</div>
       ${rows.length && !shown.length ? html`<p class="note">${hc("launchNoMatch")}</p>` : null}`}
     ${cat && cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reloadCat} />` : null}
-    ${/* M-4052 (Sentinel's M-4048 #7): someone with nothing shared to ask is here to ask, not to share. In rooms already: their
-       rooms first (the list — a phone's own page). The owner grants access; sharing one's own agent is a quiet link after. */ ""}
-    ${removedEmpty || emptyCatalog ? html`<section class="hub-launch-empty" data-launch=${removedEmpty ? "removed" : "none-shared"}>
-      ${removedEmpty ? html`<p>${closedChatText("removed")}</p>` : html`<strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
-        <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>`}
-      <div class="hub-launch-actions">${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
-        ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
-        <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null}
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
       onClose: () => setNewRoom(false), onOpenRoom: (rid) => { setNewRoom(false); void refreshRooms(); navigate(roomPath(rid)); } }} />` : null}`;
+  const standaloneRoomActions = groups.length || (roomsLive() && rs.me?.canCreateRooms)
+    ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
+  const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children: list }} />` : list}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";
