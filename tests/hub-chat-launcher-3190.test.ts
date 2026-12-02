@@ -153,11 +153,15 @@ describe("M-3190: the launcher's catalog read", () => {
     } finally { restore(); vi.useRealTimers(); }
   });
 
-  it("explains missing Chat with agents permission instead of asking for another share", async () => {
+  it.each([
+    ["en", "Your group permissions do not include Chat with agents. Contact your Hub administrator."],
+    ["zh-TW", "你的群組權限未包含「與 Agent 對話」。請聯絡你的 Hub 管理員。"],
+  ])("explains missing Chat with agents permission in %s instead of asking for another share", async (language, expected) => {
+    i18n.setLang(language, { store: false });
     const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: true });
     try {
       await until(() => pg.root.querySelector('[data-welcome="no-actions"], [data-welcome="chat-off"]'));
-      expect(pg.root.textContent).toContain("Chat with agents");
+      expect(pg.root.querySelector('[data-welcome="chat-off"]')?.textContent).toBe(expected);
       expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeNull();
     } finally { restore(); }
   });

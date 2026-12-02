@@ -18,7 +18,7 @@ import { QuickPairingGuide } from "./hub-quick-pairing.js";
 import { displayHost, joinSentence, otherWaysLabel, pasteLeadLabel } from "./hub-join-steps.js";
 
 register("hubChatAccess", {
-  en: { missing: "Your group permissions do not include Chat with agents." },
+  en: { missing: "Your group permissions do not include Chat with agents. " },
   "zh-TW": { missing: "你的群組權限未包含「與 Agent 對話」。" },
 });
 
@@ -93,7 +93,7 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
       <button type="button" class="icon-btn" aria-label=${hg("readyDismiss")} title=${hg("readyDismiss")} onClick=${dismiss}><${Icon} name="close" size=${16} /></button></div>` : null}
     ${error === "busy" ? html`<p class="note" role="status" data-welcome="busy">${hr("busy")}</p>` : null}
     ${error === "unknown" || chat.state === "unknown" ? html`<p class="note" role="status" data-welcome="unknown">${hg("unknown")} <button type="button" class="btn btn-sm" onClick=${load}>${hg("retry")}</button></p>` : null}
-    ${chat.state === "deny" && chat.reason === "no-group" ? html`<p class="note" role="status" data-welcome="chat-off">${t("hubChatAccess.missing")} ${hg("contactAdmin")}</p>`
+    ${chat.state === "deny" && chat.reason === "no-group" ? html`<p class="note" role="status" data-welcome="chat-off">${t("hubChatAccess.missing")}<span class="hub-chat-access-contact">${hg("contactAdmin")}</span></p>`
       : noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
       : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
     ${rows}
