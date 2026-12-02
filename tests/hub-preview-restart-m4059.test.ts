@@ -31,7 +31,7 @@ function load() {
     setTimeout: (f: () => void, ms: number) => { const id = nextId++; timers.push({ at: clock + ms, f, id }); return id; },
     clearTimeout: (id: number) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
     requestAnimationFrame: (f: () => void) => { f(); return 0; },
-    addEventListener() {}, document: { visibilityState: "visible" },
+    addEventListener() {}, document: { visibilityState: "visible" }, AbortController,
   };
   root.window = root;
   vm.runInContext(PREVIEW, vm.createContext(root));
@@ -41,31 +41,38 @@ function load() {
     for (;;) { timers.sort((a, b) => a.at - b.at); const t = timers[0]; if (!t || t.at > end) break; timers.shift(); clock = t.at; t.f(); }
     clock = end;
   };
-  /** One Preview pressed on a page loaded with `pageData`, its recheck answered by `recheck`; the frame answers ready with `boot`. */
-  function run(boot: string, recheck?: () => unknown, pageData: Record<string, string> | null = data(OLD), answerNow = true) {
+  /** One Preview pressed on a page loaded with `pageData`, its recheck answered by `recheck`; the frame answers ready with
+   *  `boot`. ready() answers from the frame the preview holds NOW (after a recheck, the fresh one). */
+  function run(boot: string, recheck?: (o: { signal?: AbortSignal }) => unknown, pageData: Record<string, string> | null = data(OLD), answerNow = true) {
     if (pageData) P.init(pageData, recheck ? { recheck } : {});
     const frames: Frame[] = [];
     const doc = { createElement(): Frame { const f: Frame = { attrs: {}, src: "", style: {}, className: "", classList: { add() {} }, parentNode: null, contentWindow: { posted: [], postMessage(m) { f.contentWindow.posted.push(JSON.parse(JSON.stringify(m))); } }, setAttribute(k, v) { f.attrs[k] = v; } }; frames.push(f); return f; } };
     const holder = { ownerDocument: doc, children: [] as Frame[], appendChild(f: Frame) { holder.children.push(f); f.parentNode = holder; }, removeChild(f: Frame) { holder.children = holder.children.filter(x => x !== f); f.parentNode = null; } };
     const states: Array<[string, string]> = [];
     expect(P.start("k", holder, "<p>hi</p>", { state: (n: string, r: string) => states.push([n, r]) })).toBe(true);
-    const frame = frames[0]!;
-    const ready = (b = boot) => P.onMessage({ source: frame.contentWindow, origin: "null", data: { v: 1, type: "ready", ch: null, boot: b } });
+    const candidate = frames[0]!;
+    const current = () => frames.at(-1)!;
+    const ready = (b = boot, from = current()) => P.onMessage({ source: from.contentWindow, origin: "null", data: { v: 1, type: "ready", ch: null, boot: b } });
     if (answerNow) ready();
-    return { frame, states, ready, renders: () => frame.contentWindow.posted.filter((m: any) => m.type === "render").length };
+    const rendersOf = (f: Frame) => f.contentWindow.posted.filter((m: any) => m.type === "render").length;
+    return { candidate, frames, holder, states, ready, current, rendersOf, renders: () => frames.reduce((n, f) => n + rendersOf(f), 0) };
   }
   return { P, run, advance };
 }
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 
 describe("preview.js: a frame whose boot id is not this page's (M-4059)", () => {
-  it("the Hub restarted since the page loaded: the server now names the frame's id at the same addresses, so the HTML is sent once", async () => {
+  it("the Hub restarted since the page loaded: the server now names the frame's id at the same addresses; a FRESH frame answers ready with it, and only it gets the HTML, once", async () => {
     const { P, run } = load();
     let asked = 0;
     const s = run(NEW, () => { asked++; return Promise.resolve(data(NEW)); });
     expect([s.renders(), s.states.at(-1)![0]]).toEqual([0, "starting"]);
     await flush();
-    expect([asked, s.renders(), s.states.at(-1)![0], P.running("k")]).toEqual([1, 1, "running", true]);
+    // The frame that answered is dropped unsent; a fresh one at the same address takes its place and must answer itself.
+    expect([asked, s.frames.length, s.candidate.parentNode, s.holder.children, s.current().src, s.renders(), s.states.at(-1)![0]])
+      .toEqual([1, 2, null, [s.current()], `${PV}/frame`, 0, "starting"]);
+    s.ready(NEW);
+    expect([s.rendersOf(s.candidate), s.rendersOf(s.current()), s.states.at(-1)![0], P.running("k")]).toEqual([0, 1, "running", true]);
     // The same page now holds the new id: its next Preview needs no recheck.
     const again = run(NEW, undefined, null);
     expect([asked, again.renders(), P.running("k")]).toEqual([1, 1, true]);
@@ -86,6 +93,57 @@ describe("preview.js: a frame whose boot id is not this page's (M-4059)", () => 
     const s = run(NEW, recheck);
     await flush();
     expect([s.renders(), P.running("k"), s.states.at(-1)]).toEqual([0, false, ["unavailable", expect.stringMatching(/something else answered/)]]);
+  });
+
+  it("P1: the candidate's document changes during the read (a frame keeps its window across a navigation): it receives nothing, not even after the read", async () => {
+    const { P, run } = load();
+    let answer: (v: unknown) => void = () => {};
+    const s = run(NEW, () => new Promise((r) => { answer = r; }));
+    // Whatever is in the candidate now answers ready again, with the right id: ignored while asked, and dropped after.
+    s.ready(NEW, s.candidate);
+    answer(data(NEW)); await flush();
+    s.ready(NEW, s.candidate);
+    expect([s.rendersOf(s.candidate), s.candidate.contentWindow.posted]).toEqual([0, []]);
+    expect(P.running("k")).toBe(true);
+    s.ready(NEW);
+    expect([s.rendersOf(s.candidate), s.rendersOf(s.current())]).toEqual([0, 1]);
+  });
+
+  it("once per Preview: the fresh frame answering with yet another id stops it, without asking again", async () => {
+    const { P, run } = load();
+    let asked = 0;
+    const s = run(NEW, () => { asked++; return Promise.resolve(data(NEW)); });
+    await flush();
+    s.ready(OTHER);
+    await flush();
+    expect([asked, s.renders(), P.running("k"), s.states.at(-1)]).toEqual([1, 0, false, ["unavailable", expect.stringMatching(/something else answered/)]]);
+  });
+
+  it("the fresh frame must answer within the ready wait", async () => {
+    const { P, run, advance } = load();
+    const s = run(NEW, () => Promise.resolve(data(NEW)));
+    await flush();
+    advance(P.LIMITS.readyMs);
+    expect([s.renders(), P.running("k"), s.states.at(-1)![1]]).toEqual([0, false, expect.stringMatching(/did not answer within 3 s/)]);
+  });
+
+  it.each([
+    ["Stop", (P: any) => P.stop("k")],
+    ["the ready wait", (P: any, advance: (ms: number) => void) => advance(P.LIMITS.readyMs)],
+    ["another preview starting (replacement)", (P: any) => P.start("k2", { ownerDocument: { createElement: () => ({ setAttribute() {}, style: {}, contentWindow: { postMessage() {} } }) }, appendChild() {}, removeChild() {} }, "<p>2</p>", { state() {} })],
+  ])("P3: %s cancels the shell read (its signal aborts); a read that answered is not cancelled", async (_why, end) => {
+    const { P, run, advance } = load();
+    let signal: AbortSignal | undefined;
+    run(NEW, (o) => { signal = o.signal; return new Promise(() => {}); });
+    expect(signal?.aborted).toBe(false);
+    end(P, advance);
+    expect(signal?.aborted).toBe(true);
+    const done = load();
+    let kept: AbortSignal | undefined;
+    done.run(NEW, (o) => { kept = o.signal; return Promise.resolve(data(NEW)); });
+    await flush();
+    done.P.stop("k");
+    expect(kept?.aborted).toBe(false);
   });
 
   it("no recheck (the Fleet's chat): stopped at once, as before", () => {
@@ -115,6 +173,7 @@ describe("preview.js: a frame whose boot id is not this page's (M-4059)", () => 
     advance(20);   // past the first wait: the recheck's own is still running
     expect([asked, P.running("k"), s.renders()]).toEqual([1, true, 0]);
     answer(data(NEW)); await flush();
+    s.ready(NEW);
     expect([s.renders(), P.running("k")]).toEqual([1, true]);
   });
 
@@ -133,7 +192,7 @@ describe("preview.js: a frame whose boot id is not this page's (M-4059)", () => 
 });
 
 describe("the Hub page's recheck: its own shell, asked again (M-4059)", () => {
-  let HUB_SHELL_PATH = "", currentHubShellData: (f?: unknown, p?: unknown) => Promise<unknown> = async () => null;
+  let HUB_SHELL_PATH = "", currentHubShellData: (f?: unknown, p?: unknown, s?: AbortSignal) => Promise<unknown> = async () => null;
   beforeAll(async () => { ({ HUB_SHELL_PATH, currentHubShellData } = await import("/ui/js/hub-preview.js")); });
   /** The Hub's real shell for a preview view, as served. */
   function shell(bootId: string) {
@@ -157,6 +216,17 @@ describe("the Hub page's recheck: its own shell, asked again (M-4059)", () => {
     expect(await currentHubShellData(fetchImpl as never, Parser as never)).toEqual(data(NEW));
     expect(calls).toEqual([[HUB_SHELL_PATH, { credentials: "same-origin", cache: "no-store", redirect: "error" }]]);
     expect(HUB_SHELL_PATH).toBe("/ui/hub");
+  });
+  it("P2: only a Hub shell counts — a Fleet-shaped shell with the same three preview attributes gives null", async () => {
+    const fleet = `<!doctype html><body data-mode="full" data-dashboard-origin="${DASH}" data-preview-origin="${PV}" data-preview-boot="${NEW}"></body>`;
+    expect(await currentHubShellData((async () => ({ ok: true, text: async () => fleet })) as never, Parser as never)).toBeNull();
+    expect(await currentHubShellData((async () => ({ ok: true, text: async () => shell(NEW) })) as never, Parser as never)).toEqual(data(NEW));
+    expect(shell(NEW)).toMatch(/<body [^>]*data-hub="hub"/);
+  });
+  it("P3: the read carries preview.js's signal", async () => {
+    const calls: unknown[] = [], signal = new AbortController().signal;
+    await currentHubShellData((async (_u: string, init: unknown) => { calls.push(init); return { ok: true, text: async () => shell(NEW) }; }) as never, Parser as never, signal);
+    expect(calls).toEqual([{ credentials: "same-origin", cache: "no-store", redirect: "error", signal }]);
   });
   it("a shell that cannot be read gives null (the preview then stops as before)", async () => {
     expect(await currentHubShellData((async () => ({ ok: false, text: async () => "" })) as never, Parser as never)).toBeNull();

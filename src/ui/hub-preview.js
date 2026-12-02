@@ -36,15 +36,17 @@ export const HUB_SHELL_PATH = "/ui/hub";
  * M-4059: the preview data the Hub's shell carries now, as the page's <body data-*> would read (null when it cannot be
  * read). The Hub makes a new preview boot id each time it starts, and a page opened before a restart still holds the old
  * one; preview.js asks this when a frame answers with another id. Same origin, no-store, the shell's own HTML: the same
- * source and trust as the page's first load. DOMParser runs no script.
+ * source and trust as the page's first load. Only a Hub shell counts (its body's data-hub="hub"): the Fleet's shell
+ * carries the same three preview attributes. DOMParser runs no script. `signal` (preview.js's) cancels the read when the
+ * preview stops, times out or is replaced.
  */
-export async function currentHubShellData(fetchImpl = globalThis.fetch, Parser = globalThis.DOMParser) {
+export async function currentHubShellData(fetchImpl = globalThis.fetch, Parser = globalThis.DOMParser, signal = undefined) {
   if (typeof fetchImpl !== "function" || typeof Parser !== "function") return null;
-  const r = await fetchImpl(HUB_SHELL_PATH, { credentials: "same-origin", cache: "no-store", redirect: "error" });
+  const r = await fetchImpl(HUB_SHELL_PATH, { credentials: "same-origin", cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) });
   if (!r || !r.ok) return null;
   const doc = new Parser().parseFromString(await r.text(), "text/html");
   const d = doc && doc.body ? doc.body.dataset : null;
-  return d ? { dashboardOrigin: d.dashboardOrigin ?? "", previewOrigin: d.previewOrigin ?? "", previewBoot: d.previewBoot ?? "" } : null;
+  return d && d.hub === "hub" ? { dashboardOrigin: d.dashboardOrigin ?? "", previewOrigin: d.previewOrigin ?? "", previewBoot: d.previewBoot ?? "" } : null;
 }
 
 let bootedFor = null;   // the document the page's previews were set up for (one per page; a test's pages are several)
@@ -61,7 +63,7 @@ export function bootHubPreview(doc = typeof document !== "undefined" ? document 
     if (Object.hasOwn(OWN, key)) return hp(OWN[key], ...v);
     const k = `chat.${key}`, s = t(k, ...v);
     return s === k ? null : s;
-  }, recheck: () => currentHubShellData() });
+  }, recheck: (o) => currentHubShellData(globalThis.fetch, globalThis.DOMParser, o && o.signal) });
   if (typeof p.setBannerScope === "function") p.setBannerScope(null);
 }
 

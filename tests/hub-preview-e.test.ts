@@ -214,10 +214,12 @@ describe("a Hub room's HTML page in the side panel", () => {
     try {
       hp.bootHubPreview(pg.document);
       expect(typeof opts?.recheck).toBe("function");
-      g.fetch = async (url: string) => { asked.push(url); return { ok: true, text: async () => "<html><body data-preview-boot=\"x\"></body></html>" }; };
-      g.DOMParser = class { parseFromString() { return { body: { dataset: { dashboardOrigin: "https://h:8443", previewOrigin: "https://h:19445", previewBoot: "b".repeat(32) } } }; } };
-      expect(await opts.recheck()).toEqual({ dashboardOrigin: "https://h:8443", previewOrigin: "https://h:19445", previewBoot: "b".repeat(32) });
-      expect(asked).toEqual(["/ui/hub"]);
+      const signals: unknown[] = [];
+      g.fetch = async (url: string, init: any) => { asked.push(url); signals.push(init.signal); return { ok: true, text: async () => "<html><body data-preview-boot=\"x\"></body></html>" }; };
+      g.DOMParser = class { parseFromString() { return { body: { dataset: { hub: "hub", dashboardOrigin: "https://h:8443", previewOrigin: "https://h:19445", previewBoot: "b".repeat(32) } } }; } };
+      const signal = new AbortController().signal;
+      expect(await opts.recheck({ signal })).toEqual({ dashboardOrigin: "https://h:8443", previewOrigin: "https://h:19445", previewBoot: "b".repeat(32) });
+      expect([asked, signals[0] === signal]).toEqual([["/ui/hub"], true]);
       expect(opts.text("pvWrongBoot")).toMatch(/^Preview unavailable: something other than this Hub answered on its preview port\. Reload the page/);
       i18n.setLang("zh-TW", { store: false });
       expect(opts.text("pvWrongBoot")).toBe("無法預覽：Hub 的預覽連接埠上回應的不是這個 Hub。請重新整理頁面再試；如果一直發生，請 Hub 管理員檢查預覽連接埠。");

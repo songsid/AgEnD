@@ -273,13 +273,18 @@
     };
     if (card.fill) iframe.classList.add("fill");
     live.set(key, card);
-    card.readyTimer = root.setTimeout(function () {
-      if (live.get(key) === card && !card.rendered) stop(key, "unavailable", say("pvNoAnswer", "Preview unavailable: the preview did not answer within 3 s. If an earlier preview froze, it may still be running — open the dashboard in a new tab. Over SSH, forward the preview port too."));
-    }, LIMITS.readyMs);
+    armReady(card);
     holder.appendChild(iframe);
     if (!card.fill) setHeight(card, LIMITS.minHeight);
     ui.state("starting", "");
     return true;
+  }
+
+  /** The frame must answer ready within LIMITS.readyMs. */
+  function armReady(card) {
+    card.readyTimer = root.setTimeout(function () {
+      if (live.get(card.key) === card && !card.rendered) stop(card.key, "unavailable", say("pvNoAnswer", "Preview unavailable: the preview did not answer within 3 s. If an earlier preview froze, it may still be running — open the dashboard in a new tab. Over SSH, forward the preview port too."));
+    }, LIMITS.readyMs);
   }
 
   function setHeight(card, px) { card.height = px; card.iframe.style.height = px + "px"; }   // CSSOM — never a style attribute
@@ -303,6 +308,7 @@
     if (card.picking) { card.picking = false; tellPick(key, null, false); }
     if (card.readyTimer) root.clearTimeout(card.readyTimer);
     if (card.watchdogTimer) root.clearTimeout(card.watchdogTimer);
+    if (card.cancelRecheck) card.cancelRecheck();   // M-4059: the shell question ends with the preview
     if (card.iframe.parentNode) card.iframe.parentNode.removeChild(card.iframe);
     card.ui.state(state || "stopped", reason || "");
     return true;
@@ -454,27 +460,44 @@
 
   /**
    * M-4059: a ready whose boot id is not this page's. A page opened before its server restarted holds the old id, while
-   * the new listener answers with a new one. With opts.recheck the page asks its server again, once. The frame is taken
-   * only when the server now names exactly that boot id at the same dashboard and preview addresses, so the check
-   * still proves the same thing as the page's first load did. Anything else (no recheck, a failed or late answer, another
-   * id, another address) is what it was before: something else answered, and nothing is sent.
+   * the new listener answers with a new one. With opts.recheck the page asks its server again, once per Preview. The id is
+   * taken only when the server now names exactly that boot id at the same dashboard and preview addresses. The frame
+   * that answered is NOT used: its document may have changed during the wait (a frame keeps its window across a
+   * navigation). It is replaced by a fresh one, which must answer ready with the id the page now holds before any HTML
+   * goes to it, as on a first start. Anything else (no recheck, a failed or late answer, another id, another address, a
+   * second wrong id) is what it was before: something else answered, and nothing is sent. The question is cancelled
+   * (opts.recheck's signal) when the preview stops, times out or is replaced.
    */
   function recheckBoot(card, boot) {
     var wrong = function () { if (live.get(card.key) === card && !card.rendered) stop(card.key, "unavailable", say("pvWrongBoot", "Preview unavailable: something else answered on the preview port.")); };
+    if (!recheck || card.rechecked) { wrong(); return; }
+    card.rechecked = true;
+    var ctl = null;
+    try { ctl = typeof root.AbortController === "function" ? new root.AbortController() : null; } catch (e) { ctl = null; }
     var asked = null;
-    if (recheck) { try { asked = recheck(); } catch (e) { asked = null; } }
-    if (!asked || typeof asked.then !== "function") { wrong(); return; }
+    try { asked = recheck(ctl ? { signal: ctl.signal } : {}); } catch (e) { asked = null; }
+    if (!asked || typeof asked.then !== "function") { if (ctl) ctl.abort(); wrong(); return; }
     card.rechecking = true;
+    card.cancelRecheck = function () { card.cancelRecheck = null; if (ctl) { try { ctl.abort(); } catch (e) { /* already ended */ } } };
     root.clearTimeout(card.readyTimer);
     card.readyTimer = root.setTimeout(wrong, LIMITS.readyMs);
     asked.then(function (data) {
       if (live.get(card.key) !== card || card.rendered) return;
+      card.cancelRecheck = null;
       var next = String((data && data.previewBoot) || "");
       if (!/^[0-9a-f]{32}$/.test(next) || next !== boot || String((data && data.previewOrigin) || "") !== cfg.previewOrigin
         || String((data && data.dashboardOrigin) || "") !== cfg.dashboardOrigin) { wrong(); return; }
       cfg.boot = next;
       card.rechecking = false;
-      render(card);
+      // A fresh frame and a fresh handshake: the one that answered is dropped unsent.
+      var old = card.iframe, fresh = mountPreview(card.holder.ownerDocument);
+      if (card.fill) fresh.classList.add("fill");
+      if (old.parentNode) old.parentNode.removeChild(old);
+      card.iframe = fresh;
+      card.holder.appendChild(fresh);
+      if (!card.fill) setHeight(card, card.height);
+      root.clearTimeout(card.readyTimer);
+      armReady(card);
     }, wrong);
   }
 
