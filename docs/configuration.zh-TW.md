@@ -532,7 +532,7 @@ instances:
         prompt_cache_ttl: "1h"
 ```
 
-- **如何傳入：** AgEnD 啟動 instance 時，會把 `CLAUDE_CODE_PROMPT_CACHE_TTL` 和 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 設成這個值，涵蓋主對話與它的子代理。
+- **如何傳入：** AgEnD 啟動 instance 時，會把 `CLAUDE_CODE_PROMPT_CACHE_TTL` 和 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 設成這個值，涵蓋主對話與它的子 Agent。
 - **何時生效：** 在 instance 下次啟動或重新啟動時。
 - **費用：** 1 小時的快取寫入比 5 分鐘的貴（基本輸入價的 2 倍對 1.25 倍）。只有在 instance 的閒置空檔原本會讓快取過期時才划算。
   - **Fleet → 快取** 會顯示它的空檔有多常超過 TTL，以及因此多花的費用。
@@ -544,6 +544,8 @@ instances:
   - 1 小時快取需要支援它的 API gateway 或雲端供應商。請見 Claude Code 的[提示快取說明](https://code.claude.com/docs/en/prompt-caching#choose-the-ttl-yourself)。
 
 ## Credential profiles（同一 backend 的多個帳號）
+
+可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
 
 Kiro CLI、Codex 與 Claude Code 支援 `backend_options.<backend>.credential_profile`，選擇與預設
 共用登入分開的帳號。其他 backend 尚未實作，設定後會警告此選項被忽略。
@@ -570,7 +572,7 @@ instance，並附上為它登入的指令。繼承 defaults 後仍無有效 prof
 
 ### Kiro
 
-在主機先登入一次：
+若要從主機終端機登入：
 
 ```bash
 XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login
@@ -791,3 +793,5 @@ instances:
 提醒需要可讀取的最新用量資料，以及可用的 General／Notices 或指定 topic。資料或目的地不可用時，不會退回原本的 CLI 用量不足提示。傳送狀態檔損壞或無法讀取時，請還原有效備份後重啟 AgEnD；不要刪檔來重試可能已提交的提醒。系統會記錄警告，修復前持續暫停選用提醒。
 
 只有用量不足提醒可設定。CLI 顯示已耗盡或受阻的訊息、各 Agent 的暫停與自動繼續狀態，以及既有的額度驗證、歷史文字防重播機制，一律保留。
+
+[更新 Fleet、查看用量與管理 AI 帳號](fleet-operations.zh-TW.md)

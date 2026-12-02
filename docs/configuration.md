@@ -533,6 +533,8 @@ instances:
 
 ## Credential profiles (multiple subscriptions of one backend)
 
+In **Settings → AI accounts & keys → Accounts**, select the named account and choose **Connect**. The host commands below are alternatives where offered.
+
 For Kiro CLI, Codex and Claude Code, `backend_options.<backend>.credential_profile` selects a
 named login isolated from the default shared login. Other backends warn that the
 option is ignored. Names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. Set it under
@@ -561,7 +563,7 @@ that name the same profile.
 
 ### Kiro
 
-Log the profile in once on the host:
+To sign in from the host terminal:
 
 ```bash
 XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login
@@ -794,3 +796,5 @@ A private `quota-notices.json` reserves account/window/threshold dispatches befo
 Reminders need a readable fresh usage row and a ready General/Notices or selected topic target. The old CLI running-low line is not a fallback when those are unavailable. If dispatch state is corrupt or unreadable, restore a valid backup and restart AgEnD; do not delete it to retry a possibly submitted reminder. The warning is logged and reminders remain held until recovery.
 
 Only low-quota reminders are configurable. Hard exhausted/blocked CLI messages, per-agent pause and auto-continue state, and the existing quota verification/history fences remain active.
+
+[Update the Fleet, inspect usage and manage AI accounts](fleet-operations.md)

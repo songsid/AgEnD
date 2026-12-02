@@ -29,7 +29,7 @@ agend validate
 | `fleet_label` | string | 主機名稱 | 這個 fleet 在 `/login` 裡的名字，讓同一個 Discord server 裡多個 fleet 的 bot 分得出來 |
 | `web` | object | — | 網頁 dashboard 選項，見下 |
 | `web_terminal` | object | — | `/login` 背後的瀏覽器終端：`enabled`（`true`）、`bind`（`127.0.0.1`）、`ttl_minutes`（1–20，`10`）和 `tunnel.allow_public` |
-| `needs_you` | object | — | **「等你處理」**清單，列出所有在等人處理的事：`live_message`（`true`）有事等你處理時在 General 維持一則即時訊息（沒有就刪除）；`dm`（`false`）另外私訊該 bot 的管理員；`task_board`（`false`）會加入等你處理的任務看板卡片 |
+| `needs_you` | object | — | 「**等你處理**」清單，列出所有在等人處理的事：`live_message`（`true`）有事等你處理時在 General 維持一則即時訊息（沒有就刪除）；`dm`（`false`）另外私訊該 bot 的管理員；`task_board`（`false`）會加入等你處理的任務看板卡片 |
 
 ### web
 
@@ -274,7 +274,9 @@ instances:
 
 指到同一個 profile 的 instance 共用一個登入。Instance 未自行設定 `credential_profile` 時會繼承 fleet 預設；只有有效值為空或未設時，才使用共用登入且不建立 profile 目錄。Profile 放在 `~/.agend/credential-profiles/<backend>/<profile>`。已保存的憑證放在主機私有的保存區，在**設定 → AI 帳號與金鑰 → 帳號**管理；它們的用量列不顯示訂閱額度表。
 
-每個 profile 先登入一次：
+可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
+
+[更新 Fleet、查看用量與管理 AI 帳號](../fleet-operations/)。
 
 | 後端 | 怎麼登入 |
 |---|---|
