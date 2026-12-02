@@ -145,6 +145,12 @@ describe("M-3965: the card's lines and buttons",()=>{
   expect(requestContextBlockerLines(room)).toEqual(["Cove Room (a ClassicBot room) isn't running. Restart brings it back."]);
   setLang("zh-TW");expect(requestContextBlockerLines(room)).toEqual(["Cove Room（ClassicBot 房間）沒有在執行，按「重新啟動」就會恢復。"]);
   setLang("en");
+  // Prism on #4642 (round 2): not running but still holding work on a connected computer has no button (the server offers
+  // none); it is named with both reasons in the shared line, never told to Start or Stop.
+  const remote={...busyBlocker,agents:[{id:"cove",label:"Cove",reasons:["not-running","connected-computer"]}]};
+  expect(requestContextBlockerLines(remote)).toEqual(["Finish the current work for these agents first: Cove (not running, work on a connected computer). Wait for them to finish, or restart an agent that stays busy."]);
+  setLang("zh-TW");expect(requestContextBlockerLines(remote)).toEqual(["請先等這些 Agent 完成目前的工作：Cove（未在執行、連線電腦上的工作）。請等它們完成，或重新啟動一直忙碌的 Agent。"]);
+  setLang("en");
  });
  it("only someone who may change the card sees the buttons",async()=>{
   setLang("en");const p=page();
@@ -235,6 +241,108 @@ describe("M-3965: the card's lines and buttons",()=>{
   await press("Stop Fallen");expect(queue()).toEqual(["Stop Fallen?"]);
   setShown(false);await flush();
   expect(queue()).toEqual([]);expect(calls).toHaveLength(1);
+  await p.unmount();vi.unstubAllGlobals();
+ });
+ // Prism on #4642 (round 2), the leader: "every reason pair × verb". Every reason set of one or two, for a fleet agent and
+ // a ClassicBot room in each process state, through the real server offer and the real copy (rows and text-only).
+ it("matrix: the copy never advises a verb that isn't offered, every offered verb is explained, and Restart warns of what it ends",async()=>{
+  setLang("en");
+  const REASONS=["turn","not-running","starting","stopping","unconfirmed-end","tool-calls","queued-input","connected-computer"];
+  const sets=REASONS.flatMap((x,i)=>[[x],...REASONS.slice(i+1).map(y=>[x,y])]);
+  const KINDS:Record<string,Agent>={"fleet-asleep":{status:"paused"},"fleet-awake":{status:"paused",asleep:false},"fleet-crashed":{status:"crashed"},"fleet-running":{status:"running",quiet:LONG*2},
+   "room-asleep":{status:"paused"},"room-crashed":{status:"crashed"},"room-running":{status:"running",quiet:LONG*2}};
+  const r=rig(KINDS,{},Object.keys(KINDS).filter(k=>k.startsWith("room")));
+  const advised=(line:string)=>new Set([[/Wake it/,"wake"],[/Start it/,"start"],[/stop it/,"stop"],[/Restart brings|Restarting it/,"restart"]].filter(([re])=>(re as RegExp).test(line)).map(([,v])=>v as string));
+  const rows:any[]=[];let cases=0,offered=0;
+  for(const kind of Object.keys(KINDS))for(const why of sets){
+   const actions:string[]=r.m.requestContextAgentActions(kind,r.m.lifecycle.daemons.get(kind),why,0);cases++;if(actions.length)offered++;
+   const agent={id:`${kind}-${rows.length}`,label:"X",reasons:why,...(actions.length?{actions}:{})};rows.push(agent);
+   const tag=`${kind} ${why.join("+")} → [${actions}]`;
+   // Server: nothing during a start/stop or with work on a connected computer; a room only ever Restart; Restart on a
+   // running agent only for an unconfirmed end that is its only hold.
+   if(why.some(x=>["starting","stopping","connected-computer"].includes(x)))expect(actions,tag).toEqual([]);
+   if(kind.startsWith("room"))expect(actions.every(x=>x==="restart"),tag).toBe(true);
+   if(actions.includes("restart")&&!why.includes("not-running"))expect(why,tag).toEqual(["unconfirmed-end"]);
+   // Text-only (someone who may not change the card): never advises a verb that isn't offered; names a connected computer.
+   const [line]=requestContextBlockerLines({...busyBlocker,agents:[agent]});
+   for(const v of advised(line))expect(actions,`${tag}: "${line}"`).toContain(v);
+   if(why.includes("connected-computer"))expect(line,tag).toContain("work on a connected computer");
+  }
+  // Rows (the owner): each row's line explains exactly the buttons it carries.
+  const p=page();
+  await p.mount(h(RequestContextBlocked,{state:{...state(true),blockers:[{...busyBlocker,agents:rows}]},onCheck:()=>{},onResolve:()=>{}}));
+  const shown=[...p.root.querySelectorAll(".request-context-agent-list > li")].map((li:any)=>[li.querySelector("span").textContent,
+   [...li.querySelectorAll("button")].map((b:any)=>({Wake:"wake",Start:"start",Stop:"stop",Restart:"restart"} as any)[b.textContent.trim()])]);
+  expect(shown).toHaveLength(offered);
+  for(const [line,buttons] of shown as [string,string[]][])expect([...advised(line)].sort(),line).toEqual([...buttons].sort());
+  await p.unmount();
+  expect([cases,offered]).toEqual([252,expect.any(Number)]);
+ });
+ it("matrix: every open Stop or Restart confirm against every next status: open only for the same verb and warning",async()=>{
+  setLang("en");const calls:string[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init:any)=>{calls.push(`${init.method} ${url}`);return {ok:true,status:200,json:async()=>({})};}));
+  const {useState}=await import("/assets/app-html.js") as any;const {Toasts}=await import("/assets/ui-toast.js") as any;
+  const S:Record<string,any>={paused:{reasons:["not-running"],actions:["wake","stop"]},crashed:{reasons:["not-running"],actions:["start","stop"]},
+   turn:{reasons:["unconfirmed-end"],actions:["restart"]},room:{reasons:["not-running"],actions:["restart"]},replying:{reasons:["turn"]},
+   remote:{reasons:["not-running","connected-computer"]},gone:null};
+  const as=(k:string)=>({...state(true),blockers:[{...busyBlocker,agents:S[k]?[{id:"x",label:"X",...S[k]}]:[{id:"y",label:"Y",reasons:["turn"]}]}]});
+  let setS:any;
+  const Holder=()=>{const [s,set]=useState(as("paused"));setS=set;return h("div",null,h(RequestContextBlocked,{state:s,onCheck:()=>{},onResolve:()=>{}}),h(Toasts,null));};
+  const p=page();vi.stubGlobal("confirm",undefined);await p.mount(h(Holder,null));
+  const toasts=()=>[...p.root.querySelectorAll(".toast")].map((n:any)=>n.textContent);
+  const body=(k:string,verb:string)=>verb==="stop"?"stop":k==="room"?"room":"turn";
+  const seen:string[]=[];
+  for(const [before,verb] of [["paused","stop"],["crashed","stop"],["turn","restart"],["room","restart"]])for(const after of Object.keys(S)){
+   setS(as(before));await flush();
+   ([...p.root.querySelectorAll("button")].find((b:any)=>b.getAttribute("aria-label")===`${verb==="stop"?"Stop":"Restart"} X`) as any).click();await flush();
+   expect(confirmStore.get().queue,`${before} ${verb}`).toHaveLength(1);
+   const n=toasts().length;setS(as(after));await flush();
+   const same=!!S[after]?.actions?.includes(verb)&&body(after,verb)===body(before,verb),open=confirmStore.get().queue.length===1;
+   const said=toasts().length>n?toasts().at(-1)!.includes("so has what this does")?"changed":"withdrawn":"none";
+   seen.push(`${before}:${verb}→${after}=${open?"open":said}`);
+   expect([open,said],`${before} ${verb} → ${after}`).toEqual(same?[true,"none"]:[false,S[after]?.actions?.includes(verb)?"changed":"withdrawn"]);
+   if(open)answerConfirm(confirmStore.get().queue[0].id,false);await flush();
+  }
+  expect(calls).toEqual([]);   // nothing is ever posted by a status change
+  expect(seen.filter(x=>x.endsWith("=open"))).toEqual(["paused:stop→paused=open","paused:stop→crashed=open","crashed:stop→paused=open","crashed:stop→crashed=open","turn:restart→turn=open","room:restart→room=open"]);
+  expect(seen.filter(x=>x.endsWith("=changed"))).toEqual(["turn:restart→room=changed","room:restart→turn=changed"]);
+  await p.unmount();vi.unstubAllGlobals();
+ });
+ it("Prism on #4642 (round 2): a confirm is bound to the warning the owner read; a Restart that now ends a turn needs a fresh click",async()=>{
+  setLang("en");const calls:string[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init:any)=>{calls.push(`${init.method} ${url}`);return {ok:true,status:200,json:async()=>({})};}));
+  const {useState}=await import("/assets/app-html.js") as any;const {Toasts}=await import("/assets/ui-toast.js") as any;
+  const stoppedRoom={id:"cove",label:"Cove",reasons:["not-running"],actions:["restart"]},turnRoom={id:"cove",label:"Cove",reasons:["unconfirmed-end"],actions:["restart"]};
+  const with_=(agent:any)=>({...state(true),blockers:[{...busyBlocker,agents:[...busyBlocker.agents,agent]}]});
+  let setS:any;const check=vi.fn();
+  const Holder=()=>{const [s,set]=useState(with_(stoppedRoom));setS=set;return h("div",null,h(RequestContextBlocked,{state:s,onCheck:check,onResolve:()=>{}}),h(Toasts,null));};
+  const p=page();vi.stubGlobal("confirm",undefined);
+  await p.mount(h(Holder,null));
+  const press=async(label:string)=>{([...p.root.querySelectorAll("button")].find((b:any)=>b.getAttribute("aria-label")===label) as any).click();await flush();};
+  const asked=()=>confirmStore.get().queue.map((q:any)=>q.message);
+  const toasts=()=>[...p.root.querySelectorAll(".toast")].map((n:any)=>n.textContent);
+  // The same meaning on a fresh status keeps the confirm open, and Yes posts.
+  await press("Restart Cove");expect(asked()).toEqual(["It starts again, and its conversation is kept."]);
+  setS(with_({...stoppedRoom}));await flush();expect(asked()).toEqual(["It starts again, and its conversation is kept."]);
+  answerConfirm(confirmStore.get().queue[0].id,true);await flush();
+  expect(calls).toEqual(["POST /ui/restart/cove"]);expect(check).toHaveBeenCalledTimes(1);
+  // The room came up and its end is now unconfirmed: Restart is still offered, but it may now end a running turn.
+  await press("Restart Cove");expect(asked()).toEqual(["It starts again, and its conversation is kept."]);
+  setS(with_(turnRoom));await flush();
+  expect(asked()).toEqual([]);expect(calls).toHaveLength(1);
+  expect(toasts().at(-1)).toBe("Nothing was done: Cove's status changed, and so has what this does. Read it again before you choose.");
+  // A Yes in the gap after the newer status renders but before the effect that closes the dialog runs (preact runs effects
+  // after paint): the check right before the post refuses it.
+  setS(with_({...stoppedRoom}));await flush();
+  await press("Restart Cove");const gap=confirmStore.get().queue[0].id;
+  setS(with_(turnRoom));for(let i=0;i<5;i++)await Promise.resolve();
+  expect([...p.root.querySelectorAll(".request-context-agent-list > li")].at(-1).querySelector("span").textContent).toBe("Cove: the end of its last conversation hasn't been confirmed for a while. Restarting it ends a turn that may still be running; nothing is resent.");   // rendered
+  expect(confirmStore.get().queue.map((q:any)=>q.id)).toEqual([gap]);   // the effect hasn't closed it yet
+  answerConfirm(gap,true);await flush();
+  expect(calls).toHaveLength(1);expect(toasts().at(-1)).toBe("Nothing was done: Cove's status changed, and so has what this does. Read it again before you choose.");
+  // A fresh click shows the new warning.
+  await press("Restart Cove");expect(asked()).toEqual(["A turn that may still be running is ended. Its conversation is kept, and nothing is resent."]);
+  answerConfirm(confirmStore.get().queue[0].id,false);await flush();expect(calls).toHaveLength(1);
   await p.unmount();vi.unstubAllGlobals();
  });
 });
