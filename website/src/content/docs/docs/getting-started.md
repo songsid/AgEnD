@@ -5,6 +5,8 @@ description: Install AgEnD, connect a bot, and run your first agent from your ph
 
 AgEnD runs your AI coding agents as a system service and puts them in your Telegram or Discord. One bot, one agent per project, all reachable from your phone.
 
+[Run an agent on Windows](../windows-runtime/)
+
 ## Requirements
 
 - Node.js and npm. On macOS (11 or newer) and on Linux with glibc 2.28 or newer (x64 or arm64), AgEnD installs its own Node 22 and runs on it, whatever Node runs npm. Elsewhere it needs Node 22.14+, 23.6+ or 24+.
@@ -12,7 +14,7 @@ AgEnD runs your AI coding agents as a system service and puts them in your Teleg
 - To chat from Telegram or Discord: a Telegram bot token from [@BotFather](https://t.me/BotFather), or a Discord bot token. Without a bot, the fleet runs from the web dashboard alone: see the [Web Guide](/AgEnD/docs/web-guide/).
 - At least one AI coding CLI, installed and logged in — see [Backends](#install-a-backend)
 
-macOS and Linux are supported. musl Linux such as Alpine, and Linux hosts without systemd, are not: AgEnD may install there, but it is not tested or promised to work. Native Windows is not supported either: run AgEnD inside WSL, which the [Windows installation guide](/AgEnD/install-windows/) sets up for you.
+macOS and Linux are supported. musl Linux such as Alpine, and Linux hosts without systemd, are not: AgEnD may install there, but it is not tested or promised to work. Native Windows is in alpha preview: AgEnD can use this PC's Windows CLIs and paired Windows PCs (see **Settings → Runtime**). Otherwise run AgEnD inside WSL, which the [Windows installation guide](/AgEnD/install-windows/) sets up for you.
 
 ## Install
 
@@ -28,7 +30,7 @@ On Windows, run this in PowerShell instead. It sets up WSL 2 and Ubuntu, then in
 powershell -ExecutionPolicy ByPass -c "irm https://songsid.github.io/AgEnD/install.ps1 | iex"
 ```
 
-For a fresh Windows beta install, run `$env:AGEND_VERSION = 'beta'` in the same PowerShell window before the one-liner above. You can also choose `latest` or an exact version such as `2.3.2`. Unset uses latest; elevation and reboot resume preserve the choice. For an existing installation, use `agend update --beta`.
+For a fresh Windows beta install, run `$env:AGEND_VERSION = 'beta'` in the same PowerShell window before the one-liner above. You can also choose `latest` or an exact version such as `2.4.0`. Unset uses latest; elevation and reboot resume preserve the choice. For an existing installation, use `agend update --beta`.
 
 Already have Node and tmux:
 
@@ -65,7 +67,7 @@ Check the one you picked before going further:
 agend backend doctor claude-code
 ```
 
-Once the fleet is running you can also do this from chat: `/login` in General installs a missing CLI and signs it in (Claude Code, Codex, Kiro CLI, Grok), so you don't need SSH. OpenCode and Muse are install-only there, and Antigravity is signed in on the host.
+Once the fleet is running you can also do this from chat: `/login` in General installs a missing CLI and signs it in (Claude Code, Codex, Kiro CLI, Grok), so you don't need SSH. OpenCode and Muse are install-only there; Antigravity accounts connect in **Settings → AI accounts & keys → Accounts**.
 
 ## Set up
 
@@ -89,7 +91,7 @@ It writes `~/.agend/fleet.yaml`, with access locked to your user ID, and the bot
 
 Step-by-step bot guides: [Telegram](/AgEnD/setup-telegram/), [Discord](/AgEnD/setup-discord/).
 
-Run `agend quickstart` again later to add a second platform or a Discord persona bot to an existing config; for a second platform it also offers that platform its own General. To let more people use a bot, add them in the dashboard under Settings → Chat & connections → the bot → **Allowed users**.
+Run `agend quickstart` again later to add a second platform or a Discord persona bot to an existing config; for a second platform it also offers that platform its own General. To let more people use a bot, add them in the dashboard under Settings → Chat & connections → the bot → **Allowed users**. Adding someone there also lets them use fleet admin commands on that connection.
 
 To set up from your phone instead of the terminal, see [`agend setup --tunnel`](/AgEnD/docs/cli/#web-dashboard). The setup page (`agend setup`) also offers **Web only (no bot)**: no token, the first agent only, and the web dashboard for everything else. On a Telegram or Discord bot, the first agent you set up with its working directory left empty is the fleet's General, answering in the chat's General topic or channel; with a directory, it is a worker in that project and the fleet adds its General itself.
 
@@ -126,7 +128,7 @@ agend web          # on the machine: prints the code and opens the sign-in page
 agend web --code   # only prints them
 ```
 
-Or send `/web` in General (fleet admins). The bot sends you the link and the code privately, and can also offer a temporary public link for a phone that can't reach the machine. A code works once, for 5 minutes. A sign-in on the dashboard reached directly lasts 48 hours by default; one through the public link lasts at most 8 hours (30 minutes idle) and ends when the link closes.
+Or send `/web` in General (fleet admins). The bot sends you the link and the code privately, and can also offer a temporary public link for a phone that can't reach the machine. A code works once, for 5 minutes. A sign-in on the dashboard reached directly lasts 48 hours by default; one through the public link lasts at most 8 hours (30 minutes idle) and ends when the link closes — longer with your own domain (`web.session.public_link`).
 
 The dashboard listens only on `127.0.0.1`. To open it from a phone, and for sessions and signing out, see the [Web Guide](/AgEnD/docs/web-guide/).
 
@@ -138,13 +140,13 @@ agend health
 
 ## Updating
 
-Fleet admins can press **Update now** on the dashboard when a new version is out (or **Check for updates** in Settings → Advanced → **Version and update**), send `/update` in General or any web chat, or run this on the host:
+Send `/update` in General or any web chat (fleet admins), or run this on the host. The dashboard also shows an **Update now** banner, with **Check for updates** under **Settings → Advanced → Version and update**.
 
 ```bash
 agend update
 ```
 
-It stays on the channel you installed from (a beta stays on beta), installs the new version, checks it, and restarts the fleet. With no network it gives up within about a minute and changes nothing. Coming from 2.2.x, read [Upgrading from 2.2 to 2.3](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.md) and [What's new in 2.3](/AgEnD/docs/whats-new/) first: it has a note for root and WSL-style hosts, where `agend update` needs `XDG_RUNTIME_DIR` set. Coming from 2.1, read [Upgrading from 2.1 to 2.2](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.2.md) first. From 2.1.0–2.1.11, or on a host without AgEnD's built-in Node, follow its manual steps instead.
+It stays on the channel you installed from (a beta stays on beta), installs the new version, checks it, and restarts the fleet. With the default npm settings, an update with no network gives up within about a minute and changes nothing. Coming from 2.3.x, read [What's new in 2.4](/AgEnD/docs/whats-new/) first. Coming from 2.2.x, read [Upgrading from 2.2 to 2.3](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.3.md) and [What's new in 2.3](/AgEnD/docs/whats-new-2-3/) first: it has a note for root and WSL-style hosts, where `agend update` needs `XDG_RUNTIME_DIR` set. Coming from 2.1, read [Upgrading from 2.1 to 2.2](https://github.com/songsid/AgEnD/blob/main/docs/upgrade-2.2.md) first. From 2.1.0–2.1.11, or on a host without AgEnD's built-in Node, follow its manual steps instead.
 
 On Windows, the desktop shortcuts **AgEnD 儀表板** (the dashboard, its sign-in code filled in) and **AgEnD 重新啟動** (restart, after asking) come with the Windows installer. If you installed earlier, paste the [Windows one-liner](/AgEnD/install-windows/) again: it finds AgEnD already installed and only offers to add or update the shortcuts. Or, inside WSL, run `agend shortcuts`. After `agend update` in a WSL terminal without the shortcuts, one line says so, once; nothing is put on your desktop unless you run one of these. If `agend` itself stopped working (an update cut off half way: `agend: command not found`), the same one-liner repairs it in place, keeping your fleet's settings and data, and asks nothing about setup again.
 
