@@ -126,12 +126,16 @@ export function requireCredentialProfile(root: string, cli: unknown, name: unkno
   if (!same(real, expected)) throw new Error(`Credential profile "${checked}" is not inside this Runtime's profile folder`);
   return directory;
 }
+const MAX_PROFILES_PER_CLI = 64;
+
 /** Creates (or confirms) a profile folder, private to this Windows user. Names that differ only by case are the same folder on Windows, so they are refused. */
 export function ensureCredentialProfile(root: string, cli: unknown, name: unknown): string {
   const checked = assertCredentialProfileName(name), kind = assertCredentialProfileCli(cli), directory = credentialProfileDirectory(root, kind, checked);
   for (const path of [root, join(root, kind)]) { mkdirSync(path, { recursive: true, mode: 0o700 }); realDirectory(path, "The credential profile folder"); }
-  const clash = profileFolders(root, kind).find(other => other.toLowerCase() === checked.toLowerCase() && other !== checked);
+  const folders = profileFolders(root, kind);
+  const clash = folders.find(other => other.toLowerCase() === checked.toLowerCase() && other !== checked);
   if (clash) throw new Error(`Credential profile "${checked}" would be the same folder as "${clash}" on Windows; use that name or choose another`);
+  if (!folders.includes(checked) && folders.length >= MAX_PROFILES_PER_CLI) throw new Error(`This Runtime supports at most ${MAX_PROFILES_PER_CLI} credential profiles per CLI`);
   mkdirSync(directory, { recursive: true, mode: 0o700 }); realDirectory(directory, `Credential profile "${checked}"`);
   return directory;
 }
@@ -210,8 +214,18 @@ export function forgetCredentialStatus(root: string, cli: CredentialProfileCli, 
 }
 /** What this computer tells AgEnD: names and a signed-in yes/no (null = not checked yet). No path, e-mail, account or token. */
 export function credentialProfileReport(root: string, defaultName?: string, created?: (cli: CredentialProfileCli, name: string) => boolean): CredentialProfileReport {
-  const rows = (kind: CredentialProfileCli): CredentialProfileStatus[] => listCredentialProfileNames(root, kind).map(name => { const known = cachedCredentialStatus(root, kind, name);
-    return { name, loggedIn: known?.loggedIn ?? null, ...(known?.identity ? { identity: known.identity } : {}), ...(created ? { created: created(kind, name) } : {}) }; });
+  const rows = (kind: CredentialProfileCli): CredentialProfileStatus[] => {
+    const names = listCredentialProfileNames(root, kind);
+    const visible = names.slice(0, MAX_PROFILES_PER_CLI);
+    // Pre-existing or independently created folders may exceed the wire limit. Keep the active default visible.
+    if (kind === "claude-code" && defaultName && names.includes(defaultName) && !visible.includes(defaultName)) {
+      visible[visible.length - 1] = defaultName;
+    }
+    return visible.map(name => {
+      const known = cachedCredentialStatus(root, kind, name);
+      return { name, loggedIn: known?.loggedIn ?? null, ...(known?.identity ? { identity: known.identity } : {}), ...(created ? { created: created(kind, name) } : {}) };
+    });
+  };
   const profiles = rows("claude-code");
   // The other CLIs' accounts (Antigravity): only those that have any, so a computer with none reports exactly what it did before.
   const byCli: Record<string, CredentialProfileStatus[]> = {};
@@ -224,7 +238,7 @@ export function parseCredentialProfileReport(value: unknown): CredentialProfileR
   const fail = (field = "report"): never => { throw new Error(`Invalid credential profile report: ${field}`); };
   if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => key !== "profiles" && key !== "default" && key !== "byCli") || !Array.isArray(input.profiles) || input.profiles.length > 64) return fail();
+  if (Object.keys(input).some(key => key !== "profiles" && key !== "default" && key !== "byCli") || !Array.isArray(input.profiles) || input.profiles.length > MAX_PROFILES_PER_CLI) return fail();
   const profiles = parseProfileRows(input.profiles, fail);
   if (input.default !== undefined && (!validCredentialProfileName(input.default) || !profiles.some(row => row.name === input.default))) return fail("default");
   let byCli: Record<string, CredentialProfileStatus[]> | undefined;
@@ -233,7 +247,7 @@ export function parseCredentialProfileReport(value: unknown): CredentialProfileR
     byCli = {};
     for (const [cli, rows] of Object.entries(input.byCli as Record<string, unknown>)) {
       // Claude Code's are `profiles`; anything else must be a CLI that has named accounts here.
-      if (cli === "claude-code" || !isCredentialProfileCli(cli) || !Array.isArray(rows) || rows.length > 64) return fail("byCli");
+      if (cli === "claude-code" || !isCredentialProfileCli(cli) || !Array.isArray(rows) || rows.length > MAX_PROFILES_PER_CLI) return fail("byCli");
       byCli[cli] = parseProfileRows(rows, fail);
     }
   }
