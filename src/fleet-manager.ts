@@ -7248,11 +7248,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
   private requestContextAgentWayOut(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
     if(why.includes("starting")||why.includes("stopping")||this.wakeOnItsWay(name)||this.restartsInFlight.has(name)||this.stopsInFlight.has(name))return [];
+    // Work on a connected computer isn't ended by a lifecycle action here: the row keeps that reason and offers nothing.
+    if(why.includes("connected-computer"))return [];
+    // Prism on #4642: /ui/wake, /ui/start and /ui/stop serve fleet.yaml instances only. A room that exists only in
+    // classicBot.yaml has one dashboard lifecycle route, /ui/restart (restartInstance's classic path; restarting a
+    // paused instance wakes it), so a ClassicBot room is offered Restart and nothing else.
+    const fleet=!!this.fleetConfig?.instances[name],room=!fleet&&!!this.classicChannels?.getChannelIdByInstance(name);
+    if(!fleet&&!room)return [];
     if(why.includes("not-running")){
-      if(this.getInstanceStatus(name)==="paused")return this.pausedAndAsleep(name)?["wake","stop"]:[];
+      if(this.getInstanceStatus(name)==="paused")return this.pausedAndAsleep(name)?room?["restart"]:["wake","stop"]:[];
       // Still supervised (a deliberate Stop removes the daemon) but its process is gone: it stopped unexpectedly.
       const process=daemon.getProcessStatus?.();
-      return process==="crashed"||process==="stopped"?["start","stop"]:[];
+      return process==="crashed"||process==="stopped"?room?["restart"]:["start","stop"]:[];
     }
     if(why.length!==1||why[0]!=="unconfirmed-end"||pending)return [];
     const quiet=daemon.requestContextUnconfirmedEndQuietMs?.();
@@ -7293,7 +7300,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries))
         out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.pair?{}:{pairs:group.pairs}),...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
       // M-3963: the same busy test as before, now also naming what each agent is still doing (display only).
-      const reasons=new Map<string,RequestContextBusyReason[]>(),actions=new Map<string,RequestContextAgentAction[]>();
+      const reasons=new Map<string,RequestContextBusyReason[]>(),actions=new Map<string,RequestContextAgentAction[]>(),held=new Map<string,{daemon:Daemon;pending:number}>();
       const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation(),pending=this.requestContextPendingWork.count(name);
         const why:RequestContextBusyReason[]=[];
         if(row.observation.processStatus!=="running")why.push("not-running");
@@ -7301,8 +7308,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if(row.observation.executionState!=="idle")why.push("turn");else if(row.transcriptOpen)why.push("unconfirmed-end");
         if(row.pendingCalls||row.responseWaiters)why.push("tool-calls");
         if(row.queuedInputs||pending)why.push("queued-input");
-        const held=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
-        if(held){reasons.set(name,why);const way=this.requestContextAgentActions(name,daemon,why,pending);if(way.length)actions.set(name,way);}return held;}).map(([name])=>name);
+        const holds=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
+        if(holds){reasons.set(name,why);held.set(name,{daemon,pending});}return holds;}).map(([name])=>name);
       for(const row of WindowsAgents.requestContextOwnersOnDisk(this.dataDir)){
         const daemon=row.instance?this.daemons.get(row.instance):undefined;
         // An owned idle persistent pane participates in the controlled relaunch. An exec or cold orphan does not.
@@ -7310,6 +7317,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const name=row.instance??row.agentId;if(!busy.includes(name))busy.push(name);
         const why=reasons.get(name)??[];if(!why.includes("connected-computer"))reasons.set(name,[...why,"connected-computer"]);
       }
+      // Prism on #4642: the way out is chosen from the complete reasons, connected-computer included.
+      for(const [name,{daemon,pending}] of held){const way=this.requestContextAgentActions(name,daemon,reasons.get(name)??[],pending);if(way.length)actions.set(name,way);}
       if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{}),...(actions.get(id)?.length?{actions:actions.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
       const peers=this.captureRequestContextRuntimeSet(),old=peers.advertised();if(old.length)out.push({id:"peers",kind:"peers",labels:peers.labels().filter(row=>old.includes(row.id)).map(row=>row.label).slice(0,64),action:"inspect"});
     }else if(state.mode==="draining"){

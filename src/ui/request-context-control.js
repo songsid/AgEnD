@@ -5,7 +5,7 @@ import { lang, register, t } from "/assets/app-i18n.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { useLease } from "/assets/app-ctx.js";
 import { confirmedWrite } from "./settings-confirm.js";
-import { confirmDialog } from "/assets/ui-confirm.js";
+import { answerConfirm, confirmDialog, confirmStore } from "/assets/ui-confirm.js";
 import { toast } from "/assets/ui-toast.js";
 import { detailsPath, settingsPath } from "/assets/app-route.js";
 import { AuthorizeChip } from "/assets/web-authorize.js";
@@ -41,6 +41,9 @@ register("requestContextControl", {
     "agent-wake-name": "Wake {0}", "agent-start-name": "Start {0}", "agent-restart-name": "Restart {0}", "agent-stop-name": "Stop {0}",
     agentStopTitle: "Stop {0}?", agentStopBody: "It stays stopped until someone starts it, and turning this on no longer waits for it.",
     agentRestartTitle: "Restart {0}?", agentRestartBody: "A turn that may still be running is ended. Its conversation is kept, and nothing is resent.",
+    roomRestart: "{0} (a ClassicBot room) isn't running. Restart it to start it again.",
+    agentRestartRoomBody: "It starts again, and its conversation is kept.",
+    agentWithdrawn: "Nothing was done: {0}'s status changed, and this is no longer offered.",
     agentFailed: "That didn't work: {0}", floor: "You can no longer downgrade to older AgEnD versions.",
     floorBefore: "Note: once on, you can't go back to an older AgEnD, even if you turn this off later.",
     check: "Check again", error: "Couldn't read the current state. Try again.", failed: "Couldn't confirm whether anything changed. Press Check again.",
@@ -88,6 +91,9 @@ register("requestContextControl", {
     "agent-wake-name": "喚醒 {0}", "agent-start-name": "啟動 {0}", "agent-restart-name": "重新啟動 {0}", "agent-stop-name": "停止 {0}",
     agentStopTitle: "停止 {0}？", agentStopBody: "它會保持停止，直到有人再啟動它；開啟時也不會再等它。",
     agentRestartTitle: "重新啟動 {0}？", agentRestartBody: "可能仍在進行的對話會被結束。對話紀錄會保留，不會重送任何訊息。",
+    roomRestart: "{0}（ClassicBot 房間）沒有在執行。重新啟動它就會恢復。",
+    agentRestartRoomBody: "它會重新啟動，對話紀錄會保留。",
+    agentWithdrawn: "沒有執行：{0} 的狀態已改變，這個動作已不再提供。",
     agentFailed: "沒有成功：{0}", floor: "已不能再降回舊版 AgEnD。",
     floorBefore: "注意：開啟後就不能再降回舊版 AgEnD，之後關閉也一樣。",
     check: "重新檢查", error: "無法讀取目前狀態，請再試一次。", failed: "無法確認是否已變更，請按「重新檢查」。",
@@ -136,7 +142,7 @@ const agentHas = (agent, action) => !!agent.actions?.includes(action);
 const stoppedAgent = (agent) => agent.reasons?.includes("not-running") && !agent.reasons.some(reason => reason === "starting" || reason === "stopping");
 /** M-3965: one agent's own line, for the rows that carry its buttons. */
 function requestContextAgentLine(agent) {
-  const key = stoppedAgent(agent) ? agentHas(agent, "wake") ? "paused" : agentHas(agent, "start") ? "crashed" : "notRunning" : "unconfirmedEnd";
+  const key = stoppedAgent(agent) ? agentHas(agent, "wake") ? "paused" : agentHas(agent, "start") ? "crashed" : agentHas(agent, "restart") ? "roomRestart" : "notRunning" : "unconfirmedEnd";
   return requestContextControlText(key, agent.label);
 }
 function requestContextBusyLines(blocker, { rows = false } = {}) {
@@ -159,10 +165,23 @@ function requestContextBusyLines(blocker, { rows = false } = {}) {
 }
 /** M-3965: the existing lifecycle calls (Settings → Agents' Wake, Details' Start / Stop / Restart), confirmed where they end work. */
 const AGENT_ACTION_CONFIRM = { stop: ["agentStopTitle", "agentStopBody"], restart: ["agentRestartTitle", "agentRestartBody"] };
-async function runAgentAction(agent, action) {
+/**
+ * Prism on #4642: a confirm can outlive its offer. `still()` says whether this card is still mounted and its latest status
+ * still offers this action for this agent to someone who may change it; `opened(id)` hands the open confirm's id to the
+ * card, which closes it when a newer status withdraws the offer. Nothing is posted unless the offer still stands.
+ */
+async function runAgentAction(agent, action, { still = () => true, opened = () => {} } = {}) {
   const confirm = AGENT_ACTION_CONFIRM[action];
-  if (confirm && !await confirmDialog({ title: requestContextControlText(confirm[0], agent.label), message: requestContextControlText(confirm[1]),
-    confirmLabel: requestContextControlText(`agent-${action}`), danger: true })) return false;
+  if (confirm) {
+    const asked = confirmDialog({ title: requestContextControlText(confirm[0], agent.label),
+      message: requestContextControlText(action === "restart" && stoppedAgent(agent) ? "agentRestartRoomBody" : confirm[1]),
+      confirmLabel: requestContextControlText(`agent-${action}`), danger: true });
+    opened(confirmStore.get().queue.at(-1)?.id ?? null);
+    const yes = await asked;
+    opened(null);
+    if (!yes) return false;
+  }
+  if (!still()) { toast(requestContextControlText("agentWithdrawn", agent.label), false); return false; }
   const url = action === "wake" ? `/api/settings/instances/${encodeURIComponent(agent.id)}/wake` : `/ui/${action}/${encodeURIComponent(agent.id)}`;
   let body = {};
   try {
@@ -195,6 +214,17 @@ export function requestContextBlockerText(blocker) {
 export function RequestContextBlocked({ state, onCheck, onResolve, busy = false, settingsLink = false }) {
   // S-272: before the first attempt it shows what an On would wait for (Check runs the same inspection as the attempt).
   const [acting, setActing] = useState("");
+  // Prism on #4642: the latest status and whether the card is still here, for a confirm that is still open. (Hooks stay
+  // above the early return.)
+  const latest = useRef(null), alive = useRef(true), open = useRef(null);
+  latest.current = { state, canAcknowledge: !!(state?.canChange && onResolve) };
+  const offers = (agent, action) => alive.current && latest.current.canAcknowledge && (latest.current.state?.blockers || [])
+    .some(b => b.kind === "owners" && b.ownerCause === "work" && (b.agents || []).some(a => a.id === agent.id && agentHas(a, action)));
+  useEffect(() => () => { alive.current = false; if (open.current?.id != null) answerConfirm(open.current.id, false); }, []);
+  useEffect(() => {
+    const asking = open.current;
+    if (asking?.id != null && !offers(asking.agent, asking.action)) { answerConfirm(asking.id, false); toast(requestContextControlText("agentWithdrawn", asking.agent.label), false); }
+  }, [state, onResolve]);
   const before = !state?.everActivated && !state?.attempted;
   if (!state || before && !(state.blockers || []).length) return null;
   const ownerAgents = [...new Map((state.blockers || []).filter(b => b.kind === "owners" || b.kind === "work").flatMap(b => b.agents || []).map(a => [a.id, a])).values()];
@@ -206,7 +236,9 @@ export function RequestContextBlocked({ state, onCheck, onResolve, busy = false,
   const act = async ({ agent, action }) => {
     if (acting) return;
     setActing(`${agent.id}:${action}`);
-    try { if (await runAgentAction(agent, action)) await onCheck?.(); } finally { setActing(""); }
+    try {
+      if (await runAgentAction(agent, action, { still: () => offers(agent, action), opened: (id) => { open.current = id == null ? null : { id, agent, action }; } })) await onCheck?.();
+    } finally { if (alive.current) setActing(""); }
   };
   return html`<div class="request-context-blocked">
     <p>${requestContextControlText(state.phase === "draining" ? "draining" : state.everActivated ? "recoveryBlocked" : before ? "blockedBefore" : "blocked")}</p>

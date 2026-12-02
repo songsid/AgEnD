@@ -14,10 +14,15 @@ import {REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS} from "../src/request-context
 import {SettingsExecution} from "../src/settings-transaction.js";
 import {acquireFleetLock,setProcessFleetLock,releaseProcessFleetLock} from "../src/fleet-lock.js";
 import {h,page,settle} from "./helpers/app-harness.js";
+import {EventEmitter} from "node:events";
+import {WindowsAgents} from "../src/windows-agents.js";
+import {handleWebRequest} from "../src/web-api.js";
+import {WEB_CSRF_HEADER,WEB_SESSION_COOKIE} from "../src/web-auth.js";
+import {WebSessionStore,csrfTokenFor,tokenEpoch} from "../src/web-session.js";
 
 const clean:Array<()=>void>=[];afterEach(()=>{for(const fn of clean.splice(0).reverse())fn();vi.restoreAllMocks();});
 type Agent={status:"running"|"paused"|"crashed"|"stopped";over?:Record<string,unknown>;observation?:Record<string,unknown>;quiet?:number|null;asleep?:boolean};
-function rig(agents:Record<string,Agent>,flight:{waking?:string[];restarting?:string[];stopping?:string[]}={}){
+function rig(agents:Record<string,Agent>,flight:{waking?:string[];restarting?:string[];stopping?:string[]}={},rooms:string[]=[]){
  const home=mkdtempSync(join(tmpdir(),"m3965-"));clean.push(()=>rmSync(home,{recursive:true,force:true}));
  setProcessFleetLock(acquireFleetLock(home));clean.push(()=>releaseProcessFleetLock());
  const daemons=new Map<string,any>(Object.entries(agents).map(([name,a])=>[name,{
@@ -26,7 +31,8 @@ function rig(agents:Record<string,Agent>,flight:{waking?:string[];restarting?:st
   requestContextUnconfirmedEndQuietMs:()=>a.quiet??null,
   getProcessStatus:()=>a.status==="paused"?(a.asleep===false?"running":"stopped"):a.status==="running"?"running":a.status}]));
  const m:any=Object.assign(Object.create(FleetManager.prototype),{dataDir:home,configPath:join(home,"fleet.yaml"),managerBootId:`manager-${Math.random()}`,
-  fleetConfig:{instances:Object.fromEntries(Object.keys(agents).map(name=>[name,{working_directory:home}])),defaults:{}},
+  fleetConfig:{instances:Object.fromEntries(Object.keys(agents).filter(name=>!rooms.includes(name)).map(name=>[name,{working_directory:home}])),defaults:{}},
+  classicChannels:{getChannelIdByInstance:(name:string)=>rooms.includes(name)?`channel-${name}`:undefined,getAll:()=>[]},
   lifecycle:{daemons,isPaused:(name:string)=>agents[name]?.status==="paused",wakeInFlight:(name:string)=>!!flight.waking?.includes(name)},
   instanceProcessStatus:new Map(),restartsInFlight:new Map((flight.restarting??[]).map(name=>[name,Promise.resolve()])),stopsInFlight:new Map((flight.stopping??[]).map(name=>[name,Promise.resolve({backgroundWorkEnded:true})])),
   requestContextPendingWork:new RequestContextPendingWork(),requestContextFleetCalls:new RequestContextReferenceMap((row:any)=>row.root,(_row:any,id:string)=>id),instanceIpcClients:new Map(),
@@ -76,6 +82,36 @@ describe("M-3965: the busy row names its way out; the busy test is unchanged",()
   expect(view.enabled).toBe(false);
   expect(view.blockers.find((b:any)=>b.id==="busy").labels).toEqual(["napper","stale"]);
   expect(start).not.toHaveBeenCalled();expect(restart).not.toHaveBeenCalled();
+ });
+ it("Prism on #4642: the offer comes from the complete reasons; work on a connected computer gets no button",()=>{
+  vi.spyOn(WindowsAgents,"requestContextOwnersOnDisk").mockReturnValue([{agentId:"w-stale",instance:"stale",requestId:"r1",kind:"exec"},{agentId:"w-fallen",instance:"fallen",requestId:"r2",kind:"exec"}]);
+  const r=rig({stale:{status:"running",over:{transcriptOpen:true},quiet:LONG*2},fallen:{status:"crashed"},other:{status:"running",over:{transcriptOpen:true},quiet:LONG*2}});
+  expect(r.busy().agents.map((a:any)=>[a.id,a.reasons])).toEqual([["stale",["unconfirmed-end","connected-computer"]],["fallen",["not-running","connected-computer"]],["other",["unconfirmed-end"]]]);
+  expect(r.ways()).toEqual({stale:[],fallen:[],other:["restart"]});
+ });
+ it("Prism on #4642: a room only in classicBot.yaml is offered Restart, its one dashboard route; never Wake, Start or Stop",()=>{
+  const r=rig({room:{status:"crashed"},sleepy:{status:"paused"},quietroom:{status:"running",over:{transcriptOpen:true},quiet:LONG*2},agent:{status:"crashed"}},{},["room","sleepy","quietroom"]);
+  expect(r.ways()).toEqual({room:["restart"],sleepy:["restart"],quietroom:["restart"],agent:["start","stop"]});
+  // An agent in neither file (e.g. removed while its daemon winds down) has no route at all: no button.
+  delete r.m.fleetConfig.instances.agent;
+  expect(r.ways()).toEqual({room:["restart"],sleepy:["restart"],quietroom:["restart"],agent:[]});
+ });
+ it("Prism on #4642: the route a room's Restart posts to reaches the restart (no fleet.yaml entry needed); Stop and Start would 404",async()=>{
+  const call=async(path:string)=>{
+   const TOKEN="r".repeat(48),webSessions=new WebSessionStore();
+   const sid=webSessions.create({tier:"admin",surface:"local",label:"t",tokenEpoch:tokenEpoch(TOKEN)}).sessionId as string;
+   const restartSingleInstance=vi.fn(async()=>{}),stopInstance=vi.fn(async()=>{});let status=0,body="";
+   const req=Object.assign(new EventEmitter(),{method:"POST",url:path,socket:{destroy(){}},
+    headers:{host:"127.0.0.1:19280",origin:"http://127.0.0.1:19280","sec-fetch-site":"same-origin",cookie:`${WEB_SESSION_COOKIE}=${sid}`,[WEB_CSRF_HEADER]:csrfTokenFor(sid)}});
+   const res=Object.assign(new EventEmitter(),{headersSent:false,setHeader(){},writeHead(c:number){status=c;},end(x=""){body=String(x);},write(){return true;}});
+   handleWebRequest(req as never,res as never,new URL(path,"http://127.0.0.1:19280"),{webToken:TOKEN,webSessions,fleetConfig:{instances:{},defaults:{}},restartSingleInstance,stopInstance,emitSseEvent:vi.fn(),getUiStatus:()=>({}),
+    logger:{info(){},debug(){},error(){},warn(){}}} as never);
+   await settle(5);return {status,body,restartSingleInstance,stopInstance};
+  };
+  const restart=await call("/ui/restart/room");
+  expect(restart.restartSingleInstance).toHaveBeenCalledWith("room",{explicit:true});expect(restart.status).toBe(200);
+  const stop=await call("/ui/stop/room");expect(stop.status).toBe(404);expect(stop.stopInstance).not.toHaveBeenCalled();
+  expect((await call("/ui/start/room")).status).toBe(404);
  });
  it("a read the helper can't make offers nothing; the card still reads",()=>{
   const r=rig({napper:{status:"paused"}});r.m.lifecycle.wakeInFlight=()=>{throw Error("gone");};
@@ -153,5 +189,45 @@ describe("M-3965: the card's lines and buttons",()=>{
   await press("Start Fallen");
   expect(calls.at(-1)).toBe("POST /ui/start/fallen");expect(asked).toHaveLength(3);   // Start asks nothing, as in Details
   await p.unmount();seen?.();vi.unstubAllGlobals();
+ });
+ // Prism on #4642: a confirm that outlives its offer never posts. The app's own dialog stays open (no auto-answer) while a
+ // newer status arrives; the card closes it and says why, and nothing reaches the route.
+ it("Prism on #4642: a newer status that withdraws Restart or Stop closes the open confirm, posts nothing, and says why",async()=>{
+  setLang("en");const calls:string[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init:any)=>{calls.push(`${init.method} ${url}`);return {ok:true,status:200,json:async()=>({})};}));
+  const {useState}=await import("/assets/app-html.js") as any;const {Toasts}=await import("/assets/ui-toast.js") as any;
+  const withAgents=(edit:(a:any)=>any)=>({...state(true),blockers:[{...busyBlocker,agents:busyBlocker.agents.map(edit)}]});
+  let setS:any,setShown:any,setResolve:any;const check=vi.fn();
+  const Holder=()=>{const [s,set]=useState(state(true)),[shown,show]=useState(true),[resolve,res]=useState(()=>()=>{});setS=set;setShown=show;setResolve=res;
+   return h("div",null,shown?h(RequestContextBlocked,{state:s,onCheck:check,onResolve:resolve}):null,h(Toasts,null));};
+  const p=page();vi.stubGlobal("confirm",undefined);   // after page(): the test answers the dialog itself
+  await p.mount(h(Holder,null));
+  const press=async(label:string)=>{([...p.root.querySelectorAll("button")].find((b:any)=>b.getAttribute("aria-label")===label) as any).click();await flush();};
+  const queue=()=>confirmStore.get().queue.map((q:any)=>q.title);
+  const toasts=()=>[...p.root.querySelectorAll(".toast")].map((n:any)=>n.textContent);
+  // 1. Restart: the agent's end is confirmed meanwhile, so Restart is no longer offered.
+  await press("Restart Stale");expect(queue()).toEqual(["Restart Stale?"]);
+  setS(withAgents(a=>a.id==="stale"?{...a,actions:[]}:a));await flush();
+  expect(queue()).toEqual([]);expect(calls).toEqual([]);expect(check).not.toHaveBeenCalled();
+  expect(toasts()).toEqual(["Nothing was done: Stale's status changed, and this is no longer offered."]);
+  // 2. Stop: the agent leaves the list (it came back up) while its Stop is open.
+  setS(state(true));await flush();
+  await press("Stop Fallen");expect(queue()).toEqual(["Stop Fallen?"]);
+  setS({...state(true),blockers:[{...busyBlocker,agents:busyBlocker.agents.filter((a:any)=>a.id!=="fallen")}]});await flush();
+  expect(queue()).toEqual([]);expect(calls).toEqual([]);expect(toasts().at(-1)).toBe("Nothing was done: Fallen's status changed, and this is no longer offered.");
+  // 3. A newer status that still offers it (a fresh object, same offer) leaves the confirm open, and Yes posts.
+  setS(state(true));await flush();
+  await press("Stop Napper");setS(state(true));await flush();expect(queue()).toEqual(["Stop Napper?"]);
+  answerConfirm(confirmStore.get().queue[0].id,true);await flush();
+  expect(calls).toEqual(["POST /ui/stop/napper"]);expect(check).toHaveBeenCalledTimes(1);
+  // 4. Someone who may no longer change the card: the offer is gone for them too.
+  await press("Restart Stale");setResolve(null);await flush();
+  expect(queue()).toEqual([]);expect(calls).toHaveLength(1);
+  // 5. The card goes away with Stop open: the confirm closes and nothing is posted.
+  setResolve(()=>()=>{});await flush();
+  await press("Stop Fallen");expect(queue()).toEqual(["Stop Fallen?"]);
+  setShown(false);await flush();
+  expect(queue()).toEqual([]);expect(calls).toHaveLength(1);
+  await p.unmount();vi.unstubAllGlobals();
  });
 });
