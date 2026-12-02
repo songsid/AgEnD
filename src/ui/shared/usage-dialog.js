@@ -10,7 +10,7 @@ import { readStream } from "./read-stream.js";
 import { Dialog } from "./ui-dialog.js";
 import { ErrorState, Skeleton } from "./ui-states.js";
 import { Icon } from "./ui-icons.js";
-import { InfoTip } from "./info-tip.js";
+import { AgentsTip } from "./usage-agents.js";
 import "./view-strings.js";
 import { CompactMeter, level, resetClock, resetText, tn, usageClock, usageDuration, usageText, windowTag } from "./usage-meter.js";
 import { dateTimeText } from "./clock-text.js";
@@ -204,19 +204,12 @@ function rowNote(p) {
   return "";
 }
 /**
- * M-3248 (the user): a login no agent uses said 「此帳號目前沒有 Agent」 as a line of text beside its name. It is a quiet ⓘ
- * there now (the muted text colour, never a warning's). In the full card it is the shared info icon (info-tip.js: its words
- * on a hover, a focus or a tap, in a bubble fixed to the window, so the group's rounded clip never cuts it). In a compact
- * row (itself a button that opens the login's card) the mark is only drawn and its words are part of the row's name — the
- * row reads "wii, No agents on this profile" — and a tap opens the card, where the ⓘ is (M-3443: no hover-only mark).
+ * M-3248 → M-4002 (the user): every login's row has the one info icon (info-tip.js), whose bubble lists the agents on that
+ * login, or says none is (usage-agents.js; M-3248's "No agents on this profile" ⓘ is that bubble's empty case). In a compact
+ * row it sits after the name and the plan's badge. The row is a box whose click opens the login's full card; the name is
+ * that action's button (Tab, Enter, a screen reader), and the ⓘ is a control of its own beside it — never one inside
+ * another (its press stops there: info-tip.js).
  */
-function NoAgentsMark({ inRow = false }) {
-  const words = tn("usage.no_agents");
-  // M-3443: the full card's ⓘ is the shared info icon (a button: hover, focus, tap). A compact row is itself a button that
-  // opens that card, so there it is no second control: the words are in the row's name (read with it), the mark only drawn.
-  if (inRow) return html`<span class="u-na" aria-hidden="true"><${Icon} name="info" size=${14} /></span><span class="sr-only">${words}</span>`;
-  return html`<${InfoTip} text=${words} label=${words} cls="u-na-tip" />`;
-}
 /**
  * A login in three short lines, under its provider's name (the user's pick, 2026-10-22): its name and plan; then its
  * short window and its long one, each a labelled full-width bar, the percent and that window's own reset.
@@ -238,15 +231,19 @@ export function CompactRow({ p, onExpand, one = false }) {
   const detail = stale ? [stale.mark, stale.detail].filter(Boolean).join(" — ") : say;
   const name = title.profile || title.base;
   const models = !pools && metrics.some((m) => m.scope === "model");
-  return html`<button type="button" class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} aria-expanded="false" title=${`${p.name} — ${tn("usageExpand")}`} onClick=${onExpand}>
-    <span class="u-crow-head"><span class="u-crow-name">${name}</span>${p.noAgents ? html`<${NoAgentsMark} inRow=${true} />` : null}
+  // M-4002: the row is a box whose click opens the full card (the name's button is that action for a keyboard and a screen
+  // reader; its click reaches the box); the agents' ⓘ after the name and the plan's badge is a control of its own.
+  const open = (e) => { if (!(e && e.target && typeof e.target.closest === "function" && e.target.closest(".info-tip"))) onExpand(); };
+  return html`<div class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
+    <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
+      <${AgentsTip} p=${p} name=${name} />
       ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : stale.mark}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
       : metrics.length ? metrics.map((m, j) => html`<${CompactMeter} key=${j} m=${m} tag=${m.scope === "model" ? modelTag(m) : undefined} />`)
       : html`<span class=${`u-crow-note${(stale || (p.status === "error" && !p.transient)) ? " is-alert" : ""}`} title=${detail}>${say}</span>`}
-  </button>`;
+  </div>`;
 }
 // ── M-3241 (the user): a provider of two or more logins folds — −/+ on its header cycles every window of each login →
 // one line per login (its binding window: the most used) → the header alone, with the highest percent. Warning colours
@@ -374,13 +371,13 @@ export function UsageBody({ owner }) {
   else {
     const providers = ordered(data.providers);
     const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"}>
-        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.noAgents && !providerTitle(p).profile ? html`<${NoAgentsMark} />` : null}${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
+        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} p=${p} name=${providerTitle(p).base} />` : null}
           <span class="u-order">${compact ? html`<button type="button" class="icon-btn u-collapse" aria-expanded="true" aria-label=${tn("usageCollapse")} title=${tn("usageCollapse")}
               onClick=${() => toggleOne(key(p))}><${Icon} name="minus" size=${14} /></button>` : null}
             <button type="button" class="icon-btn" disabled=${i === 0} aria-label=${tn("usageMoveUp")} title=${tn("usageMoveUp")} onClick=${() => move(key(p), -1, data.providers)}><${Icon} name="up" size=${14} /></button>
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
-        ${providerTitle(p).profile ? html`<div class=${`u-profile${p.noAgents ? " has-na" : ""}`} title=${p.name}>${p.noAgents ? html`<span class="u-profile-name">${providerTitle(p).profile}</span><${NoAgentsMark} />` : providerTitle(p).profile}</div>` : null}
+        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} p=${p} name=${providerTitle(p).profile} /></div>` : null}
         ${p.stale ? html`<p class="note u-stale" title=${staleNote(p).detail || null}>${staleNote(p).mark}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${staleNote(p).detail}</p>` : null}` : null}
         ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
           : p.status === "error" && p.transient ? html`<p class="note">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`

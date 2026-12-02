@@ -139,3 +139,53 @@ describe("group-policy real LDAPS listener smoke", () => {
     } finally { db.close(); }
   });
 });
+
+describe("directory consumers at the AD domain root", () => {
+  const root = "DC=example,DC=test";
+  const group = { realm: "example", objectId: GROUP_A };
+  const users = Array.from({ length: 102 }, (_, index) => ({
+    id: `00000000-1111-4111-8111-${String(index).padStart(12, "0")}`,
+    login: `reader${index}`, mail: `reader${index}@example.test`, dn: `CN=Reader${index},OU=People,${root}`,
+    password: "fixture-only", groups: index < 101 ? [GROUP_A] : [],
+  }));
+  async function open() {
+    peer = await groupWirePeer(certs!.leaf, users);
+    f.port = peer.port;
+    peer.state.mode = "continuation";
+    return directory();
+  }
+
+  it("finds the same immutable person for sign-in, exact selection, eligibility and grant suggestions", async () => {
+    const d = await open();
+    const user = users[0]!;
+    const key = { realm: "example", objectId: user.id };
+    expect(await d.signIn(user.login, user.password)).toMatchObject({ ok: true, person: { key } });
+    expect(await d.signIn(user.mail, user.password)).toMatchObject({ ok: true, person: { key } });
+    for (const lookup of [d.lookupForInitialization!, d.lookupForPairing!, d.lookupForGrant!]) {
+      expect(await lookup(user.login)).toMatchObject({ ok: true, person: { key } });
+    }
+    expect(await d.checkEligibility(key)).toMatchObject({ eligible: true, person: { key } });
+    expect(await d.searchGrantPeople!("reader101")).toMatchObject({ ok: true, people: [{ person: { realm: "example", objectId: users[101]!.id } }] });
+    expect(await d.searchPolicyGroups!("Own")).toMatchObject({ ok: true, groups: [{ objectId: GROUP_A }] });
+    expect(peer.searches.filter(s => s.scope === 2).every(s => s.base === root)).toBe(true);
+  });
+
+  it.each(["roster", "group index", "everyone index"] as const)("reads both BER pages of the %s", async kind => {
+    const d = await open();
+    const everyone = kind === "everyone index";
+    const expected = users.slice(0, everyone ? 102 : 101).map(u => u.id);
+    const ids = kind === "roster"
+      ? await d.roomGroupMembers!(group).then(r => r.ok && r.people.map(p => p.key.objectId))
+      : await d.readIndexPeople!(everyone ? { all: true } : { groups: [group] }, 200).then(r => r.ok && r.people.map(p => p.objectId));
+    expect(ids).toEqual(expected);
+    const pages = peer.searches.filter(s => s.controls.some((c: { oid: string }) => c.oid === "1.2.840.113556.1.4.319"));
+    expect(pages.map(s => [s.base, s.scope])).toEqual([[root, 2], [root, 2]]);
+  });
+
+  it("returns complete empty membership for an existing empty group's roster and search index", async () => {
+    const d = await open();
+    const empty = { realm: "example", objectId: GROUP_B };
+    expect(await d.roomGroupMembers!(empty)).toMatchObject({ ok: true, group: { key: empty }, people: [] });
+    expect(await d.readIndexPeople!({ groups: [empty] }, 200)).toEqual({ ok: true, missingGroups: 0, people: [] });
+  });
+});

@@ -76,7 +76,7 @@ export function withHubDirectoryRecovery<T>(options: HubDirectoryRecoveryOptions
 /** The same existing-state/floor checks; never create or migrate a database during address completion. */
 export function withHubWebAddressRecovery<T>(options: HubDirectoryRecoveryOptions & {initial:{certificateFile:string;keyFile:string}},
   work:(decision:HubWebAddressDecision)=>T):T {
-  return withState(options,({db,audit})=>work(createHubWebAddressDecision({db,audit,home:options.home,hubId:options.hubId,initial:options.initial})));
+  return withState(options,({db,audit})=>{ const decision=createHubWebAddressDecision({db,audit,home:options.home,hubId:options.hubId,initial:options.initial}); try { return work(decision); } finally { decision.close(); } });
 }
 
 /** A member operation can crash between identity selection and config installation. Only this existing-state
@@ -85,8 +85,10 @@ export function withHubWebAddressRecovery<T>(options: HubDirectoryRecoveryOption
 export function withHubMemberAddressRecovery<T>(options: HubDirectoryRecoveryOptions, work: (decision: HubMemberAddressDecision) => T): T {
   const material = readHubMemberTls({ home: options.home });
   if (material.identity.hubId !== options.hubId) throw new HubStateError("hub-state-mismatch", "Member address identity differs");
-  return withState({ ...options, memberOrigin: material.metadata.memberOrigin }, ({ db, transport }) =>
-    work(createHubMemberAddressDecision({ db, transport, home: options.home, hubId: options.hubId })));
+  return withState({ ...options, memberOrigin: material.metadata.memberOrigin }, ({ db, transport }) => {
+    const decision=createHubMemberAddressDecision({ db, transport, home: options.home, hubId: options.hubId });
+    try { return work(decision); } finally { decision.close(); }
+  });
 }
 
 /** Host-only cold access. A held/off listener is not permission to create/migrate state or start a directory client. */

@@ -46,3 +46,9 @@
 /* S-120: a sign-out this session may not do reads as unavailable, not as a faded red: the shared muted text on the shared
    inset surface at full opacity (its reason is the line under the device). */
 .p-settings .s-ov-dev .btn:disabled { opacity: 1; color: var(--text-2); background: var(--surface-2); border-color: var(--border); }
+/* M-4028: a fact the page could not read (or has not yet) says so in the muted text colour, never as "off" or "0"; its
+   card offers Check again (beside the devices count, or at the card's foot). */
+.p-settings .s-ov-unknown { color: var(--text-3); font-style: italic; }
+.p-settings .s-ov-again { margin-left: var(--s-2); }
+.p-settings .s-ov-actions .s-ov-again { margin-left: 0; }
+@media (max-width: 899px), (pointer: coarse) { .p-settings .s-ov-again { min-height: var(--tap); min-width: var(--tap); } }
