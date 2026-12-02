@@ -5,12 +5,12 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { HubCore } from "../src/hub/http/core.js";
-import { HubPolicyService, readMessage } from "../src/hub/policy.js";
+import { HubPolicyService, messageFacts, readMessage } from "../src/hub/policy.js";
 import { buildHubGroupImpact } from "../src/hub/group-policy/admin-impact.js";
 import { initialGroupPolicy } from "../src/hub/group-policy/model.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { buttonsDigest } from "../src/hub/buttons-model.js";
-import { messageContentDigest } from "../src/hub/identity.js";
+import { messageContentDigest, personKeyString } from "../src/hub/identity.js";
 import { grantOf, grantApplies, exposureOf } from "../src/hub/catalog.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
@@ -365,4 +365,58 @@ it("reuses the asker's closed direct room only when they open with a current gro
   const renewed = (await w.grant()).json.grant.id;
   expect((await open(w.other, renewed)).status).not.toBe(200);
   expect((await open(w.asker, renewed)).json.room).toMatchObject({ id: room, grantId: renewed, state: "active" });
+});
+
+describe("M-4077 direct chat grant and owner bindings", () => {
+  async function personalChat() {
+    const w = await world();
+    const allowPerson = () => w.r.call(w.browser, "POST", "/hub/v1/grants", {
+      exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7,
+    });
+    const open = (grantId: string) => w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
+    const grant = (await allowPerson()).json.grant;
+    const room = (await open(grant.id)).json.room.id;
+    const question = await w.r.call(w.asker, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Question", idempotencyKey: randomUUID() });
+    expect(question.status).toBe(200);
+    const message = readMessage(w.r.db, question.json.id)!;
+    return { ...w, room, message, personalGrant: grant.id, open, allowPerson };
+  }
+
+  it("refuses message facts when only the active room's grant has changed", async () => {
+    const w = await personalChat();
+    const group = (await w.grant()).json.grant.id;
+    expect(messageFacts(w.r.db, w.message, w.now()).ok).toBe(true);
+    w.r.db.prepare("UPDATE hub_rooms SET grant_id=? WHERE id=?").run(group, w.room);
+    expect(messageFacts(w.r.db, w.message, w.now())).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("rechecks the room grant when committing a direct post after directory lookup", async () => {
+    const w = await personalChat();
+    const group = (await w.grant()).json.grant.id;
+    const link = w.r.link(w.link.fleetId, w.owner, 1, ["direct-posts-v1", "welcome-caps-v1", "room-ask-v1", "room-post-v1"]);
+    const check = w.r.directory.checkEligibility.bind(w.r.directory);
+    vi.spyOn(w.r.directory, "checkEligibility").mockImplementationOnce(async person => {
+      // Both grants remain valid. Only the room binding changes while the post waits.
+      w.r.db.prepare("UPDATE hub_rooms SET grant_id=? WHERE id=?").run(group, w.room);
+      return check(person);
+    });
+    const result = await w.r.http.receive(w.r.frame("room.post", {
+      room: w.room, exposureId: w.exposureId, direct: true, text: "Follow-up", idempotencyKey: randomUUID(),
+    }, link) as never, link);
+    expect(result).toMatchObject({ payload: { ok: false, code: "revoked" } });
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_direct_posts").get()).toEqual({ n: 0 });
+  });
+
+  it.each(["person", "group"])("keeps a different original owner's chat closed on a fresh %s grant", async kind => {
+    const w = await personalChat();
+    expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${w.personalGrant}?revision=1`)).status).toBe(200);
+    w.r.db.prepare("UPDATE hub_rooms SET owner_at_creation=? WHERE id=?").run(personKeyString(w.stranger), w.room);
+    const fresh = (await (kind === "person" ? w.allowPerson() : w.grant())).json.grant;
+    const opened = await w.open(fresh.id);
+    expect(opened.status).toBe(200);
+    expect(opened.json.room.id).not.toBe(w.room);
+    expect(w.r.db.prepare("SELECT state,grant_id FROM hub_rooms WHERE id=?").get(w.room))
+      .toEqual({ state: "closed", grant_id: w.personalGrant });
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(w.room)).toEqual({ n: 0 });
+  });
 });
