@@ -147,13 +147,13 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
    tests/web-left-bar-2330.test.ts keeps a coloured border-left off rounded boxes. */
 .lbar, .reply-bar, .msg-quote, .p-log .log-item.k-error, .p-log .log-item.s-failed, .org-node, .us-basis, .us-partial, .cmd-card.bad, .s-dirty,
 .search-row.on, .search-recent-item:hover, .search-recent-item:focus-visible, .search-ctx-line.here, .tw-line:hover, .tw-line:focus-visible,
-.u-crow:focus-visible, .p-settings .s-nav .seg-item.active, .s-find-item.on { position: relative; }
+.u-crow:has(.u-crow-open:focus-visible), .p-settings .s-nav .seg-item.active, .s-find-item.on { position: relative; }
 .lbar::before, .reply-bar::before, .msg-quote::before, .p-log .log-item.k-error::before, .p-log .log-item.s-failed::before, .org-node::before,
 .us-basis::before, .us-partial::before, .cmd-card.bad::before, .s-dirty::before,
 /* #2478 item 7 (the user's fixed template): a selected, hovered or keyboard-focused row is the straight bar and a flat
    background at most — never a rounded fill, a curved inset edge or a rounded ring. */
 .search-row.on::before, .search-recent-item:hover::before, .search-recent-item:focus-visible::before, .search-ctx-line.here::before,
-.tw-line:hover::before, .tw-line:focus-visible::before, .u-crow:focus-visible::before,
+.tw-line:hover::before, .tw-line:focus-visible::before, .u-crow:has(.u-crow-open:focus-visible)::before,
 .p-settings .s-nav .seg-item.active::before, .s-find-item.on::before {
   content: ""; position: absolute; left: var(--lbar-left, 0); top: var(--lbar-inset, var(--s-2)); bottom: var(--lbar-inset, var(--s-2)); width: 3px;
   background: var(--lbar-color, var(--accent)); pointer-events: none; }
@@ -1132,6 +1132,43 @@ html.lb-open .scroller { overflow: hidden; }
 .pv-note .pv-fix { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 /* Chinese wraps between words, not inside one (建立, 查得到, 使用). */
 :lang(zh) .pv-note, :lang(zh) .fixed-preview, :lang(zh) .s-public-entry .note { word-break: keep-all; overflow-wrap: anywhere; }
+/* M-3975: paste a list of people (hub-people-paste.js): one review list, then one Add button. */
+.hub-paste { margin-top: 8px; min-width: 0; }
+.hub-paste-text { width: 100%; box-sizing: border-box; resize: vertical; }
+.hub-paste-rows { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.hub-paste-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.hub-paste-row > .hub-paste-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hub-paste-row > .chip-btn { flex: 0 0 auto; align-self: flex-start; }
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] { width: 18px; height: 18px; min-width: 0; min-height: 0; flex: 0 0 auto; margin: 2px 8px 0 0; padding: 0; }
+/* The leader's capture check: the unticked box and radio need ≥ 3:1 against the card in dark mode too, so they draw their
+   own body-coloured 2 px outline instead of the native control's dim grey. */
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] {
+  appearance: none; -webkit-appearance: none; display: inline-grid; place-content: center; box-sizing: border-box;
+  border: 2px solid var(--text-2); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.hub-paste .hub-paste-rows input[type=radio] { border-radius: 50%; }
+.hub-paste .hub-paste-rows input:checked { background: var(--accent-fill); border-color: var(--accent-fill); }
+.hub-paste .hub-paste-rows input[type=checkbox]:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.hub-paste .hub-paste-rows input[type=radio]:checked::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); }
+.hub-paste .hub-paste-rows input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hub-paste .hub-paste-rows input:disabled { opacity: .5; cursor: default; }
+.hub-paste-detail { display: block; }
+.hub-paste-pick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
+:lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-paste-already { color: var(--text-2); }
+.hub-paste-already .note { color: var(--text-2); }
+.hub-paste-status { color: var(--text-2); font-weight: 600; }
+.hub-paste-missing { color: var(--text); }
+.hub-paste .chip-btn { color: var(--text-2); }
+.hub-paste-done { color: var(--text); margin: 6px 0 0; word-break: keep-all; overflow-wrap: anywhere; }
+.hub-paste-entry { color: var(--text-3); }
+.hub-paste-pick { display: grid; gap: 4px; min-width: 0; }
+.hub-paste-rows { font-size: var(--fs-sm); }
+.hub-paste-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hub-paste .note, .hub-paste .err, .hub-paste-pick-head { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+/* M-3975: Administration → People search. zh words stay whole (a line breaks at punctuation), and no lone last word. */
+.hub-people-index p { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-people-index .hub-people-index-lead, .hub-people-index .hub-people-index-status { color: var(--text); }
 /* M-3814: the fixed preview address's Cloudflare step, under the fixed hostname. */
 .fixed-preview { margin-top: var(--s-3); }
 /* No fixed public hostname yet: why there is no preview field — body-size, set apart (the 429 link lands here). */
@@ -1409,7 +1446,13 @@ img.amb-p { object-fit: contain; }
 .composer textarea {
   flex: 1; min-width: 0; background: transparent; color: var(--text); border: 0; padding: 7px var(--s-1); outline: none; user-select: text; -webkit-user-select: text;
   font-size: var(--fs-md); line-height: var(--lh-md); resize: none; min-height: 24px; max-height: 240px; overflow-y: auto;
+  overscroll-behavior: contain;   /* M-4055: a drag at the draft's start or end never moves the page */
 }
+/* M-4055: with the keyboard up the shell is the visible view (--view-h, app-shell.js): the box takes what the view has
+   left after the title bar, the chat's header, a little of the conversation and the composer's own rows (~300px), between
+   two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
+   ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
+.shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
@@ -1915,6 +1958,17 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* M-3248: "No agents on this profile" — a quiet ⓘ right of the login's name (the muted text colour, never a warning's). In the
    full card it is the shared info icon (.info-tip); in a compact row only drawn (the row's name carries the words: M-3443). */
 .u-profile.has-na { display: flex; align-items: center; gap: 6px; }
+/* M-4002: the agents' bubble (under the row, so its figures stay in view) — a title, then one line per agent: its name, and
+   its state at the end in the secondary text colour, a running or crashed one marked by a coloured dot; "and N more"
+   after twelve. */
+.u-agents-tip .info-tip-body { min-width: 12em; }
+.u-agents-title { display: block; margin-bottom: 2px; font-weight: var(--fw-semibold); }
+.u-agents-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.u-agents-name { min-width: 0; overflow-wrap: anywhere; }
+.u-agents-state { flex: none; color: var(--text-2); }
+.u-agents-state.is-running::before, .u-agents-state.is-crashed::before { content: "●"; margin-right: 4px; color: var(--ok); }
+.u-agents-state.is-crashed::before { color: var(--danger); }
+.u-agents-more { display: block; color: var(--text-3); }
 .u-profile.has-na .u-profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .u-na { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--text-3); }
 .u-order { margin-left: auto; display: flex; gap: 2px; flex: none; }
@@ -1983,7 +2037,11 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* #2478 (Prism r1): the compact rows sit in .u-cgroup, rounded and clipping (overflow: hidden) — the bar keeps clear of
    its 12 px corners (4 px in, 6 px off the row's ends) and there is no full-width underline to be rounded at the ends:
    the bar is the focus mark (hover has none). */
-.u-crow:focus-visible { outline: none; background: var(--surface-2); --lbar-left: var(--s-1); --lbar-inset: 6px; }
+.u-crow:has(.u-crow-open:focus-visible) { outline: none; background: var(--surface-2); --lbar-left: var(--s-1); --lbar-inset: 6px; }
+/* M-4002: the row's action is its name's button (its click reaches the row); drawn as the name, the row's bar its focus mark. */
+.u-crow-open { display: flex; flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; }
+.u-crow-open:focus-visible { outline: none; }
 /* The name never gives way to the plan (#2415); the reset keeps its room on the right. */
 .u-crow-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
 .u-crow-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-semibold); color: var(--text); }
@@ -2119,6 +2177,12 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   font-size: var(--fs-xs); line-height: 1.5; font-weight: var(--fw-regular); text-transform: none; letter-spacing: 0; white-space: normal; text-align: left;
   box-shadow: var(--shadow-2); cursor: default; }
 .info-tip-body[hidden] { display: none; }
+/* M-4002: a bubble taller than the room on either side is bounded there and scrolls inside (info-tip.js measures it). */
+.info-tip-body { max-height: var(--tip-max, none); overflow-y: auto; overscroll-behavior: contain; }
+/* …and fades at its foot while more is below it: the cue to scroll, the same in every language (gone at the end). */
+.info-tip-body.is-capped::after { content: ""; position: sticky; bottom: calc(-1 * var(--s-2)); display: block; height: 28px; margin: -28px calc(-1 * var(--s-3)) calc(-1 * var(--s-2));
+  background: linear-gradient(to bottom, transparent, var(--surface-2) 85%); pointer-events: none; }
+.info-tip-body.is-capped.at-end::after { display: none; }
 .info-tip-body.above { top: auto; bottom: var(--tip-y); }
 .s-shared .field { container-type: inline-size; }
 .s-shared .field:has(.s-tipbody:not([hidden])) { position: relative; z-index: 5; }
@@ -4821,7 +4885,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-chat-section-head .s-list-toolbar > span { font-size: var(--fs-xs); color: var(--text-3); }
 .p-settings .s-chat-empty { display: flex; align-items: center; gap: 12px; padding: 20px 16px; min-height: 76px; border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--text-3); }
 .p-settings .s-chat-empty > svg { flex: none; }
-.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
+.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; min-width: 0; }
+/* M-4053: Clear filter / New connection beside the empty line: its own size on a phone, at the row's end. */
+.p-settings .s-chat-empty > .btn { flex: none; margin-left: auto; }
 .p-settings .s-classic-area { display: grid; gap: 20px; }
 .p-settings [data-section="chat"] .s-web-chat { margin: 0; padding: 24px; gap: 12px; }
 .p-settings [data-section="chat"] .s-web-chat > h3 { font-size: var(--fs-lg); color: var(--text); letter-spacing: 0; text-transform: none; }

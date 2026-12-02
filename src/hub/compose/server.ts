@@ -101,6 +101,7 @@ import { createHubManagementAuthority } from "../roles/authority.js";
 import { createHubRoleAuthorizationClock } from "../roles/clock.js";
 import type { HubDirectoryResponse, HubDirectoryResponseListener, HubDirectoryResponseOwner } from "../directory-response-owner.js";
 import { createHubDirectoryAdmission } from "../directory/admission.js";
+import { createHubPeopleIndex, withHubPeopleIndex, HUB_PEOPLE_INDEX_TICK_MS, type HubPeopleIndexScope } from "../directory/people-index.js";
 
 import { SERVER_SET, createKeyFile, readKeyFile } from "./storage.js";
 export { SERVER_SET } from "./storage.js";
@@ -137,6 +138,8 @@ export interface HubHttpDeps {
   pairingNotices?: HubPairingNotices;
   memberAddressNotices?: import("../settings-member-address-notices.js").HubMemberAddressNotices;
   directoryNotices?: Pick<HubDirectoryNotices, "forSession" | "acknowledgeSession">;
+  /** M-3975: the people-search index (admin switch, status, refresh). */
+  peopleIndex?: import("../directory/people-index.js").HubPeopleIndex;
   store: HubTransportStore;
   /** Reconnect links after the sharing writer commits its authorization version. */
   refreshAuthorization?(): void;
@@ -406,8 +409,28 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 
       // 3. S2 directory with the service password from the one accepted private file.
       const { bindPasswordRef: _ref, ...directoryConfig } = settings.directory;
-      const directory = options.createDirectory(directoryConfig as HubDirectoryConfig, { bindPassword });
-      teardown.add("the directory client", () => (directory as { close?: () => Promise<void> }).close?.());
+      const rawDirectory = options.createDirectory(directoryConfig as HubDirectoryConfig, { bindPassword });
+      teardown.add("the directory client", () => (rawDirectory as { close?: () => Promise<void> }).close?.());
+      // M-3975: people search answers from the Hub's own index of the people who can join, while an admin has it on.
+      // Suggestions only: every add, grant and check below still reads the live directory by immutable id.
+      let indexScope: () => HubPeopleIndexScope = () => ({ groups: [] });
+      const readIndexPeople = rawDirectory.readIndexPeople;
+      const peopleIndex = typeof readIndexPeople === "function" && typeof rawDirectory.searchGrantPeople === "function" ? createHubPeopleIndex({
+        home: options.home, realm: resolvedDirectory.realm, generation: groupGeneration, current: live, now,
+        scope: () => indexScope(),
+        // Through the mount's physical admission: it counts toward the total, and teardown drains it before the client closes.
+        read: (scope, cap) => directoryReads.withLoginRead("people-index", () => readIndexPeople.call(rawDirectory, scope, cap)),
+        known: () => (db.prepare("SELECT object_id,login_label,display_name FROM hub_people WHERE status='active' AND realm=? ORDER BY person LIMIT 20000")
+          .all(resolvedDirectory.realm) as { object_id: string; login_label: string; display_name: string }[])
+          .map(r => ({ objectId: r.object_id, login: r.login_label, displayName: r.display_name })),
+      }) : undefined;
+      if (peopleIndex) {
+        const tick = () => { try { peopleIndex.tick(); } catch { /* the next tick retries */ } };
+        const first = setTimeout(tick, 60_000), timer = setInterval(tick, HUB_PEOPLE_INDEX_TICK_MS);
+        first.unref(); timer.unref();
+        teardown.add("the people index", () => { clearTimeout(first); clearInterval(timer); peopleIndex.close(); });
+      }
+      const directory = peopleIndex ? withHubPeopleIndex(rawDirectory, peopleIndex) : rawDirectory;
       const directoryReads = createHubDirectoryAdmission(live);
       teardown.add("physical directory reads", () => directoryReads.drain());
 
@@ -465,6 +488,13 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         enabled:()=>((db.prepare("SELECT enabled FROM hub_personal_settings WHERE id=1").get() as {enabled:number}|undefined)?.enabled===1),now,log:options.log}):undefined;
       if(personalHost)teardown.add("the personal Runtime receiver",()=>personalHost.close());
       const binding = () => inspectHubGroupPolicyBinding(db, settings.hubId, resolvedDirectory.realm, groupGeneration);
+      // The people who can join: the policy's AD groups; while it names none and was never turned on, everyone the
+      // directory's user filter admits; otherwise (people named one by one) only the people the Hub already lists.
+      indexScope = () => {
+        const current = managementPolicy().policy, groups = collectPolicyDirectoryGroups(current).map(g => g.key);
+        if (groups.length) return { groups };
+        return "state" in current && current.state === "never-enabled" ? { all: true } : { groups: [] };
+      };
       const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory,roleAdministrators:rolesMounted,
         policy, binding, management,
         audit, current: live, now, version: () => store.readVersion().revocationVersion,
@@ -582,6 +612,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         grantDirectory: { policy, binding },
         pairingNotices,
         directoryNotices,
+        ...(peopleIndex ? { peopleIndex } : {}),
         memberAddressNotices: createHubMemberAddressNotices(memberAddressDecision, live),
         ...(options.directorySettings ? { directorySettings: options.directorySettings } : {}),
         store,

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TmuxManager } from "../src/tmux-manager.js";
 import { resetTmuxResolution } from "../src/tmux-binary.js";
+import { realGuardDeps } from "../src/bundled-tmux-guard.js";
 
 /**
  * sol (PR-B round 5, B1): a createWindow() whose exec timed out may still have
@@ -79,6 +80,10 @@ describe.skipIf(!have("tmux"))("TmuxManager.killWindowConfirmed", () => {
     (tm as unknown as { pendingWindowName: string | null }).pendingWindowName = "agend-login-never";
     expect(await tm.killWindowConfirmed()).toBe(true);
     tmux("kill-server");
+    // kill-server acknowledges the command before its listener has necessarily closed.
+    // Keep the absent-server assertion separate from the transient shutdown state.
+    const guard = realGuardDeps(socketRoot, false, SOCK);
+    await expect.poll(() => guard.accepts(SOCK), { timeout: 5_000 }).toBe(false);
     // No server at all: positively no window either.
     expect(await tm.killWindowConfirmed()).toBe(true);
     // Unknown (socket exists but tmux cannot answer) is exercised at the unit level via the LoginTmux seam.

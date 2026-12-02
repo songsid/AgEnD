@@ -96,3 +96,21 @@ it("closes results after focus leaves the picker and fences a delayed search", a
   deliver({ ok: true, candidates: [people[0]] }); await settle(10);
   expect(pg.root.querySelector(".hub-room-results")).toBeNull();
 });
+it("M-3975: a pasted list joins the room picker's tags like search picks; someone already picked is greyed with the place's word", async () => {
+  const pg = page(); pages.push(pg); words.setLang("en", { store: false });
+  const change = vi.fn(), client = { roomCandidates: vi.fn(async () => ({ ok: true, candidates: [] })), roomResolve: vi.fn(async (entries: string[]) => ({ resolved: [
+    { entry: entries[0], match: "exact", candidates: [{ kind: "person", id: "first", name: "Alex Sample", detail: "alex.one" }] },
+    { entry: entries[1], match: "exact", candidates: [{ kind: "person", id: "account", name: "Casey Sample", detail: "casey.sample" }] }] })) };
+  await pg.mount(h(picker.RoomPicker, { client, id: "people", kinds: ["person", "team"], picked: [{ kind: "person", id: "account", name: "Casey Sample" }], onChange: change, label: "People", alreadyLabel: "Already in this room" }));
+  (pg.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = pg.root.querySelector("textarea.hub-paste-text") as any; box.value = "alex.one, casey.sample"; fire(box, "input"); await settle(5);
+  (pg.root.querySelector(".hub-paste-find") as any).click(); await settle(10);
+  expect(pg.root.querySelector(".hub-paste-already")?.textContent).toContain("Already in this room");
+  (pg.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  expect(change).toHaveBeenCalledWith([{ kind: "person", id: "account", name: "Casey Sample" }, { kind: "person", id: "first", name: "Alex Sample", detail: "alex.one" }]);
+});
+it("M-3975: a single-person room picker (asking an owner) has no paste box", async () => {
+  const pg = page(); pages.push(pg);
+  await pg.mount(h(picker.RoomPicker, { client: { roomCandidates: vi.fn(), roomResolve: vi.fn() }, id: "owner", kinds: ["person"], picked: [], onChange: vi.fn(), label: "Owner", paste: false }));
+  expect(pg.root.querySelector(".hub-paste-open")).toBeNull();
+});

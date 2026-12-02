@@ -1,0 +1,39 @@
+
+  master /t/work-1.0.70-120/repo                                                             1.4K / 256K │ [Dashboard]
+
+
+     ❯ use tool please                                                                                       1:13 PM
+
+
+     ◆ Subagent cancelled in 12s: “Slow sample task”
+
+     Turn cancelled by user in 13s.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰───────────────────────────────────────────────────────────────────────────────────── grok-mock · always-approve ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts

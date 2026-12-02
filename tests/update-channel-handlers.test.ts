@@ -125,13 +125,14 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
       dataDir: scratch(),
       // M-3964: the run looks again before it is labelled.
-      refreshUpdateOffer: async () => { order.push("refresh"); }, beginUpdateRun: () => { order.push("begin"); },
+      // M-4041: as a run's re-check (forRun), which holds the update card until the run has begun.
+      refreshUpdateOffer: async (o?: { forRun?: boolean }) => { order.push(o?.forRun ? "refresh:forRun" : "refresh"); }, beginUpdateRun: () => { order.push("begin"); },
     } as any);
     const order: string[] = [];
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
     expect(spawned).toEqual([{ cmd: "sh", args: PLAIN(prefix) }]);
-    expect(order).toEqual(["refresh", "begin"]);
+    expect(order).toEqual(["refresh:forRun", "begin"]);
   });
 
   it("bare /update and a bare slash do not launch", async () => {

@@ -68,7 +68,9 @@ describe.skipIf(!TMUX)("a real server on the real home's `agend` socket", () => 
       // Fable #3274: a 2.4 server that died (SIGKILL, OOM, a crash) leaves its socket file behind — that is no server.
       const pid = Number(execFileSync(TMUX!, ["-S", path, "display-message", "-p", "#{pid}"], { encoding: "utf8" }).trim());
       process.kill(pid, "SIGKILL");
-      for (let i = 0; i < 50; i++) { try { process.kill(pid, 0); } catch { break; } await new Promise(r => setTimeout(r, 50)); }
+      // SIGKILL delivery / PID liveness (including a zombie) is not a socket-close barrier.
+      // Wait for the state the guard actually observes before asserting the stale-file case.
+      await expect.poll(() => d.accepts("agend"), { timeout: 5_000 }).toBe(false);
       expect(existsSync(path)).toBe(true);                       // the stale socket file is still there
       expect([await d.accepts("agend"), await newerTmuxServer(d)]).toEqual([false, null]);
       // And a plain file where the socket would be.

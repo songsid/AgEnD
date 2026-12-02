@@ -57,7 +57,7 @@ it("retained Hub summary fallback still works when a future descriptor is unknow
   const p = page(); pages.push(p); words.setLang("zh-TW", { store: false });
   const line = "Connect this Fleet to Hub https://hub.example.test using your company account. Agent sharing stays separate.";
   app.appStore.set({ pendingChanges: [{ id: "e".repeat(32), state: "rejected", summary: [line], summary_i18n: [{ v: 2, fallback: line, parts: ["future"] }] }] });
-  await p.mount(h(shell.PendingChanges, {})); expect(p.root.querySelector(".pending-summary").textContent).toContain("以公司帳號");
+  await p.mount(h(shell.PendingChanges, {})); expect(p.root.querySelector(".pending-summary").textContent).toContain("以組織帳號");   // an older server's line, in today's words (M-4040)
 });
 
 it("renders escaped identities as text instead of interpreting markup", async () => {

@@ -32,7 +32,8 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
       : [];
     return [question, ...pending, ...(entry.answer === undefined ? [] : [{ ...base, id: `${entry.messageId}:answer`, at: entry.receipt.at,
       author: agent, text: entry.answer,
-      replyTo: entry.messageId, ...(entry.answerFiles?.length ? { files: entry.answerFiles } : {}) }])];
+      replyTo: entry.messageId, ...(entry.answerFiles?.length ? { files: entry.answerFiles } : {}),
+      ...(entry.buttons ? { buttons: { ...entry.buttons, asker: { id: personKeyString(room.asker), name: askerName } } } : {}) }])];
   });
 }
 

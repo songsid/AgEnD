@@ -970,9 +970,10 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
     // Prism #3505 P2-3: the session that asked, still current and still an admin's, right up to an immediate launch.
     const stillAllowed = (): boolean => { const v = who(); return !("status" in v) && v.admin && v.person === now.person; };
     if (path === "/ui/update/check") {
+      const checkStartedAt = Date.now();
       const r = await host.checkUpdateNow();
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
-      json(res, 200, view(true));
+      json(res, 200, { ...view(true), checkStartedAt });
       return;
     }
     if (path === "/ui/update/answer") {

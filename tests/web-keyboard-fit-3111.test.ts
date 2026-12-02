@@ -26,14 +26,16 @@ function fakeViewport(width: number, height: number) {
     emit(n: string) { for (const fn of [...on(n)]) fn(); },
   };
 }
+const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" })) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
-async function phone(o: { pointer?: "coarse" | "fine" } = {}) {
+async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?: string } = {}) {
   const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
   mounted.push(pg);
   const coarse = (o.pointer ?? "coarse") === "coarse";
-  (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || (coarse && /pointer:\s*coarse/.test(q)), addEventListener() {}, removeEventListener() {} });
+  (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || (coarse && /pointer:\s*coarse/.test(q)) || (!!o.standalone && /display-mode:\s*standalone/.test(q)), addEventListener() {}, removeEventListener() {} });
+  (globalThis as any).navigator.userAgent = o.ua ?? (o.standalone ? IPHONE_UA : "Mozilla/5.0 (Linux; Android 14)");
   const vv = fakeViewport(390, 844);
   pg.window.visualViewport = vv; pg.window.innerHeight = 844;
   // M-3327: the shell undoes a pan with scrollTo(0, 0); the browser then reports the view unpanned (a scroll event).
@@ -290,5 +292,158 @@ describe("M-3327: the keyboard's events in either order", () => {
     await new Promise((r) => setTimeout(r, 30));
     await t.blurTo(); await t.frames(1);
     expect([t.kb(), ...t.vars(), t.closing(), t.transforms]).toEqual([false, "844px", null, false, []]);
+  });
+});
+
+describe("M-4054: a home-screen app turned to landscape and back — the keyboard iOS no longer reports", () => {
+  // The user's recording (iPhone, home-screen app, 注音): after a turn, the keyboard came up but the view stayed the whole
+  // screen (WebKit 218983 / 259902) — no resize, no pan — and the composer sat under the keyboard until it went away.
+  const turn = async (vv: any, pg: any, w: number, h: number) => { vv.width = w; vv.height = h; pg.window.innerHeight = h; vv.emit("resize"); await settle(); };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const writes = () => { const ls = (globalThis as any).localStorage, n = { count: 0 }, set = ls.setItem.bind(ls); ls.setItem = (k: string, v: string) => { if (k === "agend_kb_px") n.count++; set(k, v); }; return n; };
+  const seenKeyboard = async (o: { standalone?: boolean; ua?: string } = {}) => {
+    const t = await phone({ standalone: o.standalone ?? true, ua: o.ua });
+    // Before the turn: a keyboard iOS reported (the view 844 → 490) and held (a settled reading is learned), then put away.
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    const before = [t.kb(), t.vars()[0]];
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(400); await settle();
+    // Landscape and back to portrait.
+    await turn(t.vv, t.pg, 844, 390); await wait(50);
+    await turn(t.vv, t.pg, 390, 844); await wait(50);
+    return { ...t, before };
+  };
+  it("home-screen app: after the turn, a focus with no keyboard reading takes the keyboard last seen — the box above it", async () => {
+    const { focus, vars, kb, before } = await seenKeyboard();
+    await focus();
+    const early = [kb(), vars()[0]];                       // within STALE_MS: a real reading may still come
+    await wait(800); await settle();
+    expect([before, early, kb(), vars()[0]]).toEqual([[true, "490px"], [false, "844px"], true, "490px"]);
+  });
+  it("home-screen app: a real reading that comes later is followed (the stand-in ends), and leaving the field gives the screen back", async () => {
+    const { vv, focus, blur, vars, kb } = await seenKeyboard();
+    await focus(); await wait(800); await settle();
+    const stood = vars()[0];
+    vv.height = 470; vv.emit("resize"); await wait(400); vv.emit("resize"); await settle();   // a settled change holds DOWN_HOLD_MS
+    const real = [kb(), vars()[0]];
+    await blur(); vv.height = 844; vv.emit("resize"); await wait(1000); await settle();          // past the follow window
+    expect([stood, real, kb(), vars()[0]]).toEqual(["490px", [true, "470px"], false, null]);
+  });
+  it("home-screen app, nothing seen yet on this phone: an estimate of the keyboard, never the whole screen", async () => {
+    const t = await phone({ standalone: true });
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, `${844 - Math.round(844 * 0.43)}px`]);
+  });
+  it("Safari (not a home-screen app), and a home-screen app never turned: a focus with no reading changes nothing (the control)", async () => {
+    const safari = await seenKeyboard({ standalone: false });
+    await safari.focus(); await wait(800); await settle();
+    const s1 = [safari.kb(), safari.vars()[0]];
+    for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+    const t = await phone({ standalone: true });
+    await t.focus(); await wait(800); await settle();
+    expect([s1, [t.kb(), t.vars()[0]]]).toEqual([[false, "844px"], [false, "844px"]]);
+  });
+  // Prism #4689 P1: turned with the keyboard up and the field focused past STALE_MS, the new width's view is real (205 px):
+  // never the stand-in (its tallest is not measured yet — a zero-height shell).
+  it("a turn with the keyboard up and the field kept: the new width's real view, never a zero-height shell", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(800); await settle();
+    await turn(t.vv, t.pg, 844, 205); await wait(800); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "205px"]);
+  });
+  // Prism #4689 P2: a window made wider in the same orientation, or a zoom, is not a turn; and a turn arms one focus only.
+  it("a resize in the same orientation is not a turn: a hardware-keyboard focus (no reading) changes nothing, twice", async () => {
+    const t = await phone({ standalone: true });
+    await turn(t.vv, t.pg, 430, 844);
+    const out: unknown[] = [];
+    for (let k = 0; k < 2; k++) { await t.focus(); await wait(800); await settle(); out.push([t.kb(), t.vars()[0]]); await t.blur(); await wait(1000); await settle(); }
+    expect(out).toEqual([[false, "844px"], [false, "844px"]]);
+  });
+  it("after a turn the stand-in lasts one focus: a second hardware-keyboard focus changes nothing", async () => {
+    const t = await phone({ standalone: true });
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    const first = [t.kb(), t.vars()[0]];
+    await t.blur(); await wait(1000); await settle();
+    await t.focus(); await wait(800); await settle();
+    expect([first, [t.kb(), t.vars()[0]]]).toEqual([[true, `${844 - Math.round(844 * 0.43)}px`], [false, "844px"]]);
+  });
+  it("not iOS (an installed app on another touch platform): a turn arms nothing", async () => {
+    const t = await phone({ standalone: true, ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile" });
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+  });
+  // Prism #4689 (second review): a closing keyboard's reading 10 ms before the field is left (the view half grown) is never
+  // learned — the settled 364 px is kept, and the next unreported keyboard gets it.
+  it("a closing keyboard's reading just before leaving the field is not learned: the settled one is kept and used after the next turn", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 480; t.vv.emit("resize"); await wait(1000); await settle();
+    t.vv.height = 680; t.vv.emit("resize"); await wait(10);
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(1000); await settle();
+    const kept = JSON.parse((globalThis as any).localStorage.getItem("agend_kb_px"));
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    expect([kept, t.kb(), t.vars()[0]]).toEqual([{ portrait: 364 }, true, "480px"]);
+  });
+  // Prism #4689 (third review): the closing keyboard's reading, then the full view while the field keeps the focus, then the
+  // field left a second later — the half-grown reading is retired when the view grows back, never left to age.
+  it("a closing reading followed by the full view, the field still focused: retired, the settled keyboard kept", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 480; t.vv.emit("resize"); await wait(1000); await settle();
+    t.vv.height = 680; t.vv.emit("resize"); await wait(10);
+    t.vv.height = 844; t.vv.emit("resize"); await wait(1000);
+    await t.blur(); await wait(1000); await settle();
+    const kept = JSON.parse((globalThis as any).localStorage.getItem("agend_kb_px"));
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    expect([kept, t.kb(), t.vars()[0]]).toEqual([{ portrait: 364 }, true, "480px"]);
+  });
+  // Prism #4689 (second review): from one text field to another with the stand-in up, the shell never goes back to the
+  // whole screen — not between the focusout and the focusin, not in the follow window, not after.
+  it("the stand-in up, the focus moved to another text field: the same height in every frame of the move", async () => {
+    const t = await phone({ standalone: true });
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    const stood = t.vars()[0];
+    const box = t.pg.root.querySelector("#box") as any, other = t.pg.root.querySelector("#box2") as any;
+    const seen: unknown[] = [];
+    box.blur(); fire(box, "focusout", { relatedTarget: other }); seen.push(t.vars()[0]);
+    other.focus(); fire(other, "focusin"); seen.push(t.vars()[0]);
+    for (let k = 0; k < 8; k++) { await wait(100); seen.push(t.vars()[0]); }
+    expect([stood, t.kb(), [...new Set(seen)]]).toEqual([`${844 - Math.round(844 * 0.43)}px`, true, [`${844 - Math.round(844 * 0.43)}px`]]);
+  });
+  // Prism #4689 P3: the keyboard is kept in memory and written once per field, the latest settled one (a shorter keyboard
+  // replaces a taller one); never in a Safari tab.
+  it("learned keyboards: one write per field, equal readings write nothing more, a shorter keyboard replaces a taller one; Safari writes nothing", async () => {
+    const t = await phone({ standalone: true });
+    const n = writes();
+    await t.focus(); t.vv.height = 480; t.vv.emit("resize"); await wait(400); t.vv.emit("resize"); t.vv.emit("resize"); await settle();
+    const duringField = n.count;
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(1000); await settle();
+    const first = [n.count, JSON.parse((globalThis as any).localStorage.getItem("agend_kb_px"))];
+    await t.focus(); t.vv.height = 480; t.vv.emit("resize"); await wait(400); await settle();
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(1000); await settle();
+    const same = n.count;
+    await t.focus(); t.vv.height = 540; t.vv.emit("resize"); await wait(400); await settle();
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(1000); await settle();
+    const shorter = JSON.parse((globalThis as any).localStorage.getItem("agend_kb_px"));
+    for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+    const s = await phone({ standalone: false });
+    const m = writes();
+    await s.focus(); s.vv.height = 480; s.vv.emit("resize"); await wait(400); await settle();
+    await s.blur(); s.vv.height = 844; s.vv.emit("resize"); await wait(1000); await settle();
+    expect([duringField, first, same, shorter, m.count]).toEqual([0, [1, { portrait: 364 }], 1, { portrait: 304 }, 0]);
+  });
+});
+
+describe("M-4055: the composer's box keeps to the view the shell is", () => {
+  it("with the keyboard up the shell carries the view's height as --view-h; gone with the keyboard", async () => {
+    const { vv, focus, blur, pg } = await phone();
+    const shell = () => pg.root.querySelector(".shell") as any;
+    await focus(); vv.height = 480; vv.emit("resize"); await settle();
+    const up = shell().style["--view-h"] ?? null;
+    await blur(); vv.height = 844; vv.emit("resize"); await new Promise((r) => setTimeout(r, 1000)); await settle();
+    expect([up, shell().style["--view-h"] ?? null]).toEqual(["480px", null]);
   });
 });

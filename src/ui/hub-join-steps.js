@@ -17,16 +17,17 @@ import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
 import { register, t } from "/assets/app-i18n.js";
 import { hubClient } from "./hub-client.js";
 import { navigate } from "/assets/app-nav.js";
+import { pasteText } from "./hub-people-paste.js";
 export const joinStepsV1 = true;
 register("hubJoinSteps", {
   en: {
-    step3: "Tell colleagues how to join", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the company account.",
+    step3: "Tell members how to join", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
     // M-3190: 我分享的 Agent → My fleets — the same step, its address in a copyable chip under this line.
-    pasteLead: "In AgEnD, open Settings → Hub, paste this address, then sign in with the company account:",
+    pasteLead: "In AgEnD, open Settings → Hub, paste this address, then sign in with the organization account:",
     copy: "Copy these instructions", copied: "Copied", copyFailed: "Copy failed. Select the sentence and copy it.",
     step3Off: "Finish steps 1 and 2 first.", reading: "Checking the saved Hub settings…", readFailed: "Could not refresh the Hub settings. Try again.", retry: "Try again",
-    title: "Let colleagues join", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
-    step1: "Let colleagues connect Fleets with their company account", step1Switch: "Allow company-account Fleet connections",
+    title: "Let members join", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
+    step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
     step2: "Who can join", step2Hint: "Add an AD group, team or person who may connect a Fleet, then save.",
     step2Code: "A live join code counts too.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
     perPerson: "Each person up to", fleetsUnit: "Fleets", capAsk: "Chat with agents", capPublish: "Share agents", remove: "Remove",
@@ -36,16 +37,16 @@ register("hubJoinSteps", {
     stale: "The check is out of date. It has been run again; look at it and save again.", failed: "Could not save. Try again.",
     unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it with “Edit AD connection” on the Administration page, or send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
     duplicate: "That group is already on the list.", notFound: "No such group.", notSecurity: "That is not a security group.", invalidDn: "That is not a distinguished name.", unknownGroup: "The group could not be checked. Try again.",
-    groupsPage: "All group permissions", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a colleague who must check the key fingerprint by hand.",
+    groupsPage: "All group permissions", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
   },
   "zh-TW": {
-    step3: "告訴同仁怎麼加入", sentence: "在 AgEnD 的「設定 → Hub」輸入 {0}，再用公司帳號登入。",
-    pasteLead: "在 AgEnD 的「設定 → Hub」貼上這個位址，再用公司帳號登入：",
+    step3: "告訴成員怎麼加入", sentence: "在 AgEnD 的「設定 → Hub」輸入 {0}，再用組織帳號登入。",
+    pasteLead: "在 AgEnD 的「設定 → Hub」貼上這個位址，再用組織帳號登入：",
     copy: "複製這段說明", copied: "已複製", copyFailed: "複製失敗。請選取這段說明再複製。",
     step3Off: "請先完成步驟 1 和 2。", reading: "正在確認 Hub 已儲存的設定…", readFailed: "目前無法更新 Hub 設定，請再試一次。", retry: "再試一次",
-    title: "讓同仁加入", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
-    step1: "允許同仁用公司帳號連接 Fleet", step1Switch: "允許以公司帳號連接 Fleet",
+    title: "讓成員加入", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
+    step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
     step2: "誰可以加入", step2Hint: "加入可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
     step2Code: "有效的加入碼也算完成。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
     perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 對話", capPublish: "分享 Agent", remove: "移除",
@@ -55,7 +56,7 @@ register("hubJoinSteps", {
     stale: "檢查結果已過期，已重新檢查。請看過後再儲存一次。", failed: "無法儲存，請再試一次。",
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請在「管理」按「編輯 AD 連線」檢查，或改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     duplicate: "這個群組已經在清單裡。", notFound: "找不到這個群組。", notSecurity: "這不是安全性群組。", invalidDn: "這不是辨別名稱。", unknownGroup: "目前無法確認這個群組，請再試一次。",
-    groupsPage: "所有群組權限", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的同仁。",
+    groupsPage: "所有群組權限", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
   },
 });
@@ -169,7 +170,8 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
   return html`<div class="hub-join-step2">
     ${view.supported !== true ? html`<p class="note" role="status">${sw("unsupported")}</p>` : null}
     ${view.binding === "repair-required" ? html`<p class="err" role="alert">${sw("repair")}</p>` : null}
-    ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)} />` : null}
+    ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)}
+      already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}
     ${groups.length ? html`<ul class="hub-join-groups" role="list">${groups.map((g, i) => html`<li key=${subjectKey(g)} class="s-row hub-row" data-group=${subjectKind(g) === "group" ? subjectId(g) : undefined} data-subject=${subjectKey(g)}>
       <span class="hub-row-text"><${PolicySubjectLabel} row=${g} teams=${teamSummaries} /></span>
       <label class="field hub-join-fleets"><span>${sw("perPerson")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable} onInput=${(e) => setFleets(i, e.target.value)} /><span>${sw("fleetsUnit")}</span></label>

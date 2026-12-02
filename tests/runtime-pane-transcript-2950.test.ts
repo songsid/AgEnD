@@ -1,10 +1,12 @@
 /** No provider launch or user store: exact-session fixtures under a private scratch tree. */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path"; import { tmpdir } from "node:os"; import { randomUUID, createHash } from "node:crypto";
 import { NativePaneTranscriptReader, nativeClaudeProjectKey, nativeClaudeSessionState, validatePaneTranscriptCursor } from "../src/runtime-pane-transcript.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { validatePaneTranscriptWireBatch } from "../src/runtime-pane-transcript-protocol.js";
+import { RuntimeTranscriptDeltaReader } from "../src/runtime-transcript-delta-reader.js";
+import { ConsumedWatch, CONSUMED_WATCH } from "../src/delivery-consumed-watch.js";
 const roots: string[] = []; afterEach(() => { for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true }); });
 function rig(provider: "codex" | "claude-code" = "codex") {
  const root = mkdtempSync(join(tmpdir(), "agend-pane-transcript-")); roots.push(root);
@@ -94,6 +96,39 @@ it("carries only complete records, retries a partial UTF-8 line, and advances ex
  appendFileSync(f.path, text.slice(0, -1)); const partial = await reader.read(first.cursor); expect(partial.lines).toEqual([]); expect(partial.cursor.offset).toBe(first.cursor.offset); expect(partial.complete).toBe(false);
  appendFileSync(f.path, "\n"); const completed = await reader.read(partial.cursor); expect(completed.lines).toEqual([text.trimEnd()]); expect(completed.complete).toBe(true);
  expect((await reader.read(completed.cursor)).lines).toEqual([]);
+});
+it("keeps an idle queued handoff open until its split JSONL marker is complete", async () => {
+  const f = rig(), source = f.reader(), id = randomUUID();
+  writeFileSync(f.path, f.line(f.meta));
+  const { cursor } = await source.read();
+  const reader = new RuntimeTranscriptDeltaReader({
+    isTranscriptObservationCurrent: () => true,
+    readTranscript: async at => {
+      const { state, cursor, data, complete, gap } = await source.read(at);
+      return { state, cursor, data, complete, gap };
+    },
+  }, { version: 1, provider: "codex", machineId: "local", hostBootId: randomUUID(),
+    paneId: randomUUID(), launchId: randomUUID(), agentId: randomUUID(), cursor }, id);
+  const consumed = vi.fn(), notTaken = vi.fn(), end = vi.fn();
+  const watch = new ConsumedWatch({ deliveryId: id, attemptNo: 0, backend: "codex", current: () => true,
+    idleForMs: () => CONSUMED_WATCH.notTakenIdleMs + 1, reader, consumed, notTaken }, end);
+  try {
+    const record = { type: "response_item", payload: { type: "message", role: "user",
+      content: [{ type: "input_text", text: `[agend-delivery-id:${id}] hello` }] } };
+    appendFileSync(f.path, JSON.stringify(record));
+    await watch.look();
+    expect(notTaken).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
+    appendFileSync(f.path, "\n");
+    await watch.look();
+    await watch.look();
+    expect(notTaken).not.toHaveBeenCalled();
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(end.mock.calls).toEqual([["consumed"]]);
+  } finally {
+    watch.stop();
+    await source.close();
+  }
 });
 it("rejects replacement, truncation and checkpoint-byte changes without advancing a caller's cursor", async () => {
  const f = rig(), reader = f.reader(); writeFileSync(f.path, f.line(f.meta) + f.line({ type: "system", content: "original" })); const first = await reader.read(); const saved = JSON.stringify(first.cursor);
