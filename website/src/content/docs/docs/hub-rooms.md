@@ -63,6 +63,8 @@ The answer replaces the bar. It never shows tool steps or anyone else's question
 
 ## Who sees what
 
+If no agents have been shared directly with you, **New chat → View my rooms** opens the rooms you already belong to. An empty Invitations page offers **Back to Chats**.
+
 Every message shows its author; your own sit on the right with no name. An
 agent reads "project-helper · Lin Xiaohua's agent"; the room assistant
 reads "Room assistant · Provided by the Hub". The Members panel's "Who can
@@ -130,6 +132,8 @@ In existing rooms, only room managers can add agents by default. To let members 
 ![A room member choosing one of their own shared agents to add to the example room.](/AgEnD/assets/hub-rooms/member-picker.en.png)
 
 ## Work with a message
+
+To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or upgrades while that tab is open, the same tab can still open the preview.
 
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
 - Use a message's menu to copy its link. In a group room, right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
