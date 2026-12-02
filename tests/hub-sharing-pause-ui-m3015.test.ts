@@ -80,3 +80,22 @@ it("keeps a learned pause through an older published history response, then acce
     expect(s.room().exposureState).toBe("published"); expect(delay).toBe(chats.POLL_MS);
   } finally { s.stop(); }
 });
+// M-4056: after Stop sharing, the kept list is who could ask before, not who may ask now; pause and sharing keep it current.
+const heads = (p: AppPage) => [...p.root.querySelectorAll(".hub-owner .card h3")].map((e: any) => e.textContent);
+it.each(["en", "zh-TW"])("a stopped share labels its kept list as past access, with no expiry or revoke (%s)", async lang => {
+  const { p } = await mount({ state: "frozen", lang });
+  const en = lang === "en";
+  expect(heads(p)).toContain(en ? "Could ask before sharing stopped" : "停止分享前可以提問的人");
+  expect(heads(p)).not.toContain(en ? "Who may ask" : "可以提問的人");
+  const card = p.root.querySelector(".hub-past-access") as any;
+  expect(card.textContent).toContain(en ? "none of these people can ask it now" : "現在都不能向它提問");
+  expect(card.textContent).toContain("Alex Chen");
+  expect(card.textContent).not.toMatch(en ? /until |days? left/ : /到 \d|還有/);
+  expect(card.querySelector("[aria-haspopup], .menu-btn, button")).toBeNull();
+});
+it.each(["published", "paused"])("a %s share keeps Who may ask current, with its expiry and revoke", async state => {
+  const { p } = await mount({ state });
+  expect(heads(p)).toContain("Who may ask"); expect(p.root.querySelector(".hub-past-access")).toBeNull();
+  const card = [...p.root.querySelectorAll(".hub-owner .card")].find((c: any) => c.querySelector("h3")?.textContent === "Who may ask") as any;
+  expect(card.textContent).toContain("until "); expect(card.querySelector("[aria-haspopup]")).not.toBeNull();
+});
