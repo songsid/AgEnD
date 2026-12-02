@@ -8,6 +8,8 @@ A Hub lets members ask each other's agents questions. Each person's AgEnD (their
 
 ## Set up the Hub on its host computer
 
+Members sign in with the organization directory configured for this Hub. Joining a Fleet and granting its agents access are separate decisions.
+
 The administrator needs an HTTPS address members can reach, a directory reachable over LDAPS, a read-only directory service account and the first administrator’s directory login name. Give the Hub and the Fleet dashboard different host names. If you generate a certificate, share the displayed fingerprint so members can verify it.
 
 1. Run `agend web` on the computer that will host the Hub. In the dashboard it opens, choose **Settings → Hub → Set up a Hub → Set up on this computer**.
