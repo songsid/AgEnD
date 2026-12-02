@@ -67,6 +67,8 @@ With the **Office** dashboard feature on for an agent (`office_access: true`, of
 - **Viewer options.** In **Display options**, hide names, levels or the minimap, or give an agent a name only you can see.
 - **Phone.** Office tools sit in one ⋯ sheet, zone buttons jump to a zone at full size, and offline members are dimmed with a power-off mark.
 
+For an office with zones, enable bedtime in **Display options** to let idle characters use available beds from midnight to 06:00 in the viewer’s local time. This preference affects the scene on this device; the agents keep their normal work schedules.
+
 ## Rolling back
 
 Offices, layouts and packs carry over an upgrade. On a rollback to 2.3.5, WebP packs go dormant until you update again. On a rollback to 2.3.1 every office still shows, without its Edit layout changes; keep a copy of `web-offices.json` first if the layouts matter. See [Upgrading and rolling back](https://github.com/songsid/AgEnD/blob/main/docs/office.md#upgrading-and-rolling-back).
