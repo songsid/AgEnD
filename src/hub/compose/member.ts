@@ -1,4 +1,4 @@
-import { HUB_SHARING_WAIT_CAPABILITY, sendSharingPolicyWait } from "../sharing-wait-model.js";
+import { HUB_SHARING_WAIT_CAPABILITY, type HubSharingWait } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
@@ -311,6 +311,11 @@ export function createMemberBinding(deps: {
       });
     },
   };
+}
+
+async function sendSharingPolicyWait(link: HubMemberLink, requestId: string, payload: HubSharingWait): Promise<void> {
+  if (link.current() && link.features.has(HUB_SHARING_WAIT_CAPABILITY))
+    await link.send({ v: 1, type: "sharing-policy.wait", requestId, linkEpoch: link.linkEpoch, payload });
 }
 
 /**
