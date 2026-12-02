@@ -294,6 +294,11 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     expect(asked.status).toBe(200);
     expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
     await hide(reader, first.id);
+    const messageId = asked.json.receipt.messageId, answerId = randomUUID(), text = "Here is the reply.";
+    const lease = await rig.http.receive(rig.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer", answer: { answerId, contentDigest: sha(text) } }, link), link);
+    await rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest: sha(text), releaseLease: lease.payload.lease }, link), link);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    await hide(reader, first.id);
     expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id).toBe(room);
     expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
     const revoke = (id: string) => rig.call(owner, "DELETE", `/hub/v1/grants/${id}?revision=1`);
@@ -302,7 +307,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     expect((await hide(reader, first.id)).status).toBe(200);
     expect((await hide(reader, first.id)).status).toBe(200);
     for (const path of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
-      expect((await rig.call(reader, "GET", path)).json.rooms).toEqual([]);
+      expect((await rig.call(reader, "GET", path)).json).toMatchObject({ rooms: [], hasRemovedChat: true });
     }
     expect(rig.db.prepare("SELECT room_id FROM hub_messages WHERE id=?").get(asked.json.id)).toEqual({ room_id: room });
     const next = await grant();

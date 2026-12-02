@@ -88,6 +88,59 @@ const opensFirst = async (list: (rooms: any[]) => any[]) => {
 const at = (rooms: any[], id: string, lastAt: number) => rooms.map((r) => (r.id === id ? { ...r, lastAt } : r));
 const latest = (rooms: any[]) => Math.max(...rooms.filter((r) => !r.assistant).map((r) => r.lastAt));
 
+it.each(["en", "zh-TW"])("the hidden assistant alone leaves the phone launcher available (%s)", async lang => {
+  i18n.setLang(lang, {store: false});
+  const { pg, restore } = await hubAt("/ui/hub", { list: rooms => rooms.filter(r => r.assistant).map(r => ({ ...r, hiddenFromList: true })) });
+  try {
+    await until(() => pg.root.querySelector('[data-launch="removed"]'));
+    expect(pg.root.querySelector(".hub-home.is-launch")).toBeTruthy();
+    expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeNull();
+    expect(pg.root.querySelector('[data-launch="removed"]')?.textContent).toContain(lang === "en" ? "New chat" : "新對話");
+    expect(rows(pg)).toHaveLength(1);
+  } finally { restore(); }
+});
+
+it.each(["direct", "assistant"])("restoring a %s chat waits for a post-write list snapshot", async kind => {
+  const askable = [{ exposure: { id: "exp-hidden", displayName: "Hidden agent" }, grant: { id: "fresh" } }];
+  const roomId = kind === "assistant" ? "room-assistant" : "room-helper";
+  let restored = false;
+  const { pg, restore } = await hubAt("/ui/hub?view=new", {
+    askable: kind === "assistant" ? [] : askable,
+    list: rooms => rooms.filter(r => r.id === roomId && (restored || r.assistant)).map(r => ({ ...r, hiddenFromList: !restored })),
+  });
+  let release!: () => void;
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const fetch = g.fetch;
+  let reads = 0;
+  try {
+    await until(() => rows(pg).length === 1);
+    g.fetch = async (url: string, init?: any) => {
+      const path = new URL(url, "http://localhost").pathname;
+      if (path === "/hub/v1/rooms" && (!init?.method || init.method === "GET")) {
+        const response = await fetch(url, init), body = await response.json();
+        if (++reads === 1) await barrier;
+        return { ...response, json: async () => body };
+      }
+      if ((init?.method === "POST" && path === "/hub/v1/rooms") || (init?.method === "PATCH" && path.endsWith(roomId))) {
+        restored = true;
+        return { ok: true, status: 200, json: async () => ({ room: { id: roomId } }) };
+      }
+      return fetch(url, init);
+    };
+    const oldRead = hubPanel.refreshRooms();
+    await until(() => reads === 1);
+    fire(pg.root.querySelector(".hub-launch-row") as any, "click");
+    await until(() => restored);
+    expect(restored).toBe(true);
+    release();
+    await oldRead;
+    await until(() => pg.root.querySelector(".hub-room-page"));
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(pg.root.querySelector(`[data-room="${roomId}"]`)).toBeTruthy();
+    expect(pg.root.querySelector(".hub-room-page")).toBeTruthy();
+  } finally { release(); g.fetch = fetch; restore(); }
+});
+
 describe("M-3204: 對話 opens the most recent room or 1:1 chat by when it last moved, not by its preview text", () => {
   it("a member with only 1:1 chats gets the most recent one (the unused Hub assistant chat is not one)", async () => {
     const got = await opensFirst((rooms) => rooms.filter((r) => r.kind === "direct"));

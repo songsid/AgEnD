@@ -252,11 +252,12 @@ export class HubRoomsService {
     });
   }
   /** Internal projection carries its own short-lived proof to the synchronous quota renderer. */
-  async listAuthorized(ctx: HubRequestContext): Promise<{ rooms: readonly HubRoomListItem[]; grantProof: HubGrantSubjectProof }> {
+  async listAuthorized(ctx: HubRequestContext): Promise<{ rooms: readonly HubRoomListItem[]; hasRemovedChat: boolean; grantProof: HubGrantSubjectProof }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker), context = this.core.groupContext(ctx);
     const askerPermit = await this.core.groupAsker(asker, context);
     const proofs = new Map<string, HubOperationPermit | null>();
     const selected = new Map<string, HubRoomListItem>();
+    let hasRemovedChat = false;
     const openExposures = new Set<string>();
     const pages: HubGrantSubjectProof[] = [];
     // Active rooms sort first. Project authority before folding archived duplicates, and keep
@@ -284,7 +285,7 @@ export class HubRoomsService {
             if (grant && grantSubjectApplies(grantOf(grant), asker, subject)) openExposures.add(fresh.exposure_id);
             else fresh.state = "held";
           }
-          if (fresh.hidden) continue;
+          if (fresh.hidden) { hasRemovedChat = true; continue; }
           selected.set(fresh.id, this.roomListItem(fresh, fresh.state === "active" ? this.featuresOf(fresh.fleet_id) : []));
           if (selected.size === 100) break;
         }
@@ -299,7 +300,7 @@ export class HubRoomsService {
       assertSelectionCurrent() { for (const p of pages) p.assertSelectionCurrent(); },
     };
     grantProof.assertCurrent();
-    return { rooms: [...selected.values()], grantProof };
+    return { rooms: [...selected.values()], hasRemovedChat, grantProof };
   }
 
   /**

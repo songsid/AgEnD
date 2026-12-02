@@ -87,6 +87,14 @@ it("keeps the assistant removal personal, across reloads, until a new message or
   expect((await setHidden(w.a, false)).status).toBe(200);
   expect(await list(w.a)).not.toHaveProperty("hiddenFromList");
   await setHidden(w.a, true);
-  expect((await r!.call(w.a, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Hello again", mentions: [], idempotencyKey: randomUUID() })).status).toBe(200);
-  expect(await list(w.a)).not.toHaveProperty("hiddenFromList");
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  r!.httpDeps.roomAssistant!.ask = async () => { await waiting; return { text: "Reply after removal" }; };
+  try {
+    expect((await r!.call(w.a, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Hello again", mentions: [], idempotencyKey: randomUUID() })).status).toBe(200);
+    expect(await list(w.a)).not.toHaveProperty("hiddenFromList");
+    await setHidden(w.a, true);
+    expect(await list(w.a)).toHaveProperty("hiddenFromList", true);
+  } finally { release(); }
+  await vi.waitFor(async () => expect(await list(w.a)).not.toHaveProperty("hiddenFromList"));
 });

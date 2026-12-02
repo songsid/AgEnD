@@ -936,11 +936,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (path === "/hub/v1/rooms") {
       if (method === "GET") { signedIn(); const view = await guard(() => rooms.listAuthorized(ctx));
         // Cached clients draw every row as a direct agent conversation. New roomList() opts into group rows.
-        if (query.get("v") !== "2") return send(res, 200, { rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
+        if (query.get("v") !== "2") return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
         const groups = await guard(() => groupRooms.list(ctx));
         const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
         const ownerRequests = roomAgentRequests && query.get("ownerRequests") === "1" ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;
-        return send(res, 200, { ...groups, invitations: (pending?.invitations.length ?? 0) + ownerRequests, rooms: [...groups.rooms, ...view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof) }))] }); }
+        return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), ...groups, invitations: (pending?.invitations.length ?? 0) + ownerRequests, rooms: [...groups.rooms, ...view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof) }))] }); }
       if (method === "POST") {
         csrf(); const b = await body();
         if (b.exposureId === undefined) return send(res, 200, await guard(() => groupRooms.create(ctx, b)));
@@ -963,8 +963,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         }
         if (method === "PATCH") {
           csrf(); const b = await body();
-          if (Object.keys(b).length === 1 && typeof b.assistantChatHidden === "boolean") {
-            await guard(() => groupRooms.setAssistantChatHidden(ctx, roomId, b.assistantChatHidden));
+          const hidden = b.assistantChatHidden;
+          if (Object.keys(b).length === 1 && typeof hidden === "boolean") {
+            await guard(() => groupRooms.setAssistantChatHidden(ctx, roomId, hidden));
             return send(res,200,{ok:true});
           }
           return send(res, 200, await guard(() => groupRooms.patch(ctx, roomId, b)));
