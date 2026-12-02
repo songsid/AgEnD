@@ -79,6 +79,16 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
  if(!hub)return {kind:"ordinary",tool,args,context};
  return hubOperation(context,tool,args,read,locale);
 }
+/** Additional restriction for an administrator-defined sharing policy, scoped to the
+ * daemon-owned Hub input. The ordinary Hub route still verifies and delivers the result. */
+export function assertSharingPolicyAnswer(correlationId: string, tool: string, args: Record<string, unknown>): void {
+ const call = expandCompositeCall(tool, args);
+ if ("error" in call || call.name !== "report_result") throw new RequestContextPolicyError("settings");
+ if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
+ if (call.args.target_instance !== "agend-hub" || call.args.correlation_id !== correlationId) {
+  throw new RequestContextPolicyError("audience");
+ }
+}
 function hubOperation(context:RequestContextV1,tool:string,args:Record<string,unknown>,read:boolean,locale:Locale):RequestContextOperationPermit {
  const refuse=(code:RequestContextPolicyCode):never=>{throw new RequestContextPolicyError(code,locale);};
  if(!("platform"in context.initiatingActor)||context.initiatingActor.platform!=="hub")return refuse("uncovered");

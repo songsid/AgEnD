@@ -1,3 +1,4 @@
+import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
 import {requestHubQuestionMatches} from "../request-hub-output.js";
 import {freezeHubRequestSnapshot,type HubRequestSnapshotV1} from "../request-hub-context.js";
 import type { HubHeldCloseOutcome } from "./question-close-model.js";
@@ -81,6 +82,9 @@ export interface HubRepresentativeLink {
 export interface HubRepresentativeDelivery {
   agent: string; correlationId: string; text: string;
   contactLimit?: boolean;
+  /** Identity from the member dispatch journal, never from the question body. */
+  ownerDecisionVersion?: number;
+  sharingConsent?: Readonly<{ exposureId: string; consentId: string }>;
   /** Original question prefix for the existing reply guard reminder, never a routing proof. */
   replyQuestionBeginning?: string;
   /** G: immutable accepted identity only; never a live turn or permission. */
@@ -99,6 +103,7 @@ export interface HubRepresentativeDelivery {
   stillCurrent(): boolean;
 }
 export interface HubRepresentativeOptions {
+  ownerGate?: OwnerQuestionGate;
   hubId?:string;
   db: Database.Database;
   journal: HubMemberJournal;
@@ -273,7 +278,9 @@ export class HubRepresentativeExecution {
   pump(): void {
     if (this.closed || !this.recovered || !this.options.link() || this.options.updateHeld?.()) return;
     let rows: Row[];
-    try { rows = this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state='queued' ORDER BY at LIMIT 64").all() as Row[]; }
+    try { rows = this.options.db.prepare(this.options.ownerGate
+      ? "SELECT * FROM hub_representative_questions q WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM hub_owner_questions w WHERE w.scope='direct' AND w.message_id=q.message_id AND w.outcome='waiting' AND w.expires_at>?) ORDER BY at LIMIT 64"
+      : "SELECT * FROM hub_representative_questions WHERE state='queued' ORDER BY at LIMIT 64").all(...(this.options.ownerGate ? [this.now()] : [])) as Row[]; }
     catch (err) { this.options.log("warn", "Hub question queue could not be read", { err: String(err) }); return; }
     for (const row of rows) {
       if (this.running.has(row.id) || this.retries.get(row.id)?.timer) continue;   // M-3632: still waiting to ask again
@@ -298,6 +305,8 @@ export class HubRepresentativeExecution {
   private async dispatch(row: Row): Promise<void> {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
+    const gate = this.options.ownerGate?.inspect({ scope: "direct", agent: row.agent, messageId: row.message_id, consentId: row.consent_id, exposureId: row.exposure_id, since: row.at });
+    if (gate?.outcome === "waiting") return;
     const cid = `hub-${randomUUID()}`;
     if (!this.setState(row, "dispatching", ["queued"], { cid })) return;
     const question = this.question(row);
@@ -312,6 +321,10 @@ export class HubRepresentativeExecution {
       destination:{agent:row.agent,exposureId:row.exposure_id,incarnation:sha256(JSON.stringify([row.token,null]))},questionSha256:row.digest});}catch{/* no accepted capture */}
 
     this.options.directRooms?.remember(row.message_id,e.roomId,row.exposure_id,row.token);
+    if (gate && gate.outcome !== "allow") {
+      if (await this.beforeInput(row)) await this.report({ caller: row.agent, correlationId: cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.currentFor(row) });
+      return;
+    }
     // A question's files come whole into the agent's inbox before the hand-off; a failure holds it (never a resend).
     let fileLines: string[] = [];
     if (question.attachments?.length) {
@@ -346,7 +359,7 @@ export class HubRepresentativeExecution {
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
       handed = await this.options.deliver({
-        agent: row.agent, correlationId: cid, text, replyQuestionBeginning: question.text.slice(0,320),
+        agent: row.agent, correlationId: cid, text, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: row.exposure_id, consentId: row.consent_id }, replyQuestionBeginning: question.text.slice(0,320),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         contactLimit: this.options.localExposure(row.exposure_id)?.contactLimit !== false,
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
@@ -627,6 +640,13 @@ export class HubRepresentativeExecution {
   }
   hasOpenQuestion(agent:string):boolean {
     return !this.closed && !!this.options.db.prepare("SELECT 1 FROM hub_representative_questions WHERE agent=? AND state IN ('input','delivered','answering') LIMIT 1").get(agent);
+  }
+  ownerQuestionDetails(id: string) {
+    const row = this.row("message_id", id);
+    if (!row || row.state !== "queued" || !this.currentFor(row)) return null;
+    const question = this.question(row);
+    return { agent: row.agent, exposureId: row.exposure_id, consentId: row.consent_id, text: question.text,
+      asker: this.options.askerName?.(id) ?? personKeyString(question.identity.asker) };
   }
   attentionItems(): HubExecutionAttentionInput[] {
     const rows = this.options.db.prepare(`SELECT * FROM hub_representative_questions WHERE state='held' ORDER BY at DESC LIMIT ${HELD_MAX}`).all() as Row[];

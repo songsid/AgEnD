@@ -1,3 +1,4 @@
+import { ownerQuestionFinalText, type OwnerQuestionGate } from "./owner-question-decision.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import { RoomReactionAcks } from "./room-reaction-acks.js";
 import {requestHubQuestionMatches} from "../../request-hub-output.js";
@@ -61,6 +62,7 @@ export interface RoomAskLink {
   contextInput?(value: HubRoomContextInput): Promise<HubRoomContextInputResult>;
 }
 export interface RoomAskOptions {
+  ownerGate?: OwnerQuestionGate;
   hubId?:string;
   db: Database.Database;
   /** Optional separately encrypted provenance; never changes the strict legacy row. */
@@ -106,7 +108,7 @@ const askSchema = z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uu
 const savedSchema = z.strictObject({ ask: askSchema,
   local: z.strictObject({ agent: z.string().min(1), consentId: z.string().min(1), revision: epoch, token: z.string().min(1) }),
   cid: z.string().regex(/^hub-room-[a-f0-9-]{36}$/),
-  inputAt:epoch.optional(),owed:z.strictObject({lastTurn:z.string().max(256),phase:z.union([z.literal(1),z.literal(2)]),reminderInput:z.literal(true).optional(),markerId:uuid.optional(),markerAcked:z.literal(true).optional()}).optional(),
+  acceptedAt:epoch.optional(), inputAt:epoch.optional(),owed:z.strictObject({lastTurn:z.string().max(256),phase:z.union([z.literal(1),z.literal(2)]),reminderInput:z.literal(true).optional(),markerId:uuid.optional(),markerAcked:z.literal(true).optional()}).optional(),
   generation: uuid.optional(), inputConfirmed: z.literal(true).optional(), contextAcked: z.literal(true).optional(),
   answer: z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), buttons: answerButtonsSchema.optional(),
     attachments: z.array(attachmentRefSchema).min(1).max(10).optional() }).optional(),
@@ -287,7 +289,7 @@ export class HubRoomAskAdapter {
     if (ask.contextState && (!generation || ask.contextState.generation!==generation || !source.contextState || !source.contextInput)) throw new HubProtocolError("stale");
     const pending = this.options.db.prepare("SELECT count(*) AS n FROM hub_room_asks WHERE state NOT IN ('acked','held')").get() as { n: number };
     if (pending.n >= 4096) throw new HubProtocolError("backpressure");
-    const saved:Saved={ ask, local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
+    const saved:Saved={ ask, acceptedAt: this.options.now?.() ?? Date.now(), local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
     if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,false);
     this.save(ask.messageId,"queued",saved);
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
@@ -305,6 +307,13 @@ export class HubRoomAskAdapter {
     if (!row || row.state !== "queued" || !source || !this.usable(source) || this.options.updateHeld?.()) return;
     const saved = this.read(row);
     if (!this.current(saved)||!this.provenanceReady(saved)) return;
+    const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, since: saved.acceptedAt ?? this.options.now?.() ?? Date.now() });
+    if (gate?.outcome === "waiting") return;
+    if (gate && gate.outcome !== "allow") {
+      this.save(id, "input", saved);
+      await this.report({ caller: saved.local.agent, correlationId: saved.cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.current(saved) && this.usable(source) });
+      return;
+    }
     this.save(id, "dispatching", saved);
     const current = () => this.usable(source) && this.admitted.get(id) === source && this.current(saved) && this.provenanceReady(saved);
     try {
@@ -325,7 +334,7 @@ export class HubRoomAskAdapter {
       let acceptedHubRequest:HubRequestSnapshotV1|undefined;
       if(verifiedHubAsker)try{const accepted=this.accepted(saved);acceptedHubRequest=freezeHubRequestSnapshot({version:1,kind:"room",messageId:id,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,
         actor:{...verifiedHubAsker,platform:"hub"},destination:accepted.destination,questionSha256:accepted.journalDigest});}catch{/* no schema-compatible accepted capture */}
-      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false, replyQuestionBeginning:saved.ask.text.slice(0,320),
+      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: saved.ask.exposureId, consentId: saved.local.consentId }, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false, replyQuestionBeginning:saved.ask.text.slice(0,320),
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
@@ -350,6 +359,16 @@ export class HubRoomAskAdapter {
       else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
     } finally { this.admitted.delete(id); }
   }
+  ownerQuestionDetails(id: string) {
+    const row = this.row(id);
+    if (!row || row.state !== "queued") return null;
+    const saved = this.read(row);
+    if (!this.current(saved) || !this.provenanceReady(saved)) return null;
+    const asker = this.verifiedAsker(id, this.accepted(saved).destination);
+    return { agent: saved.local.agent, exposureId: saved.ask.exposureId, consentId: saved.local.consentId,
+      asker: asker?.displayName ?? asker?.id ?? saved.ask.asker.name, text: saved.ask.text };
+  }
+  wakeOwnerQuestion(id: string): void { if (this.admitted.has(id)) this.kick(id); }
   async settled(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()]); }
   private ensureContext(link: RoomAskLink, exposureId: string, agent: string, generation: string): Promise<boolean> {
     if (!this.usable(link) || !link.features?.has(HUB_ROOM_CONTEXT_CAPABILITY) || !link.contextState || this.options.generation?.(agent)!==generation) return Promise.resolve(false);

@@ -88,6 +88,19 @@ describe("isHubQuestionMeta", () => {
 });
 
 describe("a Hub question is a turn of its own (M-3660)", () => {
+  it("restores the saved-policy restriction for the same Hub turn until the idle edge", async () => {
+    const { d, root, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`;
+    setQuiet(true);
+    d.pushChannelMessage("Hub question", { ...hub(cid), hub_sharing_policy: "answer-only" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(d.hubAnswerTurn).toMatchObject({ correlationId: cid, answerOnly: true });
+    const resumed = rig({ root });
+    expect(resumed.d.hubAnswerTurn).toMatchObject({ correlationId: cid, answerOnly: true, restored: true });
+    resumed.d.noteTurnEdge("idle");
+    expect(resumed.d.hubAnswerTurn).toBeNull();
+  });
+
   it("into a busy Claude pane it is never handed to the native queue: it waits for idle, then the turn's window opens just before its write", async () => {
     const { d, events, hub, human, setQuiet } = rig();
     // Baseline: an ordinary message into the same busy pane is handed into the running turn at once.

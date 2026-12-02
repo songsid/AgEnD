@@ -119,6 +119,25 @@ describe("beforeInput in the delivery facade", () => {
     fm.stormWindow.shutdown();
   });
 
+  it("snapshots the local sharing policy separately for each Hub question", async () => {
+    const { fm } = manager();
+    try {
+      (fm as any).fleetConfig = { instances: { worker: { backend: "claude-code" } } };
+      const deliver = vi.spyOn(fm, "deliverToInstance").mockResolvedValue(true);
+      const sharingConsent = { exposureId: "exposure", consentId: "local-consent" };
+      const input = { sharingConsent, agent: "worker", text: "Question", stillCurrent: () => true, beforeInput: async () => true };
+      for (const [version, text] of [[1, "只談進度。"], [2, "Share the release date."]] as const) {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...sharingConsent, legacy: false, policy: { level: 2, version, text } }) };
+        await (fm as any).deliverHubQuestion({ ...input, correlationId: "hub-" + version });
+      }
+      expect(deliver.mock.calls.map(call => call[1].content)).toEqual([
+        "[Sharing policy · level 2 · v1]\n只談進度。\n[End sharing policy]\n\nQuestion",
+        "[Sharing policy · level 2 · v2]\nShare the release date.\n[End sharing policy]\n\nQuestion",
+      ]);
+      expect(deliver.mock.calls[1][1].meta).toMatchObject({hub_sharing_policy: "answer-only"});
+    } finally { fm.stormWindow.shutdown(); }
+  });
+
   it("#3147 review: the lifecycle token is durable across restarts and never revives after replacement or A→B→A", () => {
     const home = mkdtempSync(join(tmpdir(), "agend-hub-token-"));
     try {

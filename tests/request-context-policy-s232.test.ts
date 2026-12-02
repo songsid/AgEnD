@@ -3,7 +3,7 @@ import {randomUUID} from "node:crypto";
 import {expect,it,vi} from "vitest";
 import {FleetManager} from "../src/fleet-manager.js";
 import {captureRequestContextCall,type RequestContextCallAdmission} from "../src/request-context-call.js";
-import {assertRequestContextOperation,assertRequestHubContactImage,REQUEST_CONTEXT_POLICY_COPY,RequestContextPolicyError} from "../src/request-context-policy.js";
+import {assertSharingPolicyAnswer,assertRequestContextOperation,assertRequestHubContactImage,REQUEST_CONTEXT_POLICY_COPY,RequestContextPolicyError} from "../src/request-context-policy.js";
 import {requestContextDigest} from "../src/request-context-store.js";
 import type {RequestContextV1} from "../src/request-context-protocol.js";
 function fixture(ingress:RequestContextV1["ingress"]="hub",audience:"hub"|"room"="hub"){
@@ -97,4 +97,16 @@ it("unknown Hub recovery cannot use a read classification to borrow a room-histo
  const f=fixture("hub","room"),context={...f.context,initiatingActor:{kind:"unknown"as const,reason:"unproved-recovery"as const},sourceAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId},returnAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId}};
  const lease=captureRequestContextCall({...f.admission.lease.snapshot,context},()=>true);
  for(const room of [f.room,randomUUID()])expect(()=>assertRequestContextOperation({instance:"demo-source",tool:"hub_room_history",args:{room},admission:{coverage:"covered",lease}},"en")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.room);
+});
+
+it("a policy-bound answer can report only to the original Hub question", () => {
+ const cid = "hub-room-demo";
+ const route = { target_instance: "agend-hub", correlation_id: cid };
+ expect(() => assertSharingPolicyAnswer(cid, "report_result", route)).not.toThrow();
+ for (const args of [{ ...route, correlation_id: "hub-other" }, { ...route, target_instance: "general" }, { ...route, forwards: ["receipt"] }]) {
+  expect(() => assertSharingPolicyAnswer(cid, "report_result", args)).toThrow();
+ }
+ for (const tool of ["reply", "task", "create_schedule", "send_to_instance", "hub_offer_policy"]) {
+  expect(() => assertSharingPolicyAnswer(cid, tool, route)).toThrow();
+ }
 });

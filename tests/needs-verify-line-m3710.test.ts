@@ -60,6 +60,21 @@ describe("the web handler: who gets the line", () => {
       ...(gateway ? { exposureId: "e".repeat(32) } : {}) } as never).sessionId;
     return { c, session };
   }
+  it("reveals the private Hub question only to a currently verified policy admin", async () => {
+    const { c, session } = ctx({ actor: true });
+    const item = { id: "hub-owner:decision", reason: "hub_owner_question", type: "hub",
+      ownerQuestion: { asker: "Sample member", text: "Private sample question" } };
+    c.ownerQuestionNeeds = vi.fn(() => [item]);
+    c.hubPolicyAdminActor = vi.fn(() => null);
+    const admin = session("admin");
+    expect(await poll(c, admin)).not.toContainEqual(item);
+    c.hubPolicyAdminActor = c.contactActor;
+    expect(await poll(c, session("read"))).not.toContainEqual(item);
+    expect(c.ownerQuestionNeeds).not.toHaveBeenCalled();
+    expect(await poll(c, admin)).toContainEqual(item);
+    c.hubPolicyAdminActor = () => null;
+    expect(await poll(c, admin)).not.toContainEqual(item);
+  });
   const verifyLine = (needs: any[]) => needs.filter((i) => i.reason === "contact_verify_needed");
   it("an admin session with no verified person: one line with the count only — no ticket, no id, no names", async () => {
     const { c, session } = ctx();

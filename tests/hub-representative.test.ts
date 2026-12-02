@@ -1,3 +1,4 @@
+import { OWNER_QUESTION_MIGRATION, OwnerQuestionDecisions } from "../src/hub/member/owner-question-decision.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import {RequestContextInputDeferred} from "../src/request-context-turns.js";
@@ -46,7 +47,7 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { ownerDecision?: boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
@@ -100,7 +101,13 @@ function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepre
   let onDeliver: (() => void) | null = null;
   let failAudit: string | null = null;
   let exchangeMode: "ok" | "reject" | "bad-ack" = "ok";
+  const decisions = new OwnerQuestionDecisions(db, () => now);
+  if (opts.ownerDecision) OWNER_QUESTION_MIGRATION.up(db);
   const rep = new HubRepresentativeExecution({
+    ...(opts.ownerDecision ? { ownerGate: { inspect(input) {
+      const decision = decisions.open({ ...input, policyVersion: 2 }, input.since)!;
+      return { outcome: decision.outcome, policyVersion: 2 };
+    } } } : {}),
     db,hubId:profile.hub.hubId,
     get journal() { return journal; },
     binding: () => ({ fleetId: profile.fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => live }),
@@ -138,11 +145,34 @@ function fixture(opts: { wireReceipts?:boolean; beforeDelivery?: (input:HubRepre
   const publish = () => db.transaction(() => rep.readinessCandidate({ ...local, exposure: { ...local.exposure, state: "withdrawn" } })).immediate();
   const stage = (id: string) => (JSON.parse((db.prepare("SELECT value FROM hub_member_messages WHERE message_id=?").get(id) as { value: string }).value) as { stage: string }).stage;
   const state = (id: string) => (db.prepare("SELECT state, reason FROM hub_representative_questions WHERE message_id=?").get(id) as { state: string; reason: string | null } | undefined);
-  return { puts, db, rep, admission, journal, options, profile, question, publish, authorize, deliveries, handed, frames, audit, stage, state, local, link,
+  return { decisions, puts, db, rep, admission, journal, options, profile, question, publish, authorize, deliveries, handed, frames, audit, stage, state, local, link,
     setToken: (t: string | null) => { token = t; }, withdraw: () => { current = null; }, stop: () => { live = false; }, offline: () => { online = null; }, online: () => { online = link; },
     setHandOff: (v: boolean) => { handOff = v; }, whileWaiting: (fn: () => void) => { onDeliver = fn; },
     failAuditOf: (action: string | null) => { failAudit = action; }, exchange: (mode: "ok" | "reject" | "bad-ack") => { exchangeMode = mode; } };
 }
+
+describe("owner approval before a direct Hub turn", () => {
+  it.each(["allow", "decline"] as const)("waits for the owner's %s decision before delivery", async action => {
+    const f = fixture({ ownerDecision: true });
+    f.publish();
+    const q = f.question();
+    await f.admission.admit(q);
+    await until(() => f.decisions.waiting().length === 1, "owner item");
+    const [item] = f.decisions.waiting();
+    expect(f.rep.ownerQuestionDetails(item!.messageId)?.text).toBe(q.text);
+    expect(f.deliveries).toEqual([]);
+    expect(f.frames.some(frame => frame.type === "answer")).toBe(false);
+    expect(f.decisions.decide(item!.id, item!, action, () => {})).toBe(true);
+    f.rep.pump();
+    if (action === "allow") {
+      await until(() => f.handed.length === 1, "owner-approved handoff");
+      expect(f.deliveries[0]?.ownerDecisionVersion).toEqual(2);
+    } else {
+      await until(() => f.frames.some(frame => frame.type === "answer"), "fixed decline");
+      expect(f.deliveries).toEqual([]);
+    }
+  });
+});
 
 describe("M-3632 a Hub that could not answer before input", () => {
   afterEach(() => { vi.useRealTimers(); });
