@@ -197,7 +197,7 @@ describe("Hub catalog mirror and grants (S3b)", () => {
     await rig.signIn("bea");
     expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 2, login: "bea", days: 1 })).status).toBe(409);
     expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bea", days: 400 })).status).toBe(400);
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "olivia", days: 1 })).status).toBe(404);
+    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "olivia", days: 1 })).status).toBe(200);   // the owner may allow themselves (#4723)
     expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bea", days: 1 })).status).toBe(200);
   });
 
