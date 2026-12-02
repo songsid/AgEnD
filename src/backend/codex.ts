@@ -42,7 +42,7 @@ import { appendWithMarker, removeMarker } from "./marker-utils.js";
 import { CODEX_PROJECT_DOC_MAX_BYTES } from "../instruction-file-sizes.js";
 import { type CodexResumePlan, type ExactCwdSession, checkResumeId, codexSiblingState, codexStateDbAbsent, codexThreadRowExists, cwdRolloutsProvenAbsent, findExactCwdCodexSession, planCodexResume, newestResumableRollout } from "./codex-session-lookup.js";
 import { t } from "../locale.js";
-import { snapshotCodexQuotaHistory, snapshotCodexSessionQuotaHistory } from "./codex-quota-history.js";
+import { snapshotCodexQuotaHistory, selectedCodexRolloutPath } from "./codex-quota-history.js";
 import { quotaLine, quotaLowLine, quotaPausedLine } from "../quota-notice.js";
 import { parse as parseToml } from "smol-toml";
 import { codexPrecaution } from "./codex-precaution.js";
@@ -1815,6 +1815,11 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   private authorizedTrust: { cwd: string; root: string } | null = null;
   /** Set by buildCommand when the resume plan fell back; read once by the daemon. */
   private launchWarning: string | null = null;
+  private resumedRollout: { path: string; id: string } | null = null;
+  codexTranscriptLocation() {
+    return { sessionsDir: join(this.isolatedCodexHome, "sessions"), resumed: this.resumedRollout };
+  }
+
   private quotaReplay: ReturnType<typeof snapshotCodexQuotaHistory> = null;
   quotaReplayHistory(): ReturnType<typeof snapshotCodexQuotaHistory> { return this.quotaReplay; }
   /** Set by writeConfig when the status_line could not be made verifiable (#931). */
@@ -1945,6 +1950,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }
 
   buildCommand(config: CliBackendConfig): string {
+    this.resumedRollout = null;
     this.lastKnownModel = config.model?.trim() || null;
     this.credentialProfile = this.readProfile(config);
     // #2886: `--full-auto` is gone from codex (no supported version, 0.155 on, accepts it: the instance never started);
@@ -1971,6 +1977,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
       const check = checkResumeId(join(this.isolatedCodexHome, "sessions"), config.workingDirectory, retainedGeneral);
       if (!check.ok) throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed"));
       this.lastLaunchResumes = true;
+      this.resumedRollout = check.rollout;
       this.quotaReplay = snapshotCodexQuotaHistory(check.rollout.path);
       cmd = `${this.binaryPath} resume ${shellQuote(retainedGeneral)} ${approvalFlag}`;
     } else if (config.skipResume) {
@@ -1978,6 +1985,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     } else {
       const resumeBy = (id: string, why: string, bytes: number | null, path: string): string => {
         this.lastLaunchResumes = true;
+        this.resumedRollout = { path, id };
         this.quotaReplay = snapshotCodexQuotaHistory(path);
         this.writeResumeAttempt(id);
         const large = bytes !== null && bytes > CODEX_RESUME_LARGE_BYTES ? ` ${t("codex.resume_large", String(Math.round(bytes / (1024 * 1024))))}` : "";
@@ -2547,7 +2555,9 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     const plan = this.planResume(config);
     this.lastLaunchResumes = plan.mode === "resume" || plan.mode === "last";
     if (plan.mode === "resume") {
-      this.quotaReplay = snapshotCodexSessionQuotaHistory(this.stateDbPath(), config.workingDirectory, plan.id);
+      const path = selectedCodexRolloutPath(this.stateDbPath(), config.workingDirectory, plan.id);
+      this.resumedRollout = path ? { path, id: plan.id } : null;
+      this.quotaReplay = path ? snapshotCodexQuotaHistory(path) : null;
       return `${this.binaryPath} resume ${shellQuote(plan.id)} ${approvalFlag}`;
     }
     if (plan.mode === "last") {

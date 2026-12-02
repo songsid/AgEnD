@@ -11,6 +11,10 @@ export type InstanceState = "idle" | "working" | "stuck";
 
 /** Interaction metadata is presentation only; execution/lifecycle gates remain three-valued. */
 export type InteractionKind = "permission" | "dangerous_command" | "login" | "dialog" | "kiro_choice" | "suspected_terminal_input" | "safety_review";
+export interface CodexTranscriptLocation {
+  sessionsDir: string;
+  resumed: { path: string; id: string } | null;
+}
 export interface InteractionOwner {
   bootId: string;
   spawnGeneration: number;
@@ -900,6 +904,7 @@ export interface CliBackend {
   launchMayShowInputTransient?(): boolean;
 
   /** Positive pre-launch quota history, read only from the exact conversation being resumed. */
+  codexTranscriptLocation?(): CodexTranscriptLocation;
   quotaReplayHistory?(): { messages: readonly string[]; current(): boolean } | null;
   /** Grok wake: the command explicitly resumes the preserved window's conversation. */
   resumesPreservedQuotaHistory?(): boolean;

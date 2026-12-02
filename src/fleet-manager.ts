@@ -12286,7 +12286,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for (const ch of this.classicChannels.getAll()) {
         const pending = this.pendingRuntimeIdentity(ch.instanceName);
         oldBackends.set(ch.instanceName, pending ? pending.backend || "claude-code" : this.classicChannels.getBackendByInstance(ch.instanceName, fleetBackend));
-        oldModels.set(ch.instanceName, pending ? pending.model : this.classicChannels.getModel(ch.channelId, ch.adapterId, fleetModel, fleetBackend));
+        const daemon = this.daemons.get(ch.instanceName);
+        oldModels.set(ch.instanceName, daemon?.launchedModel ? daemon.launchedModel()
+          : pending ? pending.model : this.classicChannels.getModel(ch.channelId, ch.adapterId, fleetModel, fleetBackend));
         oldAutoPause.set(ch.instanceName, this.classicChannels.getAutoPauseAfter(ch.channelId, ch.adapterId, this.fleetConfig?.defaults?.auto_pause_after));
         oldToolProgress.set(ch.instanceName, this.classicChannels.getToolProgress(ch.channelId, ch.adapterId, this.fleetConfig?.defaults?.tool_progress));
         oldReplyGuard.set(ch.instanceName, this.classicChannels.getReplyCompletionGuard(ch.channelId, ch.adapterId, this.fleetConfig?.defaults?.reply_completion_guard));
@@ -22983,6 +22985,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
         signIn: pauseReason === "auth" ? this.signInFor(name) : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
+        modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: this.daemons.get(name)?.usageHold?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
@@ -29686,7 +29689,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
     const classic = this.classicChannels?.getAll().find(ch => ch.instanceName === instanceName);
     if (classic) {
-      const classicModel = this.classicChannels?.getModel(
+      const daemon = this.daemons.get(instanceName);
+      const classicModel = daemon?.launchedModel ? daemon.launchedModel() : this.classicChannels?.getModel(
         classic.channelId,
         classic.adapterId,
         this.fleetConfig?.defaults?.model,
@@ -31869,7 +31873,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       tool_progress: toolProgress ?? "off",
       reply_completion_guard: replyCompletionGuard ?? true,
       ...(backend ? { backend } : {}),
-      ...(model ? { model } : {}),
+      // getModel already scoped both default layers to this backend; undefined selects the CLI default.
+      model,
       ...(classicIdentity?.effort ? { effort: classicIdentity.effort } : {}),
       ...(classicIdentity?.displayName ? { display_name: classicIdentity.displayName } : {}),
       ...(classicIdentity?.description ? { description: classicIdentity.description } : {}),

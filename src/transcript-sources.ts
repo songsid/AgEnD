@@ -1,3 +1,5 @@
+import type { CodexTranscriptLocation } from "./backend/types.js";
+import { codexProcessCwd, rolloutSessionMeta } from "./backend/codex-session-lookup.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 /**
  * Per-backend tool-event sources for the transcript monitor.
@@ -27,7 +29,7 @@ import { measureSyncWork } from "./sync-work-attribution.js";
  *     one found silently goes blind when the CLI starts a new session.
  */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { open as openFile, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -227,12 +229,15 @@ export class CodexRolloutSource implements TranscriptSource {
   private readonly index: RolloutIndex;
   /** #1510: the turn the records being read belong to (its `task_started`), carried across polls of one file. */
   private openTurnId = "";
+  private appliedModel?: string;
+  private pendingModelStatus: TranscriptRecordEvent[] = [];
 
   constructor(
     private workingDirectory: string,
     private sessionsDir = join(process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), "sessions"),
     _now = Date.now(),
     index?: RolloutIndex,
+    private readonly launchLocation?: () => CodexTranscriptLocation | undefined,
   ) {
     this.index = index ?? sharedRolloutIndex(sessionsDir);
     this.snapshotExistingFiles();
@@ -269,13 +274,15 @@ export class CodexRolloutSource implements TranscriptSource {
     this.skipping = false;
     this.pendingLong = null;
     this.openTurnId = "";
+    this.appliedModel = undefined;
+    this.pendingModelStatus = [];
     this.rejected.clear();
     this.accepted.clear();
     this.snapshotExistingFiles();
   }
 
   async checkpoint(): Promise<TranscriptCheckpoint | null> {
-    const active = await this.firstOwned(this.candidateFiles(true));
+    const active = await this.activeRollout(true);
     if (!active) return null;
     try {
       // A line boundary, not the size: a record being written now is read once complete (#1250).
@@ -287,7 +294,7 @@ export class CodexRolloutSource implements TranscriptSource {
         for (const line of await readLineRange(active.path, this.byteOffset, offset, (l) => l.includes('"event_msg"') || l.includes('"role":"user"'))) {
           let entry: Record<string, unknown>;
           try { entry = JSON.parse(line); } catch { continue; }
-          this.turnRecord(entry, this.pendingTurns);
+          this.turnRecord(entry, this.pendingTurns, this.pendingModelStatus);
         }
       }
       this.currentFile = active.path;
@@ -320,6 +327,7 @@ export class CodexRolloutSource implements TranscriptSource {
     this.openTurn = baseline?.kind === "start" ? baseline.turnId : null;
     if (this.openTurn) this.pendingTurns.push({ kind: "start", turnId: this.openTurn });
     this.turnKnown = known;
+    this.appliedModel = undefined;
     this.currentFile = path;
     this.byteOffset = offset;
     this.skipping = false;
@@ -333,15 +341,32 @@ export class CodexRolloutSource implements TranscriptSource {
    * ends it with task_complete (last_agent_message null after a provider error) or turn_aborted; a steer lands inside
    * the open turn as another user message.
    */
-  private turnRecord(entry: Record<string, unknown>, turns: TranscriptTurnEvent[]): boolean {
-    const state = { openTurnId: this.openTurnId, openTurn: this.openTurn, turnKnown: this.turnKnown };
-    const handled = codexTurnRecord(entry, state, turns);
+  private turnRecord(entry: Record<string, unknown>, turns: TranscriptTurnEvent[], records: TranscriptRecordEvent[]): boolean {
+    const state = { appliedModel: this.appliedModel, openTurnId: this.openTurnId, openTurn: this.openTurn, turnKnown: this.turnKnown };
+    const handled = codexTurnRecord(entry, state, turns, records);
+    this.appliedModel = state.appliedModel;
     this.openTurnId = state.openTurnId; this.openTurn = state.openTurn; this.turnKnown = state.turnKnown;
     return handled;
   }
 
+  private selectedRollout: { path: string; dev: number; ino: number } | null = null;
+
   private snapshotExistingFiles(): void {
     this.initialOffsets = new Map(this.candidateFiles(true).map(file => [file.path, file.size]));
+    this.selectedRollout = null;
+    const selected = this.launchLocation?.()?.resumed;
+    if (selected) {
+      const { path, id } = selected;
+      try {
+        const info = statSync(path);
+        const meta = rolloutSessionMeta(path);
+        if (info.isFile() && meta?.id.toLowerCase() === id.toLowerCase() && meta.source === "cli"
+            && meta.cwd === codexProcessCwd(this.workingDirectory) && meta.threadSource !== "subagent") {
+          this.selectedRollout = { path, dev: info.dev, ino: info.ino };
+          this.initialOffsets.set(path, info.size);
+        }
+      } catch { /* The selected file may already have disappeared. */ }
+    }
   }
 
   /**
@@ -357,6 +382,22 @@ export class CodexRolloutSource implements TranscriptSource {
    */
   private candidateFiles(fresh = false): readonly { path: string; mtimeMs: number; size: number }[] {
     return this.index.list(fresh);
+  }
+
+  private async activeRollout(fresh = false): Promise<{ path: string } | undefined> {
+    const files = this.candidateFiles(fresh);
+    const selected = this.selectedRollout;
+    if (!this.launchLocation?.()?.resumed) return this.firstOwned(files);
+    // A newly created main rollout takes over on /new. A pre-existing same-cwd
+    // thread cannot displace the exact thread selected by the resume command.
+    const next = await this.firstOwned(files.filter(file => !this.initialOffsets.has(file.path)));
+    if (next) return next;
+    if (!selected) return undefined;
+    try {
+      const info = await stat(selected.path);
+      if (info.dev === selected.dev && info.ino === selected.ino && info.isFile()) return selected;
+    } catch { /* Missing resume file is unknown. */ }
+    return undefined;
   }
 
   /** The first of `files` that is ours (in order), or undefined. Verdicts are cached, so a known file costs no read. */
@@ -404,8 +445,7 @@ export class CodexRolloutSource implements TranscriptSource {
   async poll(): Promise<TranscriptEvents> {
     // Re-resolve every poll: a restarted codex writes a NEW rollout, and
     // staying pinned to the old one goes silently blind (#528 trap 1).
-    const candidates = this.candidateFiles();
-    const active = await this.firstOwned(candidates);
+    const active = await this.activeRollout();
     // Cleared only by a real loss (none found, an adoption or read that failed) — never for the length of a poll's
     // await, when a capture reading following() would drop the veto mid-turn.
     if (!active) { this.lastPollFollowed = false; return EMPTY; }
@@ -443,6 +483,7 @@ export class CodexRolloutSource implements TranscriptSource {
     this.lastPollFollowed = true;
 
     const events = emptyEvents();
+    events.records = this.pendingModelStatus.splice(0);
     const turns: TranscriptTurnEvent[] = this.pendingTurns.splice(0);
     for (const record of records) {
       if ("long" in record) { codexLongHead(record.long.head, events); continue; }
@@ -453,7 +494,7 @@ export class CodexRolloutSource implements TranscriptSource {
       const p = entry.payload as Record<string, unknown> | undefined;
       if (!p) continue;
       for (const observation of codexFollowRecords(entry)) (events.records ??= []).push(["workspace_follow", observation]);
-      if (this.turnRecord(entry, turns)) continue;
+      if (this.turnRecord(entry, turns, events.records)) continue;
       if (entry.type !== "response_item") continue;
       codexToolRecord(entry, events);
     }
@@ -1163,9 +1204,10 @@ export function createTranscriptSource(
   storeHome?: string,
   /** kiro: the running launch's engine and owned conversation (#2598 B1), read at every poll. */
   kiroLaunch?: () => KiroTranscriptLaunch | null,
+  codexLaunch?: () => CodexTranscriptLocation | undefined,
 ): TranscriptSource | null {
   switch (backend) {
-    case "codex": return new CodexRolloutSource(workingDirectory);
+    case "codex": return new CodexRolloutSource(workingDirectory, codexLaunch?.()?.sessionsDir, undefined, undefined, codexLaunch);
     case "muse": return new MuseSessionSource(workingDirectory);
     // undefined keeps each parameter's own default; only the store moves.
     case "kiro-cli": return new KiroSessionSource(workingDirectory, undefined, undefined, kiroStoreDbPath(storeHome), undefined, kiroLaunch);

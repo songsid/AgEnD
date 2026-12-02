@@ -7,9 +7,10 @@ export type TranscriptRecordEvent =
   | ["tool_use", string, unknown] | ["tool_result", string, unknown]
   | ["assistant_text", string] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt"]
+  | ["codex_model_status", "unavailable" | "available", string | undefined]
   | ["workspace_follow", FollowObservation]
   | ["model_observation", ClaudeModelRecord, undefined, boolean];
-export interface CodexRecordState { openTurnId: string; openTurn: string | null; turnKnown: boolean }
+export interface CodexRecordState { appliedModel?: string; openTurnId: string; openTurn: string | null; turnKnown: boolean }
 const CODE_MODE_HOST_SPAWN_FAILED = /^failed to spawn code-mode host (\/[^\n]*)\/bin\/codex-code-mode-host: No such file or directory \(os error 2\)$/;
 
 /** The package root a rollout tool output reports a missing code-mode host under, or null. */
@@ -17,10 +18,19 @@ export function codexCodeModeHostMissingRoot(output: unknown): string | null {
   return typeof output === "string" ? CODE_MODE_HOST_SPAWN_FAILED.exec(output)?.[1] ?? null : null;
 }
 
-export function codexTurnRecord(entry: Record<string, unknown>, state: CodexRecordState, turns: TranscriptTurnEvent[]): boolean {
+export function codexTurnRecord(entry: Record<string, unknown>, state: CodexRecordState, turns: TranscriptTurnEvent[], records?: TranscriptRecordEvent[]): boolean {
     const p = entry.payload as Record<string, unknown> | undefined;
     if (!p) return false;
     if (entry.type === "event_msg") {
+      if (p.type === "thread_settings_applied") {
+        const model = (p.thread_settings as { model?: unknown } | undefined)?.model;
+        state.appliedModel = typeof model === "string" && /^[a-zA-Z0-9._:/-]{1,160}$/.test(model) ? model : undefined;
+      }
+      if (p.type === "task_complete") {
+        const info = (p.error as { codex_error_info?: unknown } | null)?.codex_error_info;
+        if (info === "model_not_found") records?.push(["codex_model_status", "unavailable", state.appliedModel]);
+        else if (!p.error && typeof p.last_agent_message === "string") records?.push(["codex_model_status", "available", state.appliedModel]);
+      }
       if (p.type === "task_started" && typeof p.turn_id === "string") {
         state.openTurnId = p.turn_id;
         state.openTurn = p.turn_id;
