@@ -144,7 +144,7 @@ import type { CpuProfile } from "./cpu-profile.js";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync, statSync, accessSync, realpathSync, lstatSync, constants as fsConstants, type Dirent, openSync, closeSync, fsyncSync } from "node:fs";
 import { HubContactWindows } from "./hub-contact-windows.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
-import { SharingPolicyAttention, type PolicyFallback, type PolicyOffer } from "./hub/member/sharing-policy-attention.js";
+import { SharingPolicyAttention, type PolicyOffer } from "./hub/member/sharing-policy-attention.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
@@ -2736,8 +2736,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubPolicyAttentionOf(): SharingPolicyAttention | null {
     if (this.shuttingDown) return null;
     if (this.hubPolicyAttention) return this.hubPolicyAttention;
-    // P2 (S-283) adds the offer and fallback reads; until it lands they read as none.
-    const p2 = this as unknown as { hubPolicyOfferFor?(agent: string): PolicyOffer | null; hubPolicyFallbackFor?(agent: string): PolicyFallback | null };
     const reminded = (): Set<string> => {
       if (this.hubPolicyReminded) return this.hubPolicyReminded;
       let list: unknown = [];
@@ -2755,8 +2753,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const reason = readPauseReason(this.getInstanceDir(agent));
         return reason === "auth" || reason === "stale_auth";
       },
-      offerFor: agent => p2.hubPolicyOfferFor?.(agent) ?? null,
-      fallbackFor: agent => p2.hubPolicyFallbackFor?.(agent) ?? null,
+      offerFor: agent => this.hubPolicyOfferFor(agent),
+      fallbackFor: agent => this.hubPolicyFallbackFor(agent),
       admitNotice: (agent, key, text) => {
         this.ensureDeliveryOutbox();
         this.deliveryOutbox?.admitSystemNotice(agent, key, text);
@@ -2793,9 +2791,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
   async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string }> {
-    const p2 = this as unknown as { saveHubPolicyFallback?(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): unknown };
-    if (!p2.saveHubPolicyFallback) return { status: 503, code: "unavailable" };
-    try { await p2.saveHubPolicyFallback(agent, id, level, actor); }
+    try { this.saveHubPolicyFallback(agent, id, level, actor); }
     catch (err) {
       const code = (err as Error)?.message;
       if (code === "verification-required" || code === "forbidden") return { status: 403, code };
@@ -8163,7 +8159,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.hubPolicyCards.set(agent, nonce);
       if (previous) this.retireHubPolicyOffer(previous, expire);
       if (!fallback) attempt.failures = 0;
-      this.needsYou?.poke();
+      // P3 (S-284) times the 30-minute reminder from this offer, and Needs you shows its choices if it fell back.
+      if (this.hubPolicyAttention) this.hubPolicyAttention.reconcile(); else this.needsYou?.poke();
       return { status: fallback ? "fallback_posted" : "posted", messageId: this.pendingNonceButtons.get(nonce)?.messageId };
     } catch (error) {
       if (nonce) this.retireHubPolicyOffer(nonce, expire);
