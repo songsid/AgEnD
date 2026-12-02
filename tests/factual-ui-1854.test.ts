@@ -55,9 +55,18 @@ beforeEach(async () => { await p.unmount(); i18n.setLang("en"); });
 
 describe("#1854 rank 9: directions and claims in Settings and Log", () => {
   const both = (key: string) => { i18n.setLang("en"); const en = i18n.t(key); i18n.setLang("zh-TW"); const zh = i18n.t(key); i18n.setLang("en"); return [en, zh]; };
-  it("Settings help: General holds agent and ClassicBot defaults; the web settings are under Web", () => {
-    const [en, zh] = both("settings.help4");
-    expect([en.includes("web chat"), /\bWeb: .*public link/.test(en), zh.includes("網頁聊天"), /網頁：.*公開連結/.test(zh)]).toEqual([false, true, false, true]);
+  // M-4053 (Ridge #5): Help named retired sections (Connections for keys, General, Web), "Apply changes" and a wait "in
+  // chat". It names today's sections, Save, what saves at once, and that loosening access waits for a Fleet admin.
+  it("Settings help names the current sections and Save, never the retired ones", () => {
+    const help = (lang: string) => { i18n.setLang(lang); const all = ["help1", "help2", "help3", "help4", "help5", "help6"].map((k) => i18n.t(`settings.${k}`)).join("\n"); i18n.setLang("en"); return all; };
+    const en = help("en"), zh = help("zh-TW");
+    for (const word of ["AI accounts & keys", "Chat & connections", "Access & security", "Web dashboard", "Save", "Fleet admin", "save at once"]) expect(en).toContain(word);
+    for (const word of ["Connections:", "General:", "Web:", "Apply changes", "Review changes", "in chat", "web chat"]) expect(en).not.toContain(word);
+    expect(en).toMatch(/Access & security: .*public link/);
+    for (const word of ["AI 帳號與金鑰", "聊天與連線", "存取與安全", "網頁儀表板", "「儲存」", "Fleet 管理員", "立即儲存"]) expect(zh).toContain(word);
+    expect(zh).not.toMatch(/(^|\n|。)(連線|一般|網頁)：/);   // a retired section named at the start of an item or sentence
+    for (const word of ["套用變更", "檢查變更", "在聊天中確認", "網頁聊天", "管理者"]) expect(zh).not.toContain(word);
+    expect(zh).toMatch(/存取與安全：.*公開連結/);
   });
   it("the access hint names the Connections section that exists", () => {
     const [en, zh] = both("settings.accessMovedHint");
@@ -76,6 +85,16 @@ describe("#1854 rank 9: directions and claims in Settings and Log", () => {
   it("the public-link hint says previews get their own tunnel (no false \"No preview exposure\")", () => {
     const [en, zh] = both("settings.publicLinkHint");
     expect([en.includes("No preview exposure"), en.includes("web.preview_on_public_link"), zh.includes("不公開 preview"), zh.includes("web.preview_on_public_link")]).toEqual([false, true, false, true]);
+  });
+  it("M-4051: the public-link hint says what each signed-in role can do, never that every link user is a full admin", () => {
+    const [en, zh] = both("settings.publicLinkHint");
+    // Prism #4686: the admin's tools over the link stop short of what stays on the AgEnD computer or needs its own address,
+    // and a fixed address may reopen the link by itself after a restart.
+    expect([/full web-admin|link users have|same rights/.test(en), en.includes("a fleet admin gets the dashboard's admin tools"),
+      en.includes("except a few that stay on the AgEnD computer or need the dashboard's own address"), en.includes("by itself after a restart when the fixed address is set to reopen"),
+      en.includes("a guest (only while guest sign-in is on) gets only the chats guest access allows"),
+      /登入者具有完整網頁管理權限|權限和在這裡相同/.test(zh), zh.includes("Fleet 管理員可使用儀表板的管理功能"), zh.includes("但少數操作須在 AgEnD 電腦上或從儀表板本身的網址進行"),
+      zh.includes("重新啟動後也會自行開啟"), zh.includes("訪客（須開啟訪客登入）只能使用訪客權限允許的聊天")]).toEqual([false, true, true, true, true, false, true, true, true, true]);
   });
 });
 

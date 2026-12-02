@@ -15,12 +15,12 @@ register("hubGrantPicker", {
     saved: "Saved", save: "Allow", cancel: "Cancel", remove: "Remove {0}", manyNote: "How long access lasts applies to everyone listed.", notAllowed: "Not allowed: {0}. They stay listed; check them and try again.", refused: "The selected person or group changed or is no longer available. Search and choose again.", saveFailed: "Access could not be saved. Check the current agent and try again.",
   },
   "zh-TW": {
-    title: "允許向 {0} 提問", kind: "允許對象", person: "個人", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問；成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找同仁", query: "姓名或登入帳號", hint: "請輸入 2 到 64 個字。",
-    searching: "搜尋中…", none: "找不到符合的同仁。請多輸入幾個姓名或帳號的字。", more: "還有更多同仁符合，請多輸入幾個字。", pick: "選擇 {0}", choose: "選擇", change: "重新選擇對象",
+    title: "允許向 {0} 提問", kind: "允許對象", person: "個人", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問；成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找成員", query: "姓名或登入帳號", hint: "請輸入 2 到 64 個字。",
+    searching: "搜尋中…", none: "找不到符合的成員。請多輸入幾個姓名或帳號的字。", more: "還有更多成員符合，請多輸入幾個字。", pick: "選擇 {0}", choose: "選擇", change: "重新選擇對象",
     failed: "目前無法搜尋目錄，請再試一次。", unsupported: "這個目錄不支援這項搜尋。", limited: "搜尋太多次了，請稍後再試。", retry: "重新搜尋",
     days: "允許多久", day: "{0} 天", expiry: "最長 90 天，到期自動失效；移除授權也會結束其聊天存取權。",
     groupHint: "每次操作都會重新檢查直接成員，不含巢狀或主要群組。能管理這個 AD 群組的人，也能改變誰可以提問。每個人都有自己的私人對話。",
-    saved: "已儲存", save: "允許提問", cancel: "取消", remove: "移除 {0}", manyNote: "允許多久，適用於清單上的每個人。", notAllowed: "沒有允許：{0}。他們仍留在清單上，請確認後再試一次。", refused: "選取的同仁或群組已變更或無法使用，請重新搜尋選擇。", saveFailed: "無法儲存授權，請確認目前的 Agent 後再試。",
+    saved: "已儲存", save: "允許提問", cancel: "取消", remove: "移除 {0}", manyNote: "允許多久，適用於清單上的每個人。", notAllowed: "沒有允許：{0}。他們仍留在清單上，請確認後再試一次。", refused: "選取的成員或群組已變更或無法使用，請重新搜尋選擇。", saveFailed: "無法儲存授權，請確認目前的 Agent 後再試。",
   },
 });
 const g = (key, ...args) => t(`hubGrantPicker.${key}`, ...args);

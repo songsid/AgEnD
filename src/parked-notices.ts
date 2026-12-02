@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { atomicWriteFileSync } from "./atomic-write.js";
+import { OrderedAtomicFileWriter, persistenceWithin } from "./atomic-write-async.js";
 import type { ChannelAdapter } from "./channel/types.js";
 import type { Logger } from "./logger.js";
 
@@ -63,6 +63,12 @@ export class ParkedNotices {
   /** Per place: every show/resolve runs after the previous one, so a resolve never races the post it must take back. */
   private readonly chains = new Map<string, Promise<void>>();
   private disposed = false;
+  private readonly writes: OrderedAtomicFileWriter;
+  private readonly activities = new Set<Promise<void>>();
+  private disposal: Promise<void> | undefined;
+  private writerRetired = false;
+  private requestedRevision = 0;
+  private durableRevision = 0;
 
   /** What the previous process left in the ledger, read before this one writes anything; the sweep retires these. */
   private readonly previous: ParkedNoticeRow[];
@@ -72,6 +78,7 @@ export class ParkedNotices {
    * before the sweep has read them (nor may the sweep then take this process's fresh notices for orphans).
    */
   constructor(private readonly deps: ParkedNoticeDeps) {
+    this.writes = new OrderedAtomicFileWriter(deps.file, { mode: 0o600 });
     let rows: ParkedNoticeRow[] = [];
     try {
       if (existsSync(deps.file)) {
@@ -96,18 +103,25 @@ export class ParkedNotices {
     return this.serial(keyOf(instanceName, place), async () => {
       const key = keyOf(instanceName, place);
       const current = this.live.get(key);
-      if (current && this.shown.get(current) === text) return;
+      if (current && this.shown.get(current) === text) {
+        if (this.durableRevision < this.requestedRevision) await this.persist();
+        return;
+      }
       if (current) {
         const adapter = this.deps.adapterFor(current.adapterId);
         try {
           if (!adapter) throw new Error("adapter gone");
           await adapter.editMessage(current.chatId, current.messageId, this.deps.render(current, text), current.threadId);
           this.shown.set(current, text);
-          return;
         } catch (err) {
           this.deps.logger.debug({ err, instanceName, place }, "Parked-dialog notice edit failed — posting a fresh one");
           this.live.delete(key);
-          void this.retire(current);
+          void this.retire(current).catch(err => this.deps.logger.warn({ err }, "Parked-dialog notice retirement failed"));
+        }
+        if (this.live.get(key) === current) {
+          // A ledger failure is not a failed platform edit; retry it outside the edit fallback catch.
+          if (this.durableRevision < this.requestedRevision) await this.persist();
+          return;
         }
       }
       let posted: Awaited<ReturnType<ParkedNoticeDeps["post"]>>;
@@ -121,7 +135,7 @@ export class ParkedNotices {
       const row: ParkedNoticeRow = { instanceName, place, ...posted };
       this.live.set(key, row);
       this.shown.set(row, text);
-      this.persist();
+      await this.persist();
     });
   }
 
@@ -142,28 +156,57 @@ export class ParkedNotices {
     return this.live.has(keyOf(instanceName, "topic")) || this.live.has(keyOf(instanceName, "general"));
   }
 
+  /** Positive completion of the real drain, not its timeout; safe for a later owner to replace this store. */
+  retired(): boolean { return this.writerRetired; }
+
   /**
    * Retire every notice the previous process left — only those: nothing it posted can still be live from this
    * process's point of view (the daemons start with fresh state and re-report a dialog that is still there), while
    * whatever this process has posted meanwhile stays live. Run once adapters are up; a second call does nothing.
    */
-  async sweep(): Promise<void> {
+  sweep(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return this.track(this.sweepNow());
+  }
+
+  private async sweepNow(): Promise<void> {
     const rows = this.previous.splice(0);
-    this.persist();
+    await this.persist();
     await Promise.all(rows.map(row => this.retire(row)));
   }
 
   /** Stop retry timers (fleet shutdown). Rows still being retired stay in the ledger for the next process. */
-  dispose(): void {
+  dispose(): Promise<void> {
+    if (this.disposal) return this.disposal;
     this.disposed = true;
     for (const timer of this.retryTimers.values()) clearTimeout(timer);
     this.retryTimers.clear();
+    return this.disposal = persistenceWithin((async () => {
+      await Promise.allSettled([...this.chains.values()]);
+      while (this.activities.size) await Promise.allSettled([...this.activities]);
+      if (this.durableRevision < this.requestedRevision) await this.persist();
+      await this.writes.close();
+      this.writerRetired = true;
+    })(), "parked-notices").catch(err => {
+      this.deps.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed");
+      throw err;
+    });
   }
 
   /** Delete the row's message; an adapter that cannot delete (or whose delete fails) gets the resolved edit instead. */
-  private async retire(row: ParkedNoticeRow): Promise<void> {
+  private retire(row: ParkedNoticeRow): Promise<void> {
+    return this.track(this.retireNow(row));
+  }
+
+  private track(work: Promise<void>): Promise<void> {
+    this.activities.add(work);
+    void work.then(() => this.activities.delete(work), () => this.activities.delete(work));
+    return work;
+  }
+
+  private async retireNow(row: ParkedNoticeRow): Promise<void> {
     this.retiring.add(row);
-    this.persist();
+    await this.persist();
     const adapter = this.deps.adapterFor(row.adapterId);
     let done = false;
     let lastErr: unknown = new Error("adapter gone");
@@ -183,40 +226,47 @@ export class ParkedNotices {
     }
     if (done) {
       this.retiring.delete(row);
-      this.persist();
+      await this.persist();
       return;
     }
     row.attempts = (row.attempts ?? 0) + 1;
     if (row.attempts >= PARKED_NOTICE_MAX_ATTEMPTS) {
       this.retiring.delete(row);
-      this.persist();
+      await this.persist();
       this.deps.logger.warn({ err: lastErr, instanceName: row.instanceName, place: row.place, messageId: row.messageId },
         `Parked-dialog notice could not be retired after ${PARKED_NOTICE_MAX_ATTEMPTS} attempts — giving up`);
       return;
     }
-    this.persist();
+    await this.persist();
     this.deps.logger.warn({ err: lastErr, instanceName: row.instanceName, place: row.place, attempt: row.attempts },
       "Parked-dialog notice could not be retired — will retry");
     if (this.disposed) return;
-    const timer = setTimeout(() => { this.retryTimers.delete(row); void this.retire(row); }, PARKED_NOTICE_RETRY_INTERVAL_MS);
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(row);
+      void this.retire(row).catch(err => this.deps.logger.warn({ err }, "Parked-dialog notice retry failed"));
+    }, PARKED_NOTICE_RETRY_INTERVAL_MS);
     timer.unref?.();
     this.retryTimers.set(row, timer);
   }
 
   private serial(key: string, step: () => Promise<void>): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     const next = (this.chains.get(key) ?? Promise.resolve()).then(step, step);
     const settled = next.catch(err => { this.deps.logger.warn({ err }, "Parked-dialog notice step failed"); });
     this.chains.set(key, settled);
     void settled.then(() => { if (this.chains.get(key) === settled) this.chains.delete(key); });
-    return settled;
+    return next;
   }
 
-  private persist(): void {
+  private async persist(): Promise<void> {
+    const revision = ++this.requestedRevision;
     try {
       // Atomic: a torn ledger is dropped by the sweep, which would orphan exactly the notices it exists to retire.
-      atomicWriteFileSync(this.deps.file, JSON.stringify([...this.live.values(), ...this.retiring]), { mode: 0o600 });
+      await this.writes.write(JSON.stringify([...this.live.values(), ...this.retiring]));
+      this.durableRevision = revision;
     } catch (err) {
       this.deps.logger.debug({ err }, "Parked-dialog notice ledger write failed");
+      throw err; // Memory stays dirty; the awaiting mutation fails and the next operation/shutdown retries.
     }
   }
 }

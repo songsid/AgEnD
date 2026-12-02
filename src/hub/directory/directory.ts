@@ -525,7 +525,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         let missingGroups = 0;
         const read = async (filter: string, at: IndexReadStep) => {
           step = at;
-          const r = await service!.pagedPeopleRead(filter, fields, [shape.idAttribute], cap * 2, 60, "skip");
+          const r = await service!.pagedPeopleRead(filter, fields, shape.binaryAttributes, cap * 2, 60, "skip");
           referencesSkipped += r.referencesSkipped; return r.entries;
         };
         const take = (entries: readonly Entry[]): boolean => {
@@ -668,7 +668,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         service = await openService({ ...cfg, timeoutMs: Math.min(cfg.timeoutMs, 5000) }, current => {
           service = current; if (expired) { current.abort(); throw new InsecureTransportError("person search deadline"); }
         });
-        const entries = await service.personPrefix(q, attributes, [shape.idAttribute]);
+        const entries = await service.personPrefix(q, attributes, shape.binaryAttributes);
         if (closed || expired || entries.length > 20) return { ok: false as const, reason: "unknown" as const };
         const people: Array<{ person: PersonKey; login: string; displayName: string; department?: string }> = [], seen = new Set<string>();
         for (const entry of entries) {

@@ -29,7 +29,7 @@ register("settings", {
     sec_accounts: "AI accounts & keys",   // AGEND-288: its own section (it was a drawer under Agents)
     updateDefaults: "Update shared agent settings",
     devFormsUnsaved: "Save or discard the unsaved changes to agents, shared agent settings or connections first: this editor writes the same settings.",
-    help4: "General: shared agent settings and ClassicBot defaults. Web: the dashboard's sign-in sessions, browser terminal, web echo, Log and public link. Review changes stages them.",
+    help4: "Web dashboard: dashboard features and limits. Access & security: sign-in, web authority, guests and the public link.",
     // Added.
     defaultMarkTip: "Nobody set this in fleet.yaml, so the built-in value shown is in use. Editing it saves your own value.",
     // The same five, as one or two words (the hover on the usage pill lists who sets which).
@@ -117,7 +117,7 @@ register("settings", {
     sec_accounts: "AI 帳號與金鑰",
     updateDefaults: "更新 Agent 共用設定",
     devFormsUnsaved: "請先儲存或捨棄 Agent、Agent 共用設定或連線中未儲存的變更：這個編輯器會寫入相同的設定。",
-    help4: "一般：Agent 共用設定與 ClassicBot 預設值。網頁：儀表板的登入工作階段、瀏覽器終端機、網頁轉發、紀錄與公開連結。「檢查變更」會把它們暫存。",
+    help4: "網頁儀表板：儀表板功能與資源限制。存取與安全：登入、網頁授權、訪客與公開連結。",
     // 新增的 key。
     defaultMarkTip: "fleet.yaml 沒有設定這一項，目前使用的是內建值。修改後會存成你自己的值。",
     dashboardShort_appearance: "外觀", dashboardShort_task_board: "任務看板", dashboardShort_web_settings: "網頁外觀設定", dashboardShort_office: "辦公室", dashboardShort_office_packs: "辦公室外觀包",

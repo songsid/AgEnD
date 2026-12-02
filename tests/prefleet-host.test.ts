@@ -15,11 +15,13 @@ import { SETUP_FORM_HTML } from "../src/setup-form.js";
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const dirs: string[] = [];
 const hosts: SetupHost[] = [];
+const fleets: FleetManager[] = [];
 
 function fleetOnConfig(lines: string[]) {
   const dir = tempDir();
   writeFileSync(join(dir, "fleet.yaml"), lines.join("\n"));
   const fm = new FleetManager(dir);
+  fleets.push(fm);
   fm.loadConfig(join(dir, "fleet.yaml"));
   return { fm, dir };
 }
@@ -32,6 +34,9 @@ function tempDir(): string {
 
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.shutdown(false, "test cleanup");
+  for (const fm of fleets.splice(0)) {
+    await (fm as unknown as { parkedNoticesStore: { dispose(): Promise<void> } | null }).parkedNoticesStore?.dispose();
+  }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });

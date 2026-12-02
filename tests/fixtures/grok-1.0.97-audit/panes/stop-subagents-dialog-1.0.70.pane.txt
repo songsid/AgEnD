@@ -1,0 +1,39 @@
+
+  master /t/work-1.0.70-120/repo                                                       ◆ 1 │ 1.4K / 256K │ [Dashboard]
+
+     ▾ Subagents 1
+     ⋅ Subagent Slow sample task · Waiting for response…                                       grok-mock 9.9s [↗][✗]
+
+
+     ❯ use tool please                                                                                       1:13 PM
+
+
+     ◆ Subagent running: “Slow sample task” · Waiting for response… (grok-mock)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ⠋ Waiting for subagent… 9.9s                                                                   10.0s ⇣1.40k [stop]
+
+  ┃
+  ┃  Subagents are still running. Stop them?
+  ┃  1 subagent running
+  ┃
+  ┃  1 (●) Stop running
+  ┃  2 (○) Continue to run
+  ┃  3 (○) Always stop
+  ┃  4 (○) Always continue
+  ┃
+
+  1/4:select  │  Tab:next choice  │  Enter:confirm  │  Esc:keep running

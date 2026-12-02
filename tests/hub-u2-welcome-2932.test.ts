@@ -49,7 +49,7 @@ describe("the welcome after U2", () => {
   it("a person with no Fleet: step 3's sentence for this Hub is the primary text; no admin card, no admin read", async () => {
     const c = fake({ admin: false }); const pg = await mount(c, { admin: false, features: ["group-policy-v1", "company-join-v1"] });
     expect([pg.root.querySelector("[data-welcome='sentence']").textContent, pg.root.querySelector(".hub-address-chip code").textContent])
-      .toEqual(["In AgEnD, open Settings → Hub, paste this address, then sign in with the company account:", "hub.example.test"]);
+      .toEqual(["In AgEnD, open Settings → Hub, paste this address, then sign in with the organization account:", "hub.example.test"]);
     const frame = await mount(c, { admin: false, features: ["group-policy-v1", "company-join-v1"] }, "ChatLauncherFrame");
     expect(frame.root.querySelector("[data-welcome='ready']")).toBeNull(); expect(c.adminOverview).not.toHaveBeenCalled();
   });

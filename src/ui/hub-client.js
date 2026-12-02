@@ -325,13 +325,16 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // per event name; the stream closes with its last listener, and a refused (CLOSED) stream tells every subscriber once.
   // One dispatcher per event name per source, added when the name first listens and kept while that source lives (with no
   // listeners it reads an empty set), so a name that listens again while the stream stays open is heard once (Fable on #3848).
-  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set() };
+  // M-4023: `reopeners` — subscribers told when the stream opens AGAIN (EventSource reconnects by itself after a drop, and
+  // nothing sent meanwhile is replayed). `opened`: this source has opened before, so any later open is a reconnect — also for
+  // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
+  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
   const dispatch = (name) => (event) => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
     for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
   };
-  function listen(url, handlers, onClosed) {
+  function listen(url, handlers, onClosed, onReopened) {
     if (typeof EventSource === "undefined") return () => {};
     if (stream.source && stream.url !== url) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }   // the session changed what it may hear
     const mine = [];
@@ -342,13 +345,21 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       stream.listeners.get(name).add(fn); mine.push([name, fn]);
     }
     stream.closers.add(onClosed);
+    // The stream has opened before: whatever opens from here on is a reconnect for this subscriber.
+    const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: !!stream.source && stream.opened } : null;
+    if (reopener) stream.reopeners.add(reopener);
     if (!stream.source) {
-      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear();
+      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
       for (const name of stream.listeners.keys()) attach(name);
+      source.addEventListener("open", () => {
+        if (stream.source !== source) return;
+        stream.opened = true;
+        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } try { r.fn(); } catch { /* a subscriber's own failure */ } }
+      });
       source.addEventListener("error", () => {
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
         if (stream.source !== source || source.readyState !== 2) return;
-        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear();
+        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear(); stream.reopeners.clear();
         const closers = [...stream.closers]; stream.closers.clear();
         for (const fn of closers) { try { fn(); } catch { /* a subscriber's own failure */ } }
       });
@@ -358,6 +369,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!live) return; live = false;
       for (const [name, fn] of mine) { const set = stream.listeners.get(name); set?.delete(fn); if (set && !set.size) stream.listeners.delete(name); }
       stream.closers.delete(onClosed);
+      if (reopener) stream.reopeners.delete(reopener);
       if (!stream.listeners.size && stream.source) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }
     };
   }
@@ -519,7 +531,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!roomsLive) return () => {};
       const mine = {};
       for (const name of ROOM_EVENTS) if (typeof handlers[name] === "function") mine[name] = (data) => { if (data && typeof data === "object") handlers[name](data); };
-      return listen(streamUrl(codeNotices ? 3 : 2), mine, onClosed);
+      // M-4023: `reconnected()` — the stream dropped and is open again; what was sent meanwhile is not replayed.
+      return listen(streamUrl(codeNotices ? 3 : 2), mine, onClosed, typeof handlers.reconnected === "function" ? () => handlers.reconnected() : undefined);
     },
     // Seam 3: agents enter a room by their owner's consent.
     inviteToRoom(roomId, input) { return call("POST", `/hub/v1/rooms/${id(roomId)}/invitations`, input); },

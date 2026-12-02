@@ -1,6 +1,6 @@
 # Joining a Hub and trusting a pilot Hub
 
-> Preview behaviour. Company sign-in is the way in; the
+> Preview behaviour. Organization sign-in is the way in; the
 > pairing form and the pilot-trust switch below exist for Hubs that need
 > them. Turn pilot trust off once the Hub has a trusted certificate.
 
@@ -11,9 +11,9 @@ address your administrator gave you (`hub.example.com` is enough, without
 `https://`); with a join code, add a space and the code
 (`hub.example.com ABCD-EFGH`).
 
-Once the Hub at that address answers that it takes company sign-in, that
+Once the Hub at that address answers that it takes organization sign-in, that
 sign-in is the one way in: the older **Other ways** pairing-code form is
-hidden. **Other ways** stays for a Hub without company sign-in — and while
+hidden. **Other ways** stays for a Hub without organization sign-in — and while
 the Hub cannot be reached or its certificate is not trusted, because the
 page cannot tell yet.
 
@@ -52,7 +52,7 @@ this computer cannot confirm by itself. In the **Hub address** box it shows
 fingerprint**, and **Show the full fingerprint**. Compare the fingerprint
 with your Hub administrator, then press **Trust this Hub and continue** —
 or **Cancel**. Trusting saves exactly that certificate for this Hub address
-and carries on with company sign-in; a join code you already typed stays
+and carries on with organization sign-in; a join code you already typed stays
 included.
 
 Afterwards the found line reads "You trusted this Hub's self-signed

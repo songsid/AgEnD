@@ -172,13 +172,13 @@ describe("company join local wait",()=>{
   const exact=p.root.querySelector('.pending-card[data-pending="'+pendingId+'"]');
   const withdraw=[...exact.querySelectorAll("button")].find((el:any)=>el.textContent==="Withdraw");fire(withdraw,"click");await settle(12);
   expect(exact.className).toContain("pending");expect(p.root.textContent).not.toContain("The confirmation was withdrawn");
-  expect(btn(p,"Sign in with company account").disabled).toBe(true);
+  expect(btn(p,"Sign in with organization account").disabled).toBe(true);
   expect(calls.filter(x=>x.init.method==="POST"&&!x.path.endsWith("/probe"))).toHaveLength(1);
  });
  it("a local pending timeout does not apply, silently withdraw or retry the held change",async()=>{
   const c=clock();heldFetch();const p=await mount(false);await start(p);await c.next(300000);
   expect(p.root.textContent).toContain("The wait for the confirmation has ended");
-  expect(p.root.querySelector('.pending-card[data-pending="'+pendingId+'"] .pending-actions button')).toBeTruthy();expect(btn(p,"Sign in with company account").disabled).toBe(true);
+  expect(p.root.querySelector('.pending-card[data-pending="'+pendingId+'"] .pending-actions button')).toBeTruthy();expect(btn(p,"Sign in with organization account").disabled).toBe(true);
   expect(calls.filter(x=>x.init.method==="POST"&&!x.path.endsWith("/probe"))).toHaveLength(1);expect(calls.filter(x=>x.init.method==="DELETE")).toHaveLength(0);
  });
  // M-2988 #9: the wait says in plain words where to confirm: General on the chat app that holds the card, else the confirm card.
