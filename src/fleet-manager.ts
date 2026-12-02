@@ -22972,6 +22972,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       } else {
         this.needsPauseCache.delete(name);
       }
+      const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -22979,7 +22980,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         kiroCompatibility: this.kiroCompatibilityHolds?.get(name),
         backendMissing: this.missingBinaryHold(name),
         pauseReason, pausedAt,
-        claudeSessionRefused: this.daemons.get(name)?.claudeSessionIssue?.() ?? null,
+        claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
         staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
         signIn: pauseReason === "auth" ? this.signInFor(name) : null,

@@ -359,6 +359,11 @@ export class TranscriptMonitor extends EventEmitter {
         this.logger.debug({ at: entry.timestamp, event: event[0] }, "Transcript history: an old alarm record is not told again");
         return;
       }
+      if (event[0] === "claude_session_refused") {
+        const binding = this.claudeTurnBinding();
+        if (!binding || binding.sessionId !== event[1] || event[2] < binding.startedAt ||
+            event[2] <= this.modelResetAt || event[2] > Date.now() + HISTORY_SKEW_MS) return;
+      }
       this.emit(event[0], ...event.slice(1));
     });
   }

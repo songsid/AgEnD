@@ -141,7 +141,7 @@ export interface InstanceInput {
   /** The pause marker's reason, for a paused instance; and when it was paused. */
   pauseReason?: string | null;
   /** Process-local login hold, including General/busy agents before a pause completes. */
-  claudeSessionRefused?: { since: number } | null;
+  claudeSessionRefused?: { since: number; detail: string } | null;
   staleAuth?: { since: number } | null;
   pausedAt?: number | null;
   /** "crashed" with the time the fleet first saw it so (§3.3). */
@@ -298,7 +298,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     if (inst.claudeSessionRefused) {
       const { since } = inst.claudeSessionRefused;
       items.push({ id: `claude-session-refused:${inst.name}:${since}`, type: "instance", instance: inst.name,
-        reason: "claude_session_refused", detail: "", since });
+        reason: "claude_session_refused", detail: inst.claudeSessionRefused.detail, since });
     }
     if (inst.staleAuth || inst.pauseReason === "stale_auth") {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,

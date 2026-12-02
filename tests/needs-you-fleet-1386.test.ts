@@ -258,7 +258,7 @@ it("projects the Claude session refusal for a running agent until its session is
   fm.lifecycle.daemons.set("gen", { getProcessStatus: () => "running", isPaused: false, getInteractionSnapshot: () => null,
     getInstanceState: () => "working", claudeSessionIssue: () => hold });
   fm.startNeedsYou(); await flush(); fm.needsYou.recompute();
-  expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "gen", reason: "claude_session_refused", since: 1000 }));
+  expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "gen", reason: "claude_session_refused", detail: expect.stringContaining("restart the agent"), since: 1000 }));
   hold = null; fm.needsYou.recompute();
   expect(fm.needsYouItems().some((item: any) => item.reason === "claude_session_refused")).toBe(false);
 });

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -20,13 +20,20 @@ function setup() {
   const d = new Daemon("worker", { working_directory: dir, backend: "claude-code",
     restart_policy: { max_retries: 0 }, context_guardian: { grace_period_ms: 600000 } } as any,
     dir, false, undefined, undefined, { child: () => logger } as any) as any;
+  const launch = { id: "current-launch", startedAt: Date.now() - 1000 };
+  d.backend = { binaryName: "claude", modelObservationLaunch: () => launch };
   const monitor = d.buildTranscriptMonitor(null);
   d.transcriptMonitor = monitor;
   const at = Date.now(), sessionId = "original";
   const row = (text: string) => ({ type: "assistant", sessionId, isSidechain: false, isApiErrorMessage: true,
     error: "invalid_request", apiError: "stored_login_refused", timestamp: new Date(at).toISOString(),
     message: { role: "assistant", content: [{ type: "text", text }] } });
-  return { d, monitor, row, at, dir };
+  const path = join(dir, sessionId + ".jsonl");
+  const hook = (id: string, session: string, transcript: string) => writeFileSync(join(dir, "statusline.json"),
+    JSON.stringify({ _agendLaunchId: id, session_id: session, transcript_path: transcript }));
+  hook(launch.id, sessionId, path);
+  monitor.transcriptPath = path;
+  return { d, monitor, row, at, dir, hook, launch, path };
 }
 
 it.each([old, ...[ordinary, fixed].flatMap(body => [prefix + body + ".", prefix + body + copy])])(
@@ -74,4 +81,30 @@ it("removes the on-disk continuation marker when Claude refuses the send", () =>
   expect(existsSync(path)).toBe(true);
   monitor.processEntry(row(old));
   expect(existsSync(path)).toBe(false);
+});
+
+it("reads only the active launch's session-owner refusal before clearing its recovery marker", async () => {
+  const { d, monitor, row, at, dir, hook, launch, path } = setup();
+  let stamp = at;
+  const timestamp = () => new Date(++stamp).toISOString();
+  const other = join(dir, "other.jsonl");
+  writeFileSync(path, ""); writeFileSync(other, "");
+  d.turnReplyGuard.arm({ chatId: "test", deliveredText: "keep this input", deliveredAt: at }, at);
+  writeInFlightTurnMarker(dir, { version: 1, chatId: "test", backend: "claude-code", cwd: dir, armedAt: at, before: null });
+  for (const [id, session, file, recordSession] of [
+    ["retired-launch", "other", other, "other"], [launch.id, "original", other, "original"],
+    [launch.id, "original", path, "other"],
+  ]) {
+    hook(id, session, file);
+    await monitor.pollIncrement();
+    appendFileSync(file, JSON.stringify({ ...row(old), sessionId: recordSession, timestamp: timestamp() }) + "\n");
+    await monitor.pollIncrement();
+    expect(d.claudeSessionIssue()).toBeNull();
+    expect(existsSync(join(dir, IN_FLIGHT_TURN_FILE))).toBe(true);
+    expect(d.turnReplyGuard.snapshot()?.target.deliveredText).toBe("keep this input");
+  }
+  appendFileSync(path, JSON.stringify({ ...row(old), timestamp: timestamp() }) + "\n");
+  await monitor.pollIncrement();
+  expect(d.claudeSessionIssue()).toBeTruthy();
+  expect(existsSync(join(dir, IN_FLIGHT_TURN_FILE))).toBe(false);
 });

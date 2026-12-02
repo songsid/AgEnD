@@ -7916,7 +7916,8 @@ export class Daemon extends EventEmitter {
     monitor.on("claude_session_refused", (session: string, since: number) => {
       if (this.transcriptMonitor !== monitor || owner !== launchIdentity(this.interactionOwner()) ||
           !this.isClaudeCodeBackend() || this.deliveryWritesStopping || this.startupAborted ||
-          (source && source.modelObservationSession?.() !== session)) return;
+          (source ? source.modelObservationSession?.() !== session :
+            !modelLaunch || this.backend?.modelObservationLaunch?.()?.id !== modelLaunch.id)) return;
       if (this.claudeSessionIssue()) return;
       this.refusedClaudeSession = { generation: this.spawnGeneration, session, since };
       this.pendingWork.recordInbound();
