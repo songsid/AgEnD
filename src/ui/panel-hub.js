@@ -779,10 +779,11 @@ function ChatLauncher() {
   const needle = q.trim().toLowerCase();
   const shown = rows.filter((r) => !needle || `${r.name} ${r.sub}`.toLowerCase().includes(needle));
   const go = (e, r) => { if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
+  const roomActions = html`${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
+    ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}`;
   const emptyState = cat && !cat.error && !askable.length ? html`<section class="hub-launch-empty" data-launch="none-shared"><strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
       <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>
-      <div class="hub-launch-actions">${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
-        ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
+      <div class="hub-launch-actions">${roomActions}
         <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null;
   const list = html`<h2 class="hub-launch-title">${hc("launchTitle")}</h2>
     ${rows.length > 8 ? html`<label class="field hub-launch-filter"><span class="sr-only">${hc("launchFilter")}</span><input type="search" placeholder=${hc("launchFilter")} value=${q} onInput=${(e) => setQ(e.target.value)} /></label>` : null}
@@ -795,9 +796,11 @@ function ChatLauncher() {
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
       onClose: () => setNewRoom(false), onOpenRoom: (rid) => { setNewRoom(false); void refreshRooms(); navigate(roomPath(rid)); } }} />` : null}`;
+  const standaloneRoomActions = groups.length || (roomsLive() && rs.me?.canCreateRooms)
+    ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
   const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, hasAskable: askable.length > 0 }} />` : children}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: standaloneRoomActions, pollMs: ROOMS_MS }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";
