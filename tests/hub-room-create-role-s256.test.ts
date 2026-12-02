@@ -186,7 +186,7 @@ it("does not share a hint between sessions or actors", async () => {
  expect((await w.rooms.list(otherActor)).me.canCreateRooms).toBe(false); expect(w.groups).toHaveBeenCalledTimes(3);
 });
 
-it("requires current chat use for everyone while keeping an independent rooms.create grant", async () => {
+async function everyoneWorld() {
   const w = await world();
   const { createHubGroupAuthorization } = await import("../src/hub/group-policy/authorization.js");
   const { inspectHubGroupPolicyBinding } = await import("../src/hub/group-policy/store.js");
@@ -197,6 +197,11 @@ it("requires current chat use for everyone while keeping an independent rooms.cr
     advanceAuthorization: w.advance, refreshAuthorization() {},
   });
   w.db.prepare("INSERT INTO hub_room_creation_everyone VALUES(1)").run();
+  return w;
+}
+
+it("requires current chat use for everyone while keeping an independent rooms.create grant", async () => {
+  const w = await everyoneWorld();
   const role = w.policy.roles.find(r => r.id === "room-creators")!;
   role.permissions = []; w.save(w.policy);
   const create = () => w.rooms.create(w.ctx, { name: "Planning" });
@@ -220,4 +225,24 @@ it("rolls back a room if the everyone switch closes during its creation audit", 
   });
   await expect(w.rooms.create(w.ctx, { name: "Interrupted" })).rejects.toMatchObject({ code: "denied" });
   expect(w.db.prepare("SELECT id FROM hub_group_rooms WHERE name='Interrupted'").get()).toBeUndefined();
+});
+
+it("rolls back creation when the chat-use permit goes stale during the room audit", async () => {
+  const w = await everyoneWorld();
+  w.policy.roles.find(r => r.id === "room-creators")!.permissions = ["ask_agents"];
+  w.save(w.policy);
+  const append = w.core.deps.audit.append.bind(w.core.deps.audit);
+  let revoked = false;
+  vi.spyOn(w.core.deps.audit, "append").mockImplementation((tx, event) => {
+    append(tx, event);
+    if (event.action === "room.created") {
+      w.policy.denies = [{ person: w.admin, deny: ["ask_agents"] }];
+      w.save(w.policy);
+      revoked = true;
+    }
+  });
+  // A formerly allowed operation whose captured policy changed returns unavailable.
+  await expect(w.rooms.create(w.ctx, { name: "Revoked during creation" })).rejects.toMatchObject({ code: "unavailable" });
+  expect(revoked).toBe(true);
+  expect(w.db.prepare("SELECT id FROM hub_group_rooms WHERE name=?").get("Revoked during creation")).toBeUndefined();
 });
