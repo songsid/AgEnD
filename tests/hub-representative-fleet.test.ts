@@ -62,10 +62,18 @@ describe("beforeInput in the delivery facade", () => {
       }
       expect(deliver).not.toHaveBeenCalled();
       expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3 })).toBe(true);
+      const replaceDuringInput = vi.fn(async () => {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, policy: { ...policy, version: 4 } }) };
+        return true;
+      });
+      await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3, beforeInput: replaceDuringInput });
+      const options = deliver.mock.calls[1][2];
+      await expect(options!.beforeInput!()).resolves.toBe(false);
+      expect(replaceDuringInput).toHaveBeenCalledOnce();
       (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, legacy: true, policy: null }) };
       expect(await (fm as any).deliverHubQuestion(input)).toBe(true);
-      expect(deliver.mock.calls[1][1].content).toBe(input.text);
-      expect(deliver.mock.calls[1][1].meta).not.toHaveProperty("hub_sharing_policy");
+      expect(deliver.mock.calls[2][1].content).toBe(input.text);
+      expect(deliver.mock.calls[2][1].meta).not.toHaveProperty("hub_sharing_policy");
     } finally { fm.stormWindow.shutdown(); }
   });
 

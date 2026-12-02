@@ -3,7 +3,7 @@ import { HUB_SHARING_WAIT_CAPABILITY, sendSharingPolicyWait } from "../sharing-w
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
-import { SHARING_POLICY_WAIT_MS, recordPolicyWait, readSharingPolicy } from "../member/sharing-policy.js";
+import { recordPolicyWait, readSharingPolicy } from "../member/sharing-policy.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
@@ -606,25 +606,12 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const ownerGate: OwnerQuestionGate = {
         inspect(input) {
           const view = exposures.sharingPolicy(input.agent);
-          // A saved decision belongs to the policy the owner saw. A replacement cannot release the old question.
-          const prior = decisions.previous(input.scope, input.messageId);
-          if (prior && (view?.policy?.level !== 3 || prior.exposureId !== view.exposureId ||
-              prior.consentId !== view.consentId || prior.policyVersion !== view.policy.version)) {
-            return { outcome: "expired", policyVersion: prior.policyVersion };
-          }
-          if (view?.policy?.level !== 3) return null;
-          if (view.consentId !== input.consentId || view.exposureId !== input.exposureId) throw Error("Hub sharing consent changed");
-          const policyVersion = view.policy.version;
-          if (input.deadline === null) return { outcome: "expired", policyVersion };
-          const entry = decisions.open({ ...input, policyVersion }, input.deadline - SHARING_POLICY_WAIT_MS);
-          if (!entry) throw Error("Hub owner decision unavailable");
-          if (entry.opened && entry.outcome === "waiting") {
+          return decisions.inspect(input, view, () => {
             notifyOwnerWait(input.scope, input.messageId, input.exposureId, true);
             scheduleExpiry();
             options.ownerQuestionPing?.(input.agent);
             options.ownerQuestionsChanged?.();
-          }
-          return { outcome: entry.outcome, policyVersion };
+          });
         },
       };
       let sharingAttentionPending = false;

@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { SHARING_POLICY_WAIT_MS } from "./sharing-policy.js";
+import { SHARING_POLICY_WAIT_MS, type HubSharingPolicyView } from "./sharing-policy.js";
 
 export function ownerQuestionFinalText(outcome: "decline" | "expired"): string {
   return outcome === "expired" ? "The owner’s decision window expired." : "The owner declined this question.";
@@ -47,6 +47,24 @@ export class OwnerQuestionDecisions {
     return { ...row, opened: added.changes === 1 };
   }
 
+  inspect(input: Parameters<OwnerQuestionGate["inspect"]>[0], view: HubSharingPolicyView | null,
+    onWait: () => void): ReturnType<OwnerQuestionGate["inspect"]> {
+    // A saved decision belongs to the policy the owner saw. A replacement cannot release the old question.
+    const prior = this.previous(input.scope, input.messageId);
+    if (prior && (view?.policy?.level !== 3 || prior.exposureId !== view.exposureId ||
+        prior.consentId !== view.consentId || prior.policyVersion !== view.policy.version)) {
+      return { outcome: "expired", policyVersion: prior.policyVersion };
+    }
+    if (view?.policy?.level !== 3) return null;
+    if (view.consentId !== input.consentId || view.exposureId !== input.exposureId) throw Error("Hub sharing consent changed");
+    const policyVersion = view.policy.version;
+    if (input.deadline === null) return { outcome: "expired", policyVersion };
+    const entry = this.open({ ...input, policyVersion }, input.deadline - SHARING_POLICY_WAIT_MS);
+    if (!entry) throw Error("Hub owner decision unavailable");
+    if (entry.opened && entry.outcome === "waiting") onWait();
+    return { outcome: entry.outcome, policyVersion };
+  }
+
   previous(scope: OwnerQuestionKey["scope"], messageId: string) {
     return this.db.prepare(`SELECT exposure_id AS exposureId, consent_id AS consentId, policy_version AS policyVersion
       FROM hub_owner_questions WHERE scope=? AND message_id=? LIMIT 1`).get(scope, messageId) as
@@ -78,7 +96,7 @@ export class OwnerQuestionDecisions {
   waiting(): Array<OwnerQuestionKey & { id: string; since: number }> {
     return this.db.prepare(`SELECT scope, message_id AS messageId, exposure_id AS exposureId, consent_id AS consentId,
       policy_version AS policyVersion, decision_id AS id, since FROM hub_owner_questions
-      WHERE outcome='waiting' AND expires_at>? ORDER BY since`).all(this.now()) as Array<OwnerQuestionKey & { id: string; since: number }>;
+      WHERE outcome='waiting' AND expires_at>? ORDER BY since, rowid LIMIT 50`).all(this.now()) as Array<OwnerQuestionKey & { id: string; since: number }>;
   }
 
   decide(id: string, key: OwnerQuestionKey, decision: OwnerQuestionDecision, assertAdmin: () => void): boolean {

@@ -196,7 +196,7 @@ it("holds new questions before any agent hand-off until the sharing policy is sa
 it("keeps a retried stale question waiting for its sharing policy", async () => {
   let missing = true;
   const wait = vi.fn(), end = vi.fn();
-  const f = fixture({ sharingPolicyMissing: () => missing, policyWait: wait, endPolicyWait: end });
+  const f = fixture({ ownerDecision: true, sharingPolicyMissing: () => missing, policyWait: wait, endPolicyWait: end });
   f.publish();
   const q = f.question(), id = q.identity.messageId;
   await f.admission.admit(q);
@@ -211,11 +211,16 @@ it("keeps a retried stale question waiting for its sharing policy", async () => 
   await tick();
   expect(f.deliveries).toHaveLength(0);
   expect(f.rep.policyWaiting(id)).toBe(true);
+  expect(f.decisions.waiting()).toEqual([]);
   expect(wait).toHaveBeenCalledTimes(2);
   expect(wait.mock.lastCall?.[3]).toBe(q.identity.issuedAt);
   missing = false;
   f.rep.pump();
-  await until(() => f.handed.length === 1, "saved policy releases restored question");
+  await until(() => f.decisions.waiting().length === 1, "saved policy admits restored question for owner decision");
+  const [item] = f.decisions.waiting();
+  expect(f.decisions.decide(item.id, item, "allow", () => {})).toBe(true);
+  f.rep.pump();
+  await until(() => f.handed.length === 1, "owner releases restored question");
 });
 
 it("expires a held question at its original admission deadline without an input attempt", async () => {
