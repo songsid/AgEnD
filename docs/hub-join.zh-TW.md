@@ -1,4 +1,4 @@
-# 把 Fleet 連接到 Hub
+# 設定 Hub 並連接 Fleet
 
 [English](hub-join.md)
 

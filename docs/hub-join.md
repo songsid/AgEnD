@@ -1,4 +1,4 @@
-# Connect a Fleet to a Hub
+# Set up a Hub and connect a Fleet
 
 [繁體中文](hub-join.zh-TW.md)
 
