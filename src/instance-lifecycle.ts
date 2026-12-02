@@ -51,6 +51,7 @@ import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-
 import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
 import { BACKEND_AUTH_CHECKS, checkAuthStatus, LOGIN_FLOWS } from "./login-flows.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, credentialHomeSpec, credentialProfileLaunch, credentialProfileLoginCommand, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { managedClaudeAuthVerdict } from "./claude-credential-launch.js";
 import { fetchClaudeUsage, fetchCodexUsage, type ProviderUsage } from "./usage/providers.js";
 import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
@@ -831,6 +832,13 @@ export class InstanceLifecycle {
    * profile's environment (used by startup pre-flight priming).
    */
   verifyBackendAuth(backend: string, profile: string | null = null): Promise<"valid" | "invalid" | "unknown"> {
+    // M-4085: a Claude login that starts on a saved setup-token or API key (the launcher binds it) is judged by that
+    // credential, not by the CLI's own login file, which may be ended on purpose. Read each time (metadata only, cheap):
+    // it changes as requests are observed. No managed credential, or unreadable state: the CLI is asked as before.
+    if (backend === "claude-code") {
+      const managed = managedClaudeAuthVerdict(getAgendHome(), profile);
+      if (managed) return Promise.resolve(managed);
+    }
     const key = InstanceLifecycle.loginKey(backend, profile);
     const cached = this.authVerifyCache.get(key);
     if (cached && Date.now() - cached.at < AUTH_VERIFY_CACHE_MS) return cached.promise;

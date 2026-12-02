@@ -53,7 +53,19 @@ export function claudeSubscriptionSuppressed(home:string,profile:string|null):bo
  * one whose last request failed (needs-replacement), a removed or subscription record, and unreadable state do not.
  */
 export function managedClaudeUsable(home:string,profile:string|null):boolean{
- try{const m=readClaudeCredentialSelection(home,profile);return !!m&&m.source==="managed"&&m.kind!==null&&(m.state==="verified"||m.state==="saved-unverified"||m.state==="unknown");}catch{return false;}
+ return managedClaudeAuthVerdict(home,profile)==="valid";
+}
+/**
+ * M-4085: what a saved managed credential says about this login, for the auth check that confirms a pane's auth text.
+ * The launcher starts on it, so the CLI's own (possibly ended) login says nothing: verified, saved-unverified and unknown
+ * are "valid"; one whose last request was refused (needs-replacement) is "invalid". null: no managed credential (none,
+ * removed, subscription) or unreadable state — the caller asks the CLI as before.
+ */
+export function managedClaudeAuthVerdict(home:string,profile:string|null):"valid"|"invalid"|null{
+ try{
+  const m=readClaudeCredentialSelection(home,profile);if(!m||m.source!=="managed"||m.kind===null)return null;
+  return m.state==="verified"||m.state==="saved-unverified"||m.state==="unknown"?"valid":m.state==="needs-replacement"?"invalid":null;
+ }catch{return null;}
 }
 export function currentManagedClaude(binding: ManagedClaudeBinding): boolean {
  const v=new ClaudeCredentialVault(binding.home);try{const m=v.metadata(binding.profile);return !!m&&m.id===binding.id&&m.revision===binding.revision&&(binding.kind==="subscription"?m.source==="subscription"&&m.kind===null:m.source==="managed"&&m.kind===binding.kind);}finally{v.close();}
