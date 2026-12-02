@@ -29,6 +29,7 @@ export default defineConfig({
         { label: 'Getting Started', slug: 'docs/getting-started' },
         { label: 'Web Guide', translations: { 'zh-TW': '網頁使用說明' }, slug: 'docs/web-guide' },
         { label: 'Office', translations: { 'zh-TW': '辦公室' }, slug: 'docs/office' },
+        { label: 'Set up and join a Hub (preview)', translations: { 'zh-TW': '設定與加入 Hub（預覽版）' }, slug: 'docs/hub-join' },
         { label: 'Hub Group Permissions (preview)', translations: { 'zh-TW': 'Hub 群組權限（預覽版）' }, slug: 'docs/hub-group-permissions' },
         { label: 'Docker', slug: 'docs/docker' },
         { label: 'Use Cases', translations: { 'zh-TW': '使用情境' }, slug: 'docs/use-cases' },

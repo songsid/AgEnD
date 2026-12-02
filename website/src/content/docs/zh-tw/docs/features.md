@@ -64,7 +64,7 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 
 ## AgEnD Hub（實驗性）
 
-Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓同事跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。用 AD 帳號或加入碼加入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
+Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓成員跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。即使有[加入碼](/AgEnD/zh-tw/docs/hub-join/)，每個人仍須用自己的組織帳號登入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
 
 ## 按鈕、投票與貼圖
 
@@ -210,7 +210,7 @@ teams:
 
 `agend update`（或在聊天裡 `/update`）會安裝你目前頻道上的最新版 — stable、`--beta` 或 `--alpha` — 然後重啟 fleet。見 [Beta 與 Alpha 更新頻道](https://github.com/songsid/AgEnD/blob/main/docs/features.zh-TW.md#beta-與-alpha-更新頻道-beta-and-alpha-update-channels)。
 
-有新版時，General 會貼一張更新卡片：「閒置時更新」、「今晚」或「先不要」（隱藏 7 天）。進度會更新在同一則訊息裡，只有 Fleet 管理員的選擇才算數。網頁上的更新橫幅也是同一張卡片，可以用「選個時間」挑今晚、明天早上或自選日期時間；「設定 → 版本與更新」也會顯示它，以及這台機器能做到什麼（「這台機器的更新」）、「這些時段不更新」和固定版本。每次從網頁、聊天或 Hub 更新前，AgEnD 會先確認這份安裝能安全更新：它就是 npm 會更新的那份安裝、PATH 上的 `agend` 是同一個檔案、可以寫入而且空間足夠、新版能在這台的 Node 上執行、連得到更新來源，而且沒有其他 Fleet 或更新共用它。任何一項不符，更新就停下並說明原因，不做任何變更。要回到舊版，請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)的「回退到 2.3.5」。
+有新版時，General 會貼一張更新卡片：「立即更新」、「閒置時更新」、「今晚」或「先不要」（隱藏 7 天）。輸入 `/update` 會列出選項；直接輸入 `/update now` 或在網頁按「立即更新」則只顯示進度，只有 Fleet 管理員的選擇才算數。網頁上的更新橫幅也是同一張卡片，可以用「選個時間」挑今晚、明天早上或自選日期時間；「設定 → 版本與更新」也會顯示它，以及這台機器能做到什麼（「這台機器的更新」）、「這些時段不更新」和固定版本。每次從網頁、聊天或 Hub 更新前，AgEnD 會先確認這份安裝能安全更新：它就是 npm 會更新的那份安裝、PATH 上的 `agend` 是同一個檔案、可以寫入而且空間足夠、新版能在這台的 Node 上執行、連得到更新來源，而且沒有其他 Fleet 或更新共用它。任何一項不符，更新就停下並說明原因，不做任何變更。要回到舊版，請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)的「回退到 2.3.5」。
 
 ## 後端
 
