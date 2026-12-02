@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { placeRef } from "../src/topic-link.js";
-import { hubPolicyChoices, prepareHubPolicyOffer } from "../src/hub/member/policy-offer.js";
+import { hubPolicyFallback, hubPolicyChoices, prepareHubPolicyOffer } from "../src/hub/member/policy-offer.js";
 
 const first = { title: "Discuss the release", example: "  Ship on Friday.  ", withholds: "Internal notes" };
 const second = { title: "Confirm dates only", example: "Friday.", withholds: "Test results" };
@@ -58,6 +58,7 @@ function rig(platform: "discord" | "telegram" = "telegram") {
     return policy;
   });
   fm.attachHubMemberExposures({
+    policyFallbackChoices: hubPolicyFallback,
     sharingPolicy: () => ({exposureId:"exposure",consentId,policy,legacy:false}),
     sharingPolicyHold: () => policy ? null : ({holdId:"hold",since:10,expiresAt:until,exposureId:"exposure",consentId}),
     saveSharingPolicy:save,

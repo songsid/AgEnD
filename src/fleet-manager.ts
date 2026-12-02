@@ -447,7 +447,6 @@ import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSig
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
 import { handleSettingsRequest, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
 import type { SettingsChangeAuthority } from "./settings-authority.js";
-import { hubPolicyFallback, prepareHubPolicyOffer } from "./hub/member/policy-offer.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
 import { remoteCardAction, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt, REMOTE_CARD_TEXT_MAX } from "./remote-card-prompt.js";
 import { recentChatContext } from "./log-tail.js";
@@ -7956,7 +7955,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const view = api?.sharingPolicy?.(agent);
     if (!hold || !view || view.policy || hold.consentId !== view.consentId || hold.exposureId !== view.exposureId
       || hold.expiresAt <= Date.now()) return null;
-    const choices = hubPolicyFallback(getLocale());
+    const choices = api?.policyFallbackChoices?.(getLocale());
+    if (!choices) return null;
     const id = createHash("sha256").update(JSON.stringify([agent, hold.exposureId, hold.consentId, hold.holdId, choices])).digest("hex");
     return {id, choices, holdId: hold.holdId, expiresAt: hold.expiresAt, exposureId: view.exposureId, consentId: view.consentId};
   }
@@ -7991,6 +7991,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
+    const { hubPolicyFallback, prepareHubPolicyOffer } = await import("./hub/member/policy-offer.js");
     const api = this.hubMemberExposures();
     const view = api?.sharingPolicy?.(agent);
     if (!api?.sharingPolicy || !api.sharingPolicyHold || !api.saveSharingPolicy || !view || !current() || this.shuttingDown) throw Error("No current Hub share for this agent");
