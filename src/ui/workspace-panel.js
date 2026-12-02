@@ -38,6 +38,8 @@ async function read(instance, op, path, extra) {
   let body = null;
   try { body = await r.json(); } catch { body = null; }
   if (!r.ok) return { ok: false, status: r.status, error: (body && typeof body.error === "string" && body.error) || "failed" };
+  // M-4024: a 200 whose body broke off (the connection dropped mid-JSON) is a failed read, not an empty success.
+  if (!body || typeof body !== "object") return { ok: false, status: r.status, error: "network" };
   return { ok: true, body };
 }
 const ERRORS = { workspace_not_offered: "chat.wsNotOffered", not_found: "chat.wsNotFound", not_a_directory: "chat.wsNotFound", hidden: "chat.wsHidden",
@@ -173,10 +175,13 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     }
   };
   // The crumbs follow the file without dropping the viewer (loadDir would close it).
-  const loadDirQuiet = async (path, token = gen.current, automatic = false) => {
+  // `first` (M-4025): the first visit to Files has nothing else on screen, so a failed read shows the failure (Refresh retries).
+  const loadDirQuiet = async (path, token = gen.current, automatic = false, first = false) => {
     const mine = ++dirGen.current;
     const r = await read(instance, "list", path, listExtra());
-    if (r.ok && mine === dirGen.current && valid(token, automatic)) { setDir(path); setListing({ state: "ready", body: r.body, path }); }
+    if (mine !== dirGen.current || !valid(token, automatic)) return;
+    if (r.ok) { setDir(path); setListing({ state: "ready", body: r.body, path }); }
+    else if (first) setListing({ state: "failed", error: r.error, path });
   };
   actions.current = { show };
 
@@ -190,7 +195,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     return () => { alive.current = false; gen.current++; dirGen.current++; changesGen.current++; clearTimeout(changesTimer.current); };
   }, [instance]);
   // The first visit to Files lists the folder's top without closing a file Follow (or you) just opened.
-  useEffect(() => { if (tab === "files" && !listing && !file) loadDirQuiet(""); }, [tab]);
+  useEffect(() => { if (tab === "files" && !listing && !file) loadDirQuiet("", gen.current, false, true); }, [tab]);
   // The end of the agent's turn: its reply arrives — read Changes again (once, shortly after), never while hidden.
   useEffect(() => {
     if (typeof subscribe !== "function") return undefined;
