@@ -236,11 +236,18 @@ describe("install.ps1 template", () => {
 
 describe("what the documentation, the page and the changelog promise", () => {
   const read = (file: string): string => readFileSync(file, "utf8");
+  // Before the 2.4.0 assembly a changelog pair is its fragment files; after it, the matching changelog's whole 2.4.0 section.
+  const shipped = (file: string): string => {
+    if (existsSync(file)) return read(file);
+    const cl = read(file.includes(".zh-TW.") ? "docs/CHANGELOG.zh-TW.md" : "docs/CHANGELOG.md");
+    const at = cl.indexOf("## [2.4.0]");
+    return cl.slice(at, cl.indexOf("\n## [", at + 1));
+  };
   const en = read("docs/remote-runtime.md"), zh = read("docs/remote-runtime.zh-TW.md");
   const everything = ["docs/remote-runtime.md", "docs/remote-runtime.zh-TW.md", "src/ui/panel-runtimes.js", "src/ui/runtime-commands.js", "templates/runtime-install/install.ps1",
     "changes/3190-runtime-install-command.md", "changes/3190-runtime-install-command.zh-TW.md"];
   it("never names a way to turn certificate validation off, in the docs, the page, the command, the script or the changelog", () => {
-    for (const file of everything) expect(read(file), file).not.toMatch(/SkipCertificateCheck|ServerCertificateValidationCallback|CertificatePolicy|TrustAllCerts|NODE_TLS_REJECT_UNAUTHORIZED|strict-ssl|--insecure|curl[^\n]* -k\b/i);
+    for (const file of everything) expect(shipped(file), file).not.toMatch(/SkipCertificateCheck|ServerCertificateValidationCallback|CertificatePolicy|TrustAllCerts|NODE_TLS_REJECT_UNAUTHORIZED|strict-ssl|--insecure|curl[^\n]* -k\b/i);
   });
   it("tells the administrator what to do on a TLS failure, under Constrained Language Mode or AppLocker, and says the execution policy is never changed", () => {
     expect(en).toMatch(/certificate error[\s\S]*trust the AgEnD server's certificate[\s\S]*or use the ZIP/); expect(en).toMatch(/Never turn certificate validation off/);
@@ -279,7 +286,8 @@ describe("what the documentation, the page and the changelog promise", () => {
     for (const text of [en, zh]) { expect(text).toContain("ETag"); expect(text).toContain("If-None-Match"); expect(text).toContain("no-store"); expect(text).toContain("429"); }
   });
   it("names the changelog fragments after the upstream design issue, a pair in both languages", () => {
-    expect(existsSync("changes/3190-runtime-install-command.md")).toBe(true); expect(existsSync("changes/3190-runtime-install-command.zh-TW.md")).toBe(true);
+    expect(existsSync("changes/3190-runtime-install-command.md") || read("docs/CHANGELOG.md").includes("Settings → Runtime → Connect a computer opens")).toBe(true);
+    expect(existsSync("changes/3190-runtime-install-command.zh-TW.md") || read("docs/CHANGELOG.zh-TW.md").includes("設定 → Runtime → 連接電腦")).toBe(true);
     expect(existsSync("changes/15-runtime-install-command.md")).toBe(false); expect(existsSync("changes/15-runtime-install-command.zh-TW.md")).toBe(false);
   });
 });

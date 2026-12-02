@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -34,7 +34,14 @@ describe("the account-identity audience in the docs", () => {
     expect(read("docs/web-dashboard.zh-TW.md")).toMatch(/^## 三種連線方式比較$/m);
   });
   it("keeps the wrong wording out of the changelog fragments and the code the audience is decided in", () => {
-    for (const file of ["changes/3190-account-identity-followups.md", "changes/3190-account-identity-followups.zh-TW.md", "changes/3190-account-identity-full-email.md", "changes/3190-account-identity-full-email.zh-TW.md"]) for (const wrong of WRONG) expect(read(file), `${file} ${wrong}`).not.toMatch(wrong);
+    // Before the 2.4.0 assembly each entry is its fragment file; after it, the same line of the 2.4.0 section of the matching changelog.
+    const ENTRIES: [string, string, string][] = [
+      ["changes/3190-account-identity-followups.md", "docs/CHANGELOG.md", "**The Runtime page's account list (credential "],
+      ["changes/3190-account-identity-followups.zh-TW.md", "docs/CHANGELOG.zh-TW.md", "**Runtime 頁的帳號清單（credential"],
+      ["changes/3190-account-identity-full-email.md", "docs/CHANGELOG.md", "**Settings → Accounts (and the Runtime page"],
+      ["changes/3190-account-identity-full-email.zh-TW.md", "docs/CHANGELOG.zh-TW.md", "**設定 → 帳號（以及 Runtime 頁與"],
+    ];
+    for (const [file, changelog, marker] of ENTRIES) for (const wrong of WRONG) expect(existsSync(file) ? read(file) : paragraph(read(changelog), marker), `${file} ${wrong}`).not.toMatch(wrong);
     const gate = paragraph(read("src/windows-cli-api.ts"), " * Who may be shown WHICH account");
     expect(gate).not.toMatch(/local administrator/i);
   });
