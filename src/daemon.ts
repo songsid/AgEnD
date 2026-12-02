@@ -5567,6 +5567,14 @@ export class Daemon extends EventEmitter {
       this.lastErrorCount.set(key, count);
       if (afterInput) afterInput.input.reported.set(key, Math.max(afterInput.input.reported.get(key) ?? 0, afterInput.count));
 
+      // M-4093: a low-usage reminder ("less than 5% of your weekly/5h limit left") is not an error. The CLI keeps
+      // working, so it arms no recovery gate, fails no Hub answer, and does not end the scan: codex prints its weekly
+      // and 5h warnings together, and each is recorded once here instead of the second being rebaselined away.
+      if (ep.quotaAdvisory) {
+        this.emitQuotaAdvisory(ep, key, pane, now);
+        continue;
+      }
+
       // Kiro's `auto` model picks a concrete model per turn and reroutes around
       // a temporarily unavailable one on its own — telling the user to run
       // /model would ask them to fix something the CLI is already handling.
@@ -5598,6 +5606,16 @@ export class Daemon extends EventEmitter {
     this.logger.warn({ errorType: inc.type, action: inc.action, dialog: dialog.description }, `Dialog incident: ${inc.message}`);
     this.emit("pty_error", { name: this.name, type: inc.type, action: inc.action, message: inc.message, skipUsageVerify: true,
       ...(inc.notice ? { notice: inc.notice } : {}) });
+  }
+
+  /** M-4093: record one low-usage reminder. No gate, no Hub answer failure: the turn it appeared in goes on. */
+  private emitQuotaAdvisory(ep: ErrorPattern, key: string, pane: string, now: number): void {
+    this.lastErrorNotifiedAt.set(key, now);
+    const message = this.resolveErrorMessage(pane, ep);
+    this.logger.info({ errorType: ep.type, action: ep.action }, `Low-usage reminder on the pane: ${message}`);
+    const { notice: noticeOf, ...rest } = ep;
+    const notice = noticeOf ? this.resolveErrorNotice(pane, ep, noticeOf) : undefined;
+    this.emit("pty_error", { name: this.name, ...rest, message, ...(notice ? { notice } : {}) });
   }
 
   /** Arm the recovery gates and emit one detected error pattern. */

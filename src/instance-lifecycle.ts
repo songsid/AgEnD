@@ -1693,6 +1693,9 @@ export class InstanceLifecycle {
           : t("inst.notification", emoji, name, incidentMessage, data.action));
       }
       this.ctx.webhookEmit("pty_error", name, { type: data.type, action: data.action, message: data.message });
+      // M-4093: a low-usage reminder interrupted nothing: the turn and its Cancel button go on, and no action follows.
+      // The account's usage evaluator, not this event, tells the person.
+      if (data.quotaAdvisory) return;
 
       // The CLI interrupted itself on this error, so any pending Cancel button is
       // now useless — retire it. We only reach here when the error wasn't
