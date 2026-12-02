@@ -304,6 +304,11 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
   base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host');
+  // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
+  if (admin && ctx.ownerQuestionNeeds) {
+    const owner = ctx.hubPolicyAdminActor?.(req, url);
+    if (owner) base = [...base, ...ctx.ownerQuestionNeeds()];
+  }
   const ordinary = base.filter(item => !item || typeof item !== "object" || (item as { type?: string }).type !== "contact");
   if(ctx.requestContactApi){
     // Active host replaces the count-only fallback with per-target scoped ids, including before verification.
@@ -717,6 +722,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #1386: the web's Acknowledge of a delivery item; `principal` is "web:<session handle>" or "cli". */
   acknowledgeNeedsItem?(id: string, principal: string): { status: number; message: string };
   /** M-3632: Needs you → "Try again" on held Hub work. */
+  ownerQuestionNeeds?(): unknown[];
+  decideOwnerQuestion?(id: string, decision: "allow" | "decline", currentActor: () => import("./contact-auth-types.js").ContactPerson | null): boolean;
   closeHubHeld?(id: string, actor: import("./contact-auth-types.js").ContactPerson): Promise<{ status: number; code: string }>;
   /** M-4097 P3: save P2's rendered first-policy choice (`id` + level) for a verified administrator, re-read at the save. */
   saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string }>;
@@ -3847,6 +3854,27 @@ export function handleWebRequest(
     return true;
   }
 
+  if (method === "POST" && path === "/ui/needs/hub-owner-question") {
+    (async () => {
+      const readActor = () => adminAdmissionOf(req, url, ctx) ? ctx.hubPolicyAdminActor?.(req, url) ?? null : null;
+      const initial = readActor();
+      if (!initial) { json(res, 403, { error: "verification-required" }); return; }
+      const actor = () => {
+        const latest = readActor();
+        return latest?.platform === initial.platform && latest.adapterId === initial.adapterId &&
+          latest.userId === initial.userId ? latest : null;
+      };
+      const body = await parseBody(req);
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!actor()) { json(res, 403, { error: "verification-required" }); return; }
+      if (typeof body.id !== "string" || body.id.length > 128 || !["allow", "decline"].includes(String(body.decision))) {
+        json(res, 400, { error: "invalid" }); return;
+      }
+      const ok = ctx.decideOwnerQuestion?.(body.id, body.decision as "allow" | "decline", actor);
+      json(res, ok ? 200 : 409, { ok: !!ok });
+    })().catch(() => { if (!res.headersSent) json(res, 400, { error: "invalid" }); });
+    return true;
+  }
   if (method === "POST" && path === "/ui/needs/hub-close") {
     (async () => {
       let body: Record<string, unknown>;

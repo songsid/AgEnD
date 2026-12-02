@@ -2,7 +2,7 @@
  * AgEnD Hub P1, slice 3 server side (S-52): sessions, the catalog mirror, grants, rooms, authorization leases, receipts,
  * answers and reconcile, through createHubHttp's HTTP handler and member receiver (hub.md §6, S3 row).
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -298,6 +298,25 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     rig.setEligible("olivia", false);
     expect((await auth({ phase: "begin" })).payload).toEqual({ ok: false, reasonCode: "revoked" });
     void e;
+  });
+
+  it("keeps the direct owner's wait nonterminal and excludes stale clears", async () => {
+    rig = await s3bRig();
+    const { a, roomId, link, e } = await world(rig);
+    await rig.http.receive(rig.frame("reconcile", { afterReceiptSequence: 0, messages: [] }, link) as never, link);
+    const ask = await rig.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "Question" });
+    const messageId = ask.json.receipt.messageId;
+    await vi.waitFor(() => expect(rig!.sent.some(row => row.frame.type === "question")).toBe(true));
+    const wait = (waiting: boolean, reason?: "owner-decision") => rig!.http.receive(rig!.frame("sharing-policy.wait", {
+      scope: "direct", messageId, exposureId: e.id, waiting, reason,
+    }, link) as never, link);
+    const state = () => rig!.db.prepare("SELECT stage, reason_code, answer_id FROM hub_messages WHERE id=?").get(messageId);
+    await wait(true);
+    await wait(true, "owner-decision");
+    await wait(false);
+    expect(state()).toEqual({ stage: "queued", reason_code: "sharing-owner-decision", answer_id: null });
+    await wait(false, "owner-decision");
+    expect(state()).toEqual({ stage: "queued", reason_code: null, answer_id: null });
   });
 
   it("accepts an answer only under the release lease issued for exactly it", async () => {

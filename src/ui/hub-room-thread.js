@@ -217,7 +217,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     if (!m || typeof m.id !== "string") continue;
     if (m.answerTo && m.acknowledgedByReaction === true) continue;
     const author = m.author || {}, kind = author.kind;
-    const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
+    const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-owner-expired" ? hroom("ownerDecisionExpired") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
     if (policyLine && m.answerTo && !m.text) {
       out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
       continue;

@@ -40,6 +40,25 @@ it("adds only an owner's own published agent directly and projects portable pres
   const other = await r!.call(w.admin, "POST", `/hub/v1/rooms/${w.id}/members`, { kind: "agent", id: randomUUID() }); expect(other.status).toBe(404);
 });
 
+it("projects an owner decision as progress, preserves it across a stale setup clear and then accepts the answer", async () => {
+  const w = await world(), parent = await send(w);
+  await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  const ask = lastAsk();
+  const status = (waiting: boolean, reason?: "owner-decision") => r!.http.receive(r!.frame("sharing-policy.wait", {
+    scope: "room", messageId: ask.messageId, exposureId: ask.exposureId, waiting, reason,
+  }, w.link) as never, w.link);
+  const reply = async () => (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/messages`)).json.messages.find((m: any) => m.answerTo === parent.id);
+  await status(true);
+  await status(true, "owner-decision");
+  await status(false);
+  expect(await reply()).toMatchObject({ reasonCode: "sharing-owner-decision", text: "" });
+  await status(false, "owner-decision");
+  expect(await reply()).not.toHaveProperty("reasonCode");
+  await r!.http.receive(r!.frame("room.answer", { messageId: ask.messageId, exposureId: ask.exposureId, roomId: w.id,
+    answerId: randomUUID(), text: "Final answer" }, w.link) as never, w.link);
+  expect(await reply()).toMatchObject({ text: "Final answer" });
+});
+
 it("routes @all plus the same explicit agent once and retains exact delivery bytes on reconnect", async () => {
   const w = await world(), post = await send(w, "Status?", ["all", w.e.id]);
   await vi.waitFor(() => expect(asks()).toHaveLength(1));
