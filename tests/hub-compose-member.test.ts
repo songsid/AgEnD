@@ -32,7 +32,7 @@ async function paired() {
 
 function factory(home: string, hubId: string | null, components: HubMemberComponents = MEMBER_COMPONENTS) {
   const reports: { code: string; detail: string }[] = [];
-  const attached: { exposures: unknown; attention: unknown; reports: unknown; link: string[]; notices: { code: string; reason: string }[]; logs: string[] } = { exposures: null, attention: null, reports: null, link: [], notices: [], logs: [] };
+  const attached: { ownerQuestions?: import("../src/hub/member/owner-question-decision.js").OwnerQuestionInbox | null; exposures: unknown; attention: unknown; reports: unknown; link: string[]; notices: { code: string; reason: string }[]; logs: string[] } = { exposures: null, attention: null, reports: null, link: [], notices: [], logs: [] };
   const create = createHubMemberFactory({
     home,
     components,
@@ -44,6 +44,7 @@ function factory(home: string, hubId: string | null, components: HubMemberCompon
       attachReports: (handler) => { attached.reports = handler; },
     },
     attachExposures: (api) => { attached.exposures = api; },
+    attachOwnerQuestions: inbox => { attached.ownerQuestions = inbox; },
     attachAttention: (read) => { attached.attention = read; },
     pokeAttention: () => {},
     linkState: (state) => { attached.link.push(state); },
@@ -65,11 +66,12 @@ describe.skipIf(process.platform === "win32")("Hub member factory (S5b PR 2b)", 
     for (const p of [set.database, ...set.floors, ...set.keys]) expect(statSync(join(rig.memberHome, p)).mode & 0o777, p).toBe(0o600);
     const db = new Database(join(rig.memberHome, set.database), { readonly: true });
     expect((db.prepare("SELECT component FROM hub_schema ORDER BY component").all() as { component: string }[]).map((r) => r.component))
-      .toEqual(["fleet-idle-update", "room-ask-v1", "room-context-receipts", "room-mention-feedback", "s1-member-journal", "s3c-exposures", "s3c-fleet-updates", "s3c-hub-sharing", "s3c-version-recommendation", "s4-execution", "s5-audit", "s5-instance", "s5-representative", "s90-pairing-inbox"]);
+      .toEqual(["fleet-idle-update", "owner-question-decisions", "room-ask-v1", "room-context-receipts", "room-mention-feedback", "s1-member-journal", "s3c-exposures", "s3c-fleet-updates", "s3c-hub-sharing", "s3c-version-recommendation", "s4-execution", "s5-audit", "s5-instance", "s5-representative", "s90-pairing-inbox"]);
     db.close();
     // Attached to the fleet: the exposure API (P1 representative agent: the agent itself is the one choice) and attention.
     const api = f.attached.exposures as { list(): Array<{ agent: string; choices: { dataViews: unknown[] }; enforceable: boolean }> };
     expect(api.list()).toMatchObject([{ agent: "general", choices: { dataViews: [{ id: "agent", label: "General" }], tools: [] }, enforceable: true }]);
+    expect(f.attached.ownerQuestions?.list()).toEqual([]);
     expect(typeof f.attached.attention).toBe("function");
     expect(typeof f.attached.reports).toBe("function"); // the report_result hook for Hub answers
     // The handshake ran on the real link: the Hub saw the member's snapshot.
@@ -84,6 +86,7 @@ describe.skipIf(process.platform === "win32")("Hub member factory (S5b PR 2b)", 
     await service.close();
     expect(f.attached.exposures).toBeNull();
     expect(f.attached.attention).toBeNull();
+    expect(f.attached.ownerQuestions).toBeNull();
     // Reopened: the complete set is opened, not recreated.
     const again = await factory(rig.memberHome, hubId).create({ enabled: true }, () => true);
     await again.close();

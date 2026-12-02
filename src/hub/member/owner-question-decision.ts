@@ -20,11 +20,11 @@ export const OWNER_QUESTION_MIGRATION = {
   up(db: Database.Database) {
     // The private question and asker stay in their existing journal.
     db.exec(`CREATE TABLE IF NOT EXISTS hub_owner_questions(
-      scope TEXT NOT NULL, message_id TEXT NOT NULL, exposure_id TEXT NOT NULL, consent_id TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK(scope IN ('direct','room')), message_id TEXT NOT NULL, exposure_id TEXT NOT NULL, consent_id TEXT NOT NULL,
       policy_version INTEGER NOT NULL, decision_id TEXT NOT NULL UNIQUE,
       since INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       outcome TEXT NOT NULL CHECK(outcome IN ('waiting','allow','decline','expired')),
-      PRIMARY KEY(scope,message_id,exposure_id,consent_id,policy_version))`);
+      PRIMARY KEY(scope,message_id))`);
   },
 };
 
@@ -51,6 +51,12 @@ export class OwnerQuestionDecisions {
     return this.db.prepare(`SELECT exposure_id AS exposureId, consent_id AS consentId, policy_version AS policyVersion
       FROM hub_owner_questions WHERE scope=? AND message_id=? LIMIT 1`).get(scope, messageId) as
       Pick<OwnerQuestionKey,"exposureId"|"consentId"|"policyVersion"> | undefined;
+  }
+
+  pruneForgottenQuestions(): void {
+    this.db.exec(`DELETE FROM hub_owner_questions AS decision
+      WHERE (scope='direct' AND NOT EXISTS (SELECT 1 FROM hub_representative_questions AS question WHERE question.message_id=decision.message_id))
+         OR (scope='room' AND NOT EXISTS (SELECT 1 FROM hub_room_asks AS question WHERE question.message_id=decision.message_id))`);
   }
 
   nextDeadline(): number | null {

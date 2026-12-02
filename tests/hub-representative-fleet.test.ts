@@ -46,6 +46,29 @@ describe("beforeInput in the delivery facade", () => {
     fm.stormWindow.shutdown();
   });
 
+  it("requires matching consent and an approval for this policy version, while preserving a legacy share", async () => {
+    const { fm } = manager();
+    try {
+      (fm as any).fleetConfig = { instances: { worker: { backend: "claude-code" } } };
+      const deliver = vi.spyOn(fm, "deliverToInstance").mockResolvedValue(true);
+      const consent = { exposureId: "share", consentId: "original" };
+      const input = { sharingConsent: consent, agent: "worker", correlationId: "hub-test", text: "Question",
+        stillCurrent: () => true, beforeInput: async () => true };
+      const policy = { level: 3, version: 3, text: "Ask first" };
+      for (const view of [null, { ...consent, legacy: false, policy: null },
+        { ...consent, consentId: "changed", policy }, { ...consent, policy }]) {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => view };
+        expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 2 })).toBe(false);
+      }
+      expect(deliver).not.toHaveBeenCalled();
+      expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3 })).toBe(true);
+      (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, legacy: true, policy: null }) };
+      expect(await (fm as any).deliverHubQuestion(input)).toBe(true);
+      expect(deliver.mock.calls[1][1].content).toBe(input.text);
+      expect(deliver.mock.calls[1][1].meta).not.toHaveProperty("hub_sharing_policy");
+    } finally { fm.stormWindow.shutdown(); }
+  });
+
   it("#3147 review: during an IPC reconnect wait no lease is taken; the hook runs once the client is connected", async () => {
     const { fm, order } = manager();
     (fm as any).sendWhenConnected = (FleetManager.prototype as any).sendWhenConnected;

@@ -573,6 +573,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const askerNames = new HubAskerNames();
       const directRooms = new HubDirectRooms(db);
       const decisions = new OwnerQuestionDecisions(db, now);
+      decisions.pruneForgottenQuestions();
       let expiryTimer: ReturnType<typeof setTimeout> | undefined;
       function scheduleExpiry() {
         clearTimeout(expiryTimer);
