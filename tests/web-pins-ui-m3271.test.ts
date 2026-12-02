@@ -108,6 +108,22 @@ describe("chat-pins.js", () => {
     expect([m.pinOffered("beta"), m.pinsOf("beta")]).toEqual([false, []]);
   });
 
+  it.each(["read", "write"])("an older %s reply cannot hide the latest confirmed pin", async late => {
+    const { pg, m } = await mod();
+    await pg.mount(h(m.PinsButton, { name: "alpha", onOpen() {} }));
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const old = async () => { await held; return answer(200, { rev: 1, pins: [] })(); };
+    const pending = late === "read" ? m.readPins("alpha", old) : m.setPin("alpha", pinB.key, false, old);
+    const newest = answer(200, { rev: 2, pins: [pinA] });
+    await m.setPin("alpha", pinA.key, true, newest);
+    await m.readPins("alpha", newest); // refresh following the write's pins event
+    release(); await pending; await settle(2);
+    expect(m.pinsStore.get().alpha.rev).toBe(2);
+    expect(m.isPinned("alpha", pinA.key)).toBe(true);
+    expect(pg.root.querySelector(".chat-pins-count")?.textContent).toBe("1");
+  });
+
   it("pin / unpin through the host (its answer is the list); pins_full said plainly; another failure too", async () => {
     const { pg, m, toast } = await mod();
     await pg.mount(h(toast.Toasts, {})); await settle(2);

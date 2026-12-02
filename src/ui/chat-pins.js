@@ -23,6 +23,13 @@ export const pinsAsked = () => !guestPage();   // M-3278: the public link's admi
 const put = (name, v) => { const all = pinsStore.get(); pinsStore.set({ ...all, [name]: { offered: false, pins: [], ...(all[name] || {}), ...v } }); };
 const listOf = (j) => (Array.isArray(j?.pins) ? j.pins.filter((p) => p && typeof p.key === "string") : []);
 
+// Reads and writes return snapshots of the same persisted revision. Their replies can arrive in either order.
+function applyPins(name, snapshot) {
+  const current = pinsStore.get()[name];
+  if (snapshot.readable !== false && snapshot.rev < current?.rev) return;
+  put(name, { offered: true, pins: listOf(snapshot), rev: snapshot.rev });
+}
+
 /** Read `name`'s pins. A refusal (not an admin) means none, and no Pin in the menu. */
 export async function readPins(name, fetcher = (u, o) => fetch(u, o)) {
   if (!name || !pinsAsked()) return;
@@ -30,7 +37,7 @@ export async function readPins(name, fetcher = (u, o) => fetch(u, o)) {
     const r = await fetcher(`/ui/pins?instance=${encodeURIComponent(name)}`, { credentials: "same-origin" });
     if (!r.ok) { put(name, { offered: false, pins: [] }); return; }
     const j = await r.json();
-    put(name, { offered: true, pins: listOf(j), rev: j.rev });
+    applyPins(name, j);
   } catch { /* offline: the next frame or visit reads again */ }
 }
 export const pinsOf = (name) => pinsStore.get()[name]?.pins || [];
@@ -44,7 +51,7 @@ export async function setPin(name, key, on, fetcher = (u, o) => fetch(u, o)) {
       body: JSON.stringify(on ? { pin: key } : { unpin: key }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast(j?.error === "pins_full" ? t("chat.pinsFull", String(PINS_MAX)) : t("chat.pinFailed"), false); return false; }
-    put(name, { offered: true, pins: listOf(j), rev: j.rev });
+    applyPins(name, j);
     toast(t(on ? "chat.pinned" : "chat.unpinned"));
     return true;
   } catch { toast(t("chat.pinFailed"), false); return false; }
