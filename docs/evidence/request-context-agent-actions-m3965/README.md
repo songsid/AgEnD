@@ -15,7 +15,7 @@ The inert web fixture served that status to the real web UI. Agent names are syn
 
 ## What the frames show
 
-- `before/`: the base commit (7bce02358). Ember and Flint share one "Not running … Start it, or confirm you don't need it." line, with no action behind "confirm". Harbor sits in the "finish the current work" line, and there is no way out shown.
+- `before/`: the base commit (92296ffcb, the release tip this change merges). Ember and Flint share one "Not running … Start it, or confirm you don't need it." line, with no action behind "confirm". Harbor sits in the "finish the current work" line, and there is no way out shown.
 - `*-settings.png`: this change. Atlas stays in the shared line. Ember, Flint and Harbor each get their own row with their line and buttons:
   - Ember: **Wake** or **Stop**;
   - Flint: **Start** or **Stop**;

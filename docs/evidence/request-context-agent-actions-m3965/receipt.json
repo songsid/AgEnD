@@ -1,5 +1,5 @@
 {
-  "sourceHead": "4062d8057b09dcc0c87b77b4ffe0c966f3dbb84b",
+  "sourceHead": "2cc5eb78ba21e03676aa4ff4e4ceba3353c609bf",
   "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
   "checks": [
     {
@@ -398,131 +398,131 @@
   "pictures": [
     {
       "file": "desk-light-en-locked.png",
-      "sha256": "92ee5d623f9e9b692eff7f2efe6bbbb5d04bf92b8c0a2787889434fc94ab65a2"
+      "sha256": "7665d99e4f047173ebb328acf00f9722b1ad48889bf25e41e3820c0ab029594d"
     },
     {
       "file": "desk-light-en-settings.png",
-      "sha256": "f4dec8b8400fb0f559cd3149bc062a1f4230fb8d08f278e26d2190acbf2f4c25"
+      "sha256": "2c2688f6d99fbf4f03e419d052fc7edbcf5f30411ce317bc44c783e05b0b6bc1"
     },
     {
       "file": "desk-light-en-restart-confirm.png",
-      "sha256": "f3c9e1f444ee95ae04f6216541de6962eb93f98b17748de0402113b4be8bcad0"
+      "sha256": "f068f8f7e55112814dae85efa2618780071ecc7d839b583061b0056793882dae"
     },
     {
       "file": "desk-light-en-stop-confirm.png",
-      "sha256": "0fce84ea9946e6a061da02b9b1df741006a57d6fb2fb88a6cd21a9cd646c3bde"
+      "sha256": "41b124399099c1c2167bf29145003df67b293e1c33e80ca227ce43d3ca81edc6"
     },
     {
       "file": "desk-light-zh-TW-locked.png",
-      "sha256": "15b0a436c3192e2d1e93908efccb55226328eaaa81c4c68526b4c212554f698d"
+      "sha256": "c58e45b77351c2f7d57363fdfcb7e857e34a9e0da8a1a5953ae43d03b441a1d7"
     },
     {
       "file": "desk-light-zh-TW-settings.png",
-      "sha256": "1565362bff9b765e2b451cd02b70723960fade186caa9043a40bd9686d5b5f79"
+      "sha256": "d1c466e52cb3684e060653fe20aa315d32c9677a3cb591499026c4598734f606"
     },
     {
       "file": "desk-light-zh-TW-restart-confirm.png",
-      "sha256": "d3c7c5f7ebe407903e4833e87962b3026151324a41b6f88275c1030e6ac09099"
+      "sha256": "dd79cb099f0fc56736e80a2152b94a6912f1ac7080e3c7ac5bb9399e380bfba2"
     },
     {
       "file": "desk-light-zh-TW-stop-confirm.png",
-      "sha256": "4a64850be5196df941df2acb4c53507809648ded3cd81e72d42c140c9f38f7bf"
+      "sha256": "6d7a67476603c724326be30bb10adb22977dac43d5370a433022a49e7d4e49a4"
     },
     {
       "file": "desk-dark-en-locked.png",
-      "sha256": "ac85290bd791a7e5bb40fdcf18c3bd70b2aabc6af1472104de2c1d115f4b8365"
+      "sha256": "67b90c0c9b54a93430a3fd5816b09514c45cc9df7e84a70f2fd11ada8bdd998f"
     },
     {
       "file": "desk-dark-en-settings.png",
-      "sha256": "787fc0c593728aac3caba4e2f2dd37dcd92aaf952fbed697b8724d3f41fda283"
+      "sha256": "1314111592fbf4879f2b21b6e019413678b10f6df6454ff2942fbd578ec1fd3f"
     },
     {
       "file": "desk-dark-en-restart-confirm.png",
-      "sha256": "b8aedee90d20185c77d17b7bbf30df8d9a8b942fc1441e21b188520525763c72"
+      "sha256": "396dba1a93b9811852456eb0eb59ebdc8d1562f0842ecc4c7c0bf962c5c4fca4"
     },
     {
       "file": "desk-dark-en-stop-confirm.png",
-      "sha256": "27fb6b5fd643bfaf66f2eb6a237ba5d6201497826fa7d4dd3807c88151add304"
+      "sha256": "531b8050482baa16d16ac5c2802b8d6314b50856f15caa8f285c1ee07cfa9f61"
     },
     {
       "file": "desk-dark-zh-TW-locked.png",
-      "sha256": "d9548bc5c553b0240aeb625dea2c0608b5a7756df00e11d7f0edc34e238dbb37"
+      "sha256": "c5c6f987c7bdb5279a1f2c85620124bd46df7e87cc03b0d81f6b9922c3e5abf0"
     },
     {
       "file": "desk-dark-zh-TW-settings.png",
-      "sha256": "e2908db7c97b9275ef51fb6d047f35674dac243154c323b408be06bad9cefc79"
+      "sha256": "904d6d9e181f1020b174a3c3a3223c32405795cbc81564f54e2a4537b2ce7a59"
     },
     {
       "file": "desk-dark-zh-TW-restart-confirm.png",
-      "sha256": "3a8fe6d32897321b322aee40ef08605a16e3995e75ebaadd7652c679f4beb46a"
+      "sha256": "d5ac98100480766df0cf6f1dd45ef3d626c6b17e3fcc43120452ba16c8b7b14e"
     },
     {
       "file": "desk-dark-zh-TW-stop-confirm.png",
-      "sha256": "4d517d1c9661e14805bb00cb6c292fe05d828245d2d47788ec2f38ab769156c3"
+      "sha256": "9ba758dfb9c5e379bb8016def99e798e7d68527fe86c2b3b98e67eabe2cd6513"
     },
     {
       "file": "phone-light-en-locked.png",
-      "sha256": "da449fd6df4d1d8dfa8c86512060e0d2f66f54366cb418bf41f7bcaf34cb14e6"
+      "sha256": "6f4b4b706b06a255a89f33a447799759a7f816f15cd859a60af842e848540670"
     },
     {
       "file": "phone-light-en-settings.png",
-      "sha256": "bc8385973fcaaca43bd9f19ab8ae528eb1b5793b6362e97f227dcc82e7c39288"
+      "sha256": "6a6f5852f3e243afb982af10d6ea3b8820b911e851c46b4761317b14fba8a226"
     },
     {
       "file": "phone-light-en-restart-confirm.png",
-      "sha256": "6bf5722235a6d7d291c3328199ebd20bdef96cd584652b880da4bf3015c50348"
+      "sha256": "4870061b52b9dbf9bef9a885758c7eae2be69c9b26e072eba8ab7496f9d97c7f"
     },
     {
       "file": "phone-light-en-stop-confirm.png",
-      "sha256": "f3ead405bbbba688eadd9d11844000231e5097bde51576163a99382dda3c42d5"
+      "sha256": "4b63600f7ba549bf8af09a762f65d982881911b73f103a6191e6cada2da805c2"
     },
     {
       "file": "phone-light-zh-TW-locked.png",
-      "sha256": "c5789d5c487b10533a2a6e89fda8e4a80186d280c2aa35e42691b09fc89c94dd"
+      "sha256": "234e198594e087221834c782c7d687a60ea491f760385f9ea4ce4812ad115931"
     },
     {
       "file": "phone-light-zh-TW-settings.png",
-      "sha256": "4da7e069d44e6a72757508e0aef2d49e498e99db8635ac839e0aa1fc8822f781"
+      "sha256": "229f466e6b3d0cc2c716752a95f7a273eac4d830de49f2de66cb73202b1b8a79"
     },
     {
       "file": "phone-light-zh-TW-restart-confirm.png",
-      "sha256": "1275b7b7b13ee6f381fe799ceb9144a6c0668a444c3ba72abaedcab9aa85f2a9"
+      "sha256": "6ebe1c484bdf6f6e1ab5a0bb2f7eed4df93cc5bc0851bdeecae7acacf8d979e3"
     },
     {
       "file": "phone-light-zh-TW-stop-confirm.png",
-      "sha256": "8cc04d89873779f9c66d541659c29879eb9d6a982f1ee979cc24b1c031b7ede1"
+      "sha256": "62e27433d3b22d282fe7ad9a5a09d673e057dbeb875494e48b349f641b8d537a"
     },
     {
       "file": "phone-dark-en-locked.png",
-      "sha256": "e2a82ba52f3b288af2fbcc1a9c9e323cfb3dd5e34692b3e67bf45bbd47c0964d"
+      "sha256": "22c427e334fd9eb97097e9303652ac05e3ed4b5249be5d22497ddb73396ae595"
     },
     {
       "file": "phone-dark-en-settings.png",
-      "sha256": "97530829aa583a4d54d8311a67e58adac4b5abac1293efaa283da15101f52f5c"
+      "sha256": "7f5caa3ea2f0fda309700322371029719ba09d8b6dba71a14e1d0ac3da0c11f3"
     },
     {
       "file": "phone-dark-en-restart-confirm.png",
-      "sha256": "a7fb7058eae06cd9aaf28f81e0ce81d965003c6051be8196391d0302fa7fa5f6"
+      "sha256": "f6522e9883d039a3b6ab264cf6cf8078ab8b0947229b565aa188484de816b529"
     },
     {
       "file": "phone-dark-en-stop-confirm.png",
-      "sha256": "2e5525975c4d3835a1a34cadb443ee17700978f09aab5915628291cca7648f33"
+      "sha256": "023f1e1f942a23f8da67cc636290935f0b11072a1e17c07154203c9ff722049f"
     },
     {
       "file": "phone-dark-zh-TW-locked.png",
-      "sha256": "1eaf88c08e068e854fb650aec7c553e5896512d8e90b63d0e0f3c9dd499c8389"
+      "sha256": "90a1089d909b1f5e52ed5b5783733f7b76c26256db3bb3a4a8597566fc4101a6"
     },
     {
       "file": "phone-dark-zh-TW-settings.png",
-      "sha256": "26445c8d2e8a7f904a598e0dd93ba980474700db3440fe27de7b74a00169b6ca"
+      "sha256": "cb655586530dd348c9a3b0eff2cb24564ff5baabe87e84f0f98ebf14e2e7d5eb"
     },
     {
       "file": "phone-dark-zh-TW-restart-confirm.png",
-      "sha256": "5edd3384c049c749c7c74fafd16dee2593f0cf2231c3c263cfac8046de237841"
+      "sha256": "00454c6bc43f1d04a7c488e285ec25ec63d95cdb2efc70496f9a2212834bd7d8"
     },
     {
       "file": "phone-dark-zh-TW-stop-confirm.png",
-      "sha256": "37753d37d33c455b06f0a9d884eedb8c6e23f451cd887969385471be930413a1"
+      "sha256": "624913597e0f3a739cb4fc194466bf5d706a6ff45c5a037553cfe6334b4f6287"
     }
   ],
   "sourceClean": true,
@@ -533,15 +533,15 @@
     },
     {
       "file": "src/ui/shared/app.css",
-      "sha256": "0a14d0ba73058578d9b42d46286bdf5d3735ffb3fb6c6cd26cca0c2fbb396aa0"
+      "sha256": "8b77898708d063cc63708e8d1676e35273ce550fe1a349ebd326dddb60968719"
     },
     {
       "file": "src/fleet-manager.ts",
-      "sha256": "973205fb330f801a0282c0345bbdf7641a05764e4fe46adf0a549aef2d9a05ae"
+      "sha256": "81bea0e57f6c6c449b3c64096d2f80c81316b84784737dbea16895e31c4f2358"
     },
     {
       "file": "src/daemon.ts",
-      "sha256": "a5de009c9882b4fedbed6b982fd71ce7a2ad5143c54aafb21bb021d96ddee1f0"
+      "sha256": "1c4541e2447eefc162508f9e00a66e58a5247dae5599e5abb75bdb809162838a"
     },
     {
       "file": "src/request-context-control-api.ts",

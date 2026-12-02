@@ -1,5 +1,5 @@
 {
-  "sourceHead": "7bce02358a832ca78279de8516be1f69b6cd3bd8",
+  "sourceHead": "92296ffcb5370483da3248854e6cf5dc99fbe5af",
   "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end) rendered by the real web UI; lifecycle and changes refused, confirms dismissed.",
   "checks": [
     {
@@ -34,11 +34,11 @@
   "pictures": [
     {
       "file": "desk-light-en-settings.png",
-      "sha256": "c54e85c527caa81dbd1333eaad792950edc67f323e0dbd60fe39d2da66880d9a"
+      "sha256": "66a751c864a59b002b9484c2a79ee1f9eed77b0c36c7edfc989b4612a8858d86"
     },
     {
       "file": "phone-dark-zh-TW-settings.png",
-      "sha256": "b5d6559cbb90fc18b98d30c399386cd9776f8b6f5e42fe777b5d64dcfe7753d5"
+      "sha256": "2499afd6ad7bec4471741f100d5a25e7ea19d2709cfa6ad8efd8dca9d37d938a"
     }
   ],
   "sourceClean": true,
@@ -49,15 +49,15 @@
     },
     {
       "file": "src/ui/shared/app.css",
-      "sha256": "5c4e77698d655449d176189ae43596b751444c6168fe0237a6a16d6bc116f562"
+      "sha256": "34e62a181a276cdd5d9095bb54b5d26ce4ae3291f912df678d79101caeec2803"
     },
     {
       "file": "src/fleet-manager.ts",
-      "sha256": "d2875e420be45c2da66bf2768dd92d48486c57c4ed9d9bde032aa2f627a988dd"
+      "sha256": "9a2550bb5255d56c186fb5b9e908a2b00c633222fa1889a49472ccf91ea2be92"
     },
     {
       "file": "src/daemon.ts",
-      "sha256": "41bbfb26e6826a93ce33a34090dce1eab21b57053bbfa4b410d89b1ede79e284"
+      "sha256": "fe0165ad687af1a3f18b0784e284bccc29c11ed7b90b9a033ed7e4d6672154be"
     },
     {
       "file": "src/request-context-control-api.ts",
