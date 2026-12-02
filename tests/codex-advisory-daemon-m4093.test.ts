@@ -65,7 +65,7 @@ describe("M-4093: low-usage reminders through Daemon.evaluateErrorPatterns", () 
 });
 
 describe("M-4093: the lifecycle takes a reminder as a record, not as an interruption", () => {
-  function rig() {
+  function rig(native = false) {
     const ctx = {
       fleetConfig: { instances: { coder: { backend: "codex" } }, defaults: {} },
       logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: { insert: vi.fn() }, isPlannedRestart: () => false,
@@ -73,14 +73,14 @@ describe("M-4093: the lifecycle takes a reminder as a record, not as an interrup
       checkModelFailover: vi.fn(), restartSingleInstance: vi.fn(async () => {}), getInstanceDir: (n: string) => `/nonexistent/${n}`,
     } as unknown as LifecycleContext & Record<string, any>;
     const lc = new InstanceLifecycle(ctx);
-    const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn() });
+    const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn(), usesNativePane: () => native });
     lc.attachIncidentHandlers("coder", daemon as any); lc.daemons.set("coder", daemon as any);
     return { ctx, daemon };
   }
   const settle = () => new Promise(res => setTimeout(res, 20));
 
-  it("a reminder is logged and sent to webhooks; no topic post, the Cancel button stays, no action", async () => {
-    const { ctx, daemon } = rig();
+  it.each([false, true])("a reminder (native pane: %s) is logged and sent to webhooks; no topic post, the Cancel button stays, no action", async native => {
+    const { ctx, daemon } = rig(native);
     daemon.emit("pty_error", { name: "coder", type: "quota", action: "notify", quotaAdvisory: true,
       message: "Codex 5h limit: less than 5% left", notice: "⚠️ Codex 5-hour limit: under 5% left" });
     await settle();
@@ -97,5 +97,12 @@ describe("M-4093: the lifecycle takes a reminder as a record, not as an interrup
     await settle();
     expect(ctx.notifyInstanceTopic).toHaveBeenCalled();
     expect(ctx.clearCancelButton).toHaveBeenCalledWith("coder");
+  });
+  it("control: a hard stop on a native pane still posts and asks for the pause", async () => {
+    const { ctx, daemon } = rig(true);
+    daemon.emit("pty_error", { name: "coder", type: "quota", action: "pause", message: "Codex usage limit reached", notice: "⚠️ Codex usage limit used up — paused" });
+    await settle();
+    expect(ctx.notifyInstanceTopic).toHaveBeenCalledWith("coder", expect.stringContaining("Codex usage limit used up"));
+    expect(daemon.requestPauseWhenIdle).toHaveBeenCalledWith({ reason: "quota" });
   });
 });
