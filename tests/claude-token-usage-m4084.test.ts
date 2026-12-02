@@ -1,16 +1,27 @@
 /**
- * M-4084 (the user, 12/2): a Claude profile signed in by setup-token showed no subscription meters (Han2). The usage API
+ * M-4084 (the user, 12/2): a Claude profile signed in by setup-token showed no subscription meters. The usage API
  * needs a scope such a token lacks; its own agents' statuslines carry the 5-hour and weekly windows. They count only when
  * provably this token's: the reading's `_agendLaunchId` names a launch spec in the same instance folder bound to the
  * profile's current record (id, revision), and the conversation is under the profile's `projects/`. Up to 24 hours old,
  * windows that reset since dropped, always with when it was last seen. No API call, no token value read.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
+
+/** #4730 review: readdir order is the file system's (ext4: hash order), so a test sets it: launch specs in name order, when asked. */
+const listing = vi.hoisted(() => ({ byName: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const readdirSync = ((path: any, options?: any) => {
+    const out = fs.readdirSync(path, options) as unknown[];
+    return listing.byName && options === undefined ? [...(out as string[])].sort() : out;
+  }) as typeof fs.readdirSync;
+  return { ...fs, default: { ...fs, readdirSync }, readdirSync };
+});
 import { fetchClaudeUsage, redactManagedClaudeUsage, type ProviderUsage } from "../src/usage/providers.js";
 
 const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
@@ -23,14 +34,14 @@ function rig(kind: "setup-token" | "api-key" = "setup-token") {
   vi.stubEnv("HOME", home); vi.stubEnv("AGEND_HOME", home); vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "claude"));
   writeFileSync(join(home, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
   const vault = new ClaudeCredentialVault(home); vaults.push(vault);
-  const record = vault.write("Han2", 0, { kind, value }, actor);
-  const profileHome = join(home, "credential-profiles", "claude-code", "Han2");
+  const record = vault.write("work", 0, { kind, value }, actor);
+  const profileHome = join(home, "credential-profiles", "claude-code", "work");
   /** An agent's statusline and its launch spec (references only, as the real ones). */
   const agent = (name: string, o: { five?: number; week?: number; fiveReset?: number; weekReset?: number; ageMs?: number; launchMatches?: boolean;
     binding?: Partial<{ profile: string; id: string; revision: number; kind: string }>; transcriptHome?: string } = {}) => {
     const dir = join(home, "instances", name); mkdirSync(dir, { recursive: true });
     const launch = randomUUID();
-    const binding = { home, profile: "Han2", id: record.id, revision: record.revision, kind: "setup-token", ...o.binding };
+    const binding = { home, profile: "work", id: record.id, revision: record.revision, kind: "setup-token", ...o.binding };
     writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding, env: { AGEND_CLAUDE_LAUNCH_ID: o.launchMatches === false ? randomUUID() : launch, CLAUDE_CONFIG_DIR: profileHome }, ready: true }));
     const file = join(dir, "statusline.json");
     writeFileSync(file, JSON.stringify({
@@ -41,31 +52,31 @@ function rig(kind: "setup-token" | "api-key" = "setup-token") {
   };
   return { home, vault, record, agent, profileHome };
 }
-const row = { id: "claude:Han2", name: "Claude", profile: "Han2", status: "ok", metrics: [] } as unknown as ProviderUsage;
+const row = { id: "claude:work", name: "Claude", profile: "work", status: "ok", metrics: [] } as unknown as ProviderUsage;
 const meters = (p: { metrics: Array<{ label: string; used?: number }> }) => p.metrics.map((m) => `${m.label} ${m.used}`);
 
 it("a setup-token profile shows its agent's 5h and weekly meters, with reset times and when they were last seen; no API call", async () => {
-  const r = rig(); r.agent("dev1", { five: 12, week: 44 });
+  const r = rig(); r.agent("agent1", { five: 12, week: 44 });
   const fetch = vi.fn(() => { throw Error("no provider calls allowed"); }); vi.stubGlobal("fetch", fetch);
   const out = redactManagedClaudeUsage(row, NOW);
   expect(meters(out)).toEqual(["Session 12", "Weekly 44"]);
   expect(out.metrics.every((m) => typeof m.resetsAt === "string")).toBe(true);
   expect(Math.abs(Date.parse(out.observedAt!) - (NOW - 300_000))).toBeLessThan(2000);
-  expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_minutes", args: ["dev1", 5] });
-  expect(out.hint).toContain("Last seen 5m ago on dev1's statusline");
+  expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_minutes", args: ["agent1", 5] });
+  expect(out.hint).toContain("Last seen 5m ago on agent1's statusline");
   expect(JSON.stringify(out)).not.toContain(value);
   // The fetch path (get_usage and Settings) lands on the same row.
-  const fetched = await fetchClaudeUsage(join(r.profileHome), { profile: "Han2" });
+  const fetched = await fetchClaudeUsage(join(r.profileHome), { profile: "work" });
   expect(meters(fetched)).toEqual(["Session 12", "Weekly 44"]);
   expect(fetch).not.toHaveBeenCalled();
 });
 
 it("hours old: still shown up to 24 h with the age in hours; a window that reset since is dropped; older than 24 h: none", () => {
-  const r = rig(); r.agent("dev1", { ageMs: 5 * H, fiveReset: NOW - H });
+  const r = rig(); r.agent("agent1", { ageMs: 5 * H, fiveReset: NOW - H });
   const out = redactManagedClaudeUsage(row, NOW);
   expect(meters(out)).toEqual(["Weekly 44"]);
-  expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_hours", args: ["dev1", 5] });
-  const old = rig(); old.agent("dev1", { ageMs: 25 * H });
+  expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_hours", args: ["agent1", 5] });
+  const old = rig(); old.agent("agent1", { ageMs: 25 * H });
   expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_managed_source");
 });
 
@@ -76,20 +87,46 @@ it("the freshest bound reading wins across the profile's agents", () => {
 
 it("never another token's numbers: another launch, an old revision, another profile's record, a conversation elsewhere, an API key", () => {
   const cases: Array<(r: ReturnType<typeof rig>) => void> = [
-    (r) => r.agent("dev1", { launchMatches: false }),
-    (r) => r.agent("dev1", { binding: { revision: r.record.revision - 1 } }),
-    (r) => r.agent("dev1", { binding: { id: randomUUID() } }),
-    (r) => r.agent("dev1", { binding: { profile: "Other" } }),
-    (r) => r.agent("dev1", { transcriptHome: join(r.home, "credential-profiles", "claude-code", "Other") }),
+    (r) => r.agent("agent1", { launchMatches: false }),
+    (r) => r.agent("agent1", { binding: { revision: r.record.revision - 1 } }),
+    (r) => r.agent("agent1", { binding: { id: randomUUID() } }),
+    (r) => r.agent("agent1", { binding: { profile: "Other" } }),
+    (r) => r.agent("agent1", { transcriptHome: join(r.home, "credential-profiles", "claude-code", "Other") }),
   ];
   for (const [i, setup] of cases.entries()) {
     const r = rig(); setup(r);
     expect(redactManagedClaudeUsage(row, NOW).metrics, `case ${i}`).toEqual([]);
   }
-  const key = rig("api-key"); key.agent("dev1", { binding: { kind: "api-key" } });
+  const key = rig("api-key"); key.agent("agent1", { binding: { kind: "api-key" } });
   expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
   // A replaced token: the record's revision moves on, the running agent's launch is still bound to the old one.
-  const swapped = rig(); swapped.agent("dev1");
-  swapped.vault.write("Han2", swapped.record.revision, { kind: "setup-token", value: value + "2" }, actor);
+  const swapped = rig(); swapped.agent("agent1");
+  swapped.vault.write("work", swapped.record.revision, { kind: "setup-token", value: value + "2" }, actor);
   expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
+});
+
+it("a known-bad token (needs replacement) shows no meters", () => {
+  const r = rig(); r.agent("agent1");
+  expect(redactManagedClaudeUsage(row, NOW).metrics).toHaveLength(2);
+  r.vault.observeRequest("work", r.record.id, r.record.revision, "setup-token", { at: NOW, outcome: "auth-error" });
+  expect(r.vault.metadata("work")?.state).toBe("needs-replacement");
+  expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
+});
+
+it("#4730 review: with 70 old launch specs piled up, the running launch's (newest, last in readdir order) still counts", () => {
+  const r = rig(); r.agent("agent1");
+  const dir = join(r.home, "instances", "agent1");
+  const [current] = readdirSync(dir).filter((f) => f.startsWith("claude-credential-"));
+  // The current spec takes a name that sorts after every old one, so a readdir-order cap would never reach it.
+  renameSync(join(dir, current!), join(dir, "claude-credential-ffffffff-ffff-4fff-bfff-ffffffffffff.json"));
+  for (let i = 0; i < 70; i++) {
+    const f = join(dir, `claude-credential-00000000-0000-4000-8000-${String(i).padStart(12, "0")}.json`);
+    writeFileSync(f, JSON.stringify({ binding: { profile: "work", id: r.record.id, revision: r.record.revision, kind: "setup-token" }, env: { AGEND_CLAUDE_LAUNCH_ID: randomUUID() }, ready: true }));
+    const at = (NOW - (i + 2) * H) / 1000; utimesSync(f, at, at);
+  }
+  const names = readdirSync(dir).filter((f) => f.startsWith("claude-credential-"));
+  expect(names.length).toBe(71);
+  expect(names.sort().at(-1)).toBe("claude-credential-ffffffff-ffff-4fff-bfff-ffffffffffff.json");
+  listing.byName = true;                                                       // the current spec is listed last of 71
+  try { expect(meters(redactManagedClaudeUsage(row, NOW))).toEqual(["Session 12", "Weekly 44"]); } finally { listing.byName = false; }
 });

@@ -180,13 +180,23 @@ export function readTokenStatuslineRateLimits(binding: TokenBinding, agendHome: 
   return best;
 }
 
+/** Launch specs to look at per instance: the newest ones (old specs pile up across wakes and respawns; #4730 review). */
+const LAUNCH_SPECS_CHECKED = 64;
+
 function launchBoundTo(instanceDir: string, launchId: string, binding: TokenBinding): boolean {
-  let files: string[];
-  try { files = readdirSync(instanceDir).filter((f) => /^claude-credential-[0-9a-f-]{36}\.json$/.test(f)); } catch { return false; }
-  for (const f of files.slice(0, 64)) {
-    try {
+  const specs: Array<{ path: string; mtimeMs: number; size: number }> = [];
+  try {
+    for (const f of readdirSync(instanceDir)) {
+      if (!/^claude-credential-[0-9a-f-]{36}\.json$/.test(f)) continue;
       const path = join(instanceDir, f);
-      if (statSync(path).size > 65536) continue;
+      try { const st = statSync(path); specs.push({ path, mtimeMs: st.mtimeMs, size: st.size }); } catch { /* gone */ }
+    }
+  } catch { return false; }
+  // readdir order is not age (ext4 hashes it): the running launch's spec is the newest, so rank by mtime before the cap.
+  specs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const { path, size } of specs.slice(0, LAUNCH_SPECS_CHECKED)) {
+    try {
+      if (size > 65536) continue;
       const spec = JSON.parse(readFileSync(path, "utf8")) as { binding?: { profile?: unknown; id?: unknown; revision?: unknown; kind?: unknown }; env?: Record<string, unknown> };
       if (spec.env?.AGEND_CLAUDE_LAUNCH_ID !== launchId) continue;
       const b = spec.binding;
