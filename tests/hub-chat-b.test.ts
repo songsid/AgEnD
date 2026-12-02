@@ -280,12 +280,14 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     expect((await rig.call(fresh, "GET", `/hub/v1/rooms/${R1}/messages?after=0`)).status).toBe(403);
   });
   it("reopens the same direct chat on a fresh person grant and keeps old question authority retired", async () => {
+    rig.addPerson("returning", "Returning member");
+    await rig.signIn("returning");
     const owner = await rig.signIn("olivia");
     const allow = async (login: string) => (await rig.call(owner, "POST", "/hub/v1/grants", {
       exposureId, exposureRevision: 1, days: 7, login,
     })).json.grant;
-    const original = await allow("alex");
-    const originalReader = await rig.signIn("alex");
+    const original = await allow("returning");
+    const originalReader = await rig.signIn("returning");
     const chat = (await rig.call(originalReader, "POST", "/hub/v1/rooms", { exposureId, grantId: original.id })).json.room.id;
     const key = randomUUID();
     expect((await rig.call(originalReader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: key, text: "Unanswered question" })).status).toBe(200);
@@ -294,8 +296,8 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     const oldQuestion = rig.db.prepare("SELECT id, idempotency_key FROM hub_messages WHERE room_id=? AND idempotency_key=?").get(chat, key);
     await allow("ben");
     expect(rig.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(chat).state).toBe("closed");
-    const fresh = await allow("alex");
-    const reader = await rig.signIn("alex");
+    const fresh = await allow("returning");
+    const reader = await rig.signIn("returning");
     const rooms = (await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms;
     expect(rooms[0].waiting).toBe(false);
     const history = (await rig.call(reader, "GET", `/hub/v1/rooms/${chat}/messages?after=0`)).json;
@@ -303,6 +305,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     expect(history.messages.at(-1).system.kind).toBe("direct-reopened");
     expect(rooms.map((r: any) => [r.id, r.state])).toEqual([[chat, "active"]]);
     expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: fresh.id })).json.room.id).toBe(chat);
+    expect(rig.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(chat)).toEqual({n:1});
     expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: oldGrant })).status).not.toBe(200);
     expect((await rig.call(reader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: oldQuestion.idempotency_key, text: "Unanswered question" })).status).toBe(409);
     expect((await rig.call(reader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: randomUUID(), text: "Again?" })).status).toBe(200);
@@ -313,6 +316,8 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     const closed = (await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms.find((r: any) => r.id === chat);
     expect(closed.state).toBe("closed");
     expect(closed.closureReason).toBeUndefined();
+    await allow("returning");
+    expect(rig.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(chat)).toEqual({n:2});
     expect(rig.db.prepare("SELECT reason_code FROM hub_messages WHERE id=?").get(oldQuestion.id).reason_code).toBe("owner-stopped-sharing");
   });
   it("folds a pre-upgrade closed chat behind the open chat for the same asker and exposure without changing stored history", async () => {

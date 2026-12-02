@@ -56,6 +56,22 @@ async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolea
 const msgs = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")] as any[];
 
 describe("the thread's mapping (pure)", () => {
+  it.each([
+    ["en", "Reopened", "Not answered: access ended before a reply"],
+    ["zh-TW", "已重新開放", "沒有回答：提問權限在回答前結束"],
+  ])("renders regrant events in both chat views with the previous dictionaries (%s)", (lang, reopened, ended) => {
+    i18n.setLang(lang, { store: false });
+    expect(i18n.t("hubRoom.directReopened")).toBe("hubRoom.directReopened");
+    expect(i18n.t("hubChat.directAccessEnded")).toBe("hubChat.directAccessEnded");
+    const rows = thread.toThreadMessages([
+      { id: "q", at: 1, text: "Question", author: {kind: "person"}, stage: "not-answered", reasonCode: "access-ended" },
+      { id: "r", at: 2, author: {kind: "system"}, system: {kind: "direct-reopened", name: ""} },
+    ], { ids: new Map(), direct: true });
+    expect(rows.map((row: any) => row.text)).toEqual(["Question", ended, reopened]);
+    expect(hubPanel.reasonText("access-ended")).toBe(ended);
+    expect(hubPanel.reasonText("direct-reopened")).toBe(reopened);
+  });
+
   it("authors, mine, quotes, progress lines; an answer still to come is not a row; a soft warning drawn", async () => {
     const fx = createHubRoomsFixture();
     const page1 = await (await fx.fetch("/hub/v1/rooms/room-weekly/messages?limit=100")).json();
