@@ -631,29 +631,29 @@ export const CreateInstanceToolArgs = CreateInstanceArgs.extend({
 
 const ForwardMessageIds = z.array(z.string().min(1).max(256).regex(/^[^\s\u0000-\u001f\u007f]+$/))
   .max(16).refine(ids => new Set(ids).size === ids.length, "Each forwarded message ID must appear only once")
-  .optional().describe("Explicit message IDs to share read-only verification access with the receiver. You must already be able to read each delivered row. Mentioning an ID in text grants no access; every relay hop must forward it explicitly.");
+  .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
 
 export const SendToInstanceArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   instance_name: NonEmptyString.describe(
-    "Name of the target instance (e.g., 'ccplugin', 'blog-t1385'). Use list_instances to see available instances.",
+    "Target name from list_instances.",
   ),
   message: NonEmptyString.describe("The message to send to the target instance."),
   forwards: ForwardMessageIds,
   steer: z.boolean().optional().describe(
-    "Inject as a supplement into the target's CURRENT turn — for correcting or adding to work you just sent. Omit for a new task. Safe: an idle target receives it normally; an unsupported backend falls back to the idle queue.",
+    "Supplement the current turn. Omit for new tasks. Idle or unsupported targets receive it normally.",
   ),
   request_kind: z.enum(["query", "task", "report", "update"]).optional().describe(
-    "Categorizes the message intent. 'query' = asking a question, 'task' = delegating work, 'report' = returning results, 'update' = status notification.",
+    "Message intent.",
   ),
   requires_reply: z.boolean().optional()
     .describe("Whether you expect the recipient to respond. Default: false."),
   correlation_id: z.string().optional()
-    .describe("Echo this from a previous message to link request-response pairs. Keep one id per thread (a PR, a task): a newer message on it replaces an older one still waiting to be delivered."),
+    .describe("Reuse the inbound ID per thread. A newer queued message with this ID supersedes its predecessor."),
   task_summary: z.string().optional()
-    .describe("Brief summary of the task or request (shown in logs and Telegram visibility posts)."),
+    .describe("Summary for logs and Telegram."),
   working_directory: z.string().optional()
-    .describe("Working directory context to pass along (e.g. the repo path you are working in)."),
+    .describe("Working directory for context."),
   branch: z.string().optional().describe("Git branch context to pass along."),
 });
 
@@ -663,7 +663,7 @@ export const SendToInstanceArgs = z.object({
 const BroadcastRequestKind = z.enum(["query", "task", "update"]);
 
 export const BroadcastArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   message: NonEmptyString.describe("Message to send"),
   targets: z.array(z.string()).optional().describe("Instance names. Omit for all running."),
   team: z.string().optional()
@@ -680,7 +680,7 @@ export const BroadcastArgs = z.object({
 // be absent from these two schemas, so zod stripped it and wrapAsSend's forwarding
 // (which reads v.data.correlation_id) was dead for everything except report_result.
 export const RequestInformationArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   target_instance: NonEmptyString.describe("Name of the instance to ask."),
   question: NonEmptyString.describe("The question to ask."),
   context: z.string().optional().describe("Optional context to help the recipient answer."),
@@ -689,12 +689,12 @@ export const RequestInformationArgs = z.object({
 });
 
 export const DelegateTaskArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   target_instance: NonEmptyString.describe("Name of the instance to delegate to."),
   task: NonEmptyString.describe("Description of the task to perform."),
   forwards: ForwardMessageIds,
   steer: z.boolean().optional().describe(
-    "Inject as a supplement into the target's CURRENT turn — for correcting or adding to work you just sent. Omit for a new task. Safe: an idle target receives it normally; an unsupported backend falls back to the idle queue.",
+    "Supplement the current turn. Omit for new tasks. Idle or unsupported targets receive it normally.",
   ),
   success_criteria: z.string().optional()
     .describe("How the recipient should judge if the task is complete."),
@@ -703,6 +703,13 @@ export const DelegateTaskArgs = z.object({
     .describe("Optional: thread this onto an existing exchange (from an inbound block)."),
 });
 
+// Field validation belongs to the Fleet so every failed attempt can advance the fallback.
+export const HubOfferPolicyArgs = z.strictObject({
+  levels: z.array(z.strictObject({title:z.string(), example:z.string(), withholds:z.string()})).length(2),
+  recommended: z.number().optional(),
+  message: z.string().optional(),
+});
+export const HubPolicyArgs = z.strictObject({});
 export const HubSetIntroArgs = z.strictObject({text:z.string().describe("Your public introduction: one line, at most 50 visible characters; empty clears it.")});
 export const HubRoomListArgs = z.strictObject({});
 const HubRoomSelector = z.string().min(1).refine(value => Buffer.byteLength(value,"utf8") <= 128 && !/[\u0000-\u001f\u007f]/.test(value) && value.trim().length > 0);
