@@ -46,14 +46,14 @@ async function until(check: () => boolean, label: string): Promise<void> {
 }
 
 /** files/features/hubFiles: attachments-v1 (D) — the member's files service, the link's features, the Hub's stored files by id. */
-function fixture(opts: { sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
+function fixture(opts: { endPolicyWait?: (id: string) => void; policyWait?: (id: string, exposure: string, consent: string, admittedAt: number) => void; sharingPolicyMissing?: (exposureId: string) => boolean; wireReceipts?:boolean; beforeDelivery?: (input:HubRepresentativeDelivery)=>Promise<void>; askerName?: (messageId: string) => string | undefined; legacy?: boolean; handOff?: boolean; buttons?: boolean; files?: HubMemberFiles; features?: string[]; hubFiles?: Map<string, Buffer>; claimedSha?: Map<string, string>; updateHeld?: () => boolean } = {}) {
   const db = new Database(":memory:");
   dbs.push(db);
   migrateHubMemberJournal(db);
   migrateHubRepresentative(db);
   const keys = generateKeyPairSync("ed25519");
   const owner = { realm: "directory", objectId: randomUUID() };
-  const now = 1_800_000_000_000;
+  let now = 1_800_000_000_000;
   let live = true, floor = 0, token: string | null = "token-1", handOff = opts.handOff ?? true;
   const profile: HubMemberProfile = { v: 1, hub: { hubId: randomUUID(), memberOrigin: "https://hub.test", webOrigin: "https://web.test", spkiSha256: "a".repeat(64), issuerPublicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString() }, owner, fleetId: randomUUID(), credential: "a".repeat(64), certificatePem: "unused", issuerKeyId: issuerKeyId(keys.publicKey) };
   const local: HubLocalExposure = opts.legacy
@@ -105,7 +105,7 @@ function fixture(opts: { sharingPolicyMissing?: (exposureId: string) => boolean;
     get journal() { return journal; },
     binding: () => ({ fleetId: profile.fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => live }),
     localExposure: () => current,
-    sharingPolicyMissing: opts.sharingPolicyMissing,
+    sharingPolicyMissing: opts.sharingPolicyMissing, policyWait: opts.policyWait, endPolicyWait: opts.endPolicyWait,
     agentToken: () => token,
     authorize,
     link: () => online,
@@ -139,7 +139,7 @@ function fixture(opts: { sharingPolicyMissing?: (exposureId: string) => boolean;
   const publish = () => db.transaction(() => rep.readinessCandidate({ ...local, exposure: { ...local.exposure, state: "withdrawn" } })).immediate();
   const stage = (id: string) => (JSON.parse((db.prepare("SELECT value FROM hub_member_messages WHERE message_id=?").get(id) as { value: string }).value) as { stage: string }).stage;
   const state = (id: string) => (db.prepare("SELECT state, reason FROM hub_representative_questions WHERE message_id=?").get(id) as { state: string; reason: string | null } | undefined);
-  return { puts, db, rep, admission, journal, options, profile, question, publish, authorize, deliveries, handed, frames, audit, stage, state, local, link,
+  return { setTime: (at: number) => { now = at; }, puts, db, rep, admission, journal, options, profile, question, publish, authorize, deliveries, handed, frames, audit, stage, state, local, link,
     setToken: (t: string | null) => { token = t; }, withdraw: () => { current = null; }, stop: () => { live = false; }, offline: () => { online = null; }, online: () => { online = link; },
     setHandOff: (v: boolean) => { handOff = v; }, whileWaiting: (fn: () => void) => { onDeliver = fn; },
     failAuditOf: (action: string | null) => { failAudit = action; }, exchange: (mode: "ok" | "reject" | "bad-ack") => { exchangeMode = mode; } };
@@ -161,6 +161,49 @@ it("holds new questions before any agent hand-off until the sharing policy is sa
   f.rep.pump();
   await tick();
   expect(f.handed).toEqual([true, true]);
+});
+
+it("keeps a retried stale question waiting for its sharing policy", async () => {
+  let missing = true;
+  const wait = vi.fn(), end = vi.fn();
+  const f = fixture({ sharingPolicyMissing: () => missing, policyWait: wait, endPolicyWait: end });
+  f.publish();
+  const q = f.question(), id = q.identity.messageId;
+  await f.admission.admit(q);
+  const deadline = f.rep.policyDeadline(id)!;
+  f.setToken(null);
+  f.rep.pump();
+  expect(f.state(id)).toMatchObject({state:"held", reason:"stale"});
+  expect(end).toHaveBeenCalledWith(id);
+  f.setToken("token-1");
+  f.setTime(deadline - 100);
+  expect(f.rep.retryHeld(f.rep.attentionItems()[0]!.id)).toBe("queued");
+  await tick();
+  expect(f.deliveries).toHaveLength(0);
+  expect(f.rep.policyWaiting(id)).toBe(true);
+  expect(wait).toHaveBeenCalledTimes(2);
+  expect(wait.mock.lastCall?.[3]).toBe(q.identity.issuedAt);
+  missing = false;
+  f.rep.pump();
+  await until(() => f.handed.length === 1, "saved policy releases restored question");
+});
+
+it("expires a held question at its original admission deadline without an input attempt", async () => {
+  const f = fixture({ sharingPolicyMissing: () => true });
+  f.publish();
+  const q = f.question(), id = q.identity.messageId;
+  await f.admission.admit(q);
+  const deadline = f.rep.policyDeadline(id)!;
+  expect(deadline).toBe(q.identity.issuedAt + 86_400_000);
+  f.setTime(deadline - 1);
+  expect(f.rep.expirePolicyWait(id)).toBe(false);
+  f.setTime(deadline);
+  expect(f.rep.expirePolicyWait(id)).toBe(true);
+  expect(f.rep.expirePolicyWait(id)).toBe(false);
+  expect(f.stage(id)).toBe("failed");
+  f.rep.pump();
+  await tick();
+  expect(f.handed).toEqual([]);
 });
 
 describe("M-3632 a Hub that could not answer before input", () => {

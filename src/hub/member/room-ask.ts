@@ -63,7 +63,7 @@ export interface RoomAskLink {
 }
 export interface RoomAskOptions {
   sharingPolicyMissing?(exposureId: string): boolean;
-  policyWait?(messageId: string, exposureId: string, consentId: string): void;
+  policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt?: number): void;
   endPolicyWait?(messageId: string): void;
   hubId?:string;
   db: Database.Database;
@@ -280,8 +280,12 @@ export class HubRoomAskAdapter {
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
+      if (old.state === "queued" && saved.admittedAt !== undefined && (this.options.now ?? Date.now)() >= saved.admittedAt + SHARING_POLICY_WAIT_MS) {
+        this.expirePolicyWait(ask.messageId);
+        return "duplicate";
+      }
       if (old.state === "queued" && this.options.sharingPolicyMissing?.(ask.exposureId)) {
-        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId);
+        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId, saved.admittedAt);
         return "duplicate";
       }
       this.options.endPolicyWait?.(ask.messageId);
@@ -298,14 +302,25 @@ export class HubRoomAskAdapter {
     if (pending.n >= 4096) throw new HubProtocolError("backpressure");
     const saved:Saved={ ask, admittedAt: (this.options.now ?? Date.now)(), local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
     if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,false);
-    this.save(ask.messageId,"queued",saved);
+    const waiting = this.options.sharingPolicyMissing?.(ask.exposureId);
+    this.options.db.transaction(() => {
+      this.save(ask.messageId, "queued", saved);
+      if (waiting) this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId, saved.admittedAt);
+    }).immediate();
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
-    if (this.options.sharingPolicyMissing?.(ask.exposureId)) {
-      this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId);
-      return "accepted";
-    }
+    if (waiting) return "accepted";
     this.admitted.set(ask.messageId, source); this.kick(ask.messageId);
     return "accepted";
+  }
+  expirePolicyWait(messageId: string): void {
+    const row = this.row(messageId);
+    if (!row || row.state !== "queued") return;
+    const saved = this.read(row);
+    if (saved.admittedAt === undefined || (this.options.now ?? Date.now)() < saved.admittedAt + SHARING_POLICY_WAIT_MS) return;
+    this.options.db.transaction(() => {
+      this.save(messageId, "held", saved);
+      this.options.endPolicyWait?.(messageId);
+    }).immediate();
   }
   policyDeadline(messageId: string): number | null {
     const row = this.row(messageId);
