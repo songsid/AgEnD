@@ -144,7 +144,7 @@ Hub 是實驗性功能，預設關閉。可將 Fleet 連接至現有 Hub，也�
 
 - **允許這個 Fleet 連接 Hub**原本關閉。輸入 Hub 位址並以組織帳號登入，或開啟手動配對選項；成功連接後會啟用成員功能。信任自簽憑證是獨立的測試選項，在穩定版預設關閉。已連接的 Fleet 可依狀態開啟 Hub、暫停、恢復、重新連接或中斷連線。
 - **允許我從 Hub 頁面分享 Agent**在加入後預設開啟。成員仍須選擇分享哪些 Agent、誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/d86f4ecdee11d944b5e1657647e873a2ad4ca0ff/docs/hub-sharing.zh-TW.md)
-- **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/596ccdb4ae0be34095f60a65f52e7fba8ca91f29/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/24949de234cc0b772ec49dcb50185c3ae2d23bf2/docs/hub-rooms.zh-TW.md)
+- **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/596ccdb4ae0be34095f60a65f52e7fba8ca91f29/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/ca581967ed9d69e5e37eb8904a41883eac2cbec2/docs/hub-rooms.zh-TW.md)
 
 ![Hub 分頁](/AgEnD/assets/settings-guide/hub.zh-TW.png)
 
