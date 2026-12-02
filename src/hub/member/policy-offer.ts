@@ -25,10 +25,16 @@ export interface HubPolicyChoice {
   text: string;
 }
 
+function checkDisplayText(value: string, name: string): void {
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) throw Error(`${name}: use a single line without control or format characters`);
+  if (value.includes("```")) throw Error(`${name}: code fences are not allowed`);
+}
+
 function field(raw: unknown, level: number, key: "title" | "example" | "withholds", max: number): string {
   const value = raw && typeof raw === "object" && key in raw ? (raw as Record<string, unknown>)[key] : undefined;
   if (typeof value !== "string" || !value.trim()) throw Error(`level ${level}: ${key} is empty`);
   if (value.length > max) throw Error(`level ${level}: ${key} exceeds ${max} characters`);
+  checkDisplayText(value, `level ${level}: ${key}`);
   return value;
 }
 
@@ -74,5 +80,6 @@ export function prepareHubPolicyOffer(args: Record<string, unknown>, locale: Loc
   const recommended = args.recommended ?? 2;
   if (recommended !== 1 && recommended !== 2 && recommended !== 3) throw Error("recommended: choose 1, 2 or 3");
   if (args.message !== undefined && (typeof args.message !== "string" || args.message.length > 240)) throw Error("message: expected up to 240 characters");
+  if (typeof args.message === "string") checkDisplayText(args.message, "message");
   return { choices, recommended, message: typeof args.message === "string" ? args.message : "" };
 }

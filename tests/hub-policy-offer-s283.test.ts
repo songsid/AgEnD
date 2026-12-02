@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { hubPolicyChoices } from "../src/hub/member/policy-offer.js";
+import { DiscordAdapter } from "../src/channel/adapters/discord.js";
+import { placeRef } from "../src/topic-link.js";
+import { hubPolicyChoices, prepareHubPolicyOffer } from "../src/hub/member/policy-offer.js";
 
 const first = { title: "Discuss the release", example: "  Ship on Friday.  ", withholds: "Internal notes" };
 const second = { title: "Confirm dates only", example: "Friday.", withholds: "Test results" };
@@ -61,18 +63,23 @@ function rig(platform: "discord" | "telegram" = "telegram") {
     saveSharingPolicy:save,
   } as any);
   const offer = (levels: unknown = [first,second]) => fm.hubPolicyTool("agent","offer",{levels},()=>true);
-  const click = (id: string, user: string, bot = false) => (fm as any).dispatchAdapterCallback({
+  const click = (id: string, user: string, bot = false, anchor = "card") => (fm as any).dispatchAdapterCallback({
     chatId,threadId,messageId:"card",userId:user,callbackData:id,
-    humanOrigin:nativeHumanOrigin(platform,adapterId,user,user,bot,null,{anchor:"card",event:"event"}),
+    humanOrigin:nativeHumanOrigin(platform,adapterId,user,user,bot,null,{anchor,event:"event"}),
   },adapterId,adapter);
   return {fm,offer,click,save,adapter,replace:()=>{consentId="new-consent";}};
 }
 
 describe.each(["discord","telegram"] as const)("product policy buttons on %s", platform => {
   it("keeps non-admin and bot presses from consuming the card, and saves the posted paragraph exactly once", async () => {
-    const r=rig(platform); await r.offer();
+    const r=rig(platform);
+    const literal = placeRef({kind:"general"}, "General");
+    await r.offer([{...first, example: literal}, second]);
     const alert=r.adapter.notifyAlert.mock.calls[0][1];
+    expect(alert.message).toContain(literal);
+    expect(r.fm.listWebPrompts()[0].text).toBe(alert.message);
     const id=alert.choices[0].id;
+    await r.click(id,"admin",false,"different-message");
     await r.click(id,"member"); await r.click(id,"admin",true);
     expect(r.save).not.toHaveBeenCalled();
     await r.click(id,"admin"); await r.click(id,"admin");
@@ -80,6 +87,41 @@ describe.each(["discord","telegram"] as const)("product policy buttons on %s", p
     expect(r.save.mock.calls[0][0].text).toBe(alert.message.split("\n\n")[0]);
     expect(r.save.mock.calls[0][1]).toEqual({platform,id:"admin"});
   });
+});
+
+it("refuses hidden formatting, embedded fences and multiline fields before posting", async () => {
+  for (const field of ["title", "example", "withholds"]) {
+    for (const invalid of ["before\nafter", "before\u202eafter", "before\u200bafter", "before```after"]) {
+      expect(() => hubPolicyChoices([{ ...first, [field]: invalid }, second], "en")).toThrow(`level 1: ${field}`);
+    }
+  }
+  expect(() => prepareHubPolicyOffer({ message: "break\u2028here", levels: [first, second] }, "en")).toThrow("message:");
+  const r = rig();
+  const invalid = [{ ...first, title: "bad\u202etitle" }, second];
+  for (let i = 0; i < 2; i++) await expect(r.offer(invalid)).rejects.toThrow("level 1: title");
+  await expect(r.offer(invalid)).resolves.toMatchObject({status:"fallback_posted"});
+});
+
+it("shows Discord markdown literally and suppresses all mentions on the posted choices", async () => {
+  const r = rig("discord");
+  const clause = "Keep ||internal|| and [notes](https://example.org); @everyone";
+  await r.offer([{...first, withholds:clause},second]);
+  const alert = r.adapter.notifyAlert.mock.calls[0][1];
+  const send = vi.fn().mockResolvedValue({ id: "card" });
+  const adapter = Object.assign(Object.create(DiscordAdapter.prototype), { _fetchTextChannel: async () => ({send}) });
+  await adapter.notifyAlert("guild", alert);
+  expect(alert.message).toContain(clause);
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    content: ["```", alert.message, "```"].join("\n"), allowedMentions: {parse: []},
+  }));
+});
+
+it("refuses to post from a Hub answer turn even when there is no contact restriction", async () => {
+  const r = rig();
+  (r.fm as any).hubAnswerTurns.set("agent", "hub-question");
+  vi.spyOn(r.fm, "hubContactRestricted").mockReturnValue(false);
+  await expect(r.offer()).rejects.toThrow("own conversation");
+  expect(r.adapter.notifyAlert).not.toHaveBeenCalled();
 });
 
 it("a verified web admin can save; an ordinary session or a re-shared agent cannot", async () => {

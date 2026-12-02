@@ -2243,7 +2243,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       const channel = await this._fetchTextChannel(channelId);
 
       const msg = await channel.send({
-        content: alert.literalText ? alert.message : stripPlaceRefs(alert.message),
+        // Policy fields reject embedded fences; the block displays their literal text.
+        content: alert.literalText ? ["```", alert.message, "```"].join("\n") : stripPlaceRefs(alert.message),
         ...(alert.literalText ? { allowedMentions: { parse: [] } } : {}),
         components: buttonRows(alert.choices),
       });
