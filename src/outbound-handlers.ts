@@ -159,6 +159,7 @@ export interface OutboundContext {
     options?: OutboundDeliveryOptions,
   ): Promise<void | boolean>;
   /** Connected, caller-scoped room operations; tool arguments never select an agent. */
+  hubPolicyTool?(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean): Promise<unknown>;
   hubSetIntro?(caller: import("./hub/member/room-post.js").RoomCaller,text:string,operationId:string):Promise<import("./hub/agent-intro-model.js").HubAgentIntroResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubRoomToolsAvailable?(): boolean;
   hubRoomList?(caller: import("./hub/member/room-post.js").RoomCaller): Promise<import("./hub/member/room-post.js").RoomListResult>;
@@ -2693,6 +2694,15 @@ const deliveryStatus: Handler = (ctx, rawArgs, respond, meta) => {
 
 // ── Registry ────────────────────────────────────────────────────────────
 
+const hubPolicyTool = (operation: "read" | "offer"): Handler => async (ctx, args, respond, meta) => {
+  const boot = meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName);
+  const current = () => (!meta.senderSessionName || meta.senderSessionName === meta.instanceName)
+    && (meta.callerCurrent?.() ?? true) && (!ctx.getDaemonBootId || !!boot && ctx.getDaemonBootId(meta.instanceName) === boot);
+  if (!current() || !ctx.hubPolicyTool) { respond(null, "Hub sharing policy unavailable"); return; }
+  try { respond(await ctx.hubPolicyTool(meta.instanceName, operation, args, current)); }
+  catch (error) { respond(null, (error as Error).message); }
+};
+
 const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Handler => async (ctx, args, respond, meta) => {
   if (meta.senderSessionName && meta.senderSessionName !== meta.instanceName) { respond(null, "Hub rooms require the invoking Fleet agent"); return; }
   const parsed = kind === "intro" ? validateArgs(HubSetIntroArgs,args,"hub_set_intro") : kind === "post" ? validateArgs(HubRoomPostArgs,args,"hub_room_post")
@@ -2724,6 +2734,8 @@ const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Hand
   else respond(await ctx.hubRoomList?.(caller) ?? {ok:false,code:"unavailable"});
 };
 export const outboundHandlers = new Map<string, Handler>([
+  ["hub_policy", hubPolicyTool("read")],
+  ["hub_offer_policy", hubPolicyTool("offer")],
   ["hub_set_intro",hubRoom("intro")],
   ["hub_room_status", (ctx, _args, respond, meta) => { respond({available:(!meta.senderSessionName || meta.senderSessionName === meta.instanceName) && ctx.hubRoomToolsAvailable?.() === true}); }],
   ["hub_room_list", hubRoom("list")],

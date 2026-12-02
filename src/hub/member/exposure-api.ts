@@ -1,3 +1,4 @@
+import { hubPolicyFallback } from "./policy-offer.js";
 import { settingsSummary, summaryLine, summaryMessage, type SettingsSummaryPresentation } from "../../settings-summary.js";
 /**
  * S3c (S-55): what the member's Settings card reads and does with its exposures — the projection S3a's client expects
@@ -32,6 +33,7 @@ export interface HubPublishInput { agent: string; dataViewId: string; tools: str
 export interface HubMemberExposureApi {
   list(): HubExposureView[];
   sharingPolicy?: HubExposureStore["sharingPolicy"];
+  policyFallbackChoices?: typeof hubPolicyFallback;
   sharingPolicyHolds?: HubExposureStore["sharingPolicyHolds"];
   sharingPolicyHold?: HubExposureStore["sharingPolicyHold"];
   saveSharingPolicy?: HubExposureStore["saveSharingPolicy"];
@@ -108,6 +110,7 @@ export function createHubMemberExposureApi(deps: {
   return {
     list: () => deps.agents().map(viewOf),
     sharingPolicy: agent => deps.store.sharingPolicy(agent),
+    policyFallbackChoices: hubPolicyFallback,
     sharingPolicyHolds: () => deps.store.sharingPolicyHolds(),
     sharingPolicyHold: agent => deps.store.sharingPolicyHold(agent),
     saveSharingPolicy(input, actor, current) {
