@@ -1,4 +1,4 @@
-import { HUB_SHARING_WAIT_CAPABILITY } from "../sharing-wait-model.js";
+import { HUB_SHARING_WAIT_CAPABILITY, sendSharingPolicyWait } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
@@ -363,9 +363,8 @@ export function createMemberReceive(deps: {
       }
       if (!l.current()) return;
       await l.send({ v: 1, type: "receipt", requestId: frame.requestId, linkEpoch: l.linkEpoch, payload: receipt });
-      if (receipt.stage === "queued" && deps.policyWaiting?.(question.identity.messageId) && l.current() && l.features.has(HUB_SHARING_WAIT_CAPABILITY))
-        await l.send({ v: 1, type: "sharing-policy.wait", requestId: frame.requestId, linkEpoch: l.linkEpoch,
-          payload: { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true } });
+      if (receipt.stage === "queued" && deps.policyWaiting?.(question.identity.messageId))
+        await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: true });
       return;
     }
     if (frame.type === "revoke") return deps.admission.fence(frame.payload);
@@ -959,9 +958,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
               const waitingBefore = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
               room.accept(frame.payload, roomLink(l));
               const waiting = !!db.prepare("SELECT 1 FROM hub_sharing_waits WHERE message_id=?").get(frame.payload.messageId);
-              if ((waiting || waitingBefore) && l.current() && l.features.has(HUB_SHARING_WAIT_CAPABILITY))
-                return l.send({ v: 1, type: "sharing-policy.wait", requestId: frame.requestId, linkEpoch: l.linkEpoch,
-                  payload: { scope: "room", exposureId: frame.payload.exposureId, messageId: frame.payload.messageId, waiting } });
+              if (waiting || waitingBefore) return sendSharingPolicyWait(l, frame.requestId,
+                { scope: "room", exposureId: frame.payload.exposureId, messageId: frame.payload.messageId, waiting });
             }
             catch (error) {
               // A racing withdrawal or unready agent refuses only this ask, not unrelated work on the shared link.

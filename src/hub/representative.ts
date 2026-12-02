@@ -57,13 +57,15 @@ export function migrateHubRepresentative(db: Database.Database): void {
       exposure_id TEXT NOT NULL, revision INTEGER NOT NULL, consent_id TEXT NOT NULL, agent TEXT NOT NULL, token TEXT NOT NULL,
       state TEXT NOT NULL, cid TEXT UNIQUE, answer TEXT, reason TEXT, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS hub_representative_consents(consent_id TEXT PRIMARY KEY, agent TEXT NOT NULL, token TEXT NOT NULL);`);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('hub_representative_questions') WHERE name='admitted_at'").get())
+    db.exec("ALTER TABLE hub_representative_questions ADD COLUMN admitted_at INTEGER");
 }
-export const HUB_REPRESENTATIVE_MIGRATION = Object.freeze({ component: "s5-representative", version: 1, up: migrateHubRepresentative });
+export const HUB_REPRESENTATIVE_MIGRATION = Object.freeze({ component: "s5-representative", version: 2, up: migrateHubRepresentative });
 
 type State = "policy-wait" | "queued" | "dispatching" | "input" | "delivered" | "answering" | "answered" | "released" | "held";
 interface Row {
   source: string; id: string; message_id: string; digest: string; exposure_id: string; revision: number; consent_id: string;
-  agent: string; token: string; state: State; cid: string | null; answer: string | null; reason: string | null; at: number;
+  agent: string; token: string; state: State; cid: string | null; answer: string | null; reason: string | null; at: number; admitted_at: number | null;
 }
 const LIVE: readonly State[] = ["policy-wait", "queued", "dispatching", "input", "delivered", "answering"];
 /** A saved answer whose transmission or acknowledgement failed is held too (visible), never resent. */
@@ -236,8 +238,9 @@ export class HubRepresentativeExecution {
         const id = randomUUID();
         const waiting = this.options.sharingPolicyMissing?.(local.exposure.id);
         if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId);
-        db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-          .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, waiting ? "policy-wait" : "queued", this.now());
+        const admittedAt = this.now();
+        db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, waiting ? "policy-wait" : "queued", admittedAt, admittedAt);
         this.options.audit({ action: "representative.queued", result: "completed", messageId: q.identity.messageId, exposureId: local.exposure.id }, db);
         // Delivery starts only after the admission transaction commits (a rolled-back insert leaves no row to find).
         setImmediate(() => this.pump());
@@ -312,6 +315,10 @@ export class HubRepresentativeExecution {
         }).immediate();
       }
     }
+  }
+  policyDeadline(messageId: string): number | null {
+    const at = this.row("message_id", messageId)?.admitted_at;
+    return at == null ? null : at + SHARING_POLICY_WAIT_MS;
   }
   policyWaiting(messageId: string): boolean { return this.row("message_id", messageId)?.state === "policy-wait"; }
 
