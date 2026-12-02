@@ -42,7 +42,8 @@ function rig() {
   setAuthCheckRunnerForTests(async (_argv, _ms, env) => { probes.push(env); return { code: 0, output: '{"loggedIn": false}' }; });
   const notifyInstanceTopic = vi.fn();
   const ctx = {
-    fleetConfig: { instances: { agent: { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "work" } } } }, defaults: {} },
+    fleetConfig: { instances: { agent: { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "work" } } },
+      coder: { backend: "codex", backend_options: { codex: { credential_profile: "work" } } } }, defaults: {} },
     logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: null, isPlannedRestart: () => false,
     notifyInstanceTopic, offerBackendLogin: vi.fn(async () => {}), webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {},
     restartSingleInstance: async () => {}, getInstanceDir: (n: string) => `/nonexistent/${n}`,
@@ -83,6 +84,21 @@ describe("M-4088: the auth alert's remedy follows how the profile signs in", () 
     const r = rig(); (r.lc as any).notifyAuthErrorOnce("agent", "Sign-in expired — the CLI cannot run its MCP server.");
     expect(alertText(r)).toContain("Replace credential");
     expect((r.lc as any).ctx.offerBackendLogin).not.toHaveBeenCalled();
+  });
+  it.each(["unverified", "verified", "unknown"] as const)("a %s saved credential that still reaches the alert (MCP login screen skips the probe) gets the same Settings remedy", async state => {
+    save("work", state);
+    const r = rig(); (r.lc as any).notifyAuthErrorOnce("agent", "Sign-in expired — the CLI cannot run its MCP server.");
+    expect(alertText(r)).toContain("Replace credential");
+    expect(alertText(r)).not.toContain("/login");
+    expect((r.lc as any).ctx.offerBackendLogin).not.toHaveBeenCalled();
+  });
+  it("another backend on a profile of the same name is not told to replace Claude's saved credential", async () => {
+    save("work", "needs-replacement");
+    const r = rig(); r.lc.daemons.set("coder", new EventEmitter() as any);
+    (r.lc as any).notifyAuthErrorOnce("coder", "Codex login expired.");
+    expect(alertText(r)).toContain("codex");
+    expect(alertText(r)).not.toContain("Replace credential");
+    expect(alertText(r)).not.toContain("Claude refused");
   });
   it.each(["none", "removed", "subscription"] as const)("a plain CLI login expiry (%s) keeps the /login text and the profile's sign-in button", async state => {
     save("work", state);
