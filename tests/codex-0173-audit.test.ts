@@ -75,7 +75,8 @@ describe("Codex 0.172 versus 0.173: captured mock-provider surfaces", () => {
       // The precheck's "less than" literal: the near-limit warning still raises AgEnD's low-usage advisory, not a stop.
       const near = frame(v, "near-suppressed");
       expect(reading(near).errors).toEqual(["quota"]);
-      expect(backend.getErrorPatterns().filter(p => { p.pattern.lastIndex = 0; return p.pattern.test(near); }).map(p => !!p.quotaAdvisory)).toEqual([true]);
+      // Two advisories since M-4093: the weekly line and the 5h line, each its own pattern.
+      expect(backend.getErrorPatterns().filter(p => { p.pattern.lastIndex = 0; return p.pattern.test(near); }).map(p => !!p.quotaAdvisory)).toEqual([true, true]);
       expect(reading(frame(v, "usage")).errors).toEqual(["quota"]);
       expect(reading(frame(v, "e401")).errors).toEqual(["auth_error", "quota"]);
       expect(reading(frame(v, "model-not-found")).errors).toEqual(["auth_error", "model_error", "quota"]);
