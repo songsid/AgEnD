@@ -271,6 +271,7 @@ import {
 import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
 import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from "./outbound-handlers.js";
+import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
 import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
@@ -19322,6 +19323,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if ((op === "update" || op === "delete") && typeof args.id !== "string") {
       throw new Error(`${op}_schedule: "id" must be a schedule id (a string) — get one from list_schedules.`);
     }
+    // M-4098 (Prism R1): this path never ran the tool schema, so a misspelt key (`silnet` for `silent`) was dropped and
+    // a silent schedule posted to the channel. Unknown keys are refused; `source` stays accepted and ignored (above).
+    if (op === "create" || op === "update") {
+      const known = new Set([...Object.keys((op === "create" ? CreateScheduleArgs : UpdateScheduleArgs).shape), "source"]);
+      const unknown = Object.keys(args).filter(k => !known.has(k));
+      if (unknown.length) throw new Error(`${op}_schedule: unknown key${unknown.length > 1 ? "s" : ""} ${unknown.map(k => `"${k}"`).join(", ")}. Valid keys: ${[...known].filter(k => k !== "source").join(", ")}. Nothing was changed.`);
+    }
     const requestedTarget = args.target as string | undefined;
     if (op !== "list") {
       const profile = resolveToolSet(this.fleetConfig?.instances[caller], caller);
@@ -19628,7 +19636,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private summarizeToolCall(tool: string, args: Record<string, unknown>): string {
     switch (tool) {
       case "send_to_instance": return `send_to_instance(${args.instance_name})`;
-      case "broadcast": return `broadcast(${args.team ? `team ${args.team}` : (args.targets as string[] | undefined)?.length ? (args.targets as string[]).join(", ") : (args.tags as string[] | undefined)?.length ? `tags ${(args.tags as string[]).join(", ")}` : args.all === true ? "all" : "no recipients"})`;
+      case "broadcast": {
+        // Runs before validateArgs: read only well-formed values, never .join() a raw one.
+        const list = (v: unknown) => Array.isArray(v) && v.length && v.every(x => typeof x === "string") ? (v as string[]).join(", ") : "";
+        const scope = typeof args.team === "string" && args.team ? `team ${args.team}` : list(args.targets) || (list(args.tags) ? `tags ${list(args.tags)}` : args.all === true ? "all" : "no recipients");
+        return `broadcast(${scope})`;
+      }
 
       case "request_information": return `request_information(${args.target_instance}, "${(args.question as string ?? "").slice(0, 60)}")`;
       case "delegate_task": return `delegate_task(${args.target_instance}, "${(args.task as string ?? "").slice(0, 60)}")`;

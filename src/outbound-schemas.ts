@@ -87,7 +87,7 @@ export const ValidateConfigArgs = z.object({});
 
 // ── Schedules ───────────────────────────────────────────────────────────
 
-export const CreateScheduleArgs = z.object({
+export const CreateScheduleArgs = z.strictObject({
   cron: NonEmptyString.optional()
     .describe("Recurring cron expression, e.g. '0 7 * * *'. Mutually exclusive with at."),
   at: OneShotAt.optional()
@@ -113,7 +113,7 @@ export const ListSchedulesArgs = z.object({
   target: z.string().optional().describe("Filter by target instance name"),
 });
 
-export const UpdateScheduleArgs = z.object({
+export const UpdateScheduleArgs = z.strictObject({
   id: NonEmptyString.describe("Schedule ID"),
   cron: NonEmptyString.optional().describe("New recurring cron expression; clears at"),
   at: OneShotAt.optional().describe("New one-shot ISO datetime; clears cron"),

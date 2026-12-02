@@ -47,6 +47,24 @@ describe("CLI explicit references", () => {
     await h.invoke("broadcast", "to nobody yet");
     expect(h.requests.map(r => r.args)).toEqual([{ message: "to everyone", all: true }, { message: "to the crew", team: "crew" }, { message: "to nobody yet" }]);
   });
+  it("M-4098 R1: a message that reads \"--all\" stays the message; it never becomes fleet-wide scope", async () => {
+    const h = await client();
+    await h.invoke("broadcast", "--all", "ops");
+    expect(h.requests.map(r => r.args)).toEqual([{ message: "--all", team: "ops" }]);
+  });
+  it("M-4098 R1: broadcast with extra words after the team sends nothing", async () => {
+    const h = await client(); const r = await h.invoke("broadcast", "msg", "ops", "extra").catch((e: any) => e);
+    expect(h.requests).toEqual([]); expect(String(r.stdout ?? r)).toContain("Unexpected broadcast words after the team: extra");
+  });
+  it.each([["--keep-topcs"], ["--keep_topic"], ["extra"], ["--delete-topic=false"]])("M-4098 R1: delete NAME %s is refused before any request", async word => {
+    const h = await client(); const r = await h.invoke("delete", "worker", word).catch((e: any) => e);
+    expect(h.requests).toEqual([]); expect(String(r.stdout ?? r)).toContain("Usage: delete NAME [--keep-topic]");
+  });
+  it("M-4098 R1: delete NAME --keep-topic keeps the topic; delete NAME keeps the default", async () => {
+    const h = await client();
+    await h.invoke("delete", "worker", "--keep-topic"); await h.invoke("delete", "worker");
+    expect(h.requests.map(r => r.args)).toEqual([{ name: "worker", delete_topic: false }, { name: "worker" }]);
+  });
   it("delivery-status forwards contains and bare detail without consuming the selector", async () => {
     const h = await client(); await h.invoke("delivery-status", "--detail", "--message-id", "hmsg-test", "--content-includes", "exact SHA");
     expect(h.requests[0]).toMatchObject({ op: "delivery-status", args: { message_id: "hmsg-test", detail: true, content_includes: "exact SHA" } });

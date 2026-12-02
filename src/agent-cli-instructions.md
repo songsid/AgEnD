@@ -31,7 +31,7 @@ agend-agent send TARGET "message" [--forward ID…]  # Explicit original-referen
 agend-agent delegate TARGET "task" [--forward ID…] # Assign work; every hop needs a grant
 agend-agent report TARGET "summary" [CORRELATION_ID]  # Report results (echo the request's correlation_id)
 agend-agent ask TARGET "question"                 # Request info
-agend-agent broadcast "message" TEAM | --all      # Message a team, or every running agent
+agend-agent broadcast "message" (TEAM | --all)    # Message a team, or every running agent (message first)
 agend-agent delivery-status --operation-id ID      # Check a previously accepted delivery
 agend-agent skill [NAME]                          # List AgEnD's bundled skills, or print one (when a notice names a skill)
 

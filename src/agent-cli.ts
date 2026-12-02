@@ -295,8 +295,10 @@ async function main(): Promise<void> {
       break;
     }
     case "broadcast": {
-      const { flags, positional } = splitFlags(rest, [], ["--detail", "--all"]);
-      args = { message: positional[0] ?? "", team: positional[1], ...(flags["--all"] ? { all: true } : {}), ...(flags["--detail"] ? { detail: true } : {}) };
+      // M-4098 (Prism R1): the first word is always the message, even one that reads "--all"; flags come after it.
+      const { flags, positional } = splitFlags(rest.slice(1), [], ["--detail", "--all"]);
+      if (positional.length > 1) die(`Unexpected broadcast words after the team: ${positional.slice(1).join(" ")}`);
+      args = { message: rest[0] ?? "", team: positional[0], ...(flags["--all"] ? { all: true } : {}), ...(flags["--detail"] ? { detail: true } : {}) };
       break;
     }
 
@@ -313,7 +315,13 @@ async function main(): Promise<void> {
     case "describe": args = { name: rest[0] ?? "" }; break;
     case "start": args = { name: rest[0] ?? "" }; break;
     case "spawn": args = { directory: rest[0], topic_name: rest[1], backend: rest[2] }; break;
-    case "delete": args = { name: rest[0] ?? "" }; break;
+    case "delete": {
+      // M-4098 (Prism R1): delete_topic defaults to true, so a word the CLI does not know must stop the call, not vanish.
+      const { flags, positional } = splitFlags(rest, [], ["--keep-topic"]);
+      if (positional.length !== 1 || positional[0]!.startsWith("-")) die(`Usage: delete NAME [--keep-topic] (got: ${rest.join(" ") || "nothing"})`);
+      args = { name: positional[0]!, ...(flags["--keep-topic"] ? { delete_topic: false } : {}) };
+      break;
+    }
     case "replace": args = { name: rest[0] ?? "", reason: rest[1] }; break;
     case "rename": args = { name: rest[0] ?? "" }; break;
     case "set-description": args = { description: rest[0] ?? "" }; break;
