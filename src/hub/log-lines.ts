@@ -22,9 +22,13 @@ export function routePattern(path: string): string {
   return String(path).split("/").map((s) => (ID_SEGMENT.test(s) ? ":id" : s)).join("/").slice(0, 120);
 }
 
-/** The first 80 characters of a request target, control characters replaced, for a line about a malformed request. */
+/**
+ * The first 80 characters of a request target's path, control characters replaced, for a line about a malformed request.
+ * The query is dropped: Hub queries carry search terms (q= people and group names).
+ */
 export function targetPreview(target: string | undefined): string {
-  return String(target ?? "").slice(0, 80).replace(/[\u0000-\u001f\u007f]/g, "?");
+  const t = String(target ?? ""), q = t.indexOf("?");
+  return (q < 0 ? t : t.slice(0, q)).slice(0, 80).replace(/[\u0000-\u001f\u007f]/g, "?");
 }
 
 /** A short, content-free cause: the error's class and code, never its message (which may quote what was sent). */

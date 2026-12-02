@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { request, Server as HttpsServer } from "node:https";
 import { connect as tlsConnect } from "node:tls";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -334,7 +335,7 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
   });
   it("M-4079: logs member link connected/held/reconnected with the Fleet label, owner login and durations — no keys or names", async () => {
     const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
-    http.entry.migrations.push({ component: "m4079-people", version: 1, up: (db) => db.exec("CREATE TABLE hub_people(person TEXT PRIMARY KEY, login_label TEXT NOT NULL, display_name TEXT NOT NULL)") });
+    http.entry.migrations = [...http.entry.migrations, { component: "m4079-people", version: 1, up: (db) => db.exec("CREATE TABLE hub_people(person TEXT PRIMARY KEY, login_label TEXT NOT NULL, display_name TEXT NOT NULL)") }];
     const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
     const service = await f.create(hub.config.hub, () => true);
     let member: HubServer | undefined;
@@ -371,9 +372,9 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
   it("M-4079: a malformed target and a throwing handler each log the remote address and an 80-character target, and the Hub keeps serving", async () => {
     const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
     const create = http.entry.createHubHttp.bind(http.entry);
-    http.entry.createHubHttp = (deps, sql) => {
-      const h = create(deps, sql);
-      return { ...h, handle(req, res) { if (req.url?.startsWith("/hub/v1/boom")) throw new TypeError("secret=hunter2"); return h.handle(req, res); } };
+    http.entry.createHubHttp = (deps: HubHttpDeps) => {
+      const h = create(deps);
+      return { ...h, handle(req: IncomingMessage, res: ServerResponse) { if (req.url?.startsWith("/hub/v1/boom")) throw new TypeError("secret=hunter2"); return h.handle(req, res); } };
     };
     const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
     const service = await f.create(hub.config.hub, () => true);
@@ -385,14 +386,14 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       });
       expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
       expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
-      expect(await raw(`/hub/v1/boom?${"q".repeat(120)}`)).toBe("HTTP/1.1 500 Internal Server Error");
+      expect(await raw(`/hub/v1/boom/${"p".repeat(120)}?q=Carol%20Secret-Name`)).toBe("HTTP/1.1 500 Internal Server Error");
       expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
       const web = logged.filter(([, m]) => m.startsWith("Hub HTTP"));
       expect(web).toEqual([
         ["info", "Hub HTTP malformed request", { remote: "127.0.0.1", target: "//a:b" }], // the repeat is folded
-        ["warn", "Hub HTTP request failed", { remote: "127.0.0.1", target: `/hub/v1/boom?${"q".repeat(67)}`, cause: "TypeError" }],
+        ["warn", "Hub HTTP request failed", { remote: "127.0.0.1", target: `/hub/v1/boom/${"p".repeat(67)}`, cause: "TypeError" }],
       ]);
-      expect(JSON.stringify(logged)).not.toContain("hunter2");
+      for (const secret of ["hunter2", "Carol", "q="]) expect(JSON.stringify(logged)).not.toContain(secret);
     } finally { await service.close(); }
   });
 

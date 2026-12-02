@@ -93,6 +93,8 @@ describe("log-lines helpers", () => {
     expect(targetPreview("/a\r\nb\u0000c\u007f")).toBe("/a??b?c?");
     expect(targetPreview("x".repeat(200))).toHaveLength(80);
     expect(targetPreview(undefined)).toBe("");
+    expect(targetPreview("/hub/v1/people?q=Carol%20Secret")).toBe("/hub/v1/people");
+    expect(targetPreview("//a:b?x")).toBe("//a:b");
   });
   it("causeOf names the class and code, never the message", () => {
     const e = Object.assign(new Error("password=hunter2"), { code: "EPIPE" });
