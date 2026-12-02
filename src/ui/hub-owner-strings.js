@@ -25,7 +25,7 @@ register("hubOwner", {
     stateShared: "Shared", stateWithdrawn: "Withdrawn", stepApprove: "You approve", stepApproveHint: "Check the same fingerprint, then approve.",
     stepCode: "Make a pairing code", stepCodeHint: "For the fleet's owner: they type it in their fleet within 10 minutes; it works once.",
     stepOwner: "The owner checks the fingerprint", stepOwnerHint: "In their fleet, then on this Hub under My agents.",
-    untilLeft: "until {0} ({1})", waitingOwner: "Waiting for the owner", whoMayAsk: "Who may ask", pastAccess: "Could ask before sharing stopped", pastAccessLead: "Sharing has stopped, so none of these people can ask it now. To share it again, share it from its fleet and allow people again.",
+    untilLeft: "until {0} ({1})", waitingOwner: "Waiting for the owner", whoMayAsk: "Who may ask",
   },
   "zh-TW": {
     memberAddress: "Hub 位址", memberAddressHint: "在你的 Fleet「設定 → Hub → 其他方式」的「Hub 位址」欄位貼上這個位址，並輸入配對碼。這與 Hub 的瀏覽器位址不同。",
@@ -40,7 +40,7 @@ register("hubOwner", {
     rowMenu: "{0} 的更多動作", scopeHub: "這個 Hub", scopeYou: "你的", yourAgentsCount: "我的 Agent · {0}", sharedCount: "分享中 · {0}", stageAnswered: "已回答", stageNot: "未回答", stageWaiting: "等待中",
     statePaused: "已在 Hub 停止分享", stateShared: "分享中", stateWithdrawn: "已停止分享", stepApprove: "你核准", stepApproveHint: "核對同一個指紋後核准。", stepCode: "產生配對碼",
     stepCodeHint: "給 Fleet 的擁有者：10 分鐘內在他的 Fleet 輸入，只能用一次。", stepOwner: "擁有者核對指紋", stepOwnerHint: "在他的 Fleet 上，然後在這個 Hub 的「我的 Agent」確認。",
-    untilLeft: "到 {0}（{1}）", waitingOwner: "等待擁有者", whoMayAsk: "可以提問的人", pastAccess: "停止分享前可以提問的人", pastAccessLead: "已經停止分享，以下的人現在都不能向它提問。要再分享，請從它的 Fleet 重新分享，並重新允許提問。",
+    untilLeft: "到 {0}（{1}）", waitingOwner: "等待擁有者", whoMayAsk: "可以提問的人",
   },
 });
 /** hubOwner.* words. */
