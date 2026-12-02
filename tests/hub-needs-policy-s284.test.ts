@@ -29,7 +29,7 @@ const signedIn = () => {
 const admin = { platform: "discord", adapterId: "dc", userId: "42", label: "Owner" };
 
 describe("M-4097 P3 the Needs-you item", () => {
-  const derive = (fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string }> }) => deriveNeedsYou({
+  const derive = (fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string; text: string }> }) => deriveNeedsYou({
     instances: [], prompts: [], deliveries: [], ownerOf: () => "dc",
     hubPolicyHolds: [{ agent: "desk", holdId: "h1", since: 5, expiresAt: 99, count: 2, ...(fallback ? { fallback } : {}) }],
   } as never).find(i => i.reason === "hub_policy_setup");
@@ -38,9 +38,9 @@ describe("M-4097 P3 the Needs-you item", () => {
     expect(derive()).toEqual({ id: "hub-policy:desk:h1", type: "hub", instance: "desk", owner: "dc", reason: "hub_policy_setup", detail: "", since: 5,
       hubPolicy: { holdId: "h1", count: 2, expiresAt: 99 } });
   });
-  it("P2's choices only by title and level, bound to its id", () => {
-    expect(derive({ id: "fb1", choices: [{ level: 2, title: "Status only" }, { level: 3, title: "Ask me first" }] })?.hubPolicy)
-      .toEqual({ holdId: "h1", count: 2, expiresAt: 99, choiceId: "fb1", choices: [{ level: 2, title: "Status only" }, { level: 3, title: "Ask me first" }] });
+  it("P2's choices with the full text each press saves, bound to its id", () => {
+    const choices = [{ level: 2 as const, title: "Status only", text: "Status only\nExample: …" }, { level: 3 as const, title: "Ask me first", text: "Ask me first\n…" }];
+    expect(derive({ id: "fb1", choices })?.hubPolicy).toEqual({ holdId: "h1", count: 2, expiresAt: 99, choiceId: "fb1", choices });
   });
 });
 

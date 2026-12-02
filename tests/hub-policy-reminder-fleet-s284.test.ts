@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
 import { hubPolicyFallback } from "../src/hub/member/policy-offer.js";
-import { POLICY_REMINDER_MS } from "../src/hub-sharing-policy-attention.js";
+import { POLICY_REMINDER_MS, POLICY_REMINDER_RETRY_MS } from "../src/hub-sharing-policy-attention.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
@@ -45,8 +45,9 @@ function rig() {
     sharingPolicyHolds: () => open ? [first] : [],
     saveSharingPolicy: vi.fn(),
   } as any);
+  const save = (fm as any).hubMemberExposureApi.saveSharingPolicy as ReturnType<typeof vi.fn>;
   const offer = () => fm.hubPolicyTool("agent", "offer", { levels, recommended: 2, message: "Someone on the Hub asked me something." }, () => true);
-  return { fm, adapter, offer, end: () => { open = false; (fm as any).hubPolicyAttention.reconcile(); } };
+  return { fm, adapter, offer, save, end: () => { open = false; (fm as any).hubPolicyAttention.reconcile(); } };
 }
 
 it("the offer P2 posts gets one reminder 30 minutes later, under its buttons in the same chat", async () => {
@@ -68,4 +69,34 @@ it("a hold that ends before the 30 minutes sends no reminder", async () => {
   r.end();
   await vi.advanceTimersByTimeAsync(POLICY_REMINDER_MS);
   expect(r.adapter.sendText).not.toHaveBeenCalled();
+});
+
+it("its chat connection being down sends nothing elsewhere; the reminder goes once the connection is back (Prism #4752 3)", async () => {
+  const r = rig();
+  await r.offer();
+  r.fm.adapters.delete("telegram-test");
+  await vi.advanceTimersByTimeAsync(POLICY_REMINDER_MS + 1_000);
+  expect(r.adapter.sendText).not.toHaveBeenCalled();
+  expect((r.fm.emitSseEvent as any).mock.calls.filter((c: any[]) => c[0] === "message" && /Hub question/.test(c[1]?.text ?? ""))).toEqual([]);
+  r.fm.adapters.set("telegram-test", r.adapter as any);
+  await vi.advanceTimersByTimeAsync(POLICY_REMINDER_RETRY_MS);
+  expect(r.adapter.sendText).toHaveBeenCalledTimes(1);
+  expect(r.adapter.sendText).toHaveBeenCalledWith("group", expect.stringContaining("2 Hub questions"), { threadId: "topic", replyTo: "card" });
+  await vi.advanceTimersByTimeAsync(POLICY_REMINDER_RETRY_MS * 3);
+  expect(r.adapter.sendText).toHaveBeenCalledTimes(1);
+});
+
+it.each(["en", "zh-TW"] as const)("%s: Needs you carries each choice's full text, and a press saves exactly that text (Prism #4752 4)", (locale) => {
+  const r = rig();
+  setLocale(locale);
+  vi.spyOn(r.fm, "getInstanceStatus").mockReturnValue("crashed" as any);
+  (r.fm as any).hubPolicyAttention.reconcile();
+  const item = r.fm.hubPolicyHolds()[0]!;
+  const shown = hubPolicyFallback(locale);
+  expect(item.fallback!.choices).toEqual(shown.map(c => ({ level: c.level, title: c.title, text: c.text })));
+  const host = () => ({ platform: "host" as const, adapterId: "host", userId: "operator", label: "Operator" });
+  r.fm.saveHubPolicyFallback("agent", item.fallback!.id, 2, host);
+  expect(r.save).toHaveBeenCalledTimes(1);
+  expect(r.save.mock.calls[0]![0].text).toBe(item.fallback!.choices.find(c => c.level === 2)!.text);
+  setLocale("en");
 });

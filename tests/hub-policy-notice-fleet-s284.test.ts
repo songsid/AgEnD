@@ -11,8 +11,8 @@ import {RequestContextPendingWork} from "../src/request-context-pending-work.js"
 import {acquireFleetLock,setProcessFleetLock,releaseProcessFleetLock} from "../src/fleet-lock.js";
 
 const clean:Array<()=>void>=[];afterEach(()=>{for(const fn of clean.splice(0).reverse())fn();vi.restoreAllMocks();});
-function rig(){
- const home=mkdtempSync(join(tmpdir(),"s284-"));clean.push(()=>rmSync(home,{recursive:true,force:true}));
+function rig(shared?:string){
+ const home=shared??mkdtempSync(join(tmpdir(),"s284-"));if(!shared)clean.push(()=>rmSync(home,{recursive:true,force:true}));
  setProcessFleetLock(acquireFleetLock(home));clean.push(()=>releaseProcessFleetLock());
  const m:any=Object.assign(Object.create(FleetManager.prototype),{dataDir:home,configPath:join(home,"fleet.yaml"),managerBootId:`manager-${Math.random()}`,fleetConfig:{instances:{desk:{}},defaults:{}},
   lifecycle:{daemons:new Map()},requestContextPendingWork:new RequestContextPendingWork(),requestContextFleetCalls:new RequestContextReferenceMap((row:any)=>row.root,(_row:any,id:string)=>id),instanceIpcClients:new Map(),
@@ -28,6 +28,8 @@ function rig(){
  const rows=()=>m.deliveryOutbox.db.prepare("SELECT target_instance target,source_key key,state,payload_json payload FROM deliveries WHERE substr(source_key,1,16)='hub-policy-hold:'").all();
  return {m,api,rows,set:(h:any[])=>{holds=h;}};
 }
+/** The Fleet stops: the watcher and the outbox close, the lock is let go; the home stays. */
+function down(r:any){r.m.hubPolicyAttention?.stop();r.m.deliveryOutbox.close();r.m.deliveryOutbox=null;releaseProcessFleetLock();}
 const hold=(o:any={})=>({agent:"desk",holdId:"h1",exposureId:"e1",consentId:"c1",since:5,expiresAt:86_400_005,count:1,...o});
 
 it("one notice per hold in the outbox, from agend-system, naming neither question nor asker; more questions add none",()=>{
@@ -62,4 +64,30 @@ it("reconciling the holds pokes Needs you",()=>{
  attention.reconcile();
  expect(r.rows()).toHaveLength(1);
  expect(r.m.needsYou.poke).toHaveBeenCalled();
+});
+
+it("a notice that could not be admitted is admitted on the next reconcile, once (Prism #4752 1)",()=>{
+ const r=rig();r.set([hold()]);
+ const admit=vi.spyOn(r.m.deliveryOutbox,"admitSystemNotice").mockImplementationOnce(()=>{throw Error("SQLITE_BUSY");});
+ r.m.attachHubMemberExposures(r.api);
+ expect(r.rows()).toEqual([]);
+ r.m.hubPolicyAttention.reconcile();r.m.hubPolicyAttention.reconcile();
+ expect(admit).toHaveBeenCalledTimes(2);
+ expect(r.rows()).toHaveLength(1);
+ expect(r.rows()[0]).toMatchObject({key:"hub-policy-hold:desk:h1",state:"queued"});
+});
+
+it("across a restart: an old hold's queued notice is withdrawn and the new hold's is admitted (Prism #4752 2)",()=>{
+ const a=rig();a.set([hold()]);a.m.attachHubMemberExposures(a.api);
+ expect(a.rows().map((x:any)=>x.state)).toEqual(["queued"]);
+ down(a);
+ const b=rig(a.m.dataDir);b.set([hold({holdId:"h2"})]);b.m.attachHubMemberExposures(b.api);
+ expect(b.rows().map((x:any)=>[x.key,x.state])).toEqual([["hub-policy-hold:desk:h1","cancelled"],["hub-policy-hold:desk:h2","queued"]]);
+});
+
+it("a Hub runtime without holds cannot end anything: a queued notice stays",()=>{
+ const r=rig();r.set([hold()]);r.m.attachHubMemberExposures(r.api);
+ r.m.attachHubMemberExposures({});
+ expect(r.rows()[0].state).toBe("queued");
+ expect(r.m.hubPolicyHolds()).toHaveLength(1);
 });

@@ -65,9 +65,10 @@ export interface NeedsYouItem {
   /**
    * M-4097 P3: a shared agent's Hub questions wait for its first sharing policy. `choices` (P2's generic levels, bound to
    * `choiceId`) appear only when the owner should choose here — a ClassicBot room, an agent that cannot converse, or
-   * P2's fallback; otherwise the item opens the agent's chat, where it asks. Never the question or the asker.
+   * P2's fallback; otherwise the item opens the agent's chat, where it asks. Never the question or the asker. Each choice's
+   * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
    */
-  hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string }> };
+  hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
   /** M-3632: held Hub work the owner may send back through the Hub's checks (Needs you → "Try again"). */
   hubRetry?: true;
   hubClose?: true;
@@ -113,7 +114,7 @@ export interface HubShareLapseInput { agent: string; key: string; since: number 
 /** M-4097 P3: one open hold for a first sharing policy (hub-sharing-policy-attention.ts). */
 export interface HubPolicyHoldInput {
   agent: string; holdId: string; since: number; expiresAt: number; count: number;
-  fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string }> };
+  fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
 }
 export interface HubExecutionAttentionInput {
   id: string; kind: "proposal" | "hold"; agent: string; messageId: string; exposureId: string; since: number;
@@ -409,7 +410,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   for (const hold of inputs.hubPolicyHolds ?? []) items.push({
     id: `hub-policy:${hold.agent}:${hold.holdId}`, type: "hub", instance: hold.agent, reason: "hub_policy_setup", detail: "", since: hold.since,
     hubPolicy: { holdId: hold.holdId, count: hold.count, expiresAt: hold.expiresAt,
-      ...(hold.fallback?.choices.length ? { choiceId: hold.fallback.id, choices: hold.fallback.choices.map(c => ({ level: c.level, title: c.title })) } : {}) },
+      ...(hold.fallback?.choices.length ? { choiceId: hold.fallback.id, choices: hold.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } : {}) },
   });
 
   // Task board cards waiting for the person (#2246 step 3), under their assignee.

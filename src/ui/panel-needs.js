@@ -359,6 +359,7 @@ function NeedsItem({ item, nowMs, owner }) {
   };
   // M-4097 P3: the owner chooses a first Hub sharing policy here (a room, an agent that cannot converse, P2's fallback).
   // The server saves only P2's rendered choice (choiceId + level) for a verified administrator; never text from the page.
+  // Each choice's full text (exactly what its press saves) is shown above the buttons, as in P2's chat card.
   const policyKey = `hub-policy:${item.id}:${item.hubPolicy?.choiceId ?? ""}`, policyAck = c.acks[policyKey];
   const choosePolicy = async (level) => {
     if (claims.get().acks[policyKey] || !item.hubPolicy?.choiceId) return;
@@ -415,6 +416,7 @@ function NeedsItem({ item, nowMs, owner }) {
       ${item.type === "hub" && item.hubClose ? html`<p class="n-detail">${tn("hubCloseDetail")}</p>` : null}
       ${item.type === "hub" && item.hubRetry ? html`<p class="n-detail">${tn("hubHoldDetail")}</p>` : null}
       ${item.type === "hub" && item.hubPolicy ? html`<p class="n-detail">${tn((item.hubPolicy.choices ? "hubPolicyChoose" : "hubPolicyAsk") + (item.hubPolicy.count === 1 ? "One" : "")).replace("{0}", String(item.hubPolicy.count))}</p>` : null}
+      ${item.type === "hub" && item.hubPolicy?.choices ? item.hubPolicy.choices.map((ch) => html`<pre key=${ch.level} class="n-raw-text n-policy-text">${ch.text}</pre>`) : null}
       ${item.type === "hub" && item.hubPolicy?.choices ? html`<p class="n-detail">${tn("hubPolicyAdmin")}</p>` : null}
       ${item.type === "hub" && item.hubProposal ? html`<p class="n-detail">${item.hubProposal.action}</p><pre>${item.hubProposal.arguments}</pre><p class="n-detail">${item.hubProposal.consequences}</p>` : null}
       ${item.generalLocation ? html`<${GeneralLocation} name=${item.instance} attentionOnly=${true} />` : null}

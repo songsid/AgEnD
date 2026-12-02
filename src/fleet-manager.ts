@@ -144,7 +144,7 @@ import type { CpuProfile } from "./cpu-profile.js";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync, statSync, accessSync, realpathSync, lstatSync, constants as fsConstants, type Dirent, openSync, closeSync, fsyncSync } from "node:fs";
 import { HubContactWindows } from "./hub-contact-windows.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
-import { SharingPolicyAttention, type PolicyOffer } from "./hub-sharing-policy-attention.js";
+import { POLICY_NOTICE_PREFIX, SharingPolicyAttention, type PolicyOffer } from "./hub-sharing-policy-attention.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
@@ -2743,7 +2743,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       return (this.hubPolicyReminded = new Set(Array.isArray(list) ? list.filter((n): n is string => typeof n === "string").slice(-256) : []));
     };
     this.hubPolicyAttention = new SharingPolicyAttention({
-      holds: () => this.hubMemberExposureApi?.sharingPolicyHolds?.() ?? [],
+      // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
+      holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
       isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
       unavailable: agent => {
         const status = this.getInstanceStatus(agent);
@@ -2757,11 +2758,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       fallbackFor: agent => this.hubPolicyFallbackFor(agent),
       admitNotice: (agent, key, text) => {
         this.ensureDeliveryOutbox();
-        this.deliveryOutbox?.admitSystemNotice(agent, key, text);
-      },
-      withdrawNotice: key => {
         const outbox = this.deliveryOutbox;
-        if (outbox?.isOpen) outbox.withdrawWaitingNotices(key, sourceKey => sourceKey === key, "The Hub question is no longer held");
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.admitSystemNotice(agent, key, text);
+      },
+      withdrawStale: open => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.withdrawWaitingNotices(POLICY_NOTICE_PREFIX, sourceKey => !open.has(sourceKey), "The Hub question is no longer held");
       },
       remind: (agent, offer, count) => this.postHubPolicyReminder(agent, offer, count),
       now: () => Date.now(),
@@ -2785,7 +2790,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   hubPolicyHolds(): import("./needs-you.js").HubPolicyHoldInput[] {
     return (this.hubPolicyAttention?.items() ?? []).map(item => ({
       agent: item.agent, holdId: item.holdId, since: item.since, expiresAt: item.expiresAt, count: item.count,
-      ...(item.fallback ? { fallback: { id: item.fallback.id, choices: item.fallback.choices.map(c => ({ level: c.level, title: c.title })) } } : {}),
+      ...(item.fallback ? { fallback: { id: item.fallback.id, choices: item.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } } : {}),
     }));
   }
 
@@ -2805,14 +2810,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
-  private async postHubPolicyReminder(agent: string, offer: PolicyOffer, count: number): Promise<void> {
+  private async postHubPolicyReminder(agent: string, offer: PolicyOffer, count: number): Promise<"sent" | "unavailable"> {
     const text = count === 1 ? t("hubPolicy.reminder_one") : t("hubPolicy.reminder", count);
-    const adapter = this.adapters.get(offer.adapterId);
-    if (adapter) {
-      await adapter.sendText(offer.chatId, text, { ...(offer.threadId ? { threadId: offer.threadId } : {}), replyTo: offer.messageId });
-      return;
+    // The reminder goes where the offer is: the web chat only for an offer posted there (a web-only Fleet).
+    if (offer.adapterId === "web") {
+      this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
+      return "sent";
     }
-    this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
+    const adapter = this.adapters.get(offer.adapterId);
+    if (!adapter) return "unavailable";
+    await adapter.sendText(offer.chatId, text, { ...(offer.threadId ? { threadId: offer.threadId } : {}), replyTo: offer.messageId });
+    return "sent";
   }
   /** M-2687: local host-session setup; controller creation stays lazy while the Hub is off. */
   private hubSetupController: import("./hub/init/web.js").HubWebInitializer | null = null;

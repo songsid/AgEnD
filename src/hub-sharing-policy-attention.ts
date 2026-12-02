@@ -8,13 +8,16 @@
  *   hub-sharing-policy skill). The notice never carries the question, the asker or the asker's organization: the agent
  *   is not shown the question until a policy is saved. A ClassicBot room is never told: its chat is a group, so its
  *   owner decides in Needs you.
- * - withdraws that notice if the hold ends before the agent took it;
- * - reminds once, in the same conversation and under the product-posted buttons, when an offer has waited 30 minutes;
+ * - withdraws a notice not yet taken whose hold is no longer open: every reconcile against a readable snapshot sweeps the
+ *   outbox, so a withdrawal that failed, or a hold that ended while the Fleet was down, is cleaned up on the next one;
+ * - reminds once, in the same conversation and under the product-posted buttons, when an offer has waited 30 minutes. A
+ *   reminder that was not delivered is retried a bounded number of times; only a delivered one is recorded.
  * - lists one Needs-you item per open hold, with the fallback choices when the agent cannot converse (a room, a paused
  *   or crashed agent, or P2's fallback after refused offers).
  *
  * A hold is a holdId: a new id is a new hold, the same id with another count is the same hold, and an id that is gone
- * has ended (saved, expired or withdrawn — P1's state, not ours).
+ * has ended (saved, expired or withdrawn — P1's state, not ours). A snapshot that cannot be read (null, or a throw) is not
+ * an empty one: nothing ends, nothing is withdrawn. A failed admission or sweep is retried by itself after a minute.
  */
 
 /** One open hold, as P1's snapshot reports it. */
@@ -63,19 +66,26 @@ export interface PolicyAttentionItem {
 }
 
 export interface PolicyAttentionDeps {
-  holds(): PolicyHold[];
+  /** P1's open holds; null when they cannot be read now (no Hub runtime mounted, or an older one). */
+  holds(): PolicyHold[] | null;
   /** A ClassicBot room's share: Needs you only. */
   isRoom(agent: string): boolean;
   /** The agent cannot hold the conversation now (paused for sign-in, crashed, stopped). */
   unavailable(agent: string): boolean;
   offerFor(agent: string): PolicyOffer | null;
   fallbackFor(agent: string): PolicyFallback | null;
-  /** Durable, idempotent by key (DeliveryOutbox.admitSystemNotice). */
+  /** Durable, idempotent by key (DeliveryOutbox.admitSystemNotice); throws when it could not be admitted. */
   admitNotice(agent: string, key: string, text: string): void;
-  /** Cancel notices under this key prefix that were not taken yet (DeliveryOutbox.withdrawWaitingNotices). */
-  withdrawNotice(key: string): void;
-  /** Post the reminder under the offer's own message. */
-  remind(agent: string, offer: PolicyOffer, count: number): Promise<void>;
+  /**
+   * Cancel every waiting policy notice (POLICY_NOTICE_PREFIX) whose key is not in `open` and whose delivery has not begun
+   * (DeliveryOutbox.withdrawWaitingNotices); throws when the outbox cannot be read.
+   */
+  withdrawStale(open: ReadonlySet<string>): void;
+  /**
+   * Post the reminder under the offer's own message, at the offer's own destination. "unavailable": it was certainly not
+   * sent (that chat's connection is not up); a throw: the send failed.
+   */
+  remind(agent: string, offer: PolicyOffer, count: number): Promise<"sent" | "unavailable">;
   /** Wall clock, UTC epoch ms (an offer's postedAt is one). */
   now(): number;
   /** Offers already reminded, kept across restarts so one is never reminded twice. */
@@ -90,6 +100,11 @@ export interface PolicyAttentionDeps {
 
 export const POLICY_NOTICE_PREFIX = "hub-policy-hold:";
 export const POLICY_REMINDER_MS = 30 * 60_000;
+/** A reminder that was not delivered is tried again this often, this many times in all. */
+export const POLICY_REMINDER_RETRY_MS = 2 * 60_000;
+export const POLICY_REMINDER_ATTEMPTS = 3;
+/** A failed admission or sweep reconciles again after this long. */
+export const POLICY_RETRY_MS = 60_000;
 
 export function policyNoticeKey(agent: string, holdId: string): string {
   return `${POLICY_NOTICE_PREFIX}${agent}:${holdId}`;
@@ -106,40 +121,47 @@ export function policyNoticeText(count: number): string {
 
 interface Watched {
   hold: PolicyHold;
-  /** The offer being timed and its timer. */
-  offer?: { nonce: string; timer: unknown };
+  /** The agent's notice is durably in the outbox (or the hold is a room's, which is never told). */
+  told: boolean;
+  /** The offer being timed: its timer, the reminder attempts made, and whether one is being posted now. */
+  offer?: { nonce: string; timer: unknown; attempts: number; posting: boolean };
 }
 
 export class SharingPolicyAttention {
   private readonly watched = new Map<string, Watched>();
   private stopped = false;
+  private retry: unknown;
 
   constructor(private readonly deps: PolicyAttentionDeps) {}
 
   /** Bring the watcher in line with P1's snapshot and P2's offers. Safe to call at any time and repeatedly. */
   reconcile(): void {
     if (this.stopped) return;
-    let holds: PolicyHold[];
-    try { holds = this.deps.holds(); } catch (err) { this.deps.log?.("Could not read Hub policy holds", err); return; }
+    let holds: PolicyHold[] | null;
+    try { holds = this.deps.holds(); } catch (err) { this.deps.log?.("Could not read Hub policy holds", err); holds = null; }
+    if (!holds) return;
     const open = new Map(holds.map((h) => [h.holdId, h]));
     for (const [holdId, w] of [...this.watched]) {
       if (open.has(holdId)) continue;
-      this.end(w);
+      if (w.offer) this.deps.clearTimer(w.offer.timer);
       this.watched.delete(holdId);
     }
+    let failed = false;
     for (const hold of holds) {
       let w = this.watched.get(hold.holdId);
-      if (!w) {
-        w = { hold };
-        this.watched.set(hold.holdId, w);
-        // Once per hold: the key is the hold, and the outbox admits a key once (a restart re-admits nothing).
-        if (!this.deps.isRoom(hold.agent)) {
-          try { this.deps.admitNotice(hold.agent, policyNoticeKey(hold.agent, hold.holdId), policyNoticeText(hold.count)); }
-          catch (err) { this.deps.log?.("Could not tell the agent about its held Hub question", err); }
-        }
-      } else w.hold = hold;
+      if (!w) { w = { hold, told: this.deps.isRoom(hold.agent) }; this.watched.set(hold.holdId, w); }
+      else w.hold = hold;
+      // Once per hold: the key is the hold and the outbox admits a key once, so a retry or a restart adds nothing.
+      if (!w.told) {
+        try { this.deps.admitNotice(hold.agent, policyNoticeKey(hold.agent, hold.holdId), policyNoticeText(hold.count)); w.told = true; }
+        catch (err) { failed = true; this.deps.log?.("Could not tell the agent about its held Hub question", err); }
+      }
       this.timeOffer(w);
     }
+    // A notice not taken yet whose hold is gone: ended now, earlier with a failed withdrawal, or while the Fleet was down.
+    try { this.deps.withdrawStale(new Set(holds.map((h) => policyNoticeKey(h.agent, h.holdId)))); }
+    catch (err) { failed = true; this.deps.log?.("Could not withdraw Hub policy notices", err); }
+    if (failed) this.retryLater();
     this.deps.poke();
   }
 
@@ -160,14 +182,14 @@ export class SharingPolicyAttention {
 
   stop(): void {
     this.stopped = true;
+    if (this.retry !== undefined) this.deps.clearTimer(this.retry);
     for (const w of this.watched.values()) if (w.offer) this.deps.clearTimer(w.offer.timer);
     this.watched.clear();
   }
 
-  private end(w: Watched): void {
-    if (w.offer) this.deps.clearTimer(w.offer.timer);
-    try { this.deps.withdrawNotice(policyNoticeKey(w.hold.agent, w.hold.holdId)); }
-    catch (err) { this.deps.log?.("Could not withdraw a Hub policy notice", err); }
+  private retryLater(): void {
+    if (this.retry !== undefined || this.stopped) return;
+    this.retry = this.deps.setTimer(() => { this.retry = undefined; this.reconcile(); }, POLICY_RETRY_MS);
   }
 
   /** The agent's open offer, if it belongs to this hold. */
@@ -190,16 +212,28 @@ export class SharingPolicyAttention {
     const left = offer.postedAt === undefined ? POLICY_REMINDER_MS
       : Math.max(0, Math.min(POLICY_REMINDER_MS, offer.postedAt + POLICY_REMINDER_MS - this.deps.now()));
     const timer = this.deps.setTimer(() => this.fireReminder(holdId, nonce), left);
-    w.offer = { nonce, timer };
+    w.offer = { nonce, timer, attempts: 0, posting: false };
   }
 
   private fireReminder(holdId: string, nonce: string): void {
     const w = this.watched.get(holdId);
-    if (this.stopped || !w?.offer || w.offer.nonce !== nonce || this.deps.wasReminded(nonce)) return;
+    const timed = w?.offer;
+    if (this.stopped || !w || !timed || timed.nonce !== nonce || timed.posting || this.deps.wasReminded(nonce)) return;
     const offer = this.offerOf(w.hold);
     // Only the offer that waited 30 minutes, still open, still the same buttons.
     if (!offer || offer.nonce !== nonce) return;
-    this.deps.markReminded(nonce);
-    void this.deps.remind(w.hold.agent, offer, w.hold.count).catch((err: unknown) => this.deps.log?.("Could not post the Hub policy reminder", err));
+    timed.posting = true;
+    timed.attempts += 1;
+    const settle = (sent: boolean, err?: unknown) => {
+      timed.posting = false;
+      if (sent) { this.deps.markReminded(nonce); return; }
+      this.deps.log?.("Could not post the Hub policy reminder", err ?? Error("its chat connection is not up"));
+      if (this.stopped || this.watched.get(holdId) !== w || w.offer !== timed) return; // a re-offer or the hold's end took over
+      if (timed.attempts >= POLICY_REMINDER_ATTEMPTS) { this.deps.markReminded(nonce); return; }
+      timed.timer = this.deps.setTimer(() => this.fireReminder(holdId, nonce), POLICY_REMINDER_RETRY_MS);
+    };
+    let posted: Promise<"sent" | "unavailable">;
+    try { posted = this.deps.remind(w.hold.agent, offer, w.hold.count); } catch (err) { settle(false, err); return; }
+    posted.then((r) => settle(r === "sent"), (err: unknown) => settle(false, err));
   }
 }

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  POLICY_NOTICE_PREFIX, POLICY_REMINDER_MS, SharingPolicyAttention, policyNoticeKey, policyNoticeText,
+  POLICY_NOTICE_PREFIX, POLICY_REMINDER_ATTEMPTS, POLICY_REMINDER_MS, POLICY_REMINDER_RETRY_MS, POLICY_RETRY_MS, SharingPolicyAttention,
+  policyNoticeKey, policyNoticeText,
   type PolicyAttentionDeps, type PolicyFallback, type PolicyHold, type PolicyOffer,
 } from "../src/hub-sharing-policy-attention.js";
 
 function rig(start: { holds?: PolicyHold[]; rooms?: string[] } = {}) {
-  let holds = start.holds ?? [];
+  let holds: PolicyHold[] | null = start.holds ?? [];
   const rooms = new Set(start.rooms ?? []);
   const unavailable = new Set<string>();
   const offers = new Map<string, PolicyOffer>();
@@ -20,8 +21,8 @@ function rig(start: { holds?: PolicyHold[]; rooms?: string[] } = {}) {
     offerFor: (a: string) => offers.get(a) ?? null,
     fallbackFor: (a: string) => fallbacks.get(a) ?? null,
     admitNotice: vi.fn(),
-    withdrawNotice: vi.fn(),
-    remind: vi.fn(async () => {}),
+    withdrawStale: vi.fn((_open: ReadonlySet<string>) => {}),
+    remind: vi.fn(async (): Promise<"sent" | "unavailable"> => "sent"),
     now: () => now,
     wasReminded: (n: string) => reminded.has(n),
     markReminded: (n: string) => { reminded.add(n); },
@@ -32,7 +33,9 @@ function rig(start: { holds?: PolicyHold[]; rooms?: string[] } = {}) {
   const w = new SharingPolicyAttention(deps);
   return {
     w, deps, timers, offers, fallbacks, rooms, unavailable, reminded,
-    setHolds: (h: PolicyHold[]) => { holds = h; },
+    setHolds: (h: PolicyHold[] | null) => { holds = h; },
+    /** The last sweep's open keys. */
+    swept: () => [...((deps.withdrawStale.mock.calls.at(-1)?.[0] ?? new Set()) as ReadonlySet<string>)],
     advance: (ms: number) => { now += ms; },
     live: () => timers.filter(t => !t.cleared),
   };
@@ -78,23 +81,57 @@ describe("M-4097 P3: the agent is told once per hold", () => {
     expect(r.w.items().map(i => i.agent)).toEqual(["room-1"]);
   });
 
-  it("a hold that ends withdraws the notice if it was not taken, and leaves Needs you", () => {
+  it("every readable snapshot sweeps the notices whose hold is not open; a hold that ends leaves Needs you", () => {
     const r = rig({ holds: [hold()] });
     r.w.reconcile();
+    expect(r.swept()).toEqual([policyNoticeKey("web-dev", "h1")]);
     r.setHolds([]);
     r.w.reconcile();
-    expect(r.deps.withdrawNotice).toHaveBeenCalledWith(policyNoticeKey("web-dev", "h1"));
+    expect(r.swept()).toEqual([]);
     expect(r.w.items()).toEqual([]);
     expect(r.deps.poke).toHaveBeenCalled();
   });
 
-  it("an unreadable snapshot changes nothing", () => {
+  it("an unreadable or unavailable snapshot is not an empty one: nothing ends, nothing is swept", () => {
+    for (const unreadable of [() => { throw Error("store closed"); }, () => null]) {
+      const r = rig({ holds: [hold()] });
+      r.w.reconcile();
+      (r.deps as { holds: () => PolicyHold[] | null }).holds = unreadable;
+      r.w.reconcile();
+      expect(r.deps.withdrawStale).toHaveBeenCalledTimes(1);
+      expect(r.w.items()).toHaveLength(1);
+    }
+  });
+
+  it("a failed admission is retried until it is durable, then never again (Prism #4752 1)", () => {
+    const r = rig({ holds: [hold()] });
+    r.deps.admitNotice.mockImplementationOnce(() => { throw Error("outbox busy"); });
+    r.w.reconcile();
+    const retry = r.live().find(t => t.ms === POLICY_RETRY_MS)!;
+    expect(retry).toBeTruthy();
+    retry.fn();
+    r.w.reconcile();
+    expect(r.deps.admitNotice).toHaveBeenCalledTimes(2);
+    expect(r.deps.admitNotice.mock.calls.map(c => c[1])).toEqual([policyNoticeKey("web-dev", "h1"), policyNoticeKey("web-dev", "h1")]);
+  });
+
+  it("a failed sweep is retried on its own; the next readable snapshot cleans up (Prism #4752 2)", () => {
     const r = rig({ holds: [hold()] });
     r.w.reconcile();
-    (r.deps as { holds: () => PolicyHold[] }).holds = () => { throw Error("store closed"); };
+    r.setHolds([]);
+    r.deps.withdrawStale.mockImplementationOnce(() => { throw Error("outbox busy"); });
     r.w.reconcile();
-    expect(r.deps.withdrawNotice).not.toHaveBeenCalled();
-    expect(r.w.items()).toHaveLength(1);
+    const retry = r.live().find(t => t.ms === POLICY_RETRY_MS)!;
+    retry.fn();
+    expect(r.deps.withdrawStale).toHaveBeenCalledTimes(3);
+    expect(r.swept()).toEqual([]);
+  });
+
+  it("a restarted watcher sweeps an old hold's notice and tells the new hold (Prism #4752 2)", () => {
+    const r = rig({ holds: [hold({ holdId: "h2" })] });
+    r.w.reconcile();
+    expect(r.swept()).toEqual([policyNoticeKey("web-dev", "h2")]);
+    expect(r.deps.admitNotice.mock.calls.map(c => c[1])).toEqual([policyNoticeKey("web-dev", "h2")]);
   });
 });
 
@@ -157,6 +194,45 @@ describe("M-4097 P3: the 30-minute reminder", () => {
     outside.offers.set("web-dev", offer({ holdId: undefined }));
     outside.w.reconcile();
     expect(outside.live()).toHaveLength(0);
+  });
+
+  it("a reminder that was not delivered is retried, bounded, and recorded only once delivered (Prism #4752 3)", async () => {
+    const r = rig({ holds: [hold()] });
+    r.offers.set("web-dev", offer());
+    r.w.reconcile();
+    r.deps.remind.mockResolvedValueOnce("unavailable").mockRejectedValueOnce(Error("503"));
+    r.live()[0]!.fn(); await Promise.resolve(); await Promise.resolve();
+    expect(r.reminded.has("n1")).toBe(false);
+    const second = r.live().at(-1)!;
+    expect(second.ms).toBe(POLICY_REMINDER_RETRY_MS);
+    second.fn(); await Promise.resolve(); await Promise.resolve();
+    expect(r.reminded.has("n1")).toBe(false);
+    r.live().at(-1)!.fn(); await Promise.resolve(); await Promise.resolve();
+    expect(r.deps.remind).toHaveBeenCalledTimes(3);
+    expect(r.reminded.has("n1")).toBe(true);
+    const spent = rig({ holds: [hold()] });
+    spent.offers.set("web-dev", offer());
+    spent.w.reconcile();
+    spent.deps.remind.mockResolvedValue("unavailable");
+    for (let i = 0; i < POLICY_REMINDER_ATTEMPTS; i++) { spent.live().at(-1)!.fn(); await Promise.resolve(); await Promise.resolve(); }
+    expect(spent.deps.remind).toHaveBeenCalledTimes(POLICY_REMINDER_ATTEMPTS);
+    expect(spent.reminded.has("n1")).toBe(true);
+    expect(spent.live()).toHaveLength(POLICY_REMINDER_ATTEMPTS); // no further timer was armed after the last attempt
+  });
+
+  it("one post at a time; a retry rechecks the hold and the offer", async () => {
+    const r = rig({ holds: [hold()] });
+    r.offers.set("web-dev", offer());
+    r.w.reconcile();
+    let finish!: (v: "sent" | "unavailable") => void;
+    r.deps.remind.mockImplementationOnce(() => new Promise(res => { finish = res; }));
+    const fire = r.live()[0]!.fn;
+    fire(); fire();
+    expect(r.deps.remind).toHaveBeenCalledTimes(1);
+    r.setHolds([]);
+    r.w.reconcile();
+    finish("unavailable"); await Promise.resolve(); await Promise.resolve();
+    expect(r.live()).toHaveLength(0);
   });
 
   it("the hold ending cancels the reminder", () => {
