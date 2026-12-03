@@ -235,3 +235,25 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
     expect(f.p.root.querySelector(".hub-connection-manual")).toBeTruthy();
   });
 });
+
+describe("M-4029 module load recovery", () => {
+  it.each(["join", "connection"] as const)("offers a page reload when the %s module fails", async module => {
+    const loadFailure = () => { throw new TypeError("module request failed"); };
+    if (module === "join") vi.doMock("../src/ui/settings-hub-company-join.js", loadFailure);
+    else vi.doMock("../src/ui/settings-hub.js", loadFailure);
+    try {
+      const { p, calls } = await fixture(module === "join" ? {} : { enabled: true, pairing: paired() });
+      const reload = vi.fn();
+      p.window.location.reload = reload;
+      await until(() => p.root.querySelector("#hub-connection [role=alert]"));
+      expect(p.root.querySelectorAll("#hub-connection .skeleton")).toHaveLength(0);
+      const before = calls.length;
+      await click(p, "Reload the page");
+      expect(reload).toHaveBeenCalledOnce();
+      expect(calls.slice(before)).toEqual([]);
+    } finally {
+      vi.doUnmock("../src/ui/settings-hub-company-join.js");
+      vi.doUnmock("../src/ui/settings-hub.js");
+    }
+  });
+});
