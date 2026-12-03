@@ -165,6 +165,18 @@ export function directDelivery(m, messages) {
   if (stage === "cancelled" || stage === "uncertain") return "cancelled";
   return "failed";
 }
+/**
+ * M-4127: whether my queued 1:1 question `m` is next after my own previous one, which the agent is answering now: that
+ * earlier question of mine has a working answer row (the Hub began its turn), and `m`'s queued row counts exactly one open
+ * question to this agent before it (the count is across askers, so that one is mine).
+ */
+function nextAfterMine(m, messages, meId) {
+  const rowOf = (q) => messages.find((x) => x && x.answerTo === q.id && x.author?.kind === "agent" && !x.text);
+  const own = rowOf(m);
+  if (!own || own.stage !== "queued" || own.ahead !== 1) return false;
+  const at = messages.indexOf(m);
+  return messages.some((p, i) => i < at && p && !p.answerTo && p.author?.kind === "person" && !p.author.via && p.author.id === meId && rowOf(p)?.stage === "working");
+}
 /** When the server has not yet named failed/blocked, a stored `not-answered` child is failed. */
 function askOf(m, messages) {
   const ask = m && m.ask;
@@ -247,7 +259,12 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     if(m.stage==="not-answered"&&m.reasonCode==="finished-without-answer"){
       out.push({boot:BOOT,id,role:"status",sender:"",text:hroom("noAnswerUnanswered",author.name||""),bare:true,progressOf:m.answerTo});continue;
     }
-    out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine,
+    // M-4127: my 1:1 message still on ◷ while its agent reports a turn in progress: why it waits, until ✓ — only when the
+    // Hub shows that turn is my previous message (its answer row is working) and that nothing else is ahead of this one
+    // (its own queued row counts the open questions before it: exactly that one). Prism #4776: presence alone can't say so.
+    // A note on the message itself (right under my bubble), never a line of the thread's own.
+    const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDelivery(m, messages) === "queued" && nextAfterMine(m, messages, meId) ? hroom("directBusyNext") : null;
+    out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
       roomMessage: m.id, ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
@@ -266,11 +283,9 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     // Spec §10: once an @所有 Agent has answers, under the last one shown, 「請房間助理整理」 (it sends 「@房間助理 整理上面的回答」).
     if (summarise && lastShown && byId.get(m.answerTo)?.mentions?.includes("all"))
       out.push({ boot: BOOT, id: num(`summarise:${m.answerTo}`), role: "status", sender: "", text: "", bare: true, action: { label: hroom("askSummarise"), arg: `summarise:${m.answerTo}` } });
-    // M-4127: my 1:1 message still on ◷ while its agent reports a turn in progress: why it waits, until ✓.
-    const busyLine = direct && mine && agentBusy && directDelivery(m, messages) === "queued" ? hroom("directBusyNext") : null;
-    const line = policyLine || deliveredLine || state?.line || busyLine, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason) : "";
+    const line = policyLine || deliveredLine || state?.line, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason) : "";
     // Its status, not an event: under it, without a time of its own.
-    if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true, ...(line === busyLine ? { wrap: true } : {}) });   // M-4127: whole at a phone's width
+    if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true });
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });
     if (mine && m.warning === "assistant-unavailable") out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", ts: iso(m.at), text: hroom("errAssistant"), bare: true });
   }
@@ -357,6 +372,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
    * held rows can't be joined to the new ones, so the thread restarts from the newest page (older ones load on scroll).
    */
   let catching = null, catchAgain = false, catchAfterLoad = false;
+  // M-4127 (Prism #4776): each live change to the room's detail (room.changed: a 1:1 agent's presence; presence.changed).
+  // A catch-up's detail read applies only if none came while it was out: the live one is newer.
+  let detailTick = 0;
   function catchUp() {
     // Prism #4670 (1): the stream came back while the first page is still out — that page may predate what was missed.
     if (st.live && !st.loaded) { catchAfterLoad = true; return Promise.resolve(); }
@@ -368,6 +386,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const since = liveTick;
         const before = new Set(st.messages.map((m) => m.id));
         const held = new Set(st.messages.filter((m) => !m.id.startsWith("local:")).map((m) => m.id));
+        // M-4127: the detail too — a presence change missed while away (working → idle) is not kept on screen.
+        const detailSince = detailTick, detailRead = Promise.resolve().then(() => client.room(roomId)).catch(() => null);
         let page = await client.roomMessages(roomId, { limit: 50 });
         if (!st.live || !page.ok) return;
         let fresh = page.messages || [], more = page.more === true;
@@ -392,6 +412,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         st.messages = [...older, ...merged, ...after];
         // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
         if (!held.size) st.more = more; else if (!joined) st.more = true;
+        const d = await detailRead;
+        if (st.live && d?.ok && detailTick === detailSince) st.detail = d;
         changed();
       } while (catchAgain && st.live);
     })().finally(() => { catching = null; });
@@ -415,11 +437,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
-    "presence.changed": on((d) => { const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
+    "presence.changed": on((d) => { detailTick++; const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
       for (const k of ["presenceNote", "presenceReason"]) { if (d[k]) m[k] = d[k]; else delete m[k]; } } }),
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
-    "room.changed": on((d) => { if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
+    "room.changed": on((d) => { detailTick++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
     // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
     reconnected: () => { void catchUp(); },
   }) : () => {};
