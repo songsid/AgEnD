@@ -21,6 +21,9 @@ import { presenceDot } from "./hub-room-presence.js";
 import { timeText } from "/assets/clock-text.js";
 
 const tr = (key, ...a) => t(`hubRoom.${key}`, ...a);
+const holdNow = () => globalThis.performance?.now?.() ?? Date.now();
+/** M-4116: a row that can be marked read — unread or an @ to me, on a Hub with rooms (today's `limited` chats have no unread). */
+export const unreadRow = (r) => !!r && !r.limited && !r.legacy && (Number(r.unread) > 0 || r.mentioned === true);
 /** The Fleet sidebar's own words for favourites (view.*, with named values; agentRow.*): no Hub copy of them. */
 const tv = (key, values = {}) => t(`view.${key}`).replace(/\{(\w+)\}/g, (m, k) => (k in values ? String(values[k]) : m));
 
@@ -99,8 +102,44 @@ const listTime = (ms) => {
  * The groups as the Fleet roster draws them. `current`: the open room's id; `onGo(e, room)`: a row was chosen; `star`
  * (useRoomStar): the favourites — each row's menu stars it, Edit moves the starred ones (none: no menu, no 「最愛」).
  */
-export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveChat = null }) {
+export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveChat = null, onMarkRead = null }) {
   const [expanded, setExpanded] = useState(false);
+  // M-4116: a row's menu also opens as the Fleet sidebar's does (instance-nav.js contextEvents): right-click, the ContextMenu
+  // key or Shift+F10, and a 500 ms touch hold (a move of more than 8 px or a scroll cancels it; the hold's click is swallowed).
+  const [context, setContext] = useState(null);
+  const hold = useRef(null), heldClick = useRef(null), contextId = useRef(0);
+  const cancelHold = () => { if (hold.current) clearTimeout(hold.current.timer); hold.current = null; };
+  useLayoutEffect(() => {
+    const scroll = () => cancelHold();
+    window.addEventListener("scroll", scroll, true);
+    return () => { cancelHold(); window.removeEventListener("scroll", scroll, true); };
+  }, []);
+  const openContext = (id, event) => {
+    event.preventDefault(); event.stopPropagation(); cancelHold();
+    const row = event.currentTarget.closest?.("[data-room]") || event.currentTarget;
+    const anchor = row.querySelector("a.inst");
+    if (!anchor) return;
+    anchor.focus({ preventScroll: true });
+    setContext({ room: id, anchor, id: ++contextId.current });
+  };
+  const contextEvents = (id, on) => (!on ? {} : {
+    onContextMenu: (event) => openContext(id, event),
+    onKeyDown: (event) => { if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) openContext(id, event); },
+    onPointerDown: (event) => {
+      cancelHold();
+      if (event.pointerType !== "touch" || (event.button != null && event.button !== 0) || event.target.closest?.("button")) return;
+      const currentTarget = event.currentTarget, x = event.clientX, y = event.clientY;
+      hold.current = { x, y, timer: setTimeout(() => {
+        hold.current = null;
+        if (!currentTarget.isConnected) return;
+        heldClick.current = { id, pointerId: event.pointerId, until: holdNow() + 1000 };
+        openContext(id, { currentTarget, preventDefault() {}, stopPropagation() {} });
+      }, 500) };
+    },
+    onPointerMove: (event) => { const h = hold.current; if (h && (Math.abs(event.clientX - h.x) > 8 || Math.abs(event.clientY - h.y) > 8)) cancelHold(); },
+    onPointerUp: cancelHold, onPointerCancel: cancelHold, onDragStart: cancelHold,
+    onClickCapture: (event) => { if (heldClick.current?.id === id && holdNow() < heldClick.current.until && (!event.target.closest?.("[role=menu],dialog") || event.pointerId === heldClick.current.pointerId)) { heldClick.current = null; event.preventDefault(); event.stopPropagation(); } },
+  });
   const listed = rooms.filter(r => !r.hiddenFromList);
   const archived = r => r.kind === "direct" && (r.archived || r.legacy?.state === "closed");
   const countArchived = listed.filter(archived).length;
@@ -135,6 +174,7 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
       ] : []),
     ] : [];
     const chat = r.legacy || r;
+    if (onMarkRead && unreadRow(r)) items.unshift({ key: "markRead", label: tr("markRead"), icon: "check", onSelect: () => onMarkRead([r]) });
     const closedDirect = r.kind === "direct" && chat.state === "closed";
     const subtitle = closedDirect
       ? (r.limited ? v.line2 : [t("hubChat.tagClosed"), v.line2].filter(Boolean).join(" · "))
@@ -142,7 +182,7 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
     if (onRemoveChat && r.kind === "direct" && (chat.grantId || r.assistant)) {
       items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveChat(chat) });
     }
-    return html`<li key=${r.id} class="v-li two-line" data-room=${r.id}>
+    return html`<li key=${r.id} class="v-li two-line" data-room=${r.id} ...${contextEvents(r.id, items.length > 0)}>
         <a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
           onClick=${(e) => onGo(e, r)}>
           <span class=${`av${v.avatar.square ? " av-square" : ""}`}><span class="av-text" aria-hidden="true">${v.avatar.text}</span>${v.dot
@@ -153,9 +193,15 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
               ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}</span></span>
         </a>${items.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
           ownerKey=${r.id} label=${t("agentRow.actions", v.title)} items=${items} triggerClass="icon-btn icon-btn-row"
-          trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />` : null}</li>`;
+          trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />` : null}
+        ${items.length && context?.room === r.id ? html`<${Menu} key=${context.id} cls="agent-menu hub-room-context" fit=${true} topLayer=${true} ownerKey=${r.id}
+          label=${t("agentRow.actions", v.title)} items=${items.map((it) => ({ ...it, onSelect: () => { setContext(null); it.onSelect(); } }))} context=${{ ...context, onClose: () => setContext(null) }} />` : null}</li>`;
   };
-  return html`${groupRooms(visible, q, favs).map((g) => g.key === "favorites"
+  // M-4116: 「全部標為已讀」 heads the list while any row it shows has unread (the filter does not narrow it: all of them).
+  const unreadRows = onMarkRead ? listed.filter(unreadRow) : [];
+  const readAll = unreadRows.length ? html`<div class="hub-read-all"><button type="button" class="chip-btn icon-only hub-read-all-btn" onClick=${() => onMarkRead(unreadRows)}>
+    <${Icon} name="check" size=${12} />${tr("markAllRead")}</button></div>` : null;
+  return html`${readAll}${groupRooms(visible, q, favs).map((g) => g.key === "favorites"
     // #1664: 最愛 — always open, its rows moved with ↑ ↓ in Edit, named in the page's language.
     // Its head is drawn as its neighbours' (「房間」, 「Agent」), with the Fleet's star before the name and its Edit after the count.
     ? html`<div key=${g.key} class=${`hub-room-group hub-room-favs${star?.editing ? " fav-editing" : ""}`} data-group="favorites" role="group" aria-label=${tv("favorites")}>

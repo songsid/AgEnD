@@ -1340,11 +1340,15 @@ export class HubGroupRooms {
       return { name: row.name, mime: row.mime, image: isInlineImage(row.mime), bytes };
     }, this.fence(ctx));
   }
+  /** Read through `upTo` (a post id), or through the room's newest post when `upTo` is absent (M-4116: Mark as read). */
   async markRead(ctx: HubRequestContext, id: string, upTo: unknown) {
-    const target = validated(uuid, upTo), me = await this.who(ctx);
+    const target = upTo === undefined ? null : validated(uuid, upTo), me = await this.who(ctx);
     this.core.atomic(db => { const member = this.member(db, id, me);
-      const row = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(target, id, member.joined_sequence) as { sequence: number } | undefined;
+      const row = target === null
+        ? db.prepare("SELECT MAX(sequence) AS sequence FROM hub_room_posts WHERE room_id=? AND sequence>=?").get(id, member.joined_sequence) as { sequence: number | null }
+        : db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(target, id, member.joined_sequence) as { sequence: number } | undefined;
       if (!row) throw new HubRoomRefusal(404, "not-found");
+      if (row.sequence === null) return;                                    // nothing posted since I joined: nothing to read
       db.prepare("UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?").run(row.sequence, member.id);
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id } }); return { ok: true };
