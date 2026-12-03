@@ -485,7 +485,7 @@ this one everything regardless", and is the name the old default had. If you wan
 an agent to coordinate, write `coordinator` — reaching for `full` to get *more*
 gets you nothing extra and opts you out of every future refinement.
 
-`standard` (30 tools) and `minimal` (9) still exist. `minimal` gained `list_emojis` and `preview_emojis` in 2.1.9, and `list_stickers` and `preview_stickers` in 2.1.12.
+`standard` (59 tools) and `minimal` (10) still exist. Both gained `report_result` in 2.4.2, so a shared agent on either can answer Hub questions. `minimal` gained `list_emojis` and `preview_emojis` in 2.1.9, and `list_stickers` and `preview_stickers` in 2.1.12.
 **`general` is an identity, not a profile you can pick**: it is assigned to
 instances with `general_topic: true`, and writing it by hand fails validation —
 two ways of being a General would eventually disagree. Because General is

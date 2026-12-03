@@ -71,6 +71,11 @@ export interface PolicyAttentionDeps {
   holds(): PolicyHold[] | null;
   /** A ClassicBot room's share: Needs you only. */
   isRoom(agent: string): boolean;
+  /**
+   * M-4114: the agent's tool set has no hub_offer_policy (minimal), so it cannot settle a policy in conversation. Like a
+   * room: it is never told (the notice would send it to a tool it lacks), and its owner chooses in Needs you.
+   */
+  cannotOffer?(agent: string): boolean;
   /** The agent cannot hold the conversation now (paused for sign-in, crashed, stopped). */
   unavailable(agent: string): boolean;
   offerFor(agent: string): PolicyOffer | null;
@@ -150,7 +155,7 @@ export class SharingPolicyAttention {
     let failed = false;
     for (const hold of holds) {
       let w = this.watched.get(hold.holdId);
-      if (!w) { w = { hold, told: this.deps.isRoom(hold.agent) }; this.watched.set(hold.holdId, w); }
+      if (!w) { w = { hold, told: this.ownerChooses(hold.agent) }; this.watched.set(hold.holdId, w); }
       else w.hold = hold;
       // Once per hold: the key is the hold and the outbox admits a key once, so a retry or a restart adds nothing.
       if (!w.told) {
@@ -171,7 +176,7 @@ export class SharingPolicyAttention {
     return [...this.watched.values()].map(({ hold }) => {
       const item: PolicyAttentionItem = { agent: hold.agent, holdId: hold.holdId, since: hold.since, expiresAt: hold.expiresAt, count: hold.count };
       const offer = this.offerOf(hold);
-      const direct = this.deps.isRoom(hold.agent) || this.deps.unavailable(hold.agent) || offer?.fallback === true;
+      const direct = this.ownerChooses(hold.agent) || this.deps.unavailable(hold.agent) || offer?.fallback === true;
       if (direct) {
         let fallback: PolicyFallback | null = null;
         try { fallback = this.deps.fallbackFor(hold.agent); } catch { fallback = null; }
@@ -191,6 +196,12 @@ export class SharingPolicyAttention {
   private retryLater(): void {
     if (this.retry !== undefined || this.stopped) return;
     this.retry = this.deps.setTimer(() => { this.retry = undefined; this.reconcile(); }, POLICY_RETRY_MS);
+  }
+
+  /** Only the owner can settle it, in Needs you: a room's share, or an agent without hub_offer_policy. */
+  private ownerChooses(agent: string): boolean {
+    if (this.deps.isRoom(agent)) return true;
+    try { return this.deps.cannotOffer?.(agent) === true; } catch { return false; }
   }
 
   /** The agent's open offer, if it belongs to this hold. */
