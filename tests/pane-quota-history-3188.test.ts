@@ -71,6 +71,23 @@ function setup(kind: "codex" | "grok", pane: string) {
 }
 
 describe("quota history at the actual resume admission boundary", () => {
+  it("keeps the requested thread identity when its indexed rollout is missing", async () => {
+    const f = setup("codex", OLD);
+    f.saved();
+    rmSync(f.path);
+    await f.spawn();
+    expect((f.backend as CodexBackend).codexTranscriptLocation().resumed).toEqual({ id: ID, path: null });
+  });
+
+  it("reports the model passed to a resumed CLI and exposes the same verified rollout to its monitor", async () => {
+    const f = setup("codex", OLD);
+    f.d.config.model = "example-model";
+    f.saved();
+    await f.spawn();
+    expect(f.tmux.createWindow.mock.calls.flat().join(" ")).toContain('model="example-model"');
+    expect(f.d.launchedModel()).toBe("example-model");
+    expect((f.backend as CodexBackend).codexTranscriptLocation().resumed).toMatchObject({ id: ID, path: f.path });
+  });
   it.each([OLD, LAST])("real Codex resume history is silent, including the last-error-only layout", async pane => {
     const f = setup("codex", pane); f.saved(); await f.spawn(); await f.admit();
     vi.useFakeTimers(); f.d.startErrorMonitor(); await vi.advanceTimersByTimeAsync(6_000);

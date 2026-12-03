@@ -1504,6 +1504,7 @@ export class Daemon extends EventEmitter {
   private ipcServer: IpcServer | null = null;
   private messageBus: MessageBus;
   private transcriptMonitor: TranscriptMonitor | null = null;
+  private roomModelMonitor: TranscriptMonitor | null = null;
   /** #1218: the transcript this instance's monitor follows now (the Log tab reads it on demand; nothing runs for it here). */
   logTranscriptPath(): string | null { return this.transcriptMonitor?.currentPath() ?? null; }
   /** Optional read-only child lane: only a current owned tmux launch, never stopped/native/cwd discovery. */
@@ -1952,6 +1953,13 @@ export class Daemon extends EventEmitter {
    * instance is still auth-broken and must not resume raising alarms.
    */
   private authFailureUnresolved = false;
+  private unavailableCodexModel: { model: string; since: number; generation: number } | null = null;
+
+  codexModelIssue(): { model: string; since: number } | null {
+    const issue = this.unavailableCodexModel;
+    return issue && issue.generation === this.spawnGeneration ? { model: issue.model, since: issue.since } : null;
+  }
+
   /** A process-local login failure cannot be repaired by a valid auth file or idle chrome. */
   private refusedClaudeSession: { generation: number; session: string; since: number } | null = null;
 
@@ -2010,6 +2018,10 @@ export class Daemon extends EventEmitter {
   private pauseAdmissions = new Set<Promise<void>>();
   // Model failover: override model on next spawn when rate-limited
   private modelOverride: string | undefined;
+  private launchSelection?: { model?: string };
+  launchedModel(): string | undefined {
+    return this.launchSelection ? this.launchSelection.model : this.config.model;
+  }
   private claudeModelObserver: ClaudeModelObserver | null = null;
   private modelObservationBound = false;
   modelObservation(): ModelObservation | null { return this.modelObservationBound ? this.claudeModelObserver?.snapshot() ?? null : null; }
@@ -3999,6 +4011,7 @@ export class Daemon extends EventEmitter {
         this.config.working_directory,
         this.credentialProfileStore(),
         () => this.backend?.transcriptLaunch?.() ?? null,
+        () => this.backend?.codexTranscriptLocation?.(),
       ));
       const transcriptMonitor = this.transcriptMonitor;
       const transcriptFence = this.launchFenceEpoch;
@@ -4072,6 +4085,8 @@ export class Daemon extends EventEmitter {
       // Context rotation removed: all CLI backends have built-in auto-compact.
       // Crash recovery (health check + respawn with snapshot) is retained below.
 
+    } else if (this.config.backend === "codex") {
+      await this.startRoomModelMonitor(); this.startupAdmission?.();
     }
 
     // NOTE: Do NOT set process.env.AGEND_SOCKET_PATH here — it pollutes the
@@ -7166,6 +7181,7 @@ export class Daemon extends EventEmitter {
 
   /** A reset baseline must settle before a launch admits new work. */
   private async resetTranscriptBeforeAdmission(): Promise<boolean> {
+    this.roomModelMonitor?.resetOffset();
     const monitor = this.transcriptMonitor;
     const fence = this.launchFenceEpoch, generation = this.spawnGeneration;
     monitor?.resetOffset();
@@ -7924,6 +7940,32 @@ export class Daemon extends EventEmitter {
     this.turnEndTimer.unref?.();
   }
 
+  private watchCodexModel(monitor: TranscriptMonitor): void {
+    let generation = this.spawnGeneration;
+    monitor.on("reset", () => { generation = this.spawnGeneration; });
+    monitor.on("codex_model_status", (status: "available" | "unavailable", applied?: string) => {
+      if ((monitor !== this.transcriptMonitor && monitor !== this.roomModelMonitor)
+          || generation !== this.spawnGeneration || this.runtimeMonitorsFrozen || this.startupAborted) return;
+      if (status === "available") { this.unavailableCodexModel = null; return; }
+      const model = applied ?? this.launchedModel() ?? "Codex";
+      if (this.codexModelIssue()?.model !== model) {
+        this.unavailableCodexModel = { model, since: Date.now(), generation };
+      }
+    });
+  }
+
+  private async startRoomModelMonitor(): Promise<void> {
+    const source = this.nativeTranscriptSource ?? createTranscriptSource("codex", this.config.working_directory,
+      undefined, undefined, () => this.backend?.codexTranscriptLocation?.());
+    const monitor = new TranscriptMonitor(this.instanceDir, this.logger, source);
+    this.roomModelMonitor = monitor;
+    this.watchCodexModel(monitor);
+    const fence = this.launchFenceEpoch;
+    await monitor.initialize();
+    if (!this.startupAborted && fence === this.launchFenceEpoch && this.roomModelMonitor === monitor) monitor.startPolling();
+    else monitor.stop();
+  }
+
   private buildTranscriptMonitor(source: TranscriptSource | null): TranscriptMonitor {
     this.followLog.reset();
     this.replyDraft.reset();
@@ -8021,6 +8063,7 @@ export class Daemon extends EventEmitter {
     this.transcriptActivityAt = 0;
     // Monotonic: a wall-clock correction must neither end nor extend the open-turn hold (#1641 R1).
     const touch = () => { this.transcriptActivityAt = performance.now(); };
+    if (this.config.backend === "codex") this.watchCodexModel(monitor);
     monitor.on("turns", (turns: TranscriptTurnEvent[]) => {
       this.transcriptTurns.observe(turns, performance.now()); touch();
       if (this.transcriptMonitor === monitor && ownsLaunch()) {
@@ -8438,6 +8481,23 @@ export class Daemon extends EventEmitter {
     }, delay);
   }
 
+  private async observeCodexPaneThread(pane: string, current: () => boolean): Promise<void> {
+    const monitor = this.roomModelMonitor ?? this.transcriptMonitor;
+    const pinned = monitor?.pinnedCodexThread?.();
+    const tmux = this.tmux, backend = this.backend;
+    if (!monitor || !pinned || !tmux || !backend?.readRawPasteSession || this.nativePaneLifecycle || this.ownSwitch) return;
+    const session = backend.readRawPasteSession(pane);
+    if (!session || session.sessionId === pinned) return;
+    // Check copy mode and re-read this pane only for a possible switch.
+    // History, a stale capture, and an unverified footer cannot move the monitor.
+    if (await tmux.paneInMode?.() !== false || !current()) return;
+    const confirmed = backend.readRawPasteSession(await tmux.capturePane());
+    if (confirmed?.sessionId === session.sessionId && confirmed.sessionsDir === session.sessionsDir && current()
+        && !this.ownSwitch && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
+      monitor.observeCodexPaneThread(session.sessionId);
+    }
+  }
+
   private async captureAndEvaluateInstanceState(reason: string, expectedOutputAt = 0): Promise<void> {
     if (!this.instanceStateMonitorActive || this.runtimeMonitorsFrozen || !this.tmux || !this.instanceStateMachine || this.spawning) return;
     if (this.statePollInFlight) {
@@ -8459,6 +8519,12 @@ export class Daemon extends EventEmitter {
       const pane = reason === "interaction_confirmation"
         ? await captureTmux.capturePane(1_000) : await captureTmux.capturePane();
       if (!currentDeliveryCapture() || !sameInteractionOwner(interactionOwner, this.interactionOwner())) return;
+      if (this.config.backend === "codex") {
+        const current = () => currentDeliveryCapture() && sameInteractionOwner(interactionOwner, this.interactionOwner())
+          && (!this.instanceStateLastOutputAt || this.instanceStateLastOutputAt < captureStartedAt);
+        if (current()) await this.observeCodexPaneThread(pane, current);
+        if (!currentDeliveryCapture()) return;
+      }
       // Delivery's unknown-footer proof also awaits the TTY mode. Validate
       // output and launch freshness AFTER both awaits, before accepting it.
       const deliveryCandidate = reason === "delivery_idle_gate"
@@ -8892,6 +8958,7 @@ export class Daemon extends EventEmitter {
     this.blockingProcessDetector.reset();
     this.stopInstanceStateMonitor();
     this.transcriptMonitor?.stop();
+    this.roomModelMonitor?.stop();
     this.guardian?.stop();
   }
 
@@ -8899,6 +8966,7 @@ export class Daemon extends EventEmitter {
   private resumeRuntimeMonitors(): void {
     if (!this.runtimeMonitorsFrozen) return;
     this.runtimeMonitorsFrozen = false;
+    this.roomModelMonitor?.startPolling();
     this.startHealthCheck();
     if (!this.config.lightweight) {
       this.transcriptMonitor?.startPolling();
@@ -15354,6 +15422,7 @@ export class Daemon extends EventEmitter {
     // the CLI its own (full) filter instead of the fleet's.
     admit();
     const cmd = coredumpFilterLaunchPrefix() + `${envPrefix} ` + this.backend!.buildCommand(launchConfig);
+    this.launchSelection = { model: launchConfig.model };
     // Every launched command re-arms the passive-transient check, including a
     // retry inside the same spawn: its load is a new one.
     expectedAttempt = ++this.launchAttempt;

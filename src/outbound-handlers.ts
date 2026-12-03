@@ -129,7 +129,7 @@ export interface OutboundContext {
     }[];
     getChannelIdByInstance?(name: string): string | undefined;
     getBackendByInstance?(name: string, fleetDefault?: string): string;
-    getModel?(channelId: string, adapterId?: string, fleetDefault?: string): string | undefined;
+    getModel?(channelId: string, adapterId?: string, fleetDefault?: string, fleetBackend?: string): string | undefined;
   } | null;
   lastActivityMs(name: string): number;
   /** M-3674: the last turn another agent started for `name` (a message from another instance it took up), ISO or null. */
@@ -1068,10 +1068,10 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         backend: classicBackend,
         credential_profile: ctx.credentialProfileLabel?.(targetName, classicBackend) ?? null,
         model: model?.model
-          ?? ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model)
+          ?? ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model, ctx.fleetConfig?.defaults?.backend)
           ?? "default",
         model_source: model?.source ?? (
-          ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model)
+          ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model, ctx.fleetConfig?.defaults?.backend)
             ? "classic"
             : "unresolved"
         ),

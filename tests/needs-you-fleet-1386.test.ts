@@ -252,6 +252,14 @@ it("M3519 a stopped Codex empty-option card remains in Needs you, with a waiting
   expect(fm.needsYouItems()).toMatchObject([{ type: "prompt", actions: [{ confirmation: { confirmLabel: "Start a new chat" } }] }]);
 });
 
+it("names the unavailable Codex model in Needs you", async () => {
+  const { fm } = fleet();
+  fm.lifecycle.daemons.set("gen", { getProcessStatus: () => "running", isPaused: false, getInteractionSnapshot: () => null,
+    getInstanceState: () => "idle", codexModelIssue: () => ({ model: "test-model", since: 1000 }) });
+  fm.startNeedsYou(); await flush(); fm.needsYou.recompute();
+  expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "gen", reason: "model_unavailable", detail: "test-model" }));
+});
+
 it("projects the Claude session refusal for a running agent until its session is repaired", async () => {
   const { fm } = fleet();
   let hold: { since: number } | null = { since: 1000 };
