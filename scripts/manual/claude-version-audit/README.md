@@ -497,3 +497,12 @@ The binaries were 2.1.333 (sha256 `d8b4eb85b7df544a72d690779048ec5eff60c1475f00c
 - **setup-token:** the code step is the same boxed field. Offline, both 2.1.333 and 2.1.334 print the short `authorize?<43-character id>` link form, which AgEnD reads as the link (`tests/claude-setup-token-boxed-code-m4057.test.ts`).
 - **Fixtures:** `tests/fixtures/claude-2.1.334-*.pane.txt` (the 2.1.333 set, each from its 2.1.334 capture, the live cold-resume frames, and the setup-token screen with a synthetic link id), held by `tests/claude-2.1.334-screens.test.ts`. `error-429-retrying-no-wait` is the real attempt-5 frame with its wait replaced by `…`. The busy-queued capture is registered in `tests/claude-queued-input-1169.test.ts`. Paths are rewritten to `/tmp/agend-audit` and `/tmp/cr334`.
 - **Shipped ledger (dev):** `src/cli-audited.ts` adds 2.1.334, and the Windows Runtime pin moves to 2.1.334: the same two packages, no dependencies, `claude.exe` at the same path, each integrity the registry's and checked against its downloaded tarball.
+
+## 2.1.334: the auto-mode screens and a cut MCP option row (2026-12-03, M-4101)
+
+`auto-mode-screens.sh` (`OLD=333 NEW=334`, mockapi.py on `$PORT`) runs 2.1.334 at AgEnD's 120×36 window with three fresh homes:
+- **nudge** (settings `permissions.defaultMode: "default"`): the start-up nudge "Make auto mode your default permission mode?" (`❯ Yes, set auto mode …` / `No, keep manual mode`). Then Down, then Enter. Answering it records `hasSeenAutoDefaultNudge: true`, and the agent stays in manual mode.
+- **start** (no `defaultMode`): 2.1.334 starts in Auto mode, with a banner and the composer. Asking for a tool (`MCPART go`) through `ANTHROPIC_BASE_URL` shows "Auto mode can't check actions in this session" (footer: Enter / shift+Tab / Esc).
+- **mcpcut** (a long launch folder): the 3-option MCP tool prompt with row 2 (`… commands in <cwd>`) cut with `…`. Then Down, then Escape.
+
+The captures are `tests/fixtures/claude-2.1.334-auto-*.pane.txt` and `…-mcp-permission-3opt-cut*.pane.txt`. Rig paths are rewritten to `/scratch/rig-m4101-audits`, which has the same length, so the cut lands where it did. `tests/claude-auto-mode-screens-4101.test.ts` holds them. The nudge's footer ("Not answered yet · ↑/↓ to choose · Esc to cancel") was seen only after a wait in M-4100's rig, so the test derives it.
