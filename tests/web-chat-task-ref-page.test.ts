@@ -17,6 +17,8 @@ const CARDS: Record<string, any> = {
   "S-2": { code: "S-2", title: "Write the tests", status: "open", assignee: null, kind: "sub" },
   "M-3": { code: "M-3", title: "<b>Ship</b> it", status: "done", assignee: null, kind: "main" },
 };
+let stream: any;
+let guest = false;
 const reads: string[] = [];
 const sends: any[] = [];
 let board = true;           // false: the page cannot read the board (an old host, a failure)
@@ -45,10 +47,15 @@ async function boot(beforeSuggest?: (query: string) => Promise<void>) {
     if (url === "/ui/send") { sends.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ sent: true, messageId: `m${sends.length}` }) }; }
     return new Promise(() => {});
   };
-  panel.boot({ stream: { on() {} }, boot: null, deps: { fetch: fetchFake } });
+  const { createStream } = await import("/assets/app-stream.js");
+  stream = createStream({ transport: "poll", env: { setTimeout, clearTimeout, clearInterval,
+    fetch: async () => ({ ok: true, json: async () => ({ now: Date.now(), messages: [] }) }) } });
+  if (guest) document.body.dataset.tier = "guest";
+  panel.boot({ stream, boot: null, deps: { fetch: fetchFake } });
+  appStore.set({ streamOn: stream.on });
   appStore.set({ ready: true, instances: [{ name: "w", status: "running", state: "idle", backend: "claude-code" }] });
 }
-afterEach(async () => { await current?.unmount(); current?.restore(); current = null; reads.length = 0; sends.length = 0; board = true; });
+afterEach(async () => { await current?.unmount(); stream?.close(); guest = false; current?.restore(); current = null; reads.length = 0; sends.length = 0; board = true; });
 
 const row = (id: number, role: string, text: string) => ({ boot: "b", id, instance: "w", sender: role === "user" ? "You" : "w", role, text, ts: `2026-01-01T00:00:0${id}Z` });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -205,6 +212,57 @@ describe("a task card in a message", () => {
     expect(chips[0].querySelector(".tb-pill.st-claimed").textContent).toBe("In progress");
     expect(chips[0].getAttribute("title")).toBe("M-1 · Build the login API · In progress · @dev-a");
     expect(reads.filter((u) => u.startsWith("/ui/tasks/refs?codes="))).toEqual([`/ui/tasks/refs?codes=${encodeURIComponent("M-1,S-2")}`]);
+  });
+  it.each([false, true])("refreshes a visible chip after a healthy poll (release index: %s)", async legacy => {
+    if (legacy) {
+      vi.doMock("../src/ui/chat-task-refs.js", async importOriginal => {
+        const original = await importOriginal<Record<string, any>>();
+        return { ...original, createTaskRefIndex: (...args: any[]) => {
+          const index = original.createTaskRefIndex(...args);
+          delete index.refreshMessages;
+          return index;
+        } };
+      });
+    }
+    const c = await open([row(1, "agent", "see #M-1")]);
+    await vi.waitFor(() => expect(c.chips()[0]?.querySelector(".tb-pill.st-claimed")).toBeTruthy());
+    const original = CARDS["M-1"];
+    try {
+      CARDS["M-1"] = { ...original, title: "Login shipped", status: "done" };
+      await stream._pollOnce();
+      await vi.waitFor(() => {
+        expect(c.chips()[0].querySelector(".task-ref-title").textContent).toBe("Login shipped");
+        expect(c.chips()[0].querySelector(".tb-pill.st-done")).toBeTruthy();
+      });
+    } finally { CARDS["M-1"] = original; vi.doUnmock("../src/ui/chat-task-refs.js"); }
+  });
+  it("updates task chips in both mounted chat panes on the same empty poll", async () => {
+    await boot();
+    const names = ["w", "second"];
+    appStore.set({ instances: names.map(name => ({ name, status: "running", state: "idle", backend: "claude-code" })) });
+    panel.store.state.msgs.w = [row(1, "agent", "see #M-1")];
+    panel.store.state.msgs.second = [{ ...row(2, "agent", "see #S-2"), instance: "second" }];
+    await current!.mount(harness.h("div", {}, ...names.map(name =>
+      harness.h(panel.ChatPanel, { key: name, navKey: name, route: { instance: name } }))));
+    const titles = () => Array.from(current!.root.querySelectorAll(".task-ref-title"), (el: any) => el.textContent);
+    await vi.waitFor(() => expect(titles()).toEqual(["Build the login API", "Write the tests"]));
+    const original = { ...CARDS };
+    try {
+      CARDS["M-1"] = { ...original["M-1"], title: "Login shipped", status: "done" };
+      CARDS["S-2"] = { ...original["S-2"], title: "Tests shipped", status: "done" };
+      await stream._pollOnce();
+      await vi.waitFor(() => {
+        expect(titles()).toEqual(["Login shipped", "Tests shipped"]);
+        expect(current!.root.querySelectorAll(".task-ref .st-done")).toHaveLength(2);
+      });
+    } finally { Object.assign(CARDS, original); }
+  });
+  it("a healthy poll on a guest page never reads the board", async () => {
+    guest = true;
+    const c = await open([row(1, "agent", "see #M-1")]);
+    await stream._pollOnce(); await settle();
+    expect(c.chips()).toEqual([]);
+    expect(reads.filter(url => url.startsWith("/ui/tasks/refs"))).toEqual([]);
   });
   it("a card's words are text, never markup", async () => {
     const c = await open([row(1, "user", "#M-3")]);
