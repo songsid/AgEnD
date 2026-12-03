@@ -12,6 +12,15 @@ const welcomeWithCapabilities = (count?: number) => ({ v: 1 as const, type: "wel
   payload: { selectedVersion: 1 as const, hubId: randomUUID(), fleetId: randomUUID(), linkEpoch: 1, revocationVersion: 0,
     ...(count === undefined ? {} : { capabilities: Array.from({ length: count }, (_, i) => `hub-feature-${i}`) }) } });
 describe("Hub P1 closed protocol", () => {
+  it("round trips content-free policy progress only in the member direction", () => {
+    for (const scope of ["room", "direct"] as const) {
+      const frame = {v:1 as const, type:"sharing-policy.wait" as const, requestId:randomUUID(), linkEpoch:2,
+        payload:{scope, exposureId:randomUUID(), messageId:randomUUID(), waiting:true}};
+      expect(parseMemberFrame(encodeMemberFrame(frame))).toEqual(frame);
+      expect(() => parseServerFrame(JSON.stringify(frame))).toThrow();
+      expect(() => parseMemberFrame(JSON.stringify({...frame,payload:{...frame.payload,text:"private"}}))).toThrow();
+    }
+  });
   // M-3940: members read up to HUB_WELCOME_WIDE_MAX; the Hub keeps an older member (no welcome-caps-v2) at HUB_WELCOME_MAX.
   it("lets members receive 64 welcome capabilities, refusing 65", () => {
     for (const count of [undefined, 0, 16, 17, HUB_WELCOME_MAX, HUB_WELCOME_MAX + 1, HUB_WELCOME_WIDE_MAX]) {

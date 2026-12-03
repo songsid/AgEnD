@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { handleWebRequest } from "../src/web-api.js";
-import { WebSessionStore, tokenEpoch } from "../src/web-session.js";
+import { WebSessionStore, tokenEpoch, csrfTokenFor } from "../src/web-session.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 
@@ -60,6 +60,21 @@ describe("the web handler: who gets the line", () => {
       ...(gateway ? { exposureId: "e".repeat(32) } : {}) } as never).sessionId;
     return { c, session };
   }
+  it("reveals the private Hub question only to a currently verified policy admin", async () => {
+    const { c, session } = ctx({ actor: true });
+    const item = { id: "hub-owner:decision", reason: "hub_owner_question", type: "hub",
+      ownerQuestion: { asker: "Sample member", text: "Private sample question" } };
+    c.ownerQuestionNeeds = vi.fn(() => [item]);
+    c.hubPolicyAdminActor = vi.fn(() => null);
+    const admin = session("admin");
+    expect(await poll(c, admin)).not.toContainEqual(item);
+    c.hubPolicyAdminActor = c.contactActor;
+    expect(await poll(c, session("read"))).not.toContainEqual(item);
+    expect(c.ownerQuestionNeeds).not.toHaveBeenCalled();
+    expect(await poll(c, admin)).toContainEqual(item);
+    c.hubPolicyAdminActor = () => null;
+    expect(await poll(c, admin)).not.toContainEqual(item);
+  });
   const verifyLine = (needs: any[]) => needs.filter((i) => i.reason === "contact_verify_needed");
   it("an admin session with no verified person: one line with the count only — no ticket, no id, no names", async () => {
     const { c, session } = ctx();
@@ -128,6 +143,46 @@ describe("the fleet: the count, and Needs you again once the account confirms", 
     expect(readable.status).toBe(200);
     expect(readable.body).toMatchObject({id:ticket.id,reason:"unknown-origin",origin:{kind:"unknown"}});
 
+  });
+  it("serves a private Hub question and consumes its decision through the verified Fleet dashboard", async () => {
+    const { any: manager } = fleet();
+    manager.needsYouItems = () => [];
+    const question = { id: "decision", agent: "worker", asker: "Sample member", text: "Private question", since: Date.now() };
+    let waiting = true;
+    manager.ownerQuestionInbox = {
+      list: () => waiting ? [question] : [],
+      decide(id: string, decision: string, assertAdmin: () => void) {
+        assertAdmin();
+        if (!waiting || id !== question.id || decision !== "allow") return false;
+        waiting = false;
+        return true;
+      },
+    };
+    const session = manager.webSessions.create({ tier: "admin", surface: "local", label: "browser",
+      tokenEpoch: tokenEpoch(TOKEN), owner: { adapterId: "a", userId: "fake-admin" } });
+    const post = () => {
+      const path = "/ui/needs/hub-owner-question";
+      const req = Object.assign(new EventEmitter(), { method: "POST", url: path, socket: { remoteAddress: "127.0.0.1" },
+        headers: { host: new URL(LOCAL).host, origin: LOCAL, cookie: `agend_session=${session.sessionId}`,
+          "x-agend-csrf": csrfTokenFor(session.sessionId) } });
+      return new Promise<number>(resolve => {
+        let status = 0;
+        const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, writableEnded: false,
+          setHeader() {}, writeHead(code: number) { status = code; }, end() { resolve(status); } });
+        handleWebRequest(req as never, res as never, new URL(path, LOCAL), manager);
+        req.emit("data", Buffer.from(JSON.stringify({ id: "hub-owner:decision", decision: "allow" })));
+        req.emit("end");
+      });
+    };
+    expect(await poll(manager, session.sessionId)).toEqual([]);
+    expect(await post()).toBe(403);
+    expect(manager.authorizeWebSession(session.record, "loopback", false)).toMatchObject({ ok: true });
+    expect(await poll(manager, session.sessionId)).toContainEqual(expect.objectContaining({
+      id: "hub-owner:decision", ownerQuestion: { asker: question.asker, text: question.text },
+    }));
+    expect(await post()).toBe(200);
+    expect(await poll(manager, session.sessionId)).toEqual([]);
+    expect(await post()).toBe(409);
   });
   it("a failing refresh never fails the authorization itself (logged)", () => {
     const { any } = fleet();

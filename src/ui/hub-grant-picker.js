@@ -7,7 +7,7 @@ import { hubClient } from "./hub-client.js";
 import { assetUrl } from "/assets/asset-url.js";
 register("hubGrantPicker", {
   en: {
-    title: "Allow access to {0}", kind: "Allow", person: "A person", group: "An AD security group", team: "A team", teamPick: "Choose a team", teamHint: "The team's current members may ask. Removing someone from the team ends that permission. The grant's expiry keeps running.", findPerson: "Find a person", query: "Name or login", hint: "Type 2 to 64 characters.",
+    self: "{0} (you)", title: "Allow access to {0}", kind: "Allow", person: "A person", group: "An AD security group", team: "A team", teamPick: "Choose a team", teamHint: "The team's current members may ask. Removing someone from the team ends that permission. The grant's expiry keeps running.", findPerson: "Find a person", query: "Name or login", hint: "Type 2 to 64 characters.",
     searching: "Searching…", none: "No matching people. Try more of their name or login.", more: "More people match. Type more of the name.", pick: "Choose {0}", choose: "Choose", change: "Choose someone else",
     failed: "The directory could not be searched just now. Try again.", unsupported: "This directory does not support that search.", limited: "Too many searches. Try again shortly.", retry: "Search again",
     days: "Access lasts", day: "{0} days", expiry: "Choose up to 90 days. Access expires automatically; removing the grant also ends access to its chats.",
@@ -15,7 +15,7 @@ register("hubGrantPicker", {
     saved: "Saved", save: "Allow", cancel: "Cancel", remove: "Remove {0}", manyNote: "How long access lasts applies to everyone listed.", notAllowed: "Not allowed: {0}. They stay listed; check them and try again.", refused: "The selected person or group changed or is no longer available. Search and choose again.", saveFailed: "Access could not be saved. Check the current agent and try again.",
   },
   "zh-TW": {
-    title: "允許向 {0} 提問", kind: "允許對象", person: "個人", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問；成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找成員", query: "姓名或登入帳號", hint: "請輸入 2 到 64 個字。",
+    self: "{0}（你）", title: "允許向 {0} 提問", kind: "允許對象", person: "個人", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問；成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找成員", query: "姓名或登入帳號", hint: "請輸入 2 到 64 個字。",
     searching: "搜尋中…", none: "找不到符合的成員。請多輸入幾個姓名或帳號的字。", more: "還有更多成員符合，請多輸入幾個字。", pick: "選擇 {0}", choose: "選擇", change: "重新選擇對象",
     failed: "目前無法搜尋目錄，請再試一次。", unsupported: "這個目錄不支援這項搜尋。", limited: "搜尋太多次了，請稍後再試。", retry: "重新搜尋",
     days: "允許多久", day: "{0} 天", expiry: "最長 90 天，到期自動失效；移除授權也會結束其聊天存取權。",
@@ -40,6 +40,11 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
   // M-3975: people from a pasted list, allowed together by the one Allow button (each through the existing grant route).
   const [many, setMany] = useState([]);
   const pid = (row) => `${row?.person?.realm}/${row?.person?.objectId}`;
+  const personLabel = row => {
+    const name = row.displayName || row.login;
+    return x.owner?.objectId && row.person?.objectId === x.owner.objectId && row.person.realm === x.owner.realm
+      ? g("self", name) : name;
+  };
   const life = useRef(0), writing = useRef(false), controllers = useRef(new Set());
   const search = useMemo(() => async (kind, q) => {
     const controller = new AbortController(); for (const old of controllers.current) old.abort(); controllers.current.add(controller);
@@ -109,13 +114,13 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
       ${extra || null}
       ${targets?.length > 1 ? html`<ul>${targets.map(target => html`<li>${target.displayName}${targetResults[target.id] ? ` · ${targetResults[target.id]}` : ""}</li>`)}</ul>` : null}
       ${error ? html`<p class="err" role="alert">${error}</p>` : null}
-      ${legacy ? html`<label class="field"><span>${g("query")}</span><input data-grant-login autocomplete="off" spellcheck=${false} disabled=${busy} value=${login} onInput=${e => setLogin(e.target.value)} /></label>` : html`<${SubjectPicker} client=${client} search=${search} kind=${kind} onKind=${next => { change(); setKind(next); }} selected=${selected} onClear=${change}
+      ${legacy ? html`<label class="field"><span>${g("query")}</span><input data-grant-login autocomplete="off" spellcheck=${false} disabled=${busy} value=${login} onInput=${e => setLogin(e.target.value)} /></label>` : html`<${SubjectPicker} personLabel=${personLabel} client=${client} search=${search} kind=${kind} onKind=${next => { change(); setKind(next); }} selected=${selected} onClear=${change}
         disabled=${busy} id="hubGrant" label=${g("kind")} onUnsupported=${() => setUnsupported(true)} onPick=${(type, row) => type === "person" && many.length ? setMany(old => old.some(o => pid(o) === pid(row)) ? old : [...old, row]) : setSelected(type === "group" ? { ...row, realm: x.owner?.realm || "" } : row)}
         resolve=${kind === "person" && typeof client.resolveGrantSubjects === "function" ? (entries) => client.resolveGrantSubjects(x.id, x.revision, entries) : undefined}
         onPickMany=${(rows) => { const first = kind === "person" && selected ? [selected] : []; setSelected(null);
           setMany(old => [...old, ...first, ...rows].filter((r, i, all) => all.findIndex(o => pid(o) === pid(r)) === i)); }} already=${(row) => many.some(o => pid(o) === pid(row))} />`}
-      ${!legacy && many.length ? html`<ul class="chips hub-grant-many" aria-label=${g("kind")}>${many.map(row => html`<li class="tag" key=${pid(row)}>${row.displayName || row.login}
-        <button type="button" class="chip-btn" disabled=${busy} aria-label=${g("remove", row.displayName || row.login)} onClick=${() => setMany(old => old.filter(o => pid(o) !== pid(row)))}>×</button></li>`)}</ul>
+      ${!legacy && many.length ? html`<ul class="chips hub-grant-many" aria-label=${g("kind")}>${many.map(row => html`<li class="tag" key=${pid(row)}>${personLabel(row)}
+        <button type="button" class="chip-btn" disabled=${busy} aria-label=${g("remove", personLabel(row))} onClick=${() => setMany(old => old.filter(o => pid(o) !== pid(row)))}>×</button></li>`)}</ul>
         <p class="note">${g("manyNote")}</p>` : null}
       ${unsupported ? html`<p class="err" role="status">${g("unsupported")}</p>` : null}
       ${kind === "group" ? html`<p class="note">${g("groupHint")}</p>` : null}

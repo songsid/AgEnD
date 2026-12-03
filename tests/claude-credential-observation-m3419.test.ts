@@ -114,3 +114,48 @@ it("only the published Fleet owner writes metadata and streams a payload-free re
  f.fm.daemons.set("helper",f.daemon);f.monitor.processEntry(f.record());expect(f.vault.metadata(null)?.state).toBe("verified");expect(f.frames).toHaveLength(1);expect(f.frames[0]).toContain("event: backend_login");expect(f.frames[0]).not.toContain("req_fixture");expect(f.frames[0]).not.toContain("fixture-session");
  f.monitor.processEntry(f.record());expect(f.frames).toHaveLength(1);
 });
+
+/** M-4083: a wake or respawn issues a new launch (new id, owner) on the same daemon and monitor, as trySpawn does. */
+function respawn(f:ReturnType<typeof fixture>,id:string){
+ const next={id,startedAt:Date.now()-50};
+ f.backend.modelObservationLaunch=()=>next;f.backend.credentialObservationLaunch=()=>({launch:next,binding:f.binding,sourceCurrent:()=>f.backend.sourceOkay});
+ f.daemon.launchFenceEpoch++;f.daemon.spawnGeneration++;f.daemon.launchAttempt++;f.daemon.markCredentialObservationLaunch?.();   // the trySpawn hook (absent on base: the test then shows the real failure)
+ f.hook({_agendLaunchId:id});return next;
+}
+it("M-4083: after a wake/respawn, a successful turn of the new launch marks the saved credential verified",()=>{
+ const f=fixture();respawn(f,"fixture-launch-2");
+ f.monitor.processEntry(f.record({timestamp:new Date().toISOString(),requestId:"req_after_wake"}));
+ expect(f.vault.metadata(null)).toMatchObject({id:f.binding.id,revision:1,state:"verified"});
+});
+it("M-4083: after a wake/respawn, an auth failure of the new launch marks it needs-replacement",()=>{
+ const f=fixture();f.monitor.processEntry(f.record());expect(f.vault.metadata(null)?.state).toBe("verified");
+ respawn(f,"fixture-launch-2");
+ f.monitor.processEntry(f.record({uuid:"fixture-auth-after-wake",timestamp:new Date().toISOString(),isApiErrorMessage:true,apiErrorStatus:401,message:{role:"assistant",content:[{type:"text",text:"private provider error"}]}}));
+ expect(f.vault.metadata(null)).toMatchObject({state:"needs-replacement",verifiedAt:null});
+});
+it("M-4083: the old launch's records, and the new launch's after a later stop/pause fence, are still refused",()=>{
+ const f=fixture();respawn(f,"fixture-launch-2");
+ f.hook({_agendLaunchId:"fixture-launch"});   // the previous launch's statusline
+ f.monitor.processEntry(f.record({timestamp:new Date().toISOString(),requestId:"req_old_launch"}));
+ expect(f.vault.metadata(null)?.state).toBe("saved-unverified");
+ f.hook({_agendLaunchId:"fixture-launch-2"});f.daemon.launchFenceEpoch++;   // paused/stopped since the launch was issued
+ f.monitor.processEntry(f.record({timestamp:new Date().toISOString(),requestId:"req_after_fence"}));
+ expect(f.vault.metadata(null)?.state).toBe("saved-unverified");
+});
+it("M-4083: the real spawn path records each new launch (id and owner) as the observable one",async()=>{
+ const home=mkdtempSync(join(tmpdir(),"credential-observation-spawn-")),dir=join(home,"instances","helper");mkdirSync(dir,{recursive:true});cleanup.push(()=>rmSync(home,{recursive:true,force:true}));
+ let n=0;const backend:any={binaryName:"claude",writeConfig:()=>{n++;},preTrust:()=>{},buildCommand:()=>"true",modelObservationLaunch:()=>({id:`launch-${n}`,startedAt:Date.now()})};
+ const d:any=new Daemon("helper",{backend:"claude-code",working_directory:home,log_level:"silent",restart_policy:{max_retries:0,backoff:"linear",reset_after:0},context_guardian:{grace_period_ms:600_000,max_age_hours:0}} as any,
+  dir,false,backend,undefined,{debug(){},info(){},warn(){},error(){},child(){return this;}} as any);
+ d.paneTransport={ensureSession:async()=>{throw new Error("stop after the launch is issued");}};
+ for(const expected of ["launch-1","launch-2"]){
+  await expect(d.trySpawnInsideGate()).rejects.toThrow(/stop after the launch is issued/);
+  expect(d.credentialObservationOwner).toEqual({launchId:expected,owner:JSON.stringify([d.bootId,d.spawnGeneration,d.launchAttempt,d.launchFenceEpoch])});
+ }
+});
+it("M-4083: the daemon itself refuses a request tagged with any launch but the current, issued one",()=>{
+ const f=fixture();const next=respawn(f,"fixture-launch-2"),rec={id:"request:x:y",sessionId:"fixture-session",at:Date.now(),outcome:"success" as const};
+ f.monitor.emit("claude_request",rec,"fixture-launch");expect(f.vault.metadata(null)?.state).toBe("saved-unverified");
+ f.daemon.credentialObservationOwner={...f.daemon.credentialObservationOwner,launchId:"fixture-launch"};f.monitor.emit("claude_request",rec,next.id);expect(f.vault.metadata(null)?.state).toBe("saved-unverified");
+ f.daemon.markCredentialObservationLaunch();f.monitor.emit("claude_request",rec,next.id);expect(f.vault.metadata(null)?.state).toBe("verified");
+});

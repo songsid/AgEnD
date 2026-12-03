@@ -184,3 +184,20 @@ describe("M-3678 close API authority",()=>{
     expect(r.status()).toBe(401);expect(c.closeHubHeld).not.toHaveBeenCalled();
   });
 });
+
+describe("private Hub owner decisions", () => {
+  it.each(["same", "changed", "unverified"] as const)("checks the %s admin identity after reading the body", async mode => {
+    const store = new WebSessionStore();
+    const session = store.create({ tier: "admin", surface: "local", label: "t", tokenEpoch: tokenEpoch(token) });
+    const r = request("/ui/needs/hub-owner-question", "POST", { cookie: `agend_session=${session.sessionId}`,
+      origin: local, "x-agend-csrf": csrfTokenFor(session.sessionId) });
+    const actor = { platform: "discord", adapterId: "primary", userId: "sample-admin" };
+    let current = mode === "unverified" ? null : actor;
+    const c = { ...ctx(store), hubPolicyAdminActor: () => current, decideOwnerQuestion: vi.fn(() => true) };
+    handleWebRequest(r.req as never, r.res as never, new URL(r.req.url, local), c);
+    if (mode === "changed") current = { ...actor, adapterId: "another" };
+    r.feed({ id: "hub-owner:question", decision: "allow", actor }); await flush();
+    expect(r.status()).toBe(mode === "same" ? 200 : 403);
+    expect(c.decideOwnerQuestion).toHaveBeenCalledTimes(mode === "same" ? 1 : 0);
+  });
+});

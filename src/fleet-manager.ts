@@ -2,7 +2,7 @@ import {cacheRetainedUnavailable} from "./update-retained.js";
 import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
 import {RequestContextController,type RequestContextBlocker} from "./request-context-controller.js";
-import {REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS,type RequestContextBusyReason} from "./request-context-control-api.js";
+import {REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS,REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS,type RequestContextAgentAction,type RequestContextBusyReason} from "./request-context-control-api.js";
 import {captureRequestContextEnableOffer} from "./request-context-enable-offer.js";
 import {acquireRequestContextActivationLease,requestContextUpdateSettled} from "./request-context-update-guard.js";
 import {installPrefixOf} from "./home-update-lock.js";
@@ -144,6 +144,7 @@ import type { CpuProfile } from "./cpu-profile.js";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync, statSync, accessSync, realpathSync, lstatSync, constants as fsConstants, type Dirent, openSync, closeSync, fsyncSync } from "node:fs";
 import { HubContactWindows } from "./hub-contact-windows.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { POLICY_NOTICE_PREFIX, SharingPolicyAttention, type PolicyOffer } from "./hub-sharing-policy-attention.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
@@ -271,6 +272,7 @@ import {
 import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
 import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from "./outbound-handlers.js";
+import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
 import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
@@ -956,6 +958,8 @@ export interface ModelCatalog {
  * a bounded per-prompt timeout, consumed exactly once.
  */
 interface NonceButtonEntry {
+  policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
+  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<void>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
   /** M-3680: the held contact request a General card decides (CONTACT_TICKET_PREFIX). */
   contactTicketId?: string;
@@ -1247,7 +1251,7 @@ const KIRO_MIGRATE_TIMEOUT_MS = 10 * 60_000;
  */
 const WEB_MIRRORED_PROMPT_PREFIXES: ReadonlySet<string> = new Set([
   HANG_CALLBACK_PREFIX, EXIT_RESTART_CALLBACK_PREFIX, OOM_RETRY_CALLBACK_PREFIX, INTERACTIVE_ASSIST_CALLBACK_PREFIX,
-  REMOTE_CARD_CALLBACK_PREFIX,
+  REMOTE_CARD_CALLBACK_PREFIX, "hub-policy:",
 ]);
 /**
  * Where a reply goes on a fleet with no chat platform (web track C4): it is "sent" by being shown in the
@@ -2680,7 +2684,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           if (!isWindowsInstance(this.fleetConfig?.instances[target])) return { result: null, error: "Native panes can only read Windows runtime model inventories" };
           return { result: await this.listModelCatalog({ instanceName: target }) };
         }
-        const ops: Record<string, string> = { hub_set_intro:"hub-set-intro",hub_room_list:"hub-room-list",hub_room_post:"hub-room-post",hub_room_history:"hub-room-history",hub_room_members:"hub-room-members",hub_people_search:"hub-people-search",list_instances: "list", describe_instance: "describe", task: "task", send_to_instance: "send",
+        const ops: Record<string, string> = { hub_policy:"hub-policy",hub_offer_policy:"hub-offer-policy",hub_set_intro:"hub-set-intro",hub_room_list:"hub-room-list",hub_room_post:"hub-room-post",hub_room_history:"hub-room-history",hub_room_members:"hub-room-members",hub_people_search:"hub-people-search",list_instances: "list", describe_instance: "describe", task: "task", send_to_instance: "send",
           delegate_task: "delegate", request_information: "ask", report_result: "report", delivery_status: "delivery-status" };
         const { nativeAgentAdmissionContext } = await import("./native-agent-admission.js");
         const { dispatchAgentOperation } = await import("./agent-endpoint.js");
@@ -2717,7 +2721,108 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** S3c (S-55): the member's exposure API, attached by S5's member composition (null: no Hub member here). */
   private hubMemberExposureApi: import("./hub/member/exposure-api.js").HubMemberExposureApi | null = null;
   hubMemberExposures(): import("./hub/member/exposure-api.js").HubMemberExposureApi | null { return this.hubMemberExposureApi; }
-  attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void { this.hubMemberExposureApi = api; }
+  attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void {
+    this.hubMemberExposureApi = api;
+    this.hubPolicyAttentionOf()?.reconcile();
+  }
+
+  /**
+   * M-4097 P3 (S-284): while a shared agent's first Hub questions wait for a sharing policy — one notice to the agent per
+   * hold (never the question or the asker), a reminder under an offer that waited 30 minutes, and a Needs-you item per
+   * hold. Reconciled when the exposure API mounts and on every Hub attention poke (P1 pokes after a committed hold change).
+   */
+  private hubPolicyAttention: SharingPolicyAttention | null = null;
+  private hubPolicyReminded: Set<string> | null = null;
+  private hubPolicyRemindedFile(): string { return join(this.dataDir, "hub-policy-reminded.json"); }
+  private hubPolicyAttentionOf(): SharingPolicyAttention | null {
+    if (this.shuttingDown) return null;
+    if (this.hubPolicyAttention) return this.hubPolicyAttention;
+    const reminded = (): Set<string> => {
+      if (this.hubPolicyReminded) return this.hubPolicyReminded;
+      let list: unknown = [];
+      try { list = JSON.parse(readFileSync(this.hubPolicyRemindedFile(), "utf8")); } catch { list = []; }
+      return (this.hubPolicyReminded = new Set(Array.isArray(list) ? list.filter((n): n is string => typeof n === "string").slice(-256) : []));
+    };
+    this.hubPolicyAttention = new SharingPolicyAttention({
+      // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
+      holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
+      isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
+      unavailable: agent => {
+        const status = this.getInstanceStatus(agent);
+        if (status === "crashed" || status === "stopped") return true;
+        if (status !== "paused") return false;
+        // An idle pause wakes for the notice; a sign-in pause does not (wake-coordinator), so the owner chooses here.
+        const reason = readPauseReason(this.getInstanceDir(agent));
+        return reason === "auth" || reason === "stale_auth";
+      },
+      offerFor: agent => this.hubPolicyOfferFor(agent),
+      fallbackFor: agent => this.hubPolicyFallbackFor(agent),
+      admitNotice: (agent, key, text) => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.admitSystemNotice(agent, key, text);
+      },
+      withdrawStale: open => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.withdrawWaitingNotices(POLICY_NOTICE_PREFIX, sourceKey => !open.has(sourceKey), "The Hub question is no longer held");
+      },
+      remind: (agent, offer, count) => this.postHubPolicyReminder(agent, offer, count),
+      now: () => Date.now(),
+      wasReminded: nonce => reminded().has(nonce),
+      markReminded: nonce => {
+        const set = reminded();
+        set.add(nonce);
+        while (set.size > 256) set.delete(set.values().next().value as string);
+        try { atomicWriteFileSync(this.hubPolicyRemindedFile(), JSON.stringify([...set]), { mode: 0o600 }); }
+        catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not record a Hub policy reminder"); }
+      },
+      setTimer: (fn, ms) => { const timer = setTimeout(fn, ms); timer.unref?.(); return timer; },
+      clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      poke: () => this.needsYou?.poke(),
+      log: (message, err) => this.logger.warn({ err: (err as Error | undefined)?.message }, message),
+    });
+    return this.hubPolicyAttention;
+  }
+
+  /** The Needs-you input: one per open hold, with P2's choices when the owner chooses there. */
+  hubPolicyHolds(): import("./needs-you.js").HubPolicyHoldInput[] {
+    return (this.hubPolicyAttention?.items() ?? []).map(item => ({
+      agent: item.agent, holdId: item.holdId, since: item.since, expiresAt: item.expiresAt, count: item.count,
+      ...(item.fallback ? { fallback: { id: item.fallback.id, choices: item.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } } : {}),
+    }));
+  }
+
+  /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string }> {
+    try { this.saveHubPolicyFallback(agent, id, level, actor); }
+    catch (err) {
+      const code = (err as Error)?.message;
+      if (code === "verification-required" || code === "forbidden") return { status: 403, code };
+      if (code === "not-found") return { status: 404, code };
+      if (code === "conflict") return { status: 409, code };
+      this.logger.warn({ err: code, agent }, "Saving a Hub sharing policy from Needs you failed");
+      return { status: 503, code: "unavailable" };
+    }
+    this.hubPolicyAttention?.reconcile();
+    return { status: 200, code: "saved" };
+  }
+
+  /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
+  private async postHubPolicyReminder(agent: string, offer: PolicyOffer, count: number): Promise<"sent" | "unavailable"> {
+    const text = count === 1 ? t("hubPolicy.reminder_one") : t("hubPolicy.reminder", count);
+    // The reminder goes where the offer is: the web chat only for an offer posted there (a web-only Fleet).
+    if (offer.adapterId === "web") {
+      this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
+      return "sent";
+    }
+    const adapter = this.adapters.get(offer.adapterId);
+    if (!adapter) return "unavailable";
+    await adapter.sendText(offer.chatId, text, { ...(offer.threadId ? { threadId: offer.threadId } : {}), replyTo: offer.messageId });
+    return "sent";
+  }
   /** M-2687: local host-session setup; controller creation stays lazy while the Hub is off. */
   private hubSetupController: import("./hub/init/web.js").HubWebInitializer | null = null;
   private hubSetupInit: Promise<import("./hub/init/web.js").HubWebInitializer> | null = null;
@@ -3948,6 +4053,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
           }, caller.agent, receiptId),
           attachExposures: api => this.attachHubMemberExposures(api),
+          attachOwnerQuestions: inbox => { this.ownerQuestionInbox = inbox; },
+          ownerQuestionsChanged: () => this.emitSseEvent("needs", { items: this.needsYouItems() }),
+          ownerQuestionPing: agent => {
+            this.postFleetSecurityNotice(t("hub_owner.waiting", agent));
+          },
           attachAttention: (read, retry, close) => this.attachHubExecutionAttention(read, retry, close),
           updates: { idle: () => this.hubUpdateIdle(), busy: () => !!this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !!this.updateCard?.blocksAdmission(),
             canInstall: () => this.hubUpdateCanInstall(), launch: (row, control, pressed) => this.launchHubUpdate(row, control, pressed),
@@ -3957,7 +4067,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           attachRecommendations: read => { this.hubRecommendationRead = read; },
           recommendationChanged: () => this.hubRecommendationChanged(),
           attachPairingNotices: read => { this.hubPairingNotices = read; },
-          pokeAttention: () => this.needsYou?.poke(),
+          // M-4097 P3: a committed hold change re-reads the holds (which pokes Needs you); else Needs you alone.
+          pokeAttention: () => { const attention = this.hubPolicyAttentionOf(); if (attention) attention.reconcile(); else this.needsYou?.poke(); },
           linkState: (state, digest) => { this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null; },
         },
       });
@@ -4446,6 +4557,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (this.shuttingDown || !config) return false;
     // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
     if (isNativeExecInstance(config)) return false;
+    const consent = input.sharingConsent;
+    const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
+    const view = readView();
+    if (consent && (!view || view.exposureId !== consent.exposureId || view.consentId !== consent.consentId || (!view.legacy && !view.policy))) return false;
+    const policy = view?.policy;
+    const policyCurrent = () => {
+      if (!consent) return true;
+      const latest = readView();
+      return !!latest && latest.exposureId === consent.exposureId && latest.consentId === consent.consentId
+        && (latest.policy ? latest.policy.version === policy?.version : latest.legacy && !policy);
+    };
+    // Relay-only questions must never reach a model as ordinary Hub questions.
+    if (policy?.level === 3 && input.ownerDecisionVersion !== policy.version) return false;
     const scoped=requestContextPolicyInstalled(this.requestContextPolicy)?this.requestContextHubAdmission?.(input):undefined;
     if(requestContextPolicyInstalled(this.requestContextPolicy)&&!scoped)throw Error("Hub request input admission is unavailable");
     const ipcMeta: Record<string, string> = {
@@ -4462,12 +4586,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       requires_reply: "true",
       task_summary: "A question from the Hub",
     };
+    if (policy) ipcMeta.hub_sharing_policy = "answer-only";
     if (input.roomContextGeneration) ipcMeta.hub_room_context_generation = input.roomContextGeneration;
     // M-3660: the share's opt-out travels with the question; its daemon's hub_question_input then opens no window.
     if (input.contactLimit === false) ipcMeta.hub_contact_limit = "off";
     const replyInputId=input.acceptedHubRequest?randomUUID():undefined;
     let registeredDaemon:Daemon|undefined;
-    const screenedText=this.screenHubText(input.text);
+    const question = this.screenHubText(input.text);
+    const screenedText = policy
+      ? `[Sharing policy · level ${policy.level} · v${policy.version}]\n${policy.text}\n[End sharing policy]\n\n${question}`
+      : question;
     const result = await this.deliverToInstance(input.agent, { ...(replyInputId?{hub_reply_input_id:replyInputId}:{}), type: "fleet_inbound", targetSession: input.agent, content: screenedText, meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
       { isCrossInstance: true, stillCurrent: input.stillCurrent, beforeInput: async () => {
         const classic=this.isClassicInstance(input.agent);
@@ -4476,7 +4604,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if(classic&&!await idle())return false;
         if(!ipcMeta.hub_room_context_generation&&/^hub-room-[a-f0-9-]{36}$/.test(input.correlationId)){const generation=this.daemons.get(input.agent)?.roomConversationGeneration();if(generation)ipcMeta.hub_room_context_generation=generation;}
         if(scoped&&!await scoped.waitBeforeInput())return false;
-        if (!(await input.beforeInput())) return false;
+        if (!policyCurrent() || !(await input.beforeInput()) || !policyCurrent()) return false;
         if(classic){if(!await idle())return false;this.classicPrivacy().begin(input.agent,input.correlationId);}
         // M-3660: the window covers only the turn that answers the question. The agent's daemon (Classic rooms' too)
         // writes it only into an idle pane, as a turn of its own, and says so just before the write (hub_question_input),
@@ -7235,6 +7363,36 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if(groups.length<2)return groups;
     return [{id:`legacy-uncertain-all:${requestContextDigest(groups.map(group=>group.id))}`,pair:null as [string,string]|null,members:groups.flatMap(group=>group.members),latestAt:null as string|null,pairs:groups.length},...listed,...more];
   }
+  /**
+   * M-3965 (Fable's call (A)): the busy test and the first-On roster are unchanged; a row that will not clear by itself names
+   * its way out, through the existing lifecycle actions under their existing permissions. Paused (asleep): Wake or Stop.
+   * Stopped unexpectedly: Start or Stop. Stop removes the daemon, so the agent leaves the On like a deliberately stopped one.
+   * An idle agent whose only hold is an open transcript turn, quiet past the settle plus a grace: Restart (never automatic).
+   * Nothing is offered while a start, stop, restart or wake is already on its way.
+   */
+  private requestContextAgentActions(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
+    // Display only: a read it cannot make offers nothing rather than failing the card's inspection.
+    try{return this.requestContextAgentWayOut(name,daemon,why,pending);}catch{return [];}
+  }
+  private requestContextAgentWayOut(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
+    if(why.includes("starting")||why.includes("stopping")||this.wakeOnItsWay(name)||this.restartsInFlight.has(name)||this.stopsInFlight.has(name))return [];
+    // Work on a connected computer isn't ended by a lifecycle action here: the row keeps that reason and offers nothing.
+    if(why.includes("connected-computer"))return [];
+    // Prism on #4642: /ui/wake, /ui/start and /ui/stop serve fleet.yaml instances only. A room that exists only in
+    // classicBot.yaml has one dashboard lifecycle route, /ui/restart (restartInstance's classic path; restarting a
+    // paused instance wakes it), so a ClassicBot room is offered Restart and nothing else.
+    const fleet=!!this.fleetConfig?.instances[name],room=!fleet&&!!this.classicChannels?.getChannelIdByInstance(name);
+    if(!fleet&&!room)return [];
+    if(why.includes("not-running")){
+      if(this.getInstanceStatus(name)==="paused")return this.pausedAndAsleep(name)?room?["restart"]:["wake","stop"]:[];
+      // Still supervised (a deliberate Stop removes the daemon) but its process is gone: it stopped unexpectedly.
+      const process=daemon.getProcessStatus?.();
+      return process==="crashed"||process==="stopped"?room?["restart"]:["start","stop"]:[];
+    }
+    if(why.length!==1||why[0]!=="unconfirmed-end"||pending)return [];
+    const quiet=daemon.requestContextUnconfirmedEndQuietMs?.();
+    return quiet!=null&&quiet>=REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS?["restart"]:[];
+  }
   private requestContextBlockers():RequestContextBlocker[]{
     const box=this.deliveryOutbox;if(!box||!this.fleetConfig)return [{id:"owners",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];
     const label=(name:string)=>this.fleetConfig?.instances[name]?.display_name??this.classicChannels?.getAll().find(row=>row.instanceName===name)?.displayName??name;
@@ -7270,7 +7428,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries))
         out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.pair?{}:{pairs:group.pairs}),...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
       // M-3963: the same busy test as before, now also naming what each agent is still doing (display only).
-      const reasons=new Map<string,RequestContextBusyReason[]>();
+      const reasons=new Map<string,RequestContextBusyReason[]>(),actions=new Map<string,RequestContextAgentAction[]>(),held=new Map<string,{daemon:Daemon;pending:number}>();
       const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation(),pending=this.requestContextPendingWork.count(name);
         const why:RequestContextBusyReason[]=[];
         if(row.observation.processStatus!=="running")why.push("not-running");
@@ -7278,8 +7436,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if(row.observation.executionState!=="idle")why.push("turn");else if(row.transcriptOpen)why.push("unconfirmed-end");
         if(row.pendingCalls||row.responseWaiters)why.push("tool-calls");
         if(row.queuedInputs||pending)why.push("queued-input");
-        const held=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
-        if(held)reasons.set(name,why);return held;}).map(([name])=>name);
+        const holds=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
+        if(holds){reasons.set(name,why);held.set(name,{daemon,pending});}return holds;}).map(([name])=>name);
       for(const row of WindowsAgents.requestContextOwnersOnDisk(this.dataDir)){
         const daemon=row.instance?this.daemons.get(row.instance):undefined;
         // An owned idle persistent pane participates in the controlled relaunch. An exec or cold orphan does not.
@@ -7287,7 +7445,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const name=row.instance??row.agentId;if(!busy.includes(name))busy.push(name);
         const why=reasons.get(name)??[];if(!why.includes("connected-computer"))reasons.set(name,[...why,"connected-computer"]);
       }
-      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
+      // Prism on #4642: the way out is chosen from the complete reasons, connected-computer included.
+      for(const [name,{daemon,pending}] of held){const way=this.requestContextAgentActions(name,daemon,reasons.get(name)??[],pending);if(way.length)actions.set(name,way);}
+      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{}),...(actions.get(id)?.length?{actions:actions.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
       const peers=this.captureRequestContextRuntimeSet(),old=peers.advertised();if(old.length)out.push({id:"peers",kind:"peers",labels:peers.labels().filter(row=>old.includes(row.id)).map(row=>row.label).slice(0,64),action:"inspect"});
     }else if(state.mode==="draining"){
       const inventory=box.requestContextControlInventory(box.requestContextInstallation().drainRoots());
@@ -7896,6 +8056,200 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!current()) { retire(nonce); throw Error("conflict"); }
       return { status: "awaiting_platform_admin_confirmation" };
     } catch (error) { retired = true; throw error; }
+  }
+
+  // One negotiation per agent. A new consent/version starts its own retry budget.
+  private readonly hubPolicyAttempts = new Map<string, { key: string; failures: number; posting: boolean }>();
+  private readonly hubPolicyCards = new Map<string, string>();
+
+  hubPolicyOfferFor(agent: string) {
+    const nonce = this.hubPolicyCards.get(agent);
+    const entry = nonce && this.pendingNonceButtons.get(nonce);
+    if (!entry || !entry.policyOffer || !entry.web || !entry.messageId || entry.web.expiresAt <= Date.now()) return null;
+    const api = this.hubMemberExposures();
+    const view = api?.sharingPolicy?.(agent);
+    if (!view || view.exposureId !== entry.policyOffer.exposureId || view.consentId !== entry.policyOffer.consentId
+      || (view.policy?.version ?? 0) !== entry.policyOffer.version
+      || (entry.policyOffer.holdId && api?.sharingPolicyHold?.(agent)?.holdId !== entry.policyOffer.holdId)) return null;
+    return { nonce, postedAt: entry.createdAt, messageId: entry.messageId, adapterId: entry.adapterId, chatId: entry.chatId,
+      threadId: entry.threadId, ...entry.policyOffer };
+  }
+
+  hubPolicyFallbackFor(agent: string) {
+    const api = this.hubMemberExposures();
+    const hold = api?.sharingPolicyHold?.(agent);
+    const view = api?.sharingPolicy?.(agent);
+    if (!hold || !view || view.policy || hold.consentId !== view.consentId || hold.exposureId !== view.exposureId
+      || hold.expiresAt <= Date.now()) return null;
+    const choices = api?.policyFallbackChoices?.(getLocale());
+    if (!choices) return null;
+    const id = createHash("sha256").update(JSON.stringify([agent, hold.exposureId, hold.consentId, hold.holdId, choices])).digest("hex");
+    return {id, choices, holdId: hold.holdId, expiresAt: hold.expiresAt, exposureId: view.exposureId, consentId: view.consentId};
+  }
+
+  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): void {
+    const person = verifiedActor();
+    if (!person) throw Error("verification-required");
+    if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
+    const api = this.hubMemberExposures();
+    if (!api) throw Error("not-found");
+    if (!api.saveSharingPolicy || !api.sharingPolicy || !api.sharingPolicyHold) throw Error("unavailable");
+    if (!api.sharingPolicy(agent)) throw Error("not-found");
+    const shown = this.hubPolicyFallbackFor(agent);
+    const choice = shown?.choices.find(item => item.level === level);
+    if (!shown || shown.id !== id || !choice) throw Error("conflict");
+    const assertCurrent = () => {
+      const latest = verifiedActor();
+      if (!latest) throw Error("verification-required");
+      if (latest.platform !== person.platform || latest.adapterId !== person.adapterId
+        || latest.userId !== person.userId || !this.isHubPolicyAdmin(latest)) throw Error("forbidden");
+      if (this.shuttingDown || api !== this.hubMemberExposures()) throw Error("unavailable");
+      if (Date.now() >= shown.expiresAt) throw Error("conflict");
+    };
+    assertCurrent();
+    api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
+      level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+    const nonce = this.hubPolicyCards.get(agent);
+    if (nonce) this.retireHubPolicyOffer(nonce, getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.");
+    this.hubPolicyCards.delete(agent);
+    this.hubPolicyAttempts.delete(agent);
+    this.needsYou?.poke();
+  }
+
+  async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
+    const { hubPolicyFallback, prepareHubPolicyOffer } = await import("./hub/member/policy-offer.js");
+    const api = this.hubMemberExposures();
+    const view = api?.sharingPolicy?.(agent);
+    if (!api?.sharingPolicy || !api.sharingPolicyHold || !api.saveSharingPolicy || !view || !current() || this.shuttingDown) throw Error("No current Hub share for this agent");
+    if (operation === "read") return { policy: view.policy };
+    if (this.hubAnswerTurns.get(agent) || this.hubContactRestricted(agent)) throw Error("Offer a sharing policy in the agent's own conversation");
+    const place = this.remoteCardPlace(agent);
+    if (!place) throw Error("The agent's chat is unavailable");
+    const version = view.policy?.version ?? 0;
+    const hold = api.sharingPolicyHold(agent);
+    const expiresAt = Math.min(Date.now() + 24 * 60 * 60_000, hold?.expiresAt ?? Infinity);
+    const key = JSON.stringify([view.exposureId, view.consentId, version, hold?.holdId]);
+    let attempt = this.hubPolicyAttempts.get(agent);
+    if (attempt?.key !== key) {
+      attempt = { key, failures: 0, posting: false };
+      this.hubPolicyAttempts.set(agent, attempt);
+    }
+    if (attempt.posting) throw Error("A sharing policy offer is being posted");
+    const locale = getLocale();
+    let offer, fallback = false;
+    try { offer = prepareHubPolicyOffer(args, locale); }
+    catch (error) {
+      if (++attempt.failures <= 2) throw error;
+      fallback = true;
+      const posted = this.hubPolicyOfferFor(agent);
+      if (posted?.fallback && posted.consentId === view.consentId && posted.version === version && posted.holdId === hold?.holdId)
+        return { status: "fallback_posted", messageId: posted.messageId };
+      offer = { choices: hubPolicyFallback(locale), recommended: 2, message: "" };
+    }
+    const { choices, recommended, message } = offer;
+    const expire = locale === "zh-TW" ? "這份分享原則提議已失效。" : "This sharing policy offer has expired.";
+    const recommendation = locale === "zh-TW" ? "（建議）" : " (recommended)";
+    const previous = this.hubPolicyCards.get(agent);
+    const assertShare = () => {
+      const live = this.hubMemberExposures() === api && api.sharingPolicy?.(agent);
+      if (!live || this.shuttingDown || Date.now() >= expiresAt || (hold && api.sharingPolicyHold?.(agent)?.holdId !== hold.holdId) || live.exposureId !== view.exposureId || live.consentId !== view.consentId
+        || (live.policy?.version ?? 0) !== version) throw Error("The Hub share or its policy changed");
+    };
+    attempt.posting = true;
+    let nonce: string | undefined;
+    try {
+      assertShare();
+      nonce = await this.postNonceButtonPromptOrThrow({
+        instanceName: agent, ...place, prefix:"hub-policy:", alertType:"tip",
+        message: [message, ...choices.map(c => c.text)].filter(Boolean).join("\n\n"),
+        choices: choices.map(c => ({ action: "level-" + c.level, label: c.title + (c.level === recommended ? recommendation : "") })),
+        timeoutMs: Math.max(1, expiresAt - Date.now()), expiredText: expire,
+        extra: { policyOffer: { holdId: hold?.holdId, fallback, exposureId: view.exposureId, consentId: view.consentId, version },
+          policySave: async (action, person, pressCurrent, web) => {
+            const choice = choices.find(c => action === "level-" + c.level);
+            assertShare();
+            const assertCurrent = () => {
+              if (this.shuttingDown || api !== this.hubMemberExposures() || Date.now() >= expiresAt) throw Error("Sharing policy offer expired");
+              if (!nonce || this.hubPolicyCards.get(agent) !== nonce || !pressCurrent() || !this.isHubPolicyAdmin(person)) throw Error("Sharing policy offer expired");
+            };
+            assertCurrent();
+            if (!choice) throw Error("Unknown policy choice");
+            if (!api.saveSharingPolicy) throw Error("Sharing policy unavailable");
+            api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
+              expectedVersion: version, text: choice.text, level: choice.level }, {
+              platform: web ? "web" : person.platform === "telegram" ? "telegram" : "discord",
+              id: web ? JSON.stringify([person.platform, person.adapterId, person.userId]) : person.userId,
+            }, assertCurrent);
+            this.hubPolicyCards.delete(agent);
+            this.hubPolicyAttempts.delete(agent);
+            this.needsYou?.poke();
+          } },
+      });
+      if (!current()) throw Error("The invoking agent is no longer current");
+      assertShare();
+      this.hubPolicyCards.set(agent, nonce);
+      if (previous) this.retireHubPolicyOffer(previous, expire);
+      if (!fallback) attempt.failures = 0;
+      // P3 (S-284) times the 30-minute reminder from this offer, and Needs you shows its choices if it fell back.
+      if (this.hubPolicyAttention) this.hubPolicyAttention.reconcile(); else this.needsYou?.poke();
+      return { status: fallback ? "fallback_posted" : "posted", messageId: this.pendingNonceButtons.get(nonce)?.messageId };
+    } catch (error) {
+      if (nonce) this.retireHubPolicyOffer(nonce, expire);
+      throw error;
+    } finally { attempt.posting = false; }
+  }
+
+  private retireHubPolicyOffer(nonce: string, text: string): void {
+    const entry = this.pendingNonceButtons.get(nonce);
+    if (!entry?.policySave) return;
+    this.pendingNonceButtons.delete(nonce);
+    if (entry.timer) clearTimeout(entry.timer);
+    void this.retireNonceButtons(entry, entry.messageId ?? "", text);
+  }
+
+  /** Resolve the current signed-in, verified Fleet administrator from the HTTP request on each call. */
+  hubPolicyAdminActor(req: import("node:http").IncomingMessage, url: URL): ContactPerson | null {
+    const actor = this.contactActor(req, url);
+    return actor && this.isHubPolicyAdmin(actor) ? actor : null;
+  }
+
+  private isHubPolicyAdmin(actor: ContactPerson): boolean {
+    if (actor.platform === "host") return actor.adapterId === "host" && actor.userId === "operator";
+    const adapter = this.adapters.get(actor.adapterId);
+    return !!adapter && adapter.type === actor.platform && actor.userId !== adapter.getBotUserId?.()
+      && this.fleetAdminGate(actor.userId, actor.adapterId) === "ok";
+  }
+
+  private async handleHubPolicyCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    if (!data.callbackData.startsWith("hub-policy:")) return false;
+    const actor = (): ContactPerson | null => {
+      if (this.webPromptClicks.has(data)) return this.policyWebActors.get(data)?.() ?? null;
+      if (!adapter || adapter !== this.adapters.get(adapterId) || !data.userId
+        || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
+      const origin = data.humanOrigin;
+      if (!origin || origin.ingress !== "action" || origin.platform !== adapter.type || origin.adapter_id !== adapterId
+        || origin.user_id !== data.userId || origin.anchor_message_id !== data.messageId || !origin.event_id) return null;
+      return { platform: adapter.type, adapterId, userId: data.userId, label: data.username || data.userId };
+    };
+    const person = actor();
+    const current = () => {
+      const latest = actor();
+      return !!person && !!latest && latest.platform === person.platform && latest.adapterId === person.adapterId
+        && latest.userId === person.userId && this.isHubPolicyAdmin(latest);
+    };
+    if (!current()) { data.ack?.(t("buttons.admin_only")); return true; }
+    const claim = this.consumeNonceCallback("hub-policy:", /^hub-policy:([0-9a-f]{32}):(level-[123])$/, data, adapterId, adapter,
+      undefined, (_user, entry) => !!entry.messageId && !!entry.policySave && current());
+    if (!claim || claim === "consumed") return true;
+    const { entry, action } = claim;
+    let text = getLocale() === "zh-TW" ? "無法儲存這份分享原則，請重新提出。" : "This sharing policy could not be saved. Ask for a new offer.";
+    try {
+      if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
+      await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
+      text = getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.";
+    } catch { this.webPromptClaims.delete(data); }
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    return true;
   }
 
   private async handleContactChangeCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
@@ -10574,7 +10928,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if (this.lifecycle.isPaused(instanceName)) {
       const wakeStartedAt = Date.now();
-      await this.explicitWake(instanceName, 30_000);
+      await this.explicitWake(instanceName, 30_000, false, payload.type === "fleet_schedule_trigger" ? "schedule" : "message");
       if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
       // Waking added one to the warm count — make room by evicting a different
       // LRU idle instance (never this one; it's about to work).
@@ -11584,7 +11938,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!waitForIdle) {
       if (this.lifecycle.isPaused(instanceName)) {
         if (options.noInlineWake) { this.wakeCoordinator?.kick(); return false; }
-        await this.explicitWake(instanceName, 30_000);
+        await this.explicitWake(instanceName, 30_000, false, payload.type === "fleet_schedule_trigger" ? "schedule" : "message");
         if (!this.deliveryCurrent(instanceName, deliveryEpoch, options.stillCurrent)) return false;
         this.enforceWarmCap(instanceName); // woke one → evict a different LRU idle if over cap
       }
@@ -12090,7 +12444,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * is exactly the old lifecycle wake; otherwise it goes through the shared
    * slot admission and joins any wake already in flight for the target.
    */
-  async explicitWake(name: string, timeoutMs = 30_000, retryStoppedSession = false): Promise<void> {
+  async explicitWake(name: string, timeoutMs = 30_000, retryStoppedSession = false, reason?: "message" | "schedule"): Promise<void> {
     if (isNativeExecInstance(this.fleetConfig?.instances[name])) { this.nativeInstanceRuntime().setPaused(name,false); return; }
     if (this.sessionOomStopped(name)) {
       if (!retryStoppedSession) throw new SessionOomStoppedError(false, readSessionOomStop(this.getInstanceDir(name)));
@@ -12098,7 +12452,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const token = await this.acquireWakeSlot(name);
     try {
-      await this.lifecycle.wake(name, timeoutMs);
+      if (reason) await this.lifecycle.wake(name, timeoutMs, undefined, { reason });
+      else await this.lifecycle.wake(name, timeoutMs);
     } finally {
       this.releaseWakeSlot(name, token);
     }
@@ -19082,7 +19437,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         chatId: meta.chat_id ?? "",
         threadId: meta.thread_id || null,
         adapterId: meta.adapter_id || null,
-        silent: !!(payload.silent),
       });
       ipc.send({ type: "fleet_schedule_response", fleetRequestId, result });
     } catch (err) {
@@ -19268,7 +19622,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     caller: string,
     op: "create" | "list" | "update" | "delete",
     args: Record<string, unknown>,
-    reply: { chatId: string; threadId: string | null; adapterId?: string | null; silent?: boolean; requestContextAdmission?:import("./request-context-call.js").RequestContextCallAdmission },
+    reply: { chatId: string; threadId: string | null; adapterId?: string | null; requestContextAdmission?:import("./request-context-call.js").RequestContextCallAdmission },
   ): unknown {
     if(this.requestContextPolicy)requireRequestContextPolicy(this,caller,op==="list"?"list_schedules":`${op}_schedule`,args,reply.requestContextAdmission);
     const scheduler = this.scheduler!;
@@ -19288,6 +19642,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if ((op === "update" || op === "delete") && typeof args.id !== "string") {
       throw new Error(`${op}_schedule: "id" must be a schedule id (a string) — get one from list_schedules.`);
+    }
+    // M-4098 (Prism R1): this path never ran the tool schema, so a misspelt key (`silnet` for `silent`) was dropped and
+    // a silent schedule posted to the channel. Unknown keys are refused; `source` stays accepted and ignored (above).
+    if (op === "create" || op === "update") {
+      const known = new Set([...Object.keys((op === "create" ? CreateScheduleArgs : UpdateScheduleArgs).shape), "source"]);
+      const unknown = Object.keys(args).filter(k => !known.has(k));
+      if (op === "create" && args.silent !== undefined && typeof args.silent !== "boolean") throw new Error(`${op}_schedule: "silent" must be true or false. Nothing was changed.`);
+      if (unknown.length) throw new Error(`${op}_schedule: unknown key${unknown.length > 1 ? "s" : ""} ${unknown.map(k => `"${k}"`).join(", ")}. Valid keys: ${[...known].filter(k => k !== "source").join(", ")}. Nothing was changed.`);
     }
     const requestedTarget = args.target as string | undefined;
     if (op !== "list") {
@@ -19317,7 +19679,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           ...(reply.adapterId !== undefined ? { reply_adapter_id: reply.adapterId } : {}),
           label: args.label as string | undefined,
           timezone: args.timezone as string | undefined,
-          ...(reply.silent !== undefined ? { silent: reply.silent } : {}),
+          // Both adapters (IPC and the agent endpoint) read `silent` here, so neither can drop it (Prism R2 on #4749).
+          ...(args.silent !== undefined ? { silent: args.silent as boolean } : {}),
         });
       case "list":
         return scheduleListAnswer(scheduler.list(requestedTarget), args);
@@ -19595,7 +19958,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private summarizeToolCall(tool: string, args: Record<string, unknown>): string {
     switch (tool) {
       case "send_to_instance": return `send_to_instance(${args.instance_name})`;
-      case "broadcast": return `broadcast(${(args.targets as string[])?.join(", ") ?? "all"})`;
+      case "broadcast": {
+        // Runs before validateArgs: read only well-formed values, never .join() a raw one.
+        const list = (v: unknown) => Array.isArray(v) && v.length && v.every(x => typeof x === "string") ? (v as string[]).join(", ") : "";
+        const scope = typeof args.team === "string" && args.team ? `team ${args.team}` : list(args.targets) || (list(args.tags) ? `tags ${list(args.tags)}` : args.all === true ? "all" : "no recipients");
+        return `broadcast(${scope})`;
+      }
 
       case "request_information": return `request_information(${args.target_instance}, "${(args.question as string ?? "").slice(0, 60)}")`;
       case "delegate_task": return `delegate_task(${args.target_instance}, "${(args.task as string ?? "").slice(0, 60)}")`;
@@ -22329,7 +22697,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     view?: import("./backend/types.js").RemoteCardView;
     expiredText: string;
     deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
-    extra?: Pick<NonceButtonEntry, "contactChange" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+    extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
     timeoutMs?: number;
     /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
     webInput?: { action: string; label: string } | null;
@@ -22371,11 +22739,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try {
       const choices = opts.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
-      const posted = this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
+      const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
       const sent: PrivateSentMessage = opts.deliver ? await opts.deliver(choices) : await opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
         message: posted.text,
+        ...(opts.extra?.policySave ? { literalText: true as const } : {}),
         choices,
       }, posted.opts);
       // Bind the nonce to the provider's canonical delivery address, not the
@@ -22395,7 +22764,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // and only if nothing claimed or expired it meanwhile.
       if (WEB_MIRRORED_PROMPT_PREFIXES.has(opts.prefix) && this.pendingNonceButtons.get(nonce) === entry) {
         // #1990: on the dashboard an instance's name opens its terminal View (where the prompt is answered by hand).
-        const web = renderPlaceRefs(opts.message, "web", target => {
+        const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.message, "web", target => {
           const route = target.kind === "instance" && Object.hasOwn(this.fleetConfig?.instances ?? {}, target.name) ? webRoute("view", target.name) : undefined;
           return route ? { url: route } : undefined;
         });
@@ -22591,6 +22960,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (await this.handleTipDismiss(data, adapterId, adapter)) return true;
     if (await this.handleTipUnlock(data, adapterId, adapter)) return true;
     if (await this.handleLoginBackendSelect(data, adapterId, adapter)) return true;
+    if (await this.handleHubPolicyCallback(data, adapterId, adapter)) return true;
     if (await this.handleContactChangeCallback(data, adapterId, adapter)) return true;
     if (await this.handleContactTicketCallback(data, adapterId, adapter)) return true;
     if (await this.handleSettingsChangeCallback(data, adapterId, adapter)) return true;
@@ -22702,6 +23072,27 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * M-3632: Needs you → "Try again" on held Hub work (`hub:hold:<row>`). The question goes back through the member's whole
    * hand-off, including the Hub's begin lease; nothing is delivered without it.
    */
+  private ownerQuestionInbox: import("./hub/member/owner-question-decision.js").OwnerQuestionInbox | null = null;
+  ownerQuestionNeeds() {
+    return (this.ownerQuestionInbox?.list() ?? []).map(item => ({
+      id: "hub-owner:" + item.id, type: "hub", reason: "hub_owner_question", instance: item.agent, since: item.since,
+      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text) },
+    }));
+  }
+  decideOwnerQuestion(id: string, decision: "allow" | "decline", currentActor: () => ContactPerson | null): boolean {
+    if (!id.startsWith("hub-owner:")) return false;
+    const inbox = this.ownerQuestionInbox, item = inbox?.list().find(row => "hub-owner:" + row.id === id);
+    if (!inbox || !item) return false;
+    const actor = currentActor();
+    if (!actor) return false;
+    const ok = inbox.decide(item.id, decision, () => {
+      const latest = currentActor();
+      if (this.ownerQuestionInbox !== inbox || !latest || latest.platform !== actor.platform ||
+          latest.adapterId !== actor.adapterId || latest.userId !== actor.userId) throw Error("Owner authority changed");
+    });
+    if (ok) this.emitSseEvent("needs", { items: this.needsYouItems() });
+    return ok;
+  }
   async closeHubHeld(itemId: string, actor: ContactPerson): Promise<{ status: number; code: string }> {
     const item = this.hubExecutionAttention?.().find(i => `hub:${i.id}` === itemId && i.kind === "hold");
     if (!item || !this.hubHeldClose) return { status: 404, code: "not-found" };
@@ -23074,6 +23465,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       signInKeepAlive: () => this.keepAliveAttention(),
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
+      hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
       hubHolds: () => this.hubHolds.map(h => {
         // A provider hold carries a bounded setup reason; its guidance (S4b's copy) when present, else the code's text.
@@ -23245,11 +23637,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return buttons ? buttons.clickWeb(instance, id, index, voter) : Promise.resolve({ status: 409, error: t("reply_buttons.closed") });
   }
 
+  private readonly policyWebActors = new WeakMap<AdapterCallbackData, () => ContactPerson | null>();
+  webPromptNeedsPolicyActor(nonce: string): boolean { return !!this.pendingNonceButtons.get(nonce)?.policySave; }
+
   webPromptNeedsHuman(nonce: string): boolean {
-    return this.pendingNonceButtons.get(nonce)?.remoteCard?.humanOnly === true;
+    const entry = this.pendingNonceButtons.get(nonce);
+    return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
-  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false): Promise<{ status: 200 | 400 | 403 | 409; error?: string; outcome?: string }> {
+  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null): Promise<{ status: 200 | 400 | 403 | 409; error?: string; outcome?: string }> {
     if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: "Malformed prompt answer" };
     // #2675: only an action the page shows a text box for takes text, and it must say something.
     const input = this.pendingNonceButtons.get(nonce)?.web?.actions.find(a => a.id === action)?.input === true;
@@ -23270,6 +23666,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       userId: "web-user",
       ack: n => { if (notice === undefined && n) notice = n; },
     };
+    if (entry.policySave) {
+      const actor = verifiedActor?.();
+      if (!actor || !this.isHubPolicyAdmin(actor)) return {status:403, error:"This decision needs a verified Fleet administrator"};
+      this.policyWebActors.set(data, verifiedActor!);
+    }
     this.webPromptClicks.add(data);
     if (text !== undefined) this.webPromptTexts.set(data, text);
     await this.dispatchAdapterCallback(data, entry.adapterId, entry.adapter);
@@ -27574,8 +27975,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (status !== "paused" && status !== "running") continue;
       const result = await runBeforeDeadline(async () => {
         if (status === "paused") {
-          if (this.daemons.has(name)) await this.lifecycle.wake(name, 30_000);
-          else await this.startPersistedPausedInstance(name);
+          if (this.daemons.has(name)) await this.lifecycle.wake(name, 30_000, undefined, { reason: "sign_in" });
+          else {
+            const startedAt = performance.now();
+            await this.startPersistedPausedInstance(name);
+            const durationMs = Math.round(performance.now() - startedAt);
+            this.logger.info({ name, reason: "sign_in", durationMs }, "Instance ready after wake");
+            this.eventLog?.insert(name, "instance_resumed", { reason: "sign_in", duration_ms: durationMs });
+          }
         } else {
           await this.restartSingleInstance(name);
         }

@@ -108,6 +108,15 @@ async function heldRealPause(r: Awaited<ReturnType<typeof rig>>, options: { pane
 }
 
 describe("a paused fleet Agent adopts saved launch settings at wake", () => {
+  it.each(["idle", "warm_cap"] as const)("records the actual pause cause %s and the delivery wake", async reason => {
+    const r = await rig();
+    const insert = vi.fn();
+    r.fm.eventLog = { insert };
+    r.old.emit("auto_paused", { reason, pausedAt: 1234 });
+    expect(insert).toHaveBeenCalledWith("worker", "instance_paused", { reason, paused_at: 1234 });
+    await r.fm.explicitWake("worker", 30_000, false, "message");
+    expect(insert).toHaveBeenCalledWith("worker", "instance_resumed", { reason: "message", duration_ms: expect.any(Number) });
+  });
   it.each(["profile", "model", "both"] as const)("saved %s reaches the next child, without an explicit restart", async kind => {
     const r = await rig();
     const profile = kind !== "model", model = kind !== "profile";

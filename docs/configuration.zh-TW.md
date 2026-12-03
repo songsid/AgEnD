@@ -317,7 +317,7 @@ templates:
 | `general_topic` | boolean | `false` | 標記為 General Topic（接收未路由的訊息） |
 | `backend` | string | `"claude-code"` | CLI backend：`claude-code`、`codex`、`opencode`、`kiro-cli`、`antigravity`、`grok`、`muse` |
 | `kiro_ui` | `"legacy"` \| `"tui"` | `"legacy"`；新建的 instance 會寫入 `"tui"`（#2598） | 僅供 Kiro 使用的啟動模式。所有建立 kiro instance 的方式（`create_instance`、網頁精靈、`agend setup` 或 `agend quickstart` 建立的新 fleet、fleet 自動建立的 General 或 topic）都會寫入 `tui`，除非 fleet 預設已指定。沒有設定的既有項目維持 `legacy`：要搬請用 `migrate_kiro_instance`，不要直接改這個值。`legacy` 跑在 kiro 的 v1 engine，`tui` 跑在 v2 engine；每次啟動都會明確指定，kiro-cli 的預設值或已存的設定都無法把 instance 換到別的 engine（#1109）。在 Kiro v3 介面能無人值守執行之前，`"v3"` 會被設定驗證拒絕（#849）。 |
-| `auto_pause_after` | number | `0`（停用） | 閒置多少分鐘後自動暫停。0 = 不暫停。 |
+| `auto_pause_after` | number | `0`（停用） | 新 Fleet 設為閒置 120 分鐘後暫停。既有 Fleet 保留原設定。0 會停用閒置計時。 |
 | `model` | string | — | 模型覆寫；有效名稱與格式依 backend 而定 |
 | `model_failover` | string[] | — | 被限速時的備用模型（例：`["opus", "sonnet"]`）。5 分鐘冷卻期，防止同一時間窗口內重複 failover |
 | `resume_interrupted_work` | boolean | 繼承 | 覆寫此 instance 的自動任務接續。`false` 會保留中斷工作、繼續等待，觀察日誌不受影響；修改後不需重啟 instance。 |
@@ -532,7 +532,7 @@ instances:
         prompt_cache_ttl: "1h"
 ```
 
-- **如何傳入：** AgEnD 啟動 instance 時，會把 `CLAUDE_CODE_PROMPT_CACHE_TTL` 和 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 設成這個值，涵蓋主對話與它的子代理。
+- **如何傳入：** AgEnD 啟動 instance 時，會把 `CLAUDE_CODE_PROMPT_CACHE_TTL` 和 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` 設成這個值，涵蓋主對話與它的子 Agent。
 - **何時生效：** 在 instance 下次啟動或重新啟動時。
 - **費用：** 1 小時的快取寫入比 5 分鐘的貴（基本輸入價的 2 倍對 1.25 倍）。只有在 instance 的閒置空檔原本會讓快取過期時才划算。
   - **Fleet → 快取** 會顯示它的空檔有多常超過 TTL，以及因此多花的費用。
@@ -544,6 +544,8 @@ instances:
   - 1 小時快取需要支援它的 API gateway 或雲端供應商。請見 Claude Code 的[提示快取說明](https://code.claude.com/docs/en/prompt-caching#choose-the-ttl-yourself)。
 
 ## Credential profiles（同一 backend 的多個帳號）
+
+可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
 
 Kiro CLI、Codex 與 Claude Code 支援 `backend_options.<backend>.credential_profile`，選擇與預設
 共用登入分開的帳號。其他 backend 尚未實作，設定後會警告此選項被忽略。
@@ -570,7 +572,7 @@ instance，並附上為它登入的指令。繼承 defaults 後仍無有效 prof
 
 ### Kiro
 
-在主機先登入一次：
+若要從主機終端機登入：
 
 ```bash
 XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login
@@ -791,3 +793,5 @@ instances:
 提醒需要可讀取的最新用量資料，以及可用的 General／Notices 或指定 topic。資料或目的地不可用時，不會退回原本的 CLI 用量不足提示。傳送狀態檔損壞或無法讀取時，請還原有效備份後重啟 AgEnD；不要刪檔來重試可能已提交的提醒。系統會記錄警告，修復前持續暫停選用提醒。
 
 只有用量不足提醒可設定。CLI 顯示已耗盡或受阻的訊息、各 Agent 的暫停與自動繼續狀態，以及既有的額度驗證、歷史文字防重播機制，一律保留。
+
+[更新 Fleet、查看用量與管理 AI 帳號](fleet-operations.zh-TW.md)

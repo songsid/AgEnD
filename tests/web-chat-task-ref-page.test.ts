@@ -25,7 +25,7 @@ let board = true;           // false: the page cannot read the board (an old hos
 let panel: any, appStore: any, harness: any, current: AppPage | null = null;
 
 /** A page of its own for each test (the modules are loaded afresh: the page's index of cards starts empty). */
-async function boot() {
+async function boot(beforeSuggest?: (query: string) => Promise<void>) {
   vi.resetModules();
   harness = await import("./helpers/app-harness.js");
   current = harness.page({ storage: { agend_tour_done: "1" } });
@@ -39,6 +39,7 @@ async function boot() {
     if (url.startsWith("/ui/tasks/refs")) {
       if (!board) return { ok: false, status: 503, json: async () => ({}) };
       const q = new URL(url, "http://x").searchParams;
+      if (beforeSuggest && q.has("q")) await beforeSuggest(q.get("q")!);
       const refs = q.has("codes") ? q.get("codes")!.split(",").filter((c) => CARDS[c]).map((c) => CARDS[c])
         : Object.values(CARDS).filter((c) => !q.get("q") || c.code.toLowerCase().includes(q.get("q")!.toLowerCase()) || c.title.toLowerCase().includes(q.get("q")!.toLowerCase()));
       return { ok: true, status: 200, json: async () => ({ refs }) };
@@ -59,8 +60,8 @@ afterEach(async () => { await current?.unmount(); stream?.close(); guest = false
 const row = (id: number, role: string, text: string) => ({ boot: "b", id, instance: "w", sender: role === "user" ? "You" : "w", role, text, ts: `2026-01-01T00:00:0${id}Z` });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function open(msgs: any[] = []) {
-  await boot();
+async function open(msgs: any[] = [], beforeSuggest?: (query: string) => Promise<void>) {
+  await boot(beforeSuggest);
   panel.store.state.msgs.w = msgs;
   await current!.mount(harness.h(panel.ChatPanel, { route: { instance: "w" }, navKey: "w1" }));
   await settle(); await settle();
@@ -98,6 +99,24 @@ describe("typing # in the chat box", () => {
     await c.type("see #zzz");
     expect(c.options()).toEqual([]);                          // no match: no list, and Enter sends as it always did
     expect(c.box().getAttribute("aria-expanded")).toBe("false");
+  });
+  it("Tab cannot select an earlier query during debounce or a pending lookup", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const c = await open([], async query => { if (query === "s-2") await held; });
+    await c.type("#lo");
+    expect(c.options()[0].textContent).toContain("M-1");
+    c.box().value = "#s-2";
+    fire(c.box(), "input"); await settle();
+    await c.key("Tab");
+    expect(c.box().value).toBe("#s-2");
+    await vi.waitFor(() => expect(reads).toContain("/ui/tasks/refs?limit=8&q=s-2"));
+    await c.key("Tab");
+    expect(c.box().value).toBe("#s-2");
+    expect(c.options()).toEqual([]);
+    release(); await settle();
+    await c.key("Tab");
+    expect(c.box().value).toBe("#S-2 ");
   });
   it("↓ / ↑ move (and wrap); Enter puts the highlighted number in — it is not a send; the box keeps focus text", async () => {
     const c = await open();

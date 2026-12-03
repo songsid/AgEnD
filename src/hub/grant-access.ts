@@ -5,7 +5,7 @@ import type { HubGrant, PersonKey } from "./types.js";
 import type { GroupCheckContext } from "./group-policy/store.js";
 import type { PolicyGroupFacts } from "./directory/groups.js";
 import type { HubCore, HubOperationPermit } from "./http/core.js";
-import { grantOf, readGrant } from "./catalog.js";
+import { grantOf, readDirectAccess } from "./catalog.js";
 
 export interface HubGrantSubjectProof extends HubOperationPermit {
   readonly expiresAt: number;
@@ -23,7 +23,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
   const assertContext = () => { core.check(); if (!ctx.current()) throw new HubProtocolError("revoked"); };
   assertContext();
   const grants = core.atomic(db => new Map([...new Set(ids.map(id => validated(uuid, id)))].map(id => {
-    const row = readGrant(db, id); return [id, row ? grantOf(row) : null] as const;
+    const row = readDirectAccess(db, id); return [id, row ? grantOf(row) : null] as const;
   })));
   const epoch = core.revocationVersion(), directory = core.deps.directory, read = directory.readPolicyGroups;
   const groupNeeded = [...grants.values()].some(g => g?.subject.kind === "group" && g.state === "active" && g.startsAt <= time() && time() < g.expiresAt);
@@ -76,7 +76,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
     proofTime();
     assertContext(); physical?.assertCurrent(); assertTeams();
     core.atomic(db => { for (const [id, g] of used) {
-      const row = readGrant(db, id);
+      const row = readDirectAccess(db, id);
       if (!row || bytes(grantOf(row)) !== bytes(g) || proofTime() < g.startsAt || proofTime() >= g.expiresAt) throw new HubProtocolError("revoked");
     } });
     if (proofTime() < created || core.revocationVersion() !== epoch || core.deps.directory !== directory
@@ -93,7 +93,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
     if (!same(who, asker) || !captured || bytes(captured) !== bytes(g) || g.state !== "active" || now < g.startsAt || now >= g.expiresAt) return false;
     const match = subjectMatches(g);
     if (!match) return false;
-    const fresh = core.atomic(db => readGrant(db, g.id));
+    const fresh = core.atomic(db => readDirectAccess(db, g.id));
     if (!fresh || bytes(grantOf(fresh)) !== bytes(g)) return false;
     used.set(g.id, g); return true;
   } };

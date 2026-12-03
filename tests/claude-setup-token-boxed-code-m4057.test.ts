@@ -21,6 +21,15 @@ it("the 2.1.333 setup-token screen is the code step, with its sign-in link", () 
   expect(prompt.phase === "code" && prompt.url).toMatch(/^https:\/\/claude\.ai\/oauth\/authorize\?code=true&client_id=00000000-/);
 });
 
+it("2.1.334 (M-4089): the same boxed code step; offline its link is the short `authorize?<43-character id>` form, read as the link", () => {
+  // tests/fixtures/claude-2.1.334-setup-token-code.pane.txt: the same offline capture (2.1.333 prints the short form too there),
+  // its link id replaced with a synthetic one of the same shape.
+  const v334 = readFileSync(new URL("./fixtures/claude-2.1.334-setup-token-code.pane.txt", import.meta.url), "utf8");
+  expect(v334).toContain("WelcometoClaudeCodev2.1.334");
+  expect(v334).toContain("Pastecodehereifprompted");
+  expect(structuredSignInPrompt("claude-code", v334)).toEqual({ phase: "code", url: "https://claude.ai/oauth/authorize?SYNTHETICsetupTokenLinkSYNTHETICxxxxxxxxxxx" });
+});
+
 it("the boxed field is read only when it ends the screen, and with its label", () => {
   const box = (label: string) => `https://claude.ai/oauth/authorize?code=true\n${label}\n╭──────╮\n│ │\n╰──────╯\n`;
   expect(structuredSignInPrompt("claude-code", box("Paste code here if prompted")).phase).toBe("code");

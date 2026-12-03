@@ -78,6 +78,8 @@ export function credentialLoginRequired(cli: string, name: string, loggedIn: boo
     ? `Credential profile "${name}" is not signed in on this computer. ${where}`
     : `This computer could not confirm that credential profile "${name}" is signed in, so nothing was started. Check it there: agend-runtime profile list`);
 }
+/** Named Windows accounts are case-insensitive within each CLI's own directory. */
+export function credentialProfileKey(cli: string, name: string): string { return cli + ":" + name.toLowerCase(); }
 export function credentialProfilesRoot(runtimeHome: string): string { return join(runtimeHome, CREDENTIAL_PROFILES_DIRECTORY); }
 /**
  * The directory a profile name stands for. Pure: it checks the name and joins; it never reads the disk. Whatever the name, the result is a
