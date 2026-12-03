@@ -45,5 +45,9 @@ export interface RoomEvent {
   /** A removed member receives only the removal marker, never subsequent room content. */
   removedPerson?: string;
   audiencePerson?: string;
+  /** A group-room change to one person's read cursor. */
+  readPerson?: string;
+  /** Project the post and unread count under the same viewer check. */
+  includeUnread?: true;
   sequence?: number;
 }
