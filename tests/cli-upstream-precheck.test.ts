@@ -246,11 +246,13 @@ describe("precheck.py's verdict", () => {
   // M-4125: claude 2.1.335's bundled release notes hold "- [VSCode] Fixed the usage limit banner …" as JS text; the sentence
   // is a note, and its line break is the backslash-n escape a minified string holds.
   const NOTE = "- [VSCode] Fixed the usage limit banner in the new look still saying the limit was hit after it had reset, and added a note";
+  // A release note is a bullet after a bullet: the line before NOTE is a bullet too (release-note context, see precheck.py).
+  const PREV = "- [VSCode] Fixed the trust folder notice";
   it("M-4125: a sentence on a bundled CHANGELOG bullet is a release note, not a prompt: NONE", () => {
-    expect(pair(OLD.replace("head", `head\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+    expect(pair(OLD.replace("head", `head\\n${PREV}\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
   });
   it("M-4125: the same bullet after a real newline is a note too: NONE", () => {
-    expect(pair(OLD.replace("head", `head\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+    expect(pair(OLD.replace("head", `head\n${PREV}\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
   });
   it("M-4125: a question on its own line after a bullet is still a new prompt: MAJOR", () => {
     const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the trust folder notice${pad(4)}Do you want to share this folder with everyone?${pad(4)}`));
@@ -266,7 +268,7 @@ describe("precheck.py's verdict", () => {
   it("M-4125: the same bullet in UTF-16 text (after a real newline) is a note too: NONE", () => {
     const d = scratch();
     writeFileSync(join(d, "old.bin"), OLD);
-    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${PREV}\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
     expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
   });
   it("M-4125: a question on its own UTF-16 line after a bullet is still a new prompt: MAJOR", () => {
@@ -275,6 +277,43 @@ describe("precheck.py's verdict", () => {
     writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from("\n- [VSCode] Fixed the trust folder notice\nDo you want to share this folder with everyone?", "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
     const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
     expect([r.verdict, /Do you want to share this folder with everyone/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  // P2 (Prism): the bullet must start a line, and a release note needs a bullet line before it. Runtime text is a prompt.
+  const INLINE = "Run summary - [Terminal] Fixed a problem. Do you want to trust this workspace?";
+  const LONE = "- [Terminal] Fixed a problem. Do you want to trust this workspace?";
+  it("P2: the bullet shape inside a runtime line (not at its start) is a prompt: MAJOR", () => {
+    const r = pair(OLD.replace("head", `head\\n${PREV}\\n${INLINE}${pad(4)}`));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("P2: the same inline runtime text in UTF-16 is a prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${PREV}\n${INLINE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("P2: a bullet line with no release-note context before it is a prompt: MAJOR", () => {
+    expect(pair(OLD.replace("head", `head\\n${LONE}${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
+  });
+  it("P2: the same lone bullet in UTF-16 is a prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${LONE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: MAJOR");
+  });
+  // P3 (Prism): one window in both encodings, 400 characters. This note is 264 characters but over 400 UTF-8 bytes:
+  // both encodings must read it the same way.
+  const CJK = "私".repeat(100);
+  const WIDE_PREV = `- [VSCode] Fixed ${CJK} the trust folder notice`;
+  const WIDE_NOTE = `- [VSCode] Fixed ${CJK} the usage limit banner in the new look, and added a note when usage credits are on`;
+  it("P3: a release note of 264 characters (over 400 UTF-8 bytes) is a note in UTF-8: NONE", () => {
+    expect(pair(OLD.replace("head", `head\\n${WIDE_PREV}\\n${WIDE_NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("P3: the same release note in UTF-16 is a note too: NONE", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${WIDE_PREV}\n${WIDE_NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
   });
   it("a new prompt-like string far from every known literal: MINOR", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);
