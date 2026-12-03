@@ -44,9 +44,9 @@ describe("1. the auto-mode nudge: answered 'No, keep manual mode'", () => {
   });
 
   it.each([["startup", startup], ["runtime", runtime], ["startup, read without an instance", nullStartup]] as const)("%s table: Down from Yes, Enter on No — never Enter on Yes", (_label, table) => {
-    expect(first(table(), nudge)).toMatchObject({ keys: ["Down"], description: "Claude auto-mode nudge — move the cursor to 'No, keep manual mode'" });
+    expect(first(table(), nudge)).toMatchObject({ keys: ["Down"], description: "Claude auto-mode nudge — move the cursor to 'No, keep <mode>'" });
     expect(first(table(), withFooter)?.keys).toEqual(["Down"]);
-    expect(first(table(), down)).toMatchObject({ keys: ["Enter"], description: expect.stringContaining("confirm 'No, keep manual mode'") });
+    expect(first(table(), down)).toMatchObject({ keys: ["Enter"], description: expect.stringContaining("confirm 'No, keep <mode>'") });
     // After it: the composer, nothing to answer.
     expect(first(table(), pane("auto-nudge-answered"))).toBeNull();
   });

@@ -523,3 +523,21 @@ The 2.1.335 binary has three wordings of the notice:
 - a desktop-managed gateway, titled "Auto mode switched to its built-in safety check for this session".
 
 `tests/claude-2.1.335-auto-default-4111.test.ts` uses web-claude's capture from a real fleet (`claude-2.1.335-classifier-billing-gateway.pane.txt`) and this rig's capture (`…-rig.pane.txt`). It derives the other two wordings from the first.
+
+## 2.1.335: a manual-family defaultMode in the person's settings is kept (2026-12-03, M-4112)
+
+`settings-default-mode.sh` launches the real 2.1.335 (fresh homes, a fleet-like environment, the start screen only) with
+`permissions.defaultMode` in one or more settings files, with and without `--permission-mode`, and reads the footer:
+
+- Files read: `<cwd>/.claude/settings.local.json` over `<cwd>/.claude/settings.json` over the config dir's `settings.json`;
+  a `--settings` file beats all three. A parent folder's `.claude/settings.json` (the git root, cwd one level below) is
+  not read. `manual` is the alias of `default` ("manual mode on").
+- `--permission-mode` overrides every settings file (project `plan` + `--permission-mode default` → manual mode).
+- A defaultMode in the user settings (not the project's) brings up the auto-mode nudge, even with `--permission-mode`
+  given. Its No row names that mode: "No, keep manual mode", "No, keep plan mode", "No, keep accept edits". Answering No
+  keeps the launched mode (user `plan` + `--permission-mode default` → No → manual mode).
+- `CLAUDE_CODE_MANAGED_SETTINGS_PATH` pointing at a user-owned file is not honoured, so managed policy could not be
+  tested without root; AgEnD does not read it for the launch mode.
+
+AgEnD now passes the first manual-family mode it finds in those three files (`default`/`manual`, `acceptEdits`, `plan`)
+and `default` otherwise, and answers all three No rows of the nudge.
