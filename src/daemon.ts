@@ -4098,11 +4098,7 @@ export class Daemon extends EventEmitter {
     // 10. Health check — detect crashed tmux window and respawn
     // Re-enabled: orphan window issue fixed by killing same-name windows before respawn.
     // Without this, a dead CLI window goes undetected and messages are silently lost.
-    this.startHealthCheck();
-    if (!this.config.lightweight) {
-      this.startErrorMonitor();
-    }
-    this.startInstanceStateMonitor();
+    this.startPaneMonitors();
     // #3030: messages a gone CLI still had queued — judged by its transcript, redelivered once or reported.
     void this.reconcileQueuedHandoffs().catch(err => this.logger.warn({ err }, "Queued hand-off reconciliation failed"));
 
@@ -5149,6 +5145,11 @@ export class Daemon extends EventEmitter {
     if (!this.backend) return; // lightweight mode has no backend
     const readyPattern = this.backend.getReadyPattern();
     const busyPattern = this.backend.getBusyPattern?.() ?? null;
+    // #4761: a lightweight instance (a ClassicBot room) skips the non-essential subsystems, but not its CLI's runtime
+    // dialogs: without this poller a dialog AgEnD answers by itself (agy's feedback survey) was only reported as parked,
+    // and the agent waited for a person. It runs the dialog part alone; the error, prompt, process, sign-in and nudge
+    // detectors stay off for it, as before.
+    const dialogsOnly = this.config.lightweight === true;
 
     this.errorMonitorTimer = setInterval(async () => {
       if (!this.tmux || this.spawning || this.deliveryWritesStopping) return;
@@ -5175,7 +5176,7 @@ export class Daemon extends EventEmitter {
         // The scan of this pane is synchronous until it answers a dialog (an await) or ends: attributed (#1235).
         scanStartedAt = performance.now();
         if (stale()) return;
-        this.trackUnrecognisedPrompt(pane, captureMono, this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt);
+        if (!dialogsOnly) this.trackUnrecognisedPrompt(pane, captureMono, this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt);
         // The backend's dialogs, and #1691's catch-all while an unrecognised prompt is active (decided just above).
         const dialogs = this.runtimeDialogs();
         if (this.instanceStateLastOutputAt > 0 && this.instanceStateLastOutputAt >= captureAt) {
@@ -5183,8 +5184,7 @@ export class Daemon extends EventEmitter {
         } else {
           if (!this.observeInteractionPane(pane, captureAt, captureMono, dialogs, captureOrder)) return;
         }
-        this.takeNudgeBaselines(pane, patterns);
-        this.tickCapacityNudge(pane);
+        if (!dialogsOnly) { this.takeNudgeBaselines(pane, patterns); this.tickCapacityNudge(pane); }
         const inputBlockedDialog = this.updateInputBlockedState(pane, dialogs);
 
         // A sign-in screen that appears AFTER the startup scan ended (first run:
@@ -5192,9 +5192,9 @@ export class Daemon extends EventEmitter {
         // incident the scan reports. Structural predicate only — the loose
         // patterns are for a fresh startup pane, not a long-lived transcript.
         const loginFlow = LOGIN_FLOWS[this.config.backend ?? "claude-code"];
-        if (loginFlow?.loginScreenActive && this.reportLoginScreen(pane)) return;
+        if (!dialogsOnly && loginFlow?.loginScreenActive && this.reportLoginScreen(pane)) return;
 
-        const interactivePrompt = dialogs.some(d => d.humanOnly && Daemon.dialogMatches(d, pane)) ? null : this.interactivePromptDetector.observe(
+        const interactivePrompt = dialogsOnly || dialogs.some(d => d.humanOnly && Daemon.dialogMatches(d, pane)) ? null : this.interactivePromptDetector.observe(
           pane,
           Date.now(),
           this.instanceStateLastOutputAt,
@@ -5216,7 +5216,7 @@ export class Daemon extends EventEmitter {
           : this.currentActivity;
         const hasPendingWork = this.pendingWork.hasPendingWork();
         if (!hasPendingWork) this.blockingProcessDetector.reset();
-        const blockingProcess = hasPendingWork && !inputBlockedDialog
+        const blockingProcess = !dialogsOnly && hasPendingWork && !inputBlockedDialog
           ? this.blockingProcessDetector.observe(pane, paneActivity, Date.now())
           : null;
         if (blockingProcess) {
@@ -5396,7 +5396,7 @@ export class Daemon extends EventEmitter {
         if (!answersBackedOff && this.dialogAnswers) { this.dialogAnswers = null; this.retireParkedNotice("answer"); }
         this.trackDialogParked(blockingSeen, pane);
         this.trackRemoteCard(blockingSeen, pane, captureMono);
-        if (blockingSeen) return; // held dialog: skip error checks this cycle
+        if (blockingSeen || dialogsOnly) return; // held dialog: skip error checks this cycle (a lightweight instance: always)
 
         this.evaluateErrorPatterns(pane, patterns, readyPattern, Date.now(), busyPattern);
       } catch {
@@ -8967,12 +8967,22 @@ export class Daemon extends EventEmitter {
     if (!this.runtimeMonitorsFrozen) return;
     this.runtimeMonitorsFrozen = false;
     this.roomModelMonitor?.startPolling();
-    this.startHealthCheck();
     if (!this.config.lightweight) {
       this.transcriptMonitor?.startPolling();
       this.guardian?.startWatching();
-      this.startErrorMonitor();
     }
+    this.startPaneMonitors();
+  }
+
+  /**
+   * The pane's pollers, at launch and on wake alike: the health check, the error monitor and the instance-state monitor.
+   * #4761: every instance gets all three. A lightweight instance (a ClassicBot room) once skipped the error monitor, the
+   * only poller that answers runtime dialogs, so its CLI's dialogs were reported as parked and never answered; it now runs
+   * that monitor for its dialogs alone (startErrorMonitor's dialogsOnly).
+   */
+  private startPaneMonitors(): void {
+    this.startHealthCheck();
+    this.startErrorMonitor();
     this.startInstanceStateMonitor();
   }
 

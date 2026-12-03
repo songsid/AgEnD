@@ -756,10 +756,13 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       {
         // Google may sample this after any completed turn. A single numeric
         // hotkey dismisses it; Enter would submit an empty follow-up prompt.
+        // #4761: typed, not pasted. agy's Bubble Tea menus read a bracketed paste as pasted text, not as the key: in the
+        // 1.5.22 rig the settings search dropped a pasted character and took the same one typed (as Grok's hotkeys, #2872).
         pattern: /^\s*\[1\] Good\s+\[2\] Fine\s+\[3\] Bad\s+\[0\] Skip\s*$/m,
         isActive: agyFeedbackSurveyActive,
         blocksDelivery: true,
         keys: ["0"],
+        literalKeys: true,
         description: "Antigravity feedback survey — skip",
       },
       ...agyOnboardingDialogs(),
