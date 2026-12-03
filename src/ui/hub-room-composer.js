@@ -1,3 +1,4 @@
+import { closedChatText } from "./hub-closed-chat-strings.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
 // M-3092 PR 2 (Hub rooms, track U): a room's composer — the Fleet chat's own ComposerInput, its palette (`cmd-palette`)
@@ -291,7 +292,7 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
   const onPaste = (e) => { if (!closed) pasteToAttach(e, attach); };
   const paletteId = `hubMention-${room.id || "room"}`, optId = (o) => `${paletteId}-${o.key}`;
   // M-3117: as the Fleet chat's dock has it — the box, then a failed send, then the line under it (its .composer-row).
-  if (closed) return html`<p class="hub-banner warn" role="status">${hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
+  if (closed) return html`<p class="hub-banner warn" role="status">${detail?.room?.kind === "direct" && detail.room.state === "closed" ? closedChatText("closed") : hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
   // M-4052: no box while the shared agent is paused; why, in its place (the caller's words).
   if (blockedNote) return html`<p class="hub-banner warn hub-share-paused" role="status">${blockedNote}</p>`;
   return html`<div class="composer-box hub-room-composer">

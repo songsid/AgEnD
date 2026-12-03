@@ -1312,11 +1312,12 @@ export function handleSettingsRequest(
   // S3c (S-55): the member's exposures — an admin only (M-3278: over the public link too). GET the list; POST publish or
   // revise (only as a confirmed Settings replay: the confirmation layer intercepts the first request); POST
   // .../<id>/withdraw at once (narrowing needs no confirmation), ok once the restrictive state is saved.
-  if (path === "/api/hub/member/contact-limit-notice" && method === "POST") {
+  if ((path === "/api/hub/member/contact-limit-notice" || path === "/api/hub/member/sharing-policy-notice") && method === "POST") {
     if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }   // M-3278: over the link too
     const api = ctx.hubMemberExposures?.();
-    if (!api?.acknowledgeContactLimitNotice) { json(res, 404, { error: "unavailable" }); return true; }
-    try { api.acknowledgeContactLimitNotice(); json(res, 200, { ok: true }); }
+    const acknowledge = path.endsWith("/sharing-policy-notice") ? api?.acknowledgeSharingPolicyNotice : api?.acknowledgeContactLimitNotice;
+    if (!acknowledge) { json(res, 404, { error: "unavailable" }); return true; }
+    try { acknowledge.call(api); json(res, 200, { ok: true }); }
     catch { json(res, 409, { error: "unsaved" }); }
     return true;
   }

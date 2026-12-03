@@ -3,7 +3,7 @@ import {createPrivateKey,randomBytes,randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {expect,it,vi} from "vitest";
-import {hubRig} from "./helpers/hub-rig.js";
+import {hubRig,publishAgentWithSharingPolicy} from "./helpers/hub-rig.js";
 import {createHubMemberFactory} from "../src/hub/compose/member.js";
 import {MEMBER_COMPONENTS} from "../src/hub/runtime.js";
 import {HUB_OPTIONAL_CAPABILITIES} from "../src/hub/protocol.js";
@@ -38,7 +38,7 @@ it.each([true,false])("M3949 publish a second share mid-session, finish it, then
   service=await create({enabled:true},()=>true);await service.start();
   await vi.waitFor(()=>expect(links).toContain("online"));
   const publish=async(agent:string)=>{
-   const view=api!.publish({agent,dataViewId:"agent",tools:[],expectedRevision:0});
+   const view=publishAgentWithSharingPolicy(api!,agent);
    await vi.waitFor(()=>expect(r.received.some(f=>f.type==="exposure.snapshot"&&f.payload.exposures.some(e=>e.id===view.exposureId))).toBe(true));
    return view.exposureId!;
   };

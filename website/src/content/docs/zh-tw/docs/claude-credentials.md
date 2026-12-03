@@ -25,7 +25,7 @@ description: 選擇 Claude Code 帳號設定檔的登入方式，了解計費，
 <span id="oauth"></span>
 ## 取得 setup-token
 
-在執行 AgEnD 的電腦開啟本機儀表板，驗證管理員身分後，選「**貼上 setup-token → 幫我取得 Token**」。AgEnD 會開啟私密登入工作階段。按「**開啟登入頁面**」，在 Claude 網站登入；若畫面要求，將「**授權碼**」貼回 AgEnD。Token 會直接加密保存，不會顯示出來。流程在 10 分鐘後逾時，可重試或改為貼上 Token。儲存不會發出模型請求。
+在執行 AgEnD 的電腦開啟本機儀表板，驗證管理員身分後，選「**貼上 setup-token → 幫我取得權杖**」。AgEnD 會開啟私密登入工作階段。按「**開啟登入頁面**」，在 Claude 網站登入；若畫面要求，將「**授權碼**」貼回 AgEnD。Token 會直接加密保存，不會顯示出來。流程在 10 分鐘後逾時，可重試或改為貼上 Token。儲存不會發出模型請求。
 
 若要自行取得 Token：
 
@@ -38,7 +38,7 @@ description: 選擇 Claude Code 帳號設定檔的登入方式，了解計費，
 2. 依官方流程登入，私下複製產生的 token。指令會顯示 token，不會替你保存。
 3. 在執行 AgEnD 的電腦開啟**本機儀表板**，以已驗證管理員身分，在 Claude Code 帳號控制項選「**貼上 setup-token**」，貼入並按「**儲存憑證**」。
 
-公開儀表板連結不能保存憑證。不要把 token 傳到聊天或放進截圖。上面的指令是「**幫我取得 Token**」以外的手動方式。請參閱[官方 CLI 說明](https://code.claude.com/docs/en/cli-reference)。
+公開儀表板連結不能保存憑證。不要把 token 傳到聊天或放進截圖。上面的指令是「**幫我取得權杖**」以外的手動方式。請參閱[官方 CLI 說明](https://code.claude.com/docs/en/cli-reference)。
 
 <span id="api"></span>
 ## 取得 API key
