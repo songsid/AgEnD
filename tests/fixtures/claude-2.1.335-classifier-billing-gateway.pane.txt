@@ -1,0 +1,36 @@
+..........................................................
+ ▐▛███▛█   Claude Code v2.1.335
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/workspaces/release-notes-website-desk
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and
+▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ [agend-delivery-id:33469606-56ab-4579-85ef-fe36ad00af29]
+  [from:agend-system] [Hub sharing policy] Someone asked you a question through the AgEnD Hub. You have no Hub sharing
+  policy yet, so it is held on this Fleet and you are not shown it. A question is waiting. Settle a policy with your
+  owner now: load the hub-sharing-policy skill and follow it. If none is saved within 24 hours, the asker is told to
+  ask again later.
+  (message_id: system-notice-33469606-56ab-4579-85ef-fe36ad00af29 | correlation_id:
+  notice:hub-policy-hold:desk:8b13a86c-db43-4114-9735-bdcca9845631)
+
+● Skill(hub-sharing-policy)
+  ⎿  Loaded skill
+
+● Calling agend… (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  We're changing auto mode to no longer charge for classifier requests in Claude Code.
+
+  However, this session isn't eligible because your requests go through 127.0.0.1:18300, which isn't compatible with
+  this update.
+
+  Auto mode works for now, and its classifier requests are billed as before. An upcoming release removes this
+  fallback. In sessions like this one, each checked action will then be asked about or denied.
+
+  To fix it and access the new version of auto mode, ask your gateway to implement:
+  https://code.claude.com/docs/en/auto-mode-classifier-billing
+
+  Enter to continue · Esc to cancel
