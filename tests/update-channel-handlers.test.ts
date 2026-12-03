@@ -418,10 +418,14 @@ describe("M-3964: bare /update answers from a fresh check", () => {
     answer = "AgEnD v2.4.0 is already current.";
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
     expect(sendText).toHaveBeenCalledWith("chat", "AgEnD v2.4.0 is already current.", { threadId: "1" });
+    // M-4120: the current card is already here: no card; a reply to it says so.
+    (answer as unknown) = { kept: "card7" };
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(sendText).toHaveBeenLastCalledWith("chat", expect.stringContaining("The update card is above"), { threadId: "1", replyTo: "card7" });
     // A member: the same refusal as before, no card.
     const member = { ...msg, userId: "someone" };
     expect(await commands.handleGeneralCommand(member)).toBe(true);
-    expect(shown).toHaveLength(2);
+    expect(shown).toHaveLength(3);
     expect(spawned).toEqual([]);
   });
 

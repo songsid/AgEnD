@@ -1777,7 +1777,9 @@ export class TopicCommands {
       // M-3967: the card itself, with its buttons, where it was typed (the fresh check first).
       if (this.ctx.showUpdateCard) {
         const words = await this.ctx.showUpdateCard({ adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) });
-        if (words !== null) await adapter.sendText(chatId, words, { threadId });
+        // M-4120: the card is already here and current: no second card; a reply to it points there.
+        if (words !== null && typeof words === "object") await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, ...(words.kept ? { replyTo: words.kept } : {}) });
+        else if (words !== null) await adapter.sendText(chatId, words, { threadId });
         return;
       }
       const words = this.ctx.describeFreshUpdateOffer ? await this.ctx.describeFreshUpdateOffer() : this.ctx.describeUpdateOffer?.();

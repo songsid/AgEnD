@@ -710,26 +710,33 @@ describe("M-4000: a Discord slash /update's card takes its presses", () => {
     } finally { await f.stop(); }
   }, 15_000);
 
-  it("/update again replaces the card cleanly: the first is retired at (guild, channel) as moved, the new one takes its press", async () => {
+  it("/update again in another channel replaces the card cleanly: the first is retired at (guild, channel) as moved, the new one takes its press (M-4120: in the same channel it is kept)", async () => {
     const { f, press } = await slashCard({ channelId: "800000000000000002" });
     try {
       const retire = vi.mocked(f.fm.retireNonceButtons);
       retire.mockClear();
       let second: any = null;
       const respondButtons = vi.fn(async (_t: string, choices: any[]) => { second = { choices }; return "reply2"; });
-      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: "800000000000000002", userId: "1", respond: vi.fn(), respondButtons }, "discord-main");
+      // M-4120: in the card's own channel the card is kept (no second card; the reply links to it).
+      const same = vi.fn();
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: "800000000000000002", userId: "1", respond: same, respondButtons }, "discord-main");
+      expect(respondButtons).not.toHaveBeenCalled();
+      expect(same).toHaveBeenCalledWith(expect.stringContaining(`/${GUILD}/800000000000000002/reply1`));
+      expect(retire).not.toHaveBeenCalled();
+      // In another channel it moves there.
+      await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: "800000000000000009", userId: "1", respond: vi.fn(), respondButtons }, "discord-main");
       expect(second?.choices).toHaveLength(4);
       const [entry, messageId, text] = retire.mock.calls.at(-1) as [any, string, string];
       expect({ chatId: entry.chatId, threadId: entry.threadId, messageId, text })
         .toEqual({ chatId: GUILD, threadId: "800000000000000002", messageId: "reply1", text: "The update card was posted again where /update was typed." });
-      expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: GUILD, threadId: "800000000000000002", messageId: "reply2" });
+      expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: GUILD, threadId: "800000000000000009", messageId: "reply2" });
       // The first card's button is spent; the second card's is accepted.
       const old = press("when-idle");
       expect(await old.run).toBe(true);
       expect(old.ack).toHaveBeenCalledWith(expect.stringContaining("expired"));
       const ack = vi.fn();
       const id = second.choices.find((c: any) => c.id.endsWith(":when-idle")).id as string;
-      expect(await f.fm.handleUpdateCardCallback({ callbackData: id, userId: "1", username: "Example owner", chatId: GUILD, threadId: "800000000000000002", messageId: "reply2", ack }, "discord-main", f.fm.adapters.get("discord-main"))).toBe(true);
+      expect(await f.fm.handleUpdateCardCallback({ callbackData: id, userId: "1", username: "Example owner", chatId: GUILD, threadId: "800000000000000009", messageId: "reply2", ack }, "discord-main", f.fm.adapters.get("discord-main"))).toBe(true);
       expect(ack).not.toHaveBeenCalledWith(expect.stringContaining("does not match"));
       await vi.waitFor(() => expect(f.fm.updateOfferView()?.state).toBe("waiting-idle"));
     } finally { await f.stop(); }
