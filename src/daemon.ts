@@ -5780,6 +5780,7 @@ export class Daemon extends EventEmitter {
     this.deliveryEpoch = fleetEpoch === undefined
       ? this.deliveryEpoch + 1
       : Math.max(this.deliveryEpoch, fleetEpoch);
+    this.hubContactAdmissions?.clear();
     this.cancelCapacityNudge("the user cancelled");
     this.publishWorkingState("cancelled");
     this.logger.info({ deliveryEpoch: this.deliveryEpoch }, "Pending delivery queue cleared by user cancel");

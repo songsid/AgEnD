@@ -245,3 +245,27 @@ describe("asynchronous durable window admission (M-4126)", () => {
     expect(count).toBe(previous);
   }));
 });
+
+
+it("a failed removal preserves the confirmed restriction until a durable retry", withDir(async dir => {
+  const file = join(dir, "w.json");
+  let fail = false;
+  const windows = new HubContactWindows(file, () => 0, async fd => {
+    if (fail && (await fd.stat()).isFile()) throw Error("injected fsync failure");
+    await fd.sync();
+  });
+  const permit = await windows.begin("worker", "hub-one");
+  expect(permit()).toBe(true);
+  fail = true;
+  const closing = windows.answered("worker", "hub-one");
+  expect(windows.restricted("worker")).toBe(true);
+  await expect(closing).rejects.toThrow("injected fsync failure");
+  expect(windows.restricted("worker")).toBe(true);
+  expect(permit()).toBe(false); // the previous restriction still holds, but the window cannot admit more input
+  expect(new HubContactWindows(file, () => 0).restricted("worker")).toBe(true);
+  await expect(windows.begin("worker", "hub-two")).rejects.toThrow("injected fsync failure");
+  expect(new HubContactWindows(file, () => 0).restrictingQuestion("worker")).toBe("hub-one");
+  fail = false;
+  await windows.closeAgent("worker");
+  expect(windows.restricted("worker")).toBe(false);
+}));
