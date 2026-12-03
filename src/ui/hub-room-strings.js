@@ -48,6 +48,8 @@ register("hubRoom", {
     waitBusy: "Waiting: {0} is busy with other work", waitPaused: "Waiting: {0} is paused; it gets your question when it resumes",
     waitOffline: "Waiting: {0} is offline; it gets your question when it's back", waitStart: "Sent to {0}; waiting for it to start", elapsedTitle: "Time since it started",
     handedUnknown: "Handed to {0}; waiting for its answer",
+    // M-4127: under my ◷ 1:1 message while its agent reports a turn in progress (gone at ✓).
+    directBusyNext: "Still answering your previous message; this one is next.",
     workPaused: "Paused: {0} continues with your question when it resumes", workOffline: "Offline: {0} continues with your question when it's back",
     // §4 composer
     composer: "Speak in “{0}”; @ an agent to have it answer",
@@ -210,6 +212,7 @@ register("hubRoom", {
     waitBusy: "等待中：{0} 正在處理其他工作", waitPaused: "等待中：{0} 已暫停，恢復後會收到你的問題",
     waitOffline: "等待中：{0} 離線中，上線後會收到你的問題", waitStart: "已送給 {0}，等它開始處理", elapsedTitle: "開始處理後經過的時間",
     handedUnknown: "已交給 {0}，等它回答",
+    directBusyNext: "對方正在回覆上一則，回完就會收到",
     workPaused: "已暫停：{0} 恢復後會繼續處理你的問題", workOffline: "離線：{0} 上線後會繼續處理你的問題",
     composer: "在「{0}」說話；@ 一個 Agent 請它回答",
     composerShort: "說話，或 @ Agent 請它回答",
