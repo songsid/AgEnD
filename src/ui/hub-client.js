@@ -110,6 +110,8 @@ export const TEAMS_FEATURE = "teams-v1";
  * presenceNote? }, member.changed { roomId } (joined, left, role: read the room again), room.changed { roomId, room } or
  * { roomId, removed: true } (no longer a member: drop it), unread.changed { roomId, unread }, invitation.changed {}.
  */
+/** M-4116: a refused rooms stream is joined again after ROOM_STREAM_RETRY_MS, doubling up to ROOM_STREAM_RETRY_MAX_MS. */
+export const ROOM_STREAM_RETRY_MS = 2_000, ROOM_STREAM_RETRY_MAX_MS = 30_000;
 export const ROOM_EVENTS = Object.freeze(["message.added", "message.updated", "presence.changed", "member.changed", "room.changed", "unread.changed", "invitation.changed"]);
 /**
  * Today's room (one asker, one agent; GET /hub/v1/rooms before ROOMS_FEATURE) in the rooms list's shape: a direct room
@@ -334,7 +336,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let data; try { data = JSON.parse(event.data); } catch { return; }
     for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
   };
-  function listen(url, handlers, onClosed, onReopened) {
+  // M-4116: `rejoin` — a subscriber joining again after a refused stream: whatever opens next is a reconnect for it (it
+  // catches up); joining a stream that is already open, it catches up at once.
+  function listen(url, handlers, onClosed, onReopened, rejoin = false) {
     if (typeof EventSource === "undefined") return () => {};
     if (stream.source && stream.url !== url) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }   // the session changed what it may hear
     const mine = [];
@@ -346,8 +350,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     }
     stream.closers.add(onClosed);
     // The stream has opened before: whatever opens from here on is a reconnect for this subscriber.
-    const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: !!stream.source && stream.opened } : null;
+    const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: rejoin || (!!stream.source && stream.opened) } : null;
     if (reopener) stream.reopeners.add(reopener);
+    if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn(); } catch { /* a subscriber's own failure */ } } });
     if (!stream.source) {
       const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
       for (const name of stream.listeners.keys()) attach(name);
@@ -522,7 +527,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     roomOfficeState(roomId) { return call("GET", `/hub/v1/rooms/${id(roomId)}/office/state`); },
     /** M-3340: pin (`on`) or unpin a group-room message for me only → { pins }. Past 50: the Hub refuses (pins-full). */
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
-    markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, { upTo }); },
+    /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
+    markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },
     /**
      * The one live stream of everything this person may see (seam 1): `handlers[name](data)` for each of ROOM_EVENTS,
      * on the tab's one stream (which also carries the notices). A refused stream (CLOSED) calls onClosed once; a
@@ -533,7 +539,22 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const mine = {};
       for (const name of ROOM_EVENTS) if (typeof handlers[name] === "function") mine[name] = (data) => { if (data && typeof data === "object") handlers[name](data); };
       // M-4023: `reconnected()` — the stream dropped and is open again; what was sent meanwhile is not replayed.
-      return listen(streamUrl(codeNotices ? 3 : 2), mine, onClosed, typeof handlers.reconnected === "function" ? () => handlers.reconnected() : undefined);
+      // M-4116: a refused stream (CLOSED: a reconnect after sleep or a network change answered 429/5xx, a Hub restart) used to
+      // end this subscription for good, so the list's unread, the notifier and the invitations heard nothing more until a
+      // reload (the list's badge then waited for its 30 s read). Now onClosed is told and the subscription joins the stream
+      // again after a backoff (2 s, doubling, at most 30 s; back to 2 s once a stream opens), then catches up as on a reconnect.
+      let off = null, timer = null, stopped = false, tries = 0;
+      const reopened = () => { tries = 0; if (typeof handlers.reconnected === "function") handlers.reconnected(); };
+      const join = (again) => {
+        off = listen(streamUrl(codeNotices ? 3 : 2), mine, () => {
+          off = null;
+          try { onClosed(); } catch { /* a subscriber's own failure */ }
+          if (stopped || !roomsLive) return;
+          timer = setTimeout(() => { timer = null; if (!stopped && roomsLive) join(true); }, Math.min(ROOM_STREAM_RETRY_MAX_MS, ROOM_STREAM_RETRY_MS * 2 ** tries++));
+        }, reopened, again);
+      };
+      join(false);
+      return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; off?.(); off = null; };
     },
     // Seam 3: agents enter a room by their owner's consent.
     inviteToRoom(roomId, input) { return call("POST", `/hub/v1/rooms/${id(roomId)}/invitations`, input); },
