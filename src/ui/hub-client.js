@@ -332,9 +332,19 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
   const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
+  const notify = (name, data) => {
+    for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
+  };
+  const attachFor = (name) => {
+    attach(name);
+    if (name === "unread.changed") attach("message.added");
+  };
   const dispatch = (name) => (event) => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
-    for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
+    notify(name, data);
+    if (name === "message.added" && Number.isSafeInteger(data?.unread) && data.unread >= 0 && typeof data.roomId === "string") {
+      notify("unread.changed", { roomId: data.roomId, unread: data.unread });
+    }
   };
   // M-4116: `rejoin` — a subscriber joining again after a refused stream: whatever opens next is a reconnect for it (it
   // catches up); joining a stream that is already open, it catches up at once.
@@ -345,7 +355,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     for (const [name, fn] of Object.entries(handlers)) {
       if (typeof fn !== "function") continue;
       if (!stream.listeners.has(name)) stream.listeners.set(name, new Set());
-      attach(name);
+      attachFor(name);
       stream.listeners.get(name).add(fn); mine.push([name, fn]);
     }
     stream.closers.add(onClosed);
@@ -355,7 +365,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn(); } catch { /* a subscriber's own failure */ } } });
     if (!stream.source) {
       const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
-      for (const name of stream.listeners.keys()) attach(name);
+      for (const name of stream.listeners.keys()) attachFor(name);
       source.addEventListener("open", () => {
         if (stream.source !== source) return;
         stream.opened = true;
@@ -379,7 +389,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     };
   }
   const noticeVersion = (version) => version === 3 && codeNotices ? 3 : 2;
-  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
+  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}&postUnread=1` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
   return {
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */

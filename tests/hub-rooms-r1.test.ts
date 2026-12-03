@@ -113,6 +113,80 @@ it("emits named events only to current members, including a removal marker and n
   } finally { clearTimeout(timer); stopB.abort(); stopC.abort(); }
 });
 
+it("sends a single combined post to opted-in listeners and the original two frames to older clients", async () => {
+  const w = await world(), stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 4000);
+  const open = async (cookie: string, query = "") => {
+    const response = await fetch(`${r!.base}/hub/v1/rooms/events${query}`, { headers: { Cookie: cookie }, signal: stop.signal });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader(), decoder = new TextDecoder();
+    let wire = "";
+    return async (marker: string) => {
+      while (!wire.includes(marker)) {
+        const chunk = await reader.read();
+        if (chunk.done) throw Error("stream ended");
+        wire += decoder.decode(chunk.value, { stream: true });
+      }
+      return wire;
+    };
+  };
+  try {
+    const own = await open(w.a.cookie, "?postUnread=1"), peer = await open(w.b.cookie, "?postUnread=1");
+    const legacy = await open(w.admin.cookie);
+    const post = await r!.call(w.a, "POST", `/hub/v1/rooms/${w.id}/messages`, { text: "combined post", idempotencyKey: randomUUID() });
+    expect(post.status).toBe(200);
+    expect(await own('"unread":0')).toContain('"text":"combined post"');
+    expect(await peer('"unread":1')).toContain('"text":"combined post"');
+    expect(await legacy('"unread":1')).toMatch(/event: message\.added\ndata: [^\n]*"text":"combined post"[^\n]*\n\nevent: unread\.changed/);
+    expect((await r!.call(w.b, "POST", `/hub/v1/rooms/${w.id}/read`, {})).status).toBe(200);
+    expect((await peer('"unread":0')).match(/event: unread\.changed/g)).toHaveLength(1);
+  } finally { clearTimeout(deadline); stop.abort(); }
+});
+
+it("rechecks a viewer's room membership after a held eligibility read during a burst", async () => {
+  const w = await world(), stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 4000);
+  const detail = (await r!.call(w.b, "GET", `/hub/v1/rooms/${w.id}`)).json;
+  const barrier = await r!.call(w.admin, "POST", "/hub/v1/rooms", { name: "Other room", people: [personKeyString(w.bob)] });
+  const eligibility = r!.directory.checkEligibility.bind(r!.directory);
+  let entered!: () => void, release!: () => void;
+  const checking = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const post = (roomId: string, text: string) => r!.call(w.admin, "POST", `/hub/v1/rooms/${roomId}/messages`, { text, idempotencyKey: randomUUID() });
+  const open = async (cookie: string) => {
+    const response = await fetch(`${r!.base}/hub/v1/rooms/events?postUnread=1`, { headers: { Cookie: cookie }, signal: stop.signal });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    return async (needle: string) => {
+      let text = "";
+      while (!text.includes(needle)) {
+        const chunk = await reader.read();
+        if (chunk.done) throw Error("stream ended");
+        text += new TextDecoder().decode(chunk.value);
+      }
+      return text;
+    };
+  };
+  try {
+    const removed = await open(w.b.cookie), member = await open(w.a.cookie);
+    r!.directory.checkEligibility = async key => {
+      if (key.objectId === w.bob.objectId) { entered(); await held; }
+      return eligibility(key);
+    };
+    const first = post(w.id, "private queued one");
+    await Promise.race([checking, new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(Error("eligibility never started")), { once: true }))]);
+    const pre = await Promise.all([first, post(w.id, "private queued two"), post(w.id, "private queued three")]);
+    expect(pre.map(result => result.status)).toEqual([200, 200, 200]);
+    expect((await r!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.id}/members/${detail.me.id}`)).status).toBe(200);
+    expect((await post(w.id, "private after removal")).status).toBe(200);
+    expect((await post(barrier.json.room.id, "final other room marker")).status).toBe(200);
+    release();
+    const wire = await removed("final other room marker");
+    expect(wire).toContain('"removed":true');
+    expect(wire).not.toContain("private ");
+    expect(wire.split("\n").filter(line => line.includes(w.id))).toHaveLength(1);
+    expect(await member("private after removal")).toContain("private queued one");
+  } finally { release(); clearTimeout(deadline); stop.abort(); }
+});
+
 it("retains room membership, history and unread across an HTTP remount", async () => {
   const w = await world();
   const posted = await r!.call(w.a, "POST", `/hub/v1/rooms/${w.id}/messages`, { text: "retained", idempotencyKey: randomUUID() });

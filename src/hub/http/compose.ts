@@ -915,6 +915,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "GET") throw new HttpError(405, "method");
       const streamSession = signedIn(), streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
       const requestedNotices = query.get("notices"), notices = deps.pairingNotices;
+      const postUnread = query.get("postUnread") === "1";
       const noticeVersion = requestedNotices === "3" && deps.companyJoin ? 3 : requestedNotices === "2" || requestedNotices === "3" ? 2 : null;
       const initialNotices = notices && noticeVersion ? await guard(() => notices.forSession(ctx, noticeVersion)) : null;
       if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
@@ -928,10 +929,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
       // as its projection starts, so a change made during a projection is always read again.
       const waiting = new Set<string>();
-      const off = groupRooms.subscribe(event => {
+      const off = groupRooms.subscribe(streamPerson, (event, unread) => {
         if (ended) return;
-        if (event.audiencePerson && event.audiencePerson !== streamPerson) return;
-        if (!event.audiencePerson && !groupRooms.interested(streamPerson, event)) return;
         const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
         if (key !== null && waiting.has(key)) return;
         if (++queued > 64) { close(); return; }
@@ -970,7 +969,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                     data = message ? { roomId: event.roomId, message } : null;
                   }
                 }
-              } else data = await groupRooms.event(ctx, event);
+              } else data = await groupRooms.event(ctx, event, unread);
               break;
             } catch (error) {
               if (!(error instanceof HubProtocolError) || error.code !== "backpressure" || attempt >= 3) throw error;
@@ -979,7 +978,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             }
           }
           if (ended || !live() || !ctx.isCurrent?.()) return close();
-          if (data && !res.write(`event: ${event.type}\ndata: ${JSON.stringify(data)}\n\n`)) close();
+          if (!data) return;
+          const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
+          let payload: string;
+          if (event.includeUnread && (!data.message || !postUnread)) {
+            const { unread, ...messageData } = data;
+            const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
+            payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
+          } else payload = frame(event.type, data);
+          if (!res.write(payload)) close();
           } finally { finishTiming?.(); }
         }).catch(close).finally(() => { queued--; });
       });
