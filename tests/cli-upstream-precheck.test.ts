@@ -243,6 +243,39 @@ describe("precheck.py's verdict", () => {
     expect(r.verdict).toBe("PRECHECK: MAJOR");
     expect(r.out).toMatch(/\[[a-z,-]*trust[a-z,-]*\] "Do you want to share this folder with everyone\?"/);
   });
+  // M-4125: claude 2.1.335's bundled release notes hold "- [VSCode] Fixed the usage limit banner …" as JS text; the sentence
+  // is a note, and its line break is the backslash-n escape a minified string holds.
+  const NOTE = "- [VSCode] Fixed the usage limit banner in the new look still saying the limit was hit after it had reset, and added a note";
+  it("M-4125: a sentence on a bundled CHANGELOG bullet is a release note, not a prompt: NONE", () => {
+    expect(pair(OLD.replace("head", `head\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: the same bullet after a real newline is a note too: NONE", () => {
+    expect(pair(OLD.replace("head", `head\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: a question on its own line after a bullet is still a new prompt: MAJOR", () => {
+    const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the trust folder notice${pad(4)}Do you want to share this folder with everyone?${pad(4)}`));
+    expect([r.verdict, /Do you want to share this folder with everyone/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("M-4125: a usage-limit question that is no bullet is still a new prompt: MAJOR", () => {
+    expect(pair(OLD.replace("head", `head${pad(4)}Usage limit reached, do you want to wait for it to reset?${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
+  });
+  it("M-4125: the real 2.1.335 excerpt (backslash-n bullets in the bundled notes) is a release note: NONE", () => {
+    const real = "\\n- [VSCode] Fixed the Learn Claude Code checklist asking people in Auto mode to switch to Edit automatically, and renamed that step\\n- [VSCode] Fixed the usage limit banner in the new look still saying the limit was hit after it had reset, and added a note to its warning when usage credits are on\\n- [VSCode] Improved how failures show in the new look: failed slash commands";
+    expect(pair(OLD.replace("head", `head${real}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: the same bullet in UTF-16 text (after a real newline) is a note too: NONE", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: a question on its own UTF-16 line after a bullet is still a new prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from("\n- [VSCode] Fixed the trust folder notice\nDo you want to share this folder with everyone?", "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
+    expect([r.verdict, /Do you want to share this folder with everyone/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
   it("a new prompt-like string far from every known literal: MINOR", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);
     expect([r.verdict, /away from known literals/.test(r.out)]).toEqual(["PRECHECK: MINOR", true]);

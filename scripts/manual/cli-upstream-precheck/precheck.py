@@ -74,6 +74,12 @@ CUT_RE = re.compile(r"[\x00-\x1f\x7f�].*", re.S)
 BUN_HEADER = b"\x00\x00\x80"
 # Markdown emphasis: a hint for the auditor that a string may be embedded documentation — never an exemption.
 MARKDOWN_RE = re.compile(r"\*\*")
+# Bundled CHANGELOG text (M-4125): claude 2.1.335 embeds its release notes as JS strings, one bullet per backslash-n
+# escape ("…\n- [VSCode] Fixed the usage limit banner …"). A prompt-like sentence on such a bullet line is a release
+# note, not a dialog. Only the bullet's own line counts: a quote, a control character or a line break ends it.
+CHANGELOG_BULLET_RE = re.compile(r"- \[[A-Za-z][A-Za-z0-9 ._/+-]{0,30}\] (?:Fixed|Added|Improved|Changed|Removed|Reverted|Updated|Renamed|Restored|Stopped|Made)\b[^\x00-\x1f\"'`\\]*\Z")
+LINE_BREAK_RE = re.compile(r"\\n|[\x00-\x1f]")     # a line break: a newline, or the backslash-n escape a minified string holds
+CHANGELOG_WINDOW = 400                             # bytes before a prompt-like string searched for its bullet
 
 
 class Incomplete(Exception):
@@ -270,10 +276,21 @@ def forms(text):
     return out
 
 
+def is_changelog_line(before):
+    """True when `before`, the text from the last line break up to a prompt-like string, reads as a bundled changelog
+    bullet, "- [Surface] Fixed …" (M-4125). `before` holds at most CHANGELOG_WINDOW characters of decoded text."""
+    breaks = list(LINE_BREAK_RE.finditer(before))
+    line = before[breaks[-1].end():] if breaks else before
+    return CHANGELOG_BULLET_RE.search(line) is not None
+
+
 def prompt_matches(data):
     """(start, end, raw bytes) of every prompt-like string, in UTF-8 and in UTF-16LE text; start and end are byte
-    offsets in `data` (for UTF-16, of the code units themselves)."""
+    offsets in `data` (for UTF-16, of the code units themselves). A sentence on a bundled CHANGELOG bullet is no prompt
+    and is skipped (M-4125)."""
     for m in PROMPT_RE.finditer(data):
+        if is_changelog_line(data[max(0, m.start() - CHANGELOG_WINDOW):m.start()].decode("utf-8", "replace")):
+            continue
         raw = m.group(0)
         if data[m.end():m.end() + 3] == BUN_HEADER and len(raw) > 1:
             raw = raw[:-1]                 # the next entry's length byte, not part of the string
@@ -284,6 +301,8 @@ def prompt_matches(data):
         for m in PROMPT_RE.finditer(u8):
             c0 = len(u8[:m.start()].decode("utf-8", "ignore"))
             c1 = len(u8[:m.end()].decode("utf-8", "ignore"))
+            if is_changelog_line(text[max(0, c0 - CHANGELOG_WINDOW):c0]):
+                continue
             yield run.start() + len(text[:c0].encode("utf-16-le")), run.start() + len(text[:c1].encode("utf-16-le")), m.group(0)
 
 

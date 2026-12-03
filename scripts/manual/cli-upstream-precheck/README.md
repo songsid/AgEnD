@@ -80,9 +80,10 @@ Links inside a directory or archive are listed as notes and not followed.
 
 - **Compressed or encoded text** inside a native binary is not decoded. Gzip files and archive members are. A CLI whose text is hidden this way shows up as the coverage MAJOR above, never as a silent NONE.
 - **Text forms counted:** each literal as UTF-8, as UTF-16LE (some JS engines store strings that way) and in its JSON-escaped form (minified bundles).
-- **Prompt-like strings** are found in UTF-8 and in UTF-16LE text (including non-ASCII characters between ASCII ones), each placed by its real byte span. They are compared whole; only two differences are not compared, each proven by the bytes:
+- **Prompt-like strings** are found in UTF-8 and in UTF-16LE text (including non-ASCII characters between ASCII ones), each placed by its real byte span. They are compared whole; only three differences are not compared, each proven by the bytes:
   - minified names inside `${…}` (renamed by every build);
-  - a Bun/JSC string table's next-entry length byte when it is printable (the bytes after it are `00 00 80`).
+  - a Bun/JSC string table's next-entry length byte when it is printable (the bytes after it are `00 00 80`);
+  - a sentence on a bundled CHANGELOG bullet, `- [Surface] Fixed …` (or Added, Improved, …), when the bullet's line starts after a real newline or the backslash-n escape a minified string holds, and no quote, backslash or control character comes between the bullet and the sentence (M-4125: claude 2.1.335's release notes). Only the bullet's own line counts.
 
   Nothing else is cut or excused: `connect to OpenAI?` → `connect to GitHub?` beside a detector literal is MAJOR; so is a string in markdown `**bold**`, or an old prompt beside a different neighbour in a native binary (hinted, not excused).
 - **Known false alarms (MAJOR on purpose, for the auditor to dismiss):** a short detector literal found inside the new string itself (`r retry` in "…or retry…"); an old string whose neighbour in a native binary changed with no boundary between them (`…usage response` + `process…`); text the binary embeds for the model or as docs. Each is printed with its bytes' place and nearby literals, so dismissing one takes a minute.
