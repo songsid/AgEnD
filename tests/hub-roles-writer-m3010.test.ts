@@ -385,3 +385,44 @@ it("M3259 configured root can raise an upgraded own-group Fleet limit from1to2",
  const next=mergeRoleAllowedList(w.saved(),shortcut,w.root),preview=await w.writer.previewAllowedList(next,ctx);expect(preview).toMatchObject({ok:true});if(!preview.ok)throw Error(preview.code);
  expect(await w.writer.applyAllowedList(next,preview.previewDigest,ctx)).toMatchObject({ok:true});expect(projectRoleAllowedList(w.saved()).groups[0]!.maxFleets).toBe(2);
 });
+
+it.each(["person", "group"] as const)("only the configured admin can widen Member permissions through an existing own %s assignment", async subjectKind => {
+  const w = await fixture();
+  const assignMember = (id: string, who: PersonKey): HubRoleAssignment => ({
+    ...a(id, who),
+    subject: subjectKind === "group" ? { kind: "group", group: w.group, dn: "CN=Members" } : { kind: "person", person: who },
+  });
+  const before = w.saved();
+  before.assignments.push(assignMember("root-member", w.root));
+  if (subjectKind === "person") before.assignments.push(assignMember("delegated-member", w.actor));
+  else for (const who of [w.root, w.actor]) w.memberships.set(who.objectId, [w.group.objectId]);
+  w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(before));
+  const next = w.saved();
+  next.roles.find(role => role.id === BUILTIN_ROLE_IDS.member)!.permissions.push("rooms.create");
+
+  expect(await w.writer.preview(next, w.browser.ctx)).toEqual({ ok: false, code: "self-target" });
+  expect(w.saved()).toEqual(before);
+  const { ctx } = await w.context(w.root);
+  expect(await w.apply(next, ctx)).toMatchObject({ ok: true, revision: 2 });
+  expect(w.saved().roles.find(role => role.id === BUILTIN_ROLE_IDS.member)!.permissions).toContain("rooms.create");
+  expect(w.saved().assignments).toEqual(expect.arrayContaining(before.assignments));
+});
+
+it("refuses a configured administrator's role edit bundled with a widening of their own group assignment", async () => {
+  const w = await fixture();
+  w.memberships.set(w.root.objectId, [w.group.objectId]);
+  const before = w.saved();
+  before.assignments.push({
+    ...a("root-group", w.root),
+    subject: { kind: "group", group: w.group, dn: "CN=Members" },
+    maxFleets: 1,
+  });
+  w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(before));
+  const next = w.saved();
+  next.roles.find(role => role.id === BUILTIN_ROLE_IDS.member)!.permissions.push("rooms.create");
+  next.assignments.find(assignment => assignment.id === "root-group")!.maxFleets = 2;
+
+  const { ctx } = await w.context(w.root);
+  expect(await w.writer.preview(next, ctx)).toEqual({ ok: false, code: "self-target" });
+  expect(w.saved()).toEqual(before);
+});
