@@ -42,10 +42,15 @@ const validPairing = p => !!p && states.has(p.state) && (p.state === "unpaired" 
   || p.state === "pending" && endpoint(p.memberOrigin) && /^[a-f0-9]{64}$/i.test(p.fingerprint?.digest || "") && Number.isFinite(p.expiresAt)
   || p.state === "paired" && endpoint(p.hub?.memberOrigin) && endpoint(p.hub?.webOrigin) && /^[a-f0-9]{64}$/i.test(p.hub?.fingerprint?.digest || "") && ["online", "offline"].includes(p.link));
 const safeOrigin = p => { try { const value = p?.hub?.webOrigin, u = new URL(value); return u.protocol === "https:" && u.origin === value ? u.origin + "/ui/hub" : null; } catch { return null; } };
+function ModuleLoadFailure() {
+  return html`<${ErrorState} retryLabel=${t("app.reloadPage")} onRetry=${() => location.reload()} />`;
+}
+
 export function HubConnectionSettings({ onMode } = {}) {
   const [pilotRevision, setPilotRevision] = useState(0);
   // M-3278 (decision 7933bf90): over the public link too, for its admin session (the server refuses anyone else).
   const [view, setView] = useState(null), [error, setFailureCode] = useState(""), [busy, setBusy] = useState(false), [fallback, setFallback] = useState(typeof legacy.markMember !== "function");
+  // null is still loading. A rejected module can be cached until the page is reloaded.
   const [Company, setCompany] = useState(null), [Connect, setConnect] = useState(null), [pending, setPending] = useState(null);
   // M-2921 (spec 1.1 / 1.3): the company-join record of this connection (its address, label, Hub name, owner), the
   // pairing code handed over from the one input, and the held card's reconnect / remove.
@@ -78,14 +83,14 @@ export function HubConnectionSettings({ onMode } = {}) {
     let live = true;
     if ((view?.pairing?.state === "unpaired" || joinWait) && !fallback) import("./settings-hub-company-join.js").then(m => {
       if (!live) return; if (m.companyJoinEmbedV1 !== true) { setFallback(true); return; } setCompany(() => m.CompanyJoinSettings);
-    }, () => { if (live) setFailureCode("unavailable"); });
+    }, () => { if (live) setCompany(false); });
     return () => { live = false; };
   }, [view?.pairing?.state, fallback]);
   useEffect(() => {
     let live = true;
     if (view?.enabled && !fallback) import("./settings-hub.js").then(m => {
       if (!live) return; if (m.hubConnectEmbedV1 !== true) { setFallback(true); return; } setConnect(() => m.HubConnectCard);
-    }, () => { if (live) setFailureCode("unavailable"); });
+    }, () => { if (live) setConnect(false); });
     return () => { live = false; };
   }, [view?.enabled, fallback]);
   useEffect(() => {
@@ -145,7 +150,7 @@ export function HubConnectionSettings({ onMode } = {}) {
   const status = paused ? "paused" : online ? "connected" : paired ? "connecting" : bound ? "attention" : "unconnected";
   const mode = !view ? "unknown" : paused ? "paused" : online ? "connected" : paired ? "connecting" : "unconnected";
   const connected = Connect ? html`<${Connect} embedded=${true} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect") }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
-    : html`<${Skeleton} variant="form" lines=${3} />`;
+    : Connect === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`;
   const hubName = display?.hubName || p?.hub?.name || p?.hub?.webOrigin || display?.webOrigin || p?.memberOrigin || "";
   const reconnectable = p?.state === "held" && ["revoked", "rejected", "refused", "expired", "disconnected"].includes(p.hold) && !!p.binding;
   const removable = (paired || p?.state === "held") && !!p.binding && !!(display?.webOrigin || p.hub?.webOrigin);
@@ -168,7 +173,7 @@ export function HubConnectionSettings({ onMode } = {}) {
           ${reconnectable && p.hold === "revoked" && j1("revokedHint") !== "joinOne.revokedHint" ? html`<p class="note hub-revoked-hint">${j1("revokedHint")}</p>` : null}
           ${reconnectable || removable ? html`<div class="field-row">${reconnectable ? display ? html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${() => card("reconnect")}>${j1("reconnect")}</button>`
             : html`<button type="button" class="btn btn-primary" onClick=${() => setManualOpen(true)}>${j1("reconnect")}</button>` : null}${removeLink}</div>${removeAsk}` : null}</div>` : null}
-      ${p.state === "unpaired" || joinWait ? Company ? html`<${Company} embedded=${true} memberEnabled=${view.enabled} onSaved=${read} pilotRevision=${pilotRevision} onPairingCode=${v => { setPrefill(v); setManualOpen(true); }} onOffer=${setCompanyOffered} />` : html`<${Skeleton} variant="form" lines=${3} />`
+      ${p.state === "unpaired" || joinWait ? Company ? html`<${Company} embedded=${true} memberEnabled=${view.enabled} onSaved=${read} pilotRevision=${pilotRevision} onPairingCode=${v => { setPrefill(v); setManualOpen(true); }} onOffer=${setCompanyOffered} />` : Company === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`
         : p.state === "held" && display ? null : view.enabled ? connected : html`<p class="note">${hc("attention")}</p>`}
       ${p.state === "unpaired" && companyOffered ? null : html`<details class="s-ui-disclosure hub-connection-manual" open=${manualOpen} onToggle=${e => setManualOpen(e.target.open)}><summary>${p.state === "unpaired" ? j1("other") : hc("advanced")}</summary><div class="s-disclosure-body form"><p class="note">${hc("manualHint")}</p>
         <label class="check"><input id="hubMemberEnabled" class="s-ui-toggle" type="checkbox" role="switch" checked=${view.enabled} disabled=${busy || !!error} onChange=${e => change(e.target.checked)} /><span>${hc("enabled")}</span></label>
