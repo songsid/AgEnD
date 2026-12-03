@@ -93,9 +93,10 @@ describe("M-4129 stylesheet", () => {
       ".hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }",
       ".hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }",
     ]) expect(css).toContain(rule);
-    // Desktop sizes apply to a fine or absent pointer (a headless browser has none); a touch screen keeps the fingertip size.
-    expect(css).not.toContain("(pointer: fine)");
-    expect(css.match(/@media \(min-width: 900px\) and \(not \(pointer: coarse\)\)/g)?.length).toBeGreaterThanOrEqual(3);
+    // Desktop sizes use the app's one desk query (M-3254): it includes a pointer of none, which a headless browser reports.
+    const desk = "@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {";
+    expect(css.split(desk).length - 1).toBeGreaterThanOrEqual(4);
+    expect(css).not.toContain("(not (pointer: coarse))");
     // One button size on these pages: a small button is drawn full size; a desktop gives it the full height too.
     expect(css).toContain(".hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }");
   });

@@ -214,7 +214,7 @@
 /* A button never stretches across its card (a column flexbox stretches its items): it keeps its own width, at the start. */
 :where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }
 /* Desktop controls keep the dashboard's sizes; the fingertip size (--tap) stays for phones and touch screens. */
-@media (min-width: 900px) and (not (pointer: coarse)) {
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
   .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }   /* beats the lazy sheets' own rule, loaded after this one */
   .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"]), .hub-admin-col .hub-team-editor :is(input, select) { min-height: 40px; min-width: 0; }
   .hub-admin-col .hub-ai-apps :is(.check, summary) { min-height: 0; }
@@ -238,7 +238,7 @@
 .hub-admin-col .hub-ov-split > .hub-ov-stack > :last-child { flex: 1 1 auto; }
 /* Roles: each role's Assign at the row's end on a desktop. The first-admin notice keeps its button beside the words, or under
    them on a phone, at its own height (it stretched to the words' three lines, an oval). */
-@media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .hub-role-list td:last-child { text-align: end; } }
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-admin-col .hub-role-list td:last-child { text-align: end; } }
 .hub-admin-col .hub-role-root-notice { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); }
 .hub-admin-col .hub-role-root-notice > p { margin: 0; flex: 1 1 16em; min-width: 0; }
 .hub-admin-col .hub-role-root-notice > .btn { flex: none; }
@@ -273,7 +273,7 @@
 /* A phone's tab row: a short fade at its end says it scrolls (a cut glyph read as a bug), and the current tab is brought in
    clear of the fade. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  .hub-admin-tabs { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--s-6)); mask-image: linear-gradient(to left, transparent, #000 var(--s-6)); scroll-padding-inline: var(--s-6); }
+  .hub-admin-tabs { -webkit-mask-image: linear-gradient(to left, transparent, currentColor var(--s-6)); mask-image: linear-gradient(to left, transparent, currentColor var(--s-6)); scroll-padding-inline: var(--s-6); }
   .hub-admin-tabs::after { content: ""; flex: 0 0 var(--s-3); }
 }
 /* Scrolled along, the row fades at its start too, so a tab cut at the left edge reads the same way (where the browser can
@@ -282,8 +282,8 @@
 @keyframes hub-tabs-start { from { --hub-tabs-start: 0px; } 5%, to { --hub-tabs-start: 24px; } }
 @supports (animation-timeline: scroll()) {
   @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-    .hub-admin-tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--hub-tabs-start), #000 calc(100% - var(--s-6)), transparent);
-      mask-image: linear-gradient(to right, transparent, #000 var(--hub-tabs-start), #000 calc(100% - var(--s-6)), transparent);
+    .hub-admin-tabs { -webkit-mask-image: linear-gradient(to right, transparent, currentColor var(--hub-tabs-start), currentColor calc(100% - var(--s-6)), transparent);
+      mask-image: linear-gradient(to right, transparent, currentColor var(--hub-tabs-start), currentColor calc(100% - var(--s-6)), transparent);
       animation: hub-tabs-start linear both; animation-timeline: scroll(self inline); }
   }
 }
@@ -310,7 +310,7 @@
 /* Personal Agent: the search box, 搜尋 and 貼上名單 on one row (the list opens under them); the buttons are the field's height. */
 .hub-admin-col .hub-personal-find { align-items: flex-end; }
 .hub-admin-col .hub-personal-find > .btn { padding: 0 var(--s-4); }
-@media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .hub-personal-find > .btn { min-height: 36px; margin-bottom: 3px; } }   /* 36 px, centred on the 42 px box */
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-admin-col .hub-personal-find > .btn { min-height: 36px; margin-bottom: 3px; } }   /* 36 px, centred on the 42 px box */
 .hub-admin-col .hub-personal-find > .hub-paste { flex: 1 1 100%; margin-top: 0; }
 /* One switch row on every card: the words, then the switch at the row's end (Personal Agent's row). Room assistant had it
    beside the words and People search before them. */
@@ -331,7 +331,7 @@
 /* M-4129 round 3. Every button on these pages is one size: a small button (.btn-sm, 30 px, 12 px words) sat beside full-size
    ones (複製這段說明 by 建立加入碼, Personal Agent's 儲存); disabled or not, only the dashed edge differs. */
 .hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }
-@media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .btn-sm { min-height: 36px; } }
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-admin-col .btn-sm { min-height: 36px; } }
 /* A phone's Personal Agent: the search box takes its own row and 搜尋 and 貼上名單 share the row under it, at their own
    width (as 誰可以開房間's 貼上名單 is). */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
