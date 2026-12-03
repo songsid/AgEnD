@@ -1296,11 +1296,16 @@ const proposeContactChange: Handler = async (ctx, raw, respond, meta) => {
   // Prism #4436 P3: field errors get the same localized sentence and next step as every other refusal.
   const parsed = ProposeContactChangeArgs.safeParse(raw);
   if (!parsed.success) { respond(null, contactProposalRefusal(parsed.error)); return; }
-  if (!meta?.instanceName || ctx.fleetConfig?.instances[meta.instanceName]?.general_topic !== true || !meta.callerCurrent?.()) {
+  // With request context on, the dispatch's originating call decides. Off (the default) there is none: the caller is
+  // current while its daemon generation is the one that sent the call, the same fence as hub_report's.
+  const name = meta?.instanceName, general = !!name && ctx.fleetConfig?.instances[name]?.general_topic === true;
+  const bootSent = general && !meta.callerCurrent && !ctx.requestContextPolicy ? meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(name) : undefined;
+  const callerCurrent = meta?.callerCurrent ?? (bootSent && ctx.getDaemonBootId ? () => ctx.getDaemonBootId!(name!) === bootSent : undefined);
+  if (!name || !general || !callerCurrent?.()) {
     respond(null, "Only a current configured General may propose a contact change"); return;
   }
   if (!ctx.requestContactChange) { respond(null, "Contact proposals are unavailable; use the web Permissions or Authorizations page"); return; }
-  try { respond(await ctx.requestContactChange(meta.instanceName, parsed.data.change, meta.callerCurrent)); }
+  try { respond(await ctx.requestContactChange(name, parsed.data.change, callerCurrent)); }
   catch (error) { respond(null, contactProposalRefusal(error)); }
 };
 
