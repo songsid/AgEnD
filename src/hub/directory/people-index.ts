@@ -4,8 +4,8 @@
  *
  * - **Suggestions only.** Nothing here is an identity, eligibility or grant fact. Every add, grant, sign-in and check
  *   still reads the live directory by immutable id; a person found here who has left or been disabled is refused there.
- * - **Scope.** The direct members of the AD groups the Hub's policy names (the same direct-membership rule admission
- *   uses), or, while the policy names no group, everyone the directory's user filter admits; plus the people the Hub
+ * - **Scope.** The members of the AD groups the Hub's policy names, including nested members only for groups
+ *   whose rule enables them, or, while the policy names no group, everyone the directory's user filter admits; plus the people the Hub
  *   already lists. Never the whole directory beyond that.
  * - **Minimal fields.** Immutable id, account, display name, email and department.
  * - **Bounded.** At most HUB_PEOPLE_INDEX_CAP people; a larger scope fails the refresh rather than storing a cut list.
@@ -21,7 +21,7 @@ import { atomicWriteFileSync } from "../../atomic-write.js";
 import { sha256 } from "../identity.js";
 import { ensurePrivateDirectory, privatePath, readPrivateFile } from "../private-files.js";
 import { validPeopleQuery } from "../people-query.js";
-import { GRANT_RESOLVE_MAX, type GrantPersonResolve, type GrantPersonSearch, type IndexPeopleRead, type IndexPerson, type PersonKey } from "./types.js";
+import { GRANT_RESOLVE_MAX, type GrantPersonResolve, type GrantPersonSearch, type IndexPeopleRead, type IndexPerson, type HubDirectory } from "./types.js";
 
 export const HUB_PEOPLE_INDEX_CAP = 20_000;
 export const HUB_PEOPLE_INDEX_FILE = "hub/people-index.json";
@@ -46,7 +46,7 @@ export interface HubPeopleIndexStatus {
   readonly missingGroups: number;
   readonly cap: number;
 }
-export type HubPeopleIndexScope = { readonly groups: readonly PersonKey[] } | { readonly all: true };
+export type HubPeopleIndexScope = Parameters<NonNullable<HubDirectory["readIndexPeople"]>>[0];
 
 interface Saved {
   readonly v: 1;
@@ -119,7 +119,7 @@ export function createHubPeopleIndex(options: HubPeopleIndexOptions): HubPeopleI
   const binding = sha256(JSON.stringify(["people-index", options.realm, options.generation]));
   const file = join(options.home, HUB_PEOPLE_INDEX_FILE);
   const scopeKey = (scope: HubPeopleIndexScope) => sha256(JSON.stringify("all" in scope ? ["all"]
-    : [...scope.groups].map(g => `${g.realm}/${g.objectId}`).sort()));
+    : [...scope.groups].map(g => `${g.realm}/${g.objectId}${g.includeNested ? ":nested" : ""}`).sort()));
   let enabled = false, saved: Saved | null = null, rows: Row[] = [], running: Promise<HubPeopleIndexStatus> | null = null;
   let failure: { reason: HubPeopleIndexFailure; at: number } | undefined, closed = false, lastAttempt = 0;
 

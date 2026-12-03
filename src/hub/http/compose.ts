@@ -589,6 +589,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if(method === "DELETE"){csrf();return send(res,200,await guard(()=>introTool.acknowledge(ctx)));}
       throw new HttpError(405,"method");
     }
+    if (path === "/hub/v1/grants/preview") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf(); const input = await body();
+      return send(res, 200, await guard(() => catalog.previewGrant(ctx, input)));
+    }
     if (path === "/hub/v1/exposures" || path === "/hub/v1/grants") {
       if (method === "GET") {
         signedIn(); const result = await guard(() => catalog.withVisible(ctx, (view, db) => {
@@ -599,8 +604,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       if (path === "/hub/v1/grants" && method === "POST") {
         csrf(); const b = await body();
-        const g = await guard(() => catalog.grant(ctx, { exposureId: uuid(b.exposureId), exposureRevision: int(b.exposureRevision),
-          ...(b.login !== undefined ? { login: str(b.login) } : {}), ...(b.subject !== undefined ? { subject: b.subject } : {}), days: int(b.days) }));
+        const input = { exposureId: uuid(b.exposureId), exposureRevision: int(b.exposureRevision),
+          ...(b.login !== undefined ? { login: str(b.login) } : {}), ...(b.subject !== undefined ? { subject: b.subject } : {}), days: int(b.days),
+          ...(b.previewDigest !== undefined ? { previewDigest: str(b.previewDigest) } : {}) };
+        const g = await guard(() => catalog.grant(ctx, input));
         outcome("Hub grant created", { grantId: g.id, exposureId: g.exposureId, subject: g.subject.kind,
           ...(g.subject.kind === "person" ? { asker: personTag(g.subject.person) } : {}), expiresAt: new Date(g.expiresAt).toISOString() }, req);
         return send(res, 200, { grant: g });

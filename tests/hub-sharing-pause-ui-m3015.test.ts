@@ -9,9 +9,9 @@ beforeAll(async () => {
 });
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } clients.setHubClient(null); panel.resetHubSession(); words.setLang("en", { store: false }); });
 const until = async (f: () => unknown) => { for (let n = 0; n < 100 && !f(); n++) await settle(5); expect(f()).toBeTruthy(); };
-async function mount({ state = "published", mark = true, clientMark = true, lang = "en", asker = false, kind = "fleet", rooms = false, granted = true } = {}) {
+async function mount({ state = "published", mark = true, clientMark = true, lang = "en", asker = false, kind = "fleet", rooms = false, granted = true, nestedGroup = false } = {}) {
   let current = state, epoch = 4; const calls: any[] = [];
-  const grant = { id: "grant-fixture", subjectName: "Alex Chen", subjectLogin: "alex", expiresAt: Date.now() + 86_400_000, revision: 1, subject: { kind: "person" } };
+  const grant = { id: "grant-fixture", subjectName: "Alex Chen", subjectLogin: "alex", expiresAt: Date.now() + 86_400_000, revision: 1, subject: nestedGroup ? { kind: "group", includeNested: true } : { kind: "person" } };
   const room = () => ({ id: roomId, state: "active", exposureName: "Research", exposureState: current, ownerName: "Olivia", features: [], grantExpiresAt: grant.expiresAt });
   const c = clients.createHubWebClient({ fetchImpl: async (path: string, options: any) => {
     const body = options.body ? JSON.parse(options.body) : undefined; calls.push({ path, method: options.method, body });
@@ -100,6 +100,12 @@ it.each(["published", "paused"])("a %s share keeps Who may ask current, with its
   expect(heads(p)).toContain("Who may ask"); expect(p.root.querySelector(".hub-past-access")).toBeNull();
   const card = [...p.root.querySelectorAll(".hub-owner .card")].find((c: any) => c.querySelector("h3")?.textContent === "Who may ask") as any;
   expect(card.textContent).toContain("until "); expect(card.querySelector("[aria-haspopup]")).not.toBeNull();
+});
+it.each(["en", "zh-TW"])("past access keeps the nested AD group label without offering revoke (%s)", async lang => {
+  const { p } = await mount({ state: "frozen", lang, nestedGroup: true });
+  const card = p.root.querySelector(".hub-past-access")!;
+  expect(card.querySelector(".tag")?.textContent).toBe(lang === "en" ? "AD group, including nested groups" : "AD 群組（包含子群組）");
+  expect(card.querySelector("[aria-haspopup], .menu-btn, button")).toBeNull();
 });
 const drop = async () => { for (const p of mounted.splice(0).reverse()) { await p.unmount(); p.restore(); } };
 // Prism on #4707: a stopped page claims no current access anywhere: not the head's "1 may ask", not the rooms' @ note.

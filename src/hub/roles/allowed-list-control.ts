@@ -21,7 +21,7 @@ import type {createHubRoleWriter,RoleWriteCode} from "./writer.js";
 const text=plain(1024),rev=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const impactPerson=z.object({personId:text,name:text.nullable(),login:text.nullable(),capabilities:z.array(z.enum(GROUP_CAPABILITIES)).optional()});
 const resource=z.object({kind:z.enum(["fleet","exposure","asker"]),id:identifier,revision:rev,label:text.nullable(),owner:z.object({name:text.nullable()}).nullable()});
-const impactShape=z.object({losingActions:z.array(impactPerson),losingPublication:z.array(impactPerson),grandfathered:z.array(resource),suspendedOnSave:z.array(resource),adminLosesChat:z.boolean(),held:z.array(impactPerson.extend({reason:z.literal("membership-unknown")})),teamMembers:z.number().int().min(0).optional()});
+const impactShape=z.object({nestedMembership:z.object({gained:z.array(impactPerson),lost:z.array(impactPerson)}).optional(),losingActions:z.array(impactPerson),losingPublication:z.array(impactPerson),grandfathered:z.array(resource),suspendedOnSave:z.array(resource),adminLosesChat:z.boolean(),held:z.array(impactPerson.extend({reason:z.literal("membership-unknown")})),teamMembers:z.number().int().min(0).optional()});
 export function createHubRoleAllowedListControl(options:{
  db:Database.Database;root:PersonKey;directory:HubDirectory;policy:HubGroupPolicyStore;legacy:HubGroupAdminControl;
  management:Pick<HubManagementAuthority,"require">;roleAdmin:RoleAdminControl;writer:ReturnType<typeof createHubRoleWriter>;

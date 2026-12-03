@@ -64,6 +64,9 @@ export function planRoleChange(before: unknown, next: unknown, actor: PersonKey,
   // Carried T1 rules are not role assignments. A role write must never edit them as a
   // side channel around the assignment/self-target checks. The allowed-list adapter owns edits.
   const carriersChanged=!equal(old.teams,proposed.teams)||!equal(old.people,proposed.people);
+  // The allowed-list preview checks the complete set of people affected by an AD membership-mode change.
+  const nestedKey = (a: HubRoleAssignment | null) => a?.subject.kind === "group" && a.subject.includeNested ? a.subject.group.objectId : null;
+  if (!options.allowCarriedSelfUse && assignments.some(d => nestedKey(d.before) !== nestedKey(d.after))) throw new HubProtocolError("invalid");
   if (carriersChanged&&!options.allowCarriedSelfUse) throw new HubProtocolError("invalid");
   const controls = old.rolesActive !== proposed.rolesActive || old.state !== proposed.state || !equal(old.denies, proposed.denies)||carriersChanged;
   const changed = roles.length > 0 || assignments.length > 0 || controls;

@@ -390,7 +390,7 @@ Sharing lets nobody ask yet. The owner allows a person, an AD security group, or
 - From the Fleet row, **Allow someone to ask…** opens the Hub at the agent's page; or on the Hub: **My agents**
   → the agent → **Who may ask** → **Allow…**.
 - On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning) or **An AD security group** (the same group-search control as Let members join). Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
-- Group grants bind the directory's immutable GUID, not its name. Every action checks fresh direct membership; nested and primary groups are not included. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
+- Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
 - An older tab or unsupported directory retains the dialog **Allow someone to ask** *agent*: **Their sign-in name**, by exact login, and **For** 1, 7, 30 or 90 days.
 - A person covered by several grants sees one agent entry, preferring an existing still-authorized conversation. History is never transferred to a different grant.
@@ -630,6 +630,7 @@ or, signed in as the administrator, the address `https://<hub address>/ui/hub/ad
 are turned on, the Hub behaves as before: everyone who signs in can chat, and connecting needs the administrator's
 approval or a join code.
 
+- For each selected AD group, **Include nested groups** (包含子群組) is off by default. Changing it previews who gains or loses access. If the directory cannot complete the preview, use **Check again** before saving.
 - The allowed list accepts **AD group · Team · Person** (AD 群組 · 團隊 · 人員), using the same picker as agent grants.
   Each row allows **Chat with agents**, **Share agents**, and **Connect a Fleet** with **Fleets** (0–8).
   A person gets the union of applicable rows and the highest Fleet limit, not their sum. **People excluded** win over all rows.

@@ -1,3 +1,4 @@
+import { prepareGroupGrantChange, replacingNested } from "./grant-change-preview.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
 import { roomDiscoverySupported, roomDiscoverySnapshot, roomFindable } from "./room-agent-discovery-model.js";
 import { carryLapsePermissions, catalogLapse, consumeLapse, hasLapse, HUB_LAPSE_CARRY } from "./lapse-carry.js";
@@ -43,15 +44,15 @@ const PERMISSIONS = ["ask", "read-own-room"] as const;
 const snapshotSchema = z.strictObject({ revision: epoch, exposures: z.array(exposureSchema).max(64) });
 const selectedSubject = z.union([
   z.strictObject({ kind: z.literal("person"), person: personSchema }),
-  z.strictObject({ kind: z.literal("group"), group: personSchema.extend({ objectId: uuid }), dn: z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/) }),
+  z.strictObject({ kind: z.literal("group"), group: personSchema.extend({ objectId: uuid }), includeNested: z.boolean().optional(), dn: z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/) }),
   z.strictObject({ kind: z.literal("team"), teamId: uuid }),
 ]);
 const grantInput = z.strictObject({ exposureId: uuid, exposureRevision: epoch, days: z.number().int().min(1).max(GRANT_MAX_MS / 86_400_000),
-  login: z.string().trim().min(1).max(256).optional(), subject: selectedSubject.optional(),
+  previewDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), login: z.string().trim().min(1).max(256).optional(), subject: selectedSubject.optional(),
 }).refine(v => v.subject?.kind === "group" || v.subject?.kind === "team" || !!v.login);
 
 export interface ExposureRow { id: string; fleet_id: string|null; owner: string; display_name: string; revision: number; state: HubExposure["state"]; data_view_id: string|null; allowed_tools: string|null; policy_digest: string|null; frozen_through: number; sharing_paused?: number; sharing_epoch?: number;source_kind?:"fleet"|"personal";personal_agent_id?:string|null;answer_only?:number }
-interface GrantRow { id: string; revision: number; owner: string; exposure_id: string; exposure_revision: number; approved_by: string; approved_at: number; subject: string; subject_kind?: "person" | "group" | "team"; subject_label?: string; permissions: string; starts_at: number; expires_at: number; state: HubGrant["state"] }
+interface GrantRow { id: string; revision: number; owner: string; exposure_id: string; exposure_revision: number; approved_by: string; approved_at: number; subject: string; subject_kind?: "person" | "group" | "team"; subject_label?: string; include_nested?: number; permissions: string; starts_at: number; expires_at: number; state: HubGrant["state"] }
 
 /** Presentation only: AD group DNs normally start with CN. Never use this label as identity or rewrite it.
  * Decode RFC 4514 character/UTF-8 octet escapes in that leading value; preserve plain/unsupported labels.
@@ -80,8 +81,9 @@ export function exposureOf(row: ExposureRow): HubExposure {
 }
 export function grantOf(row: GrantRow): HubGrant {
   if (row.subject_kind !== undefined && !["person", "group", "team"].includes(row.subject_kind)) throw new HubProtocolError("unavailable");
+  if (row.include_nested !== undefined && row.include_nested !== 0 && (row.include_nested !== 1 || row.subject_kind !== "group")) throw new HubProtocolError("unavailable");
   const subject: HubGrant["subject"] = row.subject_kind === "team" ? { kind: "team", teamId: validated(uuid, row.subject) }
-    : row.subject_kind === "group" ? { kind: "group", group: validated(personSchema, personFromString(row.subject)) }
+    : row.subject_kind === "group" ? { kind: "group", group: validated(personSchema, personFromString(row.subject)), ...(row.include_nested === 1 ? { includeNested: true } : {}) }
     : { kind: "person", person: validated(personSchema, personFromString(row.subject)) };
   if (subject.kind === "group") validated(uuid, subject.group.objectId);
   return { id: row.id, revision: row.revision, owner: personFromString(row.owner), exposureId: row.exposure_id, exposureRevision: row.exposure_revision,
@@ -412,8 +414,14 @@ export class HubCatalogService {
       .map(({ exposure, ownerName }) => ({ exposure, ownerName })) } : {}) }, db); }, { assertCurrent: () => { for (const proof of proofs) proof.assertCurrent(); } });
   }
 
+  async previewGrant(ctx: HubRequestContext, incoming: unknown) {
+    const input = validated(grantInput, incoming), owner = await ctx.requirePerson();
+    if (input.subject?.kind !== "group") throw new HubProtocolError("invalid");
+    return (await prepareGroupGrantChange(this.core, ctx, owner, input.exposureId, input.exposureRevision, input.days, input.subject)).view;
+  }
+
   /** Owner-selected person or immutable AD security group; suggestions and labels never grant authority. */
-  async grant(ctx: HubRequestContext, incoming: { exposureId: string; exposureRevision: number; login?: string; days: number; subject?: unknown }): Promise<HubGrant> {
+  async grant(ctx: HubRequestContext, incoming: { exposureId: string; exposureRevision: number; login?: string; days: number; subject?: unknown; previewDigest?: string }): Promise<HubGrant> {
     const input = validated(grantInput, incoming);
     const owner = await ctx.requirePerson(), me = personKeyString(owner);
     // A signed-in person may resolve a recipient only for their own exact published exposure.
@@ -428,6 +436,7 @@ export class HubCatalogService {
     };
     const selectedExposure = JSON.stringify(this.core.atomic(ownedExposure));
     let directoryPermit: HubOperationPermit | undefined;
+    let impact: Awaited<ReturnType<typeof prepareGroupGrantChange>> | undefined;
     const select = async (): Promise<{ subject: HubGrant["subject"]; label?: string } | null> => {
       if (input.subject?.kind === "team") {
         const reader = this.core.deps.roomTeams, read = reader?.read, teamId = input.subject.teamId;
@@ -457,7 +466,12 @@ export class HubCatalogService {
         }
         const key = validated(personSchema.extend({ objectId: uuid }), found.group.key), label = validated(selectedSubject.options[1].shape.dn, found.group.dn);
         if (personKeyString(key) !== personKeyString(group) || label.toLowerCase() !== dn.toLowerCase()) throw new HubProtocolError("conflict");
-        return { subject: { kind: "group", group: key }, label };
+        if (input.subject.includeNested || input.previewDigest || this.core.atomic(db => replacingNested(db, input.exposureId, input.exposureRevision, personKeyString(key), this.core.now()))) {
+          if (!input.previewDigest) throw new HubProtocolError("conflict");
+          impact = await prepareGroupGrantChange(this.core, ctx, owner, input.exposureId, input.exposureRevision, input.days, input.subject);
+          if (impact.view.digest !== input.previewDigest) throw new HubProtocolError("conflict");
+        }
+        return { subject: { kind: "group", group: key, ...(input.subject.includeNested ? { includeNested: true } : {}) }, label };
       }
       const key = await this.core.lookupGrantRecipient(input.login!);
       if (!key) return null;
@@ -476,6 +490,8 @@ export class HubCatalogService {
       const selected = selection.value;
       if (!selected) throw new HubProtocolError("not-found");
       const subject = selected.subject, subjectId = subject.kind === "team" ? subject.teamId : personKeyString(subject.kind === "person" ? subject.person : subject.group);
+      impact?.assertCurrent();
+      if (subject.kind === "group" && !impact && replacingNested(db, exposure.id, exposure.revision, subjectId, this.core.now())) throw new HubProtocolError("conflict");
       const now = this.core.now();
       const grant: HubGrant = { id: randomUUID(), revision: 1, owner, exposureId: exposure.id, exposureRevision: exposure.revision,
         approvedBy: owner, approvedAt: now, subject, ...(selected.label ? { subjectLabel: selected.label } : {}), permissions: [...PERMISSIONS],
@@ -484,8 +500,8 @@ export class HubCatalogService {
         db.prepare("UPDATE hub_grants SET state='revoked', revision=revision+1 WHERE id=?").run(g.id);
         db.prepare("UPDATE hub_rooms SET state='closed' WHERE grant_id=?").run(g.id);
       }
-      db.prepare(`INSERT INTO hub_grants(id, revision, owner, exposure_id, exposure_revision, approved_by, approved_at, subject, permissions, starts_at, expires_at, state, subject_kind, subject_label)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?, 'active',?,?)`).run(grant.id, 1, me, exposure.id, exposure.revision, me, now, subjectId, JSON.stringify(grant.permissions), grant.startsAt, grant.expiresAt, subject.kind, selected.label ?? "");
+      db.prepare(`INSERT INTO hub_grants(id, revision, owner, exposure_id, exposure_revision, approved_by, approved_at, subject, permissions, starts_at, expires_at, state, subject_kind, subject_label, include_nested)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?, 'active',?,?,?)`).run(grant.id, 1, me, exposure.id, exposure.revision, me, now, subjectId, JSON.stringify(grant.permissions), grant.startsAt, grant.expiresAt, subject.kind, selected.label ?? "", Number(subject.kind === "group" && !!subject.includeNested));
       if (subject.kind === "person") reopenDirectRoom(db, grant.id, now);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.created", result: "completed",
         fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: owner, grantId: grant.id, grantRevision: 1 });

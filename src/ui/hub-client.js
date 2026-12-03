@@ -426,6 +426,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     catalog() { return call("GET", "/hub/v1/exposures"); },
     sharingPauseV1: true,
     sharing(exposureId, revision, sharingEpoch, paused) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/sharing`, { revision, sharingEpoch, paused }); },
+    previewGroupGrant(input, signal) { return call("POST", "/hub/v1/grants/preview", input, signal); },
     grant(input) { return call("POST", "/hub/v1/grants", input); },
     grantSubjectsV1: true,
     async searchGrantSubjects(exposureId, exposureRevision, kind, q, signal) {

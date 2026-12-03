@@ -225,7 +225,7 @@ describe("Administration → Group permissions", () => {
     const row = pg.root.querySelector(`[data-group="${ID2}"]`);
     expect(text(row)).toContain(DN2);
     // A new group starts with chat only and one fleet (#3298 decision 2).
-    expect([...row.querySelectorAll("input[type=checkbox]")].map((b: any) => b.checked)).toEqual([true, false, false]);
+    expect([...row.querySelectorAll("input[type=checkbox]")].map((b: any) => b.checked)).toEqual([true, false, false, false]);
     await until(() => pg.root.querySelector(".hub-groups-preview .btn-primary"), 400);
     const sent = f.calls.filter(c => c[0] === "previewGroupPolicy").at(-1)![1];
     expect(sent.groups.map((x: any) => [x.group.objectId, x.dn, x.allow, x.maxFleets])).toEqual([[ID1, DN1, ["ask_agents"], 0], [ID2, DN2, ["ask_agents"], 1]]);
@@ -257,6 +257,24 @@ describe("Administration → Group permissions", () => {
     expect(text(card().querySelector("h3"))).toBe("On");
     fire(card().querySelector(".btn"), "click"); await settle(20);
     expect(text(card().querySelector("h3"))).toBe("On"); expect(card().querySelector("[data-pending]").getAttribute("data-pending")).toBe("off");
+  });
+  it("previews the nested-membership checkbox, retries an incomplete check and saves only the checked draft", async () => {
+    const preview = vi.fn().mockResolvedValueOnce({ ok: false, code:"unknown" }).mockResolvedValueOnce({ ok:true,
+      previewDigest:"a".repeat(64), impact:{ nestedMembership:{gained:[{personId:"corp/1",name:"Ada",login:"ada"}],lost:[]} } });
+    const f = fake({previewGroupPolicy:preview});
+    const pg = await mountWith(f.c, h(editor.HubGroupPolicyPage, {}));
+    const box = pg.root.querySelector(".hub-group-nested input");
+    expect(box.checked).toBe(false); box.checked = true; fire(box, "change");
+    await until(() => pg.root.querySelector(".hub-groups-preview button"),400);
+    expect(text(pg.root.querySelector(".hub-groups-preview"))).toContain("Check again");
+    expect(pg.root.querySelector(".hub-groups-preview .btn-primary")).toBeNull();
+    fire(pg.root.querySelector(".hub-groups-preview button"),"click");
+    await until(() => pg.root.querySelector(".hub-groups-preview .btn-primary"),400);
+    expect(text(pg.root.querySelector(".hub-groups-preview"))).toContain("Gain access (1)");
+    expect(text(pg.root.querySelector(".hub-groups-preview"))).toContain("Ada");
+    expect(text(pg.root.querySelector(".hub-groups-preview"))).toContain("Lose access (0)");
+    fire(pg.root.querySelector(".hub-groups-preview .btn-primary"),"click"); await settle(20);
+    expect(f.c.saveGroupPolicy).toHaveBeenCalledWith(expect.objectContaining({groups:[expect.objectContaining({includeNested:true})]}),"a".repeat(64));
   });
   it("the preview's effects are listed, the admin losing chat included", async () => {
     const f = fake({ previewGroupPolicy: async () => ({ ok: true, previewDigest: "e".repeat(64), expiresAt: 1, policyRevision: 4, authorizationVersion: 1, impact: {

@@ -189,3 +189,79 @@ describe("directory consumers at the AD domain root", () => {
     expect(await d.readIndexPeople!({ groups: [empty] }, 200)).toEqual({ ok: true, missingGroups: 0, people: [] });
   });
 });
+
+describe("M-4080 selected groups over real LDAP BER", () => {
+  const root = "DC=example,DC=test";
+  const child = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const key = { realm: "example", objectId: GROUP_A };
+  const users = Array.from({ length: 104 }, (_, index) => ({
+    id: `00000000-2222-4222-8222-${String(index).padStart(12, "0")}`, dn: `CN=P${index},OU=People,${root}`,
+    login: `pilot${index}`, password: "fixture-only", eligible: index !== 102,
+    groups: index === 0 ? [GROUP_A] : index === 103 ? [GROUP_B] : [child],
+  }));
+  async function open() {
+    peer = await groupWirePeer(certs!.leaf, users);
+    f.port = peer.port;
+    // Include LDAP filter metacharacters in the selected DN to exercise its actual BER encoding.
+    peer.state.labels.set(GROUP_A, `CN=Unit (West)*,${root}`);
+    peer.state.labels.set(child, `CN=Child,${root}`);
+    peer.state.groupParents.set(child, [GROUP_A]);
+    peer.state.mode = "continuation";
+    return directory();
+  }
+  const chainReads = () => peer.searches.filter(s => JSON.stringify(s.filter).includes("1.2.840.113556.1.4.1941"));
+  it("authorizes the selected ancestor only on opt-in, with the child's direct GUIDs unchanged", async () => {
+    const d = await open(), person = { realm: "example", objectId: users[1]!.id };
+    expect(await d.readPolicyGroups!(person)).toMatchObject({ kind: "complete", groups: [child] });
+    expect(chainReads()).toHaveLength(0);
+    expect(await d.readPolicyGroups!(person, [GROUP_A, GROUP_B])).toMatchObject({ kind: "complete", groups: [child], nestedGroups: [GROUP_A] });
+    expect(chainReads().map(s => [s.base, s.scope, s.filter.children.at(-1).extensible])).toEqual([GROUP_A, GROUP_B].map(id => [
+      users[1]!.dn, 0, { attribute: "memberOf", rule: "1.2.840.113556.1.4.1941", value: peer.state.labels.get(id) },
+    ]));
+    peer.state.groupParents.clear();
+    expect(await d.readPolicyGroups!(person, [GROUP_A])).toMatchObject({ kind: "complete", groups: [child], nestedGroups: [] });
+    expect(await d.readPolicyGroups!({ ...person, objectId: users[102]!.id }, [GROUP_A])).toMatchObject({ kind: "ineligible", reason: "disabled" });
+  });
+  it.each(["roster", "index"] as const)("%s expands only the selected group, follows the second page and excludes disabled people", async consumer => {
+    const d = await open();
+    const ids = async (nested: boolean) => {
+      if (consumer === "roster") {
+        const roster = await d.roomGroupMembers!(key, nested);
+        return roster.ok && roster.people.map(p => p.key.objectId);
+      }
+      const read = await d.readIndexPeople!({ groups: [{ ...key, includeNested: nested }] }, 200);
+      return read.ok && read.people.map(p => p.objectId);
+    };
+    expect(await ids(false)).toEqual([users[0]!.id]); expect(chainReads()).toHaveLength(0);
+    expect(await ids(true)).toEqual(users.slice(0, 102).map(u => u.id));
+    expect(chainReads().map(s => [s.base, s.scope])).toEqual([[root, 2], [root, 2]]);
+  });
+  it("refuses an otherwise positive nested observation when the person's DN changes mid-read", async () => {
+    const d = await open(), user = users[1]!, person = { realm: "example", objectId: user.id };
+    const oldDn = user.dn;
+    let checks = 0;
+    peer.state.beforeChainRead = () => {
+      if (++checks === 2) user.dn = `CN=Moved,OU=People,${root}`;
+    };
+    try {
+      expect(await d.readPolicyGroups!(person, [GROUP_A, GROUP_B])).toMatchObject({ kind: "unknown" });
+      expect(checks).toBe(2);
+    } finally {
+      user.dn = oldDn;
+    }
+  });
+  it("a rejected matching rule or a same-DN replacement during evaluation leaves the answer unknown", async () => {
+    const d = await open(), person = { realm: "example", objectId: users[1]!.id };
+    peer.state.chainFailure = 18;
+    expect(await d.readPolicyGroups!(person, [GROUP_A])).toMatchObject({ kind: "unknown" });
+    expect(await d.roomGroupMembers!(key, true)).toMatchObject({ ok: false, reason: "unknown" });
+    expect(await d.readIndexPeople!({ groups: [{ ...key, includeNested: true }] }, 200)).toMatchObject({ ok: false, reason: "unknown" });
+    peer.state.chainFailure = undefined;
+    peer.state.beforeChainRead = () => {
+      const old = peer.state.labels.get(GROUP_A)!;
+      peer.state.labels.delete(GROUP_A); peer.state.labels.set(GROUP_B, old);
+      peer.state.groupParents.set(child, [GROUP_B]);
+    };
+    expect(await d.readPolicyGroups!(person, [GROUP_A])).toMatchObject({ kind: "unknown" });
+  });
+});
