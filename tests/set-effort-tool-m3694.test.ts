@@ -36,6 +36,37 @@ describe("M-3694 S-263: update_instance_config {effort}", () => {
     expect(r.applyEffort).not.toHaveBeenCalled();
   });
 
+  // Fable #4556 review: naming the agent's current backend is no switch, so it cannot carry effort past these rules.
+  it("the current backend named is no switch: mixed still refused, nothing written", async () => {
+    const r = rig();
+    r.ctx.fleetConfig.instances.worker = { backend: "codex" };
+    expect((await r.call("worker", { backend: "codex", effort: "max", display_name: "renamed" })).error).toBe("Set effort in its own update_instance_config call (or together with a backend switch).");
+    expect(r.ctx.fleetConfig.instances.worker).toEqual({ backend: "codex" });
+    expect(r.applyEffort).not.toHaveBeenCalled();
+  });
+
+  it("the current backend named, alone: through applyEffort (clamped there), not written as given", async () => {
+    const r = rig();
+    r.ctx.fleetConfig.instances.worker = { backend: "codex" };
+    expect((await r.call("worker", { backend: "codex", effort: "max" })).result).toMatchObject({ success: true, effort: "max" });
+    expect(r.applyEffort).toHaveBeenCalledWith("worker", "max");
+    expect(r.ctx.fleetConfig.instances.worker).toEqual({ backend: "codex" });
+  });
+
+  it("the caller's own current backend named: its own effort still refused", async () => {
+    const r = rig();
+    expect((await r.call("general", { backend: "claude-code", effort: "max" })).error).toBe("Not changed: an agent doesn't set its own effort (a restart would end this turn). The person sets it in Settings, or with /effort in its topic.");
+    expect(r.ctx.fleetConfig.instances.general).toEqual({ general_topic: true });
+    expect(r.applyEffort).not.toHaveBeenCalled();
+  });
+
+  it("the fleet default backend counts as current when the agent names none", async () => {
+    const r = rig();
+    r.ctx.fleetConfig.defaults.backend = "codex"; r.ctx.fleetConfig.instances.worker = {};
+    expect((await r.call("worker", { backend: "codex", effort: "high", display_name: "x" })).error).toBe("Set effort in its own update_instance_config call (or together with a backend switch).");
+    expect(r.ctx.fleetConfig.instances.worker).toEqual({});
+  });
+
   it("only a level AgEnD knows", () => {
     expect(UpdateInstanceConfigArgs.safeParse({ name: "worker", config: { effort: "turbo" } }).success).toBe(false);
     expect(UpdateInstanceConfigArgs.safeParse({ name: "worker", config: { effort: "xhigh" } }).success).toBe(true);

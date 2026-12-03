@@ -1589,8 +1589,13 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
   // M-3694 (S-263): effort, as the agent's Settings page and /effort set it (FleetManager.applyEffort: clamped to what
   // its CLI takes, saved, switched in the session or restarted). With a backend switch it rides the switch's own launch
   // check; with anything else it is its own call. Never the caller itself: a restart would end the turn asking.
-  if (v.data.config.effort !== undefined && v.data.config.backend === undefined) {
-    const others = Object.entries(v.data.config).filter(([key, value]) => key !== "effort" && value !== undefined);
+  // Fable #4556: "a switch" is a backend that differs from the one the agent runs (the #1808 check below runs only
+  // then); naming its current backend is no switch, so the effort rules here still apply.
+  const effortTarget = ctx.fleetConfig?.instances && Object.hasOwn(ctx.fleetConfig.instances, v.data.name) ? ctx.fleetConfig.instances[v.data.name] : undefined;
+  const effortBackendNow = (effortTarget as any)?.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
+  const effortSwitch = v.data.config.backend !== undefined && v.data.config.backend !== effortBackendNow;
+  if (v.data.config.effort !== undefined && !effortSwitch) {
+    const others = Object.entries(v.data.config).filter(([key, value]) => key !== "effort" && value !== undefined && !(key === "backend" && value === effortBackendNow));
     if (others.length) { respond(null, "Set effort in its own update_instance_config call (or together with a backend switch)."); return; }
     if (selfTarget) { respond(null, "Not changed: an agent doesn't set its own effort (a restart would end this turn). The person sets it in Settings, or with /effort in its topic."); return; }
     const fm = ctx as unknown as { applyEffort?(n: string, level: string): Promise<string> };
