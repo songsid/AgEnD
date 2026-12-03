@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { MiniEvent } from "./helpers/mini-dom.js";
 
 type Req = { method: string; url: string; key: string | null; body: any };
 let reqs: Req[] = [];
@@ -57,6 +58,9 @@ const press = async (label: string, yes?: boolean) => {
 };
 
 const answers = () => reqs.filter(r => r.url === "/ui/update/answer");
+/** Type into a field as the user would (the component reads `onInput`). */
+const typeInto = async (el: any, value: string) => { el.value = value; el.dispatchEvent(new MiniEvent("input", { bubbles: true })); await settle(4); };
+const advancedInputs = () => [...p.root.querySelectorAll(".uc-advanced input")] as any[];
 const text = () => line()?.textContent ?? "";
 
 describe("M-3770 1.4: the card on the banner", () => {
@@ -98,7 +102,7 @@ describe("M-3770 1.4: the card on the banner", () => {
     expect(button("Pick a time")).toBeUndefined();
     expect(text()).toContain("AgEnD can't update itself on this machine; update it by hand.");
     expect(p.root.querySelector(".update-line details.uc-how summary")?.textContent).toBe("How to update");
-    expect(p.root.querySelector(".update-line details.uc-how")?.textContent).toContain("Run sudo agend update in a terminal on that computer");
+    expect(p.root.querySelector(".update-line details.uc-how")?.textContent).toContain("Run sudo agend update in a terminal on the computer AgEnD runs on");
     expect(!!button("Not now")).toBe(true);
   });
   it("a pin (card null) hides the offer — the old per-browser line never comes back on a card server", async () => {
@@ -138,6 +142,35 @@ describe("M-3770 1.4: the card on the banner", () => {
     await vi.waitFor(() => expect(answers().length).toBe(1));
     expect(answers()[0]!.body).toEqual({ action: "now", confirm: "update-agend" });
     expect(p.document.body.textContent + q).toContain("2 agents are working");
+  });
+  it("M-4034: the clock passes Tonight's cutoff with the picker open: Schedule sends the instant shown, or asks again once it has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const at = (h: number, m: number, s = 0) => { const d = new Date(2026, 11, 2, h, m, s); return d.getTime(); };
+      const today22 = new Date(2026, 11, 2, 22, 0, 0, 0).getTime();
+      answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "scheduled", scheduledAt: today22 }) } } : undefined);
+      vi.setSystemTime(at(21, 29, 0));
+      await mountShell();
+      await press("Pick a time");
+      const shown = (p.document.body.textContent.match(/Tonight · ([^<]*?)Tomorrow/) ?? [])[1];
+      expect(shown).toBeTruthy();
+      vi.setSystemTime(at(21, 30, 30));                              // past the 30-minute cutoff, no render in between
+      expect(uc.nextAt(22)).not.toBe(today22);                        // what the label and Schedule used to work out again
+      await press("Schedule");
+      await vi.waitFor(() => expect(answers().length).toBe(1));
+      expect(answers()[0]!.body).toEqual({ action: "pick-time", at: today22 });
+      // Opened before 22:00, Schedule pressed after it: the shown time has passed, so it asks again and sends nothing.
+      await p.unmount(); reqs = [];
+      answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : undefined);
+      vi.setSystemTime(at(21, 29, 0));
+      await mountShell();
+      await press("Pick a time");
+      vi.setSystemTime(at(22, 0, 30));
+      await press("Schedule");
+      expect(answers()).toEqual([]);
+      expect(p.document.body.textContent).toContain("Pick a time in the next 7 days.");
+      expect(p.document.body.textContent).toContain("When should AgEnD update?");
+    } finally { vi.useRealTimers(); }
   });
   it("Pick a time: tonight at 22:00 is sent as its ms; Cancel on a scheduled card answers cancel", async () => {
     answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "scheduled", scheduledAt: uc.nextAt(22) }) } } : undefined);
@@ -214,14 +247,14 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "not-now", notNowUntil: Date.UTC(2026, 11, 2, 9) }),
       preflight: { class: "admin-only", checkedAt: 1, pressHere: true, checks: [{ id: "P3", ok: false, code: "linger-off", detail: { user: "example" } }] } }) }
-      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { updates: { pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }], maxIdleWait: 12 } } }
+      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { instances: {}, updates: { pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }], maxIdleWait: 12 } } }
       : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
     await p.mount(h(UpdateSection, {})); await settle(10);
     const card = () => p.root.querySelector(".s-update")?.textContent ?? "";
     expect(card()).toContain("You chose Not now. The card comes back on");
     expect(card()).toContain("Updates on this machine");
     expect(card()).toContain("Updates here need you:");
-    expect(card()).toContain("AgEnD stops when the user example signs out, so it can't restart itself. To fix it, run sudo loginctl enable-linger example.");
+    expect(card()).toContain("AgEnD stops when the example account signs out, so it can't restart itself. To fix it, run sudo loginctl enable-linger example.");
     expect([...p.root.querySelectorAll(".s-update .uc-cmd")].map((e: any) => e.textContent)).toEqual(["sudo loginctl enable-linger example"]);
     expect(card()).not.toContain("lingering");
     expect(card()).toContain("Don't update during");
@@ -230,12 +263,18 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     expect(p.root.querySelectorAll('input[type="time"]').length).toBe(0);              // never the browser's AM/PM time input
     expect(([...p.root.querySelectorAll(".uc-time select option")] as any[]).some((o) => o.textContent === "18:00")).toBe(true);
     const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
+    // M-4032: a Save sends only what changed; with nothing changed, nothing is sent.
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click(); await settle(6);
+    ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
+    expect(saves()).toEqual([]);
+    button("Add a time").click(); await settle(4);
     ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(saves().length).toBe(1)); await settle(6);
-    expect(saves()[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    expect(saves()[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    await typeInto(advancedInputs()[1], "6");
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(saves().length).toBe(2)); await settle(6);
-    expect(saves()[1]!.body).toEqual({ pin: null, maxIdleWait: 12 });
+    expect(saves()[1]!.body).toEqual({ maxIdleWait: 6 });
   });
   it("the card's actions in every state, the same as the banner's; Pick a time only where a schedule is taken (#4487 review P2)", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
@@ -243,8 +282,8 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     const ADMIN_ONLY = { class: "admin-only", checkedAt: 1, pressHere: true, checks: [{ id: "P3", ok: false, code: "linger-off", detail: { user: "example" } }] };
     const PRESS_ONLY = { class: "admin-only", checkedAt: 1, pressHere: false, checks: [{ id: "P4", ok: false, code: "no-write", detail: { path: "/opt/npm" } }] };
     const want: Record<string, Record<string, string[]>> = {
-      self: { offered: ["Update when idle", "Pick a time", "Not now"], "waiting-idle": ["Update now", "Pick a time", "Cancel"], scheduled: ["Update now", "Cancel"] },
-      "admin-only": { offered: ["Update when idle", "Not now"], "waiting-idle": ["Update now", "Cancel"], scheduled: ["Update now", "Cancel"] },
+      self: { offered: ["Update now", "Update when idle", "Pick a time", "Not now"], "waiting-idle": ["Update now", "Pick a time", "Cancel"], scheduled: ["Update now", "Cancel"] },
+      "admin-only": { offered: ["Update now", "Update when idle", "Not now"], "waiting-idle": ["Update now", "Cancel"], scheduled: ["Update now", "Cancel"] },
       "press-only": { offered: ["Not now"], "waiting-idle": ["Cancel"], scheduled: ["Cancel"] },
     };
     for (const [name, pf] of [["self", SELF], ["admin-only", ADMIN_ONLY], ["press-only", PRESS_ONLY]] as const) {
@@ -263,15 +302,70 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     const { Toasts } = await import("/assets/ui-toast.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN() }
-      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { updates: { pin: "2.4.0" } } }
+      : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { instances: {}, updates: { pin: "2.4.0" } } }
       : r.url === "/api/settings/fleet/updates" ? { status: 202, body: { ok: true, result: "pending_confirmation", pending_change: { id: "a".repeat(32), state: "pending", remaining_ms: 600_000, summary: [] } } }
       : undefined);
     await p.mount(h("div", {}, h(UpdateSection, {}), h(Toasts, {}))); await settle(10);
     const toasts = () => [...p.root.querySelectorAll(".toasts .toast")].map((e: any) => e.textContent);
     const before = toasts().length;
+    await typeInto(advancedInputs()[0], "");                                       // removing the pin lets updates through: held
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(toasts().length).toBeGreaterThan(before)); await settle(4);
     expect(toasts().slice(before)).toEqual(["Waiting for confirmation: this lets updates go ahead sooner."]);
+  });
+  it.each([
+    ["an error status (503)", { status: 503, body: { error: "busy" } }],
+    ["an interrupted answer (the JSON breaks)", "broken"],
+    ["the fleet config not loaded yet (200 {}, #4668 review)", { body: {} }],
+  ] as const)("M-4032: a failed settings read shows no form, only Try again; after a real read, one edit keeps the pin and the windows: %s", async (_name, failure) => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    const WINDOWS = [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }, { days: [0, 6], from: "10:00", to: "12:00" }];
+    let gets = 0;
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN() }
+      : r.url === "/api/settings/fleet" && r.method === "GET" ? (++gets === 1 && failure !== "broken" ? failure : { body: { instances: {}, updates: { pin: "2.4.0", pause: WINDOWS, maxIdleWait: 12 } } })
+      : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
+    if (failure === "broken") {
+      const ok = (globalThis as any).fetch;
+      (globalThis as any).fetch = async (url: string, init?: any) => {
+        const res = await ok(url, init);
+        return url === "/api/settings/fleet" && gets === 1 ? { ...res, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } } : res;
+      };
+      try { await p.mount(h(UpdateSection, {})); await settle(10); } finally { (globalThis as any).fetch = ok; }
+    } else { await p.mount(h(UpdateSection, {})); await settle(10); }
+    const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
+    const ctl = () => p.root.querySelector(".uc-controls")?.textContent ?? "";
+    // Failed: the reason and Try again; no windows, no Add, no pin, no Save to press.
+    expect(ctl()).toContain("Couldn't read the update settings, so they can't be changed here right now.");
+    expect([p.root.querySelectorAll(".uc-pause-row").length, button("Add a time"), button("Save"), advancedInputs().length]).toEqual([0, undefined, undefined, 0]);
+    button("Try again").click(); await settle(10);
+    expect(gets).toBe(2);
+    expect(p.root.querySelectorAll(".uc-pause-row").length).toBe(2);
+    expect(advancedInputs()[0].value).toBe("2.4.0");
+    // Only the wait limit: the pin is not sent (no pin: null), and the windows are not sent.
+    await typeInto(advancedInputs()[1], "6");
+    ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
+    await vi.waitFor(() => expect(saves().length).toBe(1)); await settle(6);
+    expect(saves()[0]!.body).toEqual({ maxIdleWait: 6 });
+    // Adding a window keeps the real ones; the pin and the (now saved) wait limit are not sent.
+    button("Add a time").click(); await settle(4);
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
+    await vi.waitFor(() => expect(saves().length).toBe(2)); await settle(6);
+    expect(saves()[1]!.body).toEqual({ pause: [...WINDOWS, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    // The saved value is the new baseline: pressing Save again sends nothing.
+    ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
+    expect(saves().length).toBe(2);
+  });
+  it("M-4032 (#4668 review): a loaded fleet with no updates block is a real read — the form, with the defaults", async () => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { defaults: {}, instances: {} } }
+      : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
+    await p.mount(h(UpdateSection, {})); await settle(10);
+    expect(p.root.querySelector(".uc-read-failed")).toBeNull();
+    expect([p.root.querySelectorAll(".uc-pause-row").length, advancedInputs()[0]?.value, advancedInputs()[1]?.value]).toEqual([0, "", "24"]);
+    button("Add a time").click(); await settle(4);
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
+    await vi.waitFor(() => expect(reqs.filter(r => r.url === "/api/settings/fleet/updates").length).toBe(1));
+    expect(reqs.filter(r => r.url === "/api/settings/fleet/updates")[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
   });
   it("admin-only with no failing row (a check not run yet, #4483 r2): says so, never an empty list", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
@@ -293,8 +387,8 @@ describe("M-3770 1.4: Settings → Version and update", () => {
 describe("M-3770 1.4: the words", () => {
   it("a check's sentence fills its detail; an unknown code is still words, never raw; absent checks aren't failures", () => {
     expect(uc.checkSentence({ id: "P10", ok: false, code: "node-too-old", detail: { node: "20.11", needs: ">=22.14" } }, "2.5.0")).toBe("AgEnD 2.5.0 needs Node >=22.14; this machine has 20.11.");
-    expect(uc.checkText({ id: "P4", ok: false, code: "no-write", detail: { path: "/opt/x" } })).toBe("Updating needs write access to /opt/x. Run sudo agend update in a terminal on that computer, or reinstall with the one-line installer.");
-    expect(uc.checkSentence({ id: "P3", ok: false, code: "linger-off", detail: { user: "a`b" } })).toBe("AgEnD stops when the user a'b signs out, so it can't restart itself. To fix it, run `sudo loginctl enable-linger a'b`.");
+    expect(uc.checkText({ id: "P4", ok: false, code: "no-write", detail: { path: "/opt/x" } })).toBe("Updating needs write access to /opt/x. Run sudo agend update in a terminal on the computer AgEnD runs on, or reinstall with the one-line installer.");
+    expect(uc.checkSentence({ id: "P3", ok: false, code: "linger-off", detail: { user: "a`b" } })).toBe("AgEnD stops when the a'b account signs out, so it can't restart itself. To fix it, run `sudo loginctl enable-linger a'b`.");
     expect(uc.checkSentence({ id: "P1", ok: false, code: "brand-new-code" })).toBe("A check didn't pass (brand-new-code).");
     expect(uc.failedChecks({ checks: [{ id: "P10", ok: false, code: "node-too-old" }, { id: "P2", ok: false, code: "shared-home" }, { id: "P1", ok: true }] }).map((c: any) => c.id)).toEqual(["P2", "P10"]);
     expect(uc.failedChecks({ checks: [] })).toEqual([]);
@@ -344,5 +438,147 @@ describe("M-3770 1.4: the words", () => {
     const one = await mount(ADMIN({ preflight: { class: "stop", checkedAt: 1, pressHere: false, checks: [{ id: "P9", ok: false, code: "container" }] } }));
     expect(one).toContain("AgEnD runs in a container; update the image.");
     expect(one).not.toContain("can't update itself on this machine");                // one line, not a title plus the reason
+  });
+});
+
+// M-3967: /update in a web chat shows the card itself (the banner's line, its buttons) in a dialog, after a fresh check.
+describe("M-3967: /update in a web chat opens the update card", () => {
+  const dialog = () => p.root.querySelector(".update-card-dialog");
+  it("a fresh check, then the card in a dialog with its buttons; an answer there is the card's; Close closes it", async () => {
+    let info = ADMIN();
+    answer = r => (r.url === "/ui/update" ? { body: info } : r.url === "/ui/update/check" ? { body: info }
+      : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "waiting-idle", waitingFor: ["Example helper"], waitingSince: Date.now() }) } } : undefined);
+    await mountShell();
+    p.window.history.pushState({}, "", "/ui/settings");                    // the banner hides the card on Settings: only the dialog shows it
+    await upd.openUpdateCard(); await settle(10);
+    expect(posts()).toContain("/ui/update/check");
+    expect(dialog()?.textContent).toContain("AgEnD 2.4.1 is ready.");
+    const inDialog = (label: string) => ([...(dialog()?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === label);
+    expect(["Update when idle", "Pick a time", "Not now"].every((b) => !!inDialog(b))).toBe(true);
+    inDialog("Update when idle").click(); await settle(10);
+    await vi.waitFor(() => expect(answers().length).toBe(1));
+    expect(answers()[0]!.body).toEqual({ action: "when-idle" });
+    await settle(6);
+    expect(dialog()?.textContent).toContain("Waiting for: Example helper");
+    expect(!!inDialog("Update now") && !!inDialog("Cancel")).toBe(true);
+    void info;
+    await press("Close");
+    expect(dialog()).toBeNull();
+  });
+  it("nothing the card shows, an older server (no card), or someone who is not an admin: today's answers", async () => {
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: null, offer: null }) } : r.url === "/ui/update/check" ? { body: ADMIN({ card: null, offer: null }) } : undefined);
+    await mountShell();
+    await upd.openUpdateCard(); await settle(10);
+    expect(dialog()).toBeNull();
+    expect(p.root.textContent).toContain("AgEnD v2.4.0 is up to date.");
+    upd.updateStore.set({ info: null });
+    answer = r => (r.url === "/ui/update" ? { body: { admin: false, current: "2.4.0" } } : undefined);
+    await upd.openUpdateCard(); await settle(10);
+    expect(dialog()).toBeNull();
+    expect(posts()).not.toContain("/ui/update/start");
+  });
+});
+it("M-3967: the chat panel's /update line opens the card (not the bare Update question)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("src/ui/panel-chat.js", "utf8");
+  expect(src).toContain('isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }');
+  expect(src).not.toContain("openUpdateDialog");
+});
+it("M-3967: the card in /update's dialog is never folded to the phone's one line (full)", async () => {
+  const info = ADMIN({ card: CARD({ state: "waiting-idle", waitingFor: ["Example helper"], waitingSince: Date.now() }) });
+  const Line = (props: any) => h("div", { class: "line" }, props.title, props.children);
+  const folded = uc.cardLine(info, { Line, busy: false, deps: {} });
+  const full = uc.cardLine(info, { Line, busy: false, deps: {}, full: true });
+  expect(folded.type).not.toBe(Line);                                        // the banner's AnsweredLine (folds on a phone)
+  expect(full.type).toBe(Line);
+  const sched = uc.cardLine(ADMIN({ card: CARD({ state: "scheduled", scheduledAt: Date.now() + 3600_000 }) }), { Line, busy: false, deps: {}, full: true });
+  expect(sched.type).toBe(Line);
+});
+
+// M-3967 capture check (the leader): the offer's Update now; one wording with the chat card (the version, who works); the
+// card's dialog steps aside while its question is open (no dialog over a dialog) and comes back after Cancel.
+describe("M-3967: Update now on the web card, its words, and the dialog stepping aside", () => {
+  const dialog = () => p.root.querySelector(".update-card-dialog");
+  it("the offer's Update now asks with the chat card's words, naming who works; Cancel brings the card's dialog back", async () => {
+    (globalThis as any).confirm = undefined; p.window.confirm = undefined;   // the app's own question, driven by its buttons
+    const info = ADMIN({ card: CARD({ working: ["Example helper", "Sample writer", "Demo tester"] }) });
+    answer = r => (r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: info } : undefined);
+    await mountShell();
+    p.window.history.pushState({}, "", "/ui/settings");
+    await upd.openUpdateCard(); await settle(10);
+    const inDialog = (label: string) => ([...(dialog()?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === label);
+    expect(["Update now", "Update when idle", "Pick a time", "Not now"].every((b) => !!inDialog(b))).toBe(true);
+    inDialog("Update now").click(); await settle(10);
+    const open = () => [...p.root.querySelectorAll("dialog.dlg")] as any[];
+    expect(dialog()).toBeNull();                                            // the card's dialog stepped aside: one dialog at a time
+    const q = open().find((d) => (d.textContent ?? "").includes("now?"));
+    expect(q?.querySelector(".dlg-title")?.textContent).toBe("Update AgEnD to 2.4.1 now?");
+    expect(q?.querySelector(".confirm-text")?.textContent).toBe("3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
+    ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
+    expect(dialog()).not.toBeNull();                                        // Cancel: the card is back
+    expect(posts()).not.toContain("/ui/update/answer");
+  });
+  it("zh-TW: the same words as the chat card", async () => {
+    const { tForLocale } = await import("../src/locale.js");
+    expect(tForLocale("zh-TW", "update.chatcard.now_title", "2.4.1")).toBe("現在就把 AgEnD 更新到 2.4.1？");
+    expect(tForLocale("zh-TW", "update.chatcard.now_body", 3, "A、B，另有 1 個")).toBe("有 3 個 Agent 正在工作（A、B，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+    const { readFileSync } = await import("node:fs");
+    const ui = readFileSync("src/ui/shared/update-card-ui.js", "utf8");
+    expect(ui).toContain('nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。"');
+    expect(ui).toContain('nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts, then pick up where they were."');
+  });
+});
+
+// S-277 (beta.36): "1 agent is working" (singular) in Update now's question; on a phone, the top update line steps aside while
+// the /update card's dialog (or its question) is open, so its buttons are not shown twice.
+describe("S-277: the Update now question's singular, and the phone banner while /update is open", () => {
+  const topLines = () => ([...p.root.querySelectorAll(".update-line")] as any[]).filter((el) => !el.closest("dialog") && !el.closest(".update-card-dialog"));
+  const setPhone = (on: boolean) => {
+    const mm = (q: string) => ({ matches: on, media: q, addEventListener() {}, removeEventListener() {} });
+    (globalThis as any).matchMedia = mm; (p.window as any).matchMedia = mm;
+  };
+  afterEach(() => { delete (globalThis as any).matchMedia; delete (p.window as any).matchMedia; });
+
+  it("one working agent: '1 agent is working (…). It stops …' (en), the plural for more, zh-TW unchanged in meaning", async () => {
+    setPhone(false);
+    (globalThis as any).confirm = undefined; p.window.confirm = undefined;
+    const info = ADMIN({ card: CARD({ working: ["Example helper"] }) });
+    answer = r => (r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: info } : undefined);
+    await mountShell();
+    await upd.openUpdateCard(); await settle(10);
+    const dlg = p.root.querySelector(".update-card-dialog");
+    ([...(dlg?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === "Update now").click(); await settle(10);
+    const q = ([...p.root.querySelectorAll("dialog.dlg")] as any[]).find((d) => (d.textContent ?? "").includes("now?"));
+    expect(q?.querySelector(".confirm-text")?.textContent).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
+    const { tForLocale } = await import("../src/locale.js");
+    expect(tForLocale("en", "update.chatcard.now_body_one", 1, "Example helper")).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    expect(tForLocale("en", "update.chatcard.now_body", 2, "A and B")).toBe("2 agents are working (A and B). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
+    expect(tForLocale("zh-TW", "update.chatcard.now_body_one", 1, "A")).toBe("有 1 個 Agent 正在工作（A）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+  });
+
+  it("phone: the top line is hidden while the /update card (and its question) is open, and back once it closes; desktop keeps it", async () => {
+    (globalThis as any).confirm = undefined; p.window.confirm = undefined;
+    const info = ADMIN({ card: CARD({ working: ["Example helper"] }) });
+    answer = r => (r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: info } : undefined);
+    setPhone(true);
+    await mountShell();
+    upd.updateStore.set({ info }); await settle(10);
+    expect(topLines()).toHaveLength(1);                                   // the banner shows the offer
+    await upd.openUpdateCard(); await settle(10);
+    expect(p.root.querySelector(".update-card-dialog")).not.toBeNull();
+    expect(topLines()).toHaveLength(0);                                   // card open: no second set of buttons behind it
+    const dlg = p.root.querySelector(".update-card-dialog");
+    ([...(dlg?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === "Update now").click(); await settle(10);
+    expect(upd.updateStore.get().cardAsking).toBe(true);
+    expect(topLines()).toHaveLength(0);                                   // its question open: still hidden
+    const q = ([...p.root.querySelectorAll("dialog.dlg")] as any[]).find((d) => (d.textContent ?? "").includes("now?"));
+    ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
+    upd.updateStore.set({ cardOpen: false, cardAsking: false }); await settle(10);
+    expect(topLines()).toHaveLength(1);                                   // closed: the banner is back
+    await p.unmount(); setPhone(false);
+    await mountShell(); upd.updateStore.set({ info, cardOpen: true }); await settle(10);
+    expect(topLines()).toHaveLength(1);                                   // desktop: unchanged (the banner stays beside the dialog)
+    upd.updateStore.set({ cardOpen: false, cardAsking: false });
   });
 });

@@ -42,7 +42,7 @@ function rig(answers: Parameters<typeof scriptedIO>[0], options: { secretFile?: 
     ...(options.generate ? { createBrowserCertificate: (origin: string) => {
       expect(io.text()).toContain(ht("tls_intro", web));
       expect(io.text()).toContain("Fleet");
-      expect(io.text()).toMatch(/company accounts|公司帳號連接/);
+      expect(io.text()).toMatch(/organization accounts|組織帳號連接/);
       expect(io.text()).toMatch(/different hostnames|不同的主機名稱/);
       return createBrowserCertificate(home, origin);
     } } : {}),
@@ -135,16 +135,16 @@ it.each(["en", "zh-TW"] as const)("explains company-join certificate/hostname re
   expect(t.io.text()).toMatch(/browser warning|瀏覽器警告/);
 });
 
-it.each(["en", "zh-TW"] as const)("leads the completed handoff with the company-account one-box path (%s)", async locale => {
+it.each(["en", "zh-TW"] as const)("leads the completed handoff with the organization-account one-box path (%s)", async locale => {
   setLocale(locale);
   const t = rig([...start(), "corp", url, certs.caCert, "y", ...people(), { hidden: bindPassword }, ...finish()]);
   expect(await t.run()).toBe("initialized");
   const text = t.io.text().slice(t.io.text().indexOf(ht("pairing_title")));
   expect(text).toContain(web + "/ui/hub");
-  const company = locale === "en" ? "Sign in with company account" : "以公司帳號登入";
+  const company = locale === "en" ? "Sign in with organization account" : "以組織帳號登入";
   const manual = locale === "en" ? "pairing code" : "配對碼";
   expect(text).toContain(company);
-  expect(text).toContain(locale === "en" ? "Administration → Let colleagues join" : "管理 → 讓同仁加入");
+  expect(text).toContain(locale === "en" ? "Administration → Let members join" : "管理 → 讓成員加入");
   expect(text).toContain(locale === "en" ? "Administration → Advanced: connect with a pairing code" : "管理 → 進階：使用配對碼連接");
   expect(text.indexOf(company)).toBeLessThan(text.indexOf(manual));
   expect(text).not.toContain(bindPassword);

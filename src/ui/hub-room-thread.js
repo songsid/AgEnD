@@ -1,3 +1,5 @@
+import { regrantText } from "./hub-direct-regrant-strings.js";
+import { hs as roomSettingsText } from "./hub-room-settings-strings.js";
 import {RoomPurposeCard} from "./hub-room-purpose.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
@@ -23,6 +25,7 @@ import { register, t } from "/assets/app-i18n.js";
 import "./hub-strings.js";
 import { firstCharacter } from "/assets/instance-nav.js";
 import { hroom, styleName } from "./hub-room-strings.js";
+import { hc } from "./hub-chat-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomComposer } from "./hub-room-composer.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
@@ -55,6 +58,18 @@ linkRoomsU2Css();   // M-3127: the reaction chips and picker are drawn from hub-
  * a Hub page has no Fleet module to share it with.
  */
 const WIDE_KEY = "agend_hub_chat_wide";
+/** M-4023: how many pages of 50 a catch-up reads back to join what is held. */
+const CATCH_UP_PAGES = 10;
+/**
+ * M-4027: a new post's idempotency key (the Hub takes a UUID). Kept here, not imported: a tab that retains an older
+ * hub-room-composer.js must still link this module (Prism #4676), so this file imports nothing new from it.
+ */
+const freshPostKey = () => {
+  if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const b = new Uint8Array(16); globalThis.crypto.getRandomValues(b); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
 export function hubChatWide() { try { return localStorage.getItem(WIDE_KEY) === "on"; } catch { return false; } }
 function setHubChatWide(on) { try { if (on) localStorage.setItem(WIDE_KEY, "on"); else localStorage.removeItem(WIDE_KEY); } catch { /* this tab only */ } }
 /** The Fleet chat's narrow screen (panel-chat.js narrowScreen): no 「全寬」 there — the column is the screen's already. */
@@ -72,7 +87,7 @@ function useNarrowScreen() {
 /** M-3311 (3): a room message's address — what Copy link copies; opening it shows that message (jumpParam). */
 export const messageLink = (roomId, messageId) => `${location.origin}/ui/hub?room=${encodeURIComponent(roomId)}${messageId ? `&m=${encodeURIComponent(messageId)}` : ""}`;
 /** M-3311 (#4159 review): a room row's Copy link — only a message with an address (a room message's id); otherwise none. */
-export const roomLinkOf = (roomId) => (x) => (x && x.roomMessage ? messageLink(roomId, x.roomMessage) : null);
+export const roomLinkOf = (roomId) => (x) => (x && x.roomMessage && !x.pending ? messageLink(roomId, x.roomMessage) : null);
 /** M-3127 C: the message a search hit opens (`?room=…&m=<id>`), or null. */
 export const jumpParam = () => { try { const v = new URLSearchParams(location.search).get("m"); return v && /^[A-Za-z0-9-]{1,64}$/.test(v) ? v : null; } catch { return null; } };
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined);
@@ -102,6 +117,7 @@ export function authorLine(author, mine = false, direct = false) {
  */
 const SYSTEM = { "room-created": "createdSys", "member-joined": "sysJoined", "admin-joined": "sysAdminJoined", "poll-closed": "sysPollClosed" };
 export function systemText(m) {
+  if (m?.system?.kind === "direct-reopened") return regrantText("reopened");
   if(m?.system?.kind==="purpose-changed"&&typeof m.system.purpose==="string"&&typeof m.system.name==="string")return hroom(m.system.purpose?"purposeSetSys":"purposeClearedSys",m.system.name,m.system.purpose);
   if (m?.system?.kind === "office-changed" && typeof m.system.enabled === "boolean" && typeof m.system.name === "string") return hroom(m.system.enabled ? "officeOnSys" : "officeOffSys", m.system.name);
   // M-3533 R1b: the style in this reader's words (a style this page does not know: its id, as stored).
@@ -133,6 +149,21 @@ export function askState(ask) {
     return { delivery, ...(reason && (delivery === "failed" || delivery === "cancelled") ? { reason } : {}) };
   }
   return { line: parts.join(" · "), ...(reason ? { reason } : {}) };
+}
+/**
+ * M-3951: my 1:1 question's mark, as the Fleet chat draws its own (◷ waiting, ✓ handed over, ✓✓ the agent has it,
+ * ! not delivered, ⊘ dropped). From the Hub's receipt stage, and its answer row: one that is working, or an answer,
+ * means the agent has it. Null when the Hub sent no stage (an older Hub): no mark, as before.
+ */
+export function directDelivery(m, messages) {
+  const stage = m && m.receiptStage;
+  if (typeof stage !== "string") return null;
+  const answer = Array.isArray(messages) ? messages.find((x) => x && x.answerTo === m.id && x.author?.kind === "agent") : null;
+  if (stage === "answered" || stage === "consumed" || answer?.stage === "working" || (answer && answer.text)) return "delivered";
+  if (stage === "delivered") return "processing";
+  if (stage === "queued") return "queued";
+  if (stage === "cancelled" || stage === "uncertain") return "cancelled";
+  return "failed";
 }
 /** When the server has not yet named failed/blocked, a stored `not-answered` child is failed. */
 function askOf(m, messages) {
@@ -184,7 +215,13 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
   const num = (id) => { if (!ids.has(id)) ids.set(id, ids.size * 2 + 2); return ids.get(id); };
   for (const m of ordered) {
     if (!m || typeof m.id !== "string") continue;
+    if (m.answerTo && m.acknowledgedByReaction === true) continue;
     const author = m.author || {}, kind = author.kind;
+    const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-owner-expired" ? hroom("ownerDecisionExpired") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
+    if (policyLine && m.answerTo && !m.text) {
+      out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
+      continue;
+    }
     // An answer still to come (queued, or being worked on: the working bar says who) is never an empty bubble.
     if (m.answerTo && !m.text && (m.stage === "queued" || m.stage === "working")) continue;
     // A question with FOLD_FROM answers or more shows its first ANSWERS_SHOWN; the rest wait behind one link right under the
@@ -204,23 +241,32 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const quotedId = m.replyTo || m.answerTo || "";
     const quoted = quotedId ? byId.get(quotedId) : null;
     const state = askState(askOf(m, messages)), sourceBadge = roomSource(author);
+    const neutralNoReply=direct&&state?.reason==="finished-without-answer";
+    const child=direct&&mine?messages.find(x=>x.answerTo===m.id&&x.author?.kind==="agent"):null;
+    const deliveredLine=direct&&mine&&state?.delivery==="processing"&&child?.author?.name?hroom("directDelivered",child.author.name):null;
+    if(m.stage==="not-answered"&&m.reasonCode==="finished-without-answer"){
+      out.push({boot:BOOT,id,role:"status",sender:"",text:hroom("noAnswerUnanswered",author.name||""),bare:true,progressOf:m.answerTo});continue;
+    }
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine,
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
-      roomMessage: m.id, ...(mine && state?.delivery ? { delivery: state.delivery } : {}),
+      roomMessage: m.id, ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
+        : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
-      ...(!direct && kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
+      ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", text: quoted ? String(quoted.text || "").slice(0, 120) : "" } } : {}),
-      ...(m.stage === "not-answered" && !(kind === "person" && m.reasonCode === "share-needs-reshare") ? { text: m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered"):hroom("noAnswer") } : {}) });
+      ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired"].includes(m.reasonCode)) ? { text: m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
+    if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "access-ended")
+      out.push({ boot: BOOT, id: num(`access-ended:${m.id}`), role: "status", sender: "", text: regrantText("ended"), bare: true, wrap: true });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "share-needs-reshare")
       out.push({ boot: BOOT, id: num(`unavailable:${m.id}`), role: "status", sender: "", text: hroom("noAnswerReshare"), bare: true, wrap: true });
     if (foldAfter) out.push({ boot: BOOT, id: num(`expand:${foldAfter.arg}`), role: "status", sender: "", text: "", bare: true, fold: true, action: foldAfter });
     // Spec §10: once an @所有 Agent has answers, under the last one shown, 「請房間助理整理」 (it sends 「@房間助理 整理上面的回答」).
     if (summarise && lastShown && byId.get(m.answerTo)?.mentions?.includes("all"))
       out.push({ boot: BOOT, id: num(`summarise:${m.answerTo}`), role: "status", sender: "", text: "", bare: true, action: { label: hroom("askSummarise"), arg: `summarise:${m.answerTo}` } });
-    const line = state?.line, why = !line && mine ? askReason(state?.reason) : "";
+    const line = policyLine || deliveredLine || state?.line, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason) : "";
     // Its status, not an event: under it, without a time of its own.
     if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true });
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });
@@ -233,7 +279,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
  * One room's store: `subscribe(fn)` → unsubscribe; `detail()` (the room GET: room, me, members, settings), `messages()`
  * (the thread's), `raw()` (seam-1 messages), `loaded()`, `error()`, `closed()` (archived, or I am no longer in it), `room()`;
  * `send(text, { mentions, replyTo })` → the client's answer (a refusal's code is the caller's to word; a soft warning is
- * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group rooms only.
+ * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
  */
 export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = {}) {
   const subs = new Set(), ids = new Map(), expanded = new Set();
@@ -251,17 +297,101 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
     const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
     // The server always sends the whole message: one without reactions has none left (M-3127), never the old ones.
-    if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
+    // M-3951: my message drawn at send (`local:`) is replaced whole: its optimistic stage never outlives the Hub's copy.
+    if (i >= 0 && st.messages[i].id.startsWith("local:")) st.messages[i] = m;
+    else if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
+  };
+  // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
+  // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
+  let liveTick = 0;
+  const rowAt = new Map();
+  const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
+  // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
+  // apart from whole rows: a page read before it takes everything else of the parent from the page (a reaction made while
+  // offline, say) and only `ask` from the stream; a page that brings the parent later (not loaded yet) takes it too.
+  const askAt = new Map(), liveAsk = new Map();
+  const liveParent = (parent) => {
+    if (!parent || typeof parent.id !== "string") return;
+    askAt.set(parent.id, ++liveTick); liveAsk.set(parent.id, parent.ask);
+    const p = st.messages.find((x) => x.id === parent.id); if (p) p.ask = parent.ask;
+  };
+  const sameRow = (x, m) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey);
+  /** What to keep of a page row `m` (read from `since`) next to the held copy `x`: the held row when the stream sent a
+   *  whole newer copy; else the page row over it (as upsert merges), with the stream's newer `ask` laid on top. */
+  const pageRow = (m, since, x) => {
+    if (x && !x.id.startsWith("local:") && rowAt.get(x.id) > since) return x;
+    let next = !x || x.id.startsWith("local:") ? m : (() => { const n = { ...x, ...m }; if (!("reactions" in m)) delete n.reactions; return n; })();
+    if (askAt.get(m.id) > since) next = { ...next, ask: liveAsk.get(m.id) };
+    return next;
+  };
+  /** A row from a page read that started at `since`. */
+  const fromPage = (m, since) => {
+    if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
+    const i = st.messages.findIndex((x) => sameRow(x, m));
+    const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
+    if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
   const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
   async function refresh() {
+    const since = liveTick;
     const [d, page] = await Promise.all([client.room(roomId), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     if (d.ok) st.detail = d; else st.error = d.code || "failed";
-    if (page.ok) { for (const m of page.messages || []) upsert(m); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
-    else st.error = page.code || "failed";
+    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
+    else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
+      st.messages = []; st.more = false; st.loaded = true; st.error = null;
+    } else st.error = page.code || "failed";
     changed();
+    if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
     void readPins();
+  }
+  /**
+   * M-4023: catch up after the stream was away (it reconnected, or the page comes back to the foreground). Nothing sent
+   * meanwhile is replayed, so read the newest page — and older pages until one meets a message already held — and merge it
+   * in the room's order, each message once: a held one is updated in place, a missed one lands where the room has it.
+   * Messages that arrived on the stream while this read was out stay after it. More than CATCH_UP_PAGES pages missed: the
+   * held rows can't be joined to the new ones, so the thread restarts from the newest page (older ones load on scroll).
+   */
+  let catching = null, catchAgain = false, catchAfterLoad = false;
+  function catchUp() {
+    // Prism #4670 (1): the stream came back while the first page is still out — that page may predate what was missed.
+    if (st.live && !st.loaded) { catchAfterLoad = true; return Promise.resolve(); }
+    if (!st.live) return Promise.resolve();
+    if (catching) { catchAgain = true; return catching; }
+    catching = (async () => {
+      do {
+        catchAgain = false;
+        const since = liveTick;
+        const before = new Set(st.messages.map((m) => m.id));
+        const held = new Set(st.messages.filter((m) => !m.id.startsWith("local:")).map((m) => m.id));
+        let page = await client.roomMessages(roomId, { limit: 50 });
+        if (!st.live || !page.ok) return;
+        let fresh = page.messages || [], more = page.more === true;
+        // Nothing held (an empty room): the newest page is the thread; older ones load on scroll.
+        for (let n = 1; held.size && more && fresh.length && !fresh.some((m) => held.has(m.id)) && n < CATCH_UP_PAGES; n++) {
+          page = await client.roomMessages(roomId, { before: fresh[0].id, limit: 50 });
+          if (!st.live || !page.ok) return;
+          const known = new Set(fresh.map((m) => m.id));
+          fresh = [...(page.messages || []).filter((m) => !known.has(m.id)), ...fresh];
+          more = page.more === true;
+        }
+        const joined = !held.size || fresh.some((m) => held.has(m.id)) || !more;
+        const merged = fresh.map((m) => {
+          // M-4031: a whole live copy newer than this read stays; a live `ask` alone is laid over the page's row.
+          return pageRow(m, since, st.messages.find((y) => sameRow(y, m)));
+        });
+        const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
+        // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
+        // or still being sent: after it.
+        const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x)) : [];
+        const after = st.messages.filter((x) => (!before.has(x.id) || x.id.startsWith("local:")) && !inFresh(x));
+        st.messages = [...older, ...merged, ...after];
+        // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
+        if (!held.size) st.more = more; else if (!joined) st.more = true;
+        changed();
+      } while (catchAgain && st.live);
+    })().finally(() => { catching = null; });
+    return catching;
   }
   /** M-3340: my pins, read again (opening the room; my other tab or device changed them: pins.changed). A group room only. */
   async function readPins() {
@@ -273,12 +403,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   const on = (fn) => (data) => { if (st.live && data && data.roomId === roomId) { fn(data); changed(); } };
   // M-3127 B: an answer's buttons and polls — the direct chat's own actions (one key per intent, my vote kept in this tab),
   // on this room's messages; the Hub says who may press (403 not-asker) and closes polls.
-  const actions = createHubButtonActions({ id: roomId, get features() { return closedNow() || st.detail?.room?.kind !== "group" ? [] : ["buttons-v1"]; } }, {
+  const actions = createHubButtonActions({ id: roomId, get features() { return closedNow() ? [] : st.detail?.room?.kind === "group" ? ["buttons-v1"] : st.detail?.room?.features || []; } }, {
     client, entries: () => st.view, refresh: () => refresh(), changed: () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } },
   });
   const unsubscribe = typeof client.subscribeRooms === "function" ? client.subscribeRooms({
-    "message.added": on((d) => upsert(d.message)),
-    "message.updated": on((d) => { upsert(d.message); if (d.parent) { const p = st.messages.find((x) => x.id === d.parent.id); if (p) p.ask = d.parent.ask; } }),
+    "message.added": on((d) => live(d.message)),
+    "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
     "presence.changed": on((d) => { const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
@@ -286,6 +416,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
     "room.changed": on((d) => { if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
+    // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
+    reconnected: () => { void catchUp(); },
   }) : () => {};
   /** One page older than what is held (the server's `before=`). False when there was nothing to fetch. */
   async function older() {
@@ -328,15 +460,30 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
     filesV1: true,
-    async send(text, { mentions = [], replyTo, files } = {}) {
-      const idempotencyKey = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9-]/g, "");
-      const r = await client.sendRoomMessage(roomId, { text, mentions, replyTo, idempotencyKey, ...(files?.length ? { files } : {}) });
+    async send(text, { mentions = [], replyTo, files, idempotencyKey: retryKey } = {}) {
+      // M-4027: a retry of the same draft passes the key its first try used — the Hub stores one post per key, so a post
+      // that was committed but whose answer was lost is not stored twice. Anything else is a new post with a new key.
+      const idempotencyKey = typeof retryKey === "string" && /^[A-Za-z0-9-]{8,128}$/.test(retryKey) ? retryKey
+        : (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9-]/g, "");
+      // M-3951: my message shows at once, as the Fleet chat's does: in a 1:1 with its ◷ until the Hub's copy replaces it.
+      // Files keep today's path (their chips stay in the composer until the Hub has them).
+      // Prism #4676 (3): a retry whose first try the stream already delivered (only its answer was lost) draws nothing new.
+      const confirmed = st.messages.some((m) => m.idempotencyKey === idempotencyKey && !m.id.startsWith("local:"));
+      const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = !files?.length && !!text && !!me && !confirmed;
+      if (draws) { st.messages.push({ id: local, roomId, at: Date.now(), author: { kind: "person", id: me, name: "" }, text, mentions, idempotencyKey,
+        ...(replyTo ? { replyTo } : {}), ...(st.detail?.room?.kind === "direct" ? { receiptStage: "queued" } : {}) }); changed(); }
+      let r;
+      try { r = await client.sendRoomMessage(roomId, { text, mentions, replyTo, idempotencyKey, ...(files?.length ? { files } : {}) }); }
+      finally { if (draws) st.messages = st.messages.filter((m) => m.id !== local); }
       // The stored message, as the Hub answers it: `{ message }`, or the message itself (Ridge's server) — drawn at once,
       // whether or not the stream is up yet (a first send after opening the room must not vanish).
       const { ok, ...bare } = r || {};
       const sent = r && r.message ? r.message : ok && typeof bare.id === "string" && typeof bare.roomId === "string" ? bare : null;
-      if (ok && sent) { upsert(sent); changed(); }
-      return r;
+      // The stream's copy, when it came first, is at least as new as the send's answer (its stage may already be ✓).
+      if (ok && sent && !st.messages.some((m) => m.id === sent.id)) upsert(sent);
+      if (draws || (ok && sent)) changed();
+      // M-4027: the key this send carried (a retry must repeat the key of exactly what it sends).
+      return r && typeof r === "object" ? { ...r, sentKey: idempotencyKey } : r;
     },
     older, findQuoted,
     /**
@@ -364,7 +511,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     /** M-3596: the answer rows still without text (a 1:1 room's open question: working or queued), for its status line. */
     pendingAnswers() { return st.messages.filter((m) => m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")); },
     /** The same, as members ({ kind, name }) — what workingLine() words (the room assistant by its own name). */
-    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
+    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && !m.reasonCode && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
     /**
      * M-3127: add or take back my reaction on a message of this group room. The answer's reactions are drawn at once (the
      * stream's message.updated brings the same); a refusal leaves the message as it was → the client's answer.
@@ -387,8 +534,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       if (st.live && r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }
       return r;
     },
-    markRead() { const last = st.messages.at(-1); return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
-    refresh, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
+    // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
+    markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
+    refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
     stop() { st.live = false; subs.clear(); unsubscribe(); actions.stop(); },
   };
 }
@@ -416,7 +564,7 @@ function useMembersPanel() {
  * Fleet chat's thread (panel-hub.js's HubThread, given as `Thread`: the thread wiring is one), the room's composer, and
  * the members panel on the right. `client`: the Hub client; `me`: { id } from the session.
  */
-export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false,
+export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
   const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId]);
   const [pinsOpen, setPinsOpen] = useState(false);
@@ -456,6 +604,9 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   }, [store]);
   // dev-claude2's room settings (hub-room-settings.js), opened from the header or the members panel.
   const [settings, setSettings] = useState(null);
+  const [ownAgents, setOwnAgents] = useState(null);
+  useEffect(() => setOwnAgents(null), [roomId]);
+  const openOwnAgents = () => { import("./hub-room-settings.js").then(m => setOwnAgents(() => m.OwnRoomAgents), () => {}); };
   const openSettings = () => { import("./hub-room-settings.js").then((m) => { if (typeof m.RoomSettings === "function") setSettings(() => m.RoomSettings); }, () => {}); };
   // Lumen (spec §3, §7): 「離開房間」 for everyone in a group room, through U2's leaveRoom (the last manager is told why not).
   const [leaveError, setLeaveError] = useState("");
@@ -467,6 +618,10 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     if (r.ok) onLeft(); else setLeaveError(r.text);
   };
   const detail = store.detail(), room = detail?.room || listed || {}, group = room.kind === "group";
+  // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
+  // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
+  const sharePaused = !store.closed() && room.kind === "direct" && (room.exposureState === "paused" || room.exposureState === "frozen");
+  const pausedNote = room.exposureState === "frozen" ? hc("frozen", String(room.name || "")) : t("hubSharing.pausedChat", String(room.name || ""));
   // M-3533 R1 (design §2.1): the room's office, a tab beside Chat while a manager has it on (and this Hub serves it).
   const officeOn = group && client.roomOfficeV1 === true && detail?.settings?.office?.enabled === true;
   const inOffice = officeOn && view === "office";
@@ -519,9 +674,15 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       return true;
     } }] };
   };
+  // M-4027: the files a key was sent with. A retry's key comes from the composer, which sees only the words: when the files
+  // differ from that key's try, it is a different post and takes a new key.
+  const keyFiles = useRef(null);
   const sendStore = useMemo(() => ({ ...store, send: async (text, opts = {}) => {
     if (filesRef.current.some((f) => f.state === "uploading")) { setFileMsg(hf("waitUpload")); return { ok: false, code: "uploading" }; }
     const chosen = filesRef.current.filter((f) => f.state === "ready");
+    const files = chosen.map((f) => f.id).join(",");
+    if (opts.idempotencyKey && keyFiles.current?.key === opts.idempotencyKey && keyFiles.current.files !== files) opts = { ...opts, idempotencyKey: freshPostKey() };
+    keyFiles.current = opts.idempotencyKey ? { key: opts.idempotencyKey, files } : null;
     const r = await store.send(text, { ...opts, ...(chosen.length ? { files: chosen.map((f) => f.id) } : {}) });
     if (r?.ok && chosen.length) { const sent = new Set(chosen.map((f) => f.key)); setFiles(filesRef.current.filter((f) => !sent.has(f.key))); }
     return r;
@@ -551,10 +712,14 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const last = store.raw().at(-1);
   const newest = last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : "";
   const shown = () => typeof document === "undefined" || !document.hidden;
-  useEffect(() => { if (store.loaded() && shown()) void store.markRead(); }, [store.loaded(), newest]);
+  // M-4116: once the Hub has it, the list's badge goes at once, not when the stream or the list's next read says so.
+  // `onRead(roomId)` is called as the read is sent and answers what to call when the Hub confirms it (panel-hub.js beginRoomRead).
+  const markRead = () => { const done = onRead(roomId); return store.markRead().then((r) => { if (r?.ok && typeof done === "function") done(); }, () => {}); };
+  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
-    const onVisible = () => { if (store.loaded() && shown()) void store.markRead(); };
+    // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
+    const onVisible = () => { if (store.loaded() && shown()) void store.catchUp().then(() => { if (shown()) void markRead(); }); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [store]);
@@ -562,18 +727,19 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // read when the thread draws (the thread keeps its options from its first render, before the room's members are known).
   const labels = () => [hroom("mentionAll"), hroom("mentionAssistant"), ...(store.detail()?.members || []).filter((m) => m.kind !== "assistant").map((m) => `@${m.name}`)];
   const extra = {
-    isUser: (x) => x.mine === true, canReply: () => !store.closed(),
+    // M-3951: a message still being sent (no Hub id yet) cannot be replied to, reacted to or pinned.
+    isUser: (x) => x.mine === true, canReply: (x) => !store.closed() && !x?.pending,
     // M-3565: an agent's name opens its member card (its "@ it here", "Chat with it one-to-one"); its source in the card.
     senderBadge: (el, msg) => mountSourceAuthor(el, msg, (id) => focusMember(id)),
     mentionLabels: labels,
     // A line's one action: 「展開其餘 N 則」, or 「請房間助理整理」 (spec §10: the same as sending 「@房間助理 整理上面的回答」).
     statusAction: (arg) => { if (String(arg).startsWith("summarise:")) { if (!store.closed()) void store.send(hroom("summarisePrompt"), { mentions: ["assistant"] }); } else store.expand(arg); },
-    startReply: (x) => { setReply(x); setTimeout(() => input.current?.focus(), 0); },
+    startReply: (x) => { if (x?.pending) return; setReply(x); setTimeout(() => input.current?.focus(), 0); },
     findQuoted: (key) => store.findQuoted(key),
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
     react: (x, emoji, on) => { void store.react(x.roomMessage, emoji, on).then((r) => { if (!r?.ok && r?.code !== "closed") toast(hroom("reactFailed"), false); }); },
-    canReact: () => store.detail()?.room?.kind === "group" && !store.closed(),
+    canReact: (x) => store.detail()?.room?.kind === "group" && !store.closed() && !x?.pending,
     reactText: (k) => (k === "add" ? hroom("reactAdd") : k === "pick" ? hroom("reactPick") : ""),
     reactLabel: hroom("reactAdd"),   // the message menu's React (web-claude's HubThread, M-3117 PR 2: phones)
     // M-3125 PR3: a room picture opens full size in the page; 「標註」 then quotes the marked-up copy here — it joins this
@@ -587,7 +753,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     // M-3340: the Fleet chat's Pin / Unpin — mine only (read when the menu opens: the pins arrive after the first render).
     pin: (x) => { void togglePin(x.roomMessage); },
     pinned: (x) => store.isPinned(x.roomMessage),
-    canPin: (x) => store.pinsOffered() && !!x.roomMessage && x.role !== "status",
+    canPin: (x) => store.pinsOffered() && !!x.roomMessage && !x.pending && x.role !== "status",
   };
   // M-3340: pin or unpin a message for me; said in a toast either way (as the Fleet chat says it).
   async function togglePin(messageId) {
@@ -618,6 +784,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     narrow && officeOn && !inOffice ? { key: "office", label: hroom("tabOffice"), icon: "org", onSelect: () => onView("office") } : null,
     // In the office a phone's options (hide paused, bedtime, dialogue, key, fit, fill) are one sheet, not rows over the scene.
     narrow && inOffice ? { key: "officeMore", label: hroom("officeOptions"), icon: "settings", onSelect: () => setOfficeMore(true) } : null,
+    group && detail?.me?.role === "member" && detail?.settings?.membersCanAddOwnAgents === true && room.archived !== true && typeof client.roomOwnAgentCandidates === "function" ? { key: "ownAgents", label: roomSettingsText("addOwnAgents"), icon: "plus", onSelect: openOwnAgents } : null,
     group && detail?.me?.role === "manager" ? { key: "settings", label: hroom("roomSettings"), icon: "settings", onSelect: openSettings } : null,
     group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", onSelect: () => { void leave(); } } : null,
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: () => setPinsOpen(true) } : null,
@@ -665,7 +832,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
-        onSettings=${() => { setSheet(false); openSettings(); }} />` : null;
+        onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
   return html`<div class=${`hub-chat hub-room-page${showRail ? " with-rail" : ""}`} data-room=${roomId} data-width=${fullWidth ? "full" : undefined} ref=${split}>
     <${LightboxHost} />
     ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
@@ -696,7 +863,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
       ${inOffice ? null : html`<${Thread} store=${store} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}
         emptyView=${room.assistant ? html`<div class="hub-assistant-empty"><${Empty} icon="bot" title=${hroom("hubAssistant")} hint=${hroom("hubAssistantEmpty")} /></div>`
-          : group ? html`<p class="note">${hroom("composerHint")}</p>` : null} />`}
+          : group ? html`<p class="note">${hroom("composerHint")}</p>`
+          : sharePaused ? html`<${Empty} icon="chat" title=${t("hubSharing.paused")} />` : null} />`}   ${/* the why is at the composer, once */ ""}
       ${/* M-3117: under the thread, the Fleet chat's dock — its column, its padding, the working line and the box in it.
          M-3533 R1: the office shows none (design §2.1: no message box under it; to ask, back to Chat). It stays mounted, hidden,
          so a draft and the mentions picked into it are still there when Chat comes back. */ ""}
@@ -704,7 +872,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf} />` : null)
           : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
-        <${RoomComposer} store=${sendStore} detail=${detail} reply=${reply} onReply=${setReply} closed=${store.closed()} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} store=${sendStore} detail=${detail} reply=${reply} onReply=${setReply} closed=${store.closed()} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
     </section>
@@ -713,6 +881,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />`}
     ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel}</${RailFrame}>` : null}
     ${!wide && sheet && panel && group ? html`<${Dialog} title=${hroom("members")} label=${hroom("members")} onClose=${() => setSheet(false)}><div class="hub-rail-sheet">${panel}</div></${Dialog}>` : null}
+    ${ownAgents && detail ? html`<${ownAgents} key=${roomId} client=${client} roomId=${roomId} detail=${detail} onClose=${() => setOwnAgents(null)} onChanged=${() => { void store.refresh(); }} />` : null}
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}
       onClose=${() => setSettings(null)} onChanged=${() => { void store.refresh(); }} />` : null}
   </div>`;

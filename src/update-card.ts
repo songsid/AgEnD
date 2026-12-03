@@ -11,14 +11,17 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { IdleUpdateQueue, IDLE_UPDATE_MIGRATION, type IdleUpdate, type IdleUpdateLaunch } from "./update-idle.js";
-import { installedChannel } from "./update-check.js";
-import { readUpdateProgress } from "./update-marker.js";
+import { compareSemver, installedChannel } from "./update-check.js";
+import { formatFleetTime } from "./tz-utils.js";
+import { isUpdateInProgress, readUpdateProgress } from "./update-marker.js";
 import { inUpdatePause, resolveUpdates, type ResolvedUpdates, type UpdatesSettings } from "./update-settings.js";
 
 export const NOT_NOW_MS = 7 * 24 * 60 * 60_000;
 export const PICK_WITHIN_MS = NOT_NOW_MS;
 /** Same cadence as the Hub member's update tick: look again while a local row is waiting. */
 const IDLE_POLL_MS = 5_000;
+/** M-3970: a leftover `updating` card is settled only this long after its run started (the updater's first-marker gap). */
+export const LEFTOVER_RUN_GRACE_MS = 2 * 60_000;
 const CARD_FILE = "update-card.json";
 const QUEUE_FILE = "update-idle.sqlite";
 
@@ -55,6 +58,8 @@ export interface UpdateCardView {
   notNowUntil?: number;
   scheduledAt?: number;
   waitingFor?: string[];
+  /** M-3967: the agents at work now, for Update now's question while nothing waits (offered, scheduled). */
+  working?: string[];
   waitingSince?: number;
   lastAnswer?: { action: UpdateCardAction; at: number; by: string };
   failed?: { cause: UpdateFailCause; rolledBack: boolean };
@@ -130,24 +135,32 @@ export function updateAnswerLabel(label: string | undefined): string {
   return text;
 }
 
-function stamp(ms: number | undefined): string {
+/** M-3864 R2: in the fleet's zone, with its offset (formatFleetTime), never the machine's bare clock. */
+function stamp(ms: number | undefined, tz?: string): string {
   if (ms === undefined || !Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return formatFleetTime(ms, tz);
+}
+
+/** At most five names, then how many more. */
+function waitingList(names: string[]): string {
+  const shown = names.slice(0, 5).join(", ");
+  return names.length > 5 ? `${shown} +${names.length - 5}` : shown;
 }
 
 /** Which chat line `/update` (not `/update now`) replies with. */
-export function updateOfferReply(card: UpdateCardView | null, current: string | null, pinned: boolean): { key: string; args: string[] } {
+export function updateOfferReply(card: UpdateCardView | null, current: string | null, pinned: boolean, tz?: string): { key: string; args: string[] } {
   if (pinned) return { key: "update.offer.pinned", args: [] };
   const have = current ? `v${current}` : "AgEnD";
   if (!card) return { key: "update.offer.none", args: [have] };
   const version = `v${card.version}`;
   if (!card.installable) return { key: "update.offer.stable", args: [version, have] };
   switch (card.state) {
-    case "not-now": return { key: "update.offer.not_now", args: [version, have, stamp(card.notNowUntil)] };
-    case "waiting-idle": return { key: "update.offer.waiting", args: [version] };
-    case "scheduled": return { key: "update.offer.scheduled", args: [version, stamp(card.scheduledAt)] };
+    case "not-now": return { key: "update.offer.not_now", args: [version, have, stamp(card.notNowUntil, tz)] };
+    // M-3964: a wait names who it waits for (the agents still busy) and that /update now goes ahead at once.
+    case "waiting-idle": return card.waitingFor?.length
+      ? { key: "update.offer.waiting_for", args: [version, waitingList(card.waitingFor)] }
+      : { key: "update.offer.waiting", args: [version] };
+    case "scheduled": return { key: "update.offer.scheduled", args: [version, stamp(card.scheduledAt, tz)] };
     case "updating": return { key: "update.offer.updating", args: [version] };
     case "done": return { key: "update.offer.done", args: [version] };
     case "failed": return { key: "update.offer.failed", args: [version] };
@@ -165,8 +178,11 @@ export class UpdateOfferCard {
   private quiet = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly answers = new Map<string, Promise<UpdateAnswerResult>>();
+  /** M-3964: a run that began before this is a previous process's. */
+  private readonly openedAt: number;
 
   constructor(private readonly deps: UpdateCardDeps) {
+    this.openedAt = deps.now();
     mkdirSync(deps.dataDir, { recursive: true });
     this.db = new Database(join(deps.dataDir, QUEUE_FILE));
     this.db.pragma("busy_timeout = 5000");
@@ -184,6 +200,7 @@ export class UpdateOfferCard {
     });
     this.stored = this.read();
     this.reconcileIdleClaim();
+    this.settleLeftoverRun();
   }
 
   close(): void {
@@ -244,8 +261,10 @@ export class UpdateOfferCard {
   }
 
   /**
-   * A progress marker for this run. A marker that started before the run, or names another version, is left alone.
-   * Null (no marker) does not settle.
+   * A progress marker for this run. A marker that started before the run is left alone; with no run time, so is one that
+   * names another version. Null (no marker) does not settle.
+   * M-3964: an unpinned run installs the newest on the install's line, which can be newer than the version the card was
+   * labelled with (an update check from hours ago). The marker names what was installed; the card settles with it.
    */
   noteMarker(marker: { startedAt: number; stage: string; version?: string; operation?: string; cause?: UpdateFailCause } | null): void {
     if (!marker || marker.operation === "full-restart") return;
@@ -253,16 +272,16 @@ export class UpdateOfferCard {
     const card = this.stored;
     if (card?.state !== "updating") return;
     if (card.runAt !== undefined && marker.startedAt + 2_000 < card.runAt) return;
-    if (marker.version && card.version && marker.version !== card.version) return;
+    if (card.runAt === undefined && marker.version && card.version && marker.version !== card.version) return;
     this.settleRunning(marker.stage === "complete"
-      ? { state: "done" }
+      ? { state: "done", ...(marker.version ? { version: marker.version } : {}) }
       : { state: "failed", cause: marker.cause ?? "other", rolledBack: false });
   }
 
-  settleRunning(outcome: { state: "done" | "failed"; cause?: UpdateFailCause; rolledBack?: boolean }): void {
+  settleRunning(outcome: { state: "done" | "failed"; cause?: UpdateFailCause; rolledBack?: boolean; version?: string }): void {
     if (this.stored?.state !== "updating") return;
     this.stored = outcome.state === "done"
-      ? { ...this.stored, state: "done", owner: "local" }
+      ? { ...this.stored, state: "done", owner: "local", ...(outcome.version ? { version: outcome.version } : {}) }
       : { ...this.stored, state: "failed", owner: "local", failed: { cause: outcome.cause ?? "other", rolledBack: outcome.rolledBack === true } };
     delete this.stored.queueId;
     delete this.stored.waitingSince;
@@ -316,6 +335,7 @@ export class UpdateOfferCard {
   }
 
   tick(): void {
+    this.settleLeftoverRun();
     this.promote();
     void this.queue.pump();
     this.arm();
@@ -527,6 +547,30 @@ export class UpdateOfferCard {
     this.save();
   }
 
+  /**
+   * M-3964: a previous process left the card `updating` from an Update now (web or chat), which has no queue row, and no
+   * update is in progress any more. Its marker was cleared, aged out, or named another version, so nothing else will
+   * settle it, and the page said "Starting the update to …" for good. Settle it against the version running now: at
+   * least the card's is done (with the version that runs), older is a run that did not finish. A Hub-owned run follows
+   * its Hub row; an idle claim is reconcileIdleClaim's. A run younger than LEFTOVER_RUN_GRACE_MS is left alone (M-3970):
+   * a previous process that died right after launching may not have let the updater write its first marker yet, and a
+   * card settled `failed` then would never be revisited.
+   */
+  private settleLeftoverRun(): void {
+    const card = this.stored;
+    if (card?.state !== "updating" || card.owner === "hub") return;
+    if (card.runAt !== undefined && card.runAt >= this.openedAt) return;
+    // M-3970: the updater may not have written its first marker yet, so a fresh run is left for a later tick.
+    if (card.runAt !== undefined && this.deps.now() - card.runAt < LEFTOVER_RUN_GRACE_MS) return;
+    if (this.queue.pending()?.state === "updating") return;
+    if (isUpdateInProgress(this.deps.dataDir, this.deps.now())) return;
+    let current: string | null = null;
+    try { current = this.deps.currentVersion() ?? null; } catch { current = null; }
+    if (!current) return;
+    if ((compareSemver(current, card.version) ?? 0) < 0) this.settleRunning({ state: "failed", cause: "other", rolledBack: false });
+    else this.settleRunning({ state: "done", version: current });
+  }
+
   /** A previous process left an `updating` row. This process did not launch it, so settle it before anyone reads the card. */
   private reconcileIdleClaim(): void {
     const row = this.queue.pending();
@@ -574,7 +618,9 @@ export class UpdateOfferCard {
   private toView(): UpdateCardView | null {
     const card = this.stored;
     if (!card) return null;
-    const waiting = card.state === "waiting-idle" ? this.deps.busyNames().filter(name => name.trim()) : [];
+    const busy = card.state === "waiting-idle" || card.state === "offered" || card.state === "scheduled" ? this.deps.busyNames().filter(name => name.trim()) : [];
+    const waiting = card.state === "waiting-idle" ? busy : [];
+    const working = card.state === "waiting-idle" ? [] : busy;
     return {
       version: card.version,
       channel: card.channel,
@@ -584,6 +630,7 @@ export class UpdateOfferCard {
       ...(card.state === "not-now" && card.notNowUntil !== undefined ? { notNowUntil: card.notNowUntil } : {}),
       ...(card.state === "scheduled" && card.scheduledAt !== undefined ? { scheduledAt: card.scheduledAt } : {}),
       ...(waiting.length ? { waitingFor: waiting } : {}),
+      ...(working.length ? { working } : {}),
       ...(card.state === "waiting-idle" && card.waitingSince !== undefined ? { waitingSince: card.waitingSince } : {}),
       ...(card.lastAnswer ? { lastAnswer: card.lastAnswer } : {}),
       ...(card.state === "failed" && card.failed ? { failed: card.failed } : {}),

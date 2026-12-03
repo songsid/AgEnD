@@ -103,6 +103,32 @@ describe("1. the store", () => {
     expect(existsSync(join(filesDir(), "pending", id))).toBe(false);
   });
 
+  it("M-4022: maintenance on its own, after the wait, releases an abandoned upload and an unused staged file and keeps current ones", async () => {
+    let now = 1_000_000;
+    const store = new TaskFileStore(filesDir(), () => now);
+    db.board.setFiles(store);
+    const bytes = randomBytes(TASK_FILE_PART_BYTES + 100);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const firstPart = (who: string) => store.receive(who, { name: "a.bin", data_b64: bytes.subarray(0, TASK_FILE_PART_BYTES).toString("base64"), part: { index: 0, count: 2, bytes: bytes.length, sha256 } });
+    const oldPart = firstPart("dev-a").upload;                                                      // abandoned half-way
+    const oldStaged = store.receive("dev-d", { name: "old.txt", data_b64: Buffer.from("old").toString("base64") }).upload;
+    const sessions = (store as unknown as { sessions: Map<string, { fd: number }> }).sessions;
+    const oldSession = sessions.get("dev-a")!;
+    now += PENDING_TTL_MS - 60_000;
+    const newPart = firstPart("dev-b").upload;
+    const newStaged = store.receive("dev-c", { name: "new.txt", data_b64: Buffer.from("new").toString("base64") }).upload;
+    now += 120_000;                                                                                  // the old ones are past the wait now
+    const pending = () => readdirSync(join(filesDir(), "pending")).sort();
+    expect(pending()).toEqual([`${oldPart}.part`, oldStaged, `${newPart}.part`, newStaged].sort());
+    await db.pruneOldTasks(30);                                                                      // maintenance alone: no upload, no adopt
+    expect(pending()).toEqual([`${newPart}.part`, newStaged].sort());
+    expect([...sessions.keys()]).toEqual(["dev-b"]);
+    expect(oldSession.fd).toBe(-1);                                                                  // the abandoned upload's handle is closed
+    expect(() => store.adopt("dev-d", [oldStaged])).toThrow(/no longer staged/);
+    expect(store.adopt("dev-c", [newStaged]).map((f) => f.name)).toEqual(["new.txt"]);
+    expect(store.receive("dev-b", { name: "a.bin", data_b64: bytes.subarray(TASK_FILE_PART_BYTES).toString("base64"), part: { index: 1, count: 2, bytes: bytes.length, sha256, upload: newPart } })).toMatchObject({ done: true });
+  });
+
   it("an instance holds at most a few staged files and one upload in parts at a time", async () => {
     const store = db.board.files()!;
     for (let i = 0; i < 20; i++) store.receive("dev-a", { name: `f${i}`, data_b64: Buffer.from("x").toString("base64") });

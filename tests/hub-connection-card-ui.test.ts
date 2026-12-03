@@ -146,7 +146,7 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
   it("connected: titled by the Hub's name, with the owner line and this Fleet's name; 「移除這個連接」 asks once, then removes exactly this pairing", async () => {
     const f = await fixture({ enabled: true, pairing: paired(), display }); await until(() => f.p.root.querySelector(".hub-owner-line"));
     expect(f.p.root.querySelector(".hub-connection-summary").textContent).toContain("Acme Hub");
-    expect(f.p.root.querySelector(".hub-owner-line").textContent).toBe("Connected with 王小明's company account \u00b7 This Fleet is called \u201cbuild-box\u201d");
+    expect(f.p.root.querySelector(".hub-owner-line").textContent).toBe("Connected with 王小明's organization account \u00b7 This Fleet is called \u201cbuild-box\u201d");
     expect(f.p.root.querySelector(".hub-rights-line").textContent).toBe("Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.");   // M-2988 round 2 (option A)
     await click(f.p, "Remove this connection");
     expect(f.p.root.textContent).toContain("Remove the connection to \u201cAcme Hub\u201d? Agents you share will stop answering.");
@@ -189,7 +189,7 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
   async function typeAddress(f: any, value: string) {
     const address = f.p.root.querySelector("#hubCompanyAddress"); address.value = value; fire(address, "input"); await settle(4); fire(address, "blur"); await settle(20);
   }
-  it("P6: a Hub that offers company sign-in hides Other ways; typing another address brings it back", async () => {
+  it("P6: a Hub that offers organization sign-in hides Other ways; typing another address brings it back", async () => {
     const f = await fixture({ probe: a => a === "https://hub.example.test" ? offer : { ...offer, companyJoin: false } }); await until(() => f.p.root.querySelector("#hubCompanyAddress"));
     expect(f.p.root.querySelector(".hub-connection-manual")).toBeTruthy();
     await typeAddress(f, "hub.example.test");
@@ -198,7 +198,7 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
     await typeAddress(f, "other.example.test");
     expect(f.p.root.querySelector(".hub-connection-manual")).toBeTruthy();
   });
-  it.each([["no company sign-in", { ...offer, companyJoin: false }], ["an untrusted certificate", { ok: false, reason: "certificate" }], ["an unreachable Hub", { ok: false, reason: "unreachable" }]])("P6: %s keeps Other ways", async (_label, answer) => {
+  it.each([["no organization sign-in", { ...offer, companyJoin: false }], ["an untrusted certificate", { ok: false, reason: "certificate" }], ["an unreachable Hub", { ok: false, reason: "unreachable" }]])("P6: %s keeps Other ways", async (_label, answer) => {
     const f = await fixture({ probe: () => answer }); await until(() => f.p.root.querySelector("#hubCompanyAddress"));
     await typeAddress(f, "hub.example.test");
     expect(f.calls.some(c => c.path.endsWith("/probe"))).toBe(true);
@@ -217,7 +217,7 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
     expect(f.calls.filter(c => c.path.endsWith("/company-join/start"))).toHaveLength(1);
     expect(f.p.root.querySelector(".hub-connection-manual")).toBeNull();
   });
-  it.each([["no company sign-in", { status: 409, body: { ok: false, error: "incompatible" } }], ["the start fails", { status: 503, body: { ok: false, error: "unavailable" } }], ["the start request throws", "throw"]])("P6 + pilot trust: %s after the trust press brings Other ways back", async (_label, answer: any) => {
+  it.each([["no organization sign-in", { status: 409, body: { ok: false, error: "incompatible" } }], ["the start fails", { status: 503, body: { ok: false, error: "unavailable" } }], ["the start request throws", "throw"]])("P6 + pilot trust: %s after the trust press brings Other ways back", async (_label, answer: any) => {
     vi.stubGlobal("open", vi.fn());
     const f = await fixture({ probe: () => selfSigned, start: () => answer }); await until(() => f.p.root.querySelector("#hubCompanyAddress"));
     await typeAddress(f, "hub.example.test");
@@ -233,5 +233,28 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
     await click(f.p, "Cancel"); await until(() => f.p.root.querySelector("#hubCompanyAddress"));
     await typeAddress(f, "other.example.test");
     expect(f.p.root.querySelector(".hub-connection-manual")).toBeTruthy();
+  });
+});
+
+describe("M-4029 module load recovery", () => {
+  it.each(["join", "connection", "legacy join"] as const)("offers a page reload when the %s module fails", async module => {
+    const loadFailure = () => { throw new TypeError("module request failed"); };
+    if (module !== "connection") vi.doMock("../src/ui/settings-hub-company-join.js", loadFailure);
+    else vi.doMock("../src/ui/settings-hub.js", loadFailure);
+    try {
+      const { p, calls } = await fixture(module === "connection" ? { enabled: true, pairing: paired() } : { legacy: module === "legacy join" });
+      const card = module === "legacy join" ? ".hub-membership-settings" : "#hub-connection";
+      const reload = vi.fn();
+      p.window.location.reload = reload;
+      await until(() => p.root.querySelector(card + " [role=alert]"));
+      expect(p.root.querySelectorAll(card + " .skeleton")).toHaveLength(0);
+      const before = calls.length;
+      await click(p, "Reload the page");
+      expect(reload).toHaveBeenCalledOnce();
+      expect(calls.slice(before)).toEqual([]);
+    } finally {
+      vi.doUnmock("../src/ui/settings-hub-company-join.js");
+      vi.doUnmock("../src/ui/settings-hub.js");
+    }
   });
 });

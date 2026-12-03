@@ -14,8 +14,10 @@ import { FleetManager } from "../src/fleet-manager.js";
 import type { ApplyJob } from "../src/apply-job.js";
 import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-api.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { removeScratchDirSync } from "./helpers/fleet-scratch-dir.js";
 
 const dirs: string[] = [];
+const fleets: FleetManager[] = [];
 const DEAD_PID = 999_999;
 
 /** Re-stamp a job as the work of a process that is no longer here, which is
@@ -30,8 +32,11 @@ function tempDir(): string {
   return dir;
 }
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  for (const fm of fleets.splice(0)) {
+    await (fm as unknown as { parkedNoticesStore: { dispose(): Promise<void> } | null }).parkedNoticesStore?.dispose();
+  }
+  for (const dir of dirs.splice(0)) removeScratchDirSync(dir);   // M-4102: finishStartup leaves a write in flight
   vi.restoreAllMocks();
 });
 
@@ -479,6 +484,7 @@ function fleetWithInstance(dir: string, body: string[]): { fm: FleetManager; con
   const configPath = join(dir, "fleet.yaml");
   writeFileSync(configPath, body.join("\n"));
   const fm = new FleetManager(dir);
+  fleets.push(fm);
   fm.loadConfig(configPath);
   (fm as unknown as { startupComplete: boolean }).startupComplete = true;
   return { fm, configPath };
@@ -940,6 +946,7 @@ describe("R2 shared-default write receipt", () => {
     const dir = tempDir(), path = join(dir, "fleet.yaml");
     writeFileSync(path, "defaults: {backend: claude-code, model: old}\ninstances:\n  one: {working_directory: /tmp/one}\n");
     const fm = new FleetManager(dir); fm.loadConfig(path);
+    fleets.push(fm);
     const runtime = structuredClone(fm.fleetConfig!.instances.one);
     fm.lifecycle.daemons.set("one", { getConfigSnapshot: () => runtime } as never);
     const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });

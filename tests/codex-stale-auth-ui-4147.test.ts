@@ -20,3 +20,20 @@ it.each(["en", "zh-TW"])("shows the instance restart remedy in %s without Connec
   expect(calls.some(url => url.includes("backend-login"))).toBe(false);
   expect(p.root.querySelectorAll("button").some((b: any) => /^(Connect|連接)$/.test(b.textContent.trim()))).toBe(false);
 });
+
+it.each(["en", "zh-TW"])("shows the projected Claude remedy with a retained dictionary in %s", async lang => {
+  const key = "needs_reason_claude_session_refused";
+  const { tForLocale } = await import("../src/locale.js");
+  const detail = tForLocale(lang as "en" | "zh-TW", "needs.reason.claude_session_refused");
+  await p.unmount(); i18n.setLang(lang);
+  const original = i18n.t("app." + key);
+  try {
+    i18n.register("app", { [lang]: { [key]: "app." + key } });
+    app.appStore.set({ ready: true, needsLoaded: true, proposals: [], instances: [], needs: [{
+      id: "refused", type: "instance", instance: "worker", reason: "claude_session_refused", detail, since: Date.now(),
+    }] });
+    await p.mount(h(panel.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:refused:" + lang })); await settle(4);
+    expect(p.root.textContent).toContain(detail);
+    expect(p.root.textContent).not.toContain("app." + key);
+  } finally { i18n.register("app", { [lang]: { [key]: original } }); }
+});

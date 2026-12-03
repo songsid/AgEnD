@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRuntimeProfile } from "../src/runtime-profile-ownership.js";
 import { runtimeMain } from "../src/runtime-cli.js";
 import { RuntimeClientStore } from "../src/runtime-client-store.js";
 import { cachedCredentialLogin, cachedCredentialStatus, credentialProfileReport, credentialProfilesRoot, ensureCredentialProfile, rememberCredentialStatus } from "../src/runtime-credential-profiles.js";
@@ -209,4 +210,16 @@ describe("profile default against a removal that AgEnD carries out at the same t
   it("with nothing in the way the default is set as before", async () => {
     const f = setup(); ensureCredentialProfile(f.root, "claude-code", "work"); await f.run(["profile", "default", "work"]); expect(new RuntimeClientStore(f.runtimeHome).credentialDefault()).toBe("work");
   });
+});
+
+it("local status reads the ownership of each CLI and profile pair", async () => {
+  const f = setup();
+  createRuntimeProfile(f.root, "claude-code", "claude-code");
+  ensureCredentialProfile(f.root, "antigravity", "claude-code");
+  ensureCredentialProfile(f.root, "claude-code", "work");
+  createRuntimeProfile(f.root, "antigravity", "work");
+  await f.run(["status", "--json"]);
+  const report = JSON.parse(f.text()).profiles[0].credentialProfiles;
+  expect(report.profiles).toMatchObject([{ name: "claude-code", created: true }, { name: "work", created: false }]);
+  expect(report.byCli.antigravity).toMatchObject([{ name: "claude-code", created: false }, { name: "work", created: true }]);
 });

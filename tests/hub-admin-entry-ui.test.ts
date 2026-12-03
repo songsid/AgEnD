@@ -27,7 +27,7 @@ describe("Administration leads with existing group and individual connection con
  it.each(["en","zh-TW"])("one leading card with three steps, individual invitations folded; manual pairing under Advanced (%s)",async lang=>{
   const f=await fixture({lang});await until(()=>f.p.root.querySelector(".hub-join-card"));
   const first=f.p.root.querySelector(".hub-admin .s-section-layout").firstElementChild;expect(first.getAttribute("data-entry")).toBe("let-colleagues-join");
-  expect(first.querySelector("h3").textContent).toBe(lang==="en"?"Let colleagues join":"讓同仁加入");
+  expect(first.querySelector("h3").textContent).toBe(lang==="en"?"Let members join":"讓成員加入");
   expect([...first.querySelectorAll("li[data-step]")].map((li:any)=>li.getAttribute("data-step"))).toEqual(["1","2","3"]);
   expect(first.querySelector("details.hub-admin-individual")).toBeTruthy();expect(first.querySelector("details.hub-admin-individual").open).toBeFalsy();
   const advanced=f.p.root.querySelector("details.hub-admin-manual");expect(advanced).toBeTruthy();expect(advanced.open).toBe(false);expect(advanced.querySelector("#hubOwnerLogin")).toBeTruthy();
@@ -36,7 +36,7 @@ describe("Administration leads with existing group and individual connection con
  it("the long link is only under 「含金鑰指紋的連結（進階）」: exactly the server's link, no copy button, nothing written",async()=>{
   const f=await fixture();await until(()=>f.p.root.querySelector(".hub-join-advanced"));
   expect(f.p.root.querySelector(".hub-join-advanced").open).toBeFalsy();expect(f.p.root.querySelector(".hub-join-advanced textarea").value).toBe(link);
-  expect(btn(f.p,"Copy colleague connection link")).toBeUndefined();
+  expect(btn(f.p,"Copy member connection link")).toBeUndefined();
   expect(f.calls.every(x=>x.init.method==="GET")).toBe(true);expect(f.copy).not.toHaveBeenCalled();expect(f.c.createPairing).not.toHaveBeenCalled();
  });
  it("off: step 1 not done, step 3 off with its reason, no invitation, no link; enabling uses the existing revision and CSRF",async()=>{
@@ -84,7 +84,7 @@ describe("Administration leads with existing group and individual connection con
  });
  it("a non-admin gets no controls or company lookup",async()=>{const f=await fixture({admin:false});expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();expect(f.calls).toEqual([]);});
  it("old panels using the default component retain its existing company card",async()=>{
-  const f=await fixture();await f.p.unmount();await f.p.mount(h(company.CompanyJoinAdminCard));await settle(20);expect(f.p.root.textContent).toContain("Company sign-in joining");expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();
+  const f=await fixture();await f.p.unmount();await f.p.mount(h(company.CompanyJoinAdminCard));await settle(20);expect(f.p.root.textContent).toContain("Organization sign-in joining");expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();
  });
 });
 

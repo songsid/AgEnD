@@ -1,8 +1,8 @@
 /**
  * M-3248 (the user): in the AI usage panel a login no agent uses said 「此帳號目前沒有 Agent」 as a line of text beside its
  * name. It is a quiet ⓘ there now. M-3443: no hover-only mark —
- * - A compact row (itself a button that opens the login's card): the ⓘ only drawn (aria-hidden), never a second control;
- *   its words are part of the row's name (read with it); a tap on the row opens the card.
+ * - A compact row: M-4002 made it a box whose name is its button (a tap anywhere on the row opens the card), with the shared
+ *   ⓘ beside the name as a control of its own (was: only drawn, its words read with the row's name).
  * - The full card: the shared info icon (info-tip.js) beside the profile's name (or the provider's, for the default
  *   login) — a button reached with Tab: its words on a focus, a hover or a tap; a second tap, Escape (this bubble only) or a
  *   click elsewhere hides them.
@@ -53,25 +53,31 @@ const shown = (p: AppPage) => { const b = bubble(p); return b && !b.hasAttribute
 // The mini DOM names a listener by the prop's own name (onMouseEnter → "MouseEnter"); a browser by the lower-case event.
 const pointer = (el: any, type: "enter" | "leave") => { fire(el, `mouse${type}`, { bubbles: false }); fire(el, `Mouse${type[0].toUpperCase()}${type.slice(1)}`, { bubbles: false }); };
 
-it.each(["en", "zh-TW"] as const)("compact rows (%s): the ⓘ only drawn beside the name, its words in the row's name; no second control", async (lang) => {
+// M-4002 (the user, 12-01): every login's row has the agents' ⓘ (usage-agents.js); on a page that cannot list the agents (this
+// harness's status frame names no account) it is M-3248's "no agents" ⓘ, now a control of its own in a compact row too:
+// the row is a box whose name is its button, the ⓘ beside it (never a control inside another).
+it.each(["en", "zh-TW"] as const)("compact rows (%s): the shared ⓘ right of the name, a control of its own beside the row's button", async (lang) => {
   const p = await mount(lang, true);
-  const wii = rowOf(p, "wii"), mark = wii.querySelector(".u-na");
-  expect([mark.tagName, mark.getAttribute("aria-hidden"), mark.getAttribute("role")]).toEqual(["SPAN", "true", null]);
-  expect(mark.previousSibling?.className, "right of the name").toBe("u-crow-name");
-  expect(wii.querySelector(".sr-only")?.textContent, "read with the row").toBe(WORDS[lang]);
-  expect(wii.querySelectorAll("button").length, "no control inside the row's button").toBe(0);
+  const wii = rowOf(p, "wii"), btn = wii.querySelector(".u-na-tip .info-tip-btn");
+  expect([wii.tagName, btn.tagName, btn.getAttribute("aria-label")]).toEqual(["DIV", "BUTTON", WORDS[lang]]);
+  expect(wii.querySelector(".u-crow-open")?.querySelector(".u-crow-name")?.textContent, "the name is the row's button").toBe("wii");
+  expect(wii.querySelector(".u-crow-open .info-tip"), "no control inside the row's button").toBeNull();
   expect(p.root.querySelector(".u-crow .note"), "the old inline note").toBeNull();
-  expect(rowOf(p, "yanxian").querySelector(".u-na"), "a login an agent uses has none").toBeNull();
+  expect(rowOf(p, "yanxian").querySelector(".u-na-tip"), "a login an agent uses: no mark the page cannot back").toBeNull();
   // One line per login (#4054): still there.
   usage.setGroupMode("Codex", "compact"); await settle(10);
   expect(rowOf(p, "wii").classList.contains("is-one")).toBe(true);
-  expect(rowOf(p, "wii").querySelector(".sr-only")?.textContent).toBe(WORDS[lang]);
+  expect(rowOf(p, "wii").querySelector(".u-na-tip .info-tip-btn")?.getAttribute("aria-label")).toBe(WORDS[lang]);
 });
 
-it("compact row: a tap on the row (its ⓘ too) opens the card, where the ⓘ is the shared info icon", async () => {
+it("compact row: a tap on the row (or its name) opens the card; a tap on its ⓘ shows the words and opens nothing", async () => {
   const p = await mount("en", true);
-  fire(rowOf(p, "wii").querySelector(".u-na"), "click"); await settle();
+  fire(rowOf(p, "wii").querySelector(".u-na-tip .info-tip-btn"), "click"); await settle();
+  expect([shown(p), cardOf(p, "wii")]).toEqual([WORDS.en, undefined]);
+  fire(rowOf(p, "wii").querySelector(".u-crow-name"), "click"); await settle();
   expect(cardOf(p, "wii")?.querySelector(".u-na-tip .info-tip-btn")?.tagName).toBe("BUTTON");
+  fire(rowOf(p, "yanxian"), "click"); await settle();
+  expect(cardOf(p, "yanxian"), "a click anywhere on the row").toBeTruthy();
 });
 
 it.each(["en", "zh-TW"] as const)("full card (%s): the shared info icon beside the profile's name (the provider's for a default login); focus shows the words, blur hides them", async (lang) => {

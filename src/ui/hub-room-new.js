@@ -11,6 +11,7 @@ import { hubClient } from "./hub-client.js";
 import { hrq } from "./hub-room-owner-requests-strings.js";
 import { hroom } from "./hub-room-strings.js";
 import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
+import { PeoplePaste, pasteText } from "./hub-people-paste.js";
 
 linkRoomsU2Css();
 
@@ -34,7 +35,7 @@ const keyOf = (item) => `${item.kind}:${item.id}`;
  * A picked AD group is read first (client.roomGroup): its tag shows its head count, and a group the directory cannot
  * read whole is not added — the other picks stay.
  */
-export function RoomPicker({ client, kinds, picked, onChange, placeholder, label, id, exclude = [], fixed = null, note = "", searchHelp = null } = {}) {
+export function RoomPicker({ client, kinds, picked, onChange, placeholder, label, id, exclude = [], fixed = null, note = "", searchHelp = null, alreadyLabel, paste = true } = {}) {
   const [q, setQ] = useState(""), [results, setResults] = useState(null), [failed, setFailed] = useState(false), [groupNote, setGroupNote] = useState("");
   const asked = useRef(0), timer = useRef(null), latest = useRef(picked), live = useRef(true);
   latest.current = picked;
@@ -83,6 +84,15 @@ export function RoomPicker({ client, kinds, picked, onChange, placeholder, label
         <button type="button" role="option" class=${`hub-room-result${c.kind === "agent" ? " hub-room-result-agent" : ""}`} aria-label=${c.kind === "person" ? `${c.name}${c.detail ? `, ${c.detail}` : ""}` : c.kind === "agent" && !c.mine ? hrq("askOwnerLabel", c.owner?.name || "", c.name) : undefined} onClick=${() => { void pick(c); }}>${c.kind === "person" ? html`<span class="hub-room-person-label"><span class="hub-room-person-name" title=${c.name}>${c.name}</span>${c.detail ? html`<small class="note hub-room-person-detail" title=${c.detail}>${c.detail}</small>` : null}</span>` : c.kind === "agent" ? html`<span class="hub-room-agent-label"><span class="hub-room-agent-title">${c.name}${c.owner?.name ? html` <small class="note">${c.owner.name}</small>` : null}</span>${c.intro ? html`<small class="note hub-room-agent-intro" title=${c.intro}>${c.intro}</small>` : null}</span> ${!c.mine ? html`<span class="btn btn-sm hub-room-agent-action">${hrq("askOwner", c.owner?.name || "")}</span>` : null}` : pickLabel(c)}${c.kind !== "agent" && c.intro ? html` <small class="note">${c.intro}</small>` : null}</button></li>`)}</ul>`
       : html`<p class="note">${hn("noMatch")}</p>` : null}
     ${q.trim() ? searchHelp : null}
+    ${/* M-3975: a pasted list of people, resolved by POST /hub/v1/rooms/candidates; the picked people join the tags like a search pick. */ ""}
+    ${paste && kinds.includes("person") && typeof client.roomResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.roomResolve(entries)}
+      view=${(c) => ({ id: c?.id || "", name: c?.name || "", detail: c?.detail || "" })}
+      already=${(c) => taken.has(keyOf(c)) ? (alreadyLabel || true) : null} addWord="join"
+      onAdd=${async (rows) => {
+        // A place that writes at once (room settings, room creators) answers with what wasn't added; false means none was.
+        const have = new Set([...exclude, ...latest.current.map(keyOf)]), fresh = rows.filter(r => !have.has(keyOf(r)));
+        const out = await onChange([...latest.current, ...fresh]);
+        return out === false ? { notAdded: fresh.map(r => ({ id: r.id, reason: pasteText("refusedRow") })) } : out; }} />` : null}
   </div>`;
 }
 
@@ -134,7 +144,7 @@ export function NewRoomDialog({ client = hubClient(), onClose, onOpenRoom, assis
           aria-invalid=${error === hroom("nameRequired") || error === hn("nameTooLong") ? "true" : "false"} onInput=${(e) => { setName(e.target.value); if (error) setError(""); }} /></label>
       ${purposeSupported?html`<${RoomPurposeField} value=${purpose} onValue=${setPurpose} disabled=${busy} />`:null}
       ${error ? html`<p class="note hub-room-new-error" role="alert">${error}</p>` : null}
-      <${RoomPicker} client=${client} id="hubRoomPeople" kinds=${["person", "team", "group"]} label=${hroom("members")} placeholder=${hroom("addPeople")}
+      <${RoomPicker} client=${client} id="hubRoomPeople" alreadyLabel=${pasteText("alreadyListed")} kinds=${["person", "team", "group"]} label=${hroom("members")} placeholder=${hroom("addPeople")}
         picked=${people} onChange=${(next) => { setPeople(next); setPeopleNote(""); }} fixed=${me} note=${peopleNote} />
       <${RoomPicker} client=${client} id="hubRoomAgents" kinds=${["agent", "team"]} label=${hn("agents")} placeholder=${hroom("addAgents")}
         picked=${agents} onChange=${setAgents} />

@@ -248,3 +248,37 @@ describe("#3428 actual host address route", () => {
         }
     }, 30000);
 });
+// M-4078: the live Hub died 4× on 12/1 (uncaughtException: Invalid URL in serveWeb) from request targets like "//".
+// Raw TLS so no client normalizes the target; the Hub must answer 400 and keep serving.
+describe("M-4078: an unparseable request target is a 400, and the Hub keeps serving", () => {
+    async function raw(port: number, ca: string, target: string): Promise<string> {
+        const { connect } = await import("node:tls");
+        return new Promise((resolve, reject) => {
+            const socket = connect({ host: "127.0.0.1", port, ca, servername: "127.0.0.1" }, () => socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+            let text = ""; socket.setEncoding("utf8"); socket.on("data", c => text += c); socket.on("end", () => resolve(text)); socket.on("error", reject);
+            socket.setTimeout(5000, () => { socket.destroy(); reject(Error("no answer for " + target)); });
+        });
+    }
+    it("//, //a:b and http://[x each get 400; a normal page still loads after them", async () => {
+        const fatal: unknown[] = [], onFatal = (e: unknown) => { fatal.push(e); };
+        process.on("uncaughtException", onFatal);
+        try {
+            const r = await fixture(), hub = await initialize(r);
+            for (const target of ["//", "//a:b", "http://[x"]) {
+                const answer = await raw(hub.webPort, hub.ca, target);
+                expect(answer.split("\r\n")[0], target).toBe("HTTP/1.1 400 Bad Request");
+            }
+            expect((await https(hub.webPort, hub.ca, "GET", "/ui/hub")).status).toBe(200);
+            // The Fleet's own web listener (already caught by its dispatcher) answers the same targets with 400 too.
+            const { connect } = await import("node:net");
+            for (const target of ["//", "//a:b", "http://[x"]) {
+                const answer = await new Promise<string>((resolve, reject) => {
+                    const socket = connect({ host: "127.0.0.1", port: r.port }, () => socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${r.port}\r\nConnection: close\r\n\r\n`));
+                    let text = ""; socket.setEncoding("utf8"); socket.on("data", c => text += c); socket.on("end", () => resolve(text)); socket.on("error", reject);
+                });
+                expect(answer.split("\r\n")[0], "fleet " + target).toBe("HTTP/1.1 400 Bad Request");
+            }
+            expect(fatal).toEqual([]);
+        } finally { process.off("uncaughtException", onFatal); }
+    }, 30000);
+});

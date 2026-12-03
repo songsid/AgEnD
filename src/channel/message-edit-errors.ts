@@ -21,3 +21,26 @@ export function isMessageEditLoss(err: unknown): boolean {
     && ((err.status === 404 && [10003, 10008].includes(err.code))
       || (err.status === 403 && [50001, 50013].includes(err.code)));
 }
+
+/**
+ * M-4120 (Prism #4769 r2): a strict reply (`SendOpts.replyStrict`) was refused over its reply reference (no history
+ * access, a form error): nothing was sent, and it is not sent without the reply. A network error stays itself.
+ */
+export class StrictReplyRefusedError extends Error {
+  readonly replyTo: string;
+  constructor(replyTo: string, detail: string, what = "refused") {
+    super(`reply to ${replyTo} ${what}: ${detail}`);
+    this.name = "StrictReplyRefusedError";
+    this.replyTo = replyTo;
+  }
+}
+/**
+ * M-4120: a strict reply was refused because the message it replies to is gone (deleted on the platform). Nothing was
+ * sent. Only a definite refusal naming the missing message is this.
+ */
+export class ReplyTargetGoneError extends StrictReplyRefusedError {
+  constructor(replyTo: string, detail: string) {
+    super(replyTo, detail, "is gone");
+    this.name = "ReplyTargetGoneError";
+  }
+}

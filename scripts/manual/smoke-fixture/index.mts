@@ -172,7 +172,7 @@ export async function bootFixture(o: FixtureOptions): Promise<Fixture> {
   const quiet = () => {}; fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
   fm.notifyFleetError = () => true;
   fm.loadConfig(join(dir, "fleet.yaml"));
-  fm.lifecycle = { isPaused: () => false, hasWorkLease: () => false, daemons: new Map() };
+  fm.lifecycle = { isPaused: () => false, hasWorkLease: () => false, wakeInFlight: () => false, daemons: new Map() };   // wakeInFlight: M-3960's idle checks
   const status = new Map(instances.map(i => [i.name, i.status ?? "running"]));
   fm.getInstanceStatus = (n: string) => status.get(n) ?? "running";
   fm.initializeWebAuthTokens(); fm.startHealthServer(o.port);

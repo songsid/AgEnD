@@ -298,7 +298,7 @@ export function cwdRolloutsProvenAbsent(sessionsDir: string, workingDirectory: s
 }
 
 /** The first line of a rollout, when it is the session_meta the thread was created with. */
-export function rolloutSessionMeta(path: string): { id: string; cwd: string; source: unknown } | null {
+export function rolloutSessionMeta(path: string): { id: string; cwd: string; source: unknown; threadSource?: unknown } | null {
   let fd: number | null = null;
   try {
     fd = openSync(path, "r");
@@ -306,11 +306,11 @@ export function rolloutSessionMeta(path: string): { id: string; cwd: string; sou
     const buf = Buffer.alloc(ROLLOUT_CHUNK_BYTES);
     const read = readSync(fd, buf, 0, ROLLOUT_CHUNK_BYTES, 0);
     const first = buf.toString("utf8", 0, read).split("\n")[0] ?? "";
-    const entry = JSON.parse(first) as { type?: unknown; payload?: { id?: unknown; cwd?: unknown; source?: unknown } };
+    const entry = JSON.parse(first) as { type?: unknown; payload?: { id?: unknown; cwd?: unknown; source?: unknown; thread_source?: unknown } };
     const payload = entry.payload;
     if (entry.type !== "session_meta" || typeof payload?.cwd !== "string") return null;
     if (typeof payload.id !== "string" || !SESSION_ID_RE.test(payload.id)) return null;
-    return { id: payload.id, cwd: payload.cwd, source: payload.source };
+    return { id: payload.id, cwd: payload.cwd, source: payload.source, threadSource: payload.thread_source };
   } catch {
     return null;
   } finally {

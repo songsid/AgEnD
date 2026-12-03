@@ -9,6 +9,7 @@ import { register, t } from "./app-i18n.js";
 import { confirmDialog } from "./ui-confirm.js";
 import { Dialog } from "./ui-dialog.js";
 import { toast } from "./ui-toast.js";
+import { Icon } from "./ui-icons.js";
 import { dateTimeText } from "./clock-text.js";
 
 register("updatecard", {
@@ -21,8 +22,9 @@ register("updatecard", {
     whenIdle: "Update when idle", pickTime: "Pick a time", notNow: "Not now", updateNow: "Update now", cancel: "Cancel",
     waiting: "Updating to {0} as soon as your agents are idle.", waitingFor: "Waiting for: {0}", waitingSince: "Waiting since {0}",
     scheduled: "Updating to {0} at {1}, when your agents are idle.", notNowUntil: "You chose Not now. The card comes back on {0}.",
+    waitingShort: "AgEnD updates when idle", scheduledShort: "AgEnD updates {0}", foldOpen: "Change", foldClose: "Hide",
     starting: "Starting the update to {0}…", cantTitle: "AgEnD can't update itself on this machine.",
-    nowTitle: "Update now?", nowBody: "{0} agents are working. They stop for a few minutes while AgEnD restarts, then pick up where they were.",
+    nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts, then pick up where they were.", nowBodyOne: "1 agent is working ({1}). It stops for a few minutes while AgEnD restarts, then picks up where it was.",
     nowBodyIdle: "AgEnD restarts for a few minutes; your agents pick up where they were.", nowGo: "Update now",
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
@@ -32,6 +34,7 @@ register("updatecard", {
     stop: "AgEnD can't update here until this is fixed.", notChecked: "not checked yet", checking: "Not checked yet: it's checked when AgEnD starts and once a day.",
     pauseTitle: "Don't update during", pauseHint: "Days and hours when AgEnD never updates (a waiting update waits for the window to end).",
     pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
+    noChange: "Nothing changed.", readFailed: "Couldn't read the update settings, so they can't be changed here right now.", readRetry: "Try again",
     settingsLabel: "When AgEnD updates", pending: "Waiting for confirmation: this lets updates go ahead sooner.", applied: "Confirmed and saved.",
     advanced: "Advanced", pin: "Pin to a version", pinHint: "No update is offered while a version is pinned. Leave empty for none.",
     maxWait: "Longest wait for idle (hours)", maxWaitHint: "After this, AgEnD asks again instead of waiting (1–168, default 24).",
@@ -46,10 +49,10 @@ register("updatecard", {
     c_not_service: "AgEnD isn't running as a service, so it can't bring itself back after an update.",
     c_service_unknown: "AgEnD can't confirm that its service will bring it back after an update.",
     notAllChecked: "Some checks haven't run yet; they run when AgEnD starts and once a day.",
-    c_linger_off: "AgEnD stops when the user {user} signs out, so it can't restart itself. To fix it, run `sudo loginctl enable-linger {user}`.",
+    c_linger_off: "AgEnD stops when the {user} account signs out, so it can't restart itself. To fix it, run `sudo loginctl enable-linger {user}`.",
     c_system_unit_not_root: "AgEnD runs as a system service; updating it needs root.",
     c_unit_reload_pending: "The service definition changed and hasn't been reloaded. Run `systemctl --user daemon-reload`.",
-    c_no_write: "Updating needs write access to {path}. Run `sudo agend update` in a terminal on that computer, or reinstall with the one-line installer.",
+    c_no_write: "Updating needs write access to {path}. Run `sudo agend update` in a terminal on the computer AgEnD runs on, or reinstall with the one-line installer.",
     c_linked: "This AgEnD is linked from a development folder ({path}); an update replaces the link.",
     c_vendored: "This AgEnD sits inside another project ({path}).",
     c_low_disk: "Updating needs about {need} free on {path}; there's {have}.",
@@ -60,6 +63,23 @@ register("updatecard", {
     c_windows_runtime: "This computer's AgEnD Runtime updates itself.",
     c_node_too_old: "AgEnD {0} needs Node {needs}; this machine has {node}.",
     c_other: "A check didn't pass ({0}).",
+    fixIt: "Keep AgEnD running after sign-out", fixing: "Turning it on…", fixedLinger: "Done: AgEnD keeps running after the {0} account signs out.",
+    fixHint: "AgEnD turns it on for you; nothing restarts and your agents keep working. If this computer doesn't allow it, run the command yourself.",
+    fixFailed: "AgEnD couldn't turn it on by itself. Run the command above in a terminal on the computer AgEnD runs on.", fixNotNeeded: "That's already fixed.",
+    howToFix: "How to fix", serviceHow: "In a terminal on the computer AgEnD runs on, run `agend install` as the same user (no sudo). AgEnD restarts as a service: every agent stops briefly and comes back on its own.",
+    serviceIt: "Install as a service", serviceBusy: "Installing…", serviceTitle: "Install AgEnD as a service?",
+    serviceAsk: "AgEnD restarts as a service: every agent stops briefly, then picks up its conversations again, and this page reconnects by itself.\n\nAfter that, AgEnD can bring itself back after an update. To go back, run agend uninstall.",
+    serviceGo: "Install and restart", serviceRestarting: "AgEnD is installing the service and restarting. This page reconnects when it's back.",
+    serviceBack: "AgEnD is back, running as a service.",
+    "serviceFailed_user-manager": "AgEnD couldn't install the service: this computer's user service manager can't be reached. AgEnD keeps running as before.",
+    serviceFailed_other: "AgEnD couldn't install the service. AgEnD keeps running as before.",
+    serviceDetails: "Details: `{0}`",
+    "serviceNext_user-manager-wsl": "On WSL this is a known issue in WSL versions before 2.6.0: run `wsl --update` in Windows, then reopen WSL. Then press Check for updates; the Install as a service button comes back once the check finds the service manager.",
+    "serviceNext_user-manager": "Check that this user's service manager is running (`systemctl --user status`), then press Check for updates; the Install as a service button comes back once the check finds it.",
+    serviceNext_other: "What happened is in service-install.log in the AgEnD folder. Press Check for updates to try again.",
+    servicePending: "AgEnD is still setting up the service. Check again in a minute: once it has gone through, this line turns ✓.",
+    serviceUnverified: "AgEnD could not verify the service installation. Check again in a minute.",
+    serviceStill: "AgEnD isn't running as a service yet. What happened is in service-install.log in the AgEnD folder.",
   },
   "zh-TW": {
     ready: "AgEnD {0} 可以更新了。",
@@ -70,8 +90,9 @@ register("updatecard", {
     whenIdle: "閒置時更新", pickTime: "選個時間", notNow: "先不要", updateNow: "立即更新", cancel: "取消",
     waiting: "Agent 一閒置就更新到 {0}。", waitingFor: "正在等：{0}", waitingSince: "從 {0} 開始等",
     scheduled: "排定在 {1}，等 Agent 閒置後更新到 {0}。", notNowUntil: "你選了「先不要」，{0} 會再提醒。",
+    waitingShort: "AgEnD 閒置時更新", scheduledShort: "AgEnD {0} 更新", foldOpen: "變更", foldClose: "收起",
     starting: "正在開始更新到 {0}…", cantTitle: "AgEnD 無法在這台機器上自行更新。",
-    nowTitle: "立即更新？", nowBody: "有 {0} 個 Agent 正在工作。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。",
+    nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。", nowBodyOne: "有 1 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。",
     nowBodyIdle: "AgEnD 會重新啟動幾分鐘，Agent 之後從原處繼續。", nowGo: "立即更新",
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
@@ -81,6 +102,7 @@ register("updatecard", {
     stop: "這個問題解決前，AgEnD 無法在這裡更新。", notChecked: "尚未檢查", checking: "尚未檢查：AgEnD 啟動時和每天會檢查一次。",
     pauseTitle: "這些時段不更新", pauseHint: "AgEnD 絕不會在這些日子和時段更新（等待中的更新會等時段結束）。",
     pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
+    noChange: "沒有變更。", readFailed: "讀不到更新設定，所以現在無法在這裡修改。", readRetry: "再試一次",
     settingsLabel: "AgEnD 何時更新", pending: "等待確認中：這項變更會讓更新提早進行。", applied: "已確認並儲存。",
     advanced: "進階", pin: "固定在某個版本", pinHint: "固定版本時不會提供任何更新。留空表示不固定。",
     maxWait: "等 Agent 閒下來的上限（小時）", maxWaitHint: "超過之後，AgEnD 會再問你，而不是繼續等（1–168，預設 24）。",
@@ -95,10 +117,10 @@ register("updatecard", {
     c_not_service: "AgEnD 不是以服務方式執行，更新後無法自己回來。",
     c_service_unknown: "AgEnD 無法確認它的服務在更新後會讓它重新啟動。",
     notAllChecked: "有些檢查還沒跑完；AgEnD 啟動時和每天會檢查一次。",
-    c_linger_off: "使用者 {user} 登出後 AgEnD 會停止，所以無法自行重新啟動。修正方式：執行 `sudo loginctl enable-linger {user}`。",
+    c_linger_off: "{user} 這個帳號登出後 AgEnD 會停止，所以無法自行重新啟動。修正方式：執行 `sudo loginctl enable-linger {user}`。",
     c_system_unit_not_root: "AgEnD 以系統服務執行，更新需要 root。",
     c_unit_reload_pending: "服務定義已變更但尚未重新載入。請執行 `systemctl --user daemon-reload`。",
-    c_no_write: "更新需要 {path} 的寫入權限。請在那台電腦的終端機執行 `sudo agend update`，或用單行安裝指令重新安裝。",
+    c_no_write: "更新需要 {path} 的寫入權限。請在執行 AgEnD 的那台電腦上，用終端機執行 `sudo agend update`，或用單行安裝指令重新安裝。",
     c_linked: "這份 AgEnD 是從開發資料夾連結的（{path}），更新會取代這個連結。",
     c_vendored: "這份 AgEnD 位於另一個專案裡（{path}）。",
     c_low_disk: "更新需要 {path} 約 {need} 的可用空間，目前只有 {have}。",
@@ -109,6 +131,23 @@ register("updatecard", {
     c_windows_runtime: "這台電腦的 AgEnD Runtime 會自行更新。",
     c_node_too_old: "AgEnD {0} 需要 Node {needs}，這台機器是 {node}。",
     c_other: "有一項檢查沒有通過（{0}）。",
+    fixIt: "登出後讓 AgEnD 繼續執行", fixing: "開啟中…", fixedLinger: "完成：{0} 這個帳號登出後，AgEnD 仍會繼續執行。",
+    fixHint: "AgEnD 會替你開啟；不會重新啟動，Agent 照常工作。若這台電腦不允許，請自己執行上面的指令。",
+    fixFailed: "AgEnD 無法自行開啟。請在執行 AgEnD 的那台電腦上，用終端機執行上面的指令。", fixNotNeeded: "這項已經修正了。",
+    howToFix: "修正方式", serviceHow: "在執行 AgEnD 的那台電腦上，用同一個使用者在終端機執行 `agend install`（不需要 sudo）。AgEnD 會改以服務方式重新啟動：每個 Agent 會短暫停止，之後自動回來。",
+    serviceIt: "安裝成服務", serviceBusy: "安裝中…", serviceTitle: "要把 AgEnD 安裝成服務嗎？",
+    serviceAsk: "AgEnD 會改以服務方式重新啟動：每個 Agent 會短暫停止，之後接著原本的對話繼續，這個頁面也會自動重新連線。\n\n之後每次更新完，AgEnD 都能自己重新啟動。要改回來，執行 agend uninstall。",
+    serviceGo: "安裝並重新啟動", serviceRestarting: "AgEnD 正在安裝服務並重新啟動，回來後這個頁面會自動重新連線。",
+    serviceBack: "AgEnD 回來了，現在以服務方式執行。",
+    "serviceFailed_user-manager": "AgEnD 無法安裝服務：這台電腦的使用者服務管理員無法連線。AgEnD 仍照原本的方式執行。",
+    serviceFailed_other: "AgEnD 無法安裝服務。AgEnD 仍照原本的方式執行。",
+    serviceDetails: "詳細訊息：`{0}`",
+    "serviceNext_user-manager-wsl": "在 WSL 上，這是 WSL 2.6.0 之前版本的已知問題：在 Windows 執行 `wsl --update`，再重新開啟 WSL。之後按「檢查更新」，找到服務管理員後，「安裝成服務」按鈕就會回來。",
+    "serviceNext_user-manager": "請確認這個使用者的服務管理員有在執行（`systemctl --user status`），再按「檢查更新」；找到服務管理員後，「安裝成服務」按鈕就會回來。",
+    serviceNext_other: "詳細情形記錄在 AgEnD 資料夾的 service-install.log。按「檢查更新」可以再試一次。",
+    servicePending: "AgEnD 還在設定服務。過一分鐘再檢查一次：完成後，這一行會變成 ✓。",
+    serviceUnverified: "無法確認 AgEnD 的服務安裝狀態。請稍候一分鐘再檢查。",
+    serviceStill: "AgEnD 還不是以服務方式執行。詳細情形記錄在 AgEnD 資料夾的 service-install.log。",
   },
 });
 const tc = (key, ...a) => t(`updatecard.${key}`, ...a);
@@ -125,8 +164,132 @@ export function checkSentence(check, version = "") {
 /** A check's sentence as plain text (a toast): the command marks dropped. */
 export function checkText(check, version = "") { return checkSentence(check, version).replace(/`/g, ""); }
 /** A check's sentence for the page: a `command` in it is shown as copyable code (#4487 UX look). */
-export function checkRich(check, version = "") {
-  return checkSentence(check, version).split("`").map((part, i) => (i % 2 ? html`<code class="uc-cmd">${part}</code>` : part));
+export function checkRich(check, version = "") { return richText(checkSentence(check, version)); }
+const richText = (text) => String(text).split("`").map((part, i) => (i % 2 ? html`<code class="uc-cmd">${part}</code>` : part));
+
+/**
+ * M-3770 1.6: the fix a failing check offers here (the server's update-fix.ts `fixFor`): lingering off → "linger";
+ * not a service → "service" (S-246: AgEnD restarts as a service, after the admin confirms).
+ */
+export function fixFor(check) {
+  if (!check || check.ok !== false || check.id !== "P3") return null;
+  return check.code === "linger-off" ? "linger" : check.code === "not-service" ? "service" : null;
+}
+/** The body's `confirm` for "service" (update-fix.ts SERVICE_FIX_CONFIRM). */
+const SERVICE_CONFIRM = "restart-as-service";
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * S-246: the hand-over has begun. Wait for AgEnD to answer again after it was gone (every 3 s, up to 6 minutes), then
+ * have it look again and say whether it is a service now. A fleet that never went away is judged at the end.
+ */
+export async function waitForService(deps, { sleep = pause, tries = 120 } = {}) {
+  let gone = false;
+  for (let i = 0; i < tries; i++) {
+    await sleep(3000);
+    let r = null;
+    try { r = await fetch("/ui/update", { cache: "no-store" }); } catch { r = null; }
+    if (!r || !r.ok) { gone = true; continue; }
+    if (gone) break;
+  }
+  let check;
+  try {
+    const response = await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (response.ok) {
+      const info = await response.json();
+      const p3 = info?.preflight?.checks?.find(row => row.id === "P3");
+      // Both timestamps are from the server. A successful POST can still return a cached preflight.
+      if (Number.isFinite(info.checkStartedAt) && Number.isFinite(p3?.checkedAt) && p3.checkedAt > info.checkStartedAt) check = p3;
+    }
+  } catch { /* The check could not be verified. */ }
+  const view = await deps.refresh();
+  // A missing or newly passing row removes the inline status with its button.
+  if (check?.ok !== true && !failedChecks(view?.preflight).some(row => fixFor(row) === "service")) {
+    toast(tc("serviceUnverified"), false, { detail: true });
+  }
+  if (check?.ok === true) toast(tc("serviceBack"), true, { detail: true });
+  return { service: check?.ok === true, stillNotService: check?.ok === false && check.code === "not-service" };
+}
+/**
+ * POST /ui/update/fixes: the server runs its pre-flight again, makes the fix if it is still asked for, and answers with the
+ * fresh pre-flight (which replaces the store's, so the line and its button go once the check passes).
+ */
+export async function fixCheck(fix, check, deps, opts = {}) {
+  const { refresh, setInfo, getInfo } = deps;
+  const key = `fix-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  let res = null, out = null;
+  try {
+    const body = fix === "service" ? { fix, confirm: SERVICE_CONFIRM } : { fix };
+    res = await fetch("/ui/update/fixes", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body) });
+    try { out = await res.json(); } catch { out = null; }
+  } catch { res = null; }
+  const info = getInfo();
+  if (out && out.preflight && info) setInfo({ ...info, preflight: out.preflight });
+  if (fix === "service") {
+    // 202: the hand-over began. No answer at all: AgEnD stopped before it could answer — the same.
+    // Said in the check's own block, never a toast over the page (#4557 look): restarting, refused, or still not a service.
+    const say = typeof opts.onStatus === "function" ? opts.onStatus : () => {};
+    // Still running after the server's wait: nothing may have stopped yet, and it can still refuse (#4564 review).
+    if (res && res.status === 202 && out && out.pending) { say(tc("servicePending")); return { ok: false, refused: true }; }
+    if (!res || res.ok) {
+      const restarting = !res || res.status === 202;
+      if (restarting) say(tc("serviceRestarting"));
+      // The card's other buttons are off while AgEnD goes away and comes back (#4564 look); an older app-update.js has no setter.
+      const starting = typeof deps.setStarting === "function" ? deps.setStarting : () => {};
+      if (restarting) starting(true);
+      let service, stillNotService;
+      try { ({ service, stillNotService } = await waitForService(deps, restarting ? opts : { ...opts, tries: 0 })); } finally { if (restarting) starting(false); }
+      if (!service) say(tc(stillNotService ? "serviceStill" : "serviceUnverified"));
+      return { ok: service, refused: !service };
+    }
+    if (res.status === 422) {
+      // The cause in the product's words, the command's own words after it as a detail, then the next step (#4564 look).
+      const cause = out && out.cause === "user-manager" ? "user-manager" : "other";
+      const raw = String((out && out.reason) || "").replace(/`/g, "").trim();
+      const failed = tc(`serviceFailed_${cause}`), sep = /[。！？]$/.test(failed) ? "" : " ";   // no space after a zh full stop
+      const next = cause === "user-manager" && out && out.where === "wsl" ? "user-manager-wsl" : cause;
+      say([`${failed}${raw ? `${sep}${tc("serviceDetails", raw)}` : ""}`, tc(`serviceNext_${next}`)]);
+      return { ok: false, refused: true };
+    }
+  }
+  const user = check && check.detail && check.detail.user ? String(check.detail.user) : "";
+  // Shown in full (a phone's toast is otherwise one line, cut): it names the user, and the failure says what to do.
+  if (res && res.ok) toast(tc("fixedLinger", user), true, { detail: true });
+  else if (res && res.status === 409 && out && out.error === "not_needed") toast(tc("fixNotNeeded"));
+  else if (res && res.status === 422) { /* no toast: the check's own block says so and drops the button (#4557 UX look) */ }
+  else { toast(tc("failedAnswer", (out && out.error) || (res ? String(res.status) : "network")), false); await refresh(); }
+  return { ok: !!(res && res.ok), refused: !!(res && res.status === 422) };
+}
+/**
+ * One check that did not pass: its sentence, and its fix — a button where AgEnD can make it (lingering: with a line saying
+ * what it does; once the host refused it, the button goes and one line says to run the command), and for not a service
+ * also how by hand.
+ */
+function CheckItem({ check, version, deps, checkedAt = null }) {
+  const [busy, setBusy] = useState(false);
+  // What a press left behind (refused / still working), kept for the check it answered: a later check (Check for updates)
+  // has a newer `checkedAt`, so the button comes back then (#4564 look).
+  const [mark, setMark] = useState(null);
+  const [note, setNote] = useState([]);
+  const fix = deps ? fixFor(check) : null;
+  const press = async () => {
+    // S-246: every agent stops briefly — asked first; Cancel sends nothing.
+    if (fix === "service" && !(await confirmDialog({ title: tc("serviceTitle"), message: tc("serviceAsk"), confirmLabel: tc("serviceGo") }))) return;
+    setBusy(true); setNote([]); setMark(null);
+    try {
+      const r = await fixCheck(fix, check, deps, { onStatus: (t) => setNote(Array.isArray(t) ? t : [t]) });
+      const info = deps.getInfo && deps.getInfo();
+      if (r.refused) setMark({ at: info && info.preflight ? info.preflight.checkedAt : checkedAt });
+    } finally { setBusy(false); }
+  };
+  const refused = !!mark && mark.at === checkedAt;
+  const lines = busy ? note : refused ? (note.length ? note : fix === "linger" ? [tc("fixFailed")] : []) : [];
+  const label = fix === "service" ? tc(busy ? "serviceBusy" : "serviceIt") : tc(busy ? "fixing" : "fixIt");
+  return html`<li>${checkRich(check, version)}
+    ${fix && lines.length ? lines.map((l, i) => html`<p class=${i ? "uc-fix-next" : "uc-fix-refused"} role=${i ? undefined : "status"}>${richText(l)}</p>`) : null}
+    ${fix && !refused ? html`<div class="uc-fix"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press}>${label}</button>
+      ${fix === "linger" ? html`<span class="uc-fix-hint muted">${tc("fixHint")}</span>` : null}</div>` : null}
+    ${check.code === "not-service" && !(fix === "service" && (refused || busy)) ? html`<details class="uc-how"><summary>${tc("howToFix")}</summary><p>${richText(tc("serviceHow"))}</p></details>` : null}
+  </li>`;
 }
 /** The checks that did not pass, in P-order (absent checks are not failures: they were not run). */
 export function failedChecks(preflight) {
@@ -155,6 +318,8 @@ export function namesShown(names, max = 2) {
 
 // M-3730: through the shared clock helper (24-hour in zh-TW); English is 24-hour here too, as the leader asked for this card.
 const fmtTime = (ms) => dateTimeText(ms, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** The phone's one-line time: weekday and 24-hour time ("Thu 02:00"); the full time is in the opened line. */
+const fmtShort = (ms) => dateTimeText(ms, { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const fmtDay = (ms) => dateTimeText(ms, { weekday: "short", month: "short", day: "numeric" }).replace(/\s*\d{1,2}:\d{2}(:\d{2})?$/, "");
 /** "HH:MM" every `step` minutes of a day: the 24-hour choices (never the browser's own time input, which shows AM/PM). */
 export function dayTimes(step = 15) { const out = []; for (let m = 0; m < 24 * 60; m += step) out.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`); return out; }
@@ -184,10 +349,18 @@ export async function answerCard(body, { refresh, setInfo, getInfo }) {
   return { ok: false };
 }
 
-/** Update now: one question naming how many agents work now (the card's waitingFor), then the answer. */
+/**
+ * Update now: one question naming the version and the agents at work (the card's waitingFor, or its working while nothing
+ * waits) — M-3967: the chat card's words exactly — then the answer. `deps.asking(true|false)` lets a dialog that holds the
+ * card step aside while the question is open (no dialog over a dialog).
+ */
 export async function updateNow(info, deps) {
-  const busy = info && info.card && Array.isArray(info.card.waitingFor) ? info.card.waitingFor.length : 0;
-  const yes = await confirmDialog({ title: tc("nowTitle"), confirmLabel: tc("nowGo"), message: busy ? tc("nowBody", busy) : tc("nowBodyIdle") });
+  const c = info && info.card;
+  const names = c && Array.isArray(c.waitingFor) && c.waitingFor.length ? c.waitingFor : c && Array.isArray(c.working) ? c.working : [];
+  if (deps && typeof deps.asking === "function") deps.asking(true);
+  const yes = await confirmDialog({ title: tc("nowTitle", c ? c.version : ""), confirmLabel: tc("nowGo"),
+    message: names.length ? tc(names.length === 1 ? "nowBodyOne" : "nowBody", names.length, namesShown(names)) : tc("nowBodyIdle") });
+  if (deps && typeof deps.asking === "function") deps.asking(false, yes);
   if (!yes) return { ok: false };
   return answerCard({ action: "now", confirm: "update-agend" }, deps);
 }
@@ -210,19 +383,24 @@ export function PickTimeHost() {
   const [choice, setChoice] = useState("tonight");
   const [day, setDay] = useState(0);
   const [time, setTime] = useState("20:00");
-  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
+  // M-4034: every instant the dialog offers is reckoned from the moment it opened, so what is shown is what is sent even
+  // when the clock passes a cutoff (Tonight's 30 minutes, midnight) with the dialog open; one now past is refused (pickBad).
+  const [opened, setOpened] = useState(0);
+  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
   if (!open) return null;
   const close = (v) => { setOpen(false); const r = pickResolve; pickResolve = null; if (r) r(v); };
-  const otherAt = () => { const d = new Date(); d.setDate(d.getDate() + day); const [h, m] = time.split(":").map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
-  const at = () => choice === "tonight" ? nextAt(22) : choice === "morning" ? tomorrowAt(8) : otherAt();
+  const base = new Date(opened || Date.now());
+  const tonight = nextAt(22, base), morning = tomorrowAt(8, base);
+  const otherAt = () => { const d = new Date(base); d.setDate(d.getDate() + day); const [h, m] = time.split(":").map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
+  const at = () => choice === "tonight" ? tonight : choice === "morning" ? morning : otherAt();
   const go = () => { const v = at(); if (!Number.isFinite(v) || v <= Date.now() || v > Date.now() + WEEK) { toast(tc("pickBad"), false); return; } close(v); };
   const radio = (id, label) => html`<label class="check uc-pick-row"><input type="radio" name="uc-pick" checked=${choice === id} onChange=${() => setChoice(id)} /><span>${label}</span></label>`;
-  const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
+  const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(base); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
   return html`<${Dialog} title=${tc("pickTitle")} onClose=${() => close(null)}
     actions=${html`<button type="button" class="btn" onClick=${() => close(null)}>${tc("cancel")}</button><button type="button" class="btn btn-primary" onClick=${go}>${tc("pickGo")}</button>`}>
     <div class="uc-pick">
-      ${radio("tonight", `${tc("pickTonight")} · ${fmtTime(nextAt(22))}`)}
-      ${radio("morning", `${tc("pickMorning")} · ${fmtTime(tomorrowAt(8))}`)}
+      ${radio("tonight", `${tc("pickTonight")} · ${fmtTime(tonight)}`)}
+      ${radio("morning", `${tc("pickMorning")} · ${fmtTime(morning)}`)}
       ${radio("other", tc("pickOther"))}
       ${choice === "other" ? html`<div class="uc-pick-frame">
         <label class="uc-pick-field"><span>${tc("pickDay")}</span><select class="input uc-pick-day" value=${String(day)} onChange=${(e) => setDay(Number(e.currentTarget.value))}>
@@ -235,7 +413,9 @@ export function PickTimeHost() {
   </${Dialog}>`;
 }
 export async function pickTime(deps) {
+  if (deps && typeof deps.asking === "function") deps.asking(true);
   const at = await pickTimeDialog();
+  if (deps && typeof deps.asking === "function") deps.asking(false, !!at);
   if (!at) return { ok: false };
   return answerCard({ action: "pick-time", at }, deps);
 }
@@ -262,13 +442,14 @@ export function cardActions(info, deps) {
   const later = act("not-now", tc("notNow"), () => answerCard({ action: "not-now" }, deps));
   const cancel = act("cancel", tc("cancel"), () => answerCard({ action: "cancel" }, deps));
   const now = act("now", tc("updateNow"), () => updateNow(info, deps));
-  if (c.state === "offered") return [press && whenIdle, sched && pick, later].filter(Boolean);
+  // M-3967 (the user): an offer has Update now too, first, as the chat card does; Update when idle stays the filled one.
+  if (c.state === "offered") return [press && now, press && whenIdle, sched && pick, later].filter(Boolean);
   if (c.state === "not-now") return [press && whenIdle, sched && pick].filter(Boolean);
   if (c.state === "waiting-idle") return [press && now, sched && pick, cancel].filter(Boolean);
   if (c.state === "scheduled") return [press && now, cancel].filter(Boolean);
   return [];
 }
-export function cardLine(info, { Line, busy, deps }) {
+export function cardLine(info, { Line, busy, deps, full = false }) {
   const c = info && info.card;
   if (!c || !info.admin) return null;
   const press = pressHere(info), fails = failedChecks(info.preflight);
@@ -282,11 +463,30 @@ export function cardLine(info, { Line, busy, deps }) {
   }
   if (c.state === "waiting-idle") {
     const names = Array.isArray(c.waitingFor) && c.waitingFor.length ? tc("waitingFor", namesShown(c.waitingFor)) : null;
-    return html`<${Line} spinner title=${tc("waiting", c.version)} sub=${[names]}>${buttons}</${Line}>`;
+    // M-3967: `full` (the card in /update's dialog) is never folded to the phone's one line.
+    if (full) return html`<${Line} key="waiting-idle" spinner title=${tc("waiting", c.version)} sub=${[names]}>${buttons}</${Line}>`;
+    return html`<${AnsweredLine} key="waiting-idle" Line=${Line} spinner title=${tc("waiting", c.version)} short=${tc("waitingShort")} sub=${[names]} buttons=${buttons} />`;
   }
-  if (c.state === "scheduled") return html`<${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}>${buttons}</${Line}>`;
+  if (c.state === "scheduled" && full) return html`<${Line} key="scheduled" icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}>${buttons}</${Line}>`;
+  if (c.state === "scheduled") return html`<${AnsweredLine} key="scheduled" Line=${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}
+    short=${tc("scheduledShort", fmtShort(c.scheduledAt))} buttons=${buttons} />`;
   if (c.state === "updating" && !(info.progress && info.progress.stage)) return html`<${Line} spinner title=${tc("starting", c.version)} />`;
   return null;
+}
+
+/**
+ * S-241 (Lumen's point 8): once the admin has answered (waiting for idle, scheduled), a phone shows the banner as one line —
+ * the short words and Change, which opens the full line (its words, who it waits for, and the buttons). The desk is
+ * unchanged: the short words and Change are never shown there (app.css: the shell's own phone query, as app-shell.js
+ * narrow() asks it, which includes a landscape touch screen). A new state starts closed.
+ * The wrapper is `display: contents`, so the line lays out exactly as before.
+ */
+function AnsweredLine({ Line, spinner, icon, title, short, sub = [], buttons }) {
+  const [open, setOpen] = useState(false);
+  const words = html`<span class="uc-long">${title}</span><span class="uc-short">${short}</span>`;
+  const fold = html`<button type="button" key="fold" class="btn btn-sm uc-fold" aria-expanded=${open ? "true" : "false"}
+    onClick=${() => setOpen(!open)}>${tc(open ? "foldClose" : "foldOpen")}<${Icon} name="chevron" size=${14} /></button>`;
+  return html`<div class=${`uc-answered${open ? " open" : ""}`}><${Line} spinner=${spinner} icon=${icon} title=${words} sub=${sub}>${buttons}${fold}</${Line}></div>`;
 }
 
 /** Settings → Version and update: the card's state, the pre-flight result, and the controls (two + Advanced). */
@@ -294,7 +494,7 @@ export function UpdateCardSettings({ info, deps }) {
   noteCurrentVersion(info && info.current);
   return html`<div class="uc-settings">
     <${CardStatus} info=${info} deps=${deps} />
-    <${MachineLine} info=${info} />
+    <${MachineLine} info=${info} deps=${deps} />
     <${UpdatesControls} />
   </div>`;
 }
@@ -308,7 +508,7 @@ function CardStatus({ info }) {
   return line ? html`<p class="uc-status" role="status">${line}</p>` : null;
 }
 /** "Updates on this machine": ✓ / ◐ / ✗, then each check that did not pass, worded, and the ones not run yet. */
-export function MachineLine({ info }) {
+export function MachineLine({ info, deps }) {
   const pf = info && info.preflight;
   if (!pf) return html`<div class="uc-machine"><strong>${tc("machine")}</strong> <span class="muted">${tc("checking")}</span></div>`;
   const cls = pf.class === "self" ? "self" : pf.class === "admin-only" ? "admin-only" : "stop";
@@ -316,7 +516,7 @@ export function MachineLine({ info }) {
   const fails = failedChecks(pf);
   return html`<div class=${`uc-machine uc-${cls}`}>
     <div><strong>${tc("machine")}</strong> <span class="uc-mark" aria-hidden="true">${mark}</span> <span>${tc(cls === "self" ? "self" : cls === "admin-only" ? "adminOnly" : "stop")}</span></div>
-    ${fails.length ? html`<ul class="uc-checks">${fails.map((f) => html`<li key=${f.id}>${checkRich(f, info.card ? info.card.version : "")}</li>`)}</ul>`
+    ${fails.length ? html`<ul class="uc-checks">${fails.map((f) => html`<${CheckItem} key=${f.id} check=${f} version=${info.card ? info.card.version : ""} deps=${deps} checkedAt=${pf.checkedAt} />`)}</ul>`
       : cls !== "self" ? html`<p class="muted uc-checks">${tc("notAllChecked")}</p>` : null}
   </div>`;
 }
@@ -329,9 +529,15 @@ const updateCurrentVersion = () => currentVersion;
 /** Half-hour choices, plus a saved value that isn't on the half hour (written by hand in fleet.yaml) so it is kept. */
 const timeChoices = (current) => { const all = dayTimes(30); return current && !all.includes(current) ? [...all, current].sort() : all; };
 
-/** The controls: when not to update (pause windows) and, under Advanced, the pin and the longest wait. PUT /api/settings/fleet/updates. */
+/**
+ * The controls: when not to update (pause windows) and, under Advanced, the pin and the longest wait. PUT /api/settings/fleet/updates.
+ * M-4032: the form is shown only after a real read of the settings. A failed read (an error status, a broken or interrupted
+ * answer) says so with Try again — never an empty form whose Save would replace the real windows or remove the pin. A Save
+ * sends only what differs from what was read (the server patches key by key), so editing one setting keeps the others.
+ */
 export function UpdatesControls() {
-  const [cfg, setCfg] = useState(null);
+  const [cfg, setCfg] = useState(null);                 // null: reading; "failed": the read failed; else what was read
+  const [attempt, setAttempt] = useState(0);
   const [pause, setPause] = useState([]);
   const [pin, setPin] = useState("");
   const [wait, setWait] = useState("24");
@@ -341,16 +547,26 @@ export function UpdatesControls() {
     (async () => {
       try {
         const r = await fetch("/api/settings/fleet", { cache: "no-store" });
-        const body = r.ok ? await r.json() : null;
-        const u = body && body.updates && typeof body.updates === "object" ? body.updates : {};
+        if (!r.ok) throw new Error(String(r.status));
+        const body = await r.json();
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("not a settings answer");
+        // #4668 review: before the fleet's config has loaded the server answers 200 {} — not a read. A loaded config always
+        // carries `instances` (config.ts, an empty file's included); only then is a missing `updates` block "nothing set".
+        if (!body.instances || typeof body.instances !== "object" || Array.isArray(body.instances)) throw new Error("the fleet config is not loaded");
+        const u = body.updates && typeof body.updates === "object" ? body.updates : {};
         if (!alive) return;
-        setCfg(u); setPause(Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : []);
-        setPin(typeof u.pin === "string" ? u.pin : ""); setWait(String(Number.isInteger(u.maxIdleWait) ? u.maxIdleWait : 24));
-      } catch { if (alive) setCfg({}); }
+        const read = { pause: Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : [],
+          pin: typeof u.pin === "string" ? u.pin : "", wait: Number.isInteger(u.maxIdleWait) ? u.maxIdleWait : 24 };
+        setCfg(read); setPause(read.pause); setPin(read.pin); setWait(String(read.wait));
+      } catch { if (alive) setCfg("failed"); }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [attempt]);
   if (!cfg) return null;
+  if (cfg === "failed") {
+    return html`<div class="uc-controls"><p class="uc-read-failed" role="alert">${tc("readFailed")}</p>
+      <div class="uc-row-actions"><button type="button" class="btn btn-sm" onClick=${() => { setCfg(null); setAttempt((n) => n + 1); }}>${tc("readRetry")}</button></div></div>`;
+  }
   const dayNames = tc("days").split(",");
   // #4487 review P1: a held settings change. What only holds updates back applies at once ("Saved."); what lets an update go
   // ahead sooner waits for a confirmation (the pending card), and says so — never "Saved." before it is applied.
@@ -364,11 +580,28 @@ export function UpdatesControls() {
         onPending: () => { waiting = true; setBusy(false); toast(tc("pending")); } });
     } catch { r = null; }
     setBusy(false);
-    if (r && r.ok) { toast(tc(waiting ? "applied" : "saved")); return true; }
+    if (r && r.ok) {
+      // What is saved is the new baseline: a later Save compares with it.
+      setCfg((was) => (was && was !== "failed" ? { ...was, ...("pause" in patch ? { pause: patch.pause } : {}), ...("pin" in patch ? { pin: patch.pin ?? "" } : {}),
+        ...("maxIdleWait" in patch ? { wait: patch.maxIdleWait } : {}) } : was));
+      toast(tc(waiting ? "applied" : "saved")); return true;
+    }
     const out = r && r.body;
     const why = out && Array.isArray(out.problems) && out.problems[0] ? `${out.problems[0].path}: ${out.problems[0].message}` : (out && out.error) || (r ? String(r.status) : "network");
     toast(tc("saveFailed", why), false);
     return false;
+  };
+  /** Only the settings that differ from what was read; nothing changed is said, and nothing is sent. */
+  const saveChanged = (patch) => {
+    if (!Object.keys(patch).length) { toast(tc("noChange")); return; }
+    void save(patch);
+  };
+  const pauseChanged = () => JSON.stringify(pause) !== JSON.stringify(cfg.pause);
+  const advancedPatch = () => {
+    const patch = {};
+    if (pin.trim() !== cfg.pin) patch.pin = pin.trim() ? pin.trim() : null;
+    if (Number(wait) !== cfg.wait) patch.maxIdleWait = Number(wait);
+    return patch;
   };
   const setRow = (i, next) => setPause((rows) => rows.map((r, j) => (j === i ? { ...r, ...next } : r)));
   const toggleDay = (i, d) => setRow(i, { days: pause[i].days.includes(d) ? pause[i].days.filter((x) => x !== d) : [...pause[i].days, d].sort() });
@@ -383,14 +616,14 @@ export function UpdatesControls() {
       </div>`)}
       <div class="uc-row-actions">
         <button type="button" class="btn btn-sm" onClick=${() => setPause((rows) => [...rows, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }])}>${tc("pauseAdd")}</button>
-        <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => { void save({ pause }); }}>${tc("save")}</button>
+        <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => saveChanged(pauseChanged() ? { pause } : {})}>${tc("save")}</button>
       </div>
     </fieldset>
     <details class="s-ui-disclosure uc-advanced"><summary>${tc("advanced")}</summary><div class="s-disclosure-body">
       <label class="field"><span>${tc("pin")}</span><input class="input" value=${pin} placeholder=${updateCurrentVersion() || ""} onInput=${(e) => setPin(e.currentTarget.value)} /><span class="muted uc-hint">${tc("pinHint")}</span></label>
       <label class="field"><span>${tc("maxWait")}</span><input class="input" type="number" min="1" max="168" step="1" value=${wait} onInput=${(e) => setWait(e.currentTarget.value)} /><span class="muted uc-hint">${tc("maxWaitHint")}</span></label>
       <div class="uc-row-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${busy}
-        onClick=${() => { void save({ pin: pin.trim() ? pin.trim() : null, maxIdleWait: Number(wait) }); }}>${tc("save")}</button></div>
+        onClick=${() => saveChanged(advancedPatch())}>${tc("save")}</button></div>
     </div></details>
   </div>`;
 }
