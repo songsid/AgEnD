@@ -42,6 +42,7 @@ import { handleHubSettingsHttp } from "../settings-api.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HubProtocolError, parseStrictJson } from "../validation.js";
 import { personKeyString } from "../identity.js";
@@ -924,6 +925,18 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
       const close = () => { if (ended) return; ended = true; off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null) => {
+        if (ended || !live() || !ctx.isCurrent?.()) return close();
+        if (!data) return;
+        const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
+        let payload: string;
+        if (event.includeUnread && (!data.message || !postUnread)) {
+          const { unread, ...messageData } = data;
+          const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
+          payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
+        } else payload = frame(event.type, data);
+        if (!res.write(payload)) close();
+      };
       // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
       // it runs. One such event still waiting in this stream's queue therefore already covers a later identical one: the
       // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
@@ -940,12 +953,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           if (ended) return;
           const finishTiming = core.sendTiming?.start("sse.project");
           try {
-          let data: Record<string, unknown> | null;
-          // Concurrent agent checks can briefly fill the person's physical read slots. Keep this event in the bounded
-          // queue and re-read it after a short delay; persistent overload and all other failures still close the stream.
-          for (let attempt = 0; ; attempt++) {
-            try {
-              if (event.audiencePerson) {
+            let data: Record<string, unknown> | null;
+            // Concurrent agent checks can briefly fill the person's physical read slots. Keep this event in the bounded
+            // queue and re-read it after a short delay; persistent overload and all other failures still close the stream.
+            for (let attempt = 0; ; attempt++) {
+              try {
+                if (!event.audiencePerson) {
+                  await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
+                  return;
+                }
                 if (event.type === "invitation.changed") {
                   data = personKeyString(await ctx.requirePerson()) === event.audiencePerson ? {} : null;
                 } else if (event.type === "pins.changed") {
@@ -969,24 +985,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                     data = message ? { roomId: event.roomId, message } : null;
                   }
                 }
-              } else data = await groupRooms.event(ctx, event, unread);
-              break;
-            } catch (error) {
-              if (!(error instanceof HubProtocolError) || error.code !== "backpressure" || attempt >= 3) throw error;
-              await new Promise(resolve => setTimeout(resolve, 25 * 2 ** attempt));
-              if (ended || !live() || !ctx.isCurrent?.()) return close();
+                break;
+              } catch (error) {
+                if (!(error instanceof HubProtocolError) || error.code !== "backpressure" || attempt >= 3) throw error;
+                await new Promise(resolve => setTimeout(resolve, 25 * 2 ** attempt));
+                if (ended || !live() || !ctx.isCurrent?.()) return close();
+              }
             }
-          }
-          if (ended || !live() || !ctx.isCurrent?.()) return close();
-          if (!data) return;
-          const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
-          let payload: string;
-          if (event.includeUnread && (!data.message || !postUnread)) {
-            const { unread, ...messageData } = data;
-            const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
-            payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
-          } else payload = frame(event.type, data);
-          if (!res.write(payload)) close();
+            writeProjection(event, data);
           } finally { finishTiming?.(); }
         }).catch(close).finally(() => { queued--; });
       });

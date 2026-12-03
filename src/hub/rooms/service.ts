@@ -240,15 +240,16 @@ export class HubGroupRooms {
         try { listener(event, unread); } catch { /* a disconnected viewer cannot fail a committed write */ }
       }
     };
-    const addressed = event.audiencePerson ?? event.removedPerson ?? event.readPerson;
+    const addressed = event.audiencePerson ?? event.removedPerson;
     if (addressed) return notify(addressed);
-    if (!this.listeners.size) return;
+    if (!this.listeners.size || event.readPerson && !this.listeners.has(event.readPerson)) return;
+    const people = event.readPerson ? [event.readPerson] : [...this.listeners.keys()];
     let routing: { members: UnreadMember[]; unread: Map<string, UnreadSnapshot> | undefined };
     try {
       routing = this.core.atomic(db => {
         const members = db.prepare(`SELECT id,subject,joined_sequence,read_sequence FROM hub_room_members
           WHERE room_id=? AND kind='person' AND subject IN (SELECT value FROM json_each(?))`)
-          .all(event.roomId, JSON.stringify([...this.listeners.keys()])) as UnreadMember[];
+          .all(event.roomId, JSON.stringify(people)) as UnreadMember[];
         return { members, unread: event.includeUnread || event.type === "unread.changed" ? this.streamUnread(db, event.roomId, members) : undefined };
       });
     } catch { return; /* a routing failure cannot fail a committed write */ }
@@ -1409,10 +1410,11 @@ export class HubGroupRooms {
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }
-  /** Each event is projected for its current viewer after a fresh eligibility check. */
-  async event(ctx: HubRequestContext, event: RoomEvent, snapshot?: UnreadSnapshot): Promise<Record<string, unknown> | null> {
+  /** Deliver in the same synchronous turn as the fresh membership and history-floor checks. */
+  async event(ctx: HubRequestContext, event: RoomEvent, snapshot: UnreadSnapshot | undefined,
+    deliver: (data: Record<string, unknown> | null) => void): Promise<void> {
     const me = await this.who(ctx);
-    return this.core.atomic(db => {
+    const data = this.core.atomic(db => {
       if (event.removedPerson) return event.removedPerson === me ? event.data : null;
       const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(event.roomId, me) as MemberRow | undefined;
       if (!member || event.readPerson && event.readPerson !== me) return null;
@@ -1434,5 +1436,6 @@ export class HubGroupRooms {
       if (event.type === "room.changed") return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), member) };
       return event.data;
     }, this.fence(ctx));
+    deliver(data);
   }
 }
