@@ -5,16 +5,16 @@ import { scheduleHubRoleExpiry } from "../src/hub/roles/expiry-schedule.js";
 const schedules: ReturnType<typeof scheduleHubRoleExpiry>[] = [];
 afterEach(async () => { for (const s of schedules.splice(0)) await s.close(); vi.useRealTimers(); });
 function rig() {
-  vi.useFakeTimers(); vi.setSystemTime(100_000);
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] }); vi.setSystemTime(100_000);
   let deadline: number | null = null, current = true;
   const expiry = {
     nextExpiry: vi.fn(() => deadline),
     settle: vi.fn(async (): Promise<RoleExpiryResult> => { if (deadline !== null && deadline <= Date.now()) deadline = null; return { ok: true as const, settled: 0 }; }),
     close: vi.fn(),
   };
-  const held = vi.fn();
-  const s = scheduleHubRoleExpiry({ expiry, current: () => current, now: Date.now, held }); schedules.push(s);
-  return { s, expiry, held, deadline: (at: number | null) => { deadline = at; }, retire: () => { current = false; } };
+  const held = vi.fn(), recovered = vi.fn();
+  const s = scheduleHubRoleExpiry({ expiry, current: () => current, now: Date.now, held, recovered }); schedules.push(s);
+  return { s, expiry, held, recovered, deadline: (at: number | null) => { deadline = at; }, retire: () => { current = false; } };
 }
 const flush = () => vi.advanceTimersByTimeAsync(0);
 describe("Hub expiry deadline scheduling", () => {
@@ -42,6 +42,49 @@ describe("Hub expiry deadline scheduling", () => {
     await flush(); expect(r.held).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(999); expect(r.expiry.settle).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1); expect(r.expiry.settle).toHaveBeenCalledTimes(2);
+  });
+  it("warns immediately, then once per elapsed minute, and reports recovery once", async () => {
+    const r = rig();
+    r.expiry.settle.mockResolvedValue({ ok: false, code: "conflict" });
+    await flush();
+    expect(r.held.mock.calls).toEqual([["conflict"]]);
+
+    // A wall-clock jump and changing failure details belong to the same hold.
+    vi.setSystemTime(Date.now() + 120_000);
+    r.expiry.settle.mockRejectedValue(Error("directory unavailable"));
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(r.expiry.settle).toHaveBeenCalledTimes(60);
+    expect(r.held).toHaveBeenCalledOnce();
+    expect(r.recovered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(r.held.mock.calls).toEqual([["conflict"], ["unavailable"]]);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(r.held).toHaveBeenCalledTimes(2);
+
+    r.expiry.settle.mockResolvedValue({ ok: true, settled: 0 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(r.recovered).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(r.recovered).toHaveBeenCalledOnce();
+
+    r.expiry.settle.mockResolvedValue({ ok: false, code: "conflict" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(r.held.mock.calls).toEqual([["conflict"], ["unavailable"], ["conflict"]]);
+    expect(r.recovered).toHaveBeenCalledOnce();
+  });
+  it("keeps a hold open while the deadline read fails and clears after a healthy retry", async () => {
+    const r = rig();
+    r.expiry.nextExpiry.mockImplementation(() => { throw Error("deadline unavailable"); });
+    await flush();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(r.expiry.settle).toHaveBeenCalledTimes(3);
+    expect(r.held.mock.calls).toEqual([["unavailable"]]);
+    expect(r.recovered).not.toHaveBeenCalled();
+    r.expiry.nextExpiry.mockReturnValue(null);
+    r.s.replan();
+    expect(r.recovered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(r.recovered).toHaveBeenCalledOnce();
   });
   it("serializes replans behind an in-flight settlement and drains it at close", async () => {
     const r = rig(); let resolve!: (value: { ok: true; settled: number }) => void;
