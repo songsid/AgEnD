@@ -146,6 +146,32 @@ export function claudeConfigDirFor(profileDir: string | null | undefined): strin
 }
 
 /**
+ * M-4112: the permission mode an agent that asks before acting starts in. A person's own Claude settings may choose a
+ * manual-family mode for it: `default` (or its 2.1.333+ alias `manual`), `acceptEdits` or `plan`. Anything else (no
+ * defaultMode, `auto`, `dontAsk`, `bypassPermissions`, a value this table does not know) starts in `default`, so Auto
+ * mode's classifier never decides instead of a person (M-4111).
+ *
+ * Read as Claude Code 2.1.335 reads them, highest first, and the first file that sets `permissions.defaultMode` decides:
+ * `<cwd>/.claude/settings.local.json`, `<cwd>/.claude/settings.json` (the working directory only: a parent folder's
+ * is not read), then the config dir's `settings.json`. Managed policy is not read: the launch then keeps `default`.
+ * A file that is missing, too large or not JSON sets nothing.
+ */
+const CLAUDE_MANUAL_FAMILY_MODES: ReadonlyMap<string, string> = new Map([["default", "default"], ["manual", "default"], ["acceptEdits", "acceptEdits"], ["plan", "plan"]]);
+export function claudeLaunchPermissionMode(configDir: string, workingDirectory: string): string {
+  for (const file of [join(workingDirectory, ".claude", "settings.local.json"), join(workingDirectory, ".claude", "settings.json"), join(configDir, "settings.json")]) {
+    let mode: unknown;
+    try {
+      if (statSync(file).size > 1_048_576) continue;
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as { permissions?: { defaultMode?: unknown } } | null;
+      mode = parsed && typeof parsed === "object" && parsed.permissions && typeof parsed.permissions === "object" ? parsed.permissions.defaultMode : undefined;
+    } catch { continue; }
+    if (mode === undefined) continue;
+    return (typeof mode === "string" && CLAUDE_MANUAL_FAMILY_MODES.get(mode)) || "default";
+  }
+  return "default";
+}
+
+/**
  * #1699: the macOS Keychain item holding the login of claude run with `CLAUDE_CONFIG_DIR=<configDir>` — claude
  * 2.1.296's own naming: the exact string it was given, NFC-normalised, hashed (sha256, first 8 hex digits). So the dir
  * must be spelled exactly as at launch (credentialProfileHome: absolute, no trailing slash). Only a named profile has
@@ -735,14 +761,16 @@ const bypassUnknown = (pane: string): boolean => { const s = claudeBypassDialogS
  *      Not answered yet · ↑/↓ to choose · Esc to cancel           (the footer is not always painted)
  *
  * Its `❯` passed for the ready prompt, so a launch was declared ready at it and the first delivery typed into it. AgEnD
- * answers "No, keep manual mode": the permission mode stays the one the agent was launched with (Claude records
+ * answers "No, keep manual mode" (M-4112: or "No, keep plan mode" / "No, keep accept edits", when the person's user
+ * settings chose that mode): the permission mode stays the one the agent was launched with (Claude records
  * `hasSeenAutoDefaultNudge` and does not ask again). Down only from the Yes row (no wrap-around), Enter only on the No
  * row; any other shape of it is held for a person.
  */
 export interface ClaudeAutoModeNudgeState { active: boolean; cursor: "yes" | "no" | "unknown" }
 const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ \t]*$/;
 const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
-const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep manual mode[ \t]*$/;
+// M-4112: the No row names the mode the person's user settings chose ("manual mode", "plan mode", "accept edits").
+const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep (?:manual mode|plan mode|accept edits)[ \t]*$/;
 const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · Esc to cancel[ \t]*$/;
 const DIALOG_TOP_RULE = /^[ \t]*─{20,}[ \t]*$/;
 /** A composer below a dialog's title means the title is a quote, not the live dialog. */
@@ -781,9 +809,9 @@ export const CLAUDE_AUTO_MODE_NUDGE_PATTERN = /Make auto mode your default permi
 // whatever the order the tables read them in.
 const CLAUDE_AUTO_MODE_NUDGE_ENTRIES: StartupDialog[] = [
   { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnYes, keys: ["Down"], blocksDelivery: true, inputBlocked: true,
-    description: "Claude auto-mode nudge — move the cursor to 'No, keep manual mode'" },
+    description: "Claude auto-mode nudge — move the cursor to 'No, keep <mode>'" },
   { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnNo, keys: ["Enter"], blocksDelivery: true, inputBlocked: true,
-    description: "Claude auto-mode nudge — confirm 'No, keep manual mode' (the permission mode stays as launched)" },
+    description: "Claude auto-mode nudge — confirm 'No, keep <mode>' (the permission mode stays as launched)" },
   { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeHeld, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
     description: "Claude auto-mode nudge (unrecognised shape) — holding for a person, never auto-selecting" },
 ];
@@ -2149,7 +2177,8 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // M-4111: an agent that asks before acting starts in manual approvals. Claude Code 2.1.335 starts in Auto mode when no
     // mode is given (no nudge, no setting), where its classifier decides instead of a person. `default` is the CLI's own
     // name for manual mode (2.1.333+ also accept `manual`, an alias for it), so older versions take the same flag.
-    else { cmd += " --permission-mode default"; args.push("--permission-mode", "default"); }
+    // M-4112: a manual-family defaultMode in the person's own Claude settings (acceptEdits, plan) is kept.
+    else { const mode = claudeLaunchPermissionMode(claudeConfigDirFor(profileDir), config.workingDirectory); cmd += ` --permission-mode ${mode}`; args.push("--permission-mode", mode); }
 
     const sessionIdFile = join(this.instanceDir, "session-id");
     // `session-id` belongs to the instance, not the backend. A ClassicBot can

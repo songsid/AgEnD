@@ -51,6 +51,8 @@ AgEnD 防範的對象：
 
 設定 `skipPermissions: false` 可移除這個旗標，改用 Claude Code 自己的權限設定。AgEnD **不會**生成 shell 允許名單或危險指令拒絕名單。請在 CLI 支援的使用者／專案設定中配置限制；若需要主機層級的邊界，請使用作業系統隔離。
 
+這類 Agent 會以 Claude Code 的手動核准模式啟動（`--permission-mode default`）；否則 Claude Code 2.1.335 會以 Auto 模式啟動，由它的分類器代替人核准動作。如果你自己的 Claude 設定在 `permissions.defaultMode` 選了其他手動類模式（`acceptEdits` 或 `plan`；`manual` 視同 `default`），Agent 就改用那個模式啟動。AgEnD 依序讀取工作目錄的 `.claude/settings.local.json`、`.claude/settings.json`，再讀 Agent 的 Claude 設定目錄中的 `settings.json`，第一個設定了 `defaultMode` 的檔案決定結果。沒有 `defaultMode`、`auto` 或其他模式（`dontAsk`、`bypassPermissions`）都以 `default` 啟動。這裡不讀取受管政策設定。
+
 每個 instance 的 `claude-settings.json` 都會在啟動時重新生成，內容包含狀態列，以及適用時的繞過權限警告確認。不要把手動修改這個生成檔當成持久的安全政策。
 
 ## 工具組與共用主機帳號

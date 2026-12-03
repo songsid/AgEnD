@@ -51,6 +51,8 @@ For Claude Code, **bypass is enabled by default**: AgEnD passes `--dangerously-s
 
 Set `skipPermissions: false` to omit that flag and use Claude Code's own permission configuration. AgEnD does **not** generate a shell allowlist or a destructive-command denylist. Configure restrictions in the CLI's supported user/project settings, and use OS isolation when you need a host boundary.
 
+Such an agent starts in Claude Code's manual approvals (`--permission-mode default`), because Claude Code 2.1.335 otherwise starts in Auto mode, where its classifier approves actions instead of a person. If your own Claude settings choose another manual-family mode in `permissions.defaultMode` (`acceptEdits` or `plan`; `manual` counts as `default`), the agent starts in that mode instead. AgEnD reads the working directory's `.claude/settings.local.json`, then its `.claude/settings.json`, then `settings.json` in the agent's Claude config dir, and the first one that sets `defaultMode` decides. No `defaultMode`, `auto`, or any other mode (`dontAsk`, `bypassPermissions`) starts in `default`. Managed policy settings are not read for this.
+
 The per-instance `claude-settings.json` is generated again on startup (including the status line and bypass-warning acceptance when applicable). Do not use edits to that generated file as a persistent security policy.
 
 ## Tool profiles and the shared host account
