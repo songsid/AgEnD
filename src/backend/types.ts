@@ -350,8 +350,12 @@ export interface RemoteCardOption {
   description: string | null;
   /** A filtered CLI card retains the physical row, independent of its displayed choices. */
   row?: number;
-  /** A static report closes with q, never Enter. Only a code-owned reader sets this. */
-  submitKey?: "q";
+  /**
+   * The one key that answers this option, with no cursor walk. A static report closes with q, never Enter. M-4111: a
+   * screen with no options, only a footer (Claude's "Enter to continue · Esc to cancel"), answers each with its key.
+   * Only a code-owned reader sets this.
+   */
+  submitKey?: "q" | "Enter" | "Escape";
   /** Code-owned human confirmation before a session-changing choice. */
   confirmation?: { title: string; message: string; confirmLabel: string };
   /** M-3757: a plain subtitle shown under the option's button (the CLI's own label stays the button's words). */
