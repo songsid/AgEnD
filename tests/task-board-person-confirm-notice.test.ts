@@ -7,7 +7,7 @@
  *      for the person's confirmation (with what is still missing), and the Tasks unread says it is to confirm. Its agents cannot
  *      finish it, cancel it or take it back from review, so nothing else is told; the person confirming it ends all three.
  *   2. On, with `person_news: false`: it still waits for the person, but no notice is kept.
- *   3. On, with `needs_you.task_board`: Needs you lists it (Waiting for you), so it is not told a second time.
+ *   3. On, with `needs_you.task_board`: FleetManager's Needs you list carries it (Waiting for you), so it is not told a second time.
  *   4. Off (the default): the same main task finishes by itself, and the person is told that instead.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -40,8 +40,12 @@ function fleet(taskBoard: TaskBoardDefaults, extra: Record<string, unknown> = {}
   any.scheduler = scheduler;
   any.attachTaskBoard(scheduler.db);
   scheduler.db.board.setCommentRouting({ instances: () => ["lead", "dev-a"], enabled: () => true });
-  closers.push(() => { any.taskBoardWaker?.stop(); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); scheduler.db.close(); });
-  return { fm, board: scheduler.db.board, notices: () => any.webNoticeStore().view().items as Array<Record<string, any>> };
+  closers.push(() => { void any.needsYou?.stop(); any.taskBoardWaker?.stop(); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); scheduler.db.close(); });
+  return {
+    fm, board: scheduler.db.board, notices: () => any.webNoticeStore().view().items as Array<Record<string, any>>,
+    /** FleetManager's Needs you list, as the web reads it (`needsYouItems()`): its hub started as the daemon starts it, which reads the list at once. */
+    needsYou: () => { any.startNeedsYou(); return fm.needsYouItems(); },
+  };
 }
 
 /** The lead opens a main task with one definition-of-done item and one sub task; the person reads the board; dev-a does the sub task. */
@@ -110,6 +114,8 @@ describe("3. on, where Needs you lists the board (needs_you.task_board)", () => 
     const main = run(f);
     expect(f.board.getCard(main.code).status).toBe("review");
     expect(f.board.waitingForPerson().map((w) => w.card.code)).toEqual([main.code]);
+    // #4763 review: Needs you is where the person is told, so FleetManager's own list must carry the card (not only the board's).
+    expect(f.needsYou().filter((i) => i.type === "task").map((i) => [i.reason, i.instance, i.card?.code])).toEqual([["task_review", "lead", main.code]]);
     expect(f.notices()).toEqual([]);
   });
 });
