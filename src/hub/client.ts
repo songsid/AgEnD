@@ -1,3 +1,4 @@
+import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "./room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "./room-react-ack-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "./question-close-model.js";
@@ -132,7 +133,7 @@ export class HubMemberClient implements HubMemberTransport {
     if (!this.current() || !this.profile || this.connecting) return;
     this.connecting = true; this.ready = false; this.deferred = []; this.deferredBytes = 0;
     const profile = this.profile, handshake = randomUUID();
-    const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY);
+    const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_SHARING_WAIT_CAPABILITY);
     const origins = this.options.dial ? this.options.dial() : [profile.hub.memberOrigin];
     if (!origins.length) {                                       // a relocation state that does not verify: fail closed
       this.connecting = false; this.stopped = true; this.options.hold("key-changed");
@@ -259,6 +260,7 @@ export class HubMemberClient implements HubMemberTransport {
           if (value.type === "fleet.info" && value.payload.updatesAllowed !== undefined && !features.has(HUB_FLEET_UPDATE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "fleet.info" && !canReportInfo) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "exposure.quota" && !features.has("quota-band-v1")) return Promise.reject(new HubAuthorizationError("unavailable", "incompatible"));
+          if (value.type === "sharing-policy.wait" && !features.has(HUB_SHARING_WAIT_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if ((value.type === "room.answer" || value.type === "agent.state") && (!features.has(HUB_ROOM_ASK_CAPABILITY) || !features.has("welcome-caps-v1"))) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "room.answer" && value.payload.buttons && !features.has(HUB_ROOM_BUTTONS_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "room.react" && value.payload.acknowledge && !features.has(HUB_ROOM_REACT_ACK_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));

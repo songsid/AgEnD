@@ -96,6 +96,57 @@ function member(contactLimit?: boolean) {
     retire: () => { live = false; }, replace: () => { exposure = { ...exposure, token: "replacement" }; } };
 }
 describe("Track C durable room adapter (injectable Track R seam)", () => {
+  it.each(["allow","decline","expired"] as const)("waits before model input and settles the owner's %s decision", async decision => {
+    const f = member();
+    let outcome: "waiting" | typeof decision = "waiting";
+    f.options.ownerGate = { inspect: () => ({ outcome, policyVersion: 3 }) };
+    f.adapter.accept(f.ask, f.link);
+    await f.adapter.settled();
+    expect(f.inputs).toHaveLength(0);
+    expect(f.sent).toHaveLength(0);
+    expect(f.adapter.ownerQuestionDetails(f.ask.messageId)).toMatchObject({ asker: f.ask.asker.name, text: f.ask.text });
+    outcome = decision;
+    f.adapter.wakeOwnerQuestion(f.ask.messageId);
+    await f.adapter.settled();
+    if (decision === "allow") {
+      expect(f.inputs).toHaveLength(1);
+      expect(f.inputs[0]).toMatchObject({ ownerDecisionVersion: 3 });
+    } else {
+      expect(f.inputs).toHaveLength(0);
+      expect(f.sent.map(answer => answer.text)).toEqual([decision === "decline"
+        ? "The owner declined this question." : "The owner’s decision window expired."]);
+    }
+    f.adapter.close();
+  });
+  it.each(["save", "expire", "expire-on-replay"])("holds an ask across replay and restart until %s", async action => {
+    const f = member();
+    let clock = 10_000, missing = true;
+    f.options.now = () => clock;
+    f.options.sharingPolicyMissing = () => missing;
+    f.adapter.accept(f.ask, f.link);
+    const deadline = f.adapter.policyDeadline(f.ask.messageId);
+    expect(deadline).toBe(clock + 86_400_000);
+    await f.adapter.settled();
+    expect(f.inputs).toHaveLength(0);
+    f.adapter.close();
+    const resumed = new HubRoomAskAdapter(f.options);
+    resumed.connected(f.link);
+    clock = deadline! - 1;
+    resumed.expirePolicyWait(f.ask.messageId); // one millisecond early
+    resumed.accept(f.ask, f.link);
+    expect(resumed.policyDeadline(f.ask.messageId)).toBe(deadline);
+    await resumed.settled();
+    expect(f.inputs).toHaveLength(0);
+    if (action === "expire") { clock++; resumed.expirePolicyWait(f.ask.messageId); }
+    if (action === "expire-on-replay") clock++;
+    missing = false;
+    resumed.accept(f.ask, f.link);
+    await resumed.settled();
+    resumed.accept(f.ask, f.link);
+    await resumed.settled();
+    expect(f.inputs).toHaveLength(action === "save" ? 1 : 0);
+    resumed.close();
+  });
   it("binds refusal feedback to the exact retained answer without reopening its frozen body",async()=>{
     const f=member(),feedback=vi.fn(()=>true);f.options.feedback=feedback;(f.link.features as Set<string>).add(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY);
     f.adapter.accept(f.ask,f.link);await f.adapter.settled();await f.report("A frozen answer");const answer=f.sent[0]!;

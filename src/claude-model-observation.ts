@@ -121,6 +121,17 @@ export class ClaudeModelObserver {
       configured: this.state.configured, launch: this.state.launch, sessionId: this.sessionId,
       expected: this.expected, seen: [...this.seen], lastServed: this.state.lastServed, observedAt: this.state.observedAt, active: this.state.active };
   }
+  /**
+   * M-4086: the observer outlives wakes and respawns. A launch that explicitly asks for a different model is a new
+   * baseline: the old launch's expectation, pending intent and switch no longer describe it. The same launch model
+   * changes nothing, so a resume keeps a pending intentional switch and a live fallback.
+   */
+  relaunch(launch: unknown): boolean {
+    const next = claudeModelId(launch);
+    if (!next || normalizeClaudeModel(next) === normalizeClaudeModel(this.state.launch)) return false;
+    this.state.launch = next; this.expected = next; this.intent = undefined; this.state.active = null;
+    return true;
+  }
   snapshot(): ModelObservation { return structuredClone(this.state); }
   ownIntent(requested: string): void { this.intent = claudeModelId(requested); }
   ownResult(applied: boolean, requested: string): void {

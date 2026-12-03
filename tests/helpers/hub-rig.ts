@@ -8,11 +8,23 @@ import { HubTransportStore, migrateHubTransportStore } from "../../src/hub/store
 import { HubPairingService } from "../../src/hub/pairing.js";
 import { HubServer, type HubServerOptions } from "../../src/hub/server.js";
 import { beginHubPairing, claimHubPairing } from "../../src/hub/pairing-client.js";
+import type { HubMemberExposureApi } from "../../src/hub/member/exposure-api.js";
 import { HubMemberProfileStore } from "../../src/hub/profile.js";
 import { HubMemberClient, type HubMemberLink, type HubClientOptions } from "../../src/hub/client.js";
 import { operationDigest } from "../../src/hub/identity.js";
 import type { HubDirectory, HubRequestContext, HubMemberFrame } from "../../src/hub/types.js";
 import { hubListenerPorts } from "./hub-listener-ports.js";
+export function publishAgentWithSharingPolicy(api: HubMemberExposureApi, agent: string, expectedRevision = 0) {
+  const view = api.publish({ agent, dataViewId: "agent", tools: [], expectedRevision });
+  const share = api.sharingPolicy?.(agent);
+  if (!share || share.exposureId !== view.exposureId || !api.saveSharingPolicy) throw new Error("Fixture share unavailable");
+  api.saveSharingPolicy({
+    agent, exposureId: share.exposureId, consentId: share.consentId,
+    expectedVersion: 0, level: 1, text: "Answer questions about the fixture project.",
+  }, { platform: "web", id: "fixture-owner" }, () => {});
+  return view;
+}
+
 export async function freeHubPort(): Promise<number> {
   const server = netServer(); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port; await new Promise<void>(resolve => server.close(() => resolve())); return port;

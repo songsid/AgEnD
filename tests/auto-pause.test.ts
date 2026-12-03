@@ -173,7 +173,11 @@ describe("Daemon auto-pause lifecycle", () => {
     } as any, undefined, rootLogger);
     (daemon as any).tmux = tmux;
 
-    await daemon.pause();
+    const paused = vi.fn(), resumed = vi.fn();
+    daemon.on("auto_paused", paused);
+    daemon.on("auto_woke", resumed);
+    await daemon.pause("warm_cap");
+    expect(paused).toHaveBeenCalledWith(expect.objectContaining({ reason: "warm_cap" }));
 
     expect(daemon.isPaused).toBe(true);
     expect(tmux.getWindowId()).toBe(windowId);
@@ -186,7 +190,8 @@ describe("Daemon auto-pause lifecycle", () => {
     (daemon as any).errorDetectedAt = 100;
     (daemon as any).errorRecoveryDeadlineAt = 200;
     (daemon as any).activeErrorPatternKey = "auth_error:AUTH";
-    await daemon.wake(1_000);
+    await daemon.wake(1_000, "operator");
+    expect(resumed).toHaveBeenCalledWith(expect.objectContaining({ reason: "operator", durationMs: expect.any(Number) }));
     expect(trySpawn).toHaveBeenCalledWith(true, 1_000);
     expect(daemon.isPaused).toBe(false);
     expect((daemon as any).errorWaitingForRecovery).toBe(false);
