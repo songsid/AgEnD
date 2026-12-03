@@ -1,4 +1,5 @@
 import { HubReplyInputs, hubReplyRecoveryPrompt, type HubReplyRoute } from "./hub-reply-route.js";
+import { SceneTurnTracker, type ScenePersonTurn } from "./scene-turns.js";
 import {RequestContextPendingReplies, type PendingReplyDelivery} from "./request-context-reply-pending.js";
 import {expandCompositeCall as expandReplyWaitCall} from "./channel/mcp-tools.js";
 import { RequestContextHelperAdmission } from "./request-context-helper.js";
@@ -165,6 +166,8 @@ const WEB_THEME_IPC: Readonly<Record<string, string>> = Object.freeze({
   set_web_ambient: "fleet_set_web_ambient", clear_web_ambient: "fleet_clear_web_ambient",
   // #2578: its own character in the Office view — the args as they are (the fleet checks them).
   office_view: "fleet_office_view", office_set: "fleet_office_set",
+  // #4657: the person's own Test Room scene — the args as they are (the fleet checks them and the turn's lease).
+  scene_actions: "fleet_scene_actions", scene_act: "fleet_scene_act",
   // #2692: the skin packs — check and upload read the pack here (web-office-pack-read.ts) and send its bytes in parts.
   office_pack_check: "fleet_office_pack_check", office_pack_upload: "fleet_office_pack_upload",
   office_pack_delete: "fleet_office_pack_delete", office_pack_restore: "fleet_office_pack_restore",
@@ -1834,6 +1837,8 @@ export class Daemon extends EventEmitter {
   // It also supplies the older dead-MCP/malformed-call recovery paths, so those
   // paths cannot disagree about whether the turn already spoke to the channel.
   private turnReplyGuard = new TurnReplyGuard();
+  /** #4657: the input the current turn answers, for a Test Room scene lease (scene-turns.ts). */
+  private readonly sceneTurns = new SceneTurnTracker();
   private _hubReplyInputs?: HubReplyInputs;
   private get hubReplyInputs():HubReplyInputs {return this._hubReplyInputs??=new HubReplyInputs(()=>JSON.stringify([this.bootId,this.spawnGeneration,this.launchFenceEpoch,this.deliveryEpoch]));}
   /** Same-process accepted Hub delivery owner only; never dispatched as a tool or metadata command. */
@@ -2955,6 +2960,14 @@ export class Daemon extends EventEmitter {
   /** Trusted installer/resolver observation only; no turn token or authority is granted. */
   captureRequestContextOwner():Readonly<RequestContextRuntimeOwner>|null {
     const owner=this.requestContextOwner();return owner?Object.freeze(owner):null;
+  }
+  /**
+   * #4657: the person's web message the current turn answers — still the last input to the pane, with the reply guard
+   * armed on it — or null. A Test Room scene lease binds to it (test-room.ts); a later input of any kind ends it.
+   */
+  scenePersonTurn(): ScenePersonTurn | null {
+    const g = this.turnReplyGuard.snapshot();
+    return this.sceneTurns?.current(g ? { generation: g.generation, messageId: g.target.messageId, cancelledByUser: g.cancelledByUser } : null) ?? null;
   }
   requestContextTurnSnapshot(): RequestContextTurnSnapshot | null {
     const owner = this.requestContextOwner();
@@ -5970,6 +5983,7 @@ export class Daemon extends EventEmitter {
 
   /** Keep the IPC raw route's durable mode attached to the parsed attempt. */
   private handleRawPasteIpcMessage(msg: Record<string, unknown>): void {
+    this.sceneTurns?.noteInput(null);   // #4657: a raw paste is input too; it ends any scene turn
     // Paste raw text directly to CLI without [user:] wrapping.
     const deliveryMeta = {
       delivery_id: typeof msg.delivery_id === "string" ? msg.delivery_id : "",
@@ -6435,6 +6449,7 @@ export class Daemon extends EventEmitter {
     this.fenceDeliveryWritesForStop();
     this.requestContextHelper?.revoke();
     this.turnReplyGuard.reset();
+    this.sceneTurns?.reset();
     this.clearReplyGuardConfirm();
     this.sawBlockedInput = false;
     // Invalidate any bounded pre-Enter wait from the process generation being
@@ -7390,6 +7405,9 @@ export class Daemon extends EventEmitter {
     // Cancel may have interrupted an in-flight paste before its promise settled.
     // Its late success must not re-arm the turn that the user just cancelled.
     if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
+    // #4657: every input that reaches the pane is noted, a schedule's or a peer's too: only a person's web message that
+    // is still the last input can root a Test Room scene lease (no deferral into a later turn).
+    this.sceneTurns?.noteInput(meta);
     // New input, including a peer/system input, cannot inherit an earlier draft.
     // If its transcript was already polled before paste confirmation, prefer a generic recovery.
     this.replyDraft.reset();
@@ -7438,6 +7456,7 @@ export class Daemon extends EventEmitter {
       if(this.hubReplyInputs.answered(hubReply)||this.hubReplyInputs.failed(hubReply))this.turnReplyGuard.settleToolAttempt(attempt,this.hubReplyInputs.answered(hubReply));
     }
     const armed = this.turnReplyGuard.snapshot()!;
+    this.sceneTurns?.noteArmed(armed.generation);
     if(hubReply&&this.hubReplyInputs.current(hubReply))this.broadcastFleetMessage({type:"hub_question_delivered",correlationId:hubReply.correlationId});
     this.workingTurnDelivery = { generation: armed.generation, deliveryId: meta.delivery_id || null };
     this.workingTurnRequestContext = requestContext ? { generation: armed.generation, snapshot: requestContext } : null;
@@ -9110,6 +9129,8 @@ export class Daemon extends EventEmitter {
     else if (update.office_access === null) delete this.config.office_access;
     if (typeof update.office_pack_access === "boolean") this.config.office_pack_access = update.office_pack_access;
     else if (update.office_pack_access === null) delete this.config.office_pack_access;
+    if (typeof update.scene_access === "boolean") this.config.scene_access = update.scene_access;
+    else if (update.scene_access === null) delete this.config.scene_access;
     if (update.dashboard && typeof update.dashboard === "object" && !dashboardAccessProblem(update.dashboard)) this.config.dashboard = update.dashboard as InstanceConfig["dashboard"];
     else if (update.dashboard === null) delete this.config.dashboard;
     if (["trace", "debug", "info", "warn", "error"].includes(String(update.log_level))) {
