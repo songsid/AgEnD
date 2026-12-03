@@ -113,25 +113,26 @@ it("emits named events only to current members, including a removal marker and n
   } finally { clearTimeout(timer); stopB.abort(); stopC.abort(); }
 });
 
+async function openRoomStream(cookie: string, signal: AbortSignal, query = "?postUnread=1") {
+  const response = await fetch(`${r!.base}/hub/v1/rooms/events${query}`, { headers: { Cookie: cookie }, signal });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader(), decoder = new TextDecoder();
+  let wire = "";
+  return async (marker: string) => {
+    while (!wire.includes(marker)) {
+      const chunk = await reader.read();
+      if (chunk.done) throw Error("stream ended");
+      wire += decoder.decode(chunk.value, { stream: true });
+    }
+    return wire;
+  };
+}
+
 it("sends a single combined post to opted-in listeners and the original two frames to older clients", async () => {
   const w = await world(), stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 4000);
-  const open = async (cookie: string, query = "") => {
-    const response = await fetch(`${r!.base}/hub/v1/rooms/events${query}`, { headers: { Cookie: cookie }, signal: stop.signal });
-    expect(response.status).toBe(200);
-    const reader = response.body!.getReader(), decoder = new TextDecoder();
-    let wire = "";
-    return async (marker: string) => {
-      while (!wire.includes(marker)) {
-        const chunk = await reader.read();
-        if (chunk.done) throw Error("stream ended");
-        wire += decoder.decode(chunk.value, { stream: true });
-      }
-      return wire;
-    };
-  };
   try {
-    const own = await open(w.a.cookie, "?postUnread=1"), peer = await open(w.b.cookie, "?postUnread=1");
-    const legacy = await open(w.admin.cookie);
+    const own = await openRoomStream(w.a.cookie, stop.signal), peer = await openRoomStream(w.b.cookie, stop.signal);
+    const legacy = await openRoomStream(w.admin.cookie, stop.signal, "");
     const post = await r!.call(w.a, "POST", `/hub/v1/rooms/${w.id}/messages`, { text: "combined post", idempotencyKey: randomUUID() });
     expect(post.status).toBe(200);
     expect(await own('"unread":0')).toContain('"text":"combined post"');
@@ -151,22 +152,8 @@ it("rechecks a viewer's room membership after a held eligibility read during a b
   const checking = new Promise<void>(resolve => { entered = resolve; });
   const held = new Promise<void>(resolve => { release = resolve; });
   const post = (roomId: string, text: string) => r!.call(w.admin, "POST", `/hub/v1/rooms/${roomId}/messages`, { text, idempotencyKey: randomUUID() });
-  const open = async (cookie: string) => {
-    const response = await fetch(`${r!.base}/hub/v1/rooms/events?postUnread=1`, { headers: { Cookie: cookie }, signal: stop.signal });
-    expect(response.status).toBe(200);
-    const reader = response.body!.getReader();
-    return async (needle: string) => {
-      let text = "";
-      while (!text.includes(needle)) {
-        const chunk = await reader.read();
-        if (chunk.done) throw Error("stream ended");
-        text += new TextDecoder().decode(chunk.value);
-      }
-      return text;
-    };
-  };
   try {
-    const removed = await open(w.b.cookie), member = await open(w.a.cookie);
+    const removed = await openRoomStream(w.b.cookie, stop.signal), member = await openRoomStream(w.a.cookie, stop.signal);
     r!.directory.checkEligibility = async key => {
       if (key.objectId === w.bob.objectId) { entered(); await held; }
       return eligibility(key);
@@ -186,6 +173,43 @@ it("rechecks a viewer's room membership after a held eligibility read during a b
     expect(await member("private after removal")).toContain("private queued one");
   } finally { release(); clearTimeout(deadline); stop.abort(); }
 });
+
+it("paces simultaneous group projections while every viewer still gets the post", async () => {
+  const rig = r = await s3bRig();
+  const admin = await rig.signIn("admin"), viewers = Array.from({ length: 18 }, (_, i) => rig.addPerson(`guest${i}`, `Guest ${i}`));
+  const room = await rig.call(admin, "POST", "/hub/v1/rooms", { name: "Projection budget", people: viewers.map(personKeyString) });
+  expect(room.status).toBe(200);
+  const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 7000);
+  const eligibility = rig.directory.checkEligibility.bind(rig.directory);
+  const subjects = new Set(viewers.map(viewer => viewer.objectId));
+  let release!: () => void, admitted!: () => void, active = 0, peak = 0, checked = 0;
+  const holding = new Promise<void>(resolve => { release = resolve; });
+  const atCapacity = new Promise<void>(resolve => { admitted = resolve; });
+  try {
+    const streams = [];
+    for (const [index] of viewers.entries()) {
+      const viewer = await rig.signIn(`guest${index}`);
+      streams.push(await openRoomStream(viewer.cookie, stop.signal));
+    }
+    rig.directory.checkEligibility = async key => {
+      if (!subjects.has(key.objectId)) return eligibility(key);
+      checked++;
+      peak = Math.max(peak, ++active);
+      if (peak >= 16) admitted();
+      await holding;
+      try { return await eligibility(key); } finally { active--; }
+    };
+    expect((await rig.call(admin, "POST", `/hub/v1/rooms/${room.json.room.id}/messages`, { text: "every stream", idempotencyKey: randomUUID() })).status).toBe(200);
+    await Promise.race([atCapacity, new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(Error("projection capacity never filled")), { once: true }))]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(checked).toBe(16);
+    release();
+    const frames = await Promise.all(streams.map(read => read("every stream")));
+    expect(frames.every(wire => wire.includes('"unread":1'))).toBe(true);
+    expect(checked).toBe(18);
+    expect(peak).toBe(16);
+  } finally { release(); clearTimeout(deadline); stop.abort(); }
+}, 10_000);
 
 it("retains room membership, history and unread across an HTTP remount", async () => {
   const w = await world();

@@ -42,6 +42,7 @@ import { handleHubSettingsHttp } from "../settings-api.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DIRECTORY_TOTAL } from "../directory/admission.js";
 import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HubProtocolError, parseStrictJson } from "../validation.js";
@@ -320,6 +321,38 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const left = (sessionStreams.get(sessionId) ?? 1) - 1;
       if (left > 0) sessionStreams.set(sessionId, left); else sessionStreams.delete(sessionId);
     };
+  };
+
+  // Reserve half the physical directory capacity for ordinary requests during group-room fan-out.
+  // Each stream has only its current projection here. Closing it removes any waiting work.
+  const groupProjectionWaiters = new Set<() => void>();
+  let activeGroupProjections = 0;
+  const withGroupProjection = async (signal: AbortSignal, work: () => Promise<void>): Promise<void> => {
+    if (signal.aborted) return;
+    if (activeGroupProjections >= Math.floor(DIRECTORY_TOTAL / 2)) {
+      const acquired = await new Promise<boolean>(resolve => {
+        const start = () => {
+          signal.removeEventListener("abort", cancel);
+          resolve(true);
+        };
+        const cancel = () => {
+          groupProjectionWaiters.delete(start);
+          resolve(false);
+        };
+        groupProjectionWaiters.add(start);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+      if (!acquired) return;
+    } else activeGroupProjections++;
+    try {
+      if (!signal.aborted) await work();
+    } finally {
+      const next = groupProjectionWaiters.values().next().value;
+      if (next) {
+        groupProjectionWaiters.delete(next);
+        next();
+      } else activeGroupProjections--;
+    }
   };
 
   /** One API request: method and path enumerated, mutations same-origin with the session's CSRF token. */
@@ -924,7 +957,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
-      const close = () => { if (ended) return; ended = true; off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const projectionLife = new AbortController();
+      const close = () => { if (ended) return; ended = true; projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
       const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null) => {
         if (ended || !live() || !ctx.isCurrent?.()) return close();
         if (!data) return;
@@ -959,7 +993,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             for (let attempt = 0; ; attempt++) {
               try {
                 if (!event.audiencePerson) {
-                  await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
+                  await withGroupProjection(projectionLife.signal, () => groupRooms.event(ctx, event, unread, data => writeProjection(event, data)));
                   return;
                 }
                 if (event.type === "invitation.changed") {
