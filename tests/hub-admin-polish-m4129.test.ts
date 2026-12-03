@@ -53,7 +53,7 @@ describe("M-4129 the tab row", () => {
   it("shows the current tab again when hub-owner.css finishes loading", async () => {
     const p = await admin("this-hub");
     await until(() => p.root.querySelector('.hub-admin-tab[aria-current="page"]'));
-    const link = p.document.querySelector('link[data-hub-owner-css="1"]');
+    const link = p.document.querySelector('link[data-hub-owner-css="1"]') as any;
     expect(link).toBeTruthy();
     const current = p.root.querySelector('.hub-admin-tab[aria-current="page"]') as any;
     const shown = vi.fn();
