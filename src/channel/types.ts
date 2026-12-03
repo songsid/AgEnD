@@ -14,6 +14,8 @@ export interface InstanceStatusData {
 }
 
 export interface AlertData {
+  /** Product policy text is shown and stored verbatim; it has no internal place references. */
+  literalText?: true;
   type: "hang" | "cost_warn" | "cost_limit" | "schedule_deferred" | "rotation" | "cancel" | "interactive_prompt" | "exit_restart" | "clear_confirm" | "tip" | "login" | "install" | "classic_approve" | "needs_you";
   instanceName: string;
   message: string;

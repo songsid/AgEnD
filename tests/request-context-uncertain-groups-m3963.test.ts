@@ -141,7 +141,9 @@ it("a busy agent says what it is still doing; the busy test itself is unchanged"
 it("Fable #4638: a task-board notice (another agent's words under agend-system) still holds; AgEnD's own notices don't",()=>{
  const r=rig();
  const board=r.box.admitSystemNotice("beacon","task-board:card-1:comment-7","[Task board] new comment from atlas: please look");
- const own=[["failure-notice:x","delivery_outcome_notice"],["working-recovery:y","working_recovery"],["kiro-incompat:z","system_notice"],["mcp-missing:w","system_notice"]];
+ const own=[["failure-notice:x","delivery_outcome_notice"],["working-recovery:y","working_recovery"],["kiro-incompat:z","system_notice"],["mcp-missing:w","system_notice"],
+  // M-4097 P3: the held-Hub-question notice is AgEnD's own (no question, no asker), so it never holds the On.
+  ["hub-policy-hold:beacon:h1","system_notice"]];
  const ids=own.map(([key])=>{r.box.admitSystemNotice("beacon",key,"AgEnD notice");return r.db.prepare("SELECT delivery_id id FROM deliveries WHERE source_key=?").get(key).id as string;});
  const boardId=r.db.prepare("SELECT delivery_id id FROM deliveries WHERE source_key=?").get("task-board:card-1:comment-7").id as string;
  expect(board).toBe(true);

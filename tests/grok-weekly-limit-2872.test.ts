@@ -175,7 +175,7 @@ describe("the parked-hold notice: Claude's resume advice only on Claude's resume
 
   it("only Claude's session-resume prompts opt in: no other Claude or grok dialog carries the advice", () => {
     const backends = [new ClaudeCodeBackend(tmp()), new GrokBackend(tmp())];
-    const withAdvice = backends.flatMap(b => [...b.getRuntimeDialogs(), ...b.getStartupDialogs()]).filter((d: any) => d.parkedAdvice).map(d => d.description);
+    const withAdvice = backends.flatMap(b => [...b.getRuntimeDialogs(), ...b.getStartupDialogs()]).filter((d: any) => d.parkedAdvice === "claude-resume").map(d => d.description);
     expect(new Set(withAdvice)).toEqual(new Set(["Claude session resume prompt (unrecognised variant) — holding for a human, never auto-selecting",
       "Claude session resume prompt — select 'Resume full session as-is'"]));
   });

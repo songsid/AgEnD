@@ -132,6 +132,7 @@ export interface HubRevocation {
 }
 
 export type HubMemberFrame =
+  | HubFrame<"sharing-policy.wait", import("./sharing-wait-model.js").HubSharingWait>
   | HubFrame<"question.close", import("./question-close-model.js").HubQuestionClose>
   | HubFrame<"agent.intro", import("./agent-intro-model.js").HubAgentIntro>
   | HubFrame<"agent.pictures", import("./agent-pictures-model.js").HubAgentPictures>

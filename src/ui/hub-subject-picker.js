@@ -13,8 +13,9 @@ const g = subjectText;
 let sequence = 0;
 /** Rows are { person, login, displayName }. M-3975: with `resolve`, a "Paste a list" box resolves many; `onPickMany` takes
  * the picked rows (default: onPick each); `already(row)` names a person the place already has. */
-const personView = (p) => ({ id: p?.person ? `${p.person.realm}/${p.person.objectId}` : "", name: p?.displayName || p?.login || "", detail: p?.login && p.login !== p.displayName ? p.login : "" });
-export function PeopleSearch({ search, disabled, onPick, id = "hubGrantPerson", resolve, onPickMany, already, afterAdd = "" }) {
+const defaultPersonLabel = p => p.displayName || p.login || "";
+const personView = (p, label) => ({ id: p?.person ? `${p.person.realm}/${p.person.objectId}` : "", name: label(p), detail: p?.login && p.login !== p.displayName ? p.login : "" });
+export function PeopleSearch({ personLabel = defaultPersonLabel, search, disabled, onPick, id = "hubGrantPerson", resolve, onPickMany, already, afterAdd = "" }) {
   const [query, setQuery] = useState(""), [answer, setAnswer] = useState(null), [busy, setBusy] = useState(false), [retry, setRetry] = useState(0);
   const sequence = useRef(0);
   useEffect(() => {
@@ -33,9 +34,9 @@ export function PeopleSearch({ search, disabled, onPick, id = "hubGrantPerson", 
       disabled=${disabled} value=${query} placeholder=${g("query")} aria-describedby=${`${id}Note`} onInput=${e => setQuery(e.target.value)} /></label>
     <p id=${`${id}Note`} class="note" role="status">${busy ? g("searching") : !answer ? g("peopleHint") : answer.ok ? hits.length ? answer.truncated ? g("more") : "" : g("none") : answer.status === 429 ? g("limited") : g("failed")}</p>
     ${answer && !answer.ok && !busy ? html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${() => setRetry(n => n + 1)}>${g("retry")}</button>` : null}
-    ${hits.length ? html`<ul class="hub-group-hits" role="list">${hits.map(p => html`<li key=${`${p.person?.realm}/${p.person?.objectId}`} class="s-row"><span class="hub-row-text"><strong>${p.displayName || p.login}</strong><small class="note"><code>${p.login}</code></small></span>
-      <button type="button" class="btn btn-sm" disabled=${disabled} aria-label=${g("pick", p.displayName || p.login)} onClick=${() => onPick(p)}>${g("choose")}</button></li>`)}</ul>` : null}
-    ${resolve ? html`<${PeoplePaste} resolve=${resolve} view=${personView} disabled=${disabled} already=${already || (() => null)} afterAdd=${afterAdd}
+    ${hits.length ? html`<ul class="hub-group-hits" role="list">${hits.map(p => html`<li key=${`${p.person?.realm}/${p.person?.objectId}`} class="s-row"><span class="hub-row-text"><strong>${personLabel(p)}</strong><small class="note"><code>${p.login}</code></small></span>
+      <button type="button" class="btn btn-sm" disabled=${disabled} aria-label=${g("pick", personLabel(p))} onClick=${() => onPick(p)}>${g("choose")}</button></li>`)}</ul>` : null}
+    ${resolve ? html`<${PeoplePaste} resolve=${resolve} view=${p => personView(p, personLabel)} disabled=${disabled} already=${already || (() => null)} afterAdd=${afterAdd}
       onAdd=${(rows) => onPickMany ? onPickMany(rows) : rows.forEach(row => onPick(row))} />` : null}
   </div>`;
 }
@@ -47,7 +48,7 @@ export function TeamPick({ client, disabled, onPick }) {
   return html`<label class="field"><span>${g("teamPick")}</span><select data-grant-team value="" disabled=${disabled} onChange=${e => { const row = answer.teams?.find(row => row.id === e.target.value); if (row) onPick(row); }}><option value="">${g("teamPick")}</option>${(answer.teams || []).map(row => html`<option value=${row.id}>${row.name}</option>`)}</select></label>`;
 }
 
-export function SubjectPicker({ client, search, kind: controlled, onKind, onPick, selected, onClear, disabled = false, id: inputId, exclude = [], onUnsupported, label, groupId, resolve, onPickMany, already, afterAdd }) {
+export function SubjectPicker({ personLabel = defaultPersonLabel, client, search, kind: controlled, onKind, onPick, selected, onClear, disabled = false, id: inputId, exclude = [], onUnsupported, label, groupId, resolve, onPickMany, already, afterAdd }) {
  const [local, setLocal] = useState("group"), id = useMemo(() => inputId || `hubSubject${++sequence}`, [inputId]);
  const kind = controlled || local;
  const query = useMemo(() => search || ((kind, q) => (kind === "group" ? client.searchGroups?.(q) : client.searchAllowedPeople?.(q)) || { ok: false, reason: "unsupported" }), [client, search]);
@@ -57,8 +58,8 @@ export function SubjectPicker({ client, search, kind: controlled, onKind, onPick
  return html`<div class="hub-subject-picker">
   <label class="field"><span>${label || g("kind")}</span><select data-subject-kind data-grant-kind=${inputId === "hubGrant" ? true : undefined} value=${kind} disabled=${disabled} onChange=${e => { setLocal(e.target.value); onKind?.(e.target.value); }}>
    <option value="group">${g("group")}</option>${teamLive ? html`<option value="team">${g("team")}</option>` : null}<option value="person">${g("person")}</option></select></label>
-  ${selected ? html`<div class="s-row"><span class="hub-row-text"><strong>${selected.name || selected.displayName || selected.cn || selected.login}</strong><small class="note"><code>${selected.login || selected.dn || ""}</code></small></span><button type="button" class="btn btn-sm" disabled=${disabled} onClick=${onClear}>${g("change")}</button></div>`
-   : kind === "person" ? html`<${PeopleSearch} search=${query} disabled=${disabled} id=${`${id}Person`} onPick=${picked}
+  ${selected ? html`<div class="s-row"><span class="hub-row-text"><strong>${kind === "person" ? personLabel(selected) : selected.name || selected.displayName || selected.cn || selected.login}</strong><small class="note"><code>${selected.login || selected.dn || ""}</code></small></span><button type="button" class="btn btn-sm" disabled=${disabled} onClick=${onClear}>${g("change")}</button></div>`
+   : kind === "person" ? html`<${PeopleSearch} personLabel=${personLabel} search=${query} disabled=${disabled} id=${`${id}Person`} onPick=${picked}
        resolve=${resolve === undefined && !search && typeof client.resolveAllowedPeople === "function" ? (entries) => client.resolveAllowedPeople(entries) : resolve || undefined}
        onPickMany=${onPickMany} already=${already} afterAdd=${afterAdd} />`
    : kind === "team" ? html`<${TeamPick} client=${client} disabled=${disabled} onPick=${picked} />`

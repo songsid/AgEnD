@@ -2,11 +2,12 @@ import { Readable } from "node:stream";
 import { handleRuntimeRequest, type RuntimeApiContext } from "../src/runtime-api.js";
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { credentialProfileReport } from "../src/runtime-credential-profiles.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { RUNTIME_REINSTALL_CLOSE_REASON } from "../src/runtime-protocol.js";
 import type { WindowsCliTask } from "../src/windows-cli.js";
@@ -341,4 +342,23 @@ it("S-230 refuses a pending owned command, then observes socket and server retir
  expect(ws.readyState).toBe(WebSocket.OPEN);ws.send(JSON.stringify({v:1,type:"response",id:request.id,ok:false,error:"Fixture operation refused"}));await refused;
  await vi.waitFor(()=>expect(h.requestContextPhysicallyIdle()).toBe(true));const closed=once(ws,"close");await h.retireForRequestContext();await closed;
  expect(ws.readyState).toBe(WebSocket.CLOSED);await expect(h.call(identity.machineId,"probe",{})).rejects.toThrow();
+});
+
+it("retains the Runtime inventory when a CLI already has 65 credential folders", async () => {
+  const h = hub(), pairing = pair(h), ws = await connect(await listen(h), pairing.credential);
+  const root = home();
+  mkdirSync(join(root, "antigravity", "other"), { recursive: true });
+  for (let i = 0; i < 65; i++) {
+    const name = `p${i}`;
+    mkdirSync(join(root, "claude-code", name), { recursive: true });
+    if (i < 63) continue;
+    const credentialProfiles = credentialProfileReport(root, name);
+    ws.send(JSON.stringify({ v: 1, type: "inventory", inventory: { home: "C:\test", clis: [], credentialProfiles } }));
+    await vi.waitFor(() => {
+      const accepted = h.machine(pairing.machineId)?.inventory?.credentialProfiles;
+      expect(accepted?.default).toBe(name);
+      expect(accepted?.profiles).toHaveLength(64);
+      expect(accepted?.byCli?.antigravity).toEqual([{ name: "other", loggedIn: null }]);
+    });
+  }
 });
