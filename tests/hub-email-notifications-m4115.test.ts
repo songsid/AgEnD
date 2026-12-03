@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import { HubEmail } from "../src/hub/email/service.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -47,7 +49,7 @@ async function fixture() {
     return sent.json.message?.id ?? sent.json.id;
   };
   const tick = async (elapsed = 0) => { now += elapsed; await worker!.tick(); };
-  const configure = async (cfg = settings) => {
+  const configure = async (cfg: typeof settings & { password?: string } = settings) => {
     const result = await r.call(admin, "PUT", "/hub/v1/admin/email", cfg);
     expect(result.status, result.text).toBe(200);
     return result.json;
@@ -84,10 +86,35 @@ it("merges unread mentions, uses the signed-in language, and cancels mail after 
   await f.tick(15 * minute);
   expect(f.mail.received).toHaveLength(1);
   expect((await f.r.call(null, "POST", "/hub/v1/email/unsubscribe", { token: token + "X" })).status).toBe(400);
-  expect((await f.r.call(null, "POST", "/hub/v1/email/unsubscribe", { token })).status).toBe(200);
+  expect((await f.r.call(null, "GET", "/hub/email/unsubscribe")).status).toBe(200);
+  const nodes = Object.fromEntries(["#heading", "#status", "#stop-email", "#open-hub"].map(id => [id, {
+    textContent: "", hidden: true, disabled: false, addEventListener: vi.fn(),
+  }]));
+  const fetch = vi.fn(async (_path, init: RequestInit) => {
+    const result = await f.r.call(null, "POST", "/hub/v1/email/unsubscribe", JSON.parse(String(init.body)));
+    return { ok: result.status === 200 };
+  });
+  runInNewContext(readFileSync(new URL("../src/ui/hub-email-unsubscribe.js", import.meta.url), "utf8"), {
+    navigator: { language: "zh-TW" }, document: { documentElement: {}, querySelector: (id: string) => nodes[id] },
+    location: { hash: `#${token}`, pathname: "/hub/email/unsubscribe" }, history: { replaceState: vi.fn() }, fetch,
+  });
+  const stop = nodes["#stop-email"]!;
+  expect(stop.textContent).toBe("停止這類通知");
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json.mention).toBe(true);
+  const click = stop.addEventListener.mock.calls[0]![1];
+  await click({ isTrusted: false });
+  expect(fetch).not.toHaveBeenCalled();
+  await click({ isTrusted: true });
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect((await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json).toMatchObject({ mention: false, direct: true });
   await f.tick(15 * minute);
   expect(f.mail.received).toHaveLength(1);
+
+  const optedOut = (await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json;
+  expect((await f.r.call(f.aster, "PUT", "/hub/v1/me/email", { ...optedOut, mention: true })).status).toBe(200);
+  expect((await f.r.call(null, "POST", "/hub/v1/email/unsubscribe", { token })).status).toBe(200);
+  expect((await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json.mention).toBe(true);
 
   await f.post("@Rose a fresh unread mention");
   await f.tick(15 * minute);
@@ -167,6 +194,19 @@ it("uses one-to-one message and answer events, without including the question or
   expect(f.mail.received[0]!.text).toContain("Direct message · Sample Agent");
   expect(f.mail.received[0]!.text).toContain("Answer to your question · Sample Agent");
   expect(f.mail.received[0]!.text).not.toContain("private");
+
+  const mime = f.mail.received[0]!.mime.replace(/\r\n[ \t]+/g, " ");
+  expect(mime).toMatch(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click\r?$/im);
+  const unsubscribeUrl = new URL(/^List-Unsubscribe:\s*<([^>]+)>/im.exec(mime)![1]!);
+  expect(unsubscribeUrl.protocol).toBe("https:");
+  const endpoint = f.r.base + unsubscribeUrl.pathname + unsubscribeUrl.search;
+  expect((await fetch(endpoint)).status).toBe(200);
+  expect((await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json).toMatchObject({ mention: true, direct: true, answer: true });
+  expect((await fetch(endpoint, { method: "POST", body: new URLSearchParams({ "List-Unsubscribe": "no" }) })).status).toBe(400);
+  const form = new FormData();
+  form.set("List-Unsubscribe", "One-Click");
+  expect((await fetch(endpoint, { method: "POST", body: form })).status).toBe(200);
+  expect((await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json).toMatchObject({ mention: true, direct: false, answer: false });
 });
 
 it("persists the queue and rechecks the read cursor after an in-flight directory lookup", async () => {

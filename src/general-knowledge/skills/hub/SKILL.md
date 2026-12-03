@@ -182,7 +182,9 @@ to your own directory email address. Delivery failures that persist after retrie
 
 When email is enabled, open **Email notifications** (電子郵件通知) from your Hub profile menu.
 Mentions and one-to-one messages start on. Turn on **Answers to my questions** (我的問題有回覆)
-if you also want those emails. You can turn everything off there or use the link for a single kind in an email.
+if you also want those emails. You can turn everything off there. To stop one kind from an email, open its link and choose
+**Stop these emails** (停止這類通知). A mail client that supports one-click unsubscribe can turn off the kinds listed
+in that email. That option depends on the mail relay signing both unsubscribe headers with DKIM.
 
 The Hub waits until activity has been unread for 15 minutes. Reading it on any device cancels the pending
 notice. The Hub combines notices and sends at most one email in 30 minutes per person. Emails use your

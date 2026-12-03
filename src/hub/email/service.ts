@@ -9,6 +9,8 @@ import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage,
 
 const kinds = ["mention", "direct", "answer"] as const;
 type Kind = typeof kinds[number];
+type UnsubscribeTarget = [Kind, number];
+const unsubscribePayload = z.tuple([z.string(), z.array(z.tuple([z.enum(kinds), z.number().int().nonnegative()])).min(1).max(kinds.length)]);
 type Lang = "en" | "zh-TW";
 const minute = 60_000;
 const wait = 15 * minute;
@@ -134,29 +136,31 @@ export class HubEmail {
     }, fence);
   }
 
-  private token(person: string, kind: Kind, revision: number): string {
+  private token(person: string, targets: UnsubscribeTarget[]): string {
     const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.unsubscribeKey, iv);
-    return Buffer.concat([iv, cipher.update(JSON.stringify([person, kind, revision])), cipher.final(), cipher.getAuthTag()]).toString("base64url");
+    return Buffer.concat([iv, cipher.update(JSON.stringify([person, targets])), cipher.final(), cipher.getAuthTag()]).toString("base64url");
   }
 
   unsubscribe(token: unknown): void {
     if (typeof token !== "string" || !/^[\w-]{40,512}$/.test(token)) throw new HubProtocolError("invalid");
-    let payload: [string, Kind, number];
+    let payload: z.infer<typeof unsubscribePayload>;
     try {
       const buf = Buffer.from(token, "base64url");
       if (buf.toString("base64url") !== token) throw new Error("invalid encoding");
       const decipher = createDecipheriv("aes-256-gcm", this.unsubscribeKey, buf.subarray(0, 12));
       decipher.setAuthTag(buf.subarray(-16));
-      payload = JSON.parse(Buffer.concat([decipher.update(buf.subarray(12, -16)), decipher.final()]).toString("utf8"));
+      payload = unsubscribePayload.parse(JSON.parse(Buffer.concat([decipher.update(buf.subarray(12, -16)), decipher.final()]).toString("utf8")));
     } catch { throw new HubProtocolError("invalid"); }
-    const [person, kind, revision] = payload;
-    if (!kinds.includes(kind)) throw new HubProtocolError("invalid");
+    const [person, targets] = payload;
     this.core.atomic(db => {
       const p = prefs(db, person);
-      if (!p[kind] || p[`${kind}_rev`] !== revision) return;
+      const current = targets.filter(([kind, revision]) => p[kind] && p[`${kind}_rev`] === revision);
+      if (!current.length) return;
       db.prepare("INSERT OR IGNORE INTO hub_email_prefs(person) VALUES(?)").run(person);
-      db.prepare(`UPDATE hub_email_prefs SET ${kind}=0,${kind}_rev=${kind}_rev+1 WHERE person=?`).run(person);
-      db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=?").run(person, kind);
+      for (const [kind] of current) {
+        db.prepare(`UPDATE hub_email_prefs SET ${kind}=0,${kind}_rev=${kind}_rev+1 WHERE person=?`).run(person);
+        db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=?").run(person, kind);
+      }
     });
   }
 
@@ -200,12 +204,18 @@ export class HubEmail {
     const copy = words[p.lang], hub = new URL("/ui/hub", this.core.deps.config.webOrigin);
     const rows = [...new Map(events.map(e => [JSON.stringify([e.kind, e.who, e.place]), e])).values()];
     const lines = rows.map(e => `${copy.kind[e.kind]} · ${boundedLine(e.who)} · ${boundedLine(e.place)}`);
-    const links = kinds.filter(k => events.some(e => e.kind === k)).map(k => {
-      const url = new URL("/hub/email/unsubscribe", hub);
-      url.hash = this.token(person, k, p[`${k}_rev`]);
-      return `${copy.unsubscribe} (${copy.kind[k]}): ${url}`;
+    const unsubscribe = new URL("/hub/email/unsubscribe", hub);
+    const targets = kinds.filter(kind => events.some(e => e.kind === kind)).map((kind): UnsubscribeTarget => [kind, p[`${kind}_rev`]]);
+    const links = targets.map(target => {
+      const url = new URL(unsubscribe);
+      url.hash = this.token(person, [target]);
+      return `${copy.unsubscribe} (${copy.kind[target[0]]}): ${url}`;
     });
-    return { to, subject: copy.subject, text: [copy.intro, lines.join("\n"), `${copy.open}: ${hub}`, links.join("\n"), copy.tail].join("\n\n") };
+    // A mail client offers one action for the digest. Its token covers only the kinds present in this message.
+    unsubscribe.searchParams.set("list", this.token(person, targets));
+    return { to, subject: copy.subject,
+      ...(unsubscribe.protocol === "https:" ? { listUnsubscribe: unsubscribe.href } : {}),
+      text: [copy.intro, lines.join("\n"), `${copy.open}: ${hub}`, links.join("\n"), copy.tail].join("\n\n") };
   }
 
   private async checkDirect(event: MailEvent, person: string): Promise<Fence | null> {

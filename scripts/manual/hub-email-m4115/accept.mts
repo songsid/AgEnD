@@ -52,8 +52,10 @@ let child: ReturnType<typeof spawn> | undefined, browser: Awaited<ReturnType<typ
 let db: Database.Database | undefined, log = "";
 type Session = { cookie: string; csrf: string };
 const call = (method: string, path: string, data?: unknown, session?: Session) => new Promise<{ status: number; body: any; cookie: string }>((done, reject) => {
+  const mailClient = data instanceof URLSearchParams;
   const req = request({ hostname: "127.0.0.1", servername: host, port: webPort, method, path, ca: readFileSync(tls.caCert),
-    headers: { Host: new URL(origin).host, Origin: origin, ...(data !== undefined ? { "Content-Type": "application/json" } : {}),
+    headers: { Host: new URL(origin).host, ...(!mailClient ? { Origin: origin } : {}),
+      ...(data !== undefined ? { "Content-Type": mailClient ? "application/x-www-form-urlencoded" : "application/json" } : {}),
       ...(session ? { Cookie: session.cookie, "X-AgEnD-Hub-CSRF": session.csrf } : {}) } }, res => {
     let raw = "";
     res.setEncoding("utf8");
@@ -67,7 +69,7 @@ const call = (method: string, path: string, data?: unknown, session?: Session) =
   });
   req.setTimeout(3000, () => req.destroy(new Error("Scratch request timed out")));
   req.on("error", reject);
-  req.end(data === undefined ? undefined : JSON.stringify(data));
+  req.end(mailClient ? data.toString() : data === undefined ? undefined : JSON.stringify(data));
 });
 const wait = async (condition: () => Promise<boolean> | boolean, ms = 24_000) => {
   const deadline = Date.now() + ms;
@@ -127,9 +129,20 @@ try {
     writeFileSync(join(out, `received-${languages[i]}.eml`), mail.mime);
   }
   const landing = new URL(/https:\/\/[^\s]+#[-_\w]+/.exec(received[0]!.text)![0]);
-  assert.equal((await call("GET", landing.pathname)).status, 200);
+  const confirm = await call("GET", landing.pathname);
+  assert.equal(confirm.status, 200);
+  assert(confirm.body.includes("Stop these emails"));
+  assert.equal((await call("GET", "/hub/v1/me/email", undefined, en)).body.mention, true);
   assert.equal((await call("POST", "/hub/v1/email/unsubscribe", { token: landing.hash.slice(1) })).status, 200);
   assert.equal((await call("GET", "/hub/v1/me/email", undefined, en)).body.mention, false);
+  const mime = received[1]!.mime.replace(/\r\n[ \t]+/g, " ");
+  assert.match(mime, /^List-Unsubscribe-Post: List-Unsubscribe=One-Click\r?$/im);
+  const oneClick = new URL(/^List-Unsubscribe:\s*<([^>]+)>/im.exec(mime)![1]!);
+  const endpoint = oneClick.pathname + oneClick.search;
+  assert.equal((await call("GET", endpoint)).status, 200);
+  assert.equal((await call("GET", "/hub/v1/me/email", undefined, zh)).body.mention, true);
+  assert.equal((await call("POST", endpoint, new URLSearchParams({ "List-Unsubscribe": "One-Click" }))).status, 200);
+  assert.equal((await call("GET", "/hub/v1/me/email", undefined, zh)).body.mention, false);
 
   if (process.env.CAPTURE === "1") {
     browser = await chromium.launch({ executablePath: process.env.CHROME || chromium.executablePath(),

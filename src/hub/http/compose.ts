@@ -193,6 +193,17 @@ async function readRaw(req: IncomingMessage, limit: number): Promise<Buffer> {
   if (bytes === 0) throw new HubProtocolError("invalid");
   return Buffer.concat(chunks);
 }
+async function readOneClick(req: IncomingMessage): Promise<void> {
+  const contentType = String(req.headers["content-type"] ?? "");
+  const type = contentType.split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data") throw new HttpError(415, "invalid");
+  const bytes = await readRaw(req, 2048);
+  let form: FormData;
+  try { form = await new Response(Uint8Array.from(bytes), { headers: { "Content-Type": contentType } }).formData(); }
+  catch { throw new HubProtocolError("invalid"); }
+  const fields = [...form.entries()];
+  if (fields.length !== 1 || fields[0]![0] !== "List-Unsubscribe" || fields[0]![1] !== "One-Click") throw new HubProtocolError("invalid");
+}
 const str = (v: unknown, max = 256): string => { if (typeof v !== "string" || !v || v.length > max) throw new HubProtocolError("invalid"); return v; };
 const uuid = (v: unknown): string => { if (typeof v !== "string" || !UUID.test(v)) throw new HubProtocolError("invalid"); return v; };
 const int = (v: unknown): number => { const n = typeof v === "string" && /^\d{1,15}$/.test(v) ? Number(v) : v; if (!Number.isSafeInteger(n) || (n as number) < 0) throw new HubProtocolError("invalid"); return n as number; };
@@ -1367,12 +1378,23 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       void api(req, res, path, url.searchParams).catch((e) => fail(res, e, method, path, req));
       return true;
     }
+    if (email && path === "/hub/email/unsubscribe" && method === "POST") {
+      // An RFC 8058 client sends the opaque URL and the standard form field without a Hub session.
+      void (async () => {
+        if (!live()) throw new HubProtocolError("unavailable");
+        if (url.searchParams.size !== 1 || !url.searchParams.has("list")) throw new HubProtocolError("invalid");
+        await readOneClick(req);
+        email.unsubscribe(url.searchParams.get("list"));
+        send(res, 200, { ok: true });
+      })().catch(e => fail(res, e, method, path, req));
+      return true;
+    }
     if (method !== "GET" && method !== "HEAD") return false;
     if (!live()) { send(res, 503, { code: "unavailable" }); return true; }
     if (email && path === "/hub/email/unsubscribe") {
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'" });
-      res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hub email</title><main><p id="status" role="status"></p><a href="/ui/hub">Open Hub / 開啟 Hub</a></main><script type="module" src="/ui/js/hub-email-unsubscribe.js"></script></html>');
+      res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hub email</title><main><h1 id="heading">Hub email</h1><p id="status" role="status"></p><button id="stop-email" type="button" hidden>Stop these emails</button> <a id="open-hub" href="/ui/hub">Open Hub</a></main><script type="module" src="/ui/js/hub-email-unsubscribe.js"></script></html>');
       return true;
     }
     if (handleWebIconRequest(req, res, path, "hub")) return true;   // M-3882: the Hub's own icon set and manifest
