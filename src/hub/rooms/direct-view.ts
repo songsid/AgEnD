@@ -46,8 +46,15 @@ export function directUnread(core: HubCore, room: HubRoomListItem): number {
   return core.atomic(db => (directPostsAvailable(db)?(db.prepare("SELECT COUNT(*) AS n FROM hub_direct_posts p WHERE room_id=? AND NOT EXISTS(SELECT 1 FROM hub_direct_post_reads r WHERE r.post_id=p.id)").get(room.id) as {n:number}).n:0)+(db.prepare(`SELECT COUNT(*) AS n FROM hub_messages m WHERE m.room_id=? AND m.answer_id IS NOT NULL AND NOT EXISTS
     (SELECT 1 FROM hub_direct_room_reads r WHERE r.room_id=m.room_id AND r.message_id=m.id AND r.answer_id=m.answer_id)`).get(room.id) as { n: number }).n);
 }
-export function markDirectRead(core: HubCore, roomId: string, upTo: string): void {
+/** Read through `upTo` (a message, `<id>:answer` or a post), or — `upTo` null (M-4116: Mark as read) — everything in the room. */
+export function markDirectRead(core: HubCore, roomId: string, upTo: string | null): void {
   core.atomic(db => {
+    if (upTo === null) {
+      if (directPostsAvailable(db)) db.prepare("INSERT OR IGNORE INTO hub_direct_post_reads(post_id) SELECT id FROM hub_direct_posts WHERE room_id=?").run(roomId);
+      db.prepare(`INSERT INTO hub_direct_room_reads(room_id,message_id,answer_id) SELECT room_id,id,answer_id FROM hub_messages WHERE room_id=? AND answer_id IS NOT NULL
+        ON CONFLICT(room_id,message_id) DO UPDATE SET answer_id=excluded.answer_id`).run(roomId);
+      return;
+    }
     const answer = upTo.endsWith(":answer"), id = upTo.replace(/:answer$/, "");
     const own=directPostsAvailable(db)?db.prepare("SELECT sequence FROM hub_direct_posts WHERE room_id=? AND id=?").get(roomId,id) as {sequence:number}|undefined:undefined;
     const marker = db.prepare("SELECT sequence FROM hub_direct_reopens WHERE room_id=? AND id=?").get(roomId,id) as {sequence:number}|undefined;

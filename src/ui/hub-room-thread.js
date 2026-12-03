@@ -534,7 +534,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       if (st.live && r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }
       return r;
     },
-    markRead() { const last = st.messages.at(-1); return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
+    // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
+    markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
     stop() { st.live = false; subs.clear(); unsubscribe(); actions.stop(); },
   };
@@ -563,7 +564,7 @@ function useMembersPanel() {
  * Fleet chat's thread (panel-hub.js's HubThread, given as `Thread`: the thread wiring is one), the room's composer, and
  * the members panel on the right. `client`: the Hub client; `me`: { id } from the session.
  */
-export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false,
+export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
   const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId]);
   const [pinsOpen, setPinsOpen] = useState(false);
@@ -711,11 +712,13 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const last = store.raw().at(-1);
   const newest = last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : "";
   const shown = () => typeof document === "undefined" || !document.hidden;
-  useEffect(() => { if (store.loaded() && shown()) void store.markRead(); }, [store.loaded(), newest]);
+  // M-4116: once the Hub has it, the list's badge goes at once (`onRead`), not when the stream or the list's next read says so.
+  const markRead = () => store.markRead().then((r) => { if (r?.ok) onRead(roomId); }, () => {});
+  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
-    const onVisible = () => { if (store.loaded() && shown()) void store.catchUp().then(() => { if (shown()) void store.markRead(); }); };
+    const onVisible = () => { if (store.loaded() && shown()) void store.catchUp().then(() => { if (shown()) void markRead(); }); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [store]);

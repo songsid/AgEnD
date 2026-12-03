@@ -190,6 +190,8 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-side-rooms .fav-head > .side-label { display: flex; align-items: center; gap: var(--s-1); }
 .hub-side-rooms .fav-head > .count { padding-right: var(--s-1); }
 .hub-side-rooms .fav-head > .fav-edit { margin-top: var(--s-2); }   /* on the label's line (side-label is padded above) */
+/* M-4116: 「全部標為已讀」 above the list, at its end edge, as small as the favourites' Edit. */
+.hub-side-rooms .hub-read-all { display: flex; justify-content: flex-end; padding: var(--s-1) var(--s-2) 0; }
 .side-foot > .hub-prefs { flex: 1; min-width: 0; }
 .side-foot > .hub-session-row, .hub-session-row > .menu, .hub-session-row > .menu > .side-row { width: 100%; min-width: 0; }
 /* The foot is the sidebar's bottom: its session menu opens upward (as the dashboard's), never below the screen. */

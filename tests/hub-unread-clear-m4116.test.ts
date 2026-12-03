@@ -1,0 +1,149 @@
+/**
+ * M-4116 (the user: "a chat's red dot only clears after I open it and wait a while; I can't clear it without opening it").
+ * Root cause: the page's one Hub stream, once refused (a reconnect after sleep or a network change answered 429/5xx, a
+ * Hub restart), dropped every listener for good — the list's unread.changed among them — so the list's badge waited for
+ * its 30 s read. Now:
+ * - a refused stream is joined again after a backoff, and the list hears unread.changed again;
+ * - the open room's read clears its row's badge as soon as the Hub confirms it (no stream needed), and a list read that
+ *   started before it does not bring the old count back;
+ * - 標為已讀 / Mark as read in the row's menu (⋯, right-click) and 全部標為已讀 / Mark all as read above the list read the room
+ *   on the Hub (POST /rooms/:id/read with no upTo), so a reload and other devices agree.
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
+
+let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any;
+const mounted: AppPage[] = [];
+const g = globalThis as any;
+const until = async (fn: () => unknown, n = 300) => { for (let i = 0; i < n && !fn(); i++) await settle(5); };
+beforeAll(async () => {
+  const pg = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
+  g.fetch = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
+  store = await import("/assets/app-store.js"); router = await import("/assets/app-nav.js"); shell = await import("/assets/app-shell.js");
+  i18n = await import("/assets/app-i18n.js"); client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js");
+  pg.restore();
+});
+const realES = g.EventSource, realFetch = g.fetch;
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); g.EventSource = realES; g.fetch = realFetch; vi.restoreAllMocks(); });
+
+type Opts = { refuseFirst?: boolean; hold?: () => boolean };
+/** room-weekly open; `reads` every POST /read as [roomId, body]. `refuseFirst`: the page's first stream is refused (CLOSED). */
+async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
+  const reads: Array<[string, any]> = [], held: Array<() => void> = [];
+  g.fetch = (url: string, init?: any) => {
+    const m = /\/hub\/v1\/rooms\/([^/]+)\/read$/.exec(String(url));
+    if (m && init?.method === "POST") reads.push([m[1]!, JSON.parse(init.body)]);
+    if (opts.hold?.() && /\/hub\/v1\/rooms\?v=2$/.test(String(url)) && (init?.method ?? "GET") === "GET") {
+      const answer = fx.fetch(url, init);                             // the Hub's answer as it is NOW, delivered later
+      return new Promise((done) => held.push(() => done(answer)));
+    }
+    return fx.fetch(url, init);
+  };
+  let made = 0;
+  class Stream extends (fx.EventSource as any) {
+    constructor(url: string) {
+      super(url);
+      if (opts.refuseFirst && made++ === 0) { this.close(); setTimeout(() => this.refuse(), 0); }   // 429: the browser gives up (CLOSED)
+    }
+    private errs: Array<(e: unknown) => void> = [];
+    addEventListener(name: string, fn: any) { if (name === "error") this.errs.push(fn); else super.addEventListener(name, fn); }
+    refuse() { this.readyState = 2; for (const fn of this.errs) fn({}); }
+  }
+  g.EventSource = Stream;
+  const pg = page({ url: "http://127.0.0.1:19280/ui/hub?room=room-weekly", storage: { agend_tour_done: "1" } });
+  pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
+  i18n.setLang("en", { store: false });
+  client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
+  await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} }));
+  await until(() => pg.root.querySelectorAll(".hub-room-page .thread .msg").length > 5 && reads.length > 0);
+  return { pg, fx, reads, held };
+}
+const badge = (pg: AppPage, id: string) => pg.root.querySelector(`[data-room="${id}"] .nav-count`)?.textContent ?? null;
+const room = (fx: any, id: string) => fx.rooms.find((r: any) => r.id === id);
+/** room-rd with one unread (its first, system, row read) before the page reads the list. */
+const withUnreadRd = () => { const fx = createHubRoomsFixture(), rd = room(fx, "room-rd"); rd.readUpTo = rd.messages[0].id; return fx; };
+const menuItem = (pg: AppPage, label: string) => [...pg.root.querySelectorAll("[role=menuitem]")].find((b: any) => b.textContent.trim() === label) as any;
+
+describe("M-4116: a room's unread clears at once, and can be cleared without opening it", () => {
+  it("after a refused stream: the open room's read clears its badge at once, and the list's stream is joined again", async () => {
+    const retries: Array<() => void> = [], real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms: any, ...a: any[]) => {
+      if (ms === client.ROOM_STREAM_RETRY_MS) { retries.push(fn); return 0 as any; }
+      return real(fn, ms, ...a);
+    }) as any);
+    const fx = withUnreadRd();
+    const { pg, reads } = await openRoom(fx, { refuseFirst: true });
+    expect(reads[0]![0]).toBe("room-weekly");
+    await until(() => badge(pg, "room-weekly") === null);
+    expect(badge(pg, "room-weekly"), "the read alone clears it: no stream event arrived").toBeNull();
+    expect(badge(pg, "room-rd")).toBe("1");
+    // the refused stream: each subscriber waits ROOM_STREAM_RETRY_MS (not the list's 30 s), then joins a new stream
+    await until(() => retries.length > 0);
+    expect(retries.length).toBeGreaterThan(0);
+    for (const fn of retries.splice(0)) fn();
+    await settle(10);
+    fx.emit("unread.changed", { roomId: "room-rd", unread: 4 });
+    await until(() => badge(pg, "room-rd") === "4");
+    expect(badge(pg, "room-rd"), "the list hears unread.changed again").toBe("4");
+  });
+
+  it("Mark as read in a row's menu reads the whole room on the Hub; right-click opens the same menu", async () => {
+    const fx = withUnreadRd();
+    const { pg, reads } = await openRoom(fx);
+    await until(() => badge(pg, "room-rd") === "1");
+    // right-click: the row's menu, as the Fleet sidebar's (instance-nav.js)
+    fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+    await until(() => !!menuItem(pg, "Mark as read"));
+    expect(pg.root.querySelector(".hub-room-context [role=menu]")).toBeTruthy();
+    const before = reads.length;
+    menuItem(pg, "Mark as read").click();
+    await until(() => badge(pg, "room-rd") === null);
+    expect(reads.slice(before)).toEqual([["room-rd", {}]]);
+    expect(badge(pg, "room-rd")).toBeNull();
+    expect(room(fx, "room-rd").readUpTo, "read on the Hub: a reload and other devices agree").toBe(room(fx, "room-rd").messages.at(-1).id);
+    // a read room offers no Mark as read
+    (pg.root.querySelector(`[data-room="room-rd"] .inst-row-menu > button`) as any).click();
+    await settle(10);
+    expect(menuItem(pg, "Mark as read")).toBeUndefined();
+  });
+
+  it("Mark all as read reads every unread room, and goes when nothing is unread", async () => {
+    const fx = withUnreadRd();
+    // a one-to-one with its agent's messages unread too: two rooms to read
+    const direct = fx.rooms.find((r: any) => r.kind === "direct" && !r.archived && r.messages.some((m: any) => m.author.kind === "agent" && m.text))!;
+    expect(direct).toBeTruthy();
+    direct.readUpTo = null;
+    const { pg, reads } = await openRoom(fx);
+    await until(() => !!pg.root.querySelector(".hub-read-all-btn") && badge(pg, direct.id) !== null);
+    expect(badge(pg, "room-rd")).toBe("1");
+    const btn = pg.root.querySelector(".hub-read-all-btn") as any;
+    expect(btn.textContent.trim()).toBe("Mark all as read");
+    const before = reads.length;
+    btn.click();
+    await until(() => !pg.root.querySelector(".hub-read-all-btn"));
+    expect(reads.slice(before).map(([id]) => id).sort()).toEqual([direct.id, "room-rd"].sort());
+    expect(reads.slice(before).every(([, body]) => JSON.stringify(body) === "{}")).toBe(true);
+    expect([badge(pg, "room-rd"), badge(pg, direct.id)]).toEqual([null, null]);
+    for (const r of [room(fx, "room-rd"), direct]) expect(r.readUpTo).toBe(r.messages.at(-1).id);
+  });
+
+  it("a list read that started before the room was read does not bring its old count back", async () => {
+    const fx = withUnreadRd();
+    let holding = false;
+    const { pg, held } = await openRoom(fx, { hold: () => holding });
+    await until(() => badge(pg, "room-rd") === "1");
+    holding = true;
+    const reading = hubPanel.refreshRooms();                        // the list's 30 s read, answered with room-rd at 1
+    await until(() => held.length > 0);
+    holding = false;
+    fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+    await until(() => !!menuItem(pg, "Mark as read"));
+    menuItem(pg, "Mark as read").click();
+    await until(() => badge(pg, "room-rd") === null);
+    held.splice(0).forEach((go) => go());
+    await reading; await settle(10);
+    expect(badge(pg, "room-rd"), "the older list read keeps the room read").toBeNull();
+  });
+});

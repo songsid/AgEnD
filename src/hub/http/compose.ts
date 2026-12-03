@@ -1022,8 +1022,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/read$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf(); const b = await body(), roomId = uuid(r[1]);
+      // M-4116: `{}` reads the whole room (Mark as read from the list); `{ upTo }` reads through that message (an open room).
       if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.markRead(ctx, roomId, b.upTo)));
-      const room = await guard(() => rooms.view(ctx, roomId)); markDirectRead(core, roomId, str(b.upTo));
+      const room = await guard(() => rooms.view(ctx, roomId)); markDirectRead(core, roomId, b.upTo === undefined ? null : str(b.upTo));
       groupRooms.publish({ type: "unread.changed", roomId, data: { roomId }, audiencePerson: personKeyString(room.asker) }); return send(res, 200, { ok: true });
     }
     // M-3533 R1: a group room's office, for its members (room-office-v1; 404 while the Hub does not offer it).
