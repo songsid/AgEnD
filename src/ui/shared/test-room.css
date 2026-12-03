@@ -41,7 +41,7 @@
 .tr-set-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .tr-students { display: grid; gap: 4px; border: 0; padding: 0; margin: 0; }
 .tr-students legend { color: var(--text-2); font-size: var(--fs-sm); padding: 0; }
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tr-grid { grid-template-columns: minmax(0, 1fr); }
   .tr-msg { max-width: 100%; }
   .scene-frame { height: min(60vh, 420px); }
