@@ -72,6 +72,8 @@ describe("M-4129 stylesheet", () => {
       ":where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }",
       ".hub-admin-col .hub-admin-rooms > section { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }",
       ".hub-admin-col .card h4 { margin: 0; }",
+      // hub-teams.css / hub-ai-apps.css load after this sheet: the desktop size needs their own two classes plus the scope.
+      ".hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }",
       ".hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }",
     ]) expect(css).toContain(rule);
     // Desktop sizes apply to a fine or absent pointer (a headless browser has none); a touch screen keeps the fingertip size.

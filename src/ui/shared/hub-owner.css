@@ -215,7 +215,7 @@
 :where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }
 /* Desktop controls keep the dashboard's sizes; the fingertip size (--tap) stays for phones and touch screens. */
 @media (min-width: 900px) and (not (pointer: coarse)) {
-  .hub-admin-col :is(.hub-team-button, .hub-app-button) { min-height: 36px; min-width: 0; }
+  .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }   /* beats the lazy sheets' own rule, loaded after this one */
   .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"]), .hub-admin-col .hub-team-editor :is(input, select) { min-height: 40px; min-width: 0; }
   .hub-admin-col .hub-ai-apps :is(.check, summary) { min-height: 0; }
   .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open { min-height: 36px; }
