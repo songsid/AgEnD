@@ -591,7 +591,8 @@ const initial = (name) => (String(name || "?").trim()[0] || "?").toUpperCase();
 const AV_TONES = 6;
 const tone = (name) => { let h = 0; for (const c of String(name || "")) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % AV_TONES; };
 function Avatar({ name, size = "" }) { return html`<span class=${`hub-av t${tone(name)} ${size}`} aria-hidden="true">${initial(name)}</span>`; }
-const dateOnly = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+// M-4069: a zh-TW page shows a zh-TW date (2026年12月9日), whatever the browser's own language; en keeps the browser's.
+const dateOnly = (ms) => new Date(ms).toLocaleDateString(lang() === "zh-TW" ? "zh-TW" : undefined, { year: "numeric", month: "long", day: "numeric" });
 function daysLeft(ms) {
   const d = Math.ceil((ms - Date.now()) / 86_400_000);
   return d <= 0 ? hc("endsToday") : d === 1 ? hc("dayLeft") : hc("daysLeft", d);
@@ -1253,6 +1254,16 @@ function HubRoomInfo({ room, closed = false, denied = false }) {
 // ── My shared agents and Administration (#3226 C): Settings' page layout (PageHead, .s-section-layout cards, .s-row
 // rows), a destructive step behind a row's menu and a confirmation ──
 const DAYS_LEFT = (ms) => daysLeft(ms);
+/**
+ * M-4069: "until <date> (<n days left>)" with its bracket group on one line: a narrow row breaks before 「（還有 7 天）」,
+ * never inside it.
+ */
+function untilLeft(ms) {
+  const mark = "\u0001";
+  const [head, tail = ""] = ho("untilLeft", dateOnly(ms), mark).split(mark);
+  const open = /[(（]$/.test(head) ? head.slice(-1) : "";
+  return html`${open ? head.slice(0, -1) : head}<span class="hub-nowrap">${open}${DAYS_LEFT(ms)}${tail}</span>`;
+}
 const stateTag = (state, personal = false) => state === "published" ? html`<span class="tag ok">${personal ? hp("publicationSaved") : ho("stateShared")}</span>`
   : state === "paused" ? html`<span class="tag warn">${t("hubSharing.paused")}</span>`
   : state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>` : html`<span class="tag">${ho("stateWithdrawn")}</span>`;
@@ -1371,7 +1382,7 @@ function HubAgentPage({ x, act, msg }) {
         ${past ? html`<p class="note">${hpa("lead")}</p>` : null}
         ${grants.length ? html`<div class="hub-rows">${grants.map((g) => html`<div key=${g.id} class="s-row hub-row">
           <${Avatar} name=${g.subjectName || g.subjectLogin} size="sm" />
-          <span class="hub-row-text"><strong>${g.subjectName || g.subjectLogin}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code>${past ? "" : " · "}` : null}${past ? null : ho("untilLeft", dateOnly(g.expiresAt), DAYS_LEFT(g.expiresAt))}</small>${g.subject?.kind === "group" ? html`<small class="tag">${t(g.subject.includeNested ? "hubGrantStatus.grantADNested" : "hubGrantStatus.grantADGroup")}</small>` : g.subject?.kind === "team" ? html`<small class="tag">${t("hubGrantStatus.grantTeam")}</small>` : g.subjectSignedIn === false ? html`<small class="tag warn">${t("hubGrantStatus.grantNeverSignedIn")}</small>` : null}</span>
+          <span class="hub-row-text"><strong>${g.subjectName || g.subjectLogin}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code>${past ? "" : " · "}` : null}${past ? null : untilLeft(g.expiresAt)}</small>${g.subject?.kind === "group" ? html`<small class="tag">${t(g.subject.includeNested ? "hubGrantStatus.grantADNested" : "hubGrantStatus.grantADGroup")}</small>` : g.subject?.kind === "team" ? html`<small class="tag">${t("hubGrantStatus.grantTeam")}</small>` : g.subjectSignedIn === false ? html`<small class="tag warn">${t("hubGrantStatus.grantNeverSignedIn")}</small>` : null}</span>
           ${past ? null : html`<${Menu} label=${ho("rowMenu", g.subjectName || g.subjectLogin)} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(g) }]} />`}
         </div>`)}</div>` : html`<p class="note">${stopped ? hpa("none") : roomCount > 0 ? hroom("agentNoOneToOne") : hw("noGrants")}</p>`}
         ${roomCount > 0 && !stopped ? html`<p class="note hub-rooms-can-ask">${hroom("roomsCanAskIt")}</p>` : null}

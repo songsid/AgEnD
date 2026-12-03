@@ -27,7 +27,7 @@ async function mount({ state = "published", mark = true, clientMark = true, lang
   p.document.body.setAttribute("data-hub", "hub");
   await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: asker ? "ask" : "exposures" } }));
   await until(() => p.root.querySelector(asker ? ".hub-chat-main" : ".hub-owner .card"));
-  return { p, c, calls };
+  return { p, c, calls, grant };
 }
 const button = (p: AppPage, text: string) => [...p.root.querySelectorAll("button")].find(b => b.textContent === text) as any;
 it.each(["en", "zh-TW"])("pause/resume is distinct from permanent Stop sharing and sends the exact shown epoch (%s)", async lang => {
@@ -140,4 +140,19 @@ it("a stopped agent with no one kept, in a room, says no one can ask it now inst
   expect(card.textContent).toContain("No one can ask it now");
   expect(p.root.textContent).not.toContain(words.t("hubRoom.agentNoOneToOne"));
   expect(p.root.textContent).not.toContain(words.t("hubRoom.roomsCanAskIt"));
+});
+// M-4069: the expiry on the owner's Who may ask list: a zh-TW page shows a zh-TW date (not the browser's English one),
+// and the bracket group 「（還有 N 天）」 never wraps inside; en keeps its words.
+it.each(["en", "zh-TW"])("the Who may ask expiry: a date in the page's language, its bracket group on one line (%s)", async lang => {
+  const { p, grant } = await mount({ lang });
+  const en = lang === "en";
+  const note = [...p.root.querySelectorAll(".hub-row-text .note")].find((n: any) => n.querySelector(".hub-nowrap")) as any;
+  expect(note).toBeTruthy();
+  const group = note.querySelector(".hub-nowrap");
+  expect(group.textContent).toBe(en ? "(1 day left)" : "（還有 1 天）");
+  // en follows the browser's own date style (unchanged): whatever the host's default locale formats (Prism #4771).
+  const browserDate = new Date(grant.expiresAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  if (en) expect(note.textContent).toBe(`alex · until ${browserDate} (1 day left)`);
+  else expect(note.textContent).toMatch(/^alex · 到 \d{4}年\d{1,2}月\d{1,2}日（還有 1 天）$/);
+  expect(note.textContent).not.toMatch(/\u0001/);
 });
