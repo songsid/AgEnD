@@ -3,7 +3,7 @@ import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
-import { SELECTION_REQUEST_MAX, selectionCard } from "../selection-card.js";
+import { SELECTION_REQUEST_MAX, SHELL_TITLE, selectionCard } from "../selection-card.js";
 import { flagEffort } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
@@ -1125,7 +1125,7 @@ export function claudeBashPermissionActive(pane: string): boolean {
   }
   if (question < 0 || !/^[ \t]*Esc to cancel · Tab to amend[ \t]*$/.test(rows[rows.length - 1])) return false;
   const before = rows.slice(Math.max(0, question - 20), question);
-  if (!before.some(row => /^[ \t]*Bash command[ \t]*$/.test(row))) return false;
+  if (!before.some(row => SHELL_TITLE.test(row))) return false;                                    // M-4130: a subagent's too
   // An option too long for the pane wraps onto indented rows below it (#1239):
   // option 2 names the working directory, so a long path wraps it. A row that
   // does not start a numbered option continues the one above.
@@ -1186,7 +1186,8 @@ function claudeCommandRequestIdentity(pane: string): string {
   }
   let start = question;
   for (let i = question - 1; i >= 0; i--) {
-    if (/^[ \t]*Bash command[ \t]*$/.test(rows[i])) { start = i; break; }
+    // M-4130: any shell card title, a subagent's included; else every subagent's request read as the same one.
+    if (SHELL_TITLE.test(rows[i])) { start = i; break; }
   }
   return rows.slice(Math.max(0, start), question + 1)
     // The countdown ticks every second: never part of the request. 2.1.314 says "block … to avoid holding up an
@@ -1258,7 +1259,7 @@ export function claudeFileSendCardActive(pane: string): boolean {
       if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) break;
       card.push(rows[i]);
     }
-    if (card.some(row => /^[ \t]*Bash command[ \t]*$/.test(row))) return false;
+    if (card.some(row => SHELL_TITLE.test(row))) return false;                                        // M-4130: any shell card
     return refusalOnly || card.some(row => FILE_SEND_MARK.test(row));
   }
   return false;
@@ -1348,7 +1349,7 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   }
   if (top < 0) return null;
   const card = rows.slice(top + 1, question);
-  if (card.some(row => /^[ \t]*(?:Bash|PowerShell) command[ \t]*$/.test(row))) return null;
+  if (card.some(row => SHELL_TITLE.test(row))) return null;                                          // M-4130: any shell card
   const filled = card.map((row, index) => ({ row, index })).filter(r => r.row.trim() !== "");
   if (filled.length < 2 || !/^[ \t]*Tool use[ \t]*$/.test(filled[0].row) || !/\(MCP\)[ \t]*$/.test(filled[1].row)) return null;
   const dashed = card.flatMap((row, index) => /^[ \t]*╌{8,}[ \t]*$/.test(row) ? [index] : []);
@@ -1462,7 +1463,8 @@ export function claudeShellCommandCardProven(pane: string): boolean {
   }
   if (top < 0) return false;
   const card = rows.slice(top + 1, question).filter(row => row.trim() !== "");
-  return card.length > 0 && /^[ \t]*(?:Bash|PowerShell) command[ \t]*$/.test(card[0])
+  // M-4130: the title as Claude builds it, a subagent's "· from the <name> agent" included (selection-card's SHELL_TITLE).
+  return card.length > 0 && SHELL_TITLE.test(card[0])
     && !card.some(row => /^[ \t]*Tool use[ \t]*$/.test(row) || /\(MCP\)[ \t]*$/.test(row));
 }
 const dangerPromptCandidate = (pane: string): ClaudeDangerousCommandPromptState | null => {
@@ -1977,6 +1979,9 @@ export class ClaudePaneDetectors {
         inputBlocked: true,
         description: "Claude dangerous-command prompt (unknown cursor, or not proven a shell command's card) — holding for a human, never auto-selecting",
         autoResolutionKey: "claude-dangerous-command",
+        // M-4130: a held card offers its own options to a person (the whole command shown, keyed on a verified cursor,
+        // never an Esc), as every other Claude hold does; before, Needs you showed only "Open chat".
+        remoteCard: claudeSelectionCard,
       },
       {
         // #1217: never answered here. A delivery's Enter would pick "Exit and
