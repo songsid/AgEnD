@@ -17,6 +17,7 @@ import {
   TOOL_PROFILES,
 } from "../src/tool-permissions.js";
 import { dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
+import { removeFleetDir } from "./helpers/fleet-scratch-dir.js";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -24,8 +25,10 @@ function tempDir(): string {
   dirs.push(dir);
   return dir;
 }
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+const fleets: unknown[] = [];   // M-4102: finishStartup leaves a write in flight; removeFleetDir waits for it
+afterEach(async () => {
+  const started = fleets.splice(0);
+  for (const dir of dirs.splice(0)) await removeFleetDir(dir, ...started);
   vi.restoreAllMocks();
 });
 
@@ -759,7 +762,7 @@ describe("the startup notice is actually wired up", () => {
     writeFileSync(join(dir, "fleet.yaml"), [
       "defaults:", "  tool_set: full", "instances:", "  w:", "    working_directory: /tmp/w", "",
     ].join("\n"));
-    const fm = new FleetManager(dir);
+    const fm = new FleetManager(dir); fleets.push(fm);
     fm.loadConfig(join(dir, "fleet.yaml"));
     const warn = vi.spyOn((fm as unknown as { logger: { warn: (...a: unknown[]) => void } }).logger, "warn");
 
