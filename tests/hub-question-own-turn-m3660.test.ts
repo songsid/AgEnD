@@ -145,7 +145,7 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     expect(events).toEqual([`hub_question_input:${cid}`, "write:hub:idle"]);
   });
 
-  it.each([true, false])("waits for the input's durable window and checks its owner again (%s)", async current => {
+  it.each(["current", "revoked", "replaced"])("waits for the input's durable window and checks its owner again (%s)", async mode => {
     const { d, events, hub, failures, setQuiet } = rig();
     const cid = `hub-${randomUUID()}`;
     const text = "A Hub question";
@@ -158,10 +158,11 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(admit).toHaveBeenCalledOnce();
     expect(events).toEqual([]);
-    ready(() => current);
+    if (mode === "replaced") d.launchFenceEpoch++;
+    ready(() => mode !== "revoked");
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(events).toEqual(current ? [`hub_question_input:${cid}`, "write:hub:idle"] : []);
-    expect(failures).toEqual(current ? [] : [cid]);
+    expect(events).toEqual(mode === "current" ? [`hub_question_input:${cid}`, "write:hub:idle"] : []);
+    expect(failures).toEqual(mode === "current" ? [] : [cid]);
   });
 
   it("while the Hub answer turn runs, other deliveries wait for it; the next write ends that turn first", async () => {
