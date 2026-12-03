@@ -1123,7 +1123,8 @@ export function claudeBashPermissionActive(pane: string): boolean {
   for (let i = rows.length - 1; i >= 0; i--) {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
   }
-  if (question < 0 || !/^[ \t]*Esc to cancel · Tab to amend[ \t]*$/.test(rows[rows.length - 1])) return false;
+  // M-4130: while background agents run, the footer adds their hint ("· ctrl+x ctrl+k twice to stop background agents").
+  if (question < 0 || !/^[ \t]*Esc to cancel · Tab to amend(?: · \S.*)?$/.test(rows[rows.length - 1])) return false;
   const before = rows.slice(Math.max(0, question - 20), question);
   if (!before.some(row => SHELL_TITLE.test(row))) return false;                                    // M-4130: a subagent's too
   // An option too long for the pane wraps onto indented rows below it (#1239):
