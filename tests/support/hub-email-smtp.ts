@@ -1,7 +1,8 @@
 import { once } from "node:events";
 import { createServer, type Socket } from "node:net";
 
-export async function fakeSmtp() {
+export async function fakeSmtp({ advertiseAuth = false } = {}) {
+  const commands: string[] = [];
   const sockets = new Set<Socket>(), received: { to: string; subject: string; text: string; mime: string }[] = [];
   let reject = false;
   const server = createServer(socket => {
@@ -28,8 +29,13 @@ export async function fakeSmtp() {
           if (!reject) received.push({ to, subject: /^Subject: (.*)$/im.exec(header)?.[1] ?? "", text, mime: data.join("\r\n") });
           data = undefined;
           socket.write(reject ? "451 synthetic relay failure\r\n" : "250 accepted\r\n");
-        } else if (/^(EHLO|HELO) /i.test(line)) socket.write("250 fixture.example.test\r\n");
-        else if (/^RCPT TO:/i.test(line)) { to = line.slice(8).trim(); socket.write("250 recipient\r\n"); }
+        } else if (/^(EHLO|HELO) /i.test(line)) {
+          socket.write(advertiseAuth ? "250-fixture.example.test\r\n250 AUTH PLAIN LOGIN\r\n" : "250 fixture.example.test\r\n");
+        } else if (line === "STARTTLS" || line.startsWith("AUTH ")) {
+          const command = line.split(" ", 1)[0]!;
+          commands.push(command);
+          socket.write(command === "AUTH" ? "535 Authentication refused\r\n" : "502 STARTTLS unavailable\r\n");
+        } else if (/^RCPT TO:/i.test(line)) { to = line.slice(8).trim(); socket.write("250 recipient\r\n"); }
         else if (/^MAIL FROM:/i.test(line)) socket.write("250 sender\r\n");
         else if (line === "DATA") { data = []; socket.write("354 end with dot\r\n"); }
         else if (line === "QUIT") socket.end("221 goodbye\r\n");
@@ -39,7 +45,7 @@ export async function fakeSmtp() {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { received, port: (server.address() as { port: number }).port, reject: () => { reject = true; }, async close() {
+  return { commands, received, port: (server.address() as { port: number }).port, reject: () => { reject = true; }, async close() {
     for (const socket of sockets) socket.destroy();
     await new Promise<void>(resolve => server.close(() => resolve()));
   } };
