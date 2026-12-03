@@ -20,7 +20,7 @@ import { HubMemberProfileStore } from "../src/hub/profile.js";
 import { beginHubPairing, claimHubPairing } from "../src/hub/pairing-client.js";
 import { HubRoomAskAdapter, verifyRoomAskJournal } from "../src/hub/member/room-ask.js";
 import { HubProtocolError } from "../src/hub/validation.js";
-import { hubRig } from "./helpers/hub-rig.js";
+import { hubRig, publishAgentWithSharingPolicy } from "./helpers/hub-rig.js";
 
 const capabilities = [...HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY];
 const rigs: Awaited<ReturnType<typeof hubRig>>[] = [], services: HubMountedService[] = [];
@@ -70,7 +70,7 @@ async function harness(withState = true, withPost = false, withNotify = true, wi
   const start = async () => { const service = await create({}, () => true); services.push(service); await service.start(); return service; };
   const send = (type: "room.ask" | "room.answer-ack" | "room.post-answer", payload: any) => r.server.send(profile.fleetId,
     { v: 1, type, requestId: randomUUID(), linkEpoch: epoch, payload });
-  const publish = () => api!.publish({ agent: "general", dataViewId: "agent", tools: [], expectedRevision: 0 });
+  const publish = (expectedRevision = 0) => publishAgentWithSharingPolicy(api!, "general", expectedRevision);
   const ask = (id: string): HubRoomAsk => ({ messageId: randomUUID(), roomId: randomUUID(), roomName: "Weekly", exposureId: id,
     asker: { name: "Alex" }, text: "What changed?", context: [] });
   const row = (id: string) => { const db = new Database(join(r.memberHome, memberSet(profile.hub.hubId).database), { readonly: true });
@@ -229,7 +229,7 @@ it("refuses a withdrawn room ask without dropping the link, then delivers a vali
     message: "Hub room ask not admitted", meta: expect.objectContaining({ reason: "denied" }) })));
   expect(h.epoch()).toBe(epoch); expect(h.inputs).toHaveLength(0);
   const revision = h.api().list()[0]!.revision;
-  const current = h.api().publish({ agent: "general", dataViewId: "agent", tools: [], expectedRevision: revision });
+  const current = h.publish(revision);
   await h.send("room.ask", h.ask(current.exposureId!));
   await vi.waitFor(() => expect(h.inputs).toHaveLength(1)); expect(h.epoch()).toBe(epoch);
 });

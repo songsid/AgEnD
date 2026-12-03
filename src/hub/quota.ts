@@ -1,5 +1,5 @@
 /** Hub quota is a volatile hint, never audit content or exposure consent. Only visibility is durable. */
-import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
+import { exposureOf, grantApplies, grantOf, readExposure, readDirectAccess } from "./catalog.js";
 import { personKeyString } from "./identity.js";
 import { exposureQuotaSchema } from "./protocol.js";
 import { HubProtocolError, validated } from "./validation.js";
@@ -64,7 +64,7 @@ export class HubQuotaService {
   }
   roomProjection(room: HubRoom, proof?: HubGrantSubjectProof): { quota?: HubQuota } {
     const allowed = this.core.atomic(db => {
-      const e = readExposure(db, room.exposureId), g = readGrant(db, room.grantId);
+      const e = readExposure(db, room.exposureId), g = readDirectAccess(db, room.grantId);
       return room.state === "active" && !!e && !!g && exposureOf(e).state === "published"
         && grantApplies(grantOf(g), exposureOf(e), room.asker, this.core.now(), proof) && grantOf(g).permissions.includes("read-own-room");
     });

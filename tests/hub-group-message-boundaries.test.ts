@@ -5,7 +5,10 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HUB_AUDIT_MIGRATION, createHubAudit } from "../src/hub/audit/index.js";
 import { groupPolicyMigration, createHubGroupPolicyStore, inspectHubGroupPolicyBinding } from "../src/hub/group-policy/store.js";
 import { HUB_GROUP_RESOURCES_MIGRATION, createHubGroupResources } from "../src/hub/group-policy/resources.js";
+import { createHubGroupWelcome } from "../src/hub/group-policy/welcome.js";
 import { createHubGroupAuthorization } from "../src/hub/group-policy/authorization.js";
+import { createHubTeams, HUB_TEAM_MANAGEMENT_MIGRATION, HUB_TEAMS_MIGRATION, HUB_TEAM_GRANTS_MIGRATION } from "../src/hub/teams/index.js";
+import { personKeyString } from "../src/hub/identity.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubPolicyService } from "../src/hub/policy.js";
 import { HubSessions } from "../src/hub/sessions.js";
@@ -77,6 +80,43 @@ async function world(options: { manual?: boolean; enable?: boolean } = {}) {
 }
 
 describe("group permits at message effects", () => {
+  it.each([false, true])("checks a later Team member against current chat permissions (enabled=%s)", async enabled => {
+    const w = await world({ enable: enabled });
+    const { r } = w;
+    const late = r.addPerson("later"), browser = await r.signIn("later"), admin = await r.signIn("admin");
+    r.directory.checkPolicyGroup = async key => ({ ok: true, group: { key, dn: "CN=Team,DC=example,DC=test" } });
+    for (const migration of [HUB_TEAMS_MIGRATION, HUB_TEAM_MANAGEMENT_MIGRATION, HUB_TEAM_GRANTS_MIGRATION]) migration.up(r.db);
+    const teams = createHubTeams(w.core);
+    r.httpDeps.roomTeams = teams;
+    r.httpDeps.roomTeamCandidates = teams.candidates;
+    const ctx = new HubSessions(w.core).context({ headers: { cookie: admin.cookie } } as IncomingMessage);
+    const owner = personKeyString(w.owner);
+    const team = await teams.create(ctx, { name: "Office", department: group, members: [owner] });
+    await teams.update(ctx, team.id, { leads: [owner], members: [owner] });
+    const shared = await r.call(w.o, "POST", "/hub/v1/grants", { exposureId: w.exposure.id, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: team.id } });
+    expect(shared.status).toBe(200);
+    const catalog = async () => {
+      const res = await r.call(browser, "GET", "/hub/v1/exposures");
+      expect(res.status).toBe(200);
+      return res.json.askable;
+    };
+    const open = () => r.call(browser, "POST", "/hub/v1/rooms", { exposureId: w.exposure.id, grantId: shared.json.grant.id });
+    w.facts.set(late.objectId, "deny");
+    expect(await catalog()).toEqual([]);
+    await teams.update(ctx, team.id, { members: [owner, personKeyString(late)] });
+    if (enabled) {
+      expect(await catalog()).toEqual([]);
+      expect((await open()).status).toBe(403);
+      const welcome = createHubGroupWelcome({ policy: () => w.policy, readiness: () => "ready", fleets: () => r.store.read().fleets });
+      expect((await welcome({ requestId: randomUUID(), current: () => true, requirePerson: async () => late })).chat)
+        .toEqual({ state: "deny", reason: "no-group" });
+      w.facts.set(late.objectId, "allow");
+    }
+    expect(await catalog()).toMatchObject([{ exposure: { id: w.exposure.id }, grant: { id: shared.json.grant.id } }]);
+    const room = await open();
+    expect(room.status).toBe(200);
+    expect((await r.call(browser, "POST", `/hub/v1/rooms/${room.json.room.id}/messages`, { idempotencyKey: randomUUID(), text: "First team question" })).status).toBe(200);
+  });
   it("never-enabled preserves the ordinary path without a group directory read", async () => {
     const w = await world({ enable: false });
     w.facts.set(w.asker.objectId, "deny"); expect((await w.ask()).status).toBe(200);

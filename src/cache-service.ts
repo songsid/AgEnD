@@ -17,6 +17,7 @@
  * thread (kiro-usage-run.ts) — for the usage report only; the cache analysis leaves Kiro out.
  */
 import { mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { scanJsonl } from "./cache-scan.js";
 import { addSpeed, addTurn, claudeLine, codexLine, codexRebuild, emptyLedger, grokLine, museLine, KEEP_DAYS, pruneLedger, reviveLedger, type FileCursor, type Ledger, type TranscriptKind } from "./cache-ledger.js";
@@ -366,6 +367,8 @@ export class CacheService {
     await this.antigravityPass(insts.filter((i) => kindOf(i.backend) === "antigravity" && !shared.has(i.name)), cutoff);
     behindBytes += kiro.behindBytes; behindFiles += kiro.behindSources;
     for (const inst of insts) {
+      // Warm ledger reads can resolve in microtasks. Let pending I/O run between complete instances.
+      await yieldToEventLoop();
       if (this.stopped) break;
       const kind = kindOf(inst.backend);
       if (!kind || shared.has(inst.name)) { await this.keepHistory(inst, cutoff); continue; }
@@ -578,6 +581,7 @@ export class CacheService {
     this.kiroTuiIndex = out.tuiIndex;
     const byName = new Map(insts.map((i) => [i.name, i]));
     for (const r of out.instances) {
+      await yieldToEventLoop();
       const inst = byName.get(r.name), ledger = ledgers.get(r.name);
       if (!inst || !ledger) continue;
       // A scan that could not read everything is no inventory: its cursors stay (Prism #2605: dropping them would count a
@@ -622,6 +626,7 @@ export class CacheService {
     }
     const byName = new Map(insts.map((i) => [i.name, i]));
     for (const r of out.instances) {
+      await yieldToEventLoop();
       const inst = byName.get(r.name), ledger = ledgers.get(r.name);
       if (!inst || !ledger) continue;
       if (r.failed) { this.unread.add(r.name); continue; }
@@ -661,6 +666,7 @@ export class CacheService {
     this.antigravityIndex = out.index;
     const byName = new Map(insts.map((i) => [i.name, i]));
     for (const r of out.instances) {
+      await yieldToEventLoop();
       const inst = byName.get(r.name), ledger = ledgers.get(r.name);
       if (!inst || !ledger) continue;
       if (r.failed) this.unread.add(r.name);

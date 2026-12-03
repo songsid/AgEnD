@@ -1427,7 +1427,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // number in, Esc closes the list, the arrow keys choose. The caret is read from the box as the page draws (a key that only
   // moves it redraws: the box's keyup and click, below). Not for a guest (no board), a command line, or an IME still composing.
   const [refSel, setRefSel] = useState(0);
-  const [refItems, setRefItems] = useState([]);
+  const [refResult, setRefResult] = useState(null);
   const [refClosed, setRefClosed] = useState(null);    // the draft the list was closed on (Esc); it opens again on change
   const refCaret = useRef(null);                       // where the caret goes once a chosen number is in the box
   const box = input.current;
@@ -1435,12 +1435,13 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const caret = refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === "number" ? box.selectionStart : value.length;
   const refAt = taskRefIndex && !guest && !bindings.composing ? taskRefAt(value, caret) : null;
   const refKey = refAt ? `${refAt.start}:${refAt.query}` : "";
+  const refItems = refResult?.key === refKey ? refResult.items : [];
   const refOpen = !!refAt && refClosed !== value && refItems.length > 0;
   const refPick = Math.min(refSel, Math.max(refItems.length - 1, 0));
   useEffect(() => {
-    if (!refAt) { setRefItems((x) => (x.length ? [] : x)); return undefined; }
+    if (!refAt) { setRefResult(null); return undefined; }
     let live = true;
-    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefItems(items); setRefSel(0); } }); }, refAt.query ? 120 : 0);
+    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefResult({ key: refKey, items }); setRefSel(0); } }); }, refAt.query ? 120 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [refKey]);
   useEffect(() => {

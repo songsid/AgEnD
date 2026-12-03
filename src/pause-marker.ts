@@ -12,6 +12,7 @@ const LEGACY_PAUSED_MARKER_FILE = "paused-state.json";
 export const PAUSE_REASON_FILE = "paused-reason";
 /** `error`: a non-auth error pause (e.g. model capacity exhausted); `auth`: a login failure. */
 export type PauseReason = "idle" | "warm_cap" | "operator" | "auth" | "stale_auth" | "error" | "quota";
+export type WakeReason = "message" | "schedule" | "operator" | "coordinator" | "sign_in";
 const PAUSE_REASONS: readonly PauseReason[] = ["idle", "warm_cap", "operator", "auth", "stale_auth", "error", "quota"];
 
 export function hasPausedMarker(instanceDir: string): boolean {
