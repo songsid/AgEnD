@@ -323,35 +323,50 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     };
   };
 
-  // Reserve half the physical directory capacity for ordinary requests during group-room fan-out.
-  // Each stream has only its current projection here. Closing it removes any waiting work.
+  // Reserve half the physical directory capacity for ordinary requests. Group
+  // projections also yield between batches so a fan-out of immediate reads
+  // gives socket I/O (including direct authorize and receipt frames) a turn.
   const groupProjectionWaiters = new Set<() => void>();
+  const groupProjectionLimit = Math.floor(DIRECTORY_TOTAL / 2);
+  const groupProjectionsPerTurn = 4;
   let activeGroupProjections = 0;
+  let groupProjectionScheduled = false;
+  function scheduleGroupProjections(): void {
+    if (groupProjectionScheduled || activeGroupProjections >= groupProjectionLimit || !groupProjectionWaiters.size) return;
+    groupProjectionScheduled = true;
+    setImmediate(() => {
+      groupProjectionScheduled = false;
+      for (let i = 0; i < groupProjectionsPerTurn && activeGroupProjections < groupProjectionLimit; i++) {
+        const next = groupProjectionWaiters.values().next().value;
+        if (!next) break;
+        groupProjectionWaiters.delete(next);
+        activeGroupProjections++;
+        next();
+      }
+      scheduleGroupProjections();
+    });
+  }
   const withGroupProjection = async (signal: AbortSignal, work: () => Promise<void>): Promise<void> => {
     if (signal.aborted) return;
-    if (activeGroupProjections >= Math.floor(DIRECTORY_TOTAL / 2)) {
-      const acquired = await new Promise<boolean>(resolve => {
-        const start = () => {
-          signal.removeEventListener("abort", cancel);
-          resolve(true);
-        };
-        const cancel = () => {
-          groupProjectionWaiters.delete(start);
-          resolve(false);
-        };
-        groupProjectionWaiters.add(start);
-        signal.addEventListener("abort", cancel, { once: true });
-      });
-      if (!acquired) return;
-    } else activeGroupProjections++;
+    const acquired = await new Promise<boolean>(resolve => {
+      const start = () => {
+        signal.removeEventListener("abort", cancel);
+        resolve(true);
+      };
+      const cancel = () => {
+        groupProjectionWaiters.delete(start);
+        resolve(false);
+      };
+      groupProjectionWaiters.add(start);
+      signal.addEventListener("abort", cancel, { once: true });
+      scheduleGroupProjections();
+    });
+    if (!acquired) return;
     try {
       if (!signal.aborted) await work();
     } finally {
-      const next = groupProjectionWaiters.values().next().value;
-      if (next) {
-        groupProjectionWaiters.delete(next);
-        next();
-      } else activeGroupProjections--;
+      activeGroupProjections--;
+      scheduleGroupProjections();
     }
   };
 

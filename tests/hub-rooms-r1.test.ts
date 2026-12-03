@@ -237,17 +237,26 @@ it("paces simultaneous group projections while every viewer still gets the post"
       const controller = controllers[index]!;
       streams.push({ person, viewer, controller, read: await openRoomStream(viewer.cookie, controller.signal) });
     }
-    const holdWave = () => {
+    const holdWave = (onFirst?: (started: Set<string>) => void) => {
       const checked = new Set<string>();
       const held = new Promise<void>(resolve => { release = resolve; });
       rig.directory.checkEligibility = async key => {
-        if (subjects.has(key.objectId)) { checked.add(key.objectId); await held; }
+        if (subjects.has(key.objectId)) {
+          if (checked.size === 0) onFirst?.(checked);
+          checked.add(key.objectId);
+          await held;
+        }
         return eligibility(key);
       };
       return checked;
     };
-    const first = holdWave();
+    let afterIo!: (starts: number) => void;
+    const ioTurn = new Promise<number>(resolve => { afterIo = resolve; });
+    const first = holdWave(started => setImmediate(() => afterIo(started.size)));
     expect((await post("every stream")).status).toBe(200);
+    // An I/O turn queued by the first check runs within two start batches,
+    // even when every viewer is queued and holding its physical slot.
+    expect(await ioTurn).toBeLessThanOrEqual(8);
     await expect.poll(() => first.size).toBe(16);
     release();
     const frames = await Promise.all(streams.map(stream => stream.read("every stream")));
