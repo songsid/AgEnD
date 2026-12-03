@@ -28,7 +28,7 @@ beforeAll(async () => {
 const realES = g.EventSource, realFetch = g.fetch;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); g.EventSource = realES; g.fetch = realFetch; vi.restoreAllMocks(); });
 
-type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; patchList?: (body: any) => any };
+type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
 /** room-weekly open; `reads` every POST /read as [roomId, body]. `refuseFirst`: the page's first stream is refused (CLOSED). */
 async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   const reads: Array<[string, any]> = [], held: Array<() => void> = [], heldReads: Array<() => void> = [];
@@ -39,6 +39,8 @@ async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
       const answer = fx.fetch(url, init);                             // applied on the Hub now; its answer arrives later
       return new Promise((done) => heldReads.push(() => done(answer)));
     }
+    if (opts.csrf?.() && /\/hub\/v1\/session$/.test(String(url)) && (init?.method ?? "GET") === "GET")   // a new sign-in: a new token
+      return fx.fetch(url, init).then((r: any) => ({ ...r, json: async () => ({ ...(await r.json()), csrf: opts.csrf!() }) }));
     if (opts.patchList && /\/hub\/v1\/rooms\?v=2$/.test(String(url)) && (init?.method ?? "GET") === "GET")
       return fx.fetch(url, init).then((r: any) => ({ ...r, json: async () => opts.patchList!(await r.json()) }));
     if (opts.hold?.() && /\/hub\/v1\/rooms\?v=2$/.test(String(url)) && (init?.method ?? "GET") === "GET") {
@@ -69,7 +71,8 @@ async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} }));
   await until(() => pg.root.querySelectorAll(".hub-room-page .thread .msg").length > 5 && reads.length > 0);
-  return { pg, fx, reads, held, heldReads };
+  const shell2 = () => h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} });
+  return { pg, fx, reads, held, heldReads, remount: async () => { await pg.unmount(); hubPanel.resetHubSession(); await pg.mount(shell2()); } };
 }
 const badge = (pg: AppPage, id: string) => pg.root.querySelector(`[data-room="${id}"] .nav-count`)?.textContent ?? null;
 const room = (fx: any, id: string) => fx.rooms.find((r: any) => r.id === id);
@@ -252,5 +255,65 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     menuItem(pg, "Mark as read").click();
     await until(() => !pg.root.querySelector(`[data-room="room-rd"] .hub-room-at`));
     expect(pg.root.querySelector(`[data-room="room-rd"] .hub-room-at`)).toBeNull();
+  });
+
+  // Prism on #4767, second round (P2): with the stream away, a list read is the Hub's word too.
+  for (const order of ["list applied, then the late answer", "the late answer, then a list read sent after the read"]) {
+    it(`with the stream away, a newer unread from a list read stands (${order})`, async () => {
+      const retries: Array<() => void> = [], real = globalThis.setTimeout;
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms: any, ...a: any[]) => {
+        if (ms === client.ROOM_STREAM_RETRY_MS) { retries.push(fn); return 0 as any; }   // the stream stays away
+        return real(fn, ms, ...a);
+      }) as any);
+      const fx = withUnreadRd(), rd = room(fx, "room-rd");
+      let holdingRead = false, holdingList = false;
+      const { pg, heldReads, held } = await openRoom(fx, { refuseFirst: true, holdRead: () => holdingRead, hold: () => holdingList });
+      await until(() => badge(pg, "room-rd") === "1");
+      holdingRead = true;
+      fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+      await until(() => !!menuItem(pg, "Mark as read"));
+      menuItem(pg, "Mark as read").click();
+      await until(() => heldReads.length > 0);                      // read through A on the Hub; its answer is late
+      holdingRead = false;
+      rd.messages.push({ ...rd.messages.at(-1), id: "msg-b-4116", text: "B, after the read", at: rd.messages.at(-1).at + 1 });   // B: unread
+      if (order.startsWith("list applied")) {
+        await hubPanel.refreshRooms();
+        await until(() => badge(pg, "room-rd") === "1");
+        heldReads.splice(0).forEach((go) => go());
+      } else {
+        holdingList = true;
+        const reading = hubPanel.refreshRooms();                    // sent after the read: it has B
+        await until(() => held.length > 0);
+        holdingList = false;
+        heldReads.splice(0).forEach((go) => go());
+        await settle(10);
+        held.splice(0).forEach((go) => go());
+        await reading;
+      }
+      await settle(20);
+      expect(badge(pg, "room-rd"), "B is still unread on the Hub").toBe("1");
+    });
+  }
+
+  // Prism, second round (P2): signing out and in again as the same person is a new sign-in.
+  it("Mark all sends no later batch after signing in again as the same person", async () => {
+    const fx = withUnreadRd(), rd = room(fx, "room-rd");
+    for (let i = 1; i <= 4; i++) fx.rooms.push({ ...structuredClone(rd), id: `room-extra-${i}`, name: `Extra ${i}` });
+    let holding = true, token: string | null = null;
+    const { pg, reads, heldReads, remount } = await openRoom(fx, { holdRead: () => holding, csrf: () => token });
+    heldReads.splice(0).forEach((go) => go());
+    await until(() => !!pg.root.querySelector(".hub-read-all-btn") && badge(pg, "room-extra-4") === "1");
+    const before = reads.length;
+    (pg.root.querySelector(".hub-read-all-btn") as any).click();
+    await until(() => reads.length - before === 4);
+    token = "csrf-second-sign-in";                                  // the same login, a new sign-in
+    await remount();
+    await until(() => !!pg.root.querySelector(`[data-room="room-rd"]`));
+    holding = false;
+    heldReads.splice(0).forEach((go) => go());
+    await settle(30);
+    const batch = reads.slice(before).map(([id]) => id).filter((id) => id !== "room-weekly");   // the reopened room reads itself: its own
+    expect(batch.length, `no fifth read under the new sign-in: ${batch.join(" ")}`).toBe(4);
+    expect(batch).not.toContain("room-extra-4");
   });
 });

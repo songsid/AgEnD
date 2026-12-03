@@ -151,7 +151,7 @@ function setSession(next) {
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
   if (!next || !was || was.login !== next.login) {
-    unreadOff?.(); unreadOff = null; unreadAt.clear(); liveAt.clear();   // M-4116: one sign-in's stamps are not the next one's
+    unreadOff?.(); unreadOff = null; unreadAt.clear(); seenAt.clear();   // M-4116: one sign-in's stamps are not the next one's
     const c = hubClient();
     // M-4116: back after a drop or a refused stream, the list is read again (the unread.changed sent meanwhile is not replayed).
     // A list read already in flight started before the drop: a fresh one follows it (as after a write), never only that one.
@@ -434,7 +434,7 @@ export function useRead(read, pollMs = 0) {
 /** The person's open rooms, as the list shows them: { loaded, rooms, error }; read on demand and every ROOMS_MS. */
 export const ROOMS_MS = 30_000;
 export function refreshRooms() {
-  const since = unreadTick;
+  const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
   // same shape (kind "direct", `limited`, the old item under `legacy`: hub-client.js legacyRoom()).
   return roomsReading ??= readRoomList(hubClient()).then((r) => {
@@ -455,30 +455,35 @@ async function removeChat(room) {
   if (roomParam() === room.id) navigate("/ui/hub");
 }
 // M-4116: what this page learned about a room's unread after a list read started is newer than that read's answer. Each
-// change is stamped (a counter, not a clock) in `unreadAt`: a stream count (`liveAt` too), or a read the Hub confirmed. A
-// list read keeps the list's own value for a room changed after it started. A confirmed read clears a row only when no
-// stream count for that room arrived after the read was sent: the stream projects the Hub's state when it sends it, so a
-// newer positive count (a message after the read's point) stands, and the read's own unread.changed follows on the stream.
+// change is stamped with a counter (not a clock) in `unreadAt`, and every source of the Hub's own count in `seenAt`: a
+// stream count when it arrives, a list read at its START (it may carry anything the Hub had from then on). A list read
+// keeps the page's own value for a room changed after it started. A confirmed read clears a row only when the Hub said
+// nothing newer about that room after the read was SENT (a stream count, or a list read started after it): a newer
+// positive count stands. The read's zero is stamped at its sending, so a list read started after it still wins.
 let unreadTick = 0;
-/** Who this page is signed in as (the login: a re-read session of the same person is the same sign-in), or null. */
-const signedInAs = () => (session && session.login) || null;
-const unreadAt = new Map(), liveAt = new Map();
+/** Who this page is signed in as: the login and the sign-in's CSRF token (a re-read session keeps both; signing out and in
+ *  again, even as the same person, is a new sign-in), or null. */
+const signedInAs = () => (session && session.login ? `${session.login}\n${session.csrf || ""}` : null);
+const unreadAt = new Map(), seenAt = new Map();
 function keepNewer(rooms, since) {
   const held = new Map((roomsStore.get().rooms || []).map((r) => [r.id, r]));
   return rooms.map((r) => {
     const now = r && unreadAt.get(r.id) > since ? held.get(r.id) : null;
-    return now ? { ...r, unread: now.unread, mentioned: now.mentioned === true } : r;
+    if (now) return { ...r, unread: now.unread, mentioned: now.mentioned === true };
+    if (r && typeof r.id === "string" && !(seenAt.get(r.id) > since)) seenAt.set(r.id, since);
+    return r;
   });
 }
 /**
  * A read of `roomId` is being sent (an open room's, or Mark as read): → `done()` to call once the Hub confirms it, which
- * clears the row's unread and @ mark at once — unless a newer stream count arrived meanwhile, or another sign-in took over.
+ * clears the row's unread and @ mark at once — unless the Hub said something newer about the room meanwhile, or this page
+ * is no longer the same sign-in.
  */
 export function beginRoomRead(roomId) {
-  const since = unreadTick, who = signedInAs();
+  const since = ++unreadTick, who = signedInAs();
   return () => {
-    if (typeof roomId !== "string" || !roomId || !who || signedInAs() !== who || liveAt.get(roomId) > since) return;
-    setUnread(roomId, 0);
+    if (typeof roomId !== "string" || !roomId || !who || signedInAs() !== who || seenAt.get(roomId) > since) return;
+    setUnread(roomId, 0, since);
   };
 }
 /**
@@ -505,13 +510,14 @@ async function markRoomsRead(rooms) {
 function noteLiveUnread(d) {
   const n = Number(d?.unread);
   if (!Number.isSafeInteger(n) || n < 0 || typeof d.roomId !== "string") return;
-  liveAt.set(d.roomId, unreadTick + 1);
-  setUnread(d.roomId, n);
+  const at = ++unreadTick;
+  seenAt.set(d.roomId, at);
+  setUnread(d.roomId, n, at);
 }
 /** A room's unread into the list as it is (a room the list does not hold yet waits for the next read). Read through (0): its
  *  @ mark goes too — also on a row whose count was already 0 (an @ alone). */
-function setUnread(roomId, n) {
-  unreadAt.set(roomId, ++unreadTick);
+function setUnread(roomId, n, at) {
+  unreadAt.set(roomId, Math.max(unreadAt.get(roomId) || 0, at));
   const s = roomsStore.get();
   if (!s.rooms.some((r) => r.id === roomId && (r.unread !== n || (n === 0 && r.mentioned)))) return;
   roomsStore.set({ ...s, rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, unread: n, ...(n === 0 ? { mentioned: false } : {}) } : r)) });
@@ -1629,4 +1635,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; unreadAt.clear(); liveAt.clear(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; unreadAt.clear(); seenAt.clear(); }
