@@ -237,16 +237,17 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
 });
 
 describe("M-4029 module load recovery", () => {
-  it.each(["join", "connection"] as const)("offers a page reload when the %s module fails", async module => {
+  it.each(["join", "connection", "legacy join"] as const)("offers a page reload when the %s module fails", async module => {
     const loadFailure = () => { throw new TypeError("module request failed"); };
-    if (module === "join") vi.doMock("../src/ui/settings-hub-company-join.js", loadFailure);
+    if (module !== "connection") vi.doMock("../src/ui/settings-hub-company-join.js", loadFailure);
     else vi.doMock("../src/ui/settings-hub.js", loadFailure);
     try {
-      const { p, calls } = await fixture(module === "join" ? {} : { enabled: true, pairing: paired() });
+      const { p, calls } = await fixture(module === "connection" ? { enabled: true, pairing: paired() } : { legacy: module === "legacy join" });
+      const card = module === "legacy join" ? ".hub-membership-settings" : "#hub-connection";
       const reload = vi.fn();
       p.window.location.reload = reload;
-      await until(() => p.root.querySelector("#hub-connection [role=alert]"));
-      expect(p.root.querySelectorAll("#hub-connection .skeleton")).toHaveLength(0);
+      await until(() => p.root.querySelector(card + " [role=alert]"));
+      expect(p.root.querySelectorAll(card + " .skeleton")).toHaveLength(0);
       const before = calls.length;
       await click(p, "Reload the page");
       expect(reload).toHaveBeenCalledOnce();
