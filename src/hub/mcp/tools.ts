@@ -97,14 +97,21 @@ export class HubMcpTools {
       this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=?").run(message.id,p.appId,operationId));
       return {ok:true,operationId,messageId:message.id,roomId:room.id,at:message.at};
     }
-    if(name==="hub_agent_list") {
-      const view=await this.services.catalog.visible(p.context);
-      return resultData({agents:view.askable.map(({exposure,ownerName,grant})=>({id:exposure.id,name:exposure.displayName,...this.core.atomic(db=>agentIntro(db,exposure.id)),owner:ownerName,state:exposure.state,expiresAt:grant.expiresAt}))});
-    }
-    if(name==="hub_ask") {
-      const view=await this.services.catalog.visible(p.context), selected=view.askable.find(e=>e.exposure.id===body.agent);
-      if(!selected)throw new HubProtocolError("denied");
-      const room=await this.services.direct.open(p.context,selected.exposure.id,selected.grant.id),operationId=(body.operationId as string|undefined)??randomUUID();
+    if (name === "hub_agent_list" || name === "hub_ask") {
+      const view = await this.services.catalog.visible(p.context);
+      const granted = new Set(view.askable.map(item => item.exposure.id));
+      const owned = view.mine.filter(exposure => exposure.canAskAsOwner && !granted.has(exposure.id));
+      const choices = [...view.askable, ...owned.map(exposure => ({ exposure, ownerName: "You", grant: undefined }))];
+      if (name === "hub_agent_list") {
+        return resultData({ agents: choices.map(({ exposure, ownerName, grant }) => ({
+          id: exposure.id, name: exposure.displayName, ...this.core.atomic(db => agentIntro(db, exposure.id)),
+          owner: ownerName, state: exposure.state, ...(grant ? { expiresAt: grant.expiresAt } : {}),
+        })) });
+      }
+      const selected = choices.find(item => item.exposure.id === body.agent);
+      if (!selected) throw new HubProtocolError("denied");
+      const room = await this.services.direct.open(p.context, selected.exposure.id, selected.grant?.id);
+      const operationId = (body.operationId as string | undefined) ?? randomUUID();
       const row=this.reserve(p,p.context,personKey,"ask",operationId,{agent:body.agent,text:body.text},room.id);
       if(!row.message_id){const receipt=await this.services.direct.ask({...p.context,application:{id:p.appId,name:p.name}},room.id,operationKey(p.appId,operationId),body.text as string);
         this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=?").run(receipt.messageId,p.appId,operationId));

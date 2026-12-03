@@ -906,7 +906,7 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 |---|---|---|
 | Display name, Description | `display_name`, `description` | now |
 | Backend, Model, Working directory | `backend`, `model`, `working_directory` | restarts the agent |
-| Auto-pause after (minutes, 0 = off) | `auto_pause_after` | now |
+| Auto-pause after (minutes, new Fleet: 120, 0 disables the idle timer) | `auto_pause_after` | now |
 | Channel binding | `channel_id` | restarts AgEnD |
 | Stuck timeout (minutes) | `hang_detector.timeout_minutes` | agent |
 | Agent mode, Tool set | `agent_mode`, `tool_set` | agent |

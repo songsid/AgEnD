@@ -3,7 +3,7 @@ import {randomUUID} from "node:crypto";
 import {expect,it,vi} from "vitest";
 import {FleetManager} from "../src/fleet-manager.js";
 import {captureRequestContextCall,type RequestContextCallAdmission} from "../src/request-context-call.js";
-import {assertRequestContextOperation,assertRequestHubContactImage,REQUEST_CONTEXT_POLICY_COPY,RequestContextPolicyError} from "../src/request-context-policy.js";
+import {assertSharingPolicyAnswer,assertRequestContextOperation,assertRequestHubContactImage,REQUEST_CONTEXT_POLICY_COPY,RequestContextPolicyError} from "../src/request-context-policy.js";
 import {requestContextDigest} from "../src/request-context-store.js";
 import type {RequestContextV1} from "../src/request-context-protocol.js";
 function fixture(ingress:RequestContextV1["ingress"]="hub",audience:"hub"|"room"="hub"){
@@ -17,7 +17,7 @@ it.each(["send_to_instance","request_information","report_result"])("permits cov
 it.each(["create","update","move","done","attach","watch","unwatch","claim","release","upload","create_project","move_project"])("task %s refuses before any delayed work is made",action=>{const f=fixture();expect(()=>f.call("task",{action})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.tasks);});
 it.each(["list","get","mine","projects"])("task %s remains a role-checked read",action=>{expect(fixture().call("task",{action}).kind).toBe("read");});
 it.each(["create_schedule","update_schedule","delete_schedule","create_instance","deploy_template","create_team","post_decision","update_decision"])("%s cannot create a durable outside derivative",tool=>{expect(()=>fixture().call(tool)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en[tool.endsWith("_schedule")?"schedules":["create_instance","deploy_template"].includes(tool)?"agents":tool==="create_team"?"teams":"decisions"]);});
-it.each(["set_web_settings","update_instance_config","update_fleet_defaults","restart_instance","set_display_name","reply","edit_message","hub_set_intro","set_web_widget"])("Hub %s never gains owner authority from a contact release",tool=>{expect(()=>fixture().call(tool,{rootApproved:true,authority:"owner"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);});
+it.each(["set_web_settings","update_instance_config","update_fleet_defaults","restart_instance","set_display_name","reply","edit_message","hub_offer_policy","hub_set_intro","set_web_widget"])("Hub %s never gains owner authority from a contact release",tool=>{expect(()=>fixture().call(tool,{rootApproved:true,authority:"owner"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);});
 it("broadcast has its own plain refusal rather than a partial send loop",()=>{expect(()=>fixture().call("broadcast")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.broadcast);});
 it.each([{forwards:["old-owner-receipt"]},{meta:{forwards:"old-owner-receipt"}},{receiptId:"owner-receipt"}])("forwards cannot be hidden in another message shape",args=>{expect(()=>fixture().call("send_to_instance",args)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.forwards);});
 it.each([{steer:true},{requestedKind:"steer"},{kind:"steer"},{type:"steer"}])("requested steering refuses even if a backend would downgrade",args=>{expect(()=>fixture().call("send_to_instance",args)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.steer);});
@@ -97,4 +97,16 @@ it("unknown Hub recovery cannot use a read classification to borrow a room-histo
  const f=fixture("hub","room"),context={...f.context,initiatingActor:{kind:"unknown"as const,reason:"unproved-recovery"as const},sourceAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId},returnAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId}};
  const lease=captureRequestContextCall({...f.admission.lease.snapshot,context},()=>true);
  for(const room of [f.room,randomUUID()])expect(()=>assertRequestContextOperation({instance:"demo-source",tool:"hub_room_history",args:{room},admission:{coverage:"covered",lease}},"en")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.room);
+});
+
+it("a policy-bound answer can report only to the original Hub question", () => {
+ const cid = "hub-room-demo";
+ const route = { target_instance: "agend-hub", correlation_id: cid };
+ expect(() => assertSharingPolicyAnswer(cid, "report_result", route)).not.toThrow();
+ for (const args of [{ ...route, correlation_id: "hub-other" }, { ...route, target_instance: "general" }, { ...route, forwards: ["receipt"] }]) {
+  expect(() => assertSharingPolicyAnswer(cid, "report_result", args)).toThrow();
+ }
+ for (const tool of ["reply", "task", "create_schedule", "send_to_instance", "hub_offer_policy"]) {
+  expect(() => assertSharingPolicyAnswer(cid, tool, route)).toThrow();
+ }
 });

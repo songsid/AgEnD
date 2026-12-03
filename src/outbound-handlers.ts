@@ -27,7 +27,7 @@ import { truncatePreview } from "./channel/markdown-chunk.js";
 import { crossInstanceVisibility, hideInternalMessageIds, senderTopicNotice, targetTopicNotice } from "./cross-instance-notice.js";
 import { instanceSupportsSteer } from "./steer-capability.js";
 import { assignDisplayLabels, displayInstanceName, readStatuslineModel } from "./topic-commands.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileLogin, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileSignIn, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
 import type { CarryResult } from "./backend/claude-carry.js";
 import { kiroEngineCandidates, kiroEngineStatus } from "./kiro-engine-status.js";
 import { noPlaceMarkers, placeRef, renderPlaceRefs, stripPlaceRefs, webRoute } from "./topic-link.js";
@@ -159,6 +159,7 @@ export interface OutboundContext {
     options?: OutboundDeliveryOptions,
   ): Promise<void | boolean>;
   /** Connected, caller-scoped room operations; tool arguments never select an agent. */
+  hubPolicyTool?(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean): Promise<unknown>;
   hubSetIntro?(caller: import("./hub/member/room-post.js").RoomCaller,text:string,operationId:string):Promise<import("./hub/agent-intro-model.js").HubAgentIntroResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubRoomToolsAvailable?(): boolean;
   hubRoomList?(caller: import("./hub/member/room-post.js").RoomCaller): Promise<import("./hub/member/room-post.js").RoomListResult>;
@@ -1769,7 +1770,8 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   if ((profileSwitched || backendSwitched) && profileAfter) {
     // The same root the launcher resolves the profile under, so the store this
     // probes is the store the CLI will be pointed at.
-    const login = credentialProfileLogin(ctx.dataDir, backendAfter, profileAfter);
+    // M-4082: a profile with a saved setup-token or API key (not one that last failed) is signed in, as the launcher uses it.
+    const login = credentialProfileSignIn(ctx.dataDir, backendAfter, profileAfter);
     if (login.state === "signed-out") {
       rollback();
       // #1699 part 2: a claude-code profile can also be signed in from chat, in the browser terminal.
@@ -2131,9 +2133,13 @@ const replaceInstance: Handler = async (ctx, rawArgs, respond) => {
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(BroadcastArgs, rawArgs, "broadcast");
   if (!v.ok) { respond(null, v.error); return; }
-  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply } = v.data;
+  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply, all } = v.data;
   if (ctx.hubContactRestricted?.(meta.instanceName)) { respond(null, hubContactRefusal(ctx, meta.instanceName)); return; }
   if (rejectOversizedCrossInstanceMessage(ctx, message, respond)) return;
+  // M-4098: every running instance only on an explicit all:true; an empty list is no list.
+  const scoped = !!teamName || !!targets?.length || !!filterTags?.length;
+  if (!scoped && !all) { respond(null, "broadcast needs recipients: pass team, targets or tags, or all: true to reach every running instance. Nothing was sent."); return; }
+  if (scoped && all) { respond(null, "broadcast: all: true cannot be combined with team, targets or tags. Nothing was sent."); return; }
 
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
   const operationId = ctx.admitDurableDelivery ? meta.operationId ?? randomUUID() : meta.operationId;
@@ -2260,11 +2266,12 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
     sent_to: sentTo,
     failed,
     count: sentTo.length,
+    recipients: targetNames.length,
     queued: true,
     ...(held.length ? { held } : {}),
     ...(operationId ? { operation_id: operationId } : {}),
     ...(ctx.admitDurableDelivery ? { durable: true, delivery_state: "queued" } : { durable: false }),
-  } : { sent: sentTo.length, queued: sentTo.length > 0, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
+  } : { sent: sentTo.length, queued: sentTo.length > 0, to: teamName ? `team ${teamName}` : targets?.length ? "targets" : filterTags?.length ? "tags" : "all running", recipients: targetNames.length, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
 };
 
 // ── Teams ────────────────────────────────────────────────────────────────
@@ -2692,6 +2699,15 @@ const deliveryStatus: Handler = (ctx, rawArgs, respond, meta) => {
 
 // ── Registry ────────────────────────────────────────────────────────────
 
+const hubPolicyTool = (operation: "read" | "offer"): Handler => async (ctx, args, respond, meta) => {
+  const boot = meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName);
+  const current = () => (!meta.senderSessionName || meta.senderSessionName === meta.instanceName)
+    && (meta.callerCurrent?.() ?? true) && (!ctx.getDaemonBootId || !!boot && ctx.getDaemonBootId(meta.instanceName) === boot);
+  if (!current() || !ctx.hubPolicyTool) { respond(null, "Hub sharing policy unavailable"); return; }
+  try { respond(await ctx.hubPolicyTool(meta.instanceName, operation, args, current)); }
+  catch (error) { respond(null, (error as Error).message); }
+};
+
 const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Handler => async (ctx, args, respond, meta) => {
   if (meta.senderSessionName && meta.senderSessionName !== meta.instanceName) { respond(null, "Hub rooms require the invoking Fleet agent"); return; }
   const parsed = kind === "intro" ? validateArgs(HubSetIntroArgs,args,"hub_set_intro") : kind === "post" ? validateArgs(HubRoomPostArgs,args,"hub_room_post")
@@ -2723,6 +2739,8 @@ const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Hand
   else respond(await ctx.hubRoomList?.(caller) ?? {ok:false,code:"unavailable"});
 };
 export const outboundHandlers = new Map<string, Handler>([
+  ["hub_policy", hubPolicyTool("read")],
+  ["hub_offer_policy", hubPolicyTool("offer")],
   ["hub_set_intro",hubRoom("intro")],
   ["hub_room_status", (ctx, _args, respond, meta) => { respond({available:(!meta.senderSessionName || meta.senderSessionName === meta.instanceName) && ctx.hubRoomToolsAvailable?.() === true}); }],
   ["hub_room_list", hubRoom("list")],
