@@ -261,5 +261,7 @@
   .hub-admin-col .btn, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
   .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
   .hub-admin-col .chip-btn { position: relative; }
+  /* Roles: a role's Assign keeps its own width under the role, as every other card's buttons do (it filled the row). */
+  .hub-admin-col .hub-role-list td:last-child .btn { width: fit-content; }
   .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
 }
