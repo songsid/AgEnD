@@ -101,6 +101,7 @@ export async function groupWirePeer(material: { cert: string; key: string }, use
           const personAttributes = (selected?: GroupWireUser): Record<string, Array<string | Buffer>> => ({
             objectGUID: [guidStringToBytes(selected?.id ?? PERSON_ID)!], userAccountControl: [selected?.eligible === false ? "514" : "512"],
             sAMAccountName: [selected?.login ?? "person"], displayName: [selected?.login ?? "Person"],
+            ...(selected?.mail ? { mail: [selected.mail] } : {}),
           });
           const chainDn = memberChain(parsed);
           if (chainDn !== undefined) state.beforeChainRead?.();

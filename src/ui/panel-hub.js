@@ -1,3 +1,4 @@
+import { he, emailOffered } from "./hub-email-strings.js";
 import { closedChatText } from "./hub-closed-chat-strings.js";
 import { regrantText } from "./hub-direct-regrant-strings.js";
 import { IntroNotice, introNoticeOffered } from "./hub-intro-notice.js";
@@ -18,7 +19,7 @@ import { joinRequest, companyInfoRequest, CompanyJoinInfoPage, useCompanyJoinCon
 // (who, the revision shown, the directory), and a conflict reloads the list instead of guessing.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle } from "/assets/app-shell.js";
-import { lang, register, t } from "/assets/app-i18n.js";
+import { lang, onLang, register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { navigate, navStore } from "/assets/app-nav.js";
 import { Empty, ErrorState, Skeleton, SessionLoading } from "/assets/ui-states.js";
@@ -43,7 +44,7 @@ import "/assets/chat-strings.js";
 import { compareGroups, hubClient } from "./hub-client.js";
 import { hw, linkHubCss } from "./hub-strings.js";
 import { hc, linkHubChatCss } from "./hub-chat-strings.js";
-import { HubRoomRows, readRoomList } from "./hub-room-list.js";
+import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
@@ -151,9 +152,11 @@ function setSession(next) {
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
   if (!next || !was || was.login !== next.login) {
-    unreadOff?.(); unreadOff = null;
+    unreadOff?.(); unreadOff = null; unreadAt.clear(); seenAt.clear();   // M-4116: one sign-in's stamps are not the next one's
     const c = hubClient();
-    if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteUnread });
+    // M-4116: back after a drop or a refused stream, the list is read again (the unread.changed sent meanwhile is not replayed).
+    // A list read already in flight started before the drop: a fresh one follows it (as after a write), never only that one.
+    if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteLiveUnread, reconnected: () => { void refreshRoomsAfterWrite(); } });
   }
   for (const fn of sessionSubs) { try { fn(next); } catch { /* a subscriber's own failure */ } }
 }
@@ -197,6 +200,13 @@ export function HubPanel({ route }) {
   const s = useSession();
   useStore(navStore);                               // ?view= changes without a new route
   const view = viewParam();
+  useEffect(() => {
+    if (!emailOffered(s) || !s.csrf) return;
+    const client = hubClient(), scope = s.csrf;
+    const sync = value => { void client.emailLanguage(scope, value); };
+    sync(lang());
+    return onLang(sync);
+  }, [s?.csrf, emailOffered(s)]);
   // The owner stylesheet holds the page column (.hub-owner, 860 px) every page with a column uses — Notices too (Argon #12).
   useEffect(() => { linkHubCss(); linkHubOwnerCss(); if (tab === "ask") linkHubChatCss(); }, [tab]);
   // Rooms desktop notifications (§12): one page-level watcher over every room this person may see. Member ids
@@ -219,7 +229,7 @@ export function HubPanel({ route }) {
     return stop;
   }, [s && s.login]);
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
-  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? view === "teams" ? ht("title") : view==="allowed-list"?hat("allowedList") : (view==="roles"||view==="groups"&&rolesOn(s,hubClient()))?hat("roles"):hc("admin") : view === "notices" ? hc("noticesTitle")
+  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? view === "teams" ? ht("title") : view==="allowed-list"?hat("allowedList") : (view==="roles"||view==="groups"&&rolesOn(s,hubClient()))?hat("roles"):hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
     : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam()) && !(tab === "admin" && (view === "groups"&&!rolesOn(s,hubClient())||view==="allowed-list"))) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
@@ -235,12 +245,17 @@ export function HubPanel({ route }) {
     <${PanelHeader} title=${pageName}/><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name=${view==="app-consent"?"AppConsentPage":"MyAiAppsPage"}
         props=${{client:hubClient(),person:s.displayName,request:new URLSearchParams(location.search).get("request")||""}}/></div></div></div>`;
+  if (s && tab === "ask" && view === "email" && emailOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub">
+    <${PanelHeader} title=${he("personal")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
+    <${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailPreferences" props=${{client:hubClient(),scope:s.csrf}} />
+    </div></div></div>`;
   // Security notices stay on their own page. The bound join branch above never renders the chat or notices page.
   if (s && tab === "ask" && view === "notices" && noticesOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-notices">
     <${PanelHeader} title=${hc("noticesTitle")}><span class="hub-head-tools"><${InstallAppButton} /><${HubNotifyToggle} /></span></${PanelHeader}><div data-trust="panel-content" class="panel-body hub-page-body">
       <div class="col hub-owner hub-notices-col"><p class="s-page-lead hub-page-lead">${roleNoticesOffered(s, hubClient()) ? roleNoticeLead() : directoryNoticesOffered(s, hubClient()) ? dn("pageLead") : hc("noticesLead")}</p>
-        ${pairingNoticesOffered(s) ? html`<${PairingNotices} admin=${!!s.admin} empty=${introNoticeOffered(s,hubClient()) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
-        ${introNoticeOffered(s,hubClient())?html`<${IntroNotice} client=${hubClient()} />`:null}${directoryNoticesOffered(s, hubClient()) ? html`<${DirectoryNotices} client=${hubClient()} />` : null}${roleNoticesOffered(s, hubClient()) ? html`<${RoleNotices} client=${hubClient()} />` : null}</div></div></div>`;
+        ${pairingNoticesOffered(s) ? html`<${PairingNotices} admin=${!!s.admin} empty=${introNoticeOffered(s,hubClient()) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || s.admin && emailOffered(s) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
+        ${introNoticeOffered(s,hubClient())?html`<${IntroNotice} client=${hubClient()} />`:null}${directoryNoticesOffered(s, hubClient()) ? html`<${DirectoryNotices} client=${hubClient()} />` : null}${roleNoticesOffered(s, hubClient()) ? html`<${RoleNotices} client=${hubClient()} />` : null}
+        ${s.admin && emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailNotice" props=${{client:hubClient(),scope:s.csrf}} />` : null}</div></div></div>`;
   // M-3092: the owner's invitations (spec §8), a page of the chats like Notices.
   if (s && tab === "ask" && view === "invitations" && roomsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-invitations">
     <${PanelHeader} title=${hroom("invitationsTitle")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
@@ -432,13 +447,14 @@ export function useRead(read, pollMs = 0) {
 /** The person's open rooms, as the list shows them: { loaded, rooms, error }; read on demand and every ROOMS_MS. */
 export const ROOMS_MS = 30_000;
 export function refreshRooms() {
+  const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
   // same shape (kind "direct", `limited`, the old item under `legacy`: hub-client.js legacyRoom()).
   return roomsReading ??= readRoomList(hubClient()).then((r) => {
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     if (!r.ok && (r.code === "denied" || r.code === "revoked") && groupPolicyOn(session, hubClient())) roomsStore.set({ loaded: true, rooms: [], error: null, denied: true });
-    else roomsStore.set(r.ok ? { loaded: true, rooms: r.rooms || [], hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
+    else roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
   }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed") })).finally(() => { roomsReading = null; });
 }
 async function refreshRoomsAfterWrite() {
@@ -451,12 +467,75 @@ async function removeChat(room) {
   await refreshRoomsAfterWrite();
   if (roomParam() === room.id) navigate("/ui/hub");
 }
-/** One room's unread from the stream, into the list as it is (a room the list does not hold yet waits for the next read). */
-function noteUnread(d) {
-  const n = Number(d.unread), s = roomsStore.get();
-  if (!Number.isSafeInteger(n) || n < 0 || !s.rooms.some((r) => r.id === d.roomId && r.unread !== n)) return;
-  // Read through (0): its @ mark goes too; the next list read has the Hub's own answer for both.
-  roomsStore.set({ ...s, rooms: s.rooms.map((r) => (r.id === d.roomId ? { ...r, unread: n, ...(n === 0 ? { mentioned: false } : {}) } : r)) });
+// M-4116: what this page learned about a room's unread after a list read started is newer than that read's answer. Each
+// change is stamped with a counter (not a clock) in `unreadAt`, and every source of the Hub's own count in `seenAt`: a
+// stream count when it arrives, a list read at its START (it may carry anything the Hub had from then on). A list read
+// keeps the page's own value for a room changed after it started. A confirmed read clears a row only when the Hub said
+// nothing newer about that room after the read was SENT (a stream count, or a list read started after it): a newer
+// positive count stands. The read's zero is stamped at its sending, so a list read started after it still wins.
+let unreadTick = 0;
+/** Who this page is signed in as: the login and the sign-in's CSRF token (a re-read session keeps both; signing out and in
+ *  again, even as the same person, is a new sign-in), or null. */
+const signedInAs = () => (session && session.login ? `${session.login}\n${session.csrf || ""}` : null);
+const unreadAt = new Map(), seenAt = new Map();
+function keepNewer(rooms, since) {
+  const held = new Map((roomsStore.get().rooms || []).map((r) => [r.id, r]));
+  return rooms.map((r) => {
+    const now = r && unreadAt.get(r.id) > since ? held.get(r.id) : null;
+    if (now) return { ...r, unread: now.unread, mentioned: now.mentioned === true };
+    if (r && typeof r.id === "string" && !(seenAt.get(r.id) > since)) seenAt.set(r.id, since);
+    return r;
+  });
+}
+/**
+ * A read of `roomId` is being sent (an open room's, or Mark as read): → `done()` to call once the Hub confirms it, which
+ * clears the row's unread and @ mark at once — unless this page is no longer the same sign-in, or the Hub said something
+ * about the room after the read was sent. That report may be newer than the read (a message after it) or older (a list read
+ * the Hub answered before it committed the read): the page cannot tell, so the list is read again now that the read is in.
+ */
+export function beginRoomRead(roomId) {
+  const since = ++unreadTick, who = signedInAs();
+  return () => {
+    if (typeof roomId !== "string" || !roomId || !who || signedInAs() !== who) return;
+    if (seenAt.get(roomId) > since) { void refreshRoomsAfterWrite(); return; }
+    setUnread(roomId, 0, since);
+  };
+}
+/**
+ * M-4116: Mark as read / Mark all as read — each room read through its newest message on the Hub (POST /rooms/:id/read with
+ * no upTo: the same read cursor an open room moves, so every device and M-4115's pending emails follow), four at a time.
+ * The click belongs to the sign-in it was made in: a later batch is not sent, and an answer not applied, after another
+ * sign-in (or a sign-out) on this page. Each room's badge goes as the Hub confirms it; a failure is said once, with how many.
+ */
+async function markRoomsRead(rooms) {
+  const c = hubClient(), who = signedInAs();
+  if (!who || typeof c?.markRoomRead !== "function") return;
+  const ids = (rooms || []).filter(unreadRow).map((r) => r.id);
+  let failed = 0;
+  for (let i = 0; i < ids.length && signedInAs() === who; i += 4) {
+    await Promise.all(ids.slice(i, i + 4).map(async (id) => {
+      const done = beginRoomRead(id);
+      const r = await c.markRoomRead(id).catch(() => null);
+      if (r?.ok) done(); else failed++;
+    }));
+  }
+  if (failed && signedInAs() === who) toast(ids.length === 1 ? hroom("markReadFailed") : hroom("markAllReadFailed", String(failed)), false);
+}
+/** One room's unread from the stream: the Hub's count when it was sent, newer than any list read already in flight. */
+function noteLiveUnread(d) {
+  const n = Number(d?.unread);
+  if (!Number.isSafeInteger(n) || n < 0 || typeof d.roomId !== "string") return;
+  const at = ++unreadTick;
+  seenAt.set(d.roomId, at);
+  setUnread(d.roomId, n, at);
+}
+/** A room's unread into the list as it is (a room the list does not hold yet waits for the next read). Read through (0): its
+ *  @ mark goes too — also on a row whose count was already 0 (an @ alone). */
+function setUnread(roomId, n, at) {
+  unreadAt.set(roomId, Math.max(unreadAt.get(roomId) || 0, at));
+  const s = roomsStore.get();
+  if (!s.rooms.some((r) => r.id === roomId && (r.unread !== n || (n === 0 && r.mentioned)))) return;
+  roomsStore.set({ ...s, rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, unread: n, ...(n === 0 ? { mentioned: false } : {}) } : r)) });
 }
 /** M-3567: the gap between a page left and a page back (another tab, another window) is when a grant or a new room lands. */
 export const RETURN_MIN_MS = 5_000;
@@ -507,7 +586,7 @@ export const NOTICES_PATH = "/ui/hub?view=notices";
 export const INVITATIONS_PATH = "/ui/hub?view=invitations";
 export const MY_TEAMS_PATH = "/ui/hub?view=teams";
 const pairingNoticesOffered = (s) => !!s && Array.isArray(s.features) && s.features.includes("quick-pairing-v1") && !!hubClient().quickPairingV1;
-const noticesOffered = s => introNoticeOffered(s,hubClient()) || pairingNoticesOffered(s) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient());
+const noticesOffered = s => introNoticeOffered(s,hubClient()) || pairingNoticesOffered(s) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || !!s?.admin && emailOffered(s);
 const initial = (name) => (String(name || "?").trim()[0] || "?").toUpperCase();
 const AV_TONES = 6;
 const tone = (name) => { let h = 0; for (const c of String(name || "")) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % AV_TONES; };
@@ -539,7 +618,7 @@ export function HubNav({ onPick } = {}) {
     ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
     ${rs.loaded && !rs.error && !rs.denied && !listedRooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
     ${listedRooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
-    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveChat=${removeChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
+    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
   </div>`;
 }
 
@@ -628,7 +707,7 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
       ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
       ${rs.loaded && !rs.error && !rs.denied && !listedRooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
       ${listedRooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
-      <${HubRoomRows} onRemoveChat=${removeChat} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
+      <${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
     </div>
     ${/* The Fleet sidebar's filter box (instance-nav.js .v-filter): a name or an owner; Esc or ✕ clears it. Ctrl K is the search. */ ""}
     ${foot && listedRooms.length ? html`<div class="v-filter hub-side-foot-filter">
@@ -668,6 +747,7 @@ export function HubFoot() {
   // Sign out. My shared agents and Administration are the sidebar's own rows, not repeated here (Argon #10).
   const items = [
     { key: "who", label: s.login && s.login !== s.displayName ? `${s.displayName} (${s.login})` : s.displayName, icon: "user", disabled: true },
+    ...(emailOffered(s) ? [{ key: "email", label: he("personal"), icon: "settings", onSelect: () => navigate("/ui/hub?view=email") }] : []),
     { key: "out", label: hc("signOut"), icon: "back", onSelect: out, disabled: busy },
   ];
   return html`${prefs}<div class="session hub-session-row"><${Menu} items=${items} label=${hc("signedIn")} cls="hub-session-menu" triggerClass="side-row"
@@ -711,7 +791,7 @@ function HubChats() {
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
   if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${id} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()}
     rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
-    onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()}
+    onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
   if (id && room) return html`<${HubRoomView} key=${id} room=${room} />`;
   if (id) return html`<${HubRoomLoading} error=${rs.error} />`;
@@ -1361,14 +1441,14 @@ function LegacyAllowDialog({ x, act, onClose }) {
  * (today's long page, unchanged), Teams, Groups and This Hub (with its directory page); a tab whose feature is off is not
  * drawn. The tab is the address's ?view=, so a reload or a shared link lands on it. On a phone the row scrolls sideways.
  */
-const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub" };
+const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub", email: "email" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
 function AdminTabs({ tabs, current }) {
   const row = useRef(null);
   useEffect(() => { row.current?.querySelector?.('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }, [current]);
-  const label = { overview: hat("overview"), manage: hat("manage"), teams: hat("teams"), groups: hat("groups"), roles: hat("roles"), "this-hub": hat("thisHub") };
+  const label = { overview: hat("overview"), manage: hat("manage"), teams: hat("teams"), groups: hat("groups"), roles: hat("roles"), "this-hub": hat("thisHub"), email: he("title") };
   return html`<div class="hub-admin-tabs-wrap"><nav class="hub-admin-tabs" aria-label=${hat("label")} ref=${row}>
     ${tabs.map((k) => html`<a key=${k} href=${`/ui/hub/admin?view=${k}`} class=${`hub-admin-tab${k === current ? " active" : ""}`} aria-current=${k === current ? "page" : undefined}
       onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openAdminTab(k); }}>${label[k]}</a>`)}
@@ -1385,13 +1465,15 @@ function HubAdmin({ admin }) {
   const canRole = admin || s?.management?.some(p => ["roles.assign","audit.view"].includes(p));
   const canManage = admin || s?.management?.some(p => ["fleets.manage","join.manage"].includes(p));
   const overview = !overviewGone && s?.features?.includes("admin-dashboard-v1") && typeof hubClient()?.adminDashboard === "function";
-  const tabs = [admin && overview ? "overview" : null, canManage ? "manage" : null, admin && teams ? "teams" : null, roles && canRole ? "roles" : admin && groups ? "groups" : null, admin ? "this-hub" : null].filter(Boolean);
+  const tabs = [admin && overview ? "overview" : null, canManage ? "manage" : null, admin && teams ? "teams" : null, roles && canRole ? "roles" : admin && groups ? "groups" : null, admin ? "this-hub" : null, admin && emailOffered(s) ? "email" : null].filter(Boolean);
   const view = adminView();
   const selected = roles && ["groups","allowed-list"].includes(view) ? "roles" : ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
   const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
   if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
     props=${{ client: hubClient(), onOpen: openAdminTab, onGone: () => { setOverviewGone(true); openAdminTab("manage"); } }} /></div>`;
+  if (current === "email") return html`${bar}<div class="col hub-owner"><${LazyRoomPart} key=${s.csrf}
+    load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} /></div>`;
   if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner"><div class="s-section-layout"><${LazyThisHub} directory=${directory} />${s?.features?.includes("mcp-apps-v1")?html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>`:null}</div></div>`}`;
   if(current==="roles"&&view==="allowed-list"&&admin&&groups)return html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true}} />`;
   if (current === "roles") return html`${bar}<div class="col hub-owner"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div>`;
@@ -1571,4 +1653,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; unreadAt.clear(); seenAt.clear(); }

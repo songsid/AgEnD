@@ -2748,6 +2748,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
       holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
       isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
+      cannotOffer: agent => { const cfg = this.fleetConfig?.instances[agent]; return !!cfg && !mayUseTool(resolveToolSet(cfg, agent), "hub_offer_policy"); },
       unavailable: agent => {
         const status = this.getInstanceStatus(agent);
         if (status === "crashed" || status === "stopped") return true;

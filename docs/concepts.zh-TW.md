@@ -129,9 +129,10 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 - `full`：全部工具。只能明示指定；預設不會拿到（環境變數 fallback 除外，`:212-222`）。
 - `coordinator`：worker 能力加全部 orchestration 動詞——經營艦隊用的 profile。
 - `general`：General 的管理員 profile——beta.8 起是 worker 加全部 orchestration 動詞（fleet decision 9e3bea6c）；beta.8 之前只有 `create/start/restart/wake_instance`——以及使用者的網頁設定。
-- `worker`：預設值。負責做事，有 `standard` 沒有的回報能力（`report_result`）。
-- `standard`：讀取範圍廣，也有自己的排程與主題，但沒有 `report_result`、`delegate_task`、`request_information`——走不完「委派→做事→回報」。
-- `minimal`：窄小的發送者——回覆、轉交、查送達、讀決議、下載附件、看 emoji／貼圖列表。
+- `worker`：預設值。負責做事，走得完「委派→做事→回報」。
+- `standard`：讀取範圍廣，也有自己的排程與主題，但沒有 `delegate_task`、`request_information`——走不完「委派→做事→回報」。它有 `report_result`，所以能回答 Hub 提問（M-4114）。
+- `minimal`：窄小的發送者——回覆、轉交、查送達、讀決議、下載附件、看 emoji／貼圖列表，以及回答 Hub 提問（`report_result`）。它沒有 Hub 政策工具：分享出去的 `minimal` agent 第一個 Hub 提問在等分享政策時，由擁有者在「需要你」裡選。
+- 每種工具組都能回答 Hub 提問：`src/tool-permissions.ts` 的 `HUB_ANSWER_TOOLS` 在每一種裡面。
 - 程式碼：`src/tool-permissions.ts:30-155`。
 - 相關決議與議題：#804。
 

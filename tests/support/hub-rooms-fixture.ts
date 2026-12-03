@@ -357,7 +357,9 @@ export function createHubRoomsFixture({ now = () => minutes(120), csrf = "fixtur
       }
       if (sub === "read" && method === "POST") {
         const upTo = req.body?.upTo;
-        if (room.messages.some(x => x.id === upTo)) room.readUpTo = upTo;
+        // M-4116: no upTo reads the whole room (Mark as read from the list).
+        if (upTo === undefined) room.readUpTo = room.messages.at(-1)?.id ?? room.readUpTo;
+        else if (room.messages.some(x => x.id === upTo)) room.readUpTo = upTo;
         emit("unread.changed", { roomId: room.id, unread: unread(room).length });
         return { status: 200, body: { unread: unread(room).length } };
       }

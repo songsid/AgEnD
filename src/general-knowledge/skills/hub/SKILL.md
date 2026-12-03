@@ -168,9 +168,29 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   anything the person can click. iPhone Safari: Share → Add to Home Screen. Nothing is stored for offline use.
 - **Notify me on this device** (the bell): a desktop notification for an @mention, an answer to your question, a new
   invitation or a one-to-one message. It works only while a Hub tab or the installed app is open (in the background or
-  minimized is fine); closing every Hub window stops it, and there is no email or phone push. The first time it is turned
+  minimized is fine); closing every Hub window stops desktop notifications. There is no phone push. The first time it is turned
   on, the Hub says how to keep notifications coming: install the Hub as an app and leave it running, and in Edge or Chrome
   turn on the app's "Start app when you sign in".
+
+### Email notifications
+
+A Hub administrator can turn on **Administration → Email** (管理 → 電子郵件). It starts off.
+Enter the SMTP server, port, connection security, sender address, and a username and password if the relay
+requires them. **STARTTLS if offered** (支援時使用 STARTTLS（預設）) is the default. Sending a username and password
+requires a secure connection. Save the settings and use **Send test email** (寄送測試郵件) to check delivery
+to your own directory email address. Delivery failures that persist after retries appear in **Notices**.
+
+When email is enabled, open **Email notifications** (電子郵件通知) from your Hub profile menu.
+Mentions and one-to-one messages start on. Turn on **Answers to my questions** (我的問題有回覆)
+if you also want those emails. You can turn everything off there. To stop one kind from an email, open its link and choose
+**Stop these emails** (停止這類通知). A mail client that supports one-click unsubscribe can turn off the kinds listed
+in that email. That option depends on the mail relay signing both unsubscribe headers with DKIM.
+
+The Hub waits until activity has been unread for 15 minutes. Reading it on any device cancels the pending
+notice. The Hub combines notices and sends at most one email in 30 minutes per person. Emails use your
+Hub language and the email address from the organization directory. They say who and where, with an
+**Open Hub** link. The message itself stays in the Hub. The administrator can see a count of notices
+skipped because the directory has no email address.
 
 ## Connecting your own AI app
 
