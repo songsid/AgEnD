@@ -326,9 +326,16 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
   // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
   let liveTick = 0;
-  // M-4127 (Prism #4776): each change to the room's detail (room.changed: a 1:1 agent's presence; presence.changed; a read
-  // applied). A catch-up's detail read applies only if none came while it was out: that one is newer.
-  let detailTick = 0;
+  // M-4127 (Prism #4776): the room's detail is read in request order. An answer applies only when no later read applied
+  // already, and no live change to the detail (room.changed: a 1:1 agent's presence; presence.changed) came after it was
+  // asked: those are newer. Before any detail, the first answer applies whatever raced it.
+  let detailEvent = 0, detailAsked = 0, detailApplied = 0;
+  const askDetail = () => {
+    const req = ++detailAsked, since = detailEvent;
+    return Promise.resolve().then(() => client.room(roomId)).catch(() => null).then((d) => ({ d,
+      /** Applies it if it is still the newest: true when applied. */
+      take: () => { if (!st.live || !d?.ok || req <= detailApplied || (since !== detailEvent && st.detail)) return false; detailApplied = req; st.detail = d; return true; } }));
+  };
   const rowAt = new Map();
   const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
   // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
@@ -356,12 +363,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
     if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
-  const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) { st.detail = d; detailTick++; } else if (!st.detail) st.error = d.code || "failed"; };
+  const readDetail = async () => { const a = await askDetail(); if (!st.live) return; if (a.d?.ok) a.take(); else if (!st.detail) st.error = a.d?.code || "failed"; };
   async function refresh() {
     const since = liveTick;
-    const [d, page] = await Promise.all([client.room(roomId), client.roomMessages(roomId, { limit: 50 })]);
+    const [asked, page] = await Promise.all([askDetail(), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
-    if (d.ok) { st.detail = d; detailTick++; } else st.error = d.code || "failed";
+    const d = asked.d || { ok: false };
+    if (d.ok) asked.take(); else st.error = d.code || "failed";
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.error = null;
@@ -389,8 +397,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const since = liveTick;
         const before = new Set(st.messages.map((m) => m.id));
         const held = new Set(st.messages.filter((m) => !m.id.startsWith("local:")).map((m) => m.id));
-        // M-4127: the detail too — a presence change missed while away (working → idle) is not kept on screen.
-        const detailSince = detailTick, detailRead = Promise.resolve().then(() => client.room(roomId)).catch(() => null);
+        // M-4127: the detail too — a presence change missed while away (working → idle) is not kept on screen. On its own:
+        // it never holds the recovered messages back, and a failed message read doesn't drop it (Prism #4776).
+        void askDetail().then((a) => { if (a.take()) changed(); });
         let page = await client.roomMessages(roomId, { limit: 50 });
         if (!st.live || !page.ok) return;
         let fresh = page.messages || [], more = page.more === true;
@@ -420,8 +429,6 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
         if (!held.size) st.more = more; else if (!joined) st.more = true;
         changed();
-        // The detail on its own (Prism #4776): never holds the recovered messages back.
-        void detailRead.then((d) => { if (st.live && d?.ok && detailTick === detailSince) { st.detail = d; detailTick++; changed(); } });
       } while (catchAgain && st.live);
     })().finally(() => { catching = null; });
     return catching;
@@ -444,11 +451,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
-    "presence.changed": on((d) => { detailTick++; const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
+    "presence.changed": on((d) => { detailEvent++; const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
       for (const k of ["presenceNote", "presenceReason"]) { if (d[k]) m[k] = d[k]; else delete m[k]; } } }),
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
-    "room.changed": on((d) => { detailTick++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
+    "room.changed": on((d) => { detailEvent++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
     // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
     reconnected: () => { void catchUp(); },
   }) : () => {};

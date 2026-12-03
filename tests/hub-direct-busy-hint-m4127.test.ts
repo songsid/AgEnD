@@ -119,13 +119,13 @@ describe("M-4127: the room store follows the agent's reported state", () => {
    * the next room GETs wait until `release()`, answered with the state as it was when asked. */
   function fakeClient(agentState: { presence: string; reported?: boolean }) {
     const handlers: any[] = [], held: Array<() => void> = [];
-    let messages: any[] = busy(), holding = false, holdOne = false;
+    let messages: any[] = busy(), holding = false, holdOne = false, pageFails = false;
     const room = () => ({ id: "r", kind: "direct", name: "Notes", agent: { exposureId: "notes", name: "Notes", owner: { name: "Owner" }, ...agentState } });
     const client = {
       room: async () => { const answer = { ok: true, room: room(), me: { id: "me" }, members: [] };
         if (holdOne) { holdOne = false; return new Promise((done) => held.push(() => done(answer))); }
         return holding ? new Promise((done) => held.push(() => done(answer))) : answer; },
-      roomMessages: async () => ({ ok: true, messages, more: false }),
+      roomMessages: async () => (pageFails ? { ok: false, code: "failed" } : { ok: true, messages, more: false }),
       roomPins: async () => ({ ok: true, pins: [] }),
       markRoomRead: async () => ({ ok: true }),
       subscribeRooms: (h: any) => { handlers.push(h); return () => {}; },
@@ -135,7 +135,7 @@ describe("M-4127: the room store follows the agent's reported state", () => {
       set: (next: typeof agentState) => { agentState = next; push("room.changed", { roomId: "r", room: room() }); },
       /** The agent's state changes while the stream is away: no event reaches the page. */
       missed: (next: typeof agentState) => { agentState = next; },
-      hold: () => { holding = true; }, holdNext: () => { holdOne = true; }, release: () => { holding = false; held.splice(0).forEach((go) => go()); }, held: () => held.length,
+      hold: () => { holding = true; }, holdNext: () => { holdOne = true; }, failPages: () => { pageFails = true; }, release: () => { holding = false; held.splice(0).forEach((go) => go()); }, held: () => held.length,
       /** What the Hub's page holds now (changed while the stream was away: no event reaches the page). */
       page: (next: any[]) => { messages = next; },
       deliver: () => { messages = messages.map((m) => (m.id === "q" ? ask("q", "delivered") : m)); push("message.updated", { roomId: "r", message: ask("q", "delivered") }); } };
@@ -249,6 +249,38 @@ describe("M-4127: the room store follows the agent's reported state", () => {
     fx.release();
     await new Promise((r) => setTimeout(r, 30));
     expect(hints(store.messages()), "the newer read stands").toHaveLength(1);
+    store.stop?.();
+  });
+
+  it("two catch-ups' detail reads answered in request order: the later one (idle) stands (Prism #4776)", async () => {
+    const { createRoomStore } = await load();
+    const fx = fakeClient({ presence: "working", reported: true });
+    const store = createRoomStore("r", { client: fx.client, meId: "me" });
+    await until(() => store.loaded());
+    fx.hold();
+    fx.push("reconnected");                                                   // asked while working
+    await until(() => fx.held() === 1);
+    await new Promise((r) => setTimeout(r, 10));                              // its page read is done: the next is a new catch-up
+    fx.missed({ presence: "idle", reported: true });
+    fx.push("reconnected");                                                   // asked once idle
+    await until(() => fx.held() === 2);
+    fx.release();                                                             // answered in the order asked
+    await until(() => hints(store.messages()).length === 0);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hints(store.messages())).toHaveLength(0);
+    store.stop?.();
+  });
+
+  it("a catch-up whose message read fails still applies its detail read (idle: no hint) (Prism #4776)", async () => {
+    const { createRoomStore } = await load();
+    const fx = fakeClient({ presence: "working", reported: true });
+    const store = createRoomStore("r", { client: fx.client, meId: "me" });
+    await until(() => store.loaded());
+    expect(hints(store.messages())).toHaveLength(1);
+    fx.missed({ presence: "idle", reported: true });
+    fx.failPages();
+    fx.push("reconnected");
+    await until(() => hints(store.messages()).length === 0);
     store.stop?.();
   });
 
