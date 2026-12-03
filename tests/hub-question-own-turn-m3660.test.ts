@@ -145,6 +145,81 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     expect(events).toEqual([`hub_question_input:${cid}`, "write:hub:idle"]);
   });
 
+  it.each(["current", "revoked", "replaced"])("waits for the input's durable window and checks its owner again (%s)", async mode => {
+    const { d, events, hub, failures, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`;
+    const text = "A Hub question";
+    let ready!: (permit: () => boolean) => void;
+    const pending = new Promise<() => boolean>(resolve => { ready = resolve; });
+    const admit = vi.fn(() => pending);
+    d.registerHubContactAdmission(cid, text, admit);
+    setQuiet(true);
+    d.handleFleetMessage({ type: "fleet_inbound", content: text, meta: hub(cid), hub_contact_input: true }, () => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(admit).toHaveBeenCalledOnce();
+    expect(events).toEqual([]);
+    if (mode === "replaced") d.launchFenceEpoch++;
+    ready(() => mode !== "revoked");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(events).toEqual(mode === "current" ? [`hub_question_input:${cid}`, "write:hub:idle"] : []);
+    expect(failures).toEqual(mode === "current" ? [] : [cid]);
+  });
+
+  it("refuses to paste if the contact window cannot be made durable", async () => {
+    const { d, events, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`, text = "A Hub question";
+    d.registerHubContactAdmission(cid, text, async () => { throw Error("injected fsync failure"); });
+    setQuiet(true);
+    d.handleFleetMessage({ type: "fleet_inbound", content: text, meta: hub(cid), hub_contact_input: true }, () => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(events).toEqual([]);
+    expect(d.reportCrossInstanceDeliveryFailure).toHaveBeenCalledWith(expect.objectContaining({ correlation_id: cid }),
+      expect.objectContaining({ phase: "hub-contact", proof: "persistence-unconfirmed" }));
+  });
+
+  it("rechecks the admitted window after the last pane probe", async () => {
+    const { d, events, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`, text = "A Hub question";
+    let current = true;
+    d.registerHubContactAdmission(cid, text, async () => () => current);
+    d.clearRestoredInputDraft.mockImplementation(async () => {
+      await Promise.resolve(); current = false; return "clear";
+    });
+    const write = d.writeMessageToPane.getMockImplementation();
+    d.writeMessageToPane.mockImplementation(async (...args: unknown[]) => {
+      if (!(args[8] as () => boolean)()) return false;
+      return write(...args);
+    });
+    setQuiet(true);
+    d.handleFleetMessage({ type: "fleet_inbound", content: text, meta: hub(cid), hub_contact_input: true }, () => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(d.clearRestoredInputDraft).toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it("refuses a different body with the same contact correlation", async () => {
+    const { d, events, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`, admit = vi.fn(async () => () => true);
+    d.registerHubContactAdmission(cid, "A Hub question", admit);
+    setQuiet(true);
+    d.handleFleetMessage({ type: "fleet_inbound", content: "A different Hub question", meta: hub(cid), hub_contact_input: true }, () => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(admit).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    expect(d.reportCrossInstanceDeliveryFailure).toHaveBeenCalledWith(expect.objectContaining({ correlation_id: cid }),
+      expect.objectContaining({ phase: "hub-contact", proof: "unowned-input" }));
+  });
+
+  it.each(["clearPendingDeliveries", "fenceDeliveryWritesForStop", "freezeRuntimeMonitors"] as const)
+    ("retires unclaimed window admissions on %s", method => {
+      const { d } = rig();
+      const cid = `hub-${randomUUID()}`;
+      d.registerHubContactAdmission(cid, "A Hub question", async () => () => true);
+      expect(d.hubContactAdmissions.has(cid)).toBe(true);
+      d[method]();
+      expect(d.hubContactAdmissions.has(cid)).toBe(false);
+    });
+
   it("while the Hub answer turn runs, other deliveries wait for it; the next write ends that turn first", async () => {
     const { d, events, hub, human, setQuiet } = rig();
     setQuiet(true);
