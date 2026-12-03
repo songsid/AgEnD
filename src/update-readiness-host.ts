@@ -13,6 +13,7 @@
  */
 import { join, resolve } from "node:path";
 import type { PreflightCheck } from "./update-readiness.js";
+import { serviceDefinitionAgendHome, systemdWords } from "./service-installer.js";
 
 export interface HostDeps {
   platform: NodeJS.Platform;
@@ -130,15 +131,18 @@ async function services(d: HostDeps): Promise<Array<{ name: string; package: str
         if (!file.endsWith(".service")) continue;
         const text = await d.readText(join(dir, file));
         if (!text || !/agend/i.test(text)) continue;
+        // M-4012: split as systemd does. Our installer quotes every program word (`"/usr/bin/node" "/…/cli.js"`), so a
+        // whitespace split left each word starting with a quote and a stopped unit of ours was never matched.
         const exec = /^\s*ExecStart\s*=\s*(.+)$/m.exec(text)?.[1] ?? "";
         let pkg: string | null = null;
-        for (const token of exec.replace(/^[-@+!:]+/, "").split(/\s+/)) {
+        for (const token of systemdWords(exec.replace(/^[-@+!:]+/, ""))) {
           if (!token.startsWith("/")) continue;
           const found = await packageOf(d, token);
           if (found) { pkg = found.dir; break; }
         }
         if (!pkg) continue;                                                // not an AgEnD fleet's unit
-        const envHome = /AGEND_HOME=([^\s"]+)/.exec(text)?.[1] ?? null;
+        // The installer's own quoted line, read back exactly (a home with a space or `%` in it); else the plain form.
+        const envHome = serviceDefinitionAgendHome(text) ?? /AGEND_HOME=([^\s"]+)/.exec(text)?.[1] ?? null;
         const user = /^\s*User\s*=\s*(\S+)/m.exec(text)?.[1] ?? null;
         const home = envHome ?? (!system ? defaultHome : user === d.user ? defaultHome : user === null && d.uid === 0 ? defaultHome : null);
         out.push({ name: file, package: pkg, home });

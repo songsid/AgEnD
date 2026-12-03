@@ -153,7 +153,8 @@ export class TurnReplyGuard {
     if (!this.active || this.active.cancelledByUser) {
       const carried = this.pendingActivityAt >= ingressAt ? this.pendingActivityAt : 0;
       this.pendingActivityAt = 0;
-      const pending = this.pendingTool && this.pendingTool.at >= ingressAt ? this.pendingTool : null;
+      // Generic pre-arm tools have no Hub message/cid proof. Exact Hub ACKs have their own private route record.
+      const pending = !target.hubRoute && this.pendingTool && this.pendingTool.at >= ingressAt ? this.pendingTool : null;
       this.pendingTool = null;
       this.active = {
         generation: ++this.generation,
@@ -242,6 +243,7 @@ export class TurnReplyGuard {
     if (!token) return;
     const active = this.active;
     if (token.generation === PRE_ARM_GENERATION) {
+      if(active?.target.hubRoute)return;
       if (active && !active.cancelledByUser) {
         this.applySettle(active, token, delivered, active.latestObligation);
         return;

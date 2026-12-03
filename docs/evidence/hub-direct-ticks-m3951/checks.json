@@ -1,0 +1,152 @@
+{
+  "source": "808f10ca175f681f314e9d95ef7ab4d40353f1f6",
+  "baseline": false,
+  "cases": [
+    {
+      "tag": "desk-light-en",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3114
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "desk-dark-zh-TW",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3097
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "phone-light-zh-TW",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3070
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "phone-dark-en",
+      "steps": {
+        "sending": {
+          "mark": "tick-queued",
+          "box": "",
+          "drawn": true
+        },
+        "queued": {
+          "mark": "tick-queued"
+        },
+        "delivered": {
+          "mark": "tick-processing"
+        },
+        "working": {
+          "mark": "tick-delivered",
+          "workBar": true,
+          "ms": 3056
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
+        }
+      },
+      "ok": true
+    }
+  ],
+  "pageErrors": [],
+  "foreign": []
+}

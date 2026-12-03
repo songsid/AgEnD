@@ -1,0 +1,146 @@
+{
+  "base": "ce1ecddd7575d81764b2667db9eb65aac4f34a24",
+  "tests": [
+    {
+      "files": 8,
+      "passed": 203,
+      "command": "vitest run tests/hub-receipt-codec-m3949.test.ts tests/hub-mid-session-receipts-m3949.test.ts tests/hub-representative.test.ts tests/hub-reply-guard-m3938.test.ts tests/hub-member-reconciliation.test.ts tests/hub-welcome-cap-overflow-m3940.test.ts tests/reply-drop-guard.test.ts tests/hub-compose-member.test.ts --maxWorkers=2"
+    },
+    {
+      "files": 1,
+      "passed": 1,
+      "command": "vitest run tests/hub-no-reply-http-m3949.test.ts --maxWorkers=2"
+    },
+    {
+      "files": 1,
+      "passed": 12,
+      "command": "vitest run tests/hub-receipt-codec-m3949.test.ts --maxWorkers=2",
+      "overlaps_first_run": true,
+      "purpose": "Final stronger old-decoder assertion; production bytes unchanged."
+    }
+  ],
+  "typecheck": {
+    "compiler": "project-native TypeScript 7.0.2",
+    "includes": "src plus nine selected test files",
+    "exit": 0
+  },
+  "base_assertion_reds": [
+    {
+      "control": "wire terminal receipt ACK",
+      "failed": 1
+    },
+    {
+      "control": "generic reply settlement before/after Hub arm",
+      "failed": 2
+    },
+    {
+      "control": "timed recovery with early ordinary reply",
+      "failed": 1,
+      "related_to_previous": true
+    }
+  ],
+  "isolated_runs": [
+    {
+      "name": "baseline-guard-timing",
+      "path": "src/turn-reply-guard.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-reply-guard-m3938.test.ts",
+      "pattern": "M3949 early ordinary replies leave",
+      "candidateSha256": "6bea74dd79bdcebbede66f0667b06988cb156f77d208601a483f2f4d61d84097",
+      "restored": true
+    },
+    {
+      "name": "mutant-pre-arm-carry",
+      "path": "src/turn-reply-guard.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-reply-guard-m3938.test.ts",
+      "pattern": "M3949.*before-arm",
+      "candidateSha256": "6bea74dd79bdcebbede66f0667b06988cb156f77d208601a483f2f4d61d84097",
+      "restored": true
+    },
+    {
+      "name": "mutant-late-pre-arm-settle",
+      "path": "src/turn-reply-guard.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-reply-guard-m3938.test.ts",
+      "pattern": "M3949.*after-arm",
+      "candidateSha256": "6bea74dd79bdcebbede66f0667b06988cb156f77d208601a483f2f4d61d84097",
+      "restored": true
+    },
+    {
+      "name": "mutant-receipt-schema",
+      "path": "src/hub/protocol.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-representative.test.ts",
+      "pattern": "M3949 a no-reply receipt crosses",
+      "candidateSha256": "8e2c6d0d9b37a42328ed117ad241b8387c5d6a17a453e14a29f44c8968f3bae1",
+      "restored": true
+    },
+    {
+      "name": "mutant-reconnect-decoration",
+      "path": "src/hub/member-reconciliation.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-representative.test.ts",
+      "pattern": "M3949.*stuck terminal.*supported=true",
+      "candidateSha256": "a0165bb911113e8211e5379117fcbe88ca31e186ab5073719ee06ff00d62c7cb",
+      "restored": true
+    },
+    {
+      "name": "mutant-legacy-reason-leak",
+      "path": "src/hub/receipt-reason.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-receipt-codec-m3949.test.ts",
+      "pattern": "M3949 stored receipts.*false",
+      "candidateSha256": "f8c3495da7329b6ec269ff5c7ff85e23c26abdeeddaa27182f45c57a28033694",
+      "restored": true
+    },
+    {
+      "name": "mutant-encoder-error-mask",
+      "path": "src/hub/client.ts",
+      "exit": 1,
+      "assertion_red": true,
+      "suite": "tests/hub-mid-session-receipts-m3949.test.ts",
+      "pattern": "M3949 an invalid local frame",
+      "candidateSha256": "883d3d6e487e76b834a9a8309a3df6457b26e6deb02ea37d5f5cc8cd06076866",
+      "restored": true
+    }
+  ],
+  "safety_note": "Retained safety controls pass on both source shapes and are not baseline reversals. Every isolated mutant restored exact source bytes.",
+  "initialValidationHead": "074f4983361f9508893b075c5b11656c79bc39d7",
+  "ciFollowup": {
+    "failedRun": 46349105149,
+    "failedTestJob": 141618926106,
+    "aggregateBuildJob": 141621526146,
+    "realTestFailure": "hub-company-join-recovery.test.ts:61 offline instead of online",
+    "assertionRedControls": [
+      "unchanged company-join reconstruction",
+      "new minimal-member welcome encoding"
+    ],
+    "fixedValidation": {
+      "files": 4,
+      "passed": 50,
+      "command": "vitest run tests/hub-company-join-recovery.test.ts tests/hub-welcome-cap-overflow-m3940.test.ts tests/hub-protocol.test.ts tests/hub-receipt-codec-m3949.test.ts --maxWorkers=2",
+      "overlapEarlierTests": true,
+      "cases": [
+        "minimal receipt-capable member without Fleet updates: welcome >16 encodes",
+        "old-shape member: legacy 16-name guard retained",
+        "unchanged company-join reconstruction online twice"
+      ]
+    },
+    "isolatedMutant": {
+      "name": "legacy-welcome-limit-restored",
+      "exit": 1,
+      "assertion_red": true,
+      "source_restored": true,
+      "sha256": "e93977210013da6db3d791d4fe3845abf58497f9759058d8b342febaacd15b88",
+      "testedSourceHead": "192a11eab25443bbc7946d4d7df246723bbcbb4d"
+    },
+    "typecheckExit": 0
+  }
+}

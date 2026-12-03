@@ -403,3 +403,25 @@ describe("the reaper does not take the caller down with it", () => {
     chmodSync(leasePath(dir), 0o600);
   });
 });
+
+// M-4078: the setup host parsed the request target with no catch, so "//" threw out of its synchronous listener.
+describe("M-4078: an unparseable request target", () => {
+  async function raw(port: number, target: string): Promise<string> {
+    const { connect } = await import("node:net");
+    return new Promise((resolve, reject) => {
+      const socket = connect({ host: "127.0.0.1", port }, () => socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+      let text = ""; socket.setEncoding("utf8"); socket.on("data", c => { text += c; }); socket.on("end", () => resolve(text)); socket.on("error", reject);
+      socket.setTimeout(5000, () => { socket.destroy(); reject(Error("no answer for " + target)); });
+    });
+  }
+  it("gets 400 for //, //a:b and http://[x, and the setup page still answers", async () => {
+    const fatal: unknown[] = [], onFatal = (e: unknown) => { fatal.push(e); };
+    process.on("uncaughtException", onFatal);
+    try {
+      const { port, path } = await startHost();
+      for (const target of ["//", "//a:b", "http://[x"]) expect((await raw(port, target)).split("\r\n")[0], target).toBe("HTTP/1.1 400 Bad Request");
+      expect((await call(port, "GET", path)).status).not.toBe(400);
+      expect(fatal).toEqual([]);
+    } finally { process.off("uncaughtException", onFatal); }
+  });
+});

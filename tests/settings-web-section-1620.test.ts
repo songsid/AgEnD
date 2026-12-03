@@ -281,7 +281,7 @@ describe("#2907 review (5): the Test connection uses a typed token only while it
 describe("#2307 fixed public link settings and write-only token", () => {
   it.each([
     ["en", "Set token", "Paste only the long string that starts with eyJ."],
-    ["zh-TW", "設定 token", "請只貼上以 eyJ 開頭的長字串。"],
+    ["zh-TW", "設定權杖", "請只貼上以 eyJ 開頭的長字串。"],
   ])("shows a safe localized token-format hint and permits retry (%s)", async (language, label, hint) => {
     const { setLang } = await import("/assets/app-i18n.js");
     setLang(language);

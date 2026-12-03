@@ -1,3 +1,4 @@
+import { sharingWaitReason, expiredSharingWait } from "../sharing-wait-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import {roomDeliveryAsker} from "./asker-identity.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,ROOM_ASKER_FRESH_MS,ROOM_ASKER_RETENTION_MS} from "../room-asker-identity-model.js";
@@ -48,9 +49,9 @@ const reactionAnswered = (d: Delivery) => d.state === "answered" && d.reason_cod
  * A delivery's state as members see it (a message's progress, the room office's "answering"): one that finished without an
  * answer is expired; a personal agent's queued one its job is working on is sent.
  */
-const SEEN_PERSONAL = "CASE WHEN d.reason_code='finished-without-answer' AND d.state IN ('queued','sent') THEN 'expired' WHEN d.state='queued' AND j.state='working' THEN 'sent' ELSE d.state END";
+const SEEN_PERSONAL = "CASE WHEN d.state='sent' AND d.reason_code IN ('sharing-policy-wait','sharing-owner-decision') THEN 'queued' WHEN d.reason_code='finished-without-answer' AND d.state IN ('queued','sent') THEN 'expired' WHEN d.state='queued' AND j.state='working' THEN 'sent' ELSE d.state END";
 const FROM_PERSONAL = "hub_room_deliveries d LEFT JOIN hub_personal_jobs j ON j.room_delivery_id=d.id";
-const SEEN_FLEET = "CASE WHEN reason_code='finished-without-answer' AND state IN ('queued','sent') THEN 'expired' ELSE state END";
+const SEEN_FLEET = "CASE WHEN state='sent' AND reason_code IN ('sharing-policy-wait','sharing-owner-decision') THEN 'queued' WHEN reason_code='finished-without-answer' AND state IN ('queued','sent') THEN 'expired' ELSE state END";
 export class HubRoomAgents {
   private links = new Map<string, HubLinkContext>();
   private states = new Map<string, { link: HubLinkContext; value: HubAgentState }>();
@@ -309,6 +310,20 @@ export class HubRoomAgents {
       if (row && row.state === "retired") this.update(row);
     }
   }
+  policyWait(body: import("../sharing-wait-model.js").HubSharingWait, link: HubLinkContext): void {
+    const delivery = this.core.atomic(db => {
+      if (!link.current()) return;
+      const d = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=? AND exposure_id=? AND fleet_id=? AND sent_epoch=? AND state='sent'")
+        .get(body.messageId, body.exposureId, link.fleetId, link.linkEpoch) as Delivery | undefined;
+      if (!d || this.core.now() >= d.expires_at) return;
+      const reason = sharingWaitReason(body);
+      if (body.waiting ? d.reason_code !== null && !(d.reason_code === "sharing-policy-wait" && reason === "sharing-owner-decision")
+          : d.reason_code !== reason) return;
+      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? reason : null, d.id);
+      return d;
+    });
+    if (delivery) this.update(delivery);
+  }
   private update(d: Delivery, added = false): void {
     const data = this.core.atomic(db => {
       const reply = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(d.reply_id) as RoomPostRow;
@@ -332,7 +347,7 @@ export class HubRoomAgents {
         const exposure = readExposure(db, d.exposure_id);
         const publicationChanged = !expired && exposure && exposure.revision > d.exposure_revision
           && this.valid(db, { ...d, exposure_revision: exposure.revision });
-        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
+        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", expired && expiredSharingWait(d.reason_code) ? expiredSharingWait(d.reason_code) : lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
         db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(d.reply_id); return true;
       });
     });

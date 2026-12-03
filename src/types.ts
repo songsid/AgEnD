@@ -362,6 +362,12 @@ export interface FleetDefaults extends Partial<InstanceConfig> {
      * true; `false` sends none of it. Read at each write.
      */
     person_news?: boolean;
+    /**
+     * The person confirms every main task an agent opens, as they do the ones they open themselves: when its last sub task is
+     * done it goes to review and waits for them (Tasks › Waiting for you) instead of finishing by itself. Off by default (an
+     * agent's main task needs nobody's confirmation); read when a main task is opened, so a change applies to the next one.
+     */
+    person_confirms_main?: boolean;
   };
   webhooks?: WebhookConfig[];
 }

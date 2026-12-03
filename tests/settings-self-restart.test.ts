@@ -18,6 +18,7 @@ import {
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 
 const dirs: string[] = [];
+const fleets: FleetManager[] = [];
 
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "agend-self-restart-"));
@@ -25,7 +26,12 @@ function tempDir(): string {
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // finishStartup may queue a notice sweep; retire its async writer before
+  // removing the owned scratch home, without starting or stopping a fleet.
+  for (const fm of fleets.splice(0)) {
+    await (fm as unknown as { parkedNoticesStore: { dispose(): Promise<void> } | null }).parkedNoticesStore?.dispose();
+  }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
@@ -136,6 +142,7 @@ function fleetWith(dir: string, lines: string[]): { fm: FleetManager; configPath
   const configPath = join(dir, "fleet.yaml");
   writeFileSync(configPath, lines.join("\n"));
   const fm = new FleetManager(dir);
+  fleets.push(fm);
   fm.loadConfig(configPath);
   (fm as unknown as { startupComplete: boolean }).startupComplete = true;
   return { fm, configPath };

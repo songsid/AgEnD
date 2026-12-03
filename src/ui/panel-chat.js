@@ -33,7 +33,7 @@ import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { recordEdit } from "/assets/text-undo.js";
 import { toast } from "/assets/ui-toast.js";
-import { openUpdateDialog } from "/assets/app-update.js";
+import { openUpdateCard } from "/assets/app-update.js";
 // cc3ce4fe: registered here, not in the shared chat strings, so a newer panel never shows a bare key on an older page.
 register("nativecli", {
   en: { unverified:"Not yet verified", unverifiedHint:"{0} {1}: AgEnD has not tested this version in Windows panes yet. It still runs; any screen AgEnD does not recognise stops and waits for you in Needs you." },
@@ -1417,7 +1417,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
-  // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest) and it opens the app's Update dialog.
+  // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
   const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
   const pick = palette && palette.length ? palette[Math.min(sel, palette.length - 1)] : null;
   useEffect(() => { if (focused && input.current) input.current.focus(); }, [name]);
@@ -1427,7 +1427,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // number in, Esc closes the list, the arrow keys choose. The caret is read from the box as the page draws (a key that only
   // moves it redraws: the box's keyup and click, below). Not for a guest (no board), a command line, or an IME still composing.
   const [refSel, setRefSel] = useState(0);
-  const [refItems, setRefItems] = useState([]);
+  const [refResult, setRefResult] = useState(null);
   const [refClosed, setRefClosed] = useState(null);    // the draft the list was closed on (Esc); it opens again on change
   const refCaret = useRef(null);                       // where the caret goes once a chosen number is in the box
   const box = input.current;
@@ -1435,12 +1435,13 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const caret = refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === "number" ? box.selectionStart : value.length;
   const refAt = taskRefIndex && !guest && !bindings.composing ? taskRefAt(value, caret) : null;
   const refKey = refAt ? `${refAt.start}:${refAt.query}` : "";
+  const refItems = refResult?.key === refKey ? refResult.items : [];
   const refOpen = !!refAt && refClosed !== value && refItems.length > 0;
   const refPick = Math.min(refSel, Math.max(refItems.length - 1, 0));
   useEffect(() => {
-    if (!refAt) { setRefItems((x) => (x.length ? [] : x)); return undefined; }
+    if (!refAt) { setRefResult(null); return undefined; }
     let live = true;
-    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefItems(items); setRefSel(0); } }); }, refAt.query ? 120 : 0);
+    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefResult({ key: refKey, items }); setRefSel(0); } }); }, refAt.query ? 120 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [refKey]);
   useEffect(() => {
@@ -1476,7 +1477,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const complete = (c) => { recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
   const submit = () => {
     // M-2738 (D3): AgEnD's own Update, whatever the agent's runtime can take (it never reaches the agent).
-    if (!guest && !files.length && isUpdateLine(value)) { setValue(""); openUpdateDialog(); return; }
+    if (!guest && !files.length && isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }
     if (sendingBlocked) return;
     if (!attachmentsSupported && files.length) { toast(t("chat.runtimeNoAttachments"),false); return; }
     if (!commandsSupported && parseCommandLine(value)) { toast(t("chat.runtimeNoCommands"),false); return; }

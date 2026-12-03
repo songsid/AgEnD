@@ -1,3 +1,4 @@
+import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
 import {requestHubQuestionMatches} from "../request-hub-output.js";
 import {freezeHubRequestSnapshot,type HubRequestSnapshotV1} from "../request-hub-context.js";
 import type { HubHeldCloseOutcome } from "./question-close-model.js";
@@ -18,8 +19,10 @@ import { canonicalArguments, messageContentDigest, personKeyString, sha256 } fro
 import { HubFileRefusal, type HubMemberFiles } from "./member/attachments.js";
 import { questionContextDigest, type HubMemberJournal, type HubRestrictedOutbox } from "./member-journal.js";
 import { answerSchema, questionSchema } from "./protocol.js";
+import { receiptForPeer } from "./receipt-reason.js";
 import { buttonsDigest, prepareHubAnswerButtons } from "./buttons-model.js";
 import { HubProtocolError, plain, validated } from "./validation.js";
+import { SHARING_POLICY_WAIT_MS } from "./member/sharing-policy.js";
 import type { HubAnswer, HubAuthorizationLease, HubAuthorizationRequest, HubQuestion, HubReceipt, HubServerFrame, HubMemberFrame } from "./types.js";
 import type { HubLocalExposure, HubExecutionReadiness } from "./execution/service.js";
 import type { HubExecutionAttentionInput } from "../needs-you.js";
@@ -55,15 +58,17 @@ export function migrateHubRepresentative(db: Database.Database): void {
       exposure_id TEXT NOT NULL, revision INTEGER NOT NULL, consent_id TEXT NOT NULL, agent TEXT NOT NULL, token TEXT NOT NULL,
       state TEXT NOT NULL, cid TEXT UNIQUE, answer TEXT, reason TEXT, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS hub_representative_consents(consent_id TEXT PRIMARY KEY, agent TEXT NOT NULL, token TEXT NOT NULL);`);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('hub_representative_questions') WHERE name='admitted_at'").get())
+    db.exec("ALTER TABLE hub_representative_questions ADD COLUMN admitted_at INTEGER");
 }
-export const HUB_REPRESENTATIVE_MIGRATION = Object.freeze({ component: "s5-representative", version: 1, up: migrateHubRepresentative });
+export const HUB_REPRESENTATIVE_MIGRATION = Object.freeze({ component: "s5-representative", version: 2, up: migrateHubRepresentative });
 
-type State = "queued" | "dispatching" | "input" | "delivered" | "answering" | "answered" | "released" | "held";
+type State = "policy-wait" | "queued" | "dispatching" | "input" | "delivered" | "answering" | "answered" | "released" | "held";
 interface Row {
   source: string; id: string; message_id: string; digest: string; exposure_id: string; revision: number; consent_id: string;
-  agent: string; token: string; state: State; cid: string | null; answer: string | null; reason: string | null; at: number;
+  agent: string; token: string; state: State; cid: string | null; answer: string | null; reason: string | null; at: number; admitted_at: number | null;
 }
-const LIVE: readonly State[] = ["queued", "dispatching", "input", "delivered", "answering"];
+const LIVE: readonly State[] = ["policy-wait", "queued", "dispatching", "input", "delivered", "answering"];
 /** A saved answer whose transmission or acknowledgement failed is held too (visible), never resent. */
 const HOLDABLE: readonly State[] = [...LIVE, "answered"];
 
@@ -80,6 +85,9 @@ export interface HubRepresentativeLink {
 export interface HubRepresentativeDelivery {
   agent: string; correlationId: string; text: string;
   contactLimit?: boolean;
+  /** Identity from the member dispatch journal, never from the question body. */
+  ownerDecisionVersion?: number;
+  sharingConsent?: Readonly<{ exposureId: string; consentId: string }>;
   /** Original question prefix for the existing reply guard reminder, never a routing proof. */
   replyQuestionBeginning?: string;
   /** G: immutable accepted identity only; never a live turn or permission. */
@@ -98,6 +106,7 @@ export interface HubRepresentativeDelivery {
   stillCurrent(): boolean;
 }
 export interface HubRepresentativeOptions {
+  ownerGate?: OwnerQuestionGate;
   hubId?:string;
   db: Database.Database;
   journal: HubMemberJournal;
@@ -112,6 +121,10 @@ export interface HubRepresentativeOptions {
   deliver(input: HubRepresentativeDelivery): Promise<boolean>;
   /** S-244: while an update barrier is up, a queued question stays queued. No begin lease and no input intent. */
   updateHeld?: () => boolean;
+  sharingPolicyMissing?(exposureId: string): boolean;
+  policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt: number): void;
+  endPolicyWait?(messageId: string): void;
+  policyReleased?(messageId: string, exposureId: string): void;
   /** attachments-v1 files: into the agent's inbox for a question, out of the agent's own paths for an answer. */
   files?: HubMemberFiles;
   audit(event: { action: string; result: "completed" | "held" | "denied"; messageId?: string; exposureId?: string; reasonCode?: string }, db: Database.Database): void;
@@ -225,12 +238,15 @@ export class HubRepresentativeExecution {
         if (!local || local.exposure.state !== "published" || local.exposure.revision !== q.identity.exposureRevision || !isAgentTuple(local)) throw new HubProtocolError("denied");
         const token = this.options.agentToken(local.agent);
         if (token === null || this.consentToken(local.consentId) !== token) throw new HubProtocolError("denied");
-        if ((db.prepare("SELECT COUNT(*) AS n FROM hub_representative_questions WHERE state IN ('queued','dispatching','input','delivered','answering')").get() as { n: number }).n >= 4096) {
+        if ((db.prepare("SELECT COUNT(*) AS n FROM hub_representative_questions WHERE state IN ('policy-wait','queued','dispatching','input','delivered','answering')").get() as { n: number }).n >= 4096) {
           throw new HubProtocolError("backpressure");
         }
         const id = randomUUID();
-        db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?)")
-          .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, this.now());
+        const waiting = this.options.sharingPolicyMissing?.(local.exposure.id);
+        const admittedAt = this.now();
+        if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId, admittedAt);
+        db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, waiting ? "policy-wait" : "queued", admittedAt, admittedAt);
         this.options.audit({ action: "representative.queued", result: "completed", messageId: q.identity.messageId, exposureId: local.exposure.id }, db);
         // Delivery starts only after the admission transaction commits (a rolled-back insert leaves no row to find).
         setImmediate(() => this.pump());
@@ -272,7 +288,10 @@ export class HubRepresentativeExecution {
   pump(): void {
     if (this.closed || !this.recovered || !this.options.link() || this.options.updateHeld?.()) return;
     let rows: Row[];
-    try { rows = this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state='queued' ORDER BY at LIMIT 64").all() as Row[]; }
+    try { if (this.options.sharingPolicyMissing) this.refreshPolicyWaits();
+      rows = this.options.db.prepare(this.options.ownerGate
+      ? "SELECT * FROM hub_representative_questions q WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM hub_owner_questions w WHERE w.scope='direct' AND w.message_id=q.message_id AND w.outcome='waiting' AND w.expires_at>?) ORDER BY at LIMIT 64"
+      : "SELECT * FROM hub_representative_questions WHERE state='queued' ORDER BY at LIMIT 64").all(...(this.options.ownerGate ? [this.now()] : [])) as Row[]; }
     catch (err) { this.options.log("warn", "Hub question queue could not be read", { err: String(err) }); return; }
     for (const row of rows) {
       if (this.running.has(row.id) || this.retries.get(row.id)?.timer) continue;   // M-3632: still waiting to ask again
@@ -287,6 +306,37 @@ export class HubRepresentativeExecution {
     }
   }
 
+  private refreshPolicyWaits(): void {
+    for (const row of this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE state='policy-wait' ORDER BY at,rowid").all() as Row[]) {
+      if (!this.currentFor(row)) { this.hold(row, "stale"); continue; }
+      if (this.expirePolicyWait(row.message_id)) continue;
+      if (!this.options.sharingPolicyMissing?.(row.exposure_id)) {
+        this.options.db.transaction(() => {
+          this.setState(row, "queued", ["policy-wait"]);
+          this.options.endPolicyWait?.(row.message_id);
+        }).immediate();
+        this.options.policyReleased?.(row.message_id, row.exposure_id);
+      }
+    }
+  }
+  expirePolicyWait(messageId: string): boolean {
+    const row = this.row("message_id", messageId);
+    if (row?.state !== "policy-wait" || this.now() < (row.admitted_at ?? row.at) + SHARING_POLICY_WAIT_MS) return false;
+    // Raising the journal floor commits independently. A restart before local cleanup repeats only the terminal transition.
+    this.options.journal.failBeforeInput(messageId);
+    this.options.db.transaction(() => {
+      this.setState(row, "released", ["policy-wait"], { reason: "sharing-policy-expired" });
+      this.options.endPolicyWait?.(messageId);
+    }).immediate();
+    this.pushReceipts();
+    return true;
+  }
+  policyDeadline(messageId: string): number | null {
+    const at = this.row("message_id", messageId)?.admitted_at;
+    return at == null ? null : at + SHARING_POLICY_WAIT_MS;
+  }
+  policyWaiting(messageId: string): boolean { return this.row("message_id", messageId)?.state === "policy-wait"; }
+
   /** The row's current state from the database (another path — fence, report — may have moved it). */
   private refresh(row: Row): State {
     const now = this.row("id", row.id);
@@ -297,6 +347,19 @@ export class HubRepresentativeExecution {
   private async dispatch(row: Row): Promise<void> {
     if (this.options.updateHeld?.()) return;
     if (!this.currentFor(row)) { this.hold(row, "stale"); return; }
+    // Retries and recovered rows also enter here. Rebuild a required wait before touching the payload.
+    if (this.options.sharingPolicyMissing?.(row.exposure_id)) {
+      const admittedAt = row.admitted_at;
+      if (admittedAt === null) { this.hold(row, "uncertain"); return; }
+      this.options.db.transaction(() => {
+        if (this.setState(row, "policy-wait", ["queued"]))
+          this.options.policyWait?.(row.message_id, row.exposure_id, row.consent_id, admittedAt);
+      }).immediate();
+      this.expirePolicyWait(row.message_id);
+      return;
+    }
+    const gate = this.options.ownerGate?.inspect({ scope: "direct", agent: row.agent, messageId: row.message_id, consentId: row.consent_id, exposureId: row.exposure_id, deadline: this.policyDeadline(row.message_id) });
+    if (gate?.outcome === "waiting") return;
     const cid = `hub-${randomUUID()}`;
     if (!this.setState(row, "dispatching", ["queued"], { cid })) return;
     const question = this.question(row);
@@ -311,6 +374,11 @@ export class HubRepresentativeExecution {
       destination:{agent:row.agent,exposureId:row.exposure_id,incarnation:sha256(JSON.stringify([row.token,null]))},questionSha256:row.digest});}catch{/* no accepted capture */}
 
     this.options.directRooms?.remember(row.message_id,e.roomId,row.exposure_id,row.token);
+    if (gate && gate.outcome !== "allow") {
+      if (await this.beforeInput(row)) await this.report({ caller: row.agent, correlationId: cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.currentFor(row) });
+      else if (this.refresh(row) === "dispatching" && this.options.updateHeld?.()) this.setState(row, "queued", ["dispatching"], { cid: null });
+      return;
+    }
     // A question's files come whole into the agent's inbox before the hand-off; a failure holds it (never a resend).
     let fileLines: string[] = [];
     if (question.attachments?.length) {
@@ -345,7 +413,7 @@ export class HubRepresentativeExecution {
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
       handed = await this.options.deliver({
-        agent: row.agent, correlationId: cid, text, replyQuestionBeginning: question.text.slice(0,320),
+        agent: row.agent, correlationId: cid, text, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: row.exposure_id, consentId: row.consent_id }, replyQuestionBeginning: question.text.slice(0,320),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         contactLimit: this.options.localExposure(row.exposure_id)?.contactLimit !== false,
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
@@ -537,15 +605,19 @@ export class HubRepresentativeExecution {
         const page = this.options.journal.unackedReceipts({});
         if (!page.receipts.length) return;
         for (const savedReceipt of page.receipts) {
-          const source=this.row("message_id",savedReceipt.messageId);
-          const receipt=savedReceipt.stage==="failed"&&source?.reason==="finished-without-answer"
-            ?{...savedReceipt,reasonCode:"finished-without-answer"}:savedReceipt;
+          const receipt=receiptForPeer(savedReceipt,link.features??new Set(),this.finishedWithoutAnswer(savedReceipt.messageId));
           const reply = await link.exchange({ v: 1, type: "receipt", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: receipt }, "receipt");
           if (reply.type !== "receipt" || canonicalArguments(reply.payload) !== canonicalArguments(receipt)) throw new HubProtocolError("conflict");
           this.options.journal.acknowledge(receipt as HubReceipt);
         }
       }
     }).catch((err: unknown) => this.options.log("info", "Hub receipts wait for the next handshake", { err: String(err) }));
+  }
+
+  /** Durable local outcome only, also used when replaying receipt metadata at the reconnect barrier. */
+  finishedWithoutAnswer(messageId:string):boolean {
+    const row=this.row("message_id",messageId);
+    return row?.reason==="finished-without-answer";
   }
 
   private question(row: Row): HubQuestion {
@@ -561,7 +633,9 @@ export class HubRepresentativeExecution {
   /** A hold always lands (state first); its audit record is attempted and a failure is logged. */
   private hold(row: Row, reason: string): void {
     this.forgetRetry(row.id);
+    const waiting = row.state === "policy-wait";
     if (!this.setState(row, "held", HOLDABLE, { reason })) return;
+    if (waiting) this.options.endPolicyWait?.(row.message_id);
     try { this.auditRequired(row, "representative.held", "held", reason); }
     catch (err) { this.options.log("warn", "Hub audit append failed", { action: "representative.held", err: String(err) }); }
     this.options.attentionChanged();
@@ -622,6 +696,13 @@ export class HubRepresentativeExecution {
   }
   hasOpenQuestion(agent:string):boolean {
     return !this.closed && !!this.options.db.prepare("SELECT 1 FROM hub_representative_questions WHERE agent=? AND state IN ('input','delivered','answering') LIMIT 1").get(agent);
+  }
+  ownerQuestionDetails(id: string) {
+    const row = this.row("message_id", id);
+    if (!row || row.state !== "queued" || !this.currentFor(row)) return null;
+    const question = this.question(row);
+    return { agent: row.agent, exposureId: row.exposure_id, consentId: row.consent_id, text: question.text,
+      asker: this.options.askerName?.(id) ?? personKeyString(question.identity.asker) };
   }
   attentionItems(): HubExecutionAttentionInput[] {
     const rows = this.options.db.prepare(`SELECT * FROM hub_representative_questions WHERE state='held' ORDER BY at DESC LIMIT ${HELD_MAX}`).all() as Row[];

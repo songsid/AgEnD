@@ -53,9 +53,10 @@ it.each(["grant-revoked", "grant-expired", "room-held", "grant-inactive", "asker
 });
 it.each([false, true])("the exact-message reader stays inside the existing bounded backpressure retry: %s", async persistent => {
   const w = await world(), stream = await openedStream(w.a.cookie);
-  const original = HubRoomsService.prototype.readPage; let calls = 0;
-  vi.spyOn(HubRoomsService.prototype, "readPage").mockImplementation(async function (this: HubRoomsService, ...args: Parameters<typeof original>) {
-    if (args[4]?.messageId === w.messageId) { calls++; if (persistent || calls === 1) throw new HubProtocolError("backpressure"); }
+  // M-3955: the stream reads its message outside the polling allowance (readStreamMessage); a directory read can still push back.
+  const original = HubRoomsService.prototype.readStreamMessage; let calls = 0;
+  vi.spyOn(HubRoomsService.prototype, "readStreamMessage").mockImplementation(async function (this: HubRoomsService, ...args: Parameters<typeof original>) {
+    if (args[2] === w.messageId) { calls++; if (persistent || calls === 1) throw new HubProtocolError("backpressure"); }
     return original.apply(this, args);
   });
   try {

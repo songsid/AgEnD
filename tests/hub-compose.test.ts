@@ -5,6 +5,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { request, Server as HttpsServer } from "node:https";
+import { connect as tlsConnect } from "node:tls";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -225,6 +227,33 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
     } finally { db.close(); await service.close(); }
   });
+  it("M-3975: mounts the people index for a directory that can list people: off by default, scoped to the policy's groups, and searches answer from it", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), groupId = randomUUID();
+    (hub.config.hub.directory as Record<string, unknown>).profile = "ad";
+    sealFixtureHub(hub);
+    const reads: unknown[] = [], live = vi.fn(async (q: string) => ({ ok: true as const, people: [{ person: { realm: "corp", objectId: randomUUID() }, login: `live-${q}`, displayName: "Live" }], truncated: false }));
+    const f = factory(hub.home, http.entry, { createDirectory: () => ({ realm: "corp", groupPolicy: "ad-direct-guid", signIn: vi.fn(), close: async () => {},
+      checkEligibility: async () => ({ eligible: true, person: ADMIN }), readPolicyGroups: async () => ({ kind: "unknown" }), searchGrantPeople: live,
+      readIndexPeople: async (scope: unknown) => { reads.push(scope); return { ok: true, missingGroups: 0, people: [{ objectId: "00000000-0000-4000-8000-000000000009", login: "xming", displayName: "TX5-王小明" }] }; } }) });
+    const service = await f.create(hub.config.hub, () => true);
+    const db = new Database(join(hub.home, "hub/hub.sqlite"));
+    try {
+      await service.start();
+      const deps = http.state.deps!, index = deps.peopleIndex!, search = deps.directory.searchGrantPeople!;
+      expect(index.status()).toMatchObject({ enabled: false, state: "off" });
+      expect(await search("RD")).toMatchObject({ people: [{ login: "live-RD" }] });
+      const policy = JSON.parse((db.prepare("SELECT body FROM hub_group_policy").get() as { body: string }).body);
+      Object.assign(policy, { state: "enabled", revision: policy.revision + 1,
+        groups: [{ group: { realm: "corp", objectId: groupId }, dn: "CN=Members,DC=example,DC=test", allow: ["ask_agents"], maxFleets: 0 }] });
+      db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(policy));
+      index.setEnabled(true); expect(await index.refresh()).toMatchObject({ state: "ready", count: 1 });
+      expect(reads).toEqual([{ groups: [{ realm: "corp", objectId: groupId }] }]);
+      expect(deps.directory.searchGrantPeople).toBe(search);
+      expect(await search("王")).toMatchObject({ ok: true, people: [{ login: "xming" }] });
+      expect(live).toHaveBeenCalledTimes(1);
+      expect(statSync(join(hub.home, "hub/people-index.json")).mode & 0o777).toBe(0o600);
+    } finally { db.close(); await service.close(); }
+  });
   it.each(["\uFEFF Dummy-import-秘密\r\n", "Dummy-import-秘密\r\n"])("passes exact imported secret bytes through commit and runtime directory composition (%j)", async password => {
     const sourceHome = mkdtempSync(join(process.cwd(), ".artifacts/hub-secret-source-")); roots.push(sourceHome);
     const source = join(sourceHome, "bind"); writeFileSync(source, password, { mode: 0o600 });
@@ -304,6 +333,70 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       expect(store.read()).toMatchObject({ revocationVersion: 1, fleets: [{ id: fleetId, status: "revoked" }] });
     } finally { refresh.mockRestore(); await service.close(); }
   });
+  it("M-4079: logs member link connected/held/reconnected with the Fleet label, owner login and durations — no keys or names", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
+    http.entry.migrations = [...http.entry.migrations, { component: "m4079-people", version: 1, up: (db) => db.exec("CREATE TABLE hub_people(person TEXT PRIMARY KEY, login_label TEXT NOT NULL, display_name TEXT NOT NULL)") }];
+    const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
+    const service = await f.create(hub.config.hub, () => true);
+    let member: HubServer | undefined;
+    const start = HubServer.prototype.start, spy = vi.spyOn(HubServer.prototype, "start").mockImplementation(function (this: HubServer) { member = this; return start.call(this); });
+    try {
+      await service.start();
+      const { store } = http.state.deps!, fleetId = randomUUID(), owner = { realm: "corp", objectId: randomUUID() };
+      store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "test.fleet", result: "completed" }, state => {
+        state.fleets.push({ id: fleetId, owner, credentialHash: "a".repeat(64), generation: 1, status: "active", label: "Build box" });
+      });
+      const db = new Database(join(hub.home, "hub/hub.sqlite"));
+      db.prepare("INSERT INTO hub_people VALUES(?,?,?)").run(personKeyString(owner), "carol", "Carol Secret-Name"); db.close();
+      const options = (member as unknown as { options: { connected(l: unknown): void; hold(id: string | null, code: string): void } }).options;
+      const link = { fleetId, owner, linkEpoch: 1, features: new Set<string>(), current: () => true };
+      const linkLines = () => logged.filter(([, m]) => m.startsWith("Hub member link"));
+      options.connected(link);
+      options.hold(fleetId, "replaced"); // the old link of a reconnect: no timing taken from the live link
+      options.hold(fleetId, "unavailable");
+      options.connected(link);
+      expect(linkLines().map(([level, m, meta]) => [level, m, Object.keys(meta).sort()])).toEqual([
+        ["info", "Hub member link connected", ["fleet", "fleetId", "owner"]],
+        ["warn", "Hub member link held", ["code", "fleet", "fleetId", "owner"]],
+        ["warn", "Hub member link held", ["code", "fleet", "fleetId", "onlineMs", "owner"]],
+        ["info", "Hub member link reconnected", ["fleet", "fleetId", "offlineMs", "owner"]],
+      ]);
+      expect(linkLines()[2]![2]).toMatchObject({ fleetId, fleet: "Build box", owner: "carol", code: "unavailable" });
+      expect(linkLines()[2]![2].onlineMs).toEqual(expect.any(Number));
+      expect(linkLines()[3]![2].offlineMs).toEqual(expect.any(Number));
+      const text = JSON.stringify(logged);
+      for (const secret of [owner.objectId, "Carol Secret-Name", "a".repeat(64)]) expect(text).not.toContain(secret);
+    } finally { spy.mockRestore(); await service.close(); }
+  });
+
+  it("M-4079: a malformed target and a throwing handler each log the remote address and an 80-character target, and the Hub keeps serving", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
+    const create = http.entry.createHubHttp.bind(http.entry);
+    http.entry.createHubHttp = (deps: HubHttpDeps) => {
+      const h = create(deps);
+      return { ...h, handle(req: IncomingMessage, res: ServerResponse) { if (req.url?.startsWith("/hub/v1/boom")) throw new TypeError("secret=hunter2"); return h.handle(req, res); } };
+    };
+    const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
+    const service = await f.create(hub.config.hub, () => true);
+    try {
+      await service.start();
+      const raw = (target: string) => new Promise<string>((resolve, reject) => {
+        const s = tlsConnect({ host: "127.0.0.1", port: hub.webPort, servername: "hub.example.test", ca: hub.caPem }, () => s.end(`GET ${target} HTTP/1.1\r\nHost: hub.example.test\r\nConnection: close\r\n\r\n`));
+        let out = ""; s.on("data", (d) => (out += d)); s.on("end", () => resolve(out.split("\r\n")[0]!)); s.on("error", reject);
+      });
+      expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
+      expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
+      expect(await raw(`/hub/v1/boom/${"p".repeat(120)}?q=Carol%20Secret-Name`)).toBe("HTTP/1.1 500 Internal Server Error");
+      expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
+      const web = logged.filter(([, m]) => m.startsWith("Hub HTTP"));
+      expect(web).toEqual([
+        ["info", "Hub HTTP malformed request", { remote: "127.0.0.1", target: "//a:b" }], // the repeat is folded
+        ["warn", "Hub HTTP request failed", { remote: "127.0.0.1", target: `/hub/v1/boom/${"p".repeat(67)}`, cause: "TypeError" }],
+      ]);
+      for (const secret of ["hunter2", "Carol", "q="]) expect(JSON.stringify(logged)).not.toContain(secret);
+    } finally { await service.close(); }
+  });
+
   it("wires the sharing writer's refresh to the existing live member listener", async () => {
     const hub = await initializedHub(), http = fakeHttp(), f = factory(hub.home, http.entry);
     const service = await f.create(hub.config.hub, () => true), refresh = vi.spyOn(HubServer.prototype, "refreshAuthorization");
