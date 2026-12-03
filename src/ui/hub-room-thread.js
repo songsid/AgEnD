@@ -270,7 +270,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const busyLine = direct && mine && agentBusy && directDelivery(m, messages) === "queued" ? hroom("directBusyNext") : null;
     const line = policyLine || deliveredLine || state?.line || busyLine, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason) : "";
     // Its status, not an event: under it, without a time of its own.
-    if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true });
+    if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true, ...(line === busyLine ? { wrap: true } : {}) });   // M-4127: whole at a phone's width
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });
     if (mine && m.warning === "assistant-unavailable") out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", ts: iso(m.at), text: hroom("errAssistant"), bare: true });
   }

@@ -29,7 +29,7 @@ describe("M-4127: toThreadMessages", () => {
     const waiting = view([ask("q", "queued")]);
     expect(waiting[0].delivery).toBe("queued");
     expect(hints(waiting)).toHaveLength(1);
-    expect(hints(waiting)[0]).toMatchObject({ progressOf: "q", bare: true });
+    expect(hints(waiting)[0]).toMatchObject({ progressOf: "q", bare: true, wrap: true });   // a phone shows it whole, never "… More"
     expect(waiting.indexOf(hints(waiting)[0])).toBe(1);                       // right under the message it is about
     expect(hints(view([ask("q", "delivered")]))).toHaveLength(0);             // ✓
     expect(hints(view([ask("q", "consumed")]))).toHaveLength(0);              // ✓✓
