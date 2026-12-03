@@ -34,6 +34,8 @@ export interface HubContentStore {
   get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
 export interface HubHttpDeps {
+  /** Mount-owned key material for encrypting SMTP credentials and authenticating unsubscribe links. */
+  emailKey?: Buffer;
   roleAdmin?: import("../roles/admin-types.js").RoleAdminControl;
   /** Mount-local personal execution adapter; absent leaves personal sources unusable. */
   personal?: import("../personal/types.js").HubPersonalPort;

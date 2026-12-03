@@ -410,6 +410,12 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     searchAiAppSubjects(scope, kind, q, signal) { return scope && scope === csrf ? call("GET", `/hub/v1/admin/ai-apps/search?${new URLSearchParams({kind,q})}`, undefined, signal) : Promise.resolve(retired()); },
     setRoomAiApps(scope, roomId, enabled) { return scope && scope === csrf ? call("PATCH", `/hub/v1/rooms/${id(roomId)}/ai-apps`, {enabled}) : Promise.resolve(retired()); },
     // A source captures the session CSRF: a queued write from a previous sign-in cannot use the new person's cookie.
+    emailAdmin(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/admin/email") : Promise.resolve(retired()); },
+    saveEmailAdmin(scope, value) { return scope && scope === csrf ? call("PUT", "/hub/v1/admin/email", value) : Promise.resolve(retired()); },
+    testEmailAdmin(scope) { return scope && scope === csrf ? call("POST", "/hub/v1/admin/email/test", {}) : Promise.resolve(retired()); },
+    emailPreferences(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/me/email") : Promise.resolve(retired()); },
+    saveEmailPreferences(scope, value) { return scope && scope === csrf ? call("PUT", "/hub/v1/me/email", value) : Promise.resolve(retired()); },
+    emailLanguage(scope, lang) { return scope && scope === csrf ? call("PATCH", "/hub/v1/me/email", { lang }) : Promise.resolve(retired()); },
     personPrefs(sessionCsrf) { return sessionCsrf && sessionCsrf === csrf ? call("GET", "/hub/v1/me/prefs") : Promise.resolve(retired()); },
     savePersonPrefs(sessionCsrf, favorites, onlyIfUnset = false) {
       return sessionCsrf && sessionCsrf === csrf ? call("PUT", "/hub/v1/me/prefs", { favorites, onlyIfUnset }) : Promise.resolve(retired());

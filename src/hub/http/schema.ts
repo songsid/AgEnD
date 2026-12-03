@@ -1,3 +1,4 @@
+import { HUB_EMAIL_MIGRATION } from "../email/schema.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../room-agent-discovery-model.js";
 import { HUB_LAPSE_EVIDENCE_MIGRATION } from "../lapse-carry.js";
@@ -199,4 +200,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   Object.freeze({ component: "s3-nested-grants", version: 1, up(db: Database.Database) {
     db.exec("ALTER TABLE hub_grants ADD COLUMN include_nested INTEGER NOT NULL DEFAULT 0 CHECK(include_nested IN (0,1))");
   } }),
+  HUB_EMAIL_MIGRATION,
 ]);
