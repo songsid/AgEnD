@@ -11,7 +11,7 @@
  *   card reads its steps again. Revoking stays the component's own (it lists retained codes even with creation off).
  */
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
-import { policyRows, draftPolicySubjects, pickedPolicyRow, subjectKind, subjectId, subjectKey, useAllowedTeams, PolicySubjectLabel } from "./hub-policy-subjects.js";
+import { policyRows, draftPolicySubjects, pickedPolicyRow, subjectKind, subjectId, subjectKey, useAllowedTeams, PolicySubjectLabel, NestedMembershipCheckbox, NestedMembershipImpact, NestedPreviewUnavailable } from "./hub-policy-subjects.js";
 import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
 
 import { register, t } from "/assets/app-i18n.js";
@@ -130,10 +130,11 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
     if (!editable || !changed) { setPreview(null); return undefined; }
     const mine = ++seq.current; setPreview({ loading: true });
     const timer = setTimeout(async () => {
-      const r = await client.previewGroupPolicy(draft);
+      let r;
+      try { r = await client.previewGroupPolicy(draft); } catch { r = { ok: false }; }
       if (live.current && mine === seq.current) setPreview(r.ok ? { ok: true, ...r } : { ok: false, code: r.code });
     }, 400);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); ++seq.current; };
   }, [editable, JSON.stringify(draft), changed, again]);
   const addResolved = async (text) => {
     setMsg(null);
@@ -152,6 +153,7 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
     setMsg(null); setGroups(old => [...old, row]);
   };
   const setCap = (i, cap, on) => setGroups(groups.map((g, j) => j !== i ? g : { ...g, allow: on ? [...new Set([...g.allow, cap])] : g.allow.filter((x) => x !== cap) }));
+  const setNested = (i, includeNested) => setGroups(rows => rows.map((row, j) => i === j ? { ...row, includeNested } : row));
   const setFleets = (i, n) => setGroups(groups.map((g, j) => { if (j !== i) return g; const m = Math.max(0, Math.min(8, Math.floor(Number(n)) || 0));
     return { ...g, maxFleets: m, allow: m > 0 ? [...new Set([...g.allow, "pair_fleet"])] : g.allow.filter((x) => x !== "pair_fleet") }; }));
   const save = async () => {
@@ -177,6 +179,7 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
       <label class="field hub-join-fleets"><span>${sw("perPerson")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable} onInput=${(e) => setFleets(i, e.target.value)} /><span>${sw("fleetsUnit")}</span></label>
       <label class="check"><input type="checkbox" checked=${g.allow.includes("ask_agents")} disabled=${!editable} onChange=${(e) => setCap(i, "ask_agents", e.target.checked)} /> ${sw("capAsk")}</label>
       <label class="check"><input type="checkbox" checked=${g.allow.includes("publish_agents")} disabled=${!editable} onChange=${(e) => setCap(i, "publish_agents", e.target.checked)} /> ${sw("capPublish")}</label>
+      ${subjectKind(g) === "group" && view.supported ? html`<${NestedMembershipCheckbox} checked=${g.includeNested === true} disabled=${!editable || saving} onChange=${checked => setNested(i, checked)} />` : null}
       ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => setGroups(groups.filter((_, j) => j !== i))}>${sw("remove")}</button>` : null}</li>`)}</ul>`
       : html`<p class="note">${sw("noGroups")}</p>`}
     ${editable ? html`<details class="s-ui-disclosure hub-join-bydn" open=${dnOpen} onToggle=${(e) => setDnOpen(e.target.open)}><summary>${sw("byDn")}</summary>
@@ -185,11 +188,13 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
         <button type="submit" class="btn btn-sm" disabled=${!dn.trim()}>${sw("dnAdd")}</button></form></details>` : null}
     ${msg ? html`<p class=${msg.err ? "err" : "note"} role=${msg.err ? "alert" : "status"}>${msg.text}</p>` : null}
     ${changed && editable ? html`<div class="hub-join-preview" aria-live="polite">${!preview || preview.loading ? html`<p class="note" aria-busy="true">${sw("previewing")}</p>`
+      : !preview.ok && preview.code !== "conflict" && (draft.groups.some(row => row.includeNested) || policy.groups.some(row => row.includeNested))
+        ? html`<${NestedPreviewUnavailable} retry=${() => setAgain(n => n + 1)} />`
       : !preview.ok ? html`<p class="note" role="status">${sw(preview.code === "conflict" ? "conflict" : "failed")}</p>`
-      : html`${pv.teamMembers !== undefined ? html`<p class="note">${subjectText("teamChecked", pv.teamMembers)}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${sw("adminLosesChat")}</p>` : null}
+      : html`<${NestedMembershipImpact} value=${pv.nestedMembership} />${pv.teamMembers !== undefined ? html`<p class="note">${subjectText("teamChecked", pv.teamMembers)}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${sw("adminLosesChat")}</p>` : null}
         ${(pv.losingActions || []).length ? html`<p class="note"><b>${sw("losing")}</b>: ${pv.losingActions.map((r) => r.name || r.login || r.personId).join(", ")}</p>` : null}
         ${(pv.suspendedOnSave || []).length ? html`<p class="note"><b>${sw("suspended")}</b>: ${pv.suspendedOnSave.map((r) => r.label || r.id).join(", ")}</p>` : null}
-        ${!(pv.losingActions || []).length && !(pv.suspendedOnSave || []).length && !pv.adminLosesChat ? html`<p class="note">${sw("noImpact")}</p>` : null}
+        ${!pv.nestedMembership && !(pv.losingActions || []).length && !(pv.suspendedOnSave || []).length && !pv.adminLosesChat ? html`<p class="note">${sw("noImpact")}</p>` : null}
         <div class="field-row"><button type="button" class="btn btn-primary" disabled=${saving} onClick=${save}>${saving ? sw("saving") : sw("save")}</button></div>`}</div>` : null}
   </div>`;
 }

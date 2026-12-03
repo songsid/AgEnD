@@ -35,6 +35,25 @@ it("offers person and AD group selection inside the current owner grant dialog",
   expect(p.root.textContent).toContain("Find an AD group"); expect(p.root.textContent).toContain("Direct members");
   expect(p.root.textContent).toContain("90 days");
 });
+it("keeps Allow disabled until the selected group has a complete preview and posts its digest", async () => {
+  let available = false;
+  const { p, calls } = await mount(true, true, { "/hub/v1/grants/preview": () => available
+    ? { digest: "f".repeat(64), gained: [{ name: "Alex", id: "alex" }], lost: [] } : { __status: 503 } });
+  const kind = p.root.querySelector("[data-grant-kind]") as any;
+  kind.value = "group"; fire(kind, "change"); await settle(5);
+  const q = p.root.querySelector("input[type=search]") as any;
+  q.value = "En"; fire(q, "input"); await until(() => p.root.querySelector(".hub-group-hits button"));
+  (p.root.querySelector(".hub-group-hits button") as any).click(); await settle(5);
+  const checkbox = p.root.querySelector("[data-grant-nested]") as any;
+  expect(!!checkbox.checked).toBe(false); checkbox.checked = true; fire(checkbox, "change");
+  await until(() => p.root.textContent.includes("Check again")); fire(p.root.querySelector(".hub-grant")!, "submit");
+  expect(calls.some(c => c.path === "/hub/v1/grants")).toBe(false);
+  available = true; (p.root.querySelector(".hub-grant [role=status] button") as any).click();
+  await until(() => p.root.textContent.includes("Gain access (1)"));
+  expect(p.root.textContent).toContain("Alex"); fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.some(c => c.path === "/hub/v1/grants"));
+  expect(calls.find(c => c.path === "/hub/v1/grants").body).toMatchObject({ subject: { includeNested: true }, previewDigest: "f".repeat(64) });
+});
 it("loads the picker's own served stylesheet once, without depending on the shell's cached app.css", async () => {
   const { p } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
   const selector = 'link[data-hub-grant-picker-css="1"]';

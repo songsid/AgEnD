@@ -15,7 +15,7 @@
 import { validPeopleQuery } from "../people-query.js";
 import { isIP } from "node:net";
 import { X509Certificate } from "node:crypto";
-import { AD_EXTENDED_DN, extendedGroupIds, type DirectoryFailure, type PolicyGroupLookup, type PolicyGroupFacts, type PolicyGroupSearch } from "./groups.js";
+import { AD_EXTENDED_DN, MAX_POLICY_MEMBERSHIPS, extendedGroupIds, type DirectoryFailure, type PolicyGroupLookup, type PolicyGroupFacts, type PolicyGroupSearch } from "./groups.js";
 import * as net from "node:net";
 import * as tls from "node:tls";
 import type { Client as LdapClient, Control, Entry, Filter } from "ldapts";
@@ -60,6 +60,11 @@ class InsecureTransportError extends Error {
     super(message);
     this.name = "InsecureTransportError";
   }
+}
+
+function membershipFilter(groupDn: string, includeNested = false): string {
+  const attribute = includeNested ? "memberOf:1.2.840.113556.1.4.1941:" : "memberOf";
+  return `(${attribute}=${escapeFilterValue(groupDn)})`;
 }
 
 /** Compare base RDN boundaries, tolerating formatting after commas without splitting escaped commas. */
@@ -220,8 +225,8 @@ class Session {
     });
     return searchEntries; // Feedback only; referrals are never followed or interpreted as an absence proof.
   }
-  async roomMembers(dn: string, attributes: readonly string[], binary: readonly string[]): Promise<Entry[]> {
-    return this.pagedPeople(`(&${this.cfg.userFilter}(memberOf=${escapeFilterValue(dn)}))`, attributes, binary, 4096);
+  async roomMembers(dn: string, attributes: readonly string[], binary: readonly string[], includeNested = false): Promise<Entry[]> {
+    return this.pagedPeople(`(&${this.cfg.userFilter}${membershipFilter(dn, includeNested)})`, attributes, binary, 4096);
   }
   /** A complete paged read of user entries, or an error: over `cap` throws TooManyEntries, a referral is incomplete. */
   async pagedPeople(filter: string, attributes: readonly string[], binary: readonly string[], cap: number, timeLimit = 5): Promise<Entry[]> {
@@ -474,7 +479,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       } catch (err) { const failure = expired ? "unreachable" : directoryFailure(err); report("group-search", "unknown", undefined, failure); return { ok: false, reason: "unknown", failure }; }
       finally { clearTimeout(deadline); await service?.close(true); }
     },
-    async roomGroupMembers(key: PersonKey): Promise<RoomGroupRoster> {
+    async roomGroupMembers(key: PersonKey, includeNested = false): Promise<RoomGroupRoster> {
       const who = key && Object.freeze({ realm: key.realm, objectId: key.objectId });
       if (!groupSupport) return { ok: false, reason: "unsupported" };
       if (closed || !who || who.realm !== cfg.realm || !objectIdMatch("ad", who.objectId)) return { ok: false, reason: "unknown" };
@@ -490,7 +495,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         if (!found.length) return { ok: false, reason: "not-found" };
         const entry = found[0]!, name = readText(entry, "cn");
         if (found.length !== 1 || !groupEntry(entry, who.objectId) || !withinGroupBase(entry.dn, cfg.baseDn) || !name || name.length > 256 || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, reason: "unknown" };
-        const members = await service.roomMembers(entry.dn, attributes, shape.binaryAttributes), people: DirectoryPerson[] = [], seen = new Set<string>();
+        const members = await service.roomMembers(entry.dn, attributes, shape.binaryAttributes, includeNested), people: DirectoryPerson[] = [], seen = new Set<string>();
         for (const member of members) {
           const id = readObjectId(cfg.profile, member);
           if (!id || seen.has(id) || !withinGroupBase(member.dn, cfg.baseDn)) return { ok: false, reason: "unknown" };
@@ -556,7 +561,11 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
             const entry = found[0]!;
             if (found.length !== 1) return fail("group-not-unique");
             if (!groupEntry(entry, key.objectId) || !withinGroupBase(entry.dn, cfg.baseDn)) return fail("group-not-security");
-            take(await read(`(&${cfg.userFilter}(memberOf=${escapeFilterValue(entry.dn)}))`, "member-read"));
+            take(await read(`(&${cfg.userFilter}${membershipFilter(entry.dn, key.includeNested)})`, "member-read"));
+            if (key.includeNested) {
+              const again = await service.search(filter, ["objectGUID", "groupType"], ["objectGUID"], "base", entry.dn, undefined, true);
+              if (again.length !== 1 || !groupEntry(again[0]!, key.objectId) || again[0]!.dn.toLowerCase() !== entry.dn.toLowerCase()) return fail("group-not-unique");
+            }
           }
         }
         if (closed) return fail("closed");
@@ -617,13 +626,19 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       finally { await service?.close(); }
     },
 
-    async readPolicyGroups(key: PersonKey): Promise<PolicyGroupFacts> {
+    async readPolicyGroups(key: PersonKey, nestedGroupIds: readonly string[] = []): Promise<PolicyGroupFacts> {
       // Capture caller-owned identity before any await; later replacement cannot retarget a result.
       const who = key && Object.freeze({ realm: key.realm, objectId: key.objectId });
       if (!groupSupport || closed || !who || who.realm !== cfg.realm || !objectIdMatch("ad", who.objectId)) return { kind: "unknown" };
-      let service: Session | undefined;
+      if (!Array.isArray(nestedGroupIds) || nestedGroupIds.length > MAX_POLICY_MEMBERSHIPS || nestedGroupIds.some(id => !objectIdMatch("ad", id))) return { kind: "unknown" };
+      const requested = [...new Set(nestedGroupIds)];
+      let service: Session | undefined, expired = false;
+      const deadline = requested.length ? setTimeout(() => { expired = true; service?.abort(); }, 5000).unref() : undefined;
       try {
-        service = await openService();
+        service = await openService(cfg, current => {
+          service = current;
+          if (expired) { current.abort(); throw new IncompleteDirectoryResult(); }
+        });
         const { Control, AndFilter, EqualityFilter, FilterParser } = await loadLdapts();
         class ExtendedDn extends Control {
           constructor() { super(AD_EXTENDED_DN, { critical: true }); }
@@ -634,16 +649,41 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         }
         const filter = new AndFilter({ filters: [FilterParser.parseString(cfg.userFilter), new EqualityFilter(objectIdMatch("ad", who.objectId)!)] });
         const found = await service.search(filter, attributes, ["objectGUID"], "sub", cfg.baseDn, [new ExtendedDn()], true);
-        if (closed || found.length > 1) return { kind: "unknown" };
+        if (closed || expired || found.length > 1) return { kind: "unknown" };
         const entry = found[0], observedAt = now();
         if (!entry) return { kind: "ineligible", person: who, reason: "gone", observedAt };
         if (readObjectId("ad", entry) !== who.objectId) return { kind: "unknown" };
         if (isDisabled("ad", entry, observedAt)) return { kind: "ineligible", person: who, reason: "disabled", observedAt };
         const groups = extendedGroupIds(entry);
         if (!groups) return { kind: "unknown" };
-        return Object.freeze({ kind: "complete", person: who, groups, observedAt });
+        if (!requested.length) return Object.freeze({ kind: "complete", person: who, groups, observedAt });
+        // Extended-DN controls can decorate the entry DN itself. Obtain the plain DN by the same GUID.
+        const user = await service.search(filter, attributes, shape.binaryAttributes, "sub", cfg.baseDn, undefined, true);
+        if (user.length !== 1 || readObjectId("ad", user[0]!) !== who.objectId || !withinGroupBase(user[0]!.dn, cfg.baseDn)
+          || isDisabled("ad", user[0]!, now())) return { kind: "unknown" };
+        const userDn = user[0]!.dn;
+        const nestedGroups: string[] = [];
+        for (const id of requested) {
+          const byGroup = new AndFilter({ filters: [FilterParser.parseString("(objectClass=group)"), new EqualityFilter(objectIdMatch("ad", id)!)] });
+          const fields = ["objectGUID", "groupType"];
+          const matches = await service.search(byGroup, fields, ["objectGUID"], "sub", cfg.baseDn, undefined, true);
+          const group = matches[0];
+          if (matches.length !== 1 || !group || !groupEntry(group, id) || !withinGroupBase(group.dn, cfg.baseDn)) return { kind: "unknown" };
+          const inChain = new AndFilter({ filters: [filter, FilterParser.parseString(membershipFilter(group.dn, true))] });
+          const people = await service.search(inChain, attributes, shape.binaryAttributes, "base", userDn, undefined, true);
+          if (people.length > 1 || people.some(p => readObjectId("ad", p) !== who.objectId || p.dn.toLowerCase() !== userDn.toLowerCase()
+            || isDisabled("ad", p, now()))) return { kind: "unknown" };
+          const again = await service.search(byGroup, fields, ["objectGUID"], "base", group.dn, undefined, true);
+          if (again.length !== 1 || !groupEntry(again[0]!, id) || again[0]!.dn.toLowerCase() !== group.dn.toLowerCase() || closed || expired) return { kind: "unknown" };
+          if (people.length) nestedGroups.push(id);
+        }
+        // A zero-match base search is meaningful only while the same eligible person still owns that DN.
+        const current = await service.search(filter, attributes, shape.binaryAttributes, "base", userDn, undefined, true);
+        if (closed || expired || current.length !== 1 || readObjectId("ad", current[0]!) !== who.objectId
+          || current[0]!.dn.toLowerCase() !== userDn.toLowerCase() || isDisabled("ad", current[0]!, now())) return { kind: "unknown" };
+        return Object.freeze({ kind: "complete", person: who, groups, nestedGroups: Object.freeze(nestedGroups.sort()), observedAt });
       } catch (err) { const failure = directoryFailure(err); report("group-membership", "unknown", undefined, failure); return { kind: "unknown", failure }; }
-      finally { await service?.close(); }
+      finally { clearTimeout(deadline); await service?.close(!!deadline); }
     },
 
     async close(): Promise<void> {

@@ -13,6 +13,8 @@ export async function groupWirePeer(material: { cert: string; key: string }, use
   // "continuation" (M-2724): as AD does for every subtree search at a domain root, each one also returns continuation
   // references to the DNS-zone and Configuration partitions, whether or not it found the entry.
   const state = { mode: "ok" as "ok" | "unsupported" | "outage" | "referral" | "plain" | "missing" | "ranged" | "continuation", memberships: [GROUP_A],
+    groupParents: new Map<string, string[]>(), beforeChainRead: undefined as (() => void) | undefined,
+    chainFailure: undefined as number | undefined,
     holdGroupSearch: false, serviceBindDelayMs: 0, ignoreGroupSearchLimit: false, distributionGroups: new Set<string>(),
     labels: new Map([[GROUP_A, GROUP_DN], [GROUP_B, "CN=Other,DC=example,DC=test"]]), beforeMembership: undefined as (() => void) | undefined };
   const server = createServer(material, socket => {
@@ -51,6 +53,19 @@ export async function groupWirePeer(material: { cert: string; key: string }, use
       throw Error(`Unexpected inert-filter tag ${tag}`);
     };
     const equality = (f: any, name: string): Buffer | undefined => f.attribute === name ? f.value : f.children?.map((c: any) => equality(c, name)).find(Boolean);
+    const memberChain = (f: any): string | undefined => f.extensible?.attribute === "memberOf" && f.extensible.rule === "1.2.840.113556.1.4.1941"
+      ? f.extensible.value : f.children?.map(memberChain).find((value: string | undefined) => value !== undefined);
+    const memberOf = (u: GroupWireUser, dn: string, transitive: boolean) => {
+      const waiting = [...(u.groups ?? [])], seen = new Set<string>();
+      while (waiting.length) {
+        const id = waiting.pop()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (state.labels.get(id)?.toLowerCase() === dn.toLowerCase()) return true;
+        if (transitive) waiting.push(...(state.groupParents.get(id) ?? []));
+      }
+      return false;
+    };
     socket.on("data", chunk => {
       buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
       try { while (buffer.length) {
@@ -87,7 +102,10 @@ export async function groupWirePeer(material: { cert: string; key: string }, use
             objectGUID: [guidStringToBytes(selected?.id ?? PERSON_ID)!], userAccountControl: [selected?.eligible === false ? "514" : "512"],
             sAMAccountName: [selected?.login ?? "person"], displayName: [selected?.login ?? "Person"],
           });
-          if (ca && base?.toLowerCase() === ca.dn.toLowerCase()) {
+          const chainDn = memberChain(parsed);
+          if (chainDn !== undefined) state.beforeChainRead?.();
+          if (chainDn !== undefined && state.chainFailure !== undefined) result(id, 0x65, state.chainFailure);
+          else if (ca && base?.toLowerCase() === ca.dn.toLowerCase()) {
             if (ca.requireBind && !bound) result(id, 0x65, 50);
             else { entry(id, ca.dn, { "cACertificate;binary": [new X509Certificate(ca.pem).raw] }); result(id, 0x65); }
           } else if (scope === 2 && sizeLimit === 20 && attributes.includes("displayName")) {
@@ -129,8 +147,8 @@ export async function groupWirePeer(material: { cert: string; key: string }, use
             const page = new PagedResultsControl();
             page.parse(new BerReader(Buffer.from(request.hex, "hex")));
             const offset = Number(page.value?.cookie?.toString() || 0);
-            const groupDn = equality(parsed, "memberOf")?.toString();
-            const matches = (users ?? []).filter(u => !groupDn || u.groups?.some(g => state.labels.get(g) === groupDn));
+            const groupDn = chainDn ?? equality(parsed, "memberOf")?.toString();
+            const matches = (users ?? []).filter(u => groupDn === undefined || memberOf(u, groupDn, chainDn !== undefined));
             const limit = page.value!.size;
             if (limit <= 0 || !Number.isSafeInteger(offset) || offset < 0) throw Error("Invalid fixture page");
             for (const selected of matches.slice(offset, offset + limit)) entry(id, selected.dn, personAttributes(selected));
@@ -138,6 +156,10 @@ export async function groupWirePeer(material: { cert: string; key: string }, use
             const next = offset + limit < matches.length ? String(offset + limit) : "";
             reply(id, 0x65, w => { w.writeEnumeration(0); w.writeString(""); w.writeString(""); },
               new PagedResultsControl({ value: { size: matches.length, cookie: Buffer.from(next) } }));
+          } else if (chainDn !== undefined) {
+            if (scope !== 0) throw Error("Expected a person base read for the chain membership check");
+            if (user && base?.toLowerCase() === user.dn.toLowerCase() && memberOf(user, chainDn, true)) entry(id, user.dn, personAttributes(user));
+            result(id, 0x65);
           } else if (controls.length) {
             state.beforeMembership?.();
             if (state.mode === "outage") socket.destroy();

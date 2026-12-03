@@ -493,7 +493,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       // The people who can join: the policy's AD groups; while it names none and was never turned on, everyone the
       // directory's user filter admits; otherwise (people named one by one) only the people the Hub already lists.
       indexScope = () => {
-        const current = managementPolicy().policy, groups = collectPolicyDirectoryGroups(current).map(g => g.key);
+        const current = managementPolicy().policy;
+        const nested = new Set("rolesActive" in current
+          ? current.assignments.flatMap(({ subject }) => subject.kind === "group" && subject.includeNested ? [subject.group.objectId] : [])
+          : current.groups.filter(rule => rule.includeNested).map(rule => rule.group.objectId));
+        const groups = collectPolicyDirectoryGroups(current).map(({ key }) => nested.has(key.objectId) ? { ...key, includeNested: true } : key);
         if (groups.length) return { groups };
         return "state" in current && current.state === "never-enabled" ? { all: true } : { groups: [] };
       };
@@ -566,7 +570,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           });
         };
         const shared={db,root:settings.administrator,transport:store,policy:policy(),audit,current:live,now};
-        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects(shared),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
+        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
         teardown.add("role writer",()=>writer.close());
         roleAdmin=createHubRoleAdminControl({db,root:settings.administrator,directory,reads:directoryReads,management,writer,audit,policy:()=>parseRolePolicy(readHubOperationalPolicy(policy())),current:live,now});
         const admin=roleAdmin;teardown.add("role administration",()=>admin.close());

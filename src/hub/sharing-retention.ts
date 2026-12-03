@@ -13,8 +13,14 @@ export const HUB_SHARING_RETENTION_MIGRATION = Object.freeze({ component: "s3-sh
     CREATE INDEX hub_stopped_ask_expiry ON hub_stopped_ask_lists(expires_at);`);
 } });
 export type RetainedGrant = { id: string; revision: number; owner: string; exposure_id: string; exposure_revision: number; approved_by: string; approved_at: number;
-  subject: string; subject_kind: string; subject_label: string | null; permissions: string; starts_at: number; expires_at: number; state: string };
-const grants = (db: Database.Database, id: string) => db.prepare("SELECT * FROM hub_grants WHERE exposure_id=? ORDER BY id").all(id) as RetainedGrant[];
+  subject: string; subject_kind: string; subject_label: string | null; include_nested?: number; permissions: string; starts_at: number; expires_at: number; state: string };
+function grants(db: Database.Database, id: string): RetainedGrant[] {
+  // Preserve the canonical bytes of direct grants already retained by an older Hub.
+  return (db.prepare("SELECT * FROM hub_grants WHERE exposure_id=? ORDER BY id").all(id) as RetainedGrant[]).map(row => {
+    if (row.include_nested === 0) delete row.include_nested;
+    return row;
+  });
+}
 export function stoppedImage(db: Database.Database, id: string) {
   const exposure = readExposure(db, id);
   return exposure ? { exposure, grants: grants(db, id) } : null;
@@ -73,10 +79,10 @@ export function restoreStoppedList(db: Database.Database, core: HubCore, tx: Hub
   for (const grant of previous) {
     if (grant.state !== "active" || grant.exposure_revision !== proof.original.revision || grant.expires_at <= core.now()) continue;
     const freshId = randomUUID();
-    db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,subject_kind,subject_label,permissions,starts_at,expires_at,state)
-      VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,'active')`)
+    db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,subject_kind,subject_label,permissions,starts_at,expires_at,state,include_nested)
+      VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,'active',?)`)
       .run(freshId, owner, proof.id, current.revision, grant.approved_by, core.now(), grant.subject, grant.subject_kind, grant.subject_label,
-        grant.permissions, grant.starts_at, grant.expires_at);
+        grant.permissions, grant.starts_at, grant.expires_at, grant.include_nested ?? 0);
     if (grant.subject_kind === "person") reopenDirectRoom(db, freshId, core.now());
   }
   db.prepare("UPDATE hub_stopped_ask_lists SET restored_by=? WHERE exposure_id=?").run(proof.undoId, proof.id);

@@ -385,3 +385,23 @@ it("M3259 configured root can raise an upgraded own-group Fleet limit from1to2",
  const next=mergeRoleAllowedList(w.saved(),shortcut,w.root),preview=await w.writer.previewAllowedList(next,ctx);expect(preview).toMatchObject({ok:true});if(!preview.ok)throw Error(preview.code);
  expect(await w.writer.applyAllowedList(next,preview.previewDigest,ctx)).toMatchObject({ok:true});expect(projectRoleAllowedList(w.saved()).groups[0]!.maxFleets).toBe(2);
 });
+
+it("M4080 seals nested membership separately from direct groups and refuses a delegated self-increase", async () => {
+  const w = await fixture(), shortcut = projectRoleAllowedList(w.saved());
+  shortcut.groups = [{group:w.group,dn:"CN=Members",allow:["ask_agents"],maxFleets:1,includeNested:true}];
+  const next = mergeRoleAllowedList(w.saved(),shortcut,w.root);
+  const nested = new Set([w.actor.objectId]);
+  w.read.mockImplementation(async who => ({kind:"complete", person:who, groups:[],
+    nestedGroups:nested.has(who.objectId) ? [w.group.objectId] : [], observedAt:100}));
+  expect(await w.writer.previewAllowedList(next,w.browser.ctx)).toMatchObject({ok:false,code:"self-target"});
+
+  const {ctx} = await w.context(w.root);
+  const preview = await w.writer.previewAllowedList(next,ctx);
+  expect(preview.ok).toBe(true);
+  if (!preview.ok) throw Error(preview.code);
+  expect(w.read).toHaveBeenCalledWith(w.actor,[w.group.objectId]);
+  nested.add(w.target.objectId);
+  expect(await w.writer.applyAllowedList(next,preview.previewDigest,ctx)).toMatchObject({ok:false,code:"stale-preview"});
+  expect(projectRoleAllowedList(w.saved()).groups).toEqual([]);
+  expect(w.commit).not.toHaveBeenCalled();
+});

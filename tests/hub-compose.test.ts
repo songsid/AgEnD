@@ -39,6 +39,7 @@ import type { HubDirectorySettingsDecision } from "../src/hub/settings-directory
 import { createHubDirectorySettingsControl, type HubDirectorySettingsControl } from "../src/hub/settings-directory-control.js";
 import type { HubDirectoryProofContext } from "../src/hub/settings-directory-proof.js";
 import { hubTxDatabase } from "../src/hub/db.js";
+import { convertGroupPolicy } from "../src/hub/roles/convert.js";
 import { createHubRoleCutover } from "../src/hub/roles/cutover.js";
 import { parseRolePolicy } from "../src/hub/roles/model.js";
 import { RoomAssistantService } from "../src/hub/assistant/service.js";
@@ -248,6 +249,14 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(policy));
       index.setEnabled(true); expect(await index.refresh()).toMatchObject({ state: "ready", count: 1 });
       expect(reads).toEqual([{ groups: [{ realm: "corp", objectId: groupId }] }]);
+      policy.groups[0].includeNested = true;
+      policy.revision++;
+      const put = db.prepare("UPDATE hub_group_policy SET body=?");
+      for (const image of [policy, convertGroupPolicy(policy, { root: ADMIN.key, now: 1, rolesActive: true })]) {
+        put.run(JSON.stringify(image));
+        expect(await index.refresh()).toMatchObject({ state: "ready", count: 1 });
+        expect(reads.at(-1)).toEqual({ groups: [{ realm: "corp", objectId: groupId, includeNested: true }] });
+      }
       expect(deps.directory.searchGrantPeople).toBe(search);
       expect(await search("王")).toMatchObject({ ok: true, people: [{ login: "xming" }] });
       expect(live).toHaveBeenCalledTimes(1);

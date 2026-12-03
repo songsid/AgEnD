@@ -11,6 +11,7 @@ import { createHubGroupAdminBoundary } from "./admin-context.js";
 import { createHubGroupAdminReads } from "./admin-read.js";
 import { createHubGroupAdminSearch } from "./admin-search.js";
 import { createHubGroupImpactInventory } from "./impact-inventory.js";
+import { readNestedImpact } from "./nested-impact.js";
 import { readHubGroupImpactFacts } from "./admin-facts.js";
 import { buildHubGroupImpact } from "./admin-impact.js";
 import { createHubGroupResources } from "./resources.js";
@@ -108,14 +109,20 @@ export function createHubGroupAdminControl(options: {
       rule.dn = validated(resolveRequest, { dn: found.group.dn }).dn;
     }
     const observed = await readHubGroupImpactFacts({ directory, people: snapshot.people, now, deadline, assertCurrent: assertPolicy,
+      nestedGroupIds: [...new Set([...before.groups, ...next.groups].filter(r => r.includeNested).map(r => r.group.objectId)
+        .concat(snapshot.nestedAskGroupIds))],
       preferEligibility: before.groups.length === 0 && next.groups.length === 0
         && !!(before.teams?.length || next.teams?.length || before.people?.length || next.people?.length)
         && snapshot.people.every(p => !p.askGroups?.length),
       ...(options.directoryReads ? { withDirectoryRead: <T>(work: () => Promise<T>) => options.directoryReads!.withDirectoryRead(actor.person, work) } : {}) });
+    const nestedMembership = await readNestedImpact(before, canonical, {directory, administrator, now, deadline,
+      teams: snapshot.teamMemberships, assertCurrent: assertPolicy,
+      withDirectoryRead: work => options.directoryReads ? options.directoryReads.withDirectoryRead(actor.person, work) : work()});
     const fresh = await boundary.authenticate(ctx);
     if (fresh.sessionId !== actor.sessionId) throw new Refusal("conflict");
     assertSnapshot();
     const plan = buildHubGroupImpact({ before, next: canonical, administrator, ...snapshot, facts: observed.facts });
+    if (nestedMembership) plan.impact = {...plan.impact, nestedMembership};
     return { selected, before, serialized, next, canonical, epoch, snapshot, observed, plan, assertPolicy, assertSnapshot };
   };
   const preview: HubGroupAdminControl["preview"] = async (input, incoming): Promise<GroupPreviewResponse> => {

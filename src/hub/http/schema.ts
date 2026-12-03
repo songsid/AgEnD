@@ -196,4 +196,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   Object.freeze({ component: "s3-room-creation-everyone", version: 1, up(db: Database.Database) {
     db.exec("CREATE TABLE hub_room_creation_everyone(enabled INTEGER PRIMARY KEY CHECK(enabled=1))");
   } }),
+  Object.freeze({ component: "s3-nested-grants", version: 1, up(db: Database.Database) {
+    db.exec("ALTER TABLE hub_grants ADD COLUMN include_nested INTEGER NOT NULL DEFAULT 0 CHECK(include_nested IN (0,1))");
+  } }),
 ]);

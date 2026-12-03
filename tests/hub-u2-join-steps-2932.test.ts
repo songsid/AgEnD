@@ -79,7 +79,32 @@ describe("step 2: who can join", () => {
     expect(c.resolveGroup).toHaveBeenCalledWith(owners.dn);
     const row = p.root.querySelector(`li[data-group="${owners.objectId}"]`);
     expect(row.querySelector("input[type=number]").value).toBe("1");
-    expect([...row.querySelectorAll("label.check input")].map((x: any) => x.checked)).toEqual([true, false]);   // chat on, share off
+    expect([...row.querySelectorAll("input[type=checkbox]")].map((x: any) => x.checked)).toEqual([true, false, false]);   // chat on, share and nested membership off
+  });
+  it("checks nested membership for the chosen group, retries an unavailable preview and saves the checked draft", async () => {
+    const selected = { group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 };
+    const c = client({ policy: { state: "enabled", groups: [selected], people: [{ person: { realm: "example", objectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }, name: "Lee", allow: ["ask_agents"], maxFleets: 0 }] } });
+    c.previewGroupPolicy.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+      ok: true, previewDigest: "a".repeat(64), impact: { nestedMembership: { gained: [{ personId: "101", name: "Alex" }], lost: [] } },
+    } as any);
+    const p = await mount(js.JoinStep2, { client: c });
+    const row = p.root.querySelector(`li[data-group="${owners.objectId}"]`);
+    const toggle = [...row.querySelectorAll("input[type=checkbox]")].at(-1);
+    expect(p.root.querySelector('li[data-subject="person/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]').querySelectorAll("input[type=checkbox]")).toHaveLength(2);
+    expect(toggle.checked).toBeFalsy();
+    toggle.checked = true; fire(toggle, "change"); await settle(8);
+    const check = async () => { await new Promise(r => setTimeout(r, 450)); await settle(10); };
+    const button = (label: string) => [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === label);
+    await check();
+    expect(button("Save")).toBeUndefined();
+    fire(button("Check again"), "click"); await settle(4); await check();
+    expect(p.root.textContent).toContain("Alex");
+    const proposed = (c.previewGroupPolicy.mock.calls as any[]).at(-1)[0];
+    expect(proposed.groups).toEqual([{ ...selected, includeNested: true }]);
+    expect(proposed.people[0]).not.toHaveProperty("includeNested");
+    fire(button("Save"), "click"); await settle(8);
+    expect(c.saveGroupPolicy).toHaveBeenCalledWith(proposed, "a".repeat(64));
+    expect([...row.querySelectorAll("input[type=checkbox]")].at(-1).checked).toBe(true);
   });
   it("one 儲存: the check runs on the proposed policy (switched on, the group connects); Save applies exactly that check's digest", async () => {
     const c = client(), onSaved = vi.fn(); const p = await mount(js.JoinStep2, { client: c, onSaved });
