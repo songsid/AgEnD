@@ -90,7 +90,7 @@ export type NeedsYouReason =
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "terminal_input"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_switch" | "auth_paused" | "stale_auth" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
+  | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
@@ -153,6 +153,7 @@ export interface InstanceInput {
   /** The pause marker's reason, for a paused instance; and when it was paused. */
   pauseReason?: string | null;
   /** Process-local login hold, including General/busy agents before a pause completes. */
+  claudeSessionRefused?: { since: number; detail: string } | null;
   staleAuth?: { since: number } | null;
   pausedAt?: number | null;
   /** "crashed" with the time the fleet first saw it so (§3.3). */
@@ -307,6 +308,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
         reason: "dialog", kiroChoice: true, detail: inst.kiroCompatibility.message, since: inst.kiroCompatibility.since });
     }
     // §3.3 instance: paused for sign-in, or crashed.
+    if (inst.claudeSessionRefused) {
+      const { since } = inst.claudeSessionRefused;
+      items.push({ id: `claude-session-refused:${inst.name}:${since}`, type: "instance", instance: inst.name,
+        reason: "claude_session_refused", detail: inst.claudeSessionRefused.detail, since });
+    }
     if (inst.staleAuth || inst.pauseReason === "stale_auth") {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,
         reason: "stale_auth", detail: "", since: inst.staleAuth?.since ?? inst.pausedAt ?? 0 });
