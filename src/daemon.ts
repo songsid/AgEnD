@@ -1834,19 +1834,20 @@ export class Daemon extends EventEmitter {
   // It also supplies the older dead-MCP/malformed-call recovery paths, so those
   // paths cannot disagree about whether the turn already spoke to the channel.
   private turnReplyGuard = new TurnReplyGuard();
-  private readonly hubContactAdmissions = new Map<string, { body: string; admit: () => Promise<() => boolean> }>();
+  private hubContactAdmissions?: Map<string, { body: string; admit: () => Promise<() => boolean> }>;
   registerHubContactAdmission(cid: string, body: string, admit: () => Promise<() => boolean>): void {
-    if (this.hubContactAdmissions.has(cid) || this.hubContactAdmissions.size >= 32) throw Error("Hub contact admission unavailable");
+    const admissions = this.hubContactAdmissions ??= new Map();
+    if (admissions.has(cid) || admissions.size >= 32) throw Error("Hub contact admission unavailable");
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
     const current = () => !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen && this.spawnGeneration === spawn
       && this.launchFenceEpoch === fence && this.isDeliveryEpochCurrent(epoch);
-    this.hubContactAdmissions.set(cid, { body, admit: async () => {
+    admissions.set(cid, { body, admit: async () => {
       if (!current()) throw Error("Hub contact input is stale");
       const durable = await admit();
       return () => current() && durable();
     } });
   }
-  releaseHubContactAdmission(cid: string): void { this.hubContactAdmissions.delete(cid); }
+  releaseHubContactAdmission(cid: string): void { this.hubContactAdmissions?.delete(cid); }
   private _hubReplyInputs?: HubReplyInputs;
   private get hubReplyInputs():HubReplyInputs {return this._hubReplyInputs??=new HubReplyInputs(()=>JSON.stringify([this.bootId,this.spawnGeneration,this.launchFenceEpoch,this.deliveryEpoch]));}
   /** Same-process accepted Hub delivery owner only; never dispatched as a tool or metadata command. */
@@ -3162,7 +3163,7 @@ export class Daemon extends EventEmitter {
     this.deliveryWritesStopping = true;
     this.requestContextAdmission?.changed();
     this.deliveryEpoch++;
-    this.hubContactAdmissions.clear();
+    this.hubContactAdmissions?.clear();
     this.replyDraft.reset();
     this.requestContextLifecycle?.turns.fence();
     this.requestContextCalls.clear();
@@ -8970,7 +8971,7 @@ export class Daemon extends EventEmitter {
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
     this.runtimeMonitorsFrozen = true;
     this.launchFenceEpoch++;
-    this.hubContactAdmissions.clear();
+    this.hubContactAdmissions?.clear();
     this.requestContextAdmission?.changed();
     this.interactionObservation.reset(this.interactionOwner());
     this.clearInteractionConfirmation();
@@ -9627,7 +9628,7 @@ export class Daemon extends EventEmitter {
     hubReplyInputId?:string,
     hubContactInput = false,
   ): void {
-    const contactAdmission = hubContactInput && isHubQuestionMeta(meta) ? this.hubContactAdmissions.get(meta.correlation_id) : undefined;
+    const contactAdmission = hubContactInput && isHubQuestionMeta(meta) ? this.hubContactAdmissions?.get(meta.correlation_id) : undefined;
     if (contactAdmission) this.releaseHubContactAdmission(meta.correlation_id);
     if (hubContactInput && contactAdmission?.body !== content) {
       this.reportCrossInstanceDeliveryFailure(meta, { reached: true, phase: "hub-contact", proof: "unowned-input" });
