@@ -1955,6 +1955,10 @@ export class ClaudePaneDetectors {
         verifyAfterKeys: true,
         postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked" },
         autoResolutionKey: "claude-dangerous-command-yes",
+        // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
+        // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
+        // ignored, it is a person's again. The hold-only entry below (unknown cursor, unproven card) is a person's at once.
+        answeredByAgend: true,
       },
       {
         pattern: CLAUDE_DANGEROUS_COMMAND_PROMPT,
@@ -1968,6 +1972,10 @@ export class ClaudePaneDetectors {
         verifyAfterKeys: true,
         postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked" },
         autoResolutionKey: "claude-dangerous-command-no",
+        // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
+        // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
+        // ignored, it is a person's again. The hold-only entry below (unknown cursor, unproven card) is a person's at once.
+        answeredByAgend: true,
       },
       {
         pattern: CLAUDE_DANGEROUS_COMMAND_PROMPT,
