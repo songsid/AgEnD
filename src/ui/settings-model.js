@@ -44,11 +44,11 @@ export function changedFields(next, baseline) {
  * else allowed — off for OFF_UNLESS_ON, `appearance`, `office` and `office_packs`), "on" or "off". The patch names only the features that changed: null
  * follows the default again.
  */
-export const DASHBOARD_FEATURES = ["appearance", "task_board", "web_settings", "office", "office_packs"];
+export const DASHBOARD_FEATURES = ["appearance", "task_board", "web_settings", "office", "office_packs", "scene"];
 /** #2578, #2692, M-2133: the features a person switches on — unset is off (dashboard-permissions.ts OFF_UNLESS_ON). */
-export const OFF_UNLESS_ON = ["appearance", "office", "office_packs"];
+export const OFF_UNLESS_ON = ["appearance", "office", "office_packs", "scene"];
 /** #2601, #2692: the features kept beside `dashboard` under their own key (dashboard-permissions.ts SEPARATE_FEATURE_KEYS). */
-export const SEPARATE_FEATURE_KEYS = { office: "office_access", office_packs: "office_pack_access" };
+export const SEPARATE_FEATURE_KEYS = { office: "office_access", office_packs: "office_pack_access", scene: "scene_access" };
 export const DASHBOARD_CHOICES = ["inherit", "on", "off"];
 const dashboardOf = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 /** What a feature is for an agent with no setting of its own: the default's, else allowed (off for OFF_UNLESS_ON). */
@@ -210,6 +210,7 @@ export function agentPatch(form, inst, defaults, visibilityBaseline, statusEmoji
     dashboard: dashboardPatchValue(form.dashboard),
     office_access: separateChoice(form.dashboard.office),
     office_pack_access: separateChoice(form.dashboard.office_packs),
+    scene_access: separateChoice(form.dashboard.scene),
     // the three keys the page never showed. Written only when changed from what is in effect (the server
     // accepts a value, not null, so a field left alone is never put into fleet.yaml).
     board_cards_at_once: form.board_cards_at_once === undefined ? boardCardsOf(inst) : Number(form.board_cards_at_once),
@@ -241,6 +242,7 @@ export function agentPatch(form, inst, defaults, visibilityBaseline, statusEmoji
     dashboard: dashboardPatchValue(dashboardForm(inst)),
     office_access: separateChoice(dashboardForm(inst).office),
     office_pack_access: separateChoice(dashboardForm(inst).office_packs),
+    scene_access: separateChoice(dashboardForm(inst).scene),
     board_cards_at_once: boardCardsOf(inst),
     resume_interrupted_work: resumeWorkOf(inst, defaults),
     mcp_proxy_reply: proxyReplyOf(inst, defaults),

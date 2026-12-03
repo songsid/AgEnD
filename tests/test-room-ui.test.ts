@@ -1,0 +1,352 @@
+/**
+ * The Test Room on the page (src/ui/fleet-test-room.js), its wiring in the Fleet view, the settings switch and the
+ * preview frame:
+ * - parseSceneMessage: a scene's message is checked (v 1, a known type, exactly its fields, bounded); anything else is
+ *   dropped.
+ * - gestureGate: an in-scene interaction counts only on the person's own activation, once per activation, while the
+ *   page is visible and focused.
+ * - stateSender / rateLimiter: the scene's state is sent at most twice a second, the latest value wins; allowances.
+ * - the helpers: m:ss, the agents who may join, a pack set's members (shared first, each pinned), error texts, and the
+ *   dialogue's rows (host lines and chips after the message they follow).
+ * - visibility: never on a guest page, a share link or ?safe=1.
+ * - wiring (source text): the canvas's mode and its hides, the scene settings switch beside office packs, the preview's
+ *   one mountScene (the only sandbox writer stays mountPreview), the talk's optional `scene` body field, the stylesheet.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+// @ts-expect-error — a JS module of the app, with no types
+import * as R from "../src/ui/fleet-test-room.js";
+// @ts-expect-error — a JS module of the app, with no types
+import * as TK from "../src/ui/fleet-office-talk.js";
+// @ts-expect-error — a JS module of the app, with no types
+import * as SM from "../src/ui/settings-model.js";
+
+const src = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
+
+describe("parseSceneMessage: the scene's messages, checked", () => {
+  it("keeps each protocol message in its checked shape", () => {
+    expect(R.parseSceneMessage({ v: 1, type: "state", data: { mood: "happy" } })).toEqual({ type: "state", data: { mood: "happy" } });
+    expect(R.parseSceneMessage({ v: 1, type: "activity.done", agent: "atlas" })).toEqual({ type: "activity.done", agent: "atlas" });
+    expect(R.parseSceneMessage({ v: 1, type: "interact", agent: "atlas", id: "pat" })).toEqual({ type: "interact", agent: "atlas", id: "pat" });
+    expect(R.parseSceneMessage({ v: 1, type: "asset.get", req: "r1", name: "fox.png" })).toEqual({ type: "asset.get", req: "r1", name: "fox.png" });
+    expect(R.parseSceneMessage({ v: 1, type: "talk.open", agent: "atlas" })).toEqual({ type: "talk.open", agent: "atlas" });
+    expect(R.parseSceneMessage({ v: 1, type: "error", message: "x".repeat(400) })?.message.length).toBe(300);
+  });
+  it("drops the wrong version, an unknown type, extra fields, and malformed fields", () => {
+    const bad: unknown[] = [
+      null, "state", [], { type: "state", data: {} }, { v: 2, type: "state", data: {} },
+      { v: 1, type: "send", agent: "atlas", text: "hi" },
+      { v: 1, type: "activity.done", agent: "atlas", extra: 1 },
+      { v: 1, type: "interact", agent: "atlas", id: "Pat!" },
+      { v: 1, type: "interact", agent: "atlas", id: "pat", ch: "x" },
+      { v: 1, type: "state", data: [1, 2] },
+      { v: 1, type: "state", data: { big: "x".repeat(5000) } },
+      { v: 1, type: "asset.get", req: 5, name: "a.png" },
+      { v: 1, type: "talk.open", agent: "" },
+      { v: 1, type: "error", message: 3 },
+    ];
+    for (const d of bad) expect(R.parseSceneMessage(d)).toBeNull();
+  });
+  it("refuses a state with a cycle (it cannot be sized)", () => {
+    const data: Record<string, unknown> = {};
+    data.self = data;
+    expect(R.parseSceneMessage({ v: 1, type: "state", data })).toBeNull();
+  });
+});
+
+describe("gestureGate: one interaction per real activation", () => {
+  const env = (o: { active?: boolean; visible?: boolean; focus?: boolean }) => ({
+    navigator: { userActivation: { isActive: o.active ?? true } },
+    document: { visibilityState: o.visible === false ? "hidden" : "visible", hasFocus: () => o.focus !== false },
+  });
+  it("accepts a click, drops the rest of that activation, and takes the next one after it has ended", () => {
+    const e: any = env({});
+    const g = R.gestureGate(e);
+    expect(g.offer()).toBe(true);
+    expect(g.offer()).toBe(false);
+    e.navigator.userActivation.isActive = false;
+    g.poll();
+    e.navigator.userActivation.isActive = true;
+    expect(g.offer()).toBe(true);
+  });
+  it("without an activation, a hidden page, or an unfocused page, nothing is accepted", () => {
+    expect(R.gestureGate(env({ active: false })).offer()).toBe(false);
+    expect(R.gestureGate(env({ visible: false })).offer()).toBe(false);
+    expect(R.gestureGate(env({ focus: false })).offer()).toBe(false);
+  });
+  it("an activation seen ended (at an offer) also lets the next one through", () => {
+    const e: any = env({});
+    const g = R.gestureGate(e);
+    expect(g.offer()).toBe(true);
+    e.navigator.userActivation.isActive = false;
+    expect(g.offer()).toBe(false);
+    e.navigator.userActivation.isActive = true;
+    expect(g.offer()).toBe(true);
+  });
+});
+
+describe("stateSender and rateLimiter", () => {
+  it("sends at most one state per gap; the latest value wins", () => {
+    let clock = 0;
+    const sent: unknown[] = [];
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const s = R.stateSender({
+      send: (d: unknown) => sent.push(d), gapMs: 500, now: () => clock,
+      later: (fn: () => void, ms: number) => { timers.push({ at: clock + ms, fn }); return timers.length; },
+      cancel: () => undefined,
+    });
+    s.offer({ n: 1 });
+    expect(timers[0].at).toBe(0);
+    s.offer({ n: 2 });
+    s.offer({ n: 3 });
+    clock = 0; timers[0].fn();
+    expect(sent).toEqual([{ n: 3 }]);
+    clock = 100; s.offer({ n: 4 });
+    expect(timers[1].at).toBe(500);
+    clock = 500; timers[1].fn();
+    expect(sent).toEqual([{ n: 3 }, { n: 4 }]);
+  });
+  it("a rate limiter allows max calls in any window", () => {
+    let t = 0;
+    const allow = R.rateLimiter(2, 1000, () => t);
+    expect([allow(), allow(), allow()]).toEqual([true, true, false]);
+    t = 1000;
+    expect(allow()).toBe(true);
+  });
+});
+
+describe("helpers", () => {
+  it("formats seconds as m:ss", () => {
+    expect(R.formatRemaining(0)).toBe("0:00");
+    expect(R.formatRemaining(65.9)).toBe("1:05");
+    expect(R.formatRemaining(-4)).toBe("0:00");
+  });
+  it("lists only the agents the server named, with their display names", () => {
+    expect(R.agentsOf([{ name: "atlas", display_name: "Atlas" }, { name: "pip" }, { display_name: "no name" }, "x", { name: "" }]))
+      .toEqual([{ name: "atlas", display: "Atlas" }, { name: "pip", display: "pip" }]);
+    expect(R.agentsOf(undefined)).toEqual([]);
+  });
+  it("a pack set: the shared pack first, each student pack once, every member pinned at its sha; no shared pack, no set", () => {
+    const shared = { id: "class", sha: "a".repeat(8) };
+    const kids = [{ id: "mika", sha: "b" }, { id: "class", sha: "a" }, { id: "mika", sha: "b" }, { id: "yona", sha: "c" }];
+    expect(R.packSetMembers(shared, kids)).toEqual([
+      { pack: "class", sha: "aaaaaaaa" }, { pack: "mika", sha: "b" }, { pack: "yona", sha: "c" },
+    ]);
+    expect(R.packSetMembers(null, kids)).toBeNull();
+  });
+  it("an error: the server's code in words, else its message, else the status", () => {
+    expect(R.errorTextOf({ error: "scene_manifest" }, 400)).toBe("The manifest does not match the format.");
+    expect(R.errorTextOf({ error: "boot" }, 409)).toBe("The preview service restarted. Reload this page.");
+    expect(R.errorTextOf({ message: "Set id taken" }, 400)).toBe("Set id taken");
+    expect(R.errorTextOf({}, 500)).toBe("Could not do that (500).");
+    expect(R.errorTextOf({}, 413)).toBe("That file is too large.");
+  });
+  it("the dialogue's rows: a host line or a chip sits after the message it follows, a new one at the end", () => {
+    const msgs = [{ key: "m1", role: "user", text: "hi" }, { key: "m2", role: "agent", text: "hello" }];
+    const log = [
+      { agent: "atlas", kind: "read", text: "state", anchor: "m1" },
+      { agent: "atlas", kind: "line", text: "Pat", anchor: "m2" },
+      { agent: "atlas", kind: "line", text: "later", anchor: null },
+      { agent: "pip", kind: "line", text: "other", anchor: "m1" },
+    ];
+    const rows = R.transcriptRows("atlas", msgs, log).map((r: any) => (r.kind === "msg" ? r.m.key : `${r.it.kind}:${r.it.text}`));
+    expect(rows).toEqual(["m1", "read:state", "m2", "line:Pat", "line:later"]);
+  });
+  it("is offered only on the dashboard: not with a share path, and it is a function either way", () => {
+    expect(typeof R.testRoomShown()).toBe("boolean");
+    const had = (globalThis as any).location;
+    try {
+      (globalThis as any).location = { pathname: "/o/abc123" };
+      expect(R.testRoomShown()).toBe(false);
+      (globalThis as any).location = { pathname: "/ui/fleet/org" };
+      expect(R.testRoomShown()).toBe(true);
+    } finally {
+      (globalThis as any).location = had;
+    }
+  });
+});
+
+describe("the view's module", () => {
+  it("exports the view and the helpers the page and the tests use", () => {
+    expect(typeof R.TestRoomView).toBe("function");
+    expect(typeof R.createRun).toBe("function");
+    expect(R.testRoomName()).toBe("Test Room");
+  });
+  it("a run mounts its frame and stops cleanly: the frame is removed and the stop is reported", () => {
+    const events: any[] = [];
+    let removed = false;
+    const frame: any = { contentWindow: {}, remove: () => { removed = true; } };
+    const run = R.createRun({
+      scene: { id: "s1", name: "Demo", html: "<p>x</p>", manifest: { interactions: [] }, persists: false },
+      members: [{ id: "atlas", name: "Atlas", state: "idle" }],
+      preview: { mountScene: () => frame }, fetch: async () => { throw new Error("no network in a unit test"); },
+      mount: () => undefined, emit: (e: any) => events.push(e), gate: { offer: () => false, poll: () => undefined },
+    });
+    expect(events[0]).toEqual({ type: "status", status: "starting", note: "" });
+    run.stop();
+    expect(removed).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "status", status: "stopped" });
+  });
+});
+
+describe("wiring", () => {
+  it("the Fleet canvas: a Test Room mode next to Office, hidden on guest pages, shares and ?safe=1, not in the list or the Live bar", () => {
+    const c = src("src/ui/fleet-canvas.js");
+    expect(c).toContain('const modeOk = (m) => MODES.includes(m) || (m === "testroom" && testRoomShown());');
+    expect(c).toContain('${testRoom ? modeBtn("testroom") : null}');
+    expect(c).toContain('mode === "testroom" ? html`<${TestRoomView} org=${org} app=${app} />`');
+    expect(c).toContain('const testRoom = testRoomShown();');
+    expect(c).toContain('mode !== "list" && mode !== "testroom"');
+  });
+  it("the scene settings switch follows office packs: DASHBOARD_FEATURES, OFF_UNLESS_ON, scene_access beside office_pack_access", () => {
+    expect(SM.DASHBOARD_FEATURES).toContain("scene");
+    expect(SM.OFF_UNLESS_ON).toContain("scene");
+    expect(SM.SEPARATE_FEATURE_KEYS.scene).toBe("scene_access");
+    expect(SM.dashboardDefault({}, "scene")).toBe(false);
+    expect(SM.dashboardDefault({ dashboard: { scene: true } }, "scene")).toBe(true);
+    expect(SM.dashboardDefault({ scene_access: true }, "scene")).toBe(true);
+    expect(SM.dashboardPatchValue({ scene: "on" })).not.toHaveProperty("scene");
+    expect(src("src/ui/agent-details-settings.js")).toContain('"office_pack_access", "scene_access"');
+    expect(src("src/ui/settings-model.js")).toContain("scene_access: separateChoice(form.dashboard.scene)");
+    expect(src("src/ui/settings-model.js")).toContain("scene_access: separateChoice(dashboardForm(inst).scene)");
+  });
+  it("the strings: the feature and its short name, in English and Traditional Chinese", () => {
+    expect(src("src/ui/settings-strings.js")).toMatch(/dashboard_scene: "Test Room: act in the person's own scene \(scene_actions, scene_act\)"/);
+    expect(src("src/ui/settings-strings.js")).toMatch(/dashboard_scene: "測試間：/);
+    expect(src("src/ui/settings-shared-strings.js")).toContain('dashboardShort_scene: "Test Room"');
+    expect(src("src/ui/settings-shared-strings.js")).toContain('dashboardShort_scene: "測試間"');
+  });
+  it("the preview: mountScene uses mountPreview's sandbox; mountPreview stays the only writer of sandbox", () => {
+    const p = src("src/ui/shared/preview.js");
+    expect(p).toContain("function mountScene(doc)");
+    expect(p).toContain('f.src = cfg.previewOrigin + "/scene";');
+    expect(p.match(/setAttribute\("sandbox"/g)?.length).toBe(1);
+    expect(p).toContain("mountScene: mountScene");
+  });
+  it("the talk's send takes an optional `scene` field and sends the body as before without it", async () => {
+    const bodies: any[] = [];
+    const f = async (url: string, o: any) => { bodies.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ sent: true }) }; };
+    const talk = TK.createTalk({ fetch: f, rid: () => "c1" });
+    await talk.send("atlas", "hi");
+    await talk.send("atlas", "again", { scene: { session: "s-123" } });
+    expect(bodies[0]).toEqual({ instance: "atlas", message: "hi", clientId: "c1" });
+    expect(bodies[1]).toEqual({ scene: { session: "s-123" }, instance: "atlas", message: "again", clientId: "c1" });
+  });
+  it("the stylesheet is registered once in the public asset list", () => {
+    const a = src("src/auth-api.ts");
+    expect(a.match(/"test-room\.css": \{/g)?.length).toBe(1);
+    expect(src("src/ui/shared/test-room.css")).toContain(".tr-page");
+  });
+});
+
+describe("the page renders (the view mounted in the app harness, the API answered by a stub)", () => {
+  let p: AppPage;
+  const realFetch = globalThis.fetch;
+  beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" }); });
+  afterAll(async () => { await p.unmount(); p.restore(); (globalThis as any).fetch = realFetch; });
+  it("the scene list, the upload form, the pack-set panel and the dialogue; the agents who may join are named", async () => {
+    const answers: Record<string, unknown> = {
+      "/ui/scenes": { scenes: [{ id: "a1b2c3d4e5f6", name: "Demo room", bytes: 10, sha256: "f".repeat(64), updatedAt: 1, actions: false, packSet: null, manifest: { actions: [], state: [], interactions: [] }, persists: false }],
+        limits: {}, packSets: [], agents: [{ name: "atlas", display_name: "Atlas" }], preview: { origin: "https://p.example", bootId: "b".repeat(32) } },
+      "/ui/office-skins": { packs: [{ id: "class", name: "Class", sha: "a".repeat(8) }] },
+      "/ui/office-pack-sets": { sets: [] },
+    };
+    (globalThis as any).fetch = async (url: string) => ({ ok: true, status: 200, json: async () => answers[url] ?? {} });
+    const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
+    await p.mount(h(R.TestRoomView, { org: { instances: { atlas: {} } }, app }));
+    await settle(30);
+    expect(p.root.textContent).toContain("Demo room");
+    fire(p.root.querySelector(".tr-scene"), "click");
+    await settle(30);
+    const text = p.root.textContent;
+    expect(text).toContain("Atlas");
+    expect(text).toContain("Who is in the room");
+    expect(text).toContain("Pack sets");
+    expect(text).toContain("Dialogue");
+    expect(text).toContain("Upload a scene");
+    expect(text).not.toContain("undefined");
+  });
+});
+
+describe("a run, end to end over the protocol (fake frame, fake server, real MessageChannel)", () => {
+  it("ready → session → handoff (html and one port) → init; events forwarded; the scene's checked messages answered; the end", async () => {
+    const g = globalThis as any;
+    const listeners: Array<(e: any) => void> = [];
+    const saved = { add: g.addEventListener, remove: g.removeEventListener, fetch: g.fetch };
+    g.addEventListener = (type: string, fn: (e: any) => void) => { if (type === "message") listeners.push(fn); };
+    g.removeEventListener = (type: string, fn: (e: any) => void) => { const i = listeners.indexOf(fn); if (type === "message" && i >= 0) listeners.splice(i, 1); };
+    const calls: Array<{ url: string; method: string; body: any }> = [];
+    const seen: any[] = [];
+    let polls = 0;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    g.fetch = async (url: string, o: any = {}) => {
+      const method = o.method || "GET";
+      calls.push({ url, method, body: o.body ? JSON.parse(o.body) : undefined });
+      const reply = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body });
+      if (url === "/ui/scene-sessions") return reply({ session: "sess-abcdefgh", scene: {}, saved: { mood: "happy" } });
+      if (url.includes("/events?")) {
+        polls++;
+        if (polls === 1) return reply({ events: [
+          { n: 1, type: "act", agent: "atlas", action: "follow", args: {}, label: "Follow me", activity: { action: "follow", remaining_s: 600 } },
+          { n: 2, type: "read", agent: "atlas", text: "the envelope" },
+          { n: 3, type: "act", agent: "stranger", action: "follow" },
+        ], next: 3 });
+        await wait(400);            // the session stays open while the scene talks; then the server says it ended
+        return reply({ error: "session_ended" }, 410);
+      }
+      return reply({ ok: true });
+    };
+    let scenePort: any = null, handoff: any = null;
+    const frame: any = { removed: false, remove() { this.removed = true; } };
+    frame.contentWindow = {
+      postMessage(msg: any, _origin: string, transfer: any[]) {
+        if (msg.type !== "scene") return;
+        handoff = msg;
+        scenePort = transfer[0];
+      },
+    };
+    const run = R.createRun({
+      scene: { id: "scene-1", name: "Demo", html: "<p>demo</p>", manifest: { interactions: [{ id: "pat", label: "Pat" }] }, persists: false },
+      members: [{ id: "atlas", name: "Atlas", state: "idle" }],
+      preview: { mountScene: () => frame }, fetch: g.fetch,
+      mount: () => undefined, emit: (e: any) => seen.push(e), gate: { offer: () => true, poll: () => undefined },
+    });
+    try {
+      for (const fn of [...listeners]) fn({ source: frame.contentWindow, origin: "null", data: { v: 1, type: "ready", ch: null, boot: "boot-1" } });
+      await wait(60);
+      expect(calls[0]).toMatchObject({ url: "/ui/scene-sessions", method: "POST", body: { scene: "scene-1", boot: "boot-1" } });
+      expect(handoff).toMatchObject({ v: 1, type: "scene", html: "<p>demo</p>" });
+      expect(handoff.ch).toMatch(/^[0-9a-f]{32}$/);
+      // the scene's side of the port: what the host sends it arrives here
+      const fromHost: any[] = [];
+      scenePort.onmessage = (e: any) => fromHost.push(e.data);
+      await wait(60);
+      expect(seen.some((e) => e.type === "status" && e.status === "running")).toBe(true);
+      expect(seen.find((e) => e.type === "activity")).toMatchObject({ agent: "atlas", action: "follow", label: "Follow me", remaining: 600 });
+      expect(seen.find((e) => e.type === "read")).toEqual({ type: "read", agent: "atlas", text: "the envelope" });
+      expect(seen.filter((e) => e.type === "activity")).toHaveLength(1);
+      // scene → host: a state (sent), an activity done (answered), a message outside the protocol (dropped)
+      scenePort.postMessage({ v: 1, type: "state", data: { mood: "sulky" } });
+      scenePort.postMessage({ v: 1, type: "activity.done", agent: "atlas" });
+      scenePort.postMessage({ v: 1, type: "bogus" });
+      await wait(80);
+      expect(calls.find((c) => c.url.endsWith("/state"))?.body).toEqual({ data: { mood: "sulky" } });
+      expect(calls.find((c) => c.url.endsWith("/activity"))?.body).toEqual({ agent: "atlas", end: "done" });
+      expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
+      // host → scene: init first (the members and the saved state), then the act; never the label or the activity
+      expect(fromHost[0]).toMatchObject({ v: 1, type: "init", saved: { mood: "happy" }, members: [{ id: "atlas", name: "Atlas", state: "idle" }] });
+      expect(fromHost.find((m) => m.type === "act")).toEqual({ v: 1, type: "act", agent: "atlas", action: "follow", args: {} });
+      // the end: the server says the session is gone, the frame goes, and nothing is closed (a 410 needs no close)
+      await wait(500);
+      expect(seen.at(-1)).toMatchObject({ type: "status", status: "ended" });
+      expect(frame.removed).toBe(true);
+      expect(calls.some((c) => c.url.endsWith("/close"))).toBe(false);
+    } finally {
+      run.stop();
+      g.addEventListener = saved.add; g.removeEventListener = saved.remove; g.fetch = saved.fetch;
+    }
+  });
+});

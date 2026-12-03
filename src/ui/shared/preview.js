@@ -528,8 +528,20 @@
     });
   }
 
+  /**
+   * The Test Room's scene frame: the same sandbox and attributes as mountPreview (this file stays the one place that
+   * writes `sandbox`), from <preview origin>/scene — the scene shim that takes one html and one MessagePort.
+   */
+  function mountScene(doc) {
+    var f = mountPreview(doc);
+    f.setAttribute("title", "Test Room scene");
+    f.className = "scene-frame";
+    f.src = cfg.previewOrigin + "/scene";
+    return f;
+  }
+
   return {
-    init: init, availability: availability, optedIn: optedIn, setOptIn: setOptIn, never: never, setNever: setNever, onChange: onChange, listeners: listeners, onStorage: onStorage,
+    init: init, availability: availability, mountScene: mountScene, optedIn: optedIn, setOptIn: setOptIn, never: never, setNever: setNever, onChange: onChange, listeners: listeners, onStorage: onStorage,
     errors: errors, onErrors: onErrors, ERRORS: ERRORS, pick: pick, picking: picking, onPick: onPick, PICK: PICK,
     start: start, startCount: startCount, stop: stop, stopAll: stopAll, stopIn: stopIn, running: running, liveCount: liveCount, liveFrame: liveFrame,
     mountPreview: mountPreview, onMessage: onMessage, BANNER: BANNER, LIMITS: LIMITS,

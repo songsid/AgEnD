@@ -3154,6 +3154,11 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
     .oc-tools:has(.oo-more-btn) .oc-find { flex: 1 0 100%; }
     .oc-tools .oo-more-btn { margin-left: auto; }
   }
+  /* #4567: with the Test Room's fourth view button the switch alone is about 300 px: Find takes the first row at any phone
+     width, the switch and ⋯ the second, so no button is cut off. */
+  .oc-office .oc-bar .oc-tools:has(.oo-more-btn):has(.seg-inline > :nth-child(4)) { flex-wrap: wrap; row-gap: var(--s-1); }
+  .oc-tools:has(.oo-more-btn):has(.seg-inline > :nth-child(4)) .oc-find { flex: 1 0 100%; }
+  .oc-tools:has(.seg-inline > :nth-child(4)) .oo-more-btn { margin-left: auto; }
   .oo.phone > :not(.oo-stage):not(dialog) { margin-left: var(--s-3); margin-right: var(--s-3); }
   .oo.phone .oo-stage { min-height: 160px; }
   .oo.phone .oo-mini { display: none; }

@@ -33,7 +33,7 @@ register("settings", {
     // Added.
     defaultMarkTip: "Nobody set this in fleet.yaml, so the built-in value shown is in use. Editing it saves your own value.",
     // The same five, as one or two words (the hover on the usage pill lists who sets which).
-    dashboardShort_appearance: "Appearance", dashboardShort_task_board: "Task board", dashboardShort_web_settings: "Web settings", dashboardShort_office: "Office", dashboardShort_office_packs: "Office packs",
+    dashboardShort_appearance: "Appearance", dashboardShort_task_board: "Task board", dashboardShort_web_settings: "Web settings", dashboardShort_office: "Office", dashboardShort_office_packs: "Office packs", dashboardShort_scene: "Test Room",
     // Shared agent settings (formerly "Agent defaults"): what the page is, what each field does (the ⓘ), what an edit costs.
     sharedGroupAgents: "Shared agent settings", sharedGroupAgentsSub: "An individual agent can override these",
     sharedGroupSystem: "System & channels", sharedGroupSystemSub: "One value for the whole fleet — an agent can't change it",
@@ -124,7 +124,7 @@ register("settings", {
     help4: "網頁儀表板：儀表板功能與資源限制。存取與安全：登入、網頁授權、訪客與公開連結。",
     // 新增的 key。
     defaultMarkTip: "fleet.yaml 沒有設定這一項，目前使用的是內建值。修改後會存成你自己的值。",
-    dashboardShort_appearance: "外觀", dashboardShort_task_board: "任務看板", dashboardShort_web_settings: "網頁外觀設定", dashboardShort_office: "辦公室", dashboardShort_office_packs: "辦公室外觀包",
+    dashboardShort_appearance: "外觀", dashboardShort_task_board: "任務看板", dashboardShort_web_settings: "網頁外觀設定", dashboardShort_office: "辦公室", dashboardShort_office_packs: "辦公室外觀包", dashboardShort_scene: "測試間",
     // Agent 共用設定（原「Agent 預設值」）：這一頁是什麼、每個欄位做什麼（ⓘ）、改了會怎樣。
     sharedGroupAgents: "Agent 共用設定", sharedGroupAgentsSub: "個別 Agent 可以自己改掉",
     sharedGroupSystem: "系統與頻道", sharedGroupSystemSub: "整個 Fleet 一起，不能個別改",
