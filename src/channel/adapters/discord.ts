@@ -63,6 +63,7 @@ import { stripPlaceRefs } from "../../topic-link.js";
 import { CROSS_INSTANCE_VISIBILITY_MODES } from "../../cross-instance-notice.js";
 import { POLL_STATUS_CALLBACK, type PollRender } from "../../reply-polls.js";
 import { protectDiscordClientRetirement, retireDiscordClient } from "./discord-client-retirement.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 
 /**
  * #2281: Discord refused a message over its reply reference: Invalid Form Body (50035), Unknown Message (10008), or
@@ -72,6 +73,14 @@ import { protectDiscordClientRetirement, retireDiscordClient } from "./discord-c
 function isDiscordReplyRefusal(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;
   return code === 50035 || code === 10008 || code === 160002;
+}
+/**
+ * M-4120: a strict reply's reference refused because its message is gone: Unknown Message (10008), or Invalid Form Body
+ * (50035) naming the message reference (MESSAGE_REFERENCE_UNKNOWN_MESSAGE). Another form error is not this.
+ */
+function isDiscordReplyTargetGone(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 10008 || code === 50035 && /message_reference|unknown message/i.test((err as Error).message ?? "");
 }
 /** #2897: Unknown Message (10008) or Unknown Channel (10003) — what a delete may treat as already done. */
 function isDiscordGone(err: unknown): boolean {
@@ -1692,7 +1701,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       : opts?.allowedMentions;
     for (const [i, chunk] of chunks.entries()) {
       const components = replyRows && i === chunks.length - 1 ? { components: replyRows } : {};
-      const reply = replyTo && i === 0 ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {};
+      // M-4120: a strict reply (replyStrict) is refused by Discord when its message is gone, and the caller is told.
+      const reply = replyTo && i === 0 ? { reply: { messageReference: replyTo, failIfNotExists: !!opts?.replyStrict } } : {};
       const payload = (withReply: boolean): string | MessageCreateOptions => opts?.disablePreview || allowedMentions || replyRows || (withReply && replyTo && i === 0)
         ? { content: chunk, ...(opts?.disablePreview ? { flags: MessageFlags.SuppressEmbeds as const } : {}), ...(allowedMentions ? { allowedMentions } : {}), ...components, ...(withReply ? reply : {}) }
         : chunk;
@@ -1701,6 +1711,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         // The reference itself refused (Invalid Form Body / Unknown Message): nothing was posted, so the plain part is
         // no duplicate. Any other failure is the send's own, as before.
         if (!(i === 0 && replyTo && isDiscordReplyRefusal(err))) throw err;
+        // M-4120: a strict reply is never sent without its reference: gone, or refused otherwise (Prism #4769 r2).
+        if (opts?.replyStrict) throw isDiscordReplyTargetGone(err) ? new ReplyTargetGoneError(replyTo, (err as Error).message) : new StrictReplyRefusedError(replyTo, (err as Error).message);
         console.warn(`[discord] reply refused; sending without it: ${(err as Error).message}`);
         sent = await channel.send(payload(false));
       }
@@ -1820,6 +1832,21 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     const channel = await this._fetchTextChannel(threadId ?? chatId);
     const msg = await channel.messages.fetch(messageId);
     await msg.edit({ components: [] });
+  }
+
+  /**
+   * M-4120: whether a message is gone: fetched fresh from its channel (or thread). Unknown Message / Unknown Channel is
+   * true; found is false; anything else (no access, a network error, not a channel here) is null — not known.
+   */
+  async messageGone(chatId: string, messageId: string, threadId?: string): Promise<boolean | null> {
+    if (!/^\d{15,25}$/.test(messageId)) return null;
+    try {
+      const channel = await this._fetchTextChannel(threadId ?? chatId);
+      await channel.messages.fetch({ message: messageId, force: true });
+      return false;
+    } catch (err) {
+      return isDiscordGone(err) ? true : null;
+    }
   }
 
   async editMessageRemoveButtons(chatId: string, messageId: string, text: string, threadId?: string): Promise<void> {

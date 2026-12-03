@@ -139,6 +139,11 @@ export interface ChannelAdapter extends EventEmitter {
    * threadId locates the message when it lives in a topic/thread (Discord
    * forum topics are their own channel and won't be found by a guild scan). */
   editMessageRemoveButtons?(chatId: string, messageId: string, text: string, threadId?: string, urlButtons?: Array<{ label: string; url: string }>): Promise<void>;
+  /**
+   * M-4120: whether a message this bot posted is gone (deleted on the platform): true only on the platform's definite
+   * "unknown message"; false when it was found; null when that could not be learned (a network error, no access).
+   */
+  messageGone?(chatId: string, messageId: string, threadId?: string): Promise<boolean | null>;
   /** Remove a message's buttons while keeping its text untouched. */
   removeMessageButtons?(chatId: string, messageId: string, threadId?: string): Promise<void>;
   /** #1610: replace a message's buttons, keeping its text untouched (a confirm step on a message whose text matters). */
@@ -283,6 +288,12 @@ export interface SendOpts {
   allowedMentions?: { parse: Array<"roles" | "users" | "everyone"> };
   threadId?: string;
   replyTo?: string;
+  /**
+   * M-4120: the reply's message must still exist. A platform refusal because it is gone throws ReplyTargetGoneError
+   * (message-edit-errors); any other refusal over the reply throws StrictReplyRefusedError. Either way nothing is sent:
+   * never the text without the reply. Telegram and Discord honour it.
+   */
+  replyStrict?: boolean;
   /** "html": the caller's own platform HTML. "markdown": an agent's markdown (#1658 — Telegram converts it escape-first). */
   format?: "text" | "html" | "markdown";
   chunkLimit?: number;

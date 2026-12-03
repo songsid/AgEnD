@@ -1217,7 +1217,9 @@ export function updateTonightAt(now: number, tz: string): number {
 /** `actions`: the buttons it was posted with (M-3864 R1; absent on an older record: all three). `refused`: its last press was refused, and its text says why. */
 interface UpdateChatCardRecord { version: string; state: string; nonce: string | null; messageId: string; chatId: string; threadId?: string; adapterId: string; at: number; actions?: string; refused?: boolean;
   /** Prism #4584 (2): the reason it named for not updating here, if any: a different reason posts it again. */
-  blocking?: string }
+  blocking?: string;
+  /** M-4120 (Prism #4769 2): the text it was posted with: a typed /update keeps the card only while this is still its text. */
+  text?: string }
 type UpdateChatCardAction = "now" | "when-idle" | "tonight" | "not-now" | "cancel";
 /** M-3967: an offer's buttons, as on the web's card (立即更新 first). */
 const UPDATE_CHAT_CARD_ALL: readonly UpdateChatCardAction[] = ["now", "when-idle", "tonight", "not-now"];
@@ -1227,7 +1229,13 @@ const UPDATE_CHAT_CARD_LABEL: Readonly<Record<UpdateChatCardAction, string>> = {
   now: "update.chatcard.now", "when-idle": "update.chatcard.when_idle", tonight: "update.chatcard.tonight", "not-now": "update.chatcard.not_now", cancel: "update.chatcard.cancel",
 };
 /** M-3967: where a typed `/update` posts the card (the chat it was typed in); a Discord slash answers through its own reply. */
-interface UpdateChatCardHere { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string; respondButtons?: (text: string, choices: Choice[]) => Promise<string | undefined> }
+interface UpdateChatCardHere { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string; respondButtons?: (text: string, choices: Choice[]) => Promise<string | undefined>;
+  /**
+   * M-4120 (Prism #4769 1): the platform said this message (the card here) is gone: post the card again even if its record
+   * is current. Bound to that message: checked under the sync lock against the record, so a proof about an older card
+   * never replaces a newer live one (Prism #4769 r2).
+   */
+  replaceGone?: string }
 const HUB_SHARING_CALLBACK_PREFIX = "hub-share:";
 /** M-3680: a held contact request's card in General ("contact-ticket:" + 32 hex + ":approve" = 55 bytes, under Telegram's 64). */
 const CONTACT_TICKET_PREFIX = "contact-ticket:";
@@ -3137,7 +3145,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * newly qualifies (a new version, or back after Not now) is posted with its buttons; every later state edits that same
    * message (its buttons retired: the adapters cannot swap them). Never throws; one at a time.
    */
-  async syncUpdateChatCard(here?: UpdateChatCardHere): Promise<boolean> {
+  async syncUpdateChatCard(here?: UpdateChatCardHere): Promise<boolean | "kept"> {
     // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2). A typed /update
     // (`here`) is not queued: its caller answers in words instead.
     if (this.shuttingDown) return false;
@@ -3162,6 +3170,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const blockingKey = blockingCheck ? preflightWords(blockingCheck, (key, ...args) => t(key, ...args)) : "";
       const sameActions = (posted?.actions ?? UPDATE_CHAT_CARD_LEGACY_ACTIONS) === actionsKey && (posted?.blocking ?? "") === blockingKey;
       const confirming = !!this.updateChatCardConfirming && this.pendingNonceButtons.get(this.updateChatCardConfirming)?.prefix === UPDATE_NOW_CALLBACK_PREFIX;
+      // M-4120: a typed /update where the current card already is (General, usually) keeps that card: the same version and
+      // state, its buttons live and the same ones. Posting again there left two cards (the old one saying it moved).
+      // Prism #4769: and the same text (a picked time or the waiting names change it), and not one deleted on the platform:
+      // the gone message must be this record's own card, here (a proof about an older card replaces nothing).
+      const samePlace = !!here && !!posted && posted.adapterId === here.adapterId && posted.chatId === here.chatId && (posted.threadId ?? "") === (here.threadId ?? "");
+      const replacing = samePlace && !!here?.replaceGone && posted!.messageId === here.replaceGone;
+      if (here && !replacing && posted && view && live && sameActions && !confirming && posted.version === view.version && posted.state === state
+        && posted.text === this.updateChatCardText(view, current)
+        && samePlace) return "kept";
       if (view && view.installable && actions.length > 0 && (here || !confirming)
         && (here || !posted || posted.version !== view.version || posted.state !== state || !live || !sameActions)) {
         // M-3967: the same version's next card (a wait's, or the card back after 立即更新's Cancel) goes where the card is
@@ -3178,7 +3195,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             : posted.state === state ? (!live ? t("update.chatcard.expired") : t("update.chatcard.replaced", view.version))
             // The same version in another state: a wait cancelled (offered again), or an answer from the web (its words).
             : state === "offered" ? t("update.chatcard.cancelled", posted.version) : this.updateChatCardText(view, current);
-          if (here ? posted.nonce !== null : !pressed && !keepRefusal) await this.editUpdateChatCard(posted, old);
+          if (replacing && posted.nonce) {
+            // Prism #4769 (1): the card was deleted on the platform: nothing to edit (a failed edit posts its words as a
+            // new message); its buttons are retired.
+            const entry = this.pendingNonceButtons.get(posted.nonce);
+            if (entry?.prefix === UPDATE_CARD_CALLBACK_PREFIX) { this.pendingNonceButtons.delete(posted.nonce); this.webPromptGone(entry, old); }
+          } else if (here ? posted.nonce !== null : !pressed && !keepRefusal) await this.editUpdateChatCard(posted, old);
         }
         const version = view.version;
         const message = this.updateChatCardText(view, current);
@@ -3212,7 +3234,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const refused = this.updateChatCardRefused.delete(nonce);
         this.writeUpdateChatCard({ version, state: answered ?? state, nonce: answered || refused ? null : nonce, messageId: sent?.messageId ?? "",
           chatId: sent?.chatId ?? place.chatId, ...((sent?.threadId ?? place.threadId) ? { threadId: sent?.threadId ?? place.threadId } : {}),
-          adapterId: place.adapterId, at: Date.now(), actions: actionsKey, ...(blockingKey ? { blocking: blockingKey } : {}), ...(refused ? { refused: true } : {}) });
+          adapterId: place.adapterId, at: Date.now(), actions: actionsKey, ...(blockingKey ? { blocking: blockingKey } : {}), ...(refused ? { refused: true } : {}), text: message });
         // The card may have moved on while this was being posted (a newer version, an answer on the web), or a press on it
         // was refused (the machine changed): sync again.
         const after = this.updateOfferView();
@@ -3239,11 +3261,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * where it was typed (General's earlier card says so). Null when the card was posted; otherwise the words to reply
    * with (a state with no buttons — updating, done, pinned, nothing to offer — or a card that could not be posted).
    */
-  async showUpdateCard(here: UpdateChatCardHere): Promise<string | null> {
+  async showUpdateCard(here: UpdateChatCardHere): Promise<string | null | { kept: string }> {
     await this.refreshUpdateOffer();
     // A sync in progress (the check above just started one) finishes first: it is short.
     for (let i = 0; this.updateChatCardBusy && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
-    if (await this.syncUpdateChatCard(here)) return null;
+    const synced = await this.syncUpdateChatCard(here);
+    // M-4120: the card already here is current: no second card; the caller points at it (its message id).
+    if (synced === "kept") return { kept: this.readUpdateChatCard()?.messageId ?? "" };
+    if (synced) return null;
     return this.describeUpdateOffer();
   }
   /** Edit the posted card: retire its buttons if they are still live (with `text`), else edit its text without buttons. */
@@ -10027,8 +10052,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (adapter && data.respondButtons) {
         // M-4000: where the card is, as a press on it reports it (updateSlashPlace).
         const place = this.updateSlashPlace(data, adapterId);
-        const words = await this.showUpdateCard({ adapter, adapterId, chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), respondButtons: data.respondButtons });
-        if (words !== null) await data.respond(words);
+        const here = { adapter, adapterId, chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), respondButtons: data.respondButtons };
+        let words = await this.showUpdateCard(here);
+        // Prism #4769 (1): a slash reply cannot reference the card, so it is looked up first: one deleted on the platform
+        // (a definite Unknown Message) is posted again; an uncertain lookup keeps it.
+        if (words !== null && typeof words === "object" && words.kept
+          && await adapter.messageGone?.(place.chatId, words.kept, place.threadId).catch(() => null) === true) {
+          words = await this.showUpdateCard({ ...here, replaceGone: words.kept });
+        }
+        // M-4120: the card is already in this channel: the slash's reply points at it (a jump link), with no second card.
+        if (words !== null && typeof words === "object") {
+          const link = data.guildId && words.kept ? `https://discord.com/channels/${data.guildId}/${data.channelId}/${words.kept}` : "";
+          await data.respond(link ? t("update.chatcard.here_link", link) : t("update.chatcard.here"));
+        } else if (words !== null) await data.respond(words);
         return;
       }
       await data.respond(await this.describeFreshUpdateOffer());

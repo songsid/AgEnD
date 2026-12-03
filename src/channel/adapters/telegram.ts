@@ -17,7 +17,7 @@ import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-mark
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { t } from "../../locale.js";
-import { isTelegramEditNotModified } from "../message-edit-errors.js";
+import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
@@ -243,8 +243,9 @@ function threadOptions(threadId: string | null | undefined): { message_thread_id
  * id that is not Telegram's (digits) is no reply. `allow_sending_without_reply`: the message is still sent, unthreaded,
  * when the one it replies to has been deleted.
  */
-function replyOptions(replyTo: string | undefined): { reply_parameters?: { message_id: number; allow_sending_without_reply: true } } {
-  return replyTo && /^\d{1,15}$/.test(replyTo) ? { reply_parameters: { message_id: Number(replyTo), allow_sending_without_reply: true } } : {};
+function replyOptions(replyTo: string | undefined, strict = false): { reply_parameters?: { message_id: number; allow_sending_without_reply: boolean } } {
+  // M-4120: a strict reply (SendOpts.replyStrict) is refused when its message is gone, so the caller learns it.
+  return replyTo && /^\d{1,15}$/.test(replyTo) ? { reply_parameters: { message_id: Number(replyTo), allow_sending_without_reply: !strict } } : {};
 }
 /**
  * #2281: Telegram refused the send over the message it replies to (a 400 naming that message — "message to be replied
@@ -1092,7 +1093,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (links && text.length <= (opts?.chunkLimit ?? 4096)) {
       const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.bot.api.sendMessage(Number(chatId), text, {
         ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply,
-      }));
+      }), opts?.replyStrict);
       return { messageId: String(msg.message_id), chatId, threadId: opts?.threadId };
     }
     // Try rich message for content with tables, code blocks, headings, etc.
@@ -1107,7 +1108,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
             rich_message: { markdown: text },
             ...threadOptions(opts?.threadId),
             ...reply,
-          }));
+          }), opts?.replyStrict);
           return { messageId: String(result.message_id), chatId, threadId: opts?.threadId };
         } catch (err) {
           if (!isDefiniteTelegramRejection(err)) {
@@ -1148,7 +1149,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         ...threadOptions(threadId),
         ...(opts?.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
         ...reply,
-      }))
+      }), opts?.replyStrict)
         .then((msg) => {
           const result: SentMessage = {
             messageId: String(msg.message_id),
@@ -1175,11 +1176,14 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
    * is gone (allow_sending_without_reply); a refusal naming the reply is retried once without it — a definite 400, so
    * nothing was posted and the retry is no duplicate.
    */
-  private async replyOrPlain<T>(replyTo: string | undefined, send: (reply: ReturnType<typeof replyOptions>) => Promise<T>): Promise<T> {
-    const reply = replyOptions(replyTo);
+  private async replyOrPlain<T>(replyTo: string | undefined, send: (reply: ReturnType<typeof replyOptions>) => Promise<T>, strict = false): Promise<T> {
+    const reply = replyOptions(replyTo, strict);
     if (!reply.reply_parameters) return send({});
     try { return await send(reply); } catch (err) {
       if (!isReplyRefusal(err)) throw err;
+      // M-4120: a strict reply is not sent without its message: nothing was posted, and the caller is told it is gone.
+      // Only "message to be replied not found" says it is gone; another reply refusal is not sent plain either (r2).
+      if (strict) throw /message to be replied not found/i.test((err as GrammyError).description ?? "") ? new ReplyTargetGoneError(replyTo!, errorMessage(err)) : new StrictReplyRefusedError(replyTo!, errorMessage(err));
       console.warn(`[telegram] reply refused; sending without it: ${errorMessage(err)}`);
       return send({});
     }

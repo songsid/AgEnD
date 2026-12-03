@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 const execAsync = promisify(exec);
 import type { FleetContext } from "./fleet-context.js";
 import type { ChannelAdapter, InboundMessage, SendOpts } from "./channel/types.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "./channel/message-edit-errors.js";
 import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi } from "./config.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { formatCents } from "./cost-guard.js";
@@ -1776,8 +1777,30 @@ export class TopicCommands {
     if (!immediate) {
       // M-3967: the card itself, with its buttons, where it was typed (the fresh check first).
       if (this.ctx.showUpdateCard) {
-        const words = await this.ctx.showUpdateCard({ adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) });
-        if (words !== null) await adapter.sendText(chatId, words, { threadId });
+        const here = { adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) };
+        let words = await this.ctx.showUpdateCard(here);
+        // M-4120: the card is already here and current: no second card; a reply to it points there. Prism #4769 (1): the
+        // reply is strict, so a card deleted on the platform is learned (nothing is sent) and the card is posted again.
+        if (words !== null && typeof words === "object" && words.kept) {
+          try { await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, replyTo: words.kept, replyStrict: true }); return; }
+          catch (err) {
+            // Prism #4769 r2: refused for another reason (the card is not known gone): said in words that claim no reply.
+            if (!(err instanceof ReplyTargetGoneError)) {
+              if (!(err instanceof StrictReplyRefusedError)) throw err;
+              await adapter.sendText(chatId, t("update.chatcard.here_unquoted"), { threadId });
+              return;
+            }
+          }
+          // The proof names that card: under the sync's lock it replaces only that card, never a newer one (r2).
+          words = await this.ctx.showUpdateCard({ ...here, replaceGone: words.kept });
+          // A newer card is already here (another /update replaced it first): a reply to that one.
+          if (words !== null && typeof words === "object") {
+            await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, ...(words.kept ? { replyTo: words.kept } : {}) });
+            return;
+          }
+        }
+        if (words !== null && typeof words === "object") await adapter.sendText(chatId, t("update.chatcard.here"), { threadId });
+        else if (words !== null) await adapter.sendText(chatId, words, { threadId });
         return;
       }
       const words = this.ctx.describeFreshUpdateOffer ? await this.ctx.describeFreshUpdateOffer() : this.ctx.describeUpdateOffer?.();
