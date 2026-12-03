@@ -936,9 +936,10 @@ describe("FleetManager", () => {
     (fm as any).handleSighup();
     expect(reconcile).not.toHaveBeenCalled();
 
-    (fm as any).finishStartup();
-    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(1));
-    await settleFleetWrites(fm);   // M-4102: finishStartup leaves a write in flight; the teardown removes the dir
+    try {
+      (fm as any).finishStartup();
+      await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(1));
+    } finally { await settleFleetWrites(fm); }   // M-4102: finishStartup leaves a write in flight; the teardown removes the dir
   });
 
   it("coalesces concurrent SIGHUP reconciliations into one follow-up run", async () => {

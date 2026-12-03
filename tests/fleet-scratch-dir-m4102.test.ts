@@ -3,7 +3,7 @@
  * finishStartup() returns while the parked-notice sweep is still writing parked-notices.json (tmp file, then rename)
  * into the fleet's data dir; removeFleetDir() waits for that writer before removing the dir.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -51,5 +51,19 @@ describe("M-4102: finishStartup leaves a write in flight; the teardown helper wa
     const dir = mkdtempSync(join(tmpdir(), "agend-m4102-")); leftovers.push(dir);
     await removeFleetDir(dir, Object.create(FleetManager.prototype), null);
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("M-4102: every test that runs finishStartup drains its writer", () => {
+  // A call (`fm.finishStartup(…)`, `(fm as …).finishStartup(…)`, `internals.finishStartup as … .call(…)`), not a mention in
+  // a comment, a test name, or a source pin that reads fleet-manager.ts (text inside quotes).
+  const runs = /\.finishStartup(?:\(|\s+as\b)/;
+  it("imports the helper, or disposes the fleet's parkedNoticesStore itself (Prism R1 on #4758: private-dir was missed)", () => {
+    const dir = join(import.meta.dirname);
+    const callers = readdirSync(dir).filter(n => n.endsWith(".test.ts") && n !== "fleet-scratch-dir-m4102.test.ts")
+      .filter(n => readFileSync(join(dir, n), "utf8").split("\n").some(line => runs.test(line) && !/^\s*(\/\/|\*)/.test(line) && !/["'`][^"'`]*\.finishStartup/.test(line)));
+    expect(callers.length).toBeGreaterThan(5);
+    const undrained = callers.filter(n => !/fleet-scratch-dir\.js|parkedNoticesStore/.test(readFileSync(join(dir, n), "utf8")));
+    expect(undrained).toEqual([]);
   });
 });
