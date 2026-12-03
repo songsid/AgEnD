@@ -112,6 +112,24 @@ describe("module admission (#1408 §4)", () => {
     } finally { await h.stop(); }
   }, 30_000);
 
+  it("keeps optional Hub controls outside the connection card's static import graph", () => {
+    const queue = ["/ui/js/settings-hub-connection.js", "/ui/js/settings-hub-membership.js"];
+    const seen = new Set<string>();
+    const optional = new Set(["/ui/js/settings-hub-company-join.js", "/ui/js/settings-hub.js"]);
+    while (queue.length) {
+      const path = queue.shift()!;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      expect(optional.has(path), `a failed fetch of ${path} would prevent the card from mounting`).toBe(false);
+      const local = path.startsWith("/assets/") ? path.replace("/assets/", "shared/") : path.slice("/ui/js/".length);
+      const source = readFileSync(join(process.cwd(), "src/ui", local), "utf8");
+      for (const spec of staticImports(source)) {
+        const url = new URL(spec, `http://fixture${path}`);
+        if (url.origin === "http://fixture") queue.push(url.pathname);
+      }
+    }
+  });
+
   it("the public modules reach private ones only by dynamic import(), and never statically", () => {
     const shared = join(process.cwd(), "src", "ui", "shared");
     for (const name of ["app.js", "app-shell.js", "app-needs.js", "app-nav.js", "app-stream.js", "app-store.js", "app-ctx.js", "app-route.js", "app-i18n.js", "app-session.js", "ui-dialog.js", "ui-menu.js", "ui-states.js", "ui-icons.js", "ui-toast.js", "app-html.js"]) {
