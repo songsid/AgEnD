@@ -383,19 +383,24 @@ export function PickTimeHost() {
   const [choice, setChoice] = useState("tonight");
   const [day, setDay] = useState(0);
   const [time, setTime] = useState("20:00");
-  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
+  // M-4034: every instant the dialog offers is reckoned from the moment it opened, so what is shown is what is sent even
+  // when the clock passes a cutoff (Tonight's 30 minutes, midnight) with the dialog open; one now past is refused (pickBad).
+  const [opened, setOpened] = useState(0);
+  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
   if (!open) return null;
   const close = (v) => { setOpen(false); const r = pickResolve; pickResolve = null; if (r) r(v); };
-  const otherAt = () => { const d = new Date(); d.setDate(d.getDate() + day); const [h, m] = time.split(":").map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
-  const at = () => choice === "tonight" ? nextAt(22) : choice === "morning" ? tomorrowAt(8) : otherAt();
+  const base = new Date(opened || Date.now());
+  const tonight = nextAt(22, base), morning = tomorrowAt(8, base);
+  const otherAt = () => { const d = new Date(base); d.setDate(d.getDate() + day); const [h, m] = time.split(":").map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
+  const at = () => choice === "tonight" ? tonight : choice === "morning" ? morning : otherAt();
   const go = () => { const v = at(); if (!Number.isFinite(v) || v <= Date.now() || v > Date.now() + WEEK) { toast(tc("pickBad"), false); return; } close(v); };
   const radio = (id, label) => html`<label class="check uc-pick-row"><input type="radio" name="uc-pick" checked=${choice === id} onChange=${() => setChoice(id)} /><span>${label}</span></label>`;
-  const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
+  const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(base); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
   return html`<${Dialog} title=${tc("pickTitle")} onClose=${() => close(null)}
     actions=${html`<button type="button" class="btn" onClick=${() => close(null)}>${tc("cancel")}</button><button type="button" class="btn btn-primary" onClick=${go}>${tc("pickGo")}</button>`}>
     <div class="uc-pick">
-      ${radio("tonight", `${tc("pickTonight")} · ${fmtTime(nextAt(22))}`)}
-      ${radio("morning", `${tc("pickMorning")} · ${fmtTime(tomorrowAt(8))}`)}
+      ${radio("tonight", `${tc("pickTonight")} · ${fmtTime(tonight)}`)}
+      ${radio("morning", `${tc("pickMorning")} · ${fmtTime(morning)}`)}
       ${radio("other", tc("pickOther"))}
       ${choice === "other" ? html`<div class="uc-pick-frame">
         <label class="uc-pick-field"><span>${tc("pickDay")}</span><select class="input uc-pick-day" value=${String(day)} onChange=${(e) => setDay(Number(e.currentTarget.value))}>
