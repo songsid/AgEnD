@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { releaseProcessFleetLock } from "../src/fleet-lock.js";
+import { HubContactWindows } from "../src/hub-contact-windows.js";
 import { OrderedAtomicFileWriter } from "../src/atomic-write-async.js";
 
 vi.mock("../src/fleet-lock.js", async importOriginal => ({
@@ -72,4 +73,36 @@ it("owned daemon stop can retire its final notice before the writer and adapters
     await fm.doStopAll();
     expect(order).toEqual(["resolve", "dispose"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+
+it("Fleet teardown waits for its pending durable Hub contact window", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agend-contact-shutdown-"));
+  let release!: () => void, entered!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const syncing = new Promise<void>(resolve => { entered = resolve; });
+  let stopping: Promise<void> | undefined, begin: Promise<() => boolean> | undefined;
+  try {
+    const fm = new FleetManager(root) as any, file = join(root, "hub-contact-windows.json");
+    const windows = new HubContactWindows(file, () => 0, async fd => { entered(); await blocked; await fd.sync(); });
+    const drain = vi.spyOn(windows, "drain");
+    fm.hubContactWindows = windows;
+    fm.retirePendingNoncePrompts = vi.fn(async () => {});
+    fm.stopInstancesInBatches = vi.fn(async () => {});
+    const flush = vi.fn();
+    fm.webSessions = { flush };
+    begin = windows.begin("agent", "hub-pending");
+    await syncing;
+    stopping = fm.doStopAll();
+    await vi.waitFor(() => expect(drain).toHaveBeenCalledOnce());
+    expect(flush).not.toHaveBeenCalled();
+    release();
+    await stopping;
+    expect(flush).toHaveBeenCalledOnce();
+    expect(new HubContactWindows(file, () => 0).restricted("agent")).toBe(true);
+  } finally {
+    release();
+    await Promise.allSettled([begin, stopping]);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
