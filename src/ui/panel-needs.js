@@ -43,8 +43,8 @@ import { updateStore } from "/assets/app-update.js";
 
 // A pre-upgrade tab retains app-i18n.js. Register these reasons when the updated panel is loaded, too.
 register("app", {
-  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_tmux_hold: "Held: an old tmux server or window" },
-  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
+  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_claude_session_refused: "Claude couldn’t send your message on this AI account. Start a fresh session or switch back to the account that started this one, then resend your message. If you switched accounts in Claude’s terminal, restart the agent before resending.", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_tmux_hold: "Held: an old tmux server or window" },
+  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_claude_session_refused: "Claude 無法使用目前的 AI 帳號傳送這則訊息。請開始新的對話，或切回原本開始這段對話的帳號，再重新傳送訊息。如果是在 Claude 終端機內切換帳號，請先重新啟動 Agent 再傳送。", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
 });
 
 register("needs", {
@@ -128,6 +128,7 @@ const tn = (k, ...v) => t(`needs.${k}`, ...v);
 function itemReason(item) {
   if (item.runtimeUpdate) return runtimeUpdateText("attention");
   const text = reasonText(item);
+  if (item.reason === "claude_session_refused" && text === "app.needs_reason_claude_session_refused") return item.detail;
   if (typeof text === "string" && text.startsWith("app.needs_reason_") && (item.type === "missed" || item.reason === "missed_offline")) {
     return tn("typeMissed");
   }
@@ -179,6 +180,7 @@ const BAD = new Set(["crashed", "delivery_failed", "hang", "exited"]);
  * its question or what it lacks; anything else is the server's own words.
  */
 function detailOf(item) {
+  if (item.reason === "claude_session_refused") return ""; // The title already carries the remedy.
   if (item.reason === "stale_auth") return t("app.needs_stale_auth_detail");
   if (item.modelSwitch) return modelSwitchText(item.modelSwitch);
   const c = item.type === "task" ? item.card : null;

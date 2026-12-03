@@ -14,6 +14,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import type { ApplyJob } from "../src/apply-job.js";
 import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-api.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { removeScratchDirSync } from "./helpers/fleet-scratch-dir.js";
 
 const dirs: string[] = [];
 const fleets: FleetManager[] = [];
@@ -35,7 +36,7 @@ afterEach(async () => {
   for (const fm of fleets.splice(0)) {
     await (fm as unknown as { parkedNoticesStore: { dispose(): Promise<void> } | null }).parkedNoticesStore?.dispose();
   }
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeScratchDirSync(dir);   // M-4102: finishStartup leaves a write in flight
   vi.restoreAllMocks();
 });
 

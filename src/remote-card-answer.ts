@@ -136,9 +136,10 @@ export async function answerRemoteCard(
       if (!Number.isInteger(action.n) || action.n < 1 || action.n > question.options.length) return { outcome: "refused", reason: "no such option" };
       const option = question.options[action.n - 1];
       const target = option.row ?? action.n - 1;
-      if (option.submitKey === "q") {
+      if (option.submitKey) {
+        const key = option.submitKey;
         if (!await press(card => card.kind === "question" && card.page === "options"
-            && card.options[action.n - 1]?.submitKey === "q", "q")) return { outcome: "stale" };
+            && card.options[action.n - 1]?.submitKey === key, key)) return { outcome: "stale" };
         return closed();
       }
       if (!await walk(target, "options")) return { outcome: "stopped", step: `moving to option ${action.n}` };

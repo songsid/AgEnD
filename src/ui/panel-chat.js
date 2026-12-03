@@ -839,6 +839,11 @@ function follow(name, thread) {
     const sub = appStore.get().streamOn;
     if (typeof sub === "function") {
       let timer = null;
+      const offPoll = sub("poll-applied", () => {
+        if (taskRefIndex.refreshMessages) taskRefIndex.refreshMessages(store.state.msgs[name]);
+        else taskRefIndex.refresh(); // A retained release index only has the board-wide refresh.
+      });
+      if (typeof offPoll === "function") offs.push(offPoll);
       const off = sub("tasks", () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { timer = null; taskRefIndex.refresh(); }, 400); });
       offs.push(() => { if (timer) clearTimeout(timer); if (typeof off === "function") off(); });
     }

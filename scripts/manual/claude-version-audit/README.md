@@ -506,3 +506,20 @@ The binaries were 2.1.333 (sha256 `d8b4eb85b7df544a72d690779048ec5eff60c1475f00c
 - **mcpcut** (a long launch folder): the 3-option MCP tool prompt with row 2 (`… commands in <cwd>`) cut with `…`. Then Down, then Escape.
 
 The captures are `tests/fixtures/claude-2.1.334-auto-*.pane.txt` and `…-mcp-permission-3opt-cut*.pane.txt`. Rig paths are rewritten to `/scratch/rig-m4101-audits`, which has the same length, so the cut lands where it did. `tests/claude-auto-mode-screens-4101.test.ts` holds them. The nudge's footer ("Not answered yet · ↑/↓ to choose · Esc to cancel") was seen only after a wait in M-4100's rig, so the test derives it.
+
+## 2.1.335: manual approvals start in manual mode; the classifier-billing notice (2026-12-03, M-4111)
+
+`permission-mode-default.sh` (`OLD=334 NEW=335`, mockapi.py on `$PORT`) runs four fresh homes at 120×36, with no `defaultMode` in any settings file:
+- **noflag** (no `--permission-mode`, the launch before M-4111): 2.1.335 starts in Auto mode. There is no nudge, only the banner "Auto mode is now Claude Code's default permission mode." `MCPART go` then shows the classifier-billing notice ("We're changing auto mode to no longer charge for classifier requests …", footer "Enter to continue · Esc to cancel"). Esc interrupts the turn. A second home (**noflag2**) answers Enter: the tool call goes on, and Claude records `autoModeClassifierBillingNoticeAcknowledgedAt` in `.claude.json`. Claude asks again a day later.
+- **default** (`--permission-mode default`, what AgEnD now passes for `skipPermissions: false`) and **manual** (`--permission-mode manual`, a 2.1.333+ alias): manual mode, with the normal MCP "Do you want to proceed?" prompt.
+
+2.1.334 behaves the same at launch (`NEW=334`): no flag means Auto mode, and either flag means manual mode.
+
+**Which Auto-mode screen appears depends on the environment.** The script launches the way a fleet does, without lib.sh's `DISABLE_*` / `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, with a dead `HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY` set to loopback. With those variables set, the same tool call shows "Auto mode can't check actions in this session" (M-4101) instead.
+
+The 2.1.335 binary has three wordings of the notice:
+- the gateway host is named, as in the capture;
+- no host, for a direct-API session ("However, this session isn't eligible." … "If this keeps happening, contact support …");
+- a desktop-managed gateway, titled "Auto mode switched to its built-in safety check for this session".
+
+`tests/claude-2.1.335-auto-default-4111.test.ts` uses web-claude's capture from a real fleet (`claude-2.1.335-classifier-billing-gateway.pane.txt`) and this rig's capture (`…-rig.pane.txt`). It derives the other two wordings from the first.

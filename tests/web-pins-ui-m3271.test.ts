@@ -94,7 +94,7 @@ describe("chat-pins.js", () => {
     const pg = page({ url: "http://127.0.0.1:19280/ui/chat/alpha" }); mounted.push(pg);
     const t = await i18n();
     const m = await import("/ui/js/chat-pins.js") as any;
-    m.pinsStore.set({});
+    m.pinsStore.set(() => ({}));
     const toast = await import("/assets/ui-toast.js") as any;
     return { pg, t, m, toast };
   }
@@ -106,6 +106,98 @@ describe("chat-pins.js", () => {
     expect([m.pinOffered("alpha"), m.pinsOf("alpha").map((p: any) => p.key), m.isPinned("alpha", "ab12-1"), m.isPinned("alpha", "ab12-9")]).toEqual([true, ["ab12-2", "ab12-1"], true, false]);
     await m.readPins("beta", answer(403, { error: "pins_admin_only" }));
     expect([m.pinOffered("beta"), m.pinsOf("beta")]).toEqual([false, []]);
+  });
+
+  it.each(["read", "write"])("an older %s reply cannot hide the latest confirmed pin", async late => {
+    const { pg, m } = await mod();
+    await pg.mount(h(m.PinsButton, { name: "alpha", onOpen() {} }));
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const old = async () => { await held; return answer(200, { rev: 1, pins: [] })(); };
+    const pending = late === "read" ? m.readPins("alpha", old) : m.setPin("alpha", pinB.key, false, old);
+    const newest = answer(200, { rev: 2, pins: [pinA] });
+    await m.setPin("alpha", pinA.key, true, newest);
+    await m.readPins("alpha", newest); // refresh following the write's pins event
+    release(); await pending; await settle(2);
+    expect(m.pinsStore.get().alpha.rev).toBe(2);
+    expect(m.isPinned("alpha", pinA.key)).toBe(true);
+    expect(pg.root.querySelector(".chat-pins-count")?.textContent).toBe("1");
+  });
+
+  it.each([403, "unreadable"])("a clear (%s) fences pending reads and writes until a fresh authorized read", async result => {
+    const { m } = await mod();
+    const valid = answer(200, { rev: 2, pins: [pinA] });
+    await m.readPins("alpha", valid);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const delayed = async () => { await held; return valid(); };
+    const pending = [m.readPins("alpha", delayed), m.setPin("alpha", pinA.key, true, delayed)];
+    await m.readPins("alpha", result === 403 ? answer(403, {}) : answer(200, { readable: false, rev: 0, pins: [] }));
+    release(); await Promise.all(pending);
+    expect(m.pinsOf("alpha")).toEqual([]);
+    expect(m.pinOffered("alpha")).toBe(false);
+    await m.readPins("alpha", valid);
+    expect(m.isPinned("alpha", pinA.key)).toBe(true);
+    expect(m.pinOffered("alpha")).toBe(true);
+  });
+
+  it("an equal-revision reply from the first read cannot roll back the third read's authorization", async () => {
+    const { m, pg } = await mod();
+    await pg.mount(h(m.PinsButton, { name: "alpha", onOpen() {} }));
+    const releases: Array<() => void> = [];
+    const valid = answer(200, { rev: 2, pins: [pinA] });
+    const reads = [valid, answer(403, {}), valid].map(reply =>
+      m.readPins("alpha", async () => {
+        await new Promise<void>(resolve => releases.push(resolve));
+        return reply();
+      }));
+    for (const index of [2, 0, 1]) { releases[index](); await reads[index]; }
+    await settle(2);
+    expect(m.isPinned("alpha", pinA.key)).toBe(true);
+    expect(m.pinOffered("alpha")).toBe(true);
+    expect(pg.root.querySelector(".chat-pins-count")?.textContent).toBe("1");
+  });
+
+  it.each([
+    ["en", "Couldn't confirm the change. Checking pins again."],
+    ["zh-TW", "無法確認變更，正在重新讀取釘選訊息。"],
+  ] as const)("localizes an uncertain write with the release chat dictionary in %s", async (language, expected) => {
+    const { pg, m, toast } = await mod();
+    const { register } = await import("/assets/app-i18n.js");
+    // The release chat namespace has no pinUnconfirmed entry in either language.
+    register("chat", { en: { pinUnconfirmed: undefined }, "zh-TW": { pinUnconfirmed: undefined } });
+    await i18n(language);
+    await pg.mount(h(toast.Toasts, {}));
+    const fetcher = async (_url: string, init: any) => init.method === "POST"
+      ? answer(200, {})() : answer(200, { rev: 2, pins: [pinA] })();
+    expect(await m.setPin("alpha", pinA.key, true, fetcher)).toBe(false);
+    await settle(2);
+    expect(pg.root.querySelectorAll(".toast").at(-1)?.textContent).toBe(expected);
+  });
+  it("malformed replies preserve the confirmed pin count and an uncertain write reconciles by GET", async () => {
+    const { pg, m, toast } = await mod();
+    await pg.mount(h("div", {}, h(m.PinsButton, { name: "alpha", onOpen() {} }), h(toast.Toasts, {})));
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const urls: string[] = [];
+    const uncertain = m.setPin("alpha", pinB.key, true, async (url: string, init: any) => {
+      urls.push(url);
+      if (init.method === "POST") return { ok: true, json: async () => { await held; throw Error("truncated"); } };
+      return answer(200, { rev: 3, pins: [pinA, pinB] })();
+    });
+    await m.readPins("alpha", answer(200, { rev: 2, pins: [pinA] }));
+    await m.readPins("alpha", answer(200, {})); await settle(2);
+    expect(m.pinsStore.get().alpha.rev).toBe(2);
+    expect(pg.root.querySelector(".chat-pins-count")?.textContent).toBe("1");
+    release();
+    expect(await uncertain).toBe(false);
+    await settle(2);
+    expect(urls).toEqual(["/ui/pins/alpha", "/ui/pins?instance=alpha"]);
+    expect(m.pinsStore.get().alpha.rev).toBe(3);
+    expect(pg.root.querySelector(".chat-pins-count")?.textContent).toBe("2");
+    const lastToast = pg.root.querySelectorAll(".toast").at(-1);
+    expect(lastToast?.textContent).toContain("Couldn't confirm");
+    expect(lastToast?.classList.contains("ok")).toBe(false);
   });
 
   it("pin / unpin through the host (its answer is the list); pins_full said plainly; another failure too", async () => {

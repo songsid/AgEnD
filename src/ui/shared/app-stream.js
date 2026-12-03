@@ -167,6 +167,7 @@ export function createStream(opts) {
         if (Array.isArray(d.reactions)) for (const u of d.reactions) emit("reactions", u);               // #2305
         if (Array.isArray(d.needs)) emit("needs", { items: d.needs });
         if (Object.hasOwn(d, "requestContextCutover")) emit("request-context-control", d.requestContextCutover);
+        emit("poll-applied", {});
         return true;
       } catch { return false; /* the next tick, or the catch-up's retry, tries again */ }
     })();

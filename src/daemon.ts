@@ -1953,6 +1953,13 @@ export class Daemon extends EventEmitter {
    */
   private authFailureUnresolved = false;
   /** A process-local login failure cannot be repaired by a valid auth file or idle chrome. */
+  private refusedClaudeSession: { generation: number; session: string; since: number } | null = null;
+
+  claudeSessionIssue(): { since: number } | null {
+    const hold = this.refusedClaudeSession;
+    return hold && hold.generation === this.spawnGeneration ? { since: hold.since } : null;
+  }
+
   private staleAuth: { generation: number; since: number } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
@@ -3715,6 +3722,7 @@ export class Daemon extends EventEmitter {
     if (this.sessionOomStopUnpersisted) return t("inst.session_oom_hold");
     const oomStop = readSessionOomStop(this.instanceDir);
     if (oomStop.blocked) return sessionOomStopHint(oomStop);
+    if (this.claudeSessionIssue()) return t("needs.reason.claude_session_refused");
     if (this.staleAuthIssue()) return t("inst.codex_stale_auth");
     if (this.pauseWakeState !== "active") return t("delivery.hold_state", this.pauseWakeState);
     if (this.inputBlockedDialogKey !== null) return t("delivery.hold_dialog", this.inputBlockedDialogKey);
@@ -7274,7 +7282,9 @@ export class Daemon extends EventEmitter {
     // Only a transition back to idle completes pending work. Repeated idle
     // observations between enqueue and paste must not clear a newer inbound.
     if (snapshot.state === "idle" && previous !== "idle") {
-      const acceptedIdle = this.pendingWork.recordIdle(snapshot.observedAt);
+      // Claude can return to idle without having sent the input. Publish the real pane state
+      // while keeping that input pending for the operator.
+      const acceptedIdle = !this.claudeSessionIssue() && this.pendingWork.recordIdle(snapshot.observedAt);
       // The turn is over. A transcript can end on a tool_use with no matching
       // tool_result (interrupted, crashed, cancelled), which would otherwise leave
       // the last tool pinned to the progress line for the rest of the session.
@@ -7337,7 +7347,7 @@ export class Daemon extends EventEmitter {
     // fleet just woke for queued work, or one with a submission in flight, must
     // not be put back to sleep before that work reaches it. The auth-deferred
     // pause above and operator pauses never consult it.
-    if (!this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
+    if (!this.claudeSessionIssue() && !this.pauseRequested && this.pasteQueueDepth === 0 && this.autoPauseController.observe(snapshot.state)
       && !this.workLeaseActive()) {
       this.pauseRequested = true;
       this.emit("auto_pause_requested", { name: this.name, idleSince: snapshot.stateChangedAt, reason: "idle" satisfies PauseReason });
@@ -7417,7 +7427,7 @@ export class Daemon extends EventEmitter {
     // writing a marker would re-inject a continuation for a finished turn.
     // #3030: a message only queued in the busy CLI has not started a turn: the interrupted turn is still the running one,
     // and a queued message lost to a restart is the hand-off record's to redeliver, not a continuation's.
-    if (!armed.target.hubRoute && !this.nativePaneLifecycle && !meta.resumedContinuationOf && !armed.completionDelivered && !queuedHandoff) {
+    if (!this.claudeSessionIssue() && !armed.target.hubRoute && !this.nativePaneLifecycle && !meta.resumedContinuationOf && !armed.completionDelivered && !queuedHandoff) {
       const resumeBackend = this.config.backend ?? this.backend?.binaryName ?? this.runtimeIdentity?.backend;
       const resumeCwd = this.config.working_directory ?? "";
       writeInFlightTurnMarker(this.instanceDir, {
@@ -7553,6 +7563,7 @@ export class Daemon extends EventEmitter {
    * idle; anything else dissolves the confirmation and leaves the turn armed.
    */
   private maybeConfirmReplyGuardIdle(pane?: string): void {
+    if (this.claudeSessionIssue()) return;
     const pending = this.replyGuardIdleConfirm;
     // #1377: if a successful settle already cleared the confirmation window,
     // check if completionDelivered became true — if so, complete the guard
@@ -7577,7 +7588,7 @@ export class Daemon extends EventEmitter {
 
   private maybeProxyReplyOnTurnEnd(pane?: string, confirmed = false): void {
     const turn = this.turnReplyGuard.snapshot();
-    if (!turn || this.isPaused) return;
+    if (!turn || this.isPaused || this.claudeSessionIssue()) return;
 
     if (turn.completionDelivered) {
       if (turn.phase === "recovering") {
@@ -7957,7 +7968,24 @@ export class Daemon extends EventEmitter {
     };
     // M-4086: a record accepted from a later launch is read against that launch's model, never the first one's.
     const followLaunch = (observer: ClaudeModelObserver) => observer.relaunch(this.backend?.modelObservationLaunch?.()?.model);
+    monitor.on("claude_session_refused", (session: string, since: number) => {
+      if (this.transcriptMonitor !== monitor || !ownsLaunch() ||
+          !this.isClaudeCodeBackend() || this.deliveryWritesStopping || this.startupAborted ||
+          (source && (!modelCurrent() || source.modelObservationSession?.() !== session))) return;
+      if (this.claudeSessionIssue()) return;
+      this.refusedClaudeSession = { generation: this.spawnGeneration, session, since };
+      this.pendingWork.recordInbound();
+      this.clearReplyGuardConfirm();
+      // A later launch must not inject an interrupted-turn prompt for this refused send.
+      clearInFlightTurnMarker(this.instanceDir);
+      this.logger.warn("Claude refused this session on the current AI account");
+    });
     monitor.on("model_context", (sessionId, sessionModel) => {
+      if (this.transcriptMonitor === monitor && ownsLaunch() &&
+          modelCurrent() && sessionId && this.claudeSessionIssue() && this.refusedClaudeSession?.session !== sessionId) {
+        this.turnReplyGuard.reset();
+        this.refusedClaudeSession = null;
+      }
       if (!modelObserver || this.transcriptMonitor !== monitor || !ownsLaunch() || !modelCurrent()) return;
       const before = modelObserver.snapshot();
       followLaunch(modelObserver);
@@ -9941,7 +9969,7 @@ export class Daemon extends EventEmitter {
         // when a failed pause resumes the monitors).
         const writeCurrent = () => !cancelled()
           && (!this.requestContextAdmission || admissionCurrent() && (this.requestContextAdmission.available(continuation) || !!verdict.paneWriteStarted || !!verdict.durableBeginCommitted))
-          && !this.staleAuthIssue()
+          && !this.claudeSessionIssue() && !this.staleAuthIssue()
           && !this.deliveryWritesStopping
           && !this.runtimeMonitorsFrozen
           && !this.spawning
@@ -11134,7 +11162,7 @@ export class Daemon extends EventEmitter {
    * pane proves nothing. The silence gate comes first and costs no capture.
    */
   private async paneReadinessForDelivery(windowId: string): Promise<"ready" | "busy" | "dialog" | "transient" | "unknown"> {
-    if (this.staleAuthIssue()) { this.resetFooterFallback(); return "dialog"; }
+    if (this.claudeSessionIssue() || this.staleAuthIssue()) { this.resetFooterFallback(); return "dialog"; }
     // Each early return below is the pane seen outside the footer-fallback
     // candidate state, and never reaches deliveryInputReadyPane: reset here.
     if (!this.isPaneIdleForDelivery(windowId)) { this.resetFooterFallback(); return "busy"; }
@@ -11613,6 +11641,10 @@ export class Daemon extends EventEmitter {
    * moment the flag clears.
    */
   private refuseBlockedDelivery(verdict: DeliveryVerdict, status?: DeliveryStatus): boolean {
+    if (this.claudeSessionIssue()) {
+      this.failDelivery(verdict, status, "pre-write", "claude-session-refused");
+      return true;
+    }
     if (this.staleAuthIssue()) {
       this.failDelivery(verdict, status, "pre-write", "stale-auth");
       return true;

@@ -1673,7 +1673,8 @@ export class TaskBoard {
    * The cards offered while a card number is typed in a chat (what follows the `#`, "" for nothing yet): those
    * whose number starts with it ("m1", "M-1", "12" → M-1, M-12, S-12…; the exact number first), then those whose title
    * holds it; with nothing typed, the latest changes. Live cards before finished ones in each part. `keep` leaves a card out
-   * (the public link's hidden instances) before the limit is applied.
+   * (the public link's hidden instances) before the limit is applied. M-4020: each part is read in order, one row at a time, until
+   * enough kept cards are found, so a run of hidden matches ranked first cannot hide a visible one behind a row cap.
    */
   suggest(query: string, limit = 8, keep?: (card: Card) => boolean): Card[] {
     const q = query.replace(/^#/, "").trim();
@@ -1681,23 +1682,30 @@ export class TaskBoard {
     const escape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
     const order = "CASE WHEN status IN ('done', 'cancelled') THEN 1 ELSE 0 END, updated_at DESC";
     const out: Card[] = [];
-    const add = (rows: Row[]) => {
-      for (const card of rows.map(toCard)) if (!out.some((c) => c.uuid === card.uuid) && (!keep || keep(card))) out.push(card);
+    // One ordered scan per part; leaving the loop at the cap ends the statement (better-sqlite3 resets it on return()).
+    const add = (sql: string, ...params: unknown[]) => {
+      if (out.length >= max) return;
+      for (const row of this.db.prepare(sql).iterate(...params) as IterableIterator<Row>) {
+        const card = toCard(row);
+        if (!out.some((c) => c.uuid === card.uuid) && (!keep || keep(card))) out.push(card);
+        if (out.length >= max) break;
+      }
     };
     if (!q) {
-      add(this.db.prepare(`SELECT * FROM tasks ORDER BY ${order} LIMIT 200`).all() as Row[]);
+      add(`SELECT * FROM tasks ORDER BY ${order}`);
       return out.slice(0, max);
     }
     const num = /^([MmSs])?\s*-?\s*(\d*)$/.exec(q);
     if (num && (num[1] || num[2])) {
       const letters = num[1] ? [num[1].toUpperCase()] : ["M", "S"];
       const exact = num[2] ? cardCode(`${letters[0]}-${num[2]}`) : null;
-      add(this.db.prepare(
+      add(
         `SELECT * FROM tasks WHERE ${letters.map(() => "code LIKE ? ESCAPE '\\'").join(" OR ")}
-         ORDER BY CASE WHEN code = ? THEN 0 ELSE 1 END, ${order} LIMIT 200`,
-      ).all(...letters.map((l) => `${l}-${escape(num[2] ?? "")}%`), exact ?? "") as Row[]);
+         ORDER BY CASE WHEN code = ? THEN 0 ELSE 1 END, ${order}`,
+        ...letters.map((l) => `${l}-${escape(num[2] ?? "")}%`), exact ?? "",
+      );
     }
-    add(this.db.prepare(`SELECT * FROM tasks WHERE title LIKE ? ESCAPE '\\' ORDER BY ${order} LIMIT 200`).all(`%${escape(q)}%`) as Row[]);
+    add(`SELECT * FROM tasks WHERE title LIKE ? ESCAPE '\\' ORDER BY ${order}`, `%${escape(q)}%`);
     return out.slice(0, max);
   }
 

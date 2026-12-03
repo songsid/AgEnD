@@ -17,7 +17,7 @@ import { t } from "../locale.js";
 import { selectedGeneralHostSession } from "../general-binding.js";
 import { ResumeBlockedError, UnsupportedCliError } from "./types.js";
 import { claudeOneMillionOffered } from "./claude-context.js";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 
 /** Mirror Claude Code's ~/.claude/projects key for a working directory. Exported for the detection-signal seam. */
 export function claudeProjectKey(cwd: string): string {
@@ -807,6 +807,56 @@ export function claudeAutoModeGatewayActive(pane: string): boolean {
   const rows = claudeRows(pane);
   const title = claudeDialogTitleAt(rows, AUTO_GATEWAY_TITLE, rows.length - 1);
   return title >= 0 && rows.length - title <= 30 && !rows.slice(title + 1).some(composerRow);
+}
+
+/**
+ * M-4111: 2.1.335 in Auto mode, at the first tool call its classifier checks, when the session cannot have the unbilled
+ * server-side check (API billing; behind ANTHROPIC_BASE_URL the gateway's host is named):
+ *
+ *    ────────────────────────────────
+ *      We're changing auto mode to no longer charge for classifier requests in Claude Code.
+ *      However, this session isn't eligible[ because your requests go through <host>, which isn't compatible …].
+ *      Auto mode works for now, and its classifier requests are billed as before. An upcoming release removes …
+ *      To fix it … / If this keeps happening, contact support …: <url>
+ *      Enter to continue · Esc to cancel
+ *
+ * (A desktop-managed gateway gets the same screen titled "Auto mode switched to its built-in safety check for this
+ * session".) Enter accepts billed classifier requests (Claude records that for a day); Esc stops the turn. AgEnD never
+ * answers it: held for a person (Needs you), who gets both choices as buttons, each answered by its own key.
+ */
+const CLASSIFIER_BILLING_TITLE = /^[ \t]*(?:We're changing auto mode to no longer charge for classifier requests in Claude Code\.|Auto mode switched to its built-in safety check for this session)[ \t]*$/;
+const CLASSIFIER_BILLING_FOOTER = /^[ \t]*Enter to continue · Esc to cancel[ \t]*$/;
+export const CLAUDE_CLASSIFIER_BILLING_PATTERN = /no longer charge for classifier requests|Auto mode switched to its built-in safety check/;
+function claudeClassifierBillingTitle(rows: readonly string[]): number {
+  const title = claudeDialogTitleAt(rows, CLASSIFIER_BILLING_TITLE, rows.length - 1);
+  return title >= 0 && rows.length - title <= 30 && !rows.slice(title + 1).some(composerRow) ? title : -1;
+}
+export function claudeClassifierBillingActive(pane: string): boolean {
+  return claudeClassifierBillingTitle(claudeRows(pane)) >= 0;
+}
+/** The screen as a card: its words (wrapped rows joined into paragraphs), and Continue (Enter) / Cancel (Esc). */
+export function claudeClassifierBillingCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const rows = claudeRows(pane);
+  const title = claudeClassifierBillingTitle(rows);
+  if (title < 0 || !CLASSIFIER_BILLING_FOOTER.test(rows[rows.length - 1]!)) return null;
+  const body = rows.slice(title, -1);
+  if (body.some(row => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(row))) return null;
+  const paragraphs: string[] = [];
+  let open = false;
+  for (const row of body) {
+    const text = row.trim();
+    if (!text) { open = false; continue; }
+    if (open) paragraphs[paragraphs.length - 1] += ` ${text}`; else paragraphs.push(text);
+    open = true;
+  }
+  const question = paragraphs.join("\n");
+  const option = (n: number, text: string, submitKey: "Enter" | "Escape"): RemoteCardOption => ({ n, title: text, recommended: false, description: null, submitKey });
+  return {
+    kind: "question", identity: `claude-classifier-billing\n${question}`, title: "Claude Code", question, page: "options",
+    options: [option(1, "Continue", "Enter"), option(2, "Cancel", "Escape")],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
 }
 
 /**
@@ -1937,6 +1987,10 @@ export class ClaudePaneDetectors {
       ...CLAUDE_AUTO_MODE_NUDGE_ENTRIES,
       { pattern: CLAUDE_AUTO_MODE_GATEWAY_PATTERN, isActive: claudeAutoModeGatewayActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
         description: "Claude Auto mode can't check actions (gateway) — waiting for a person, never auto-answered" },
+      // M-4111: 2.1.335's classifier-billing notice at a checked tool call. A person answers it from the card's buttons.
+      { pattern: CLAUDE_CLASSIFIER_BILLING_PATTERN, isActive: claudeClassifierBillingActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+        remoteCard: claudeClassifierBillingCard,
+        description: "Claude Auto mode classifier-billing notice — waiting for a person, never auto-answered" },
       { pattern: CLAUDE_CONFIRM_IDENTITY_PATTERN, isActive: claudeUnrecognisedConfirmActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: claudeSelectionCard, description: "Claude trust/Bypass Permissions screen (unrecognised shape) — holding for a human, never auto-selecting" },
       // The sign-in screen can arrive after the startup scan ended too (theme →
       // login on a first run). No key answers it: hold delivery; the daemon's
@@ -2092,6 +2146,10 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       cmd += ` --strict-mcp-config --setting-sources '' --disable-slash-commands --no-chrome --permission-mode dontAsk --tools ${shellQuote(guard.tools.join(","))}`;
       args.push("--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--permission-mode", "dontAsk", "--tools", guard.tools.join(","));
     } else if (config.skipPermissions !== false) { cmd += " --dangerously-skip-permissions"; args.push("--dangerously-skip-permissions"); }
+    // M-4111: an agent that asks before acting starts in manual approvals. Claude Code 2.1.335 starts in Auto mode when no
+    // mode is given (no nudge, no setting), where its classifier decides instead of a person. `default` is the CLI's own
+    // name for manual mode (2.1.333+ also accept `manual`, an alias for it), so older versions take the same flag.
+    else { cmd += " --permission-mode default"; args.push("--permission-mode", "default"); }
 
     const sessionIdFile = join(this.instanceDir, "session-id");
     // `session-id` belongs to the instance, not the backend. A ClassicBot can
