@@ -5,6 +5,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { request, Server as HttpsServer } from "node:https";
+import { connect as tlsConnect } from "node:tls";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -331,6 +333,70 @@ describe.skipIf(process.platform === "win32")("Hub server factory (S5b) over a r
       expect(store.read()).toMatchObject({ revocationVersion: 1, fleets: [{ id: fleetId, status: "revoked" }] });
     } finally { refresh.mockRestore(); await service.close(); }
   });
+  it("M-4079: logs member link connected/held/reconnected with the Fleet label, owner login and durations — no keys or names", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
+    http.entry.migrations = [...http.entry.migrations, { component: "m4079-people", version: 1, up: (db) => db.exec("CREATE TABLE hub_people(person TEXT PRIMARY KEY, login_label TEXT NOT NULL, display_name TEXT NOT NULL)") }];
+    const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
+    const service = await f.create(hub.config.hub, () => true);
+    let member: HubServer | undefined;
+    const start = HubServer.prototype.start, spy = vi.spyOn(HubServer.prototype, "start").mockImplementation(function (this: HubServer) { member = this; return start.call(this); });
+    try {
+      await service.start();
+      const { store } = http.state.deps!, fleetId = randomUUID(), owner = { realm: "corp", objectId: randomUUID() };
+      store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "test.fleet", result: "completed" }, state => {
+        state.fleets.push({ id: fleetId, owner, credentialHash: "a".repeat(64), generation: 1, status: "active", label: "Build box" });
+      });
+      const db = new Database(join(hub.home, "hub/hub.sqlite"));
+      db.prepare("INSERT INTO hub_people VALUES(?,?,?)").run(personKeyString(owner), "carol", "Carol Secret-Name"); db.close();
+      const options = (member as unknown as { options: { connected(l: unknown): void; hold(id: string | null, code: string): void } }).options;
+      const link = { fleetId, owner, linkEpoch: 1, features: new Set<string>(), current: () => true };
+      const linkLines = () => logged.filter(([, m]) => m.startsWith("Hub member link"));
+      options.connected(link);
+      options.hold(fleetId, "replaced"); // the old link of a reconnect: no timing taken from the live link
+      options.hold(fleetId, "unavailable");
+      options.connected(link);
+      expect(linkLines().map(([level, m, meta]) => [level, m, Object.keys(meta).sort()])).toEqual([
+        ["info", "Hub member link connected", ["fleet", "fleetId", "owner"]],
+        ["warn", "Hub member link held", ["code", "fleet", "fleetId", "owner"]],
+        ["warn", "Hub member link held", ["code", "fleet", "fleetId", "onlineMs", "owner"]],
+        ["info", "Hub member link reconnected", ["fleet", "fleetId", "offlineMs", "owner"]],
+      ]);
+      expect(linkLines()[2]![2]).toMatchObject({ fleetId, fleet: "Build box", owner: "carol", code: "unavailable" });
+      expect(linkLines()[2]![2].onlineMs).toEqual(expect.any(Number));
+      expect(linkLines()[3]![2].offlineMs).toEqual(expect.any(Number));
+      const text = JSON.stringify(logged);
+      for (const secret of [owner.objectId, "Carol Secret-Name", "a".repeat(64)]) expect(text).not.toContain(secret);
+    } finally { spy.mockRestore(); await service.close(); }
+  });
+
+  it("M-4079: a malformed target and a throwing handler each log the remote address and an 80-character target, and the Hub keeps serving", async () => {
+    const hub = await initializedHub(), http = fakeHttp(), logged: [string, string, Record<string, unknown>][] = [];
+    const create = http.entry.createHubHttp.bind(http.entry);
+    http.entry.createHubHttp = (deps: HubHttpDeps) => {
+      const h = create(deps);
+      return { ...h, handle(req: IncomingMessage, res: ServerResponse) { if (req.url?.startsWith("/hub/v1/boom")) throw new TypeError("secret=hunter2"); return h.handle(req, res); } };
+    };
+    const f = factory(hub.home, http.entry, { log: (level, message, meta) => { logged.push([level, message, (meta ?? {}) as Record<string, unknown>]); } });
+    const service = await f.create(hub.config.hub, () => true);
+    try {
+      await service.start();
+      const raw = (target: string) => new Promise<string>((resolve, reject) => {
+        const s = tlsConnect({ host: "127.0.0.1", port: hub.webPort, servername: "hub.example.test", ca: hub.caPem }, () => s.end(`GET ${target} HTTP/1.1\r\nHost: hub.example.test\r\nConnection: close\r\n\r\n`));
+        let out = ""; s.on("data", (d) => (out += d)); s.on("end", () => resolve(out.split("\r\n")[0]!)); s.on("error", reject);
+      });
+      expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
+      expect(await raw("//a:b")).toBe("HTTP/1.1 400 Bad Request");
+      expect(await raw(`/hub/v1/boom/${"p".repeat(120)}?q=Carol%20Secret-Name`)).toBe("HTTP/1.1 500 Internal Server Error");
+      expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
+      const web = logged.filter(([, m]) => m.startsWith("Hub HTTP"));
+      expect(web).toEqual([
+        ["info", "Hub HTTP malformed request", { remote: "127.0.0.1", target: "//a:b" }], // the repeat is folded
+        ["warn", "Hub HTTP request failed", { remote: "127.0.0.1", target: `/hub/v1/boom/${"p".repeat(67)}`, cause: "TypeError" }],
+      ]);
+      for (const secret of ["hunter2", "Carol", "q="]) expect(JSON.stringify(logged)).not.toContain(secret);
+    } finally { await service.close(); }
+  });
+
   it("wires the sharing writer's refresh to the existing live member listener", async () => {
     const hub = await initializedHub(), http = fakeHttp(), f = factory(hub.home, http.entry);
     const service = await f.create(hub.config.hub, () => true), refresh = vi.spyOn(HubServer.prototype, "refreshAuthorization");

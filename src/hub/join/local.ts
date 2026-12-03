@@ -112,10 +112,10 @@ export class CompanyJoinController {
       return digest !== null && !state.retired.some(r => r.hubId === entry.name && r.profile === digest);
     });
   }
-  private memberState(): { hubId?: string; retired: Array<{ hubId: string; profile: string | null }> } {
+  private memberState() {
     const path = "hub-member/state.json";
-    if (!existsSync(join(this.options.home, path))) return { retired: [] as Array<{ hubId: string; profile: string | null }> };
-    return validated(z.object({ hubId: uuid.optional(), retired: z.array(z.strictObject({ hubId: uuid, profile: hash.nullable() })).max(1024).default([]) }).passthrough(), parseStrictJson(readPrivateFile(this.options.home, path)));
+    const raw = existsSync(join(this.options.home, path)) ? parseStrictJson(readPrivateFile(this.options.home, path)) : {};
+    return validated(z.object({ hubId: uuid.optional(), retryReconnect: z.strictObject({ hubId: uuid, profile: hash, identity: hash }).optional(), retired: z.array(z.strictObject({ hubId: uuid, profile: hash.nullable() })).max(1024).default([]) }).passthrough(), raw);
   }
   private retiredProfile(hubId: string): string | null {
     const digest = new HubMemberProfileStore(this.options.home, hubId).profileDigest();
@@ -306,7 +306,7 @@ export class CompanyJoinController {
     // #3429 B: with the member address its confirmed relocations lead to; a lagging company pin is completed first.
     const anchor = { hub: this.currentIdentity(body.hubId, profile, moved?.webOrigin ?? profile.hub.webOrigin), pin: null as string | null };
     anchor.pin = new CompanyTrustStore(this.options.home).pinBytes(address);
-    await this.leaveExactly(body, authority, pairing);
+    await this.leaveExactly(body, authority, pairing, companyIdentityDigest(anchor.hub));
     // The page's waiting tab (opened in the press) follows this handoff to the Hub's sign-in, as Start's does.
     return this.start({ address, label: display.label || probeLabel() || "Fleet", fleetOrigin: body.fleetOrigin, ...(body.handoffId ? { handoffId: body.handoffId } : {}) }, authority,
       { expected: companyIdentityDigest(anchor.hub), supersedes: { fleetId: profile.fleetId, credential: profile.credential }, anchor });
@@ -332,7 +332,7 @@ export class CompanyJoinController {
    * #3675 r1 P2: the confirmation is asked again after the disconnect's member.leave wait — inside the disconnect, before its
    * fence and tombstone, and here before the start over — and the start over is only for the same exact binding.
    */
-  private async leaveExactly(body: { hubId: string; binding: string }, authority: JoinLocalAuthority, pairing: ReconnectPairing): Promise<boolean> {
+  private async leaveExactly(body: { hubId: string; binding: string }, authority: JoinLocalAuthority, pairing: ReconnectPairing, reconnectIdentity?: string): Promise<boolean> {
     const live = () => !this.closed && authority.session.current() && authority.confirmedCurrent();
     const view = pairing.view();
     let left = false;
@@ -345,7 +345,7 @@ export class CompanyJoinController {
     if (!live()) throw new HubProtocolError("denied");
     const still = pairing.boundHub();
     if (!still || still.hubId !== body.hubId || still.binding !== body.binding) throw new HubProtocolError("conflict");
-    pairing.cancel();
+    pairing.cancel(reconnectIdentity);
     return left;
   }
   /**
@@ -355,7 +355,7 @@ export class CompanyJoinController {
    * digest is never its own proof: every field is compared with the anchor. A pin for this web address, when there is one,
    * is replaced only if it is still exactly the bytes read before the binding retired. Returns the new expected digest.
    */
-  private reanchor(anchor: { hub: JoinIdentity; pin: string | null }, metadata: { hub: JoinIdentity; descriptor?: unknown }, current: () => boolean): string {
+  private reanchor(anchor: { hub: JoinIdentity; pin: string | null }, metadata: { hub: JoinIdentity; descriptor?: unknown }, current: () => boolean, acceptAlreadyPinned = false): string {
     const a = anchor.hub, h = metadata.hub;
     if (!metadata.descriptor || !current()) throw new CompanyIdentityChanged();
     let d: ReturnType<typeof verifyCompanyDescriptor>;
@@ -365,6 +365,8 @@ export class CompanyJoinController {
       || h.hubId !== a.hubId || h.spkiSha256 !== a.spkiSha256 || h.issuerPublicKey !== a.issuerPublicKey || d.hub.issuerPublicKey !== a.issuerPublicKey
       || h.webOrigin !== a.webOrigin || h.memberOrigin === a.memberOrigin) throw new CompanyIdentityChanged();
     const store = new CompanyTrustStore(this.options.home);
+    // A previous retry may have pinned this signed move before enrollment failed.
+    if (acceptAlreadyPinned && anchor.pin !== null && store.pinBytes(h.webOrigin) === anchor.pin && store.peek(h, null) === "known") return next;
     if (anchor.pin === null) { if (store.pinBytes(h.webOrigin) !== null) throw new CompanyIdentityChanged(); }   // none then, none now: a first pin
     else store.reanchor(a, h, anchor.pin, current);
     if (!current()) throw new HubProtocolError("stale");
@@ -401,7 +403,10 @@ export class CompanyJoinController {
       if (code && address.invitation) throw new HubProtocolError("invalid");   // B1: a code and an invitation together are refused
       requireSeparateJoinHosts(body.fleetOrigin, address.webOrigin);
       if (body.trust && !this.pilotEnabled()) throw new HubProtocolError("denied");
-      const { metadata, pilot } = await this.discover(address.webOrigin, current, false, body.trust, !!internal.anchor);
+      const retry = internal.anchor ? undefined : this.memberState().retryReconnect;
+      const trust = new CompanyTrustStore(this.options.home);
+      const previousPin = retry ? trust.pinBytes(address.webOrigin) : null;
+      const { metadata, pilot } = await this.discover(address.webOrigin, current, false, body.trust, !!internal.anchor || !!retry);
       if (!current()) throw new HubProtocolError("stale");
       requireSeparateJoinHosts(body.fleetOrigin, metadata.hub.webOrigin);
       if (code && !metadata.features.includes("enrolment-code-v1")) throw new CompanyJoinRemoteError("incompatible");   // before any pin or journal
@@ -419,7 +424,28 @@ export class CompanyJoinController {
       // else stays a changed identity (the checks below refuse it).
       if (internal.anchor && address.expected === null && expected !== null && companyIdentityDigest(metadata.hub) !== expected)
         expected = this.reanchor(internal.anchor, metadata, current);
-      new CompanyTrustStore(this.options.home).checkAndPin(metadata.hub, expected, existing, current);
+      const replaceProfile = this.retiredProfile(metadata.hub.hubId);
+      let supersedes = internal.supersedes;
+      if (!supersedes && replaceProfile && retry?.hubId === metadata.hub.hubId && retry.profile === replaceProfile) {
+        const next = companyIdentityDigest(metadata.hub);
+        if (retry.identity !== next && (!metadata.features.includes("join-supersedes-v1") || (expected !== null && expected !== next)))
+          throw new CompanyIdentityChanged();
+        if (metadata.features.includes("join-supersedes-v1")) {
+          const bytes = readPrivateFile(this.options.home, `hub-member/${retry.hubId}/pairing.json`);
+          if (sha256(bytes) !== replaceProfile) throw new HubProtocolError("conflict");
+          const profile = validateHubBinding(validated(profileSchema, parseStrictJson(bytes)), null);
+          if (retry.identity !== next) {
+            const web = this.movedWebOrigin(retry.hubId, profile)?.webOrigin ?? profile.hub.webOrigin;
+            const relocation = new HubMemberRelocationStore(this.options.home, retry.hubId).read(profile, replaceProfile);
+            if (relocation?.kind === "corrupt") throw new CompanyIdentityChanged();
+            const hub = { ...profile.hub, webOrigin: web, memberOrigin: relocation?.anchor ?? profile.hub.memberOrigin };
+            if (companyIdentityDigest(hub) !== retry.identity || address.webOrigin !== web) throw new CompanyIdentityChanged();
+            expected = this.reanchor({ hub, pin: previousPin }, metadata, current, true);
+          }
+          supersedes = { fleetId: profile.fleetId, credential: profile.credential };
+        }
+      }
+      trust.checkAndPin(metadata.hub, expected, existing, current);
       if (pilot && body.trust) new CompanyCertificateTrust(this.options.home).save(address.webOrigin, body.trust, () => current() && this.pilotEnabled());
       if (!current() || pilot && !this.pilotEnabled()) throw new HubProtocolError("stale");
       const folder = ensurePrivateDirectory(this.options.home, "hub-member/company-joins");
@@ -430,7 +456,7 @@ export class CompanyJoinController {
         privateKey: key.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), verifier, browserState, certificatePem: metadata.certificatePem,
         sessionId: authority.session.sessionId, authorityEpoch: authority.session.authorityEpoch, hostConfirmed: authority.session.hostHere,
         snapshot, createdAt: started, deadline: started + 600_000, stage: "preparing", reason: null, issued: false, outcomeKnown: true, issuedHash: null,
-        profileDigest: null, replaceProfile: this.retiredProfile(metadata.hub.hubId), intendedBinding: null, enableIntent: false, journalCommitId: randomUUID(), remoteState: null };
+        profileDigest: null, replaceProfile, intendedBinding: null, enableIntent: false, journalCommitId: randomUUID(), remoteState: null };
       createLocalJoin(this.options.home, record, current); selectLocalJoin(this.options.home, operationId, current);
       const op: Operation = { record, authority, generation: gen }; this.active = op;
       try {
@@ -438,7 +464,7 @@ export class CompanyJoinController {
         const pushed = validated(pushedSchema, await this.client.command(record.binding, "push", { label: body.label, stateHash: sha256(browserState), invitation: address.invitation ?? null,
           ...(code ? { code } : {}),
           // S1.4: retire the old Fleet in the same issue — only when the Hub takes it (an older Hub's push is strict).
-          ...(internal.supersedes && metadata.features.includes("join-supersedes-v1") ? { supersedes: internal.supersedes } : {}) }, key.privateKey, () => this.live(op)));
+          ...(supersedes && metadata.features.includes("join-supersedes-v1") ? { supersedes } : {}) }, key.privateKey, () => this.live(op)));
         if (pushed.requestId !== record.binding.requestId || pushed.browserAction !== metadata.hub.webOrigin + "/hub/join/open" || pushed.expiresAt <= this.now()) throw new HubProtocolError("denied");
         this.persist(op, { stage: "pending", deadline: Math.min(record.deadline, pushed.expiresAt) });
       } catch (error) {
@@ -551,6 +577,7 @@ export class CompanyJoinController {
     if (state.hubId && state.hubId !== profile.hub.hubId) throw new HubProtocolError("conflict");
     const expectedDigest = sha256(JSON.stringify(profile));
     const marker = { operationId: r.operationId, profileDigest: expectedDigest, journalCommitId: r.journalCommitId };
+    delete state.retryReconnect; // This operation now owns its issued Fleet and exact recovery journal.
     const stateValue = JSON.stringify({ ...state, hubId: profile.hub.hubId, companyJoin: marker });
     this.persist(op, { profileDigest: expectedDigest, intendedBinding: sha256(stateValue) });
     if (!current()) throw new HubProtocolError("stale");
@@ -619,5 +646,5 @@ export interface ReconnectPairing {
   boundHub(): { hubId: string; binding: string | null } | null;
   view(): { state: string; hold?: string };
   disconnect(expected: { hubId?: unknown; binding?: unknown }, current?: () => boolean): Promise<{ ok: true; remote: "pending"; left?: boolean } | { ok: false; error: "unsaved" | "conflict" }>;
-  cancel(): unknown;
+  cancel(reconnectIdentity?: string): unknown;
 }

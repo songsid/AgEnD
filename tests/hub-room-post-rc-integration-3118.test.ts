@@ -26,7 +26,7 @@ import { verifyRoomReceipt } from "../src/hub/member/room-post-receipt.js";
 import { initializeHumanReceipts, createHumanReceipt, bindHumanReceipt, settleHumanReceipt, getHumanReceipt, queryHumanReceipt } from "../src/human-delivery-receipts.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { groupPolicyMigration, createHubGroupPolicyStore } from "../src/hub/group-policy/store.js";
-import { hubRig } from "./helpers/hub-rig.js";
+import { hubRig, publishAgentWithSharingPolicy } from "./helpers/hub-rig.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 it("posts for an absent owner and returns an early answer once through lost ACK/reconnect, with current disclosure fences",async()=>{
@@ -81,8 +81,8 @@ it("posts for an absent owner and returns an early answer once through lost ACK/
       attachExposures:value=>{api=value;},attachAttention:()=>{},pokeAttention:()=>{},report:()=>{},log:()=>{}});
     service=await create({},()=>true);await service.start();
     const exposures=api as HubMemberExposureApi|null;if(!exposures)throw Error("No exposure host");
-    const a=exposures.publish({agent:"agent-A",dataViewId:"agent",tools:[],expectedRevision:0});
-    const b=exposures.publish({agent:"agent-B",dataViewId:"agent",tools:[],expectedRevision:0});
+    const a=publishAgentWithSharingPolicy(exposures, "agent-A");
+    const b=publishAgentWithSharingPolicy(exposures, "agent-B");
     await vi.waitFor(()=>expect(web.db.prepare("SELECT COUNT(*) n FROM hub_exposures WHERE state='published'").get()).toEqual({n:2}));
     const made=await web.call(admin,"POST","/hub/v1/rooms",{name:"Weekly",people:[personKeyString(alexKey)],agents:[a.exposureId,b.exposureId]});
     expect(made.status).toBe(200);const roomId=made.json.room.id as string;
