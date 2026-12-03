@@ -113,6 +113,19 @@ describe("2. the launch command", () => {
     expect(build({ skipPermissions: false })).toMatch(/ --permission-mode default(?: |$)/);
   });
 
+  it("an agent on a named credential profile reads its profile's settings, not the fleet's config dir", () => {
+    const savedHome = process.env.AGEND_HOME;
+    process.env.AGEND_HOME = join(root, "agend");
+    try {
+      const profileDir = join(root, "agend", "credential-profiles", "claude-code", "spare");
+      mkdirSync(profileDir, { recursive: true });
+      writeFileSync(join(profileDir, "settings.json"), mode("plan"));
+      write({ user: mode("acceptEdits") });   // the fleet's own CLAUDE_CONFIG_DIR: not this agent's
+      expect(build({ skipPermissions: false, backendOptions: { credential_profile: "spare" } })).toMatch(/ --permission-mode plan(?: |$)/);
+      expect(build({ skipPermissions: false })).toMatch(/ --permission-mode acceptEdits(?: |$)/);
+    } finally { if (savedHome === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = savedHome; }
+  });
+
   it("skipPermissions unset or true is unchanged: bypass, no --permission-mode, whatever the settings say", () => {
     write({ project: mode("plan") });
     for (const extra of [{}, { skipPermissions: true }]) {
