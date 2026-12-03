@@ -160,5 +160,5 @@ export function HubDirectoryEditor({ client, offered = false, host = false, logi
   </section>`;
 }
 export function HubDirectoryPage(props) {
-  return html`<div class="col hub-owner"><a class="hub-crumb" href="/ui/hub/admin"><${Icon} name="back" size=${14} />${hd("back")}</a><${PageHead} title=${hd("title")} scope=${hd("scope")} lead=${hd("lead")} /><div class="s-section-layout"><${HubDirectoryEditor} ...${props} showHeading=${false} /></div></div>`;
+  return html`<div class="col hub-owner hub-admin-col"><a class="hub-crumb" href="/ui/hub/admin"><${Icon} name="back" size=${14} />${hd("back")}</a><${PageHead} title=${hd("title")} scope=${hd("scope")} lead=${hd("lead")} /><div class="s-section-layout"><${HubDirectoryEditor} ...${props} showHeading=${false} /></div></div>`;
 }

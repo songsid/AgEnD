@@ -1,0 +1,84 @@
+/**
+ * M-4129: Administration's layout polish — same design, one set of pages.
+ *   - Every admin tab's column (and the directory page) carries .hub-admin-col, the scope of the polish rules in hub-owner.css;
+ *     Roles and Email sit in .s-section-layout like This Hub and Manage, so their cards take the Settings card treatment.
+ *   - The tab row shows the current tab again once hub-owner.css has loaded: before it loads the row cannot scroll, and a
+ *     phone opened on a far tab (Email) kept the current tab off the edge.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+let panel: any, clients: any, words: any; const pages: AppPage[] = [];
+const until = async (fn: () => unknown) => { for (let i = 0; i < 100 && !fn(); i++) await settle(5); expect(fn()).toBeTruthy(); };
+beforeAll(async () => { const p = page(); panel = await import("/ui/js/panel-hub.js"); clients = await import("/ui/js/hub-client.js"); words = await import("/assets/app-i18n.js"); p.restore(); });
+afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } panel.resetHubSession(); clients.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+async function admin(view: string) {
+  const p = page({ url: `https://hub.example.test/ui/hub/admin?view=${view}`, storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en");
+  const session = { ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "c", features: ["admin-dashboard-v1"] };
+  const c = { stub: false, web: true, onSignedOut: () => () => {}, session: vi.fn(async () => session), rooms: async () => ({ ok: true, rooms: [] }), catalog: async () => ({ ok: true, askable: [] }),
+    adminOverview: vi.fn(async () => ({ ok: true, fleets: [], pairings: [] })), adminDashboard: vi.fn(async () => ({ ok: false, status: 503 })) };
+  clients.setHubClient(c);
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) })));
+  await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } })); await settle(30);
+  return p;
+}
+
+describe("M-4129 Administration's columns", () => {
+  it("Overview, Manage and This Hub draw their column as .hub-admin-col", async () => {
+    for (const [view, inner] of [["overview", ".hub-admin-ov-col"], ["manage", ".hub-admin"], ["this-hub", ".s-section-layout"]]) {
+      const p = await admin(view);
+      await until(() => p.root.querySelector(`.col.hub-owner ${inner}, .col.hub-owner${inner}`));
+      const col = p.root.querySelector(".col.hub-owner");
+      expect([view, col?.classList.contains("hub-admin-col")]).toEqual([view, true]);
+      await p.unmount(); p.restore(); pages.splice(pages.indexOf(p), 1); panel.resetHubSession();
+    }
+  });
+
+  it("Teams, Roles, Email and the directory page are scoped too; Roles and Email sit in .s-section-layout", () => {
+    const src = readFileSync(join(process.cwd(), "src/ui/panel-hub.js"), "utf8");
+    expect(src).toContain('if (current === "email") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} key=${s.csrf}');
+    expect(src).toContain('if (current === "roles") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")}');
+    expect(src).toContain('if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2');
+    expect(src).not.toMatch(/\$\{bar\}<div class="col hub-owner">/);
+    const dir = readFileSync(join(process.cwd(), "src/ui/hub-directory-editor.js"), "utf8");
+    expect(dir).toContain('return html`<div class="col hub-owner hub-admin-col"><a class="hub-crumb" href="/ui/hub/admin">');
+  });
+});
+
+describe("M-4129 the tab row", () => {
+  it("shows the current tab again when hub-owner.css finishes loading", async () => {
+    const p = await admin("this-hub");
+    await until(() => p.root.querySelector('.hub-admin-tab[aria-current="page"]'));
+    const link = p.document.querySelector('link[data-hub-owner-css="1"]');
+    expect(link).toBeTruthy();
+    const current = p.root.querySelector('.hub-admin-tab[aria-current="page"]') as any;
+    const shown = vi.fn();
+    current.scrollIntoView = shown;
+    fire(link, "load");
+    expect(shown).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  });
+});
+
+describe("M-4129 stylesheet", () => {
+  const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-owner.css"), "utf8");
+  it("the polish rules are there, scoped to Administration", () => {
+    for (const rule of [
+      ".hub-admin-tabs-wrap { padding-inline: 0; margin-bottom: var(--s-4); }",
+      ".hub-admin-col .hub-ov { padding-top: 0; }",
+      ":where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }",
+      ".hub-admin-col .hub-admin-rooms > section { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }",
+      ".hub-admin-col .card h4 { margin: 0; }",
+      ".hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }",
+    ]) expect(css).toContain(rule);
+    // Desktop sizes apply to a fine or absent pointer (a headless browser has none); a touch screen keeps the fingertip size.
+    expect(css).not.toContain("(pointer: fine)");
+    expect(css.match(/@media \(min-width: 900px\) and \(not \(pointer: coarse\)\)/g)?.length).toBe(2);
+  });
+  it("the tab row's gap is set after the tab row's own rules, so it wins over the phone padding", () => {
+    expect(css.lastIndexOf(".hub-admin-tabs-wrap { padding-inline: 0;")).toBeGreaterThan(css.indexOf(".hub-admin-tabs-wrap { padding: var(--s-2) var(--s-4) 0; }"));
+  });
+});

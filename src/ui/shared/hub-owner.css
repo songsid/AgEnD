@@ -198,3 +198,68 @@
 @media (max-width: 899px), (pointer: coarse) {
   .hub-session-limits select, .hub-session-limits .btn { min-height: var(--tap); }
 }
+
+/* M-4129: Administration's tabs read as one set of pages. Every tab (and the directory page) is a .hub-admin-col; layout only.
+   The tab row sits in the page body, so it takes no side padding of its own (a phone's first tab lines up with the cards, and
+   the row shows one more tab before it scrolls), and one gap separates it from every tab's first card (Overview had its own). */
+.hub-admin-tabs-wrap { padding-inline: 0; margin-bottom: var(--s-4); }
+.hub-admin-col .hub-ov { padding-top: 0; }
+/* One card title on every tab: Settings' section-card title (.s-section-layout .card > h3), also where the title sits in a
+   head row beside its button (Teams, Roles) or is an h2 (Roles). */
+.hub-admin-col .card > h2,
+.hub-admin-col :is(.hub-card-head, .hub-team-head) > :is(h2, h3),
+.hub-admin-col .hub-admin-rooms > section > h3 { margin: 0; color: var(--text); font-size: var(--fs-lg); font-weight: var(--fw-semibold); text-transform: none; letter-spacing: 0; line-height: 1.35; }
+.hub-admin-col .hub-roles .card > .hub-card-head { margin: 0; }
+.hub-admin-col .hub-ov-section > h3 { font-weight: var(--fw-semibold); }
+/* A button never stretches across its card (a column flexbox stretches its items): it keeps its own width, at the start. */
+:where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }
+/* Desktop controls keep the dashboard's sizes; the fingertip size (--tap) stays for phones and touch screens. */
+@media (min-width: 900px) and (not (pointer: coarse)) {
+  .hub-admin-col :is(.hub-team-button, .hub-app-button) { min-height: 36px; min-width: 0; }
+  .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"]), .hub-admin-col .hub-team-editor :is(input, select) { min-height: 40px; min-width: 0; }
+  .hub-admin-col .hub-ai-apps :is(.check, summary) { min-height: 0; }
+  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open { min-height: 36px; }
+}
+.hub-admin-col .field select { min-height: 42px; }
+/* Manage → rooms: who may open rooms and the room list are two cards like their neighbours, not loose text between them. */
+.hub-admin-col .hub-admin-rooms { gap: 24px; }
+.hub-admin-col .hub-admin-rooms > section { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.hub-admin-col .hub-admin-rooms-table :is(th, td):last-child { background: var(--surface); }
+@media (max-width: 600px) {
+  .hub-admin-col .hub-admin-rooms { gap: 20px; }
+  .hub-admin-col .hub-admin-rooms > section { padding: 16px; }
+}
+/* Counts sit right-aligned under their headings, as Overview's tables do. */
+.hub-admin-col .hub-admin-rooms-table :is(th, td):is(:nth-child(2), :nth-child(3)) { text-align: end; font-variant-numeric: tabular-nums; }
+/* A row that holds only buttons (This Hub's directory link, the directory editor's Save/Test) is an action line, not a list row. */
+.hub-admin-col .s-row:not(:has(> :not(.btn))) { min-height: 0; padding: 0; background: none; }
+/* Overview: a split's two columns end on one line. */
+.hub-admin-col .hub-ov-split { align-items: stretch; }
+.hub-admin-col .hub-ov-split > .hub-ov-stack > :last-child { flex: 1 1 auto; }
+/* Roles: each role's Assign at the row's end on a desktop. The first-admin notice keeps its button beside the words, or under
+   them on a phone, at its own height (it stretched to the words' three lines, an oval). */
+@media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .hub-role-list td:last-child { text-align: end; } }
+.hub-admin-col .hub-role-root-notice { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); }
+.hub-admin-col .hub-role-root-notice > p { margin: 0; flex: 1 1 16em; min-width: 0; }
+.hub-admin-col .hub-role-root-notice > .btn { flex: none; }
+/* People search's lead and status read like every other card's notes. */
+.hub-admin-col .hub-people-index-lead { margin: 0; font-size: var(--fs-xs); color: var(--text-3); }
+/* An empty state inside a step spans the step, not only its own words. */
+.hub-admin-col .hub-step-body > .empty { align-self: stretch; }
+/* Sub-headings inside a card (Personal Agent's 「可新增的成員與團隊」, the assistant's 「AI 帳號」) take the card's gap, not the
+   browser's 1.33em margins above and below. */
+.hub-admin-col .card h4 { margin: 0; }
+/* Email: Save and Send a test mail sat touching. */
+.hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+/* Short last lines: a word's last character alone on a line (「版本太舊，無法使用房」/「間」). */
+.hub-admin-col :is(p, .note, .hub-ov-card-title, .hub-ov-sub, .hub-role-purpose) { text-wrap: pretty; }
+/* Overview's top-agents table scrolls inside its card on a narrow screen rather than squeezing five columns. */
+.hub-admin-col .hub-ov-top { overflow-x: auto; }
+/* A phone's Administration: every tab's buttons and fields are full touch targets (Manage's rule, now on every tab and on
+   selects too); a row's ⋯ and a chip's × get the same target without changing how they look. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-col .btn, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
+  .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
+  .hub-admin-col .chip-btn { position: relative; }
+  .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
+}
