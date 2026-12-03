@@ -4098,10 +4098,7 @@ export class Daemon extends EventEmitter {
     // 10. Health check — detect crashed tmux window and respawn
     // Re-enabled: orphan window issue fixed by killing same-name windows before respawn.
     // Without this, a dead CLI window goes undetected and messages are silently lost.
-    this.startHealthCheck();
-    // #4761: a lightweight instance (a ClassicBot room) runs it too, for its runtime dialogs only (dialogsOnly below).
-    this.startErrorMonitor();
-    this.startInstanceStateMonitor();
+    this.startPaneMonitors();
     // #3030: messages a gone CLI still had queued — judged by its transcript, redelivered once or reported.
     void this.reconcileQueuedHandoffs().catch(err => this.logger.warn({ err }, "Queued hand-off reconciliation failed"));
 
@@ -8970,12 +8967,22 @@ export class Daemon extends EventEmitter {
     if (!this.runtimeMonitorsFrozen) return;
     this.runtimeMonitorsFrozen = false;
     this.roomModelMonitor?.startPolling();
-    this.startHealthCheck();
     if (!this.config.lightweight) {
       this.transcriptMonitor?.startPolling();
       this.guardian?.startWatching();
     }
-    this.startErrorMonitor();   // #4761: lightweight instances too, dialogs only
+    this.startPaneMonitors();
+  }
+
+  /**
+   * The pane's pollers, at launch and on wake alike: the health check, the error monitor and the instance-state monitor.
+   * #4761: every instance gets all three. A lightweight instance (a ClassicBot room) once skipped the error monitor, the
+   * only poller that answers runtime dialogs, so its CLI's dialogs were reported as parked and never answered; it now runs
+   * that monitor for its dialogs alone (startErrorMonitor's dialogsOnly).
+   */
+  private startPaneMonitors(): void {
+    this.startHealthCheck();
+    this.startErrorMonitor();
     this.startInstanceStateMonitor();
   }
 

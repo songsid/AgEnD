@@ -67,13 +67,33 @@ describe("1. a lightweight (ClassicBot room) instance answers its runtime dialog
     }
   });
 
-  it("the monitor is started (and resumed after a pause) for a lightweight instance", () => {
+  it("the pane monitors, lightweight or not, include the error monitor", () => {
+    for (const lightweight of [true, false]) {
+      const { d } = makeDaemon({ lightweight });
+      const start = vi.spyOn(d, "startErrorMonitor");
+      d.startPaneMonitors();
+      expect(start, `lightweight=${lightweight}`).toHaveBeenCalledTimes(1);
+      expect(d.errorMonitorTimer).not.toBeNull();
+      d.freezeRuntimeMonitors(); vi.useRealTimers();
+    }
+  });
+
+  it("launch and wake both start them, with no lightweight gate in front (Fable #4762 L1: the gate behind the report)", () => {
+    // Wake, driven: a lightweight instance resumes its pane monitors, the error monitor included.
     const { d } = makeDaemon({ lightweight: true });
-    const start = vi.spyOn(d, "startErrorMonitor");
+    const panes = vi.spyOn(d, "startPaneMonitors");
     d.runtimeMonitorsFrozen = true;
     d.resumeRuntimeMonitors();
-    expect(start).toHaveBeenCalledTimes(1);
+    expect(panes).toHaveBeenCalledTimes(1);
     expect(d.errorMonitorTimer).not.toBeNull();
+    // Launch: startAdmitted spawns a CLI, so its call is read from the method itself. It must call the same method, and
+    // not behind a lightweight condition (the pre-#4761 `if (!this.config.lightweight) this.startErrorMonitor()`).
+    const source = String((Daemon.prototype as any).startAdmitted);
+    const at = source.indexOf("this.startPaneMonitors()");
+    expect(at).toBeGreaterThan(0);
+    expect(source.indexOf("this.startPaneMonitors()", at + 1)).toBe(-1);
+    expect(source.slice(Math.max(0, at - 120), at)).not.toMatch(/lightweight[^;]*\)\s*\{?\s*$/);
+    expect(source).not.toMatch(/this\.startErrorMonitor\(\)/);
   });
 
   it("dialogs only: an error pattern or an unanswered prompt on a lightweight pane raises nothing new", async () => {
@@ -82,6 +102,10 @@ describe("1. a lightweight (ClassicBot room) instance answers its runtime dialog
     const prompt = vi.spyOn(d.interactivePromptDetector, "observe");
     const unrecognised = vi.spyOn(d, "trackUnrecognisedPrompt");
     const login = vi.spyOn(d, "reportLoginScreen");
+    const process = vi.spyOn(d.blockingProcessDetector, "observe");
+    const nudge = vi.spyOn(d, "tickCapacityNudge");
+    const baselines = vi.spyOn(d, "takeNudgeBaselines");
+    d.pendingWork.hasPendingWork = () => true;   // the foreground-process detector looks only while work is pending
     const emitted: string[] = [];
     const emit = d.emit.bind(d);
     d.emit = (event: string, ...args: unknown[]) => { emitted.push(event); return emit(event, ...args); };
@@ -92,6 +116,9 @@ describe("1. a lightweight (ClassicBot room) instance answers its runtime dialog
     expect(prompt).not.toHaveBeenCalled();
     expect(unrecognised).not.toHaveBeenCalled();
     expect(login).not.toHaveBeenCalled();
+    expect(process).not.toHaveBeenCalled();
+    expect(nudge).not.toHaveBeenCalled();
+    expect(baselines).not.toHaveBeenCalled();
     expect(emitted.filter(e => ["pty_error", "interactive_prompt", "dialog_parked"].includes(e))).toEqual([]);
     expect(io.typed).toEqual([]); expect(io.pasted).toEqual([]);
   });
@@ -99,9 +126,14 @@ describe("1. a lightweight (ClassicBot room) instance answers its runtime dialog
   it("a full instance keeps every detector (control)", async () => {
     const { d, io } = makeDaemon({});
     const evaluate = vi.spyOn(d, "evaluateErrorPatterns");
+    const process = vi.spyOn(d.blockingProcessDetector, "observe");
+    const nudge = vi.spyOn(d, "tickCapacityNudge");
+    d.pendingWork.hasPendingWork = () => true;
     io.pane = "ok\n" + emptyBox;
     d.startErrorMonitor();
     await vi.advanceTimersByTimeAsync(11_000);
     expect(evaluate).toHaveBeenCalled();
+    expect(process).toHaveBeenCalled();
+    expect(nudge).toHaveBeenCalled();
   });
 });
