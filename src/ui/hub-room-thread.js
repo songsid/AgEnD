@@ -712,8 +712,9 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const last = store.raw().at(-1);
   const newest = last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : "";
   const shown = () => typeof document === "undefined" || !document.hidden;
-  // M-4116: once the Hub has it, the list's badge goes at once (`onRead`), not when the stream or the list's next read says so.
-  const markRead = () => store.markRead().then((r) => { if (r?.ok) onRead(roomId); }, () => {});
+  // M-4116: once the Hub has it, the list's badge goes at once, not when the stream or the list's next read says so.
+  // `onRead(roomId)` is called as the read is sent and answers what to call when the Hub confirms it (panel-hub.js beginRoomRead).
+  const markRead = () => { const done = onRead(roomId); return store.markRead().then((r) => { if (r?.ok && typeof done === "function") done(); }, () => {}); };
   useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;

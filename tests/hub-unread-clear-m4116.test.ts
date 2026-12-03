@@ -28,13 +28,19 @@ beforeAll(async () => {
 const realES = g.EventSource, realFetch = g.fetch;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); g.EventSource = realES; g.fetch = realFetch; vi.restoreAllMocks(); });
 
-type Opts = { refuseFirst?: boolean; hold?: () => boolean };
+type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; patchList?: (body: any) => any };
 /** room-weekly open; `reads` every POST /read as [roomId, body]. `refuseFirst`: the page's first stream is refused (CLOSED). */
 async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
-  const reads: Array<[string, any]> = [], held: Array<() => void> = [];
+  const reads: Array<[string, any]> = [], held: Array<() => void> = [], heldReads: Array<() => void> = [];
   g.fetch = (url: string, init?: any) => {
     const m = /\/hub\/v1\/rooms\/([^/]+)\/read$/.exec(String(url));
     if (m && init?.method === "POST") reads.push([m[1]!, JSON.parse(init.body)]);
+    if (m && init?.method === "POST" && opts.holdRead?.()) {
+      const answer = fx.fetch(url, init);                             // applied on the Hub now; its answer arrives later
+      return new Promise((done) => heldReads.push(() => done(answer)));
+    }
+    if (opts.patchList && /\/hub\/v1\/rooms\?v=2$/.test(String(url)) && (init?.method ?? "GET") === "GET")
+      return fx.fetch(url, init).then((r: any) => ({ ...r, json: async () => opts.patchList!(await r.json()) }));
     if (opts.hold?.() && /\/hub\/v1\/rooms\?v=2$/.test(String(url)) && (init?.method ?? "GET") === "GET") {
       const answer = fx.fetch(url, init);                             // the Hub's answer as it is NOW, delivered later
       return new Promise((done) => held.push(() => done(answer)));
@@ -48,7 +54,12 @@ async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
       if (opts.refuseFirst && made++ === 0) { this.close(); setTimeout(() => this.refuse(), 0); }   // 429: the browser gives up (CLOSED)
     }
     private errs: Array<(e: unknown) => void> = [];
-    addEventListener(name: string, fn: any) { if (name === "error") this.errs.push(fn); else super.addEventListener(name, fn); }
+    private opens: Array<(e: unknown) => void> = [];
+    addEventListener(name: string, fn: any) {
+      if (name === "error") this.errs.push(fn);
+      else if (name === "open") { this.opens.push(fn); if (this.readyState === 1) setTimeout(() => { if (this.readyState === 1) fn({}); }, 0); }   // a browser's open, once connected
+      else super.addEventListener(name, fn);
+    }
     refuse() { this.readyState = 2; for (const fn of this.errs) fn({}); }
   }
   g.EventSource = Stream;
@@ -58,7 +69,7 @@ async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} }));
   await until(() => pg.root.querySelectorAll(".hub-room-page .thread .msg").length > 5 && reads.length > 0);
-  return { pg, fx, reads, held };
+  return { pg, fx, reads, held, heldReads };
 }
 const badge = (pg: AppPage, id: string) => pg.root.querySelector(`[data-room="${id}"] .nav-count`)?.textContent ?? null;
 const room = (fx: any, id: string) => fx.rooms.find((r: any) => r.id === id);
@@ -145,5 +156,101 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     held.splice(0).forEach((go) => go());
     await reading; await settle(10);
     expect(badge(pg, "room-rd"), "the older list read keeps the room read").toBeNull();
+  });
+
+  // Prism on #4767 (P2): a read's late answer, or a list read from before it, never hides a newer positive count.
+  it("a read answered late does not clear a newer unread that the stream sent meanwhile", async () => {
+    const fx = withUnreadRd();
+    let holding = false;
+    const { pg, heldReads } = await openRoom(fx, { holdRead: () => holding });
+    await until(() => badge(pg, "room-rd") === "1");
+    holding = true;
+    fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+    await until(() => !!menuItem(pg, "Mark as read"));
+    menuItem(pg, "Mark as read").click();
+    await until(() => heldReads.length > 0);
+    holding = false;
+    fx.emit("unread.changed", { roomId: "room-rd", unread: 2 });     // a message after the read's point, on the stream
+    await until(() => badge(pg, "room-rd") === "2");
+    heldReads.splice(0).forEach((go) => go());
+    await settle(20);
+    expect(badge(pg, "room-rd"), "the stream's newer count stands").toBe("2");
+  });
+
+  it("a list read from before the read does not hide a newer positive count from the stream", async () => {
+    const fx = withUnreadRd();
+    let holding = false;
+    const { pg, held } = await openRoom(fx, { hold: () => holding });
+    await until(() => badge(pg, "room-rd") === "1");
+    holding = true;
+    const reading = hubPanel.refreshRooms();                        // answered with room-rd at 1
+    await until(() => held.length > 0);
+    holding = false;
+    fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+    await until(() => !!menuItem(pg, "Mark as read"));
+    menuItem(pg, "Mark as read").click();
+    await until(() => badge(pg, "room-rd") === null);
+    fx.emit("unread.changed", { roomId: "room-rd", unread: 2 });
+    await until(() => badge(pg, "room-rd") === "2");
+    held.splice(0).forEach((go) => go());
+    await reading; await settle(10);
+    expect(badge(pg, "room-rd"), "neither the read nor the older list read hides it").toBe("2");
+  });
+
+  // Prism (P2): the reconnect's list read is a fresh one, not one that was already in flight before the drop.
+  it("after a reconnect the list is read again even when a list read was in flight", async () => {
+    const retries: Array<() => void> = [], real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms: any, ...a: any[]) => {
+      if (ms === client.ROOM_STREAM_RETRY_MS) { retries.push(fn); return 0 as any; }
+      return real(fn, ms, ...a);
+    }) as any);
+    const fx = createHubRoomsFixture();
+    let holding = false;
+    const { pg, held } = await openRoom(fx, { refuseFirst: true, hold: () => holding });
+    await until(() => retries.length > 0);
+    expect(badge(pg, "room-rd")).toBeNull();
+    holding = true;
+    const reading = hubPanel.refreshRooms();                        // started while the stream is away: room-rd at 0
+    await until(() => held.length > 0);
+    holding = false;
+    const rd = room(fx, "room-rd"); rd.readUpTo = rd.messages[0].id;  // a message counted while nothing is heard
+    for (const fn of retries.splice(0)) fn();                       // the stream is joined again and opens: reconnected
+    await settle(10);
+    held.splice(0).forEach((go) => go());
+    await reading;
+    await until(() => badge(pg, "room-rd") === "1");
+    expect(badge(pg, "room-rd"), "a fresh list read follows the one in flight").toBe("1");
+  });
+
+  // Prism (P2): a Mark all click belongs to its sign-in.
+  it("Mark all sends no later batch once the page is signed in as someone else (or signed out)", async () => {
+    const fx = withUnreadRd(), rd = room(fx, "room-rd");
+    for (let i = 1; i <= 4; i++) fx.rooms.push({ ...structuredClone(rd), id: `room-extra-${i}`, name: `Extra ${i}` });
+    let holding = true;
+    const { pg, reads, heldReads } = await openRoom(fx, { holdRead: () => holding });
+    heldReads.splice(0).forEach((go) => go());                       // the open room's own read
+    await until(() => !!pg.root.querySelector(".hub-read-all-btn") && badge(pg, "room-extra-4") === "1");
+    const before = reads.length;
+    (pg.root.querySelector(".hub-read-all-btn") as any).click();
+    await until(() => reads.length - before === 4);
+    expect(reads.length - before, "the first batch of four").toBe(4);
+    hubPanel.resetHubSession();                                     // another sign-in (or a sign-out) on this page
+    holding = false;
+    heldReads.splice(0).forEach((go) => go());
+    await settle(30);
+    expect(reads.length - before, "no fifth read under the next sign-in").toBe(4);
+  });
+
+  // Prism (P3): an @ alone (count 0) goes with a confirmed read too.
+  it("a row with an @ but no count loses its @ once Mark as read is confirmed", async () => {
+    const fx = createHubRoomsFixture();
+    const { pg } = await openRoom(fx, { patchList: (body) => ({ ...body, rooms: body.rooms.map((r: any) => (r.id === "room-rd" ? { ...r, unread: 0, mentioned: true } : r)) }) });
+    await until(() => !!pg.root.querySelector(`[data-room="room-rd"] .hub-room-at`));
+    expect(badge(pg, "room-rd")).toBeNull();
+    fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+    await until(() => !!menuItem(pg, "Mark as read"));
+    menuItem(pg, "Mark as read").click();
+    await until(() => !pg.root.querySelector(`[data-room="room-rd"] .hub-room-at`));
+    expect(pg.root.querySelector(`[data-room="room-rd"] .hub-room-at`)).toBeNull();
   });
 });
