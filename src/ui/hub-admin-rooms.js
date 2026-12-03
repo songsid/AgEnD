@@ -85,10 +85,10 @@ export function AdminRooms({ client = hubClient() } = {}) {
       <p class="note">${hroom("noContent")}</p>
       ${rooms.length ? html`<table class="hub-admin-rooms-table"><thead><tr><th>${hroom("name")}</th><th>${ha("colPeople")}</th><th>${ha("colAgents")}</th><th>${hroom("roomManager")}</th><th>${ha("colLast")}</th><th>${ha("colState")}</th><th></th></tr></thead>
         <tbody>${rooms.map(room => html`<tr key=${room.id} data-room=${room.id}>
-          <td>${room.name}</td><td>${Number(room.people) || 0}</td><td>${Number(room.agents) || 0}</td>
-          <td>${Array.isArray(room.managers) ? room.managers.join("、") : ""}</td>
-          <td>${room.lastAt ? chatTime(room.lastAt) : ""}</td>
-          <td>${room.archived ? hroom("archived") : hroom("active")}</td>
+          <td>${room.name}</td><td data-label=${ha("colPeople")}>${Number(room.people) || 0}</td><td data-label=${ha("colAgents")}>${Number(room.agents) || 0}</td>
+          <td data-label=${hroom("roomManager")}>${Array.isArray(room.managers) ? room.managers.join("、") : ""}</td>
+          <td data-label=${ha("colLast")}>${room.lastAt ? chatTime(room.lastAt) : ""}</td>
+          <td data-label=${ha("colState")}>${room.archived ? hroom("archived") : hroom("active")}</td>
           <td><${Menu} cls="hub-admin-row-menu" fit=${true} topLayer=${true} label=${ha("rowMenu", room.name)} disabled=${busy} items=${[
             { key: "join", label: hroom("joinAsManager"), onSelect: () => { void act(() => client.joinRoomAsAdmin(room.id), () => setNote(ha("joined", room.name))); } },
             room.archived ? null : { key: "archive", label: hroom("archive"), danger: true, onSelect: () => { void archive(room); } },

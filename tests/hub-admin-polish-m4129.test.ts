@@ -63,6 +63,20 @@ describe("M-4129 the tab row", () => {
   });
 });
 
+describe("M-4129 round 2 markup (class and attribute only)", () => {
+  it("All rooms: each count, manager, time and state cell carries its column's name for the phone's stacked rows", () => {
+    const src = readFileSync(join(process.cwd(), "src/ui/hub-admin-rooms.js"), "utf8");
+    for (const label of ['data-label=${ha("colPeople")}', 'data-label=${ha("colAgents")}', 'data-label=${hroom("roomManager")}', 'data-label=${ha("colLast")}', 'data-label=${ha("colState")}'])
+      expect(src).toContain(label);
+  });
+  it("Personal Agent: the search box, 搜尋 and the paste list share one row", () => {
+    const src = readFileSync(join(process.cwd(), "src/ui/hub-personal-agent.js"), "utf8");
+    const row = src.indexOf('<div class="hub-step-form hub-personal-find">'), find = src.indexOf('${hp("find")}</button>'), paste = src.indexOf("<${PeoplePaste}"), end = src.indexOf(":null}</div>", paste);
+    expect(row).toBeGreaterThan(0);
+    expect(row < find && find < paste && paste < end).toBe(true);
+  });
+});
+
 describe("M-4129 stylesheet", () => {
   const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-owner.css"), "utf8");
   it("the polish rules are there, scoped to Administration", () => {
@@ -72,6 +86,9 @@ describe("M-4129 stylesheet", () => {
       ":where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }",
       ".hub-admin-col .hub-admin-rooms > section { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }",
       ".hub-admin-col .card h4 { margin: 0; }",
+      ".hub-admin-col .hub-admin-rooms-table td[data-label]::before { content: attr(data-label); color: var(--text-2); margin-inline-end: var(--s-2); }",
+      ".hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; }",
+      ".hub-admin-col .card .empty { padding: var(--s-3) 0; }",
       // hub-teams.css / hub-ai-apps.css load after this sheet: the desktop size needs their own two classes plus the scope.
       ".hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }",
       ".hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }",

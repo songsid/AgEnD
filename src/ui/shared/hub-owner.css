@@ -243,7 +243,7 @@
 .hub-admin-col .hub-role-root-notice > p { margin: 0; flex: 1 1 16em; min-width: 0; }
 .hub-admin-col .hub-role-root-notice > .btn { flex: none; }
 /* People search's lead and status read like every other card's notes. */
-.hub-admin-col .hub-people-index-lead { margin: 0; font-size: var(--fs-xs); color: var(--text-3); }
+.hub-admin-col :is(.hub-people-index-lead, .hub-people-index-status) { margin: 0; font-size: var(--fs-xs); color: var(--text-2); }
 /* An empty state inside a step spans the step, not only its own words. */
 .hub-admin-col .hub-step-body > .empty { align-self: stretch; }
 /* Sub-headings inside a card (Personal Agent's 「可新增的成員與團隊」, the assistant's 「AI 帳號」) take the card's gap, not the
@@ -253,6 +253,9 @@
 .hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 /* Short last lines: a word's last character alone on a line (「版本太舊，無法使用房」/「間」). */
 .hub-admin-col :is(p, .note, .hub-ov-card-title, .hub-ov-sub, .hub-role-purpose) { text-wrap: pretty; }
+/* Notes and short labels keep a word whole: a line breaks at punctuation or a space (as People search does, M-3975), so
+   「連接」「擷取」「權限」 no longer split across two lines; a run too long for the line still breaks rather than overflowing. */
+.hub-admin-col :is(p, .note, small, .empty-hint, .empty-title, h2, h3, h4, th, .tag, .field > span, label > span, .s-info) { word-break: keep-all; overflow-wrap: anywhere; }
 /* Overview's top-agents table scrolls inside its card on a narrow screen rather than squeezing five columns. */
 .hub-admin-col .hub-ov-top { overflow-x: auto; }
 /* A phone's Administration: every tab's buttons and fields are full touch targets (Manage's rule, now on every tab and on
@@ -265,3 +268,52 @@
   .hub-admin-col .hub-role-list td:last-child .btn { width: fit-content; }
   .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
 }
+
+/* M-4129 round 2 (leader's pre-look review). */
+/* A phone's tab row: a short fade at its end says it scrolls (a cut glyph read as a bug), and the current tab is brought in
+   clear of the fade. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-tabs { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--s-6)); mask-image: linear-gradient(to left, transparent, #000 var(--s-6)); scroll-padding-inline: var(--s-6); }
+  .hub-admin-tabs::after { content: ""; flex: 0 0 var(--s-3); }
+}
+/* Manage → All rooms on a phone: each room is a block (its name and ⋯ on the first line, then two labelled facts a line), not
+   a sideways table whose sticky ⋯ covered 房間管理. */
+.hub-admin-col .hub-admin-rooms-table :is(th, td):is(:nth-child(2), :nth-child(3)) { padding-inline-end: var(--s-4); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-col .hub-admin-all-rooms { overflow: visible; }
+  .hub-admin-col .hub-admin-rooms-table, .hub-admin-col .hub-admin-rooms-table tbody { display: block; }
+  .hub-admin-col .hub-admin-rooms-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hub-admin-col .hub-admin-rooms-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: center; padding: var(--s-3) 0; border-bottom: 1px solid var(--border); }
+  .hub-admin-col .hub-admin-rooms-table tr:last-child { border-bottom: 0; }
+  .hub-admin-col .hub-admin-rooms-table td { display: block; min-width: 0; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; position: static; background: none; font-size: var(--fs-sm); }
+  .hub-admin-col .hub-admin-rooms-table td:first-child { grid-area: 1 / 1 / 2 / 3; min-width: 0; font-weight: var(--fw-semibold); }
+  .hub-admin-col .hub-admin-rooms-table td:last-child { grid-area: 1 / 3 / 2 / 4; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(2) { grid-area: 2 / 1; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(3) { grid-area: 2 / 2; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(4) { grid-area: 3 / 1 / 4 / 3; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(5) { grid-area: 4 / 1; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(6) { grid-area: 4 / 2; }
+  .hub-admin-col .hub-admin-rooms-table td:is(:nth-child(2), :nth-child(3)) { text-align: start; padding-inline-end: 0; }   /* the desktop's right-aligned counts */
+  .hub-admin-col .hub-admin-rooms-table td[data-label]::before { content: attr(data-label); color: var(--text-2); margin-inline-end: var(--s-2); }
+}
+/* Personal Agent: the search box, 搜尋 and 貼上名單 on one row (the list opens under them); the buttons are the field's height. */
+.hub-admin-col .hub-personal-find { align-items: flex-end; }
+.hub-admin-col .hub-personal-find > .btn { min-height: 42px; padding: 0 var(--s-4); }
+.hub-admin-col .hub-personal-find > .hub-paste { flex: 1 1 100%; margin-top: 0; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); } }
+/* One switch row on every card: the words, then the switch at the row's end (Personal Agent's row). Room assistant had it
+   beside the words and People search before them. */
+.hub-admin-col .card label.s-row:has(> .s-ui-toggle) { min-height: 0; padding: 0; background: none; flex-wrap: nowrap; }
+.hub-admin-col .card label.s-row:has(> .s-ui-toggle) > span { flex: 1 1 auto; min-width: 0; }
+.hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; }
+/* An empty state inside a card is a short block, not a page-sized one (Room assistant's 90 px hole). */
+.hub-admin-col .card .empty { padding: var(--s-3) 0; }
+/* Teams: the lead runs the column's width; the title stays centred on its button on a phone too. */
+.hub-admin-col .hub-page-lead { max-width: none; }
+.hub-admin-col .hub-team-head { align-items: center; }
+/* Roles: the first-admin notice lines its words up with the card's. */
+.hub-admin-col .hub-role-root-notice { padding: var(--s-3) 20px; border-radius: 10px; }
+@media (max-width: 600px) { .hub-admin-col .hub-role-root-notice { padding: var(--s-3) 16px; } }
+/* Email: the switch's words are the fields' label size; the form's notes sit at the card's gap from the buttons. */
+.hub-admin-col .card > form:not(.form) { display: flex; flex-direction: column; gap: var(--s-3); }
+.hub-admin-col .card > form > .s-hang-row { font-size: var(--fs-sm); }
