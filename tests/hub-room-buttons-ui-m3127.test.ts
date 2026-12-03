@@ -60,6 +60,20 @@ describe("roomButtons (the thread's shape)", () => {
     expect(thread.toThreadMessages([m("agent")], { meId: "me", ids: new Map(), direct: true })[0].buttons).toMatchObject({ state: "open" });
     expect(thread.toThreadMessages([m("person")], { meId: "me", ids: new Map(), direct: true })[0]).not.toHaveProperty("buttons");
   });
+  it.each(["en", "zh-TW"])("renders setup, owner decision and expiry in direct and group threads (%s)", lang => {
+    i18n.setLang(lang, {store:false});
+    const expected = lang === "en" ? ["Waiting for the owner to set a sharing policy.", "Sent to the owner for a decision.", "The owner hasn’t set a sharing policy. Please ask again later."]
+      : ["正在等候擁有者設定分享政策。", "已送交擁有者決定。", "擁有者尚未設定分享政策，請稍後再問一次。"];
+    for (const [i, reasonCode] of ["sharing-policy-wait", "sharing-owner-decision", "sharing-policy-expired"].entries()) {
+      for (const direct of [true,false]) {
+        const m = {id:"m", roomId:"room", at:1, mentions:[], reasonCode, stage:i === 2 ? "not-answered" : "queued",
+          author: {kind:direct ? "person":"agent", id:"me", name:"Example"}, ...(direct ? {text:"Original question"} : {text:"", answerTo:"question"})};
+        const rows = thread.toThreadMessages([m], {direct, ids:new Map(), meId:"me"});
+        expect(rows.filter((r:any) => r.text === expected[i])).toHaveLength(1);
+        if (direct) expect(rows[0].text).toBe("Original question");
+      }
+    }
+  });
   it("a closed poll's room line is in the viewer's words", () => {
     i18n.setLang("zh-TW", { store: false });
     expect(thread.systemText({ system: { kind: "poll-closed", name: "budget-check" }, text: "Poll closed · 2 voted" })).toBe("budget-check 的投票已結束");

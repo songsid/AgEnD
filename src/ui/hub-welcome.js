@@ -5,6 +5,7 @@
 // 「＋ 連接另一個 Fleet」 once one is connected. It is a DISPLAY of the projection: it grants nothing, and every chat, pairing or
 // sharing action asks the server again. An answer the directory couldn't give is "can't be checked right now" with Retry.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
 import { ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
@@ -16,6 +17,11 @@ import { hq } from "./hub-quick-strings.js";
 import { QuickPairingGuide } from "./hub-quick-pairing.js";
 import { displayHost, joinSentence, otherWaysLabel, pasteLeadLabel } from "./hub-join-steps.js";
 
+register("hubChatAccess", {
+  en: { missing: "Your group permissions do not include Chat with agents. " },
+  "zh-TW": { missing: "你的群組權限未包含「與 Agent 對話」。" },
+});
+
 const FLEET_STATUS = { active: "fleetActive", suspended: "fleetPaused", revoked: "fleetRevoked", unknown: "fleetUnknown" };
 
 /** Why an entry is unavailable, in the person's words. */
@@ -26,18 +32,20 @@ export function reasonText(entry, fallback) {
   return hg(r === "person-denied" ? "deniedPerson" : r === "ineligible" ? "ineligible" : r === "suspended" ? "suspended" : fallback);
 }
 
-/** The welcome projection, read once per mount: { w, error ("busy" | "unknown" | null), load, refresh }. Backpressure retries itself. */
-export function useWelcome() {
+/** The welcome projection, read on mount and optionally polled while visible: { w, error ("busy" | "unknown" | null), load, refresh }. Backpressure retries itself. */
+export function useWelcome(pollMs = 0) {
   const c = hubClient();
   const [w, setW] = useState(null), [error, setError] = useState(null);
   const live = useRef(true), generation = useRef(0), retry = useRef(null);
-  const load = async () => {
+  const reading = useRef(false);
+  const load = async (background = false) => {
     if (!live.current) return;
     clearTimeout(retry.current); retry.current = null;
     const mine = ++generation.current;
     const current = () => live.current && mine === generation.current;
     const failed = (r) => {
       if (!current()) return;
+      setW(null);
       setError(r.code === "backpressure" ? "busy" : "unknown");
       if (r.code === "backpressure") {
         const seconds = Number(r.retryAfter);
@@ -45,17 +53,24 @@ export function useWelcome() {
           (Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.min(300, seconds)) : 10) * 1000);
       }
     };
-    setError(null); setW(null);
+    reading.current = true;
+    if (background !== true) { setError(null); setW(null); }
     try {
       const r = await c.welcome();
       if (!current()) return;
       if (!r.ok) { failed(r); return; }
-      setW(r);
+      setError(null); setW(r);
     } catch { failed({ code: "unreachable" }); }
+    finally { if (current()) reading.current = false; }
   };
-  useEffect(() => { live.current = true; void load(); return () => {
-    live.current = false; generation.current++; clearTimeout(retry.current);
-  }; }, []);
+  useEffect(() => {
+    live.current = true;
+    void load();
+    const timer = pollMs && setInterval(() => {
+      if (!document.hidden && !reading.current && retry.current === null) void load(true);
+    }, pollMs);
+    return () => { live.current = false; generation.current++; clearTimeout(retry.current); if (timer) clearInterval(timer); };
+  }, [pollMs]);
   const refresh = async () => { const r = await c.welcome(); if (live.current && r.ok) setW(r); };
   return { w, error, load, refresh };
 }
@@ -68,8 +83,8 @@ const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DIS
  * (only while no Fleet is connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
  * status line (desktop only: hub-chat.css). The rows are the caller's (`children`).
  */
-export function ChatLauncherFrame({ admin = false, features = [], children = null }) {
-  const c = hubClient(), { w, error, load } = useWelcome();
+export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, roomActions = null, pollMs = 0 }) {
+  const c = hubClient(), { w, error, load } = useWelcome(pollMs);
   const companyJoin = Array.isArray(features) && features.includes("company-join-v1");
   const [fresh, setFresh] = useState(false), [dismissed, setDismissed] = useState(dismissedReady);
   useEffect(() => {
@@ -87,9 +102,11 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
       <button type="button" class="icon-btn" aria-label=${hg("readyDismiss")} title=${hg("readyDismiss")} onClick=${dismiss}><${Icon} name="close" size=${16} /></button></div>` : null}
     ${error === "busy" ? html`<p class="note" role="status" data-welcome="busy">${hr("busy")}</p>` : null}
     ${error === "unknown" || chat.state === "unknown" ? html`<p class="note" role="status" data-welcome="unknown">${hg("unknown")} <button type="button" class="btn btn-sm" onClick=${load}>${hg("retry")}</button></p>` : null}
-    ${noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
+    ${chat.state === "deny" && chat.reason === "no-group" ? html`<p class="note" role="status" data-welcome="chat-off">${t("hubChatAccess.missing")}<span class="hub-chat-access-contact">${hg("contactAdmin")}</span></p>`
+      : noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
       : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
-    ${children}
+    ${rows}
+    ${w && (legacy || chat.state === "allow") ? emptyState : roomActions}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · <a href="/ui/hub/exposures">${hg("footManage")}</a>`
       : html`${hg("footNone")} <a href="/ui/hub/exposures">${hg("footConnect")}</a>`}</p>` : null}`;
