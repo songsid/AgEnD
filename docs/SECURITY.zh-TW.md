@@ -94,7 +94,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 每種連線方式（直接連線、臨時公開連結、固定的 named tunnel 網址）各自允許什麼，請逐項看[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。
 
-公開 cookie 為 Secure `__Host-`，綁定單次入口。 Gateway 拒絕本機 header token、cookie 與碼；公開碼與 session 都綁定單次入口。公開 session 限四小時／閒置 30 分鐘，入口較早關閉也會使其失效。每次公開登入都須在五秒內確認所屬 General 收到 🔐 公開通知，不受 `notify_login` 影響；確認前候選 session 不可用也不持久化。登入碼外洩仍可授予完整 web-admin 權限。Cloudflare 終止 TLS；光轉傳連結不會登入，但會暴露端點供猜碼、耗盡共用 breaker。完整 Origin 與 CSRF 保護瀏覽器寫入；Host 檢查不是身分認證。到期、停用、私送關閉、revoke、owner／binding 失效與 shutdown 都先關存取、撤回公開憑證，再清子行程；無法確認停止時封鎖下一條 tunnel。
+公開 cookie 為 Secure `__Host-`，綁定單次入口。 Gateway 拒絕本機 header token、cookie 與碼；公開碼與 session 都綁定單次入口。公開工作階段預設最長八小時、閒置 30 分鐘登出，並受帳號與公開連結的期限限制。關閉入口會使其失效，延長期限須使用固定主機名稱。每次公開登入都須在五秒內確認所屬 General 收到 🔐 公開通知，不受 `notify_login` 影響；確認前候選 session 不可用也不持久化。登入碼外洩仍可授予完整 web-admin 權限。Cloudflare 終止 TLS；光轉傳連結不會登入，但會暴露端點供猜碼、耗盡共用 breaker。完整 Origin 與 CSRF 保護瀏覽器寫入；Host 檢查不是身分認證。到期、停用、私送關閉、revoke、owner／binding 失效與 shutdown 都先關存取、撤回公開憑證，再清子行程；無法確認停止時封鎖下一條 tunnel。
 
 **透過管理員固定網域的網頁授權（#2453），需自行開啟，預設關閉。** `web.verified_authority.named_link: true` 讓管理員自己 named tunnel 網域上的 session 也能透過帳號的確認卡授權（#1939 §0.2）。
 - **哪些請求算數。** 只有 gateway 鎖定的主機正好是設定的網域時，請求才會標為 named。任何 header 都無法設定或改變這一點。Quick tunnel 的請求由下方的臨時公開連結選項決定。
@@ -102,7 +102,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 - **關閉**立即生效，所有 named-link session 的回執都會視為無（`downgraded: named_link_off`）。再開啟會推進撤銷 epoch，那些回執不會回來。
 - **`loopback_only`** 仍然優先。
 - **開啟即接受的風險。** Cloudflare 終止 TLS，看得到流量，包括 session cookie。已授權的 named-link session 的 cookie 若被盜，在以下任一情況前都能從任何地方重播：
-  - 30 分鐘閒置或 4 小時的公開 session 上限；
+  - 公開工作階段所設定的閒置或存續時間上限；
   - `max_session_hours`；
   - 通知卡上的「不是我」；
   - `/web revoke`；
@@ -115,7 +115,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 - **關閉**立即生效，所有 quick-link session 的回執都會視為無（`downgraded: quick_link_off`），那些 session 的授權也會被刪除。再開啟會推進撤銷 epoch，那些回執不會回來。
 - **`loopback_only`** 仍然優先。
 - **開啟期間接受的風險。** quick 網址是網際網路上的公開位址：任何拿到它的人都能到登入頁。屏障和固定網域相同：私下傳給允許帳號的登入碼，以及該帳號對這個 session 的確認。Cloudflare 的 quick tunnel 服務終止 TLS，看得到流量，包括 session cookie；AgEnD 啟動 quick tunnel 時前面沒有任何驗證。已授權的 quick-link session 的 cookie 若被盜，在以下任一情況前都能從任何地方重播：
-  - 30 分鐘閒置或 4 小時的公開 session 上限；
+  - 公開工作階段所設定的閒置或存續時間上限；
   - `max_session_hours`；
   - 通知卡上的「不是我」；
   - `/web revoke`；
@@ -156,7 +156,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 **絕不能確認的。** agent 絕不能確認自己的請求，包含被 prompt injection 牽著走的 agent。擋住它的是它沒有真人的瀏覽器 cookie session，不是它的位置：在主機上的 agent 同樣在 loopback。`agend settings confirm` 拒絕 agent 環境，agent token 也不是 session。訪客、唯讀 session、非管理員、header token（CLI 用的）、已配對的 Windows 電腦，都不能確認 Settings。聊天型 fleet 的 General 卡片仍是另一個確認管道；主機上的 `agend settings confirm <id>` 仍是主機與 setup 頁（fleet 尚未存在時）的做法。
 
-**你自己的驗證器與你自己的開關（每位管理員各自獨立）。** 每位管理員可以設定自己的驗證器 App，並開啟自己的「從其他裝置確認變更時要我的驗證碼」（設定 → 存取與安全 → **擁有者驗證** 卡片上的開關；預設關閉；需要先設定你自己的 App）。沒有人被要求綁定：沒有 App 的管理員照預設確認。這個開關**只約束該管理員自己的確認**；任何管理員都不能替別人開啟，也不能設定、更換、停用或關閉別人的 App——只有本人，或用本人帳號在 AgEnD 電腦自己的瀏覽器上才行。你的開關開啟時，你從不是 AgEnD 電腦自己瀏覽器的頁面發出的確認不再有「直接套用」，不論 session 是什麼（區域網路或 tailnet、經由連結、從外面登入的擁有者）：每項變更都要輸入**你的** App 對**那一項變更**的驗證碼——綁定變更的 digest（先檢查 digest 再檢查驗證碼）、每個時間步只能用一次、全 fleet 共用的錯誤次數限制，執行時再對同一個 App 檢查。聊天帳號在進入時與執行時仍須是變更涉及 connection 的管理員。**只有這台電腦可以授權**仍是全 fleet 適用、僅限主機，連驗證碼也擋。開啟連結的變更在要求驗證碼時絕不能透過連結確認。AgEnD 電腦自己的瀏覽器不會被要求輸入。更動「已存在的 App」——更換、停用、關閉你的開關——是 App 擁有者的事，在 AgEnD 電腦以外要輸入該 App 目前的驗證碼，**不論你的開關有沒有開**（開關管的是一般確認；這是 App 本身的所有權）。還沒有 App 時沒有舊驗證碼可問：第一次設定不問任何驗證碼，AgEnD 電腦自己的瀏覽器也永遠不問，那就是復原路徑。在電腦上開始、或在沒有要求驗證碼時開始的綁定，不能被現在要求驗證碼的 session 完成。最多 64 位管理員可以有驗證器：第 65 位的設定會在一開始就被拒絕，不會先接受、重啟後才被丟掉。全 fleet 共用的錯誤驗證碼暫停，只有在 AgEnD 電腦本機完成的設定才會清除，遠端使用的 host 身分不會。「AgEnD 電腦」指來自 loopback 位址、loopback Host、沒有轉送 header 的請求，所以 `ssh -L`、IDE 的連接埠轉送，以及主機上的任何程序都算主機（與威脅模型一致）。**這個開關不會封住所有路徑：**聊天型 fleet 上，General 的確認卡是另一條確認同一項變更的管道（包括開關的變更），不需要驗證碼；它需要管理員的聊天帳號，是另一個因素。web-only fleet 只有一位管理員（擁有者），所以只有一個驗證器，也就是外部連線使用的那一個。**被盜的 session 能做什麼：**拿到沒有 App 的管理員的 cookie，可以綁一個攻擊者自己的 App 並開啟開關——那位管理員之後從其他裝置的確認就需要只有攻擊者持有的驗證碼，真正的管理員在回到 AgEnD 電腦自己的瀏覽器（不問驗證碼，可以停用 App、關閉開關）之前無法從其他裝置確認。它鎖不住任何其他管理員，而且每次綁定與開關變更都會通知全體管理員。App 檔案遺失時該管理員的開關也一併消失（回到預設），不會變成鎖死。
+**你自己的驗證器與你自己的開關（每位管理員各自獨立）。** 每位管理員可以設定自己的驗證器 App，並開啟自己的「從其他裝置確認變更時要我的驗證碼」（設定 → 存取與安全 → **擁有者驗證** 卡片上的開關；預設關閉；需要先設定你自己的 App）。沒有人被要求綁定：沒有 App 的管理員照預設確認。這個開關**只約束該管理員自己的確認**；任何管理員都不能替別人開啟，也不能設定、更換、停用或關閉別人的 App——只有本人，或用本人帳號在 AgEnD 電腦自己的瀏覽器上才行。你的開關開啟時，你從不是 AgEnD 電腦自己瀏覽器的頁面發出的確認不再有「直接套用」，不論 session 是什麼（區域網路或 tailnet、經由連結、從外面登入的擁有者）：每項變更都要輸入**你的** App 對**那一項變更**的驗證碼——綁定變更的 digest（先檢查 digest 再檢查驗證碼）、每個時間步只能用一次、全 fleet 共用的錯誤次數限制，執行時再對同一個 App 檢查。聊天帳號在進入時與執行時仍須是變更涉及 connection 的管理員。**只有這台電腦可以授權**仍是全 fleet 適用、僅限主機，連驗證碼也擋。開啟連結的變更在要求驗證碼時絕不能透過連結確認。AgEnD 電腦自己的瀏覽器不會被要求輸入。更動「已存在的 App」——更換、停用、關閉你的開關——是 App 擁有者的事，在 AgEnD 電腦以外要輸入該 App 目前的驗證碼，**不論你的開關有沒有開**（開關管的是一般確認；這是 App 本身的所有權）。還沒有 App 時沒有舊驗證碼可問：第一次設定不問任何驗證碼，AgEnD 電腦自己的瀏覽器也永遠不問，那就是復原路徑。在電腦上開始、或在沒有要求驗證碼時開始的綁定，不能被現在要求驗證碼的 session 完成。最多 64 位管理員可以有驗證器：第 65 位的設定會在一開始就被拒絕，不會先接受、重啟後才被丟掉。全 fleet 共用的錯誤驗證碼暫停，只有在 AgEnD 電腦本機完成的設定才會清除，遠端使用的 host 身分不會。「AgEnD 電腦」指來自 loopback 位址、loopback Host、沒有轉送 header 的請求，所以 `ssh -L`、IDE 的連接埠轉送，以及主機上的任何程序都算主機（與威脅模型一致）。**這個開關不會封住所有路徑**：聊天型 fleet 上，General 的確認卡是另一條確認同一項變更的管道（包括開關的變更），不需要驗證碼；它需要管理員的聊天帳號，是另一個因素。web-only fleet 只有一位管理員（擁有者），所以只有一個驗證器，也就是外部連線使用的那一個。**被盜的 session 能做什麼**：拿到沒有 App 的管理員的 cookie，可以綁一個攻擊者自己的 App 並開啟開關——那位管理員之後從其他裝置的確認就需要只有攻擊者持有的驗證碼，真正的管理員在回到 AgEnD 電腦自己的瀏覽器（不問驗證碼，可以停用 App、關閉開關）之前無法從其他裝置確認。它鎖不住任何其他管理員，而且每次綁定與開關變更都會通知全體管理員。App 檔案遺失時該管理員的開關也一併消失（回到預設），不會變成鎖死。
 
 **Notice。** 除了稽核紀錄之外一定會發：(1) 從另一台裝置（不是 AgEnD 電腦自己的瀏覽器）確認「開啟公開連結」或「更改 secret」的變更；以及不論從哪裡（包括 AgEnD 電腦）發生的 (2) 每一次驗證器的設定、重新綁定或停用，(3) 每一次「要我的驗證碼」開關的開啟或關閉，都會寫明是哪位管理員。它們發給全體管理員：每個 connection 的 General（各 connection 的管理員名單可能互不相交；完全沒有 General 時發到主要 connection 的通知目標），**而且一律**寫入 dashboard 的 Notices（持久保存、每位管理員都看得到），所以聊天訊息送出後才失敗，Notice 仍在。web-only fleet 的對象就是 dashboard Notices。Notice 帶的是已遮蔽的 diff、誰、結果，絕不含 secret 值。稽核紀錄仍照舊記下誰確認、用什麼方式。
 

@@ -4,7 +4,7 @@ import type Database from "better-sqlite3";
 import type { HubHttpMigration } from "./http/schema.js";
 import { personFromString, type HubCore } from "./http/core.js";
 import { personKeyString } from "./identity.js";
-import { readExposure, readGrant, grantOf, grantApplies, exposureOf } from "./catalog.js";
+import { readExposure, readDirectAccess, grantOf, grantApplies, exposureOf } from "./catalog.js";
 import { HubProtocolError, validated } from "./validation.js";
 import { roomPostSchema } from "./protocol.js";
 import type { HubLinkContext } from "./server.js";
@@ -24,7 +24,8 @@ export function directPostsAvailable(db: Database.Database): boolean { return !!
 export function nextDirectSequence(db: Database.Database, room: string): number {
   const q=(db.prepare("SELECT MAX(sequence) AS n FROM hub_messages WHERE room_id=?").get(room) as {n:number|null}).n??0;
   const p=directPostsAvailable(db)?(db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_posts WHERE room_id=?").get(room) as {n:number|null}).n??0:0;
-  return Math.max(q,p)+1;
+  const reopened = db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_reopens WHERE room_id=?").get(room) as { n: number | null };
+  return Math.max(q,p,reopened.n ?? 0)+1;
 }
 export interface DirectPostRow {id:string;room_id:string;sequence:number;content_ref:string;created_at:number;exposure_id:string;owner:string;fleet_id:string;exposure_revision:number;operation_id:string;digest:string;duplicate_digest:string}
 export class HubDirectPosts {
@@ -32,21 +33,21 @@ export class HubDirectPosts {
   muted(room:string):boolean {return this.core.atomic(db=>directPostsAvailable(db)&&!!(db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(room) as {muted:number}|undefined)?.muted);}
   setMuted(room:string,asker:string,muted:boolean):void {
     this.core.atomic((db,tx)=>{
-      const row=db.prepare("SELECT asker FROM hub_rooms WHERE id=?").get(room) as {asker:string}|undefined;
+      const row=db.prepare("SELECT asker FROM hub_direct_room_access WHERE id=?").get(room) as {asker:string}|undefined;
       if(!row||row.asker!==asker)throw new HubProtocolError("not-found");
       db.prepare("INSERT INTO hub_direct_mutes(room_id,muted) VALUES(?,?) ON CONFLICT(room_id) DO UPDATE SET muted=excluded.muted").run(room,+muted);
       this.core.audit(tx,{actor:{kind:"person",person:personFromString(asker)},requestId:room,result:"completed",action:"direct-messages.mute",roomId:room,reasonCode:muted?"muted":"unmuted"});
     });this.changed(room,asker);
   }
   async rooms(exposureId:string,link:HubLinkContext):Promise<{id:string;name:string;kind:"direct"}[]> {
-    const rows=this.core.atomic(db=>db.prepare(`SELECT r.id,r.asker,r.grant_id FROM hub_rooms r JOIN hub_exposures e ON e.id=r.exposure_id
-      WHERE r.exposure_id=? AND e.owner=? AND e.fleet_id=? AND r.owner_at_creation=e.owner AND r.state='active' AND EXISTS(SELECT 1 FROM hub_messages m WHERE m.room_id=r.id) ORDER BY r.created_at DESC LIMIT 201`).all(exposureId,personKeyString(link.owner),link.fleetId) as {id:string;asker:string;grant_id:string}[]);
+    const rows=this.core.atomic(db=>db.prepare(`SELECT r.id,r.asker,r.grant_id FROM hub_direct_room_access r JOIN hub_exposures e ON e.id=r.exposure_id
+      WHERE r.exposure_id=? AND e.owner=? AND e.fleet_id=? AND r.owner_at_creation=e.owner AND r.state='active' AND EXISTS(SELECT 1 FROM hub_messages m WHERE m.room_id=r.id AND m.grant_id=r.grant_id) ORDER BY r.created_at DESC LIMIT 201`).all(exposureId,personKeyString(link.owner),link.fleetId) as {id:string;asker:string;grant_id:string}[]);
     const out:{id:string;name:string;kind:"direct"}[]=[];
     for(const r of rows){try{
       if(!await this.core.eligible(personFromString(r.asker)))continue;
       const permit=await this.core.exposureGrant(exposureId,r.grant_id,personFromString(r.asker),{requestId:r.id,current:()=>link.current()&&this.core.live()});
       const name=this.core.atomic(db=>{
-        const e=readExposure(db,exposureId),g=readGrant(db,r.grant_id);
+        const e=readExposure(db,exposureId),g=readDirectAccess(db,r.grant_id);
         if(!e||e.state!=="published"||e.sharing_paused||e.frozen_through>=e.revision||!g||!grantApplies(grantOf(g),exposureOf(e),personFromString(r.asker),this.core.now(),permit.grant))return null;
         return (db.prepare("SELECT display_name FROM hub_people WHERE person=? UNION ALL SELECT display_name FROM hub_room_people WHERE person=? LIMIT 1").get(r.asker,r.asker) as {display_name:string}|undefined)?.display_name??r.asker;
       },permit);if(name!==null)out.push({id:r.id,name,kind:"direct"});
@@ -57,7 +58,7 @@ export class HubDirectPosts {
     const body=validated(roomPostSchema,input);
     const refuse=(code:"denied"|"revoked"|"stale"|"not-found"|"conflict",message:string):HubRoomPostResult=>({ok:false,code,message});
     if(!body.direct||![HUB_DIRECT_POST_CAPABILITY,"room-post-v1","room-ask-v1","welcome-caps-v1"].every(f=>link.features.has(f)))return refuse("denied","This Hub does not support agent messages in one-to-one chats.");
-    const room=this.core.atomic(db=>db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(body.room) as {id:string;asker:string;exposure_id:string;owner_at_creation:string;grant_id:string;state:string}|undefined);
+    const room=this.core.atomic(db=>db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(body.room) as {id:string;asker:string;exposure_id:string;owner_at_creation:string;grant_id:string;state:string}|undefined);
     if(!room||room.exposure_id!==body.exposureId)return refuse("not-found","Use an existing one-to-one chat from hub_room_list.");
     const current=()=>this.core.live()&&link.current();
     const owned=()=>this.core.atomic(db=>{const e=readExposure(db,body.exposureId);if(!e||e.fleet_id!==link.fleetId||e.owner!==personKeyString(link.owner)||e.owner!==room.owner_at_creation)throw new HubProtocolError("denied");return e;});
@@ -73,13 +74,13 @@ export class HubDirectPosts {
     let added=false;
     const result=this.core.atomic((db,tx):HubRoomPostResult=>{
       permit.assertCurrent();if(!current())throw new HubProtocolError("stale");
-      const e=owned(),r=db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room.id) as {state:string};
+      const e=owned(),r=db.prepare("SELECT state,grant_id FROM hub_direct_room_access WHERE id=?").get(room.id) as {state:string;grant_id:string};
       if(e.revision!==source.revision||e.state!=="published"||e.frozen_through>=e.revision)return refuse("revoked","This agent's sharing changed; its owner needs to share it again.");
       if(e.sharing_paused)return refuse("denied","The owner paused this agent's sharing.");
-      if(r.state!=="active")return refuse("revoked","This one-to-one chat is closed.");
-      const g=readGrant(db,room.grant_id);
+      if(r.state!=="active"||r.grant_id!==room.grant_id)return refuse("revoked","This one-to-one chat is closed.");
+      const g=readDirectAccess(db,room.grant_id);
       if(!g||!grantApplies(grantOf(g),exposureOf(e),personFromString(room.asker),this.core.now(),permit.grant))return refuse("revoked","The person is no longer allowed to ask this agent, or their permission expired.");
-      if(!db.prepare("SELECT 1 FROM hub_messages WHERE room_id=? LIMIT 1").get(room.id))return refuse("not-found","The person must ask this agent in this chat first.");
+      if(!db.prepare("SELECT 1 FROM hub_messages WHERE room_id=? AND grant_id=? LIMIT 1").get(room.id,room.grant_id))return refuse("not-found","The person must ask this agent in this chat first.");
       if(this.muted(room.id))return refuse("denied","The person turned off this agent's own messages in this chat.");
       const old=db.prepare("SELECT * FROM hub_direct_posts WHERE exposure_id=? AND operation_id=?").get(e.id,body.idempotencyKey) as DirectPostRow|undefined;
       if(old){if(old.digest!==digest||old.exposure_revision!==e.revision||old.owner!==e.owner||old.fleet_id!==link.fleetId)return refuse("conflict","This operation already names a different message.");return {ok:true,roomId:room.id,messageId:old.id,at:old.created_at,message:`Delivered to ${personName}.`};}

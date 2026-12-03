@@ -1,4 +1,5 @@
 /** Inert stopped ask lists. Only an exact, journaled Undo may copy them into fresh grants. */
+import { reopenDirectRoom } from "./direct-room-regrant.js";
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { canonicalArguments, personKeyString, sha256 } from "./identity.js";
@@ -71,10 +72,12 @@ export function restoreStoppedList(db: Database.Database, core: HubCore, tx: Hub
   db.prepare("UPDATE hub_rooms SET state='closed' WHERE exposure_id=? AND state<>'closed'").run(proof.id);
   for (const grant of previous) {
     if (grant.state !== "active" || grant.exposure_revision !== proof.original.revision || grant.expires_at <= core.now()) continue;
+    const freshId = randomUUID();
     db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,subject_kind,subject_label,permissions,starts_at,expires_at,state)
       VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,'active')`)
-      .run(randomUUID(), owner, proof.id, current.revision, grant.approved_by, core.now(), grant.subject, grant.subject_kind, grant.subject_label,
+      .run(freshId, owner, proof.id, current.revision, grant.approved_by, core.now(), grant.subject, grant.subject_kind, grant.subject_label,
         grant.permissions, grant.starts_at, grant.expires_at);
+    if (grant.subject_kind === "person") reopenDirectRoom(db, freshId, core.now());
   }
   db.prepare("UPDATE hub_stopped_ask_lists SET restored_by=? WHERE exposure_id=?").run(proof.undoId, proof.id);
   core.audit(tx, { requestId: proof.undoId, actor: { kind: "member", fleetId: proof.fleetId }, action: "exposure.stop-undone", result: "completed", exposureId: proof.id, ownerAtEvent: proof.owner });

@@ -44,9 +44,10 @@ import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HubProtocolError, parseStrictJson } from "../validation.js";
 import { personKeyString } from "../identity.js";
+import { causeOf, createLogLimiter, personTag, routePattern } from "../log-lines.js";
 import { parsePersonPrefs, readPersonPrefs, writePersonPrefs } from "../person-prefs.js";
 import { HubEnrolmentCodeLimit } from "../enrolment-code.js";
-import type { HubMemberFrame, HubServerFrame } from "../types.js";
+import type { HubMemberFrame, HubServerFrame, PersonKey } from "../types.js";
 import type { HubLinkContext } from "../server.js";
 import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.js";
 import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
@@ -91,7 +92,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // Hub UX U2 (M-2932): the group-search picker (its own words inside), shared with B2's join-code scope.
   "hub-my-agents.js", "hub-my-agents-model.js", "hub-my-agents-strings.js", "hub-group-search.js", "hub-join-steps.js", "hub-grant-picker.js", "hub-subject-picker.js", "hub-policy-subjects.js",
   // B2: code management and the same-request Hub approval queue.
-  "hub-enrolment-code.js", "hub-enrolment-code-strings.js", "hub-join-queue.js", "hub-join-approval.js", "hub-joincode-flow-strings.js",
+  "hub-enrolment-code.js", "hub-enrolment-code-strings.js", "hub-join-queue.js", "hub-join-approval.js", "hub-joincode-flow-strings.js", "hub-direct-regrant-strings.js", "hub-closed-chat-strings.js",
   // Hub rooms (hub-rooms-ux.md §§2,5): the rooms words (#3850) then the presence helper (pure, no DOM).
   "hub-room-strings.js", "hub-room-presence.js",
   // Hub rooms §12: unread counts and the Fleet desktop-notify rule (lazy; screens load it),
@@ -216,6 +217,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const personal=personalFactory?.(core);
   if(personal)Object.defineProperty(mountedDeps,"personal",{value:personal.turns});
   const sessionLimits = new HubSessionLimitSettings(core);
+  // M-4079: every refused /hub/v1 request gets one line (repeats folded per route, code and person), and who asked is
+  // the person this request was signed in as (recorded when signedIn() succeeds; never a second session read here).
+  const refusalLog = createLogLimiter((level, message, meta) => deps.log?.(level, message, meta));
+  const askedBy = new WeakMap<IncomingMessage, PersonKey>();
+  /** M-4079: a grant, revoke, stop or share outcome — ids, kinds, counts and who acted (a person tag); never names or content. */
+  const outcome = (message: string, meta: Record<string, unknown>, req?: IncomingMessage) => {
+    const by = personTag(req ? askedBy.get(req) : undefined);
+    refusalLog("info", message, { ...meta, ...(by ? { by } : {}) }, JSON.stringify(meta));
+  };
   const sessions = new HubSessions(core), catalog = new HubCatalogService(core, publishSharingSettlement), policy = new HubPolicyService(core, deps.log);
   const grantSearch = new HubGrantSearch(core);
   const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof agentCatalogs.reportOf>[1],state?:Parameters<typeof agentCatalogs.reportOf>[2])=>{
@@ -306,7 +316,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     const mutation = method !== "GET" && method !== "HEAD";
     if (mutation && !sessions.sameOrigin(req)) throw new HttpError(403, "cross-site");
     /** A session for this request (the second check after the body re-runs it inside each service call). */
-    const signedIn = () => { const s = sessions.session(ctx.token); if (!s) throw new SignedOut(); return s; };
+    const signedIn = () => { const s = sessions.session(ctx.token); if (!s) throw new SignedOut(); askedBy.set(req, s.person); return s; };
     const csrf = () => { const s = signedIn(); if (!sessions.csrfOk(req, s.token)) throw new HttpError(403, "csrf"); return s; };
     const body = async () => { const b = await readBody(req); if (!live()) throw new HubProtocolError("unavailable"); return b; };
     const guard = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -357,7 +367,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (path === "/hub/v1/me/agent-sharing") {
         if (method !== "POST") throw new HttpError(405, "method");
         csrf(); const input = await body();
-        return send(res, 200, await guard(() => sharingRequests.request(ctx, input)));
+        const shared = await guard(() => sharingRequests.request(ctx, input));
+        outcome("Hub sharing request sent", { requestId: (shared as { id?: unknown })?.id, fleetId: (shared as { fleetId?: unknown })?.fleetId,
+          state: (shared as { state?: unknown })?.state }, req);
+        return send(res, 200, shared);
       }
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn(); return send(res, 200, await guard(() => sharingRequests.view(ctx, path.split("/").at(-1)!)));
@@ -588,13 +601,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         csrf(); const b = await body();
         const g = await guard(() => catalog.grant(ctx, { exposureId: uuid(b.exposureId), exposureRevision: int(b.exposureRevision),
           ...(b.login !== undefined ? { login: str(b.login) } : {}), ...(b.subject !== undefined ? { subject: b.subject } : {}), days: int(b.days) }));
+        outcome("Hub grant created", { grantId: g.id, exposureId: g.exposureId, subject: g.subject.kind,
+          ...(g.subject.kind === "person" ? { asker: personTag(g.subject.person) } : {}), expiresAt: new Date(g.expiresAt).toISOString() }, req);
         return send(res, 200, { grant: g });
       }
       throw new HttpError(405, "method");
     }
     if ((r = m(/^\/hub\/v1\/grants\/([^/]+)$/))) {
       if (method !== "DELETE") throw new HttpError(405, "method");
-      csrf(); await guard(() => catalog.revokeGrant(ctx, uuid(r![1]), int(query.get("revision")))); return send(res, 200, { ok: true });
+      csrf(); await guard(() => catalog.revokeGrant(ctx, uuid(r![1]), int(query.get("revision"))));
+      outcome("Hub grant revoked", { grantId: r![1] }, req); return send(res, 200, { ok: true });
     }
     // #3226 C: who asked the owner's agent and when (no content), for its owner only.
     if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/activity$/))) {
@@ -612,7 +628,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/freeze$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
-      csrf(); const b = await body(); await guard(() => catalog.freeze(ctx, uuid(r![1]), int(b.revision), false)); return send(res, 200, { ok: true });
+      csrf(); const b = await body(); await guard(() => catalog.freeze(ctx, uuid(r![1]), int(b.revision), false));
+      outcome("Hub sharing stopped", { exposureId: r![1], role: "owner" }, req); return send(res, 200, { ok: true });
     }
     if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/room-discovery$/))) {
       if (!roomDiscovery) throw new HttpError(404, "not-found");
@@ -936,15 +953,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (path === "/hub/v1/rooms") {
       if (method === "GET") { signedIn(); const view = await guard(() => rooms.listAuthorized(ctx));
         // Cached clients draw every row as a direct agent conversation. New roomList() opts into group rows.
-        if (query.get("v") !== "2") return send(res, 200, { rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
-        const groups = await guard(() => groupRooms.list(ctx));
+        if (query.get("v") !== "2") return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
+        const groups = await guard(() => groupRooms.list(ctx, view.chatUse));
         const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
         const ownerRequests = roomAgentRequests && query.get("ownerRequests") === "1" ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;
-        return send(res, 200, { ...groups, invitations: (pending?.invitations.length ?? 0) + ownerRequests, rooms: [...groups.rooms, ...view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof) }))] }); }
+        return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), ...groups, invitations: (pending?.invitations.length ?? 0) + ownerRequests, rooms: [...groups.rooms, ...view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof) }))] }); }
       if (method === "POST") {
         csrf(); const b = await body();
         if (b.exposureId === undefined) return send(res, 200, await guard(() => groupRooms.create(ctx, b)));
-        const room = await guard(() => rooms.open(ctx, uuid(b.exposureId), uuid(b.grantId)));
+        const room = await guard(() => rooms.open(ctx, uuid(b.exposureId), b.grantId === undefined ? undefined : uuid(b.grantId)));
         return send(res, 200, { room: { id: room.id, exposureId: room.exposureId, grantId: room.grantId, state: room.state, exposureName: room.exposure.displayName, features: rooms.features(room.exposure.fleetId), ...intros.projection(room.exposureId), ...quota.roomProjection(room, room.grantProof) } });
       }
       throw new HttpError(405, "method");
@@ -961,9 +978,22 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             settings: { ...view.settings, ownerAgentRequests: true }, agentRequests: ownerRequests,
           } : {}) });
         }
-        if (method === "PATCH") { csrf(); const b = await body(); return send(res, 200, await guard(() => groupRooms.patch(ctx, roomId, b))); }
+        if (method === "PATCH") {
+          csrf(); const b = await body();
+          const hidden = b.assistantChatHidden;
+          if (Object.keys(b).length === 1 && typeof hidden === "boolean") {
+            await guard(() => groupRooms.setAssistantChatHidden(ctx, roomId, hidden));
+            return send(res,200,{ok:true});
+          }
+          return send(res, 200, await guard(() => groupRooms.patch(ctx, roomId, b)));
+        }
       } else if(method==="PATCH") {
-        csrf();const b=await body();if(Object.keys(b).length!==1||typeof b.directMessagesMuted!=="boolean")throw new HubProtocolError("invalid");
+        csrf();const b=await body();
+        if (Object.keys(b).length === 1 && b.hideChatGrant !== undefined) {
+          await guard(() => rooms.hideChat(ctx, roomId, uuid(b.hideChatGrant)));
+          return send(res,200,{ok:true});
+        }
+        if(Object.keys(b).length!==1||typeof b.directMessagesMuted!=="boolean")throw new HubProtocolError("invalid");
         const room=await guard(()=>rooms.view(ctx,roomId));await ctx.current();directPosts.setMuted(roomId,personKeyString(room.asker),b.directMessagesMuted);return send(res,200,{ok:true});
       } else if (method === "GET") {
         const room = await guard(() => rooms.view(ctx, roomId)); const person = personKeyString(room.asker), name = signedIn().displayName;
@@ -1240,17 +1270,31 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = /^\/hub\/v1\/admin\/fleets\/([^/]+)\/revoke$/.exec(path))) {
       if (method !== "POST") throw new HttpError(405, "method");
-      csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); deps.pairingNotices?.committed(); return send(res, 200, { ok: true });
+      csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); deps.pairingNotices?.committed();
+      outcome("Hub Fleet removed", { fleetId: r![1] }, req); return send(res, 200, { ok: true });
     }
     if ((r = /^\/hub\/v1\/admin\/exposures\/([^/]+)\/freeze$/.exec(path))) {
       if (method !== "POST") throw new HttpError(405, "method");
-      csrf(); const b = await body(); await guard(() => catalog.freeze(ctx, uuid(r![1]), int(b.revision), true)); return send(res, 200, { ok: true });
+      csrf(); const b = await body(); await guard(() => catalog.freeze(ctx, uuid(r![1]), int(b.revision), true));
+      outcome("Hub sharing stopped", { exposureId: r![1], role: "administrator" }, req); return send(res, 200, { ok: true });
     }
     void req;
     throw new HttpError(404, "not-found");
   }
 
-  function fail(res: ServerResponse, e: unknown, method: string, path: string): void {
+  function fail(res: ServerResponse, e: unknown, method: string, path: string, req?: IncomingMessage): void {
+    answer(res, e, method, path);
+    // M-4079: the refusal line, from the status just sent (one mapping: answer's). A HubProtocolError 503 already has its
+    // own "Hub HTTP unavailable" line with its cause.
+    try {
+      const status = res.statusCode;
+      if (status < 400 || (status === 503 && e instanceof HubProtocolError)) return;
+      const route = routePattern(path), person = personTag(req ? askedBy.get(req) : undefined), cause = causeOf(e);
+      refusalLog(status >= 500 ? "warn" : "info", "Hub HTTP refused", { method, route, status, cause, ...(person ? { person } : {}) },
+        [method, route, status, cause, person ?? ""].join(" "));
+    } catch { /* diagnostics cannot replace the response */ }
+  }
+  function answer(res: ServerResponse, e: unknown, method: string, path: string): void {
     if (e instanceof HubRoomRefusal) return send(res, e.status, { code: e.code, ...e.details });
     if (e instanceof HubEnrolmentCodeLimit) return send(res, 429, { code: "backpressure", reason: e.reason });
     if (e instanceof CompanyJoinCodeRefusal) return send(res, 403, { code: "denied", reason: e.reason });
@@ -1279,7 +1323,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if(mcp.handle(req,res,url))return true;
     if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin)) return true;
     if (path.startsWith("/hub/v1/")) {
-      void api(req, res, path, url.searchParams).catch((e) => fail(res, e, method, path));
+      void api(req, res, path, url.searchParams).catch((e) => fail(res, e, method, path, req));
       return true;
     }
     if (method !== "GET" && method !== "HEAD") return false;
@@ -1334,7 +1378,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         sharingRequests.wake(); return;
       case "agent.pictures": return { ...reply, type: "agent.pictures-result", payload: pictureCall(() => agentPictures.report(frame.payload, link)) };
       case "agent.picture": return { ...reply, type: "agent.picture-result", payload: pictureCall(() => agentPictures.chunk(frame.payload, link)) };
-      case "exposure.request-result": sharingRequests.result(frame.requestId, frame.payload, link); return { ...reply, type: "exposure.request-ack", payload: { ok: true } };
+      case "exposure.request-result": {
+        sharingRequests.result(frame.requestId, frame.payload, link);
+        const items = Array.isArray((frame.payload as { results?: unknown })?.results) ? (frame.payload as { results: { ok?: unknown }[] }).results : [];
+        outcome("Hub sharing request result", { requestId: frame.requestId, fleetId: link.fleetId, ok: items.filter((x) => x?.ok === true).length,
+          failed: items.filter((x) => x?.ok !== true).length });
+      }
+      return { ...reply, type: "exposure.request-ack", payload: { ok: true } };
       case "exposure.undo": sharingRequests.undo(frame.requestId, frame.payload, link); return { ...reply, type: "exposure.undo-result", payload: { ok: true } };
       case "fleet.info": fleetVersions.report(frame.payload, link); fleetUpdates.report(frame.payload, link); return;
       case "fleet.update-status": await fleetUpdates.status(frame.payload, link); return;
@@ -1363,6 +1413,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           if (error instanceof HubProtocolError && ["unavailable", "backpressure", "revoked", "not-found", "stale"].includes(error.code)) return;
           throw error;
         }
+      case "sharing-policy.wait": {
+        const body = frame.payload;
+        if (body.scope === "room") groupRooms.agents.policyWait(body, link);
+        else if (rooms.policyWait(body, link)) directChanged(body.messageId, false);
+        return;
+      }
       case "agent.state": {
         const finishTiming = core.sendTiming?.start("agent.state");
         try { groupRooms.agents.state(frame.payload, link); directAgentChanged(frame.payload.exposureId); return; }

@@ -115,9 +115,22 @@ describe("remove and sign-out refuse while something runs under the profile", ()
     const f = await fixture(); setRemoteSwitch(f.home, "accounts", true); createRuntimeProfile(f.root, "claude-code", "work"); const [production] = paneLedgerFiles(f.home);
     write(production!, ledger({ cli: "claude-code", credentialProfile: "WORK" }, "running"));
     expect((await remove(f)).error).toMatch(/running terminal/);
+    write(production!, ledger({ credentialProfile: "work" }, "running"));
+    expect((await remove(f)).error).toMatch(/could not confirm/);
     write(production!, "{ not json"); expect((await remove(f)).error).toMatch(/could not confirm whether a terminal is running/);   // an unreadable ledger cannot show it is free
     write(production!, ledger({ cli: "claude-code", credentialProfile: "work" }, "exited")); expect((await remove(f)).ok).toBe(true);
     expect(existsSync(join(f.root, "claude-code", "work"))).toBe(false);
+  });
+  it.each(["claude-code", "antigravity"] as const)("keeps only the %s pane's named account busy", async busy => {
+    const f = await fixture();
+    setRemoteSwitch(f.home, "accounts", true);
+    const idle = busy === "claude-code" ? "antigravity" : "claude-code";
+    for (const cli of [busy, idle]) createRuntimeProfile(f.root, cli, "work");
+    write(paneLedgerFiles(f.home)[0]!, ledger({ cli: busy, credentialProfile: "WORK" }, "running"));
+    const signOut = (cli: string) => f.call("accounts.signout", { cli, profile: "work", actor: "admin:u1" });
+    const result = await signOut(idle);
+    expect(result.ok, result.error).toBe(true);
+    expect((await signOut(busy)).error).toMatch(/running terminal/);
   });
   it("also reads the in-process host's ledger", async () => {
     const f = await fixture(); setRemoteSwitch(f.home, "accounts", true); createRuntimeProfile(f.root, "claude-code", "work");
