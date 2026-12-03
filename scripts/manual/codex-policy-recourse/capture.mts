@@ -48,13 +48,13 @@ try {
             if (labels.includes(handoff) || !text.includes(c.lang === "en" ? "Handed to the dispatcher" : "已交給派工的人處理")) throw Error("handoff status missing");
           } else if (labels[0] !== handoff || !await card.locator("button").first().evaluate((el: Element) => el.classList.contains("btn-primary"))) throw Error("primary handoff action missing");
           if (process.env.STATE === "handed") {
-            if (labels.length || text.includes(c.lang === "en" ? "Recommended:" : "建議交給") || text.includes(c.lang === "en" ? "blocked this turn" : "擋下了這一輪")) throw Error("handed card is still actionable");
+            if (labels.length || text.includes(c.lang === "en" ? "Recommended:" : "建議交給")) throw Error("handed card is still actionable");
             const title = await card.locator(".n-title strong").innerText();
-            if (title !== (c.lang === "en" ? "Handed to the dispatcher" : "已交給派工的人處理")) throw Error("missing completed title");
-            const age = await card.locator(".n-age").innerText();
-            if (["just now", "剛剛"].includes(age)) throw Error("handoff time was reset by projection");
+            if (title !== (c.lang === "en" ? "Codex's safety check blocked this turn" : "Codex 的安全檢查擋下了這一輪")) throw Error("missing original reason");
+            const status = await card.getByRole("status").innerText();
+            if (!status.includes(" · ") || /just now|剛剛/.test(status)) throw Error("handoff time was reset by projection");
           } else {
-            if (!text.includes(c.lang === "en" ? "1–3 are rewordings Codex suggests" : "範圍可能變小") || !text.includes(c.lang === "en" ? "doesn't continue the work" : "不會繼續工作")) throw Error("localized choice explanation missing");
+            if (!text.includes(c.lang === "en" ? "The rewrite buttons below show suggestions from Codex" : "範圍可能變小") || !text.includes(c.lang === "en" ? "doesn't continue the work" : "不會繼續工作")) throw Error("localized choice explanation missing");
             if (!["1. Explain the topic", "2. Describe safe practices", "3. Explain the risks", "4. Give feedback"].every(label => labels.includes(label))) throw Error("CLI choices missing: " + JSON.stringify(labels));
             if (!text.includes(c.lang === "en" ? "the dispatcher (the agent that assigned this work)" : "派工的人（指派這件工作的 Agent）")) throw Error("dispatcher definition missing");
             if (c.lang === "zh-TW" && !text.includes("Codex 的建議（原文）")) throw Error("original text label missing");

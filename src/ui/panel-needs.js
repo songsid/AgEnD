@@ -156,14 +156,16 @@ appStore.subscribe((st) => {
     handedTo = st.chatOwner;
     const items = Array.isArray(st.needs) ? st.needs : [];
     for (const nonce of Object.keys(claims.get().prompts)) {
-      handedTo.holdPrompt(items.find((i) => i.nonce === nonce) || { nonce, instance: "" }, claims.get().prompts[nonce] === "confirming");
+      const claim = claims.get().prompts[nonce];
+      handedTo.holdPrompt(items.find((i) => i.nonce === nonce) || { nonce, instance: "" },
+        claim === "confirming", claim === "handoff" || claim === "handoff-done" ? "handoff" : undefined);
     }
   }
   const items = Array.isArray(st.needs) ? st.needs : [];
   const listed = new Set([...items.map((i) => i.id), ...items.filter((i) => i.hubRetry).map(hubRetryKey)]), nonces = new Set(items.map((i) => i.nonce).filter(Boolean));
   const c = claims.get();
   const acks = Object.fromEntries(Object.entries(c.acks).filter(([id, v]) => v === "busy" || listed.has(id)));
-  const prompts = Object.fromEntries(Object.entries(c.prompts).filter(([n, v]) => v === "busy" || nonces.has(n)));
+  const prompts = Object.fromEntries(Object.entries(c.prompts).filter(([n, v]) => v === "busy" || v === "handoff" || nonces.has(n)));
   if (Object.keys(acks).length !== Object.keys(c.acks).length || Object.keys(prompts).length !== Object.keys(c.prompts).length) claims.set({ acks, prompts });
 });
 const setClaim = (kind, key, value) => claims.set((c) => {
@@ -278,11 +280,14 @@ export function NeedsPanel({ navKey }) {
 
 function NeedsItem({ item, nowMs, owner, agentName }) {
   const c = useStore(claims);
-  const policyHanded = item.reason === "codex_policy_recourse" && item.policyHandoff?.total > 0 && item.policyHandoff.done === item.policyHandoff.total;
+  const policyRecourse = item.reason === "codex_policy_recourse";
+  const policyHanded = policyRecourse && item.policyHandoff?.total > 0 && item.policyHandoff.done === item.policyHandoff.total;
   // A prompt: the page's chat store holds the one claim (Chat and Needs you, any panel, any render).
   const p = item.type === "prompt" && item.nonce && owner ? owner.state.prompts[item.nonce] : null;
   const fallback = item.nonce ? c.prompts[item.nonce] : undefined;
   const promptBusy = p ? p.busy || p.resolved : !!fallback;
+  const handingOff = policyRecourse && promptBusy &&
+    (p ? p.answerAction === "handoff" : fallback === "handoff" || fallback === "handoff-done");
   // M-3757: Claude's usage-credits prompt, compact: a one-line title, its options named by what they do, its own words folded.
   const ucView = item.type === "prompt" && item.view && item.view.kind === "usage-credits" ? item.view : null;
   const shownActions = ucView ? usageCreditsActions(ucView, item.actions) : item.actions;
@@ -300,7 +305,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
       chatOwner()?.releasePrompt(item.nonce);
       return;
     }
-    setClaim("prompts", item.nonce, "busy");
+    setClaim("prompts", item.nonce, action === "handoff" ? "handoff" : "busy");
     let r = null;
     try {
       const res = await fetch("/ui/prompt", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -309,7 +314,10 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     } catch (err) { r = { error: err && err.message ? err.message : t("app.failed") }; }
     // The chat store may have arrived meanwhile and taken this claim over: its outcome is settled there.
     const now = chatOwner();
-    if (r && r.answered) { if (now) setClaim("prompts", item.nonce, null); else setClaim("prompts", item.nonce, "done"); return; }
+    if (r && r.answered) {
+      setClaim("prompts", item.nonce, now ? null : action === "handoff" ? "handoff-done" : "done");
+      return;
+    }
     setClaim("prompts", item.nonce, null);
     if (now) now.releasePrompt(item.nonce);
     toast((r && r.error) || t("app.failed"), false);
@@ -415,8 +423,11 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
   return html`<article data-trust="permission" class=${`n-item${BAD.has(item.reason) ? " bad" : ""}${item.reason === "codex_policy_recourse" ? " n-policy-recourse" : ""}`}>
     <span class="n-icon"><${Icon} name=${ICON[item.type] || "alert"} size=${18} /></span>
     <div class="n-body">
-      <div class="n-title"><strong>${policyHanded ? t("app.needs_policy_recourse_handed") : item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong><span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(policyHanded ? item.policyHandoff.at ?? item.since : item.since, nowMs)}</span></div>
-      ${item.reason === "codex_policy_recourse" ? html`${!policyHanded ? html`<p class="n-detail">${t("app.needs_policy_recourse_next")}</p>` : null}<p class="n-detail">${t("app.needs_policy_recourse_agent", agentName || item.instance)}</p>` : null}
+      <div class="n-title"><strong>${item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong>${policyHanded ? null : html`<span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(item.since, nowMs)}</span>`}</div>
+      ${policyRecourse ? html`
+        ${policyHanded ? html`<p class="n-detail" role="status">${t("app.needs_policy_recourse_handed")} · ${age(item.policyHandoff.at ?? item.since, nowMs)}</p>`
+          : html`<p class="n-detail" aria-live="polite">${handingOff ? t("app.needs_policy_recourse_pending") : t("app.needs_policy_recourse_next")}</p>`}
+        <p class="n-detail">${t("app.needs_policy_recourse_agent", agentName || item.instance)}</p>` : null}
       ${item.type==='host'&&item.hostAlert?html`<p class="n-detail">${hostAlertText(item.hostAlert.level)} · ${hostAlertDescription(item.hostAlert)}</p>`:item.type==='host'?html`<p class="n-detail">${hostAlertText('failed')}</p>`:detailOf(item)?html`<p class="n-detail">${detailOf(item)}</p>`:null}
       ${item.type === "hub" && item.hubClose ? html`<p class="n-detail">${tn("hubCloseDetail")}</p>` : null}
       ${item.type === "hub" && item.hubRetry ? html`<p class="n-detail">${tn("hubHoldDetail")}</p>` : null}
@@ -427,14 +438,14 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
       ${item.generalLocation ? html`<${GeneralLocation} name=${item.instance} attentionOnly=${true} />` : null}
       ${item.type==='host'?(item.hostAlert?html`<${HostAlertActions} record=${item.hostAlert}/>`:html`<a class="btn btn-sm" href=${fleetPath('host-health')}>${hostAlertText('open')}</a>`):null}
       ${item.reason === "codex_policy_recourse" ? html`
-        ${!policyHanded && item.policyOptionCount ? html`<p class="n-detail">${t("app.needs_policy_recourse_explain", item.policyOptionCount > 1 ? `1–${item.policyOptionCount}` : "1")}${item.policyFeedback ? " " + t("app.needs_policy_recourse_feedback") : ""}</p>` : null}
+        ${!policyHanded && item.policyOptionCount ? html`<p class="n-detail n-policy-explain">${t("app.needs_policy_recourse_explain")}${item.policyFeedback ? " " + t("app.needs_policy_recourse_feedback") : ""}</p>` : null}
         ${!policyHanded && item.policyHandoff?.done ? html`<p class="n-detail" role="status">${t("app.needs_policy_recourse_handed")}${item.policyHandoff.done < item.policyHandoff.total ? ` (${item.policyHandoff.done}/${item.policyHandoff.total})` : ""}</p>` : null}
-        ${item.type === "prompt" && item.actions?.some(a => a.id === "handoff") && !(item.policyHandoff?.total > 0 && item.policyHandoff.done === item.policyHandoff.total) ? html`<div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${promptBusy} onClick=${() => answer("handoff")}>${t("app.needs_policy_recourse_handoff")}</button></div>` : null}
+        ${item.type === "prompt" && item.actions?.some(a => a.id === "handoff") && !policyHanded ? html`<div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${promptBusy} aria-busy=${handingOff ? "true" : null} onClick=${() => answer("handoff")}>${handingOff ? t("app.needs_policy_recourse_handoff_busy") : t("app.needs_policy_recourse_handoff")}</button></div>` : null}
         ${!policyHanded && item.actions?.some(a => /^opt-/.test(a.id)) ? html`<p class="muted">${t("app.needs_policy_recourse_suggestions")}</p>` : null}
       ` : null}
       <div class="n-actions">
         ${!policyHanded && item.type === "prompt" && Array.isArray(item.actions) ? item.actions.filter((a) => !a.input && !(item.reason === "codex_policy_recourse" && a.id === "handoff")).map((a) => html`<button key=${a.id} type="button" class="btn btn-sm"
-            disabled=${promptBusy} onClick=${() => answer(a.id)}>${(p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
+            disabled=${promptBusy} onClick=${() => answer(a.id)}>${!handingOff && (p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
         ${item.type === "hub" && item.hubRetry ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${!!hubAck || !!closeAck} onClick=${retryHub}>
             <${Icon} name="restart" size=${14} />${hubAck === "busy" ? tn("hubRetrying") : tn("hubRetry")}</button>` : null}
         ${item.type === "hub" && item.hubPolicy?.choices ? item.hubPolicy.choices.map((ch) => html`<button key=${ch.level} type="button" class="btn btn-sm"
