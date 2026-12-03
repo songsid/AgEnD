@@ -50,6 +50,54 @@ async function world() {
 }
 
 describe("M-3016 owner person/group grants", () => {
+  it("previews the effective change, rechecks it on save, and keeps nested proof separate from a direct grant", async () => {
+    const w = await world(), { r, group, dn, recipient, stranger } = w;
+    let members = [recipient, stranger];
+    Object.assign(r.directory, {
+      roomGroupMembers: async (_key: PersonKey, nested: boolean) => ({ ok: true, group: { key: group, name: "Engineering" },
+        people: (nested ? members : []).map(key => ({ key, login: key.objectId === recipient.objectId ? "Alex" : "Sam" })) }),
+      readPolicyGroups: async (key: PersonKey, requested: string[] = []) => ({ kind: "complete", person: key, groups: [],
+        nestedGroups: members.some(member => member.objectId === key.objectId) ? requested : [], observedAt: w.now() }),
+    });
+    const original = await w.grant(); expect(original.status).toBe(200);
+    expect((await r.call(w.asker, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
+    expect((await w.grant({ login: "alex", subject: { kind: "person", person: recipient } })).status).toBe(200);
+    const input = { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn, includeNested: true } };
+    const preview = (body = input) => r.call(w.browser, "POST", "/hub/v1/grants/preview", body);
+    const first = await preview();
+    expect(first.status).toBe(200);
+    expect((await r.call(w.other, "POST", "/hub/v1/grants/preview", input)).status).toBe(404);
+    expect((await w.grant(input)).status).toBe(409);
+    expect(first.json.gained).toEqual([{ id: personKeyString(stranger), name: "Sam" }]);
+    expect(first.json.lost).toEqual([]);
+    members = [recipient];
+    expect((await w.grant({ ...input, previewDigest: first.json.digest })).status).toBe(409);
+    expect(r.db.prepare("SELECT state FROM hub_grants WHERE id=?").get(original.json.grant.id)).toEqual({ state: "active" });
+    members = [stranger, recipient];
+    const saved = await w.grant({ ...input, previewDigest: (await preview()).json.digest });
+    expect(saved.json.grant.subject).toEqual({ kind: "group", group, includeNested: true });
+    expect((await r.call(w.other, "GET", "/hub/v1/exposures")).json.askable[0].grant.id).toBe(saved.json.grant.id);
+    members = [recipient];
+    expect((await r.call(w.other, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
+    members = [stranger, recipient];
+    const direct = { ...input, subject: { ...input.subject, includeNested: false } };
+    expect((await w.grant(direct)).status).toBe(409);
+    expect((await preview(direct)).json.lost).toEqual([{ id: personKeyString(stranger), name: "Sam" }]);
+    r.directory.roomGroupMembers = async () => ({ ok: false, reason: "unknown" });
+    expect((await preview()).status).toBe(503);
+  });
+  it("isolates grants to the same GUID in the same live membership proof", async () => {
+    const w = await world(), direct = (await w.grant()).json.grant, nestedId = randomUUID();
+    w.r.db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,include_nested)
+      SELECT ?,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,1 FROM hub_grants WHERE id=?`).run(nestedId, direct.id);
+    const nested = grantOf(w.r.db.prepare("SELECT * FROM hub_grants WHERE id=?").get(nestedId) as Parameters<typeof grantOf>[0]);
+    w.r.directory.readPolicyGroups = async (key, requested) => ({ kind: "complete", person: key, groups: [], nestedGroups: requested, observedAt: w.now() });
+    const core = new HubCore(w.r.httpDeps, w.r.sql), ctx = { requestId: randomUUID(), current: () => true };
+    const access = () => core.grantAccess([nestedId, direct.id], w.recipient, ctx);
+    const proof = await access(); expect(proof.allows(direct, w.recipient)).toBe(false); expect(proof.allows(nested, w.recipient)).toBe(true);
+    w.r.directory.readPolicyGroups = async key => ({ kind: "complete", person: key, groups: [w.group.objectId], observedAt: w.now() });
+    await expect(access()).rejects.toMatchObject({ code: "unavailable" });
+  });
   it("creates a GUID-bound group grant, without materializing its members as personal grants", async () => {
     const w = await world(), out = await w.grant();
     expect(out.status).toBe(200);
@@ -205,6 +253,17 @@ describe("M-3016 owner person/group grants", () => {
     const id = `${w.recipient.realm}/${w.recipient.objectId}`;
     if (complete) expect(out.impact.losingActions.find(p => p.personId === id)?.capabilities).toContain("ask_agents");
     else { expect(out.impact.losingActions.some(p => p.personId === id)).toBe(false); expect(out.impact.held.find(p => p.personId === id)?.capabilities).toContain("ask_agents"); }
+  });
+  it("uses each owner's selected mode in the administrative impact preview", async () => {
+    const w = await world(), before = initialGroupPolicy("corp", "directory-v1"), id = personKeyString(w.recipient);
+    const impact = (includeNested: boolean, nestedGroups?: readonly string[]) => buildHubGroupImpact({
+      before, next: { ...before, state: "enabled", denies: [{ person: w.recipient, deny: ["ask_agents"] }] }, administrator: w.r.admin,
+      people: [{ key: w.recipient, name: "Alex", login: "alex", hasAskGrant: false, askGroups: [{ ...w.group, includeNested }] }], resources: [],
+      facts: new Map([[id, { kind: "complete", person: w.recipient, groups: [], nestedGroups, observedAt: w.now() }]]),
+    }).impact;
+    expect(impact(true, [w.group.objectId]).losingActions.find(p => p.personId === id)?.capabilities).toContain("ask_agents");
+    expect(impact(false, [w.group.objectId]).losingActions.some(p => p.personId === id)).toBe(false);
+    expect(impact(true).held.find(p => p.personId === id)?.capabilities).toContain("ask_agents");
   });
   it("shows one askable agent for overlapping grants, retaining its still-authorized conversation", async () => {
     const w = await world(), first = await w.grant(); expect(first.status).toBe(200);

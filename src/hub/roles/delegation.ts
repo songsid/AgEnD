@@ -11,6 +11,7 @@ export interface HeldRoleBundle {
   readonly administrator: boolean;
   readonly rolesActive: boolean;
   readonly groups: readonly string[] | null;
+  readonly nestedGroups?: readonly string[];
   readonly grants: readonly HeldRoleGrant[];
   readonly denied: readonly RolePermission[];
   readonly unknownGroups: boolean;
@@ -30,13 +31,15 @@ export function heldRoleBundle(input: HubRolePolicy, actor: PersonKey, facts: Ro
   if (who.realm !== p.realm || configuredRoot.realm !== p.realm || !f) return { ...base, kind: "unknown" };
   if (f.kind === "ineligible") return { ...base, kind: "ineligible" };
   const groups = f.kind === "complete" ? [...f.groups] : null, roles = new Map(p.roles.map(r => [r.id, r]));
+  const nestedGroups = f.kind === "complete" ? f.nestedGroups : undefined;
   let unknownGroups = false;
   for (const a of p.assignments) {
     if (a.startsAt > at || end(a.expiresAt) <= at) continue;
     if (a.subject.kind === "person") { if (!same(a.subject.person, who)) continue; }
     else {
-      if (!groups) { unknownGroups = true; continue; }
-      if (!groups.includes(a.subject.group.objectId)) continue;
+      const membership = a.subject.includeNested ? nestedGroups : groups;
+      if (!membership) { unknownGroups = true; continue; }
+      if (!membership.includes(a.subject.group.objectId)) continue;
     }
     const r = roles.get(a.roleId)!;
     for (const permission of r.permissions) grants.push({ permission, scope: self(permission) || (MEMBER_PERMISSIONS as readonly string[]).includes(permission) ? { kind: "hub" } : a.scope,
@@ -44,11 +47,12 @@ export function heldRoleBundle(input: HubRolePolicy, actor: PersonKey, facts: Ro
   }
   const administrator = same(who, configuredRoot) || (p.rolesActive && grants.some(g => g.permission === "hub.admin"));
   const denied = p.denies.find(d => same(d.person, who))?.deny ?? [];
-  return { kind: "known", actor: who, administrator, rolesActive: p.rolesActive, groups, grants, denied, unknownGroups };
+  return { kind: "known", actor: who, administrator, rolesActive: p.rolesActive, groups, ...(nestedGroups ? {nestedGroups} : {}), grants, denied, unknownGroups };
 }
 /** Does this very assignment already contain the proposed permission, time, scope and quota? */
 function contained(plan: RoleChangePlan, before: HubRoleAssignment | null, after: HubRoleAssignment, permission: RolePermission): boolean {
   if (!before || !subjectSame(before.subject, after.subject) || before.startsAt > after.startsAt || end(before.expiresAt) < end(after.expiresAt)) return false;
+  if (after.subject.kind === "group" && after.subject.includeNested && before.subject.kind === "group" && !before.subject.includeNested) return false;
   const old = plan.before.roles.find(r => r.id === before.roleId)!, next = plan.next.roles.find(r => r.id === after.roleId)!;
   return old.permissions.includes(permission) && (!team(permission) || scopeCovers(before.scope, after.scope))
     && (permission !== "pair_fleet" || (before.maxFleets ?? old.defaultMaxFleets) >= (after.maxFleets ?? next.defaultMaxFleets));
@@ -87,8 +91,9 @@ export function checkRoleChange(plan: RoleChangePlan, bundle: HeldRoleBundle, op
     if (bundle.administrator && options.allowOwnRoleEdit && d.before && !editedAssignments.has(a.id)) continue;
     if (a.subject.kind === "person") { if (same(a.subject.person, bundle.actor)) return "self-target"; }
     else {
-      if (bundle.groups === null) return "unknown";
-      if (bundle.groups.includes(a.subject.group.objectId) && !(bundle.administrator && options.allowOwnGroupIncrease)) return "self-target";
+      const membership = a.subject.includeNested ? bundle.nestedGroups : bundle.groups;
+      if (!membership) return "unknown";
+      if (membership.includes(a.subject.group.objectId) && !(bundle.administrator && options.allowOwnGroupIncrease)) return "self-target";
     }
     if (bundle.administrator) continue;
     for (const permission of increases) {

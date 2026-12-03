@@ -63,6 +63,17 @@ it("offers a retained list but never restores it until explicitly selected; sele
   expect((await w.r.call(w.browser, "GET", path)).json.previous).toBeNull();
   expect((await w.r.call(w.browser, "POST", path, input)).status).toBe(409);
 });
+it("preserves the selected nested membership mode when an owner reuses a retained grant", async () => {
+  const w = await world(); await w.snapshot([w.exposure(1)], 1);
+  const granted = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "reader", days: 7 });
+  expect(granted.status).toBe(200);
+  w.r.db.prepare("UPDATE hub_grants SET subject_kind='group', subject=?, include_nested=1 WHERE id=?").run("corp/" + randomUUID(), granted.json.grant.id);
+  await w.snapshot([], 2); await w.snapshot([w.exposure(3)], 3);
+  const path = `/hub/v1/me/agents/${w.exposureId}/previous-access`;
+  const view = await w.r.call(w.browser, "GET", path);
+  expect((await w.r.call(w.browser, "POST", path, { revision: 3, digest: view.json.previous.digest })).status).toBe(200);
+  expect(w.r.db.prepare("SELECT subject_kind,include_nested FROM hub_grants WHERE state='active'").all()).toEqual([{ subject_kind: "group", include_nested: 1 }]);
+});
 it("never refreshes an old peer, accepts an owner selector, or carries over retained access to another Fleet generation", async () => {
  const w = await world();
  const path = "/hub/v1/me/agents/refresh";

@@ -60,6 +60,8 @@ export interface GroupImpactPerson { readonly personId: string; readonly name: s
 export interface GroupImpactResource { readonly kind: "fleet" | "exposure" | "asker"; readonly id: string; readonly revision: number; readonly label: string | null; readonly owner: { readonly name: string | null } | null }
 /** Typed by the S-88 control; the editor shows each list. */
 export interface GroupImpact {
+  /** Effective capability changes for people in the selected AD rosters. */
+  readonly nestedMembership?: { readonly gained: readonly GroupImpactPerson[]; readonly lost: readonly GroupImpactPerson[] };
   /** Distinct people in the locally selected old/new team rosters, including people who have never signed in. */
   readonly teamMembers?: number;
   /** Every affected ask-grant holder and operational-action loser, the configured admin included. */

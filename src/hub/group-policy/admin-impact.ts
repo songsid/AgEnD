@@ -1,4 +1,5 @@
 /** Pure confirmation projection. Facts must be freshly acquired by the server control; this returns no action permit. */
+import { z } from "zod";
 import type { PersonKey } from "../types.js";
 import { personKeyString } from "../identity.js";
 import { person, validated } from "../validation.js";
@@ -9,10 +10,12 @@ import { parseRolePolicy, type HubRolePolicy } from "../roles/model.js";
 import { evaluateRolePolicy, type RoleDecision } from "../roles/evaluate.js";
 import type { GroupImpact, GroupImpactPerson, GroupImpactResource } from "./admin-dto.js";
 
+const grantGroup = person.extend({ includeNested: z.boolean().optional() });
+
 export interface HubGroupImpactPerson {
   readonly key: PersonKey; readonly name: string | null; readonly login: string | null; readonly hasAskGrant: boolean;
   /** Candidate immutable group subjects, evaluated only against this preview's fresh known-person facts. */
-  readonly askGroups?: readonly PersonKey[];
+  readonly askGroups?: readonly (PersonKey & { includeNested?: boolean })[];
 }
 export interface HubGroupImpactResource {
   readonly resource: HubGroupResource; readonly display: GroupImpactResource;
@@ -55,7 +58,7 @@ function buildImpact(input: ImpactInput<ImpactPolicy>, decide: Decide) {
   const add = (value: HubGroupImpactPerson) => {
     const key = validated(person, value.key), id = personKeyString(key);
     if (key.realm !== before.realm || people.has(id)) throw new HubGroupPolicyError("invalid");
-    const askGroups = value.askGroups?.map(g => validated(person, g));
+    const askGroups = value.askGroups?.map(g => validated(grantGroup, g));
     if (askGroups?.some(g => g.realm !== before.realm)) throw new HubGroupPolicyError("invalid");
     people.set(id, { key, name: value.name, login: value.login, hasAskGrant: value.hasAskGrant, ...(askGroups?.length ? { askGroups } : {}) });
   };
@@ -73,7 +76,8 @@ function buildImpact(input: ImpactInput<ImpactPolicy>, decide: Decide) {
   for (const [id, p] of [...people].sort(([a], [b]) => a.localeCompare(b))) {
     const facts = input.facts.get(id) ?? { kind: "unknown" as const }, losing: GroupCapability[] = [], uncertain: GroupCapability[] = [];
     const groupGrant = !p.askGroups?.length ? false : facts.kind === "unknown" ? undefined
-      : facts.kind === "complete" && personKeyString(facts.person) === id ? p.askGroups.some(g => facts.groups.includes(g.objectId))
+      : facts.kind === "complete" && personKeyString(facts.person) === id ? p.askGroups.some(g => (g.includeNested ? facts.nestedGroups : facts.groups)?.includes(g.objectId))
+        || (p.askGroups.some(g => g.includeNested) && !facts.nestedGroups ? undefined : false)
       : facts.kind === "ineligible" && personKeyString(facts.person) === id ? false : undefined;
     for (const cap of GROUP_CAPABILITIES) {
       const current = decide(before, p.key, cap, facts), after = decide(next, p.key, cap, facts);

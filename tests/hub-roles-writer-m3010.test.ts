@@ -15,6 +15,9 @@ import { HubTransportStore, HUB_TRANSPORT_MIGRATION } from "../src/hub/store.js"
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import { builtinRoles, BUILTIN_ROLE_IDS, type HubRolePolicy, type HubRoleAssignment } from "../src/hub/roles/model.js";
 import { createHubRoleWriter, HUB_ROLE_WRITER_MIGRATION, type RoleWriteEffects } from "../src/hub/roles/writer.js";
+import type { GroupImpact } from "../src/hub/group-policy/admin-dto.js";
+import { createHubRoleResourceEffects } from "../src/hub/roles/resource-effects.js";
+import { HUB_GROUP_RESOURCES_MIGRATION } from "../src/hub/group-policy/resources.js";
 import type { HubDirectory } from "../src/hub/directory/types.js";
 import type { PolicyGroupFacts } from "../src/hub/directory/groups.js";
 import type { HubRequestContext, PersonKey } from "../src/hub/types.js";
@@ -386,6 +389,26 @@ it("M3259 configured root can raise an upgraded own-group Fleet limit from1to2",
  expect(await w.writer.applyAllowedList(next,preview.previewDigest,ctx)).toMatchObject({ok:true});expect(projectRoleAllowedList(w.saved()).groups[0]!.maxFleets).toBe(2);
 });
 
+it("M4080 seals nested membership separately from direct groups and refuses a delegated self-increase", async () => {
+  const w = await fixture(), shortcut = projectRoleAllowedList(w.saved());
+  shortcut.groups = [{group:w.group,dn:"CN=Members",allow:["ask_agents"],maxFleets:1,includeNested:true}];
+  const next = mergeRoleAllowedList(w.saved(),shortcut,w.root);
+  const nested = new Set([w.actor.objectId]);
+  w.read.mockImplementation(async who => ({kind:"complete", person:who, groups:[],
+    nestedGroups:nested.has(who.objectId) ? [w.group.objectId] : [], observedAt:100}));
+  expect(await w.writer.previewAllowedList(next,w.browser.ctx)).toMatchObject({ok:false,code:"self-target"});
+
+  const {ctx} = await w.context(w.root);
+  const preview = await w.writer.previewAllowedList(next,ctx);
+  expect(preview.ok).toBe(true);
+  if (!preview.ok) throw Error(preview.code);
+  expect(w.read).toHaveBeenCalledWith(w.actor,[w.group.objectId]);
+  nested.add(w.target.objectId);
+  expect(await w.writer.applyAllowedList(next,preview.previewDigest,ctx)).toMatchObject({ok:false,code:"stale-preview"});
+  expect(projectRoleAllowedList(w.saved()).groups).toEqual([]);
+  expect(w.commit).not.toHaveBeenCalled();
+});
+
 it.each(["person", "group"] as const)("only the configured admin can widen Member permissions through an existing own %s assignment", async subjectKind => {
   const w = await fixture();
   const assignMember = (id: string, who: PersonKey): HubRoleAssignment => ({
@@ -425,4 +448,37 @@ it("refuses a configured administrator's role edit bundled with a widening of th
   const { ctx } = await w.context(w.root);
   expect(await w.writer.preview(next, ctx)).toEqual({ ok: false, code: "self-target" });
   expect(w.saved()).toEqual(before);
+});
+
+it("M4080 re-observes the acting admin for a nested group used only by an owner grant", async () => {
+  const w = await fixture();
+  HUB_GROUP_RESOURCES_MIGRATION.up(w.db);
+  const fleetId = randomUUID(), exposureId = randomUUID(), owner = personKeyString(w.other);
+  w.store.mutate({ at: 100, requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => {
+    state.fleets.push({ id: fleetId, owner: w.other, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+  });
+  w.db.prepare(`INSERT INTO hub_exposures(id,fleet_id,owner,display_name,revision,state,data_view_id,allowed_tools,policy_digest,updated_at)
+    VALUES(?,?,?,'Helper',1,'published','agent','[]',?,100)`).run(exposureId, fleetId, owner, "b".repeat(64));
+  w.db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,include_nested)
+    VALUES(?,1,?,?,1,?,100,?,'["ask"]',100,200,'active','group','Members',1)`).run(randomUUID(), owner, exposureId, owner, personKeyString(w.group));
+  const subjectId = personKeyString(w.actor);
+  w.read.mockImplementation(async (who: PersonKey, requested?: readonly string[]) => ({
+    kind: "complete", person: who, groups: [], observedAt: 100,
+    ...(requested?.includes(w.group.objectId) ? { nestedGroups: personKeyString(who) === subjectId ? [w.group.objectId] : [] } : {}),
+  }));
+
+  const policy = createHubGroupPolicyStore({ ...w.options, roles: { root: w.root, assertAuthorizationTime() {} } });
+  const effects = createHubRoleResourceEffects({ ...w.options, transport: w.store, policy });
+  const writer = createHubRoleWriter({ ...w.options, effects });
+  try {
+    const preview = await writer.preview(w.proposal(), w.browser.ctx);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) throw Error(preview.code);
+    const impact = preview.impact as GroupImpact;
+    expect(impact.held.find(row => row.personId === subjectId)).toBeUndefined();
+    expect(impact.losingActions.find(row => row.personId === subjectId)).toBeUndefined();
+    expect(w.read.mock.calls.filter(([who]) => personKeyString(who) === subjectId)).toEqual([[w.actor], [w.actor, [w.group.objectId]]]);
+  } finally {
+    writer.close();
+  }
 });

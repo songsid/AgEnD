@@ -1,0 +1,69 @@
+{
+  "browser": "156.0.8078.4",
+  "fixture": "Local sealed Hub, verified LDAPS peer, one child group within Owners, production sign-in, preview and save.",
+  "checks": [
+    {
+      "lang": "en",
+      "frames": [
+        {
+          "state": "direct",
+          "file": "en-direct.png",
+          "sha256": "c6c26187e4a5a29154bda196c77cfee823d465e1f20cf158a715e1582e778977"
+        },
+        {
+          "state": "gain",
+          "file": "en-gain.png",
+          "sha256": "d3b2610af7da7dd21fa62fbe786df74b0ffb37fe16fb7b4eddeaefb8457845cd"
+        },
+        {
+          "state": "loss",
+          "file": "en-loss.png",
+          "sha256": "b9fde3ab58b0667cb3fdcf2c443ee7d2a89fb10a61772d638e1eaa79af9c0541"
+        },
+        {
+          "state": "unavailable",
+          "file": "en-unavailable.png",
+          "sha256": "bd27089c22292ab963d91d2c2b753cf4a1507540be62d229ab97c4a3799efbcd"
+        }
+      ],
+      "fixtureUser": "dan",
+      "gained": 1,
+      "lost": 1,
+      "unavailable": 503,
+      "retry": 200
+    },
+    {
+      "lang": "zh-TW",
+      "frames": [
+        {
+          "state": "direct",
+          "file": "zh-TW-direct.png",
+          "sha256": "3589c13ae01715e9c781a46c3712d914fe5d42a77b011e386f8f01a59b421668"
+        },
+        {
+          "state": "gain",
+          "file": "zh-TW-gain.png",
+          "sha256": "7012ea685eaa6fdd2a6b90de8ef63539d1bbcf0bfdb67662c054dabc09d6bd11"
+        },
+        {
+          "state": "loss",
+          "file": "zh-TW-loss.png",
+          "sha256": "09166aa79396097d17d71c23f4f48876979ad5505e2d55e61e653a4aaa072976"
+        },
+        {
+          "state": "unavailable",
+          "file": "zh-TW-unavailable.png",
+          "sha256": "0165eadec4c0f69feab32a8b4dbdf4e2c7f0db47528e4f0895893596fba6b89a"
+        }
+      ],
+      "glyphFonts": [
+        "Noto Sans CJK TC"
+      ],
+      "fixtureUser": "dan",
+      "gained": 1,
+      "lost": 1,
+      "unavailable": 503,
+      "retry": 200
+    }
+  ]
+}

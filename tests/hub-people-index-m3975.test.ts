@@ -176,6 +176,25 @@ describe("the people index", () => {
     const { index, retire } = setup(); index.setEnabled(true); await index.refresh(); retire();
     expect(index.search("王")).toBeNull(); expect(() => index.setEnabled(false)).toThrow();
   });
+  it("refreshes when the same group's nested mode changes in either direction", async () => {
+    let at = new Date(2026, 10, 30, 14).getTime();
+    let nested = false;
+    const group = { realm: "corp", objectId: GROUP };
+    const scopes: unknown[] = [];
+    const { index } = setup({ now: () => at, scope: () => ({ groups: [nested ? { ...group, includeNested: true } : group] }),
+      read: async scope => { scopes.push(scope); return { ok: true, people: nested ? people : [], missingGroups: 0 }; } });
+    index.setEnabled(true);
+    await index.refresh();
+    for (const enabled of [true, false]) {
+      nested = enabled;
+      at += 61 * 60 * 1000;
+      index.tick();
+      expect(index.status().state).toBe("refreshing");
+      await index.refresh();
+      expect(index.status().count).toBe(enabled ? people.length : 0);
+    }
+    expect(scopes).toEqual([{ groups: [group] }, { groups: [{ ...group, includeNested: true }] }, { groups: [group] }]);
+  });
   it("the timer refreshes a missing list, a changed scope, at night, and not more than once an hour", async () => {
     let at = new Date(2026, 10, 30, 14, 0).getTime(), groups = [GROUP];
     const { index, calls } = setup({ now: () => at, scope: () => ({ groups: groups.map(objectId => ({ realm: "corp", objectId })) }) });
