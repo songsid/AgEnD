@@ -9,7 +9,7 @@ beforeAll(async () => {
 });
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } clients.setHubClient(null); panel.resetHubSession(); words.setLang("en", { store: false }); });
 const until = async (f: () => unknown) => { for (let n = 0; n < 100 && !f(); n++) await settle(5); expect(f()).toBeTruthy(); };
-async function mount({ state = "published", mark = true, clientMark = true, lang = "en", asker = false } = {}) {
+async function mount({ state = "published", mark = true, clientMark = true, lang = "en", asker = false, kind = "fleet", rooms = false, granted = true } = {}) {
   let current = state, epoch = 4; const calls: any[] = [];
   const grant = { id: "grant-fixture", subjectName: "Alex Chen", subjectLogin: "alex", expiresAt: Date.now() + 86_400_000, revision: 1, subject: { kind: "person" } };
   const room = () => ({ id: roomId, state: "active", exposureName: "Research", exposureState: current, ownerName: "Olivia", features: [], grantExpiresAt: grant.expiresAt });
@@ -17,11 +17,12 @@ async function mount({ state = "published", mark = true, clientMark = true, lang
     const body = options.body ? JSON.parse(options.body) : undefined; calls.push({ path, method: options.method, body });
     if (path.endsWith("/sharing")) { current = body.paused ? "paused" : "published"; epoch++; }
     const data = path === "/hub/v1/session" ? { signedIn: true, admin: false, csrf: "owned-fixture", displayName: "Owner", login: "owner", features: mark ? ["sharing-pause-v1"] : [] }
-      : path === "/hub/v1/exposures" ? { mine: [{ id, displayName: "Research", revision: 3, sharingEpoch: epoch, state: current, grants: [grant] }], askable: [] }
+      : path === "/hub/v1/exposures" ? { mine: [{ id, displayName: "Research", revision: 3, sharingEpoch: epoch, state: current, grants: granted ? [grant] : [], ...(kind === "personal" ? { kind } : {}) }], askable: [] }
       : path === "/hub/v1/rooms" ? { rooms: [room()] } : path.includes("/messages") ? { entries: [], room: room() }
       : path.endsWith("/activity") ? { activity: [] } : { ok: true, pairings: [] };
     return { ok: true, status: 200, headers: new Headers(), json: async () => data };
-  } }); c.sharingPauseV1 = clientMark; clients.setHubClient(c); panel.resetHubSession(); words.setLang(lang, { store: false });
+  } }); c.sharingPauseV1 = clientMark;
+  if (rooms) { c.roomsLive = () => true; c.agentRooms = async () => ({ ok: true, rooms: [{ id: roomId, name: "Ops", kind: "group", members: [] }] }); } clients.setHubClient(c); panel.resetHubSession(); words.setLang(lang, { store: false });
   const p = page({ url: `https://hub.example.test/ui/hub${asker ? `?room=${roomId}` : `/exposures?agent=${id}`}`, storage: { agend_lang: lang, agend_tour_done: "1" } }); mounted.push(p);
   p.document.body.setAttribute("data-hub", "hub");
   await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: asker ? "ask" : "exposures" } }));
@@ -79,4 +80,58 @@ it("keeps a learned pause through an older published history response, then acce
     finish({ ok: true, entries: [], room: { exposureState: "published" } }); await settle(5);
     expect(s.room().exposureState).toBe("published"); expect(delay).toBe(chats.POLL_MS);
   } finally { s.stop(); }
+});
+// M-4056: after Stop sharing, the kept list is who could ask before, not who may ask now; pause and sharing keep it current.
+const heads = (p: AppPage) => [...p.root.querySelectorAll(".hub-owner .card h3")].map((e: any) => e.textContent);
+it.each(["en", "zh-TW"])("a stopped share labels its kept list as past access, with no expiry or revoke (%s)", async lang => {
+  const { p } = await mount({ state: "frozen", lang });
+  const en = lang === "en";
+  expect(heads(p)).toContain(en ? "Could ask before sharing stopped" : "停止分享前可以提問的人");
+  expect(heads(p)).not.toContain(en ? "Who may ask" : "可以提問的人");
+  const card = p.root.querySelector(".hub-past-access") as any;
+  expect(card.textContent).toContain(en ? "none of these people can ask it now" : "現在都不能向它提問");
+  expect(p.root.textContent).not.toMatch(/hubPastAccess\.|pastAccess/);                           // never a raw key
+  expect(card.textContent).toContain("Alex Chen");
+  expect(card.textContent).not.toMatch(en ? /until |days? left/ : /到 \d|還有/);
+  expect(card.querySelector("[aria-haspopup], .menu-btn, button")).toBeNull();
+});
+it.each(["published", "paused"])("a %s share keeps Who may ask current, with its expiry and revoke", async state => {
+  const { p } = await mount({ state });
+  expect(heads(p)).toContain("Who may ask"); expect(p.root.querySelector(".hub-past-access")).toBeNull();
+  const card = [...p.root.querySelectorAll(".hub-owner .card")].find((c: any) => c.querySelector("h3")?.textContent === "Who may ask") as any;
+  expect(card.textContent).toContain("until "); expect(card.querySelector("[aria-haspopup]")).not.toBeNull();
+});
+const drop = async () => { for (const p of mounted.splice(0).reverse()) { await p.unmount(); p.restore(); } };
+// Prism on #4707: a stopped page claims no current access anywhere: not the head's "1 may ask", not the rooms' @ note.
+it.each(["en", "zh-TW"])("a stopped agent in a room says no one can ask it now, in the head and the card (%s)", async lang => {
+  const { p } = await mount({ state: "frozen", lang, rooms: true });
+  const en = lang === "en";
+  await until(() => p.root.querySelector(".hub-past-access"));
+  for (let n = 0; n < 20; n++) await settle(5);                                               // the rooms read lands
+  const text = p.root.textContent;
+  expect(text).toContain(en ? "No one can ask it now" : "現在沒有人能向它提問");
+  expect(text).not.toContain(en ? "1 may ask" : "1 人可以提問");
+  expect(text).not.toContain(words.t("hubRoom.roomsCanAskIt"));
+  await drop();
+  const live = await mount({ state: "published", lang, rooms: true });                    // control: a shared one still says both
+  for (let n = 0; n < 20; n++) await settle(5);
+  expect(live.p.root.textContent).toContain(en ? "1 may ask" : "1 人可以提問");
+  expect(live.p.root.textContent).toContain(words.t("hubRoom.roomsCanAskIt"));
+});
+it("a stopped personal agent's past-access note sends its owner to no Fleet", async () => {
+  for (const lang of ["en", "zh-TW"]) {
+    const { p } = await mount({ state: "frozen", lang, kind: "personal" });
+    const card = p.root.querySelector(".hub-past-access") as any;
+    expect(card.textContent).toContain(lang === "en" ? "share it again and allow them again" : "請重新分享並重新允許他們");
+    expect(card.textContent).not.toMatch(/fleet/i);
+    await drop();
+  }
+});
+it("a stopped agent with no one kept, in a room, says no one can ask it now instead of who may ask one-to-one", async () => {
+  const { p } = await mount({ state: "frozen", rooms: true, granted: false });
+  for (let n = 0; n < 20; n++) await settle(5);
+  const card = [...p.root.querySelectorAll(".hub-owner .card")].find((c: any) => c.querySelector("h3")?.textContent === "Who may ask") as any;
+  expect(card.textContent).toContain("No one can ask it now");
+  expect(p.root.textContent).not.toContain(words.t("hubRoom.agentNoOneToOne"));
+  expect(p.root.textContent).not.toContain(words.t("hubRoom.roomsCanAskIt"));
 });
