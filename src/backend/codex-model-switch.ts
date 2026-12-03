@@ -98,11 +98,17 @@ export interface RunningVersionDeps {
 
 const execFileP = promisify(execFile);
 
+/** A codex process started as `codex app-server …` (its argv[1]); an unreadable cmdline is not one. */
+async function isAppServer(proc: string, pid: number): Promise<boolean> {
+  try { return (await readFile(`${proc}/${pid}/cmdline`, "utf8")).split("\0")[1] === "app-server"; } catch { return false; }
+}
+
 /**
  * The version of the codex a pane is RUNNING: the `codex` processes at the pane's PID or under it (M-4009: a shell that ran
  * `exec codex` IS codex at the pane's PID), whose executable must still be the
  * file on disk (an update that replaced it leaves `(deleted)` or another inode: the running one is then unknown), asked for its
  * `--version`. Null whenever that cannot be proven: no codex process, more than one executable, a replaced binary, or no version.
+ * The app-server daemon a codex starts (`codex app-server …`, its own binary under CODEX_HOME) is not the CLI and is skipped.
  */
 export async function codexRunningVersion(panePid: number, deps: RunningVersionDeps = {}): Promise<string | null> {
   const proc = deps.procRoot ?? "/proc";
@@ -128,6 +134,9 @@ export async function codexRunningVersion(panePid: number, deps: RunningVersionD
     let exe: string;
     try { exe = await readlink(`${proc}/${pid}/exe`); } catch { continue; }
     if (!/\/codex(?: \(deleted\))?$/.test(exe)) continue;
+    // M-4009 acceptance (real codex 0.169): the first codex in a CODEX_HOME starts the app-server daemon as its child, a
+    // separate binary under CODEX_HOME/packages/…/bin/codex (`codex app-server …`). It is not the CLI the pane runs: skip it.
+    if (await isAppServer(proc, pid)) continue;
     if (exe.endsWith(" (deleted)")) return null;
     try {
       const [running, onDisk] = await Promise.all([stat(`${proc}/${pid}/exe`), stat(exe)]);
