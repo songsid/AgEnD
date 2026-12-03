@@ -1,5 +1,7 @@
 /** Exact channel destination captured when a human-facing turn is delivered. */
 export interface TurnReplyTarget {
+  /** Private accepted Hub delivery destination; never decoded from message metadata. */
+  hubRoute?: Readonly<import("./hub-reply-route.js").HubReplyRoute>;
   /** Server-owned admitted browser destination; independent of account identity or authority. */
   webRoute?: Readonly<{sessionHandle:string}>;
   adapterId?: string;
@@ -85,7 +87,7 @@ export interface TurnReplyRouteLease {
   current():boolean;
 }
 function copyTarget(target:TurnReplyTarget):TurnReplyTarget {
-  return {...target,...(target.webRoute?{webRoute:Object.freeze({...target.webRoute})}:{})};
+  return {...target,...(target.webRoute?{webRoute:Object.freeze({...target.webRoute})}:{}),...(target.hubRoute?{hubRoute:target.hubRoute}:{})};
 }
 interface ActiveTurn {
   scopedTarget?:Readonly<{binding:string;target:Readonly<TurnReplyTarget>}>;
@@ -143,7 +145,7 @@ export class TurnReplyGuard {
    * here so every completion path — not just the ones someone remembered —
    * keeps a finished turn from resuming after a later restart.
    */
-  onComplete: (() => void) | undefined;
+  onComplete: ((completed?: TurnReplySnapshot) => void) | undefined;
 
   arm(target: TurnReplyTarget, ingressAt = Date.now(), scope?:Readonly<{binding:string;target:TurnReplyTarget}>): number {
     target=copyTarget(target);
@@ -151,7 +153,8 @@ export class TurnReplyGuard {
     if (!this.active || this.active.cancelledByUser) {
       const carried = this.pendingActivityAt >= ingressAt ? this.pendingActivityAt : 0;
       this.pendingActivityAt = 0;
-      const pending = this.pendingTool && this.pendingTool.at >= ingressAt ? this.pendingTool : null;
+      // Generic pre-arm tools have no Hub message/cid proof. Exact Hub ACKs have their own private route record.
+      const pending = !target.hubRoute && this.pendingTool && this.pendingTool.at >= ingressAt ? this.pendingTool : null;
       this.pendingTool = null;
       this.active = {
         generation: ++this.generation,
@@ -240,6 +243,7 @@ export class TurnReplyGuard {
     if (!token) return;
     const active = this.active;
     if (token.generation === PRE_ARM_GENERATION) {
+      if(active?.target.hubRoute)return;
       if (active && !active.cancelledByUser) {
         this.applySettle(active, token, delivered, active.latestObligation);
         return;
@@ -324,9 +328,10 @@ export class TurnReplyGuard {
 
   complete(generation: number): boolean {
     if (!this.active || this.active.generation !== generation) return false;
+    const completed = this.snapshot()!;
     this.active = null;
     try {
-      this.onComplete?.();
+      this.onComplete?.(completed);
     } catch { /* a consumer callback must never break completion */ }
     return true;
   }

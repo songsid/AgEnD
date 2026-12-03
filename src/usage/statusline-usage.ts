@@ -38,7 +38,7 @@
  * matters — a pre-reset 95% from an hour ago would drown out a fresh 4%.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, isAbsolute } from "node:path";
 import { getAgendHome } from "../paths.js";
 
 /** Older than this and we would rather say nothing — see isFresh below. */
@@ -59,6 +59,8 @@ export interface StatuslineRateLimits {
   observedAtMs: number;
   /** Where claude said the conversation is (#1699: under a credential profile's own config dir for a profile). */
   transcriptPath: string | null;
+  /** M-4084: the AgEnD launch that wrote it (`_agendLaunchId`, from AGEND_CLAUDE_LAUNCH_ID), or null. */
+  launchId?: string | null;
 }
 
 /** A statusline window's `resets_at` as epoch ms, or null when it has no usable reset time. */
@@ -99,8 +101,8 @@ function readOne(dir: string, name: string, now: number): StatuslineRateLimits |
     return null; // no statusline: not a claude-code instance, or it never ran
   }
 
-  let parsed: { rate_limits?: unknown; transcript_path?: unknown };
-  try { parsed = JSON.parse(raw) as { rate_limits?: unknown; transcript_path?: unknown }; } catch { return null; }
+  let parsed: { rate_limits?: unknown; transcript_path?: unknown; _agendLaunchId?: unknown };
+  try { parsed = JSON.parse(raw) as { rate_limits?: unknown; transcript_path?: unknown; _agendLaunchId?: unknown }; } catch { return null; }
 
   // The CLI writes this file mid-turn, so a truncated read is normal, not a bug.
   const rl = parsed.rate_limits as { five_hour?: unknown; seven_day?: unknown } | undefined;
@@ -111,7 +113,8 @@ function readOne(dir: string, name: string, now: number): StatuslineRateLimits |
   if (!fiveHour && !sevenDay) return null;
 
   const transcriptPath = typeof parsed.transcript_path === "string" && parsed.transcript_path ? parsed.transcript_path : null;
-  return { fiveHour, sevenDay, instance: name, observedAtMs, transcriptPath };
+  const launchId = typeof parsed._agendLaunchId === "string" && parsed._agendLaunchId ? parsed._agendLaunchId : null;
+  return { fiveHour, sevenDay, instance: name, observedAtMs, transcriptPath, launchId };
 }
 
 /**
@@ -144,4 +147,61 @@ export function readStatuslineRateLimits(
     if (!best || reading.observedAtMs > best.observedAtMs) best = reading;
   }
   return best;
+}
+
+/** M-4084: how old a setup-token profile's reading may be. Its agents are often idle for hours; each window that reset since is dropped. */
+export const TOKEN_STATUSLINE_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** The saved setup-token a reading must have been written under: the vault record's identity, never its value. */
+export interface TokenBinding { profile: string; id: string; revision: number; profileHome: string }
+
+/**
+ * M-4084: the 5-hour and weekly limits of a Claude profile signed in by setup-token, from its own agents' statuslines. The
+ * usage API needs a scope such a token lacks; the CLI writes the same windows on every reply. A reading counts only when it
+ * is provably this token's: written by an AgEnD launch whose launch spec (`claude-credential-*.json` in the same instance
+ * folder: references only, no credential value) is bound to this profile's current record (id and revision), with its
+ * conversation under the profile's own `projects/`. Freshest wins; up to 24 hours old.
+ */
+export function readTokenStatuslineRateLimits(binding: TokenBinding, agendHome: string = getAgendHome(), now: number = Date.now()): StatuslineRateLimits | null {
+  const instancesDir = join(agendHome, "instances");
+  let names: string[];
+  try { names = readdirSync(instancesDir); } catch { return null; }
+  const projects = join(binding.profileHome, "projects");
+  const under = (path: string) => { const r = relative(projects, path); return !!r && !r.startsWith("..") && !isAbsolute(r); };
+  let best: StatuslineRateLimits | null = null;
+  for (const name of names) {
+    const reading = readOne(instancesDir, name, now);
+    if (!reading?.launchId || !reading.transcriptPath || !under(reading.transcriptPath)) continue;
+    if (now - reading.observedAtMs > TOKEN_STATUSLINE_MAX_AGE_MS) continue;
+    if (best && reading.observedAtMs <= best.observedAtMs) continue;
+    if (!launchBoundTo(join(instancesDir, name), reading.launchId, binding)) continue;
+    best = reading;
+  }
+  return best;
+}
+
+/** Launch specs to look at per instance: the newest ones (old specs pile up across wakes and respawns; #4730 review). */
+const LAUNCH_SPECS_CHECKED = 64;
+
+function launchBoundTo(instanceDir: string, launchId: string, binding: TokenBinding): boolean {
+  const specs: Array<{ path: string; mtimeMs: number; size: number }> = [];
+  try {
+    for (const f of readdirSync(instanceDir)) {
+      if (!/^claude-credential-[0-9a-f-]{36}\.json$/.test(f)) continue;
+      const path = join(instanceDir, f);
+      try { const st = statSync(path); specs.push({ path, mtimeMs: st.mtimeMs, size: st.size }); } catch { /* gone */ }
+    }
+  } catch { return false; }
+  // readdir order is not age (ext4 hashes it): the running launch's spec is the newest, so rank by mtime before the cap.
+  specs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const { path, size } of specs.slice(0, LAUNCH_SPECS_CHECKED)) {
+    try {
+      if (size > 65536) continue;
+      const spec = JSON.parse(readFileSync(path, "utf8")) as { binding?: { profile?: unknown; id?: unknown; revision?: unknown; kind?: unknown }; env?: Record<string, unknown> };
+      if (spec.env?.AGEND_CLAUDE_LAUNCH_ID !== launchId) continue;
+      const b = spec.binding;
+      return !!b && b.kind === "setup-token" && b.profile === binding.profile && b.id === binding.id && b.revision === binding.revision;
+    } catch { /* unreadable: not proof */ }
+  }
+  return false;
 }

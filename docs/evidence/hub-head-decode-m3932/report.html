@@ -1,0 +1,77 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Hub exact head decode: measured acceptance</title><style>body{font:16px/1.55 system-ui;color:#1e2933;max-width:1050px;margin:32px auto;padding:0 18px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bcc5cf;padding:8px;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}h2{margin-top:32px}</style><h1>Hub exact head decode</h1><p><b>HOLD (2.4.1)</b> — merge only after the2.4.0 tag. Pure decode reuse only; every currentness and authority observation stays.</p><h2>Measured benefit</h2><table><tr><th>Tabs</th><th>Base gross CPU ms</th><th>Candidate ms</th><th>Mean reduction</th><th>Observed range separation</th></tr><tr><td>1</td><td>5966.10</td><td>4018.19</td><td>32.65%</td><td>17.88%</td></tr><tr><td>3</td><td>13974.83</td><td>8951.73</td><td>35.94%</td><td>15.06%</td></tr></table><p>Five sends per tab case and source variant. All20primary finals match exactly. Predeclared gate: at least5% gross CPU reduction in both cases and beyond observed variation. Both pass. Same full mounted Hub, legitimate member/web address heads at revision2,30people/8Fleets/9exposures/30direct rooms/70history turns per room, synthetic directory/member transport. A local20second producer emits one supported final answer. No invented per-token Hub traffic, provider, native CLI or live Hub calls.</p><h2>Freshness contract</h2><p>Each decision instance owns one slot bound to its database handle. A hit needs the exact freshly selected operation body string and requested operation id. The full existing parser and invariants run on a miss; only successful scalar revision facts are retained. Head callers receive frozen revision/id scalars, never the operation graph. Both head and operation SELECTs run on every call. Standalone readers, owning lookups and writer paths retain full fresh parses. Write invalidation and120second monotonic non-sliding age are hygiene, never an authority bound. Close/remount/owned teardown clear the slot. No positive authorization memo, observation skipping, global cache, LRU, protocol or persisted-format change.</p><h2>Separate diagnostic</h2><p>Excluded from primary timing: baseline decodes23182current member bodies and23182web bodies; candidate decodes0warm bodies. Body SELECTs remain23182each on base and23178each on candidate. Slight call-count differences are workload scheduling, not skipped reads. Prepared programs were already reused in both variants. Raw CPU profiles and hashes are retained; Zod self-samples 648→127 across profiles of different duration, diagnostic rather than an exclusive CPU attribution.</p><h2>Bounded memory soak</h2><p>All100native three-tab sends finish exactly. Separately,1000bounded synthetic SQL operation replacements exercise20000real decision.head reads plus1000TLS-selector reads; they are not1000sealed settings saves. After20warm-up sends, post-GC heap is50.0785–50.9404MiB: growth0.8620MiB and slope10.065KiB/send, below the predeclared8MiB/64KiB limits. Every decision retains at most1slot; mounted/extra statement caches peak at12/5 (cap64). All4slots and both caches reach0on close, with closed flags true. Peak container memory246.14MiB, exit0/noOOM. Finite bounded growth does not prove a permanent flat heap.</p><p>One earlier soak failed at the first settings checkpoint because the fixture used the wrong plan object for hubId. Its9completed send rows and logs are retained and excluded. The container was stopped; only the fixture reference and failed-setup teardown guard were fixed, followed by this fresh100send soak with unchanged acceptance and resource limits.</p><h2>Controls</h2><p>58tests in4focused files pass; the subsequently strengthened helper control passes its6tests (overlap). Source plus all4selected tests pass native types; full baseline build preceded production edits and candidate build passes. On the unchanged baseline,4new assertions fail and48retained tests pass; the new helper file is excluded from baseline, so no missing-module failure counts. Each of6mutants runs independently and fails its intended assertion: body-ignoring key, same-length malformed body served from an old success, cached failure, omitted operation id, mutable lent head, slot surviving close. Sources are restored after each. A first body-ignoring mutant exposed test ordering that cleared the slot before a body change; the control now changes exact bytes before its id-refusal case and kills it.</p><h2>Resources and rollback</h2><p>One internal-network container at a time; aggregate quota0.758CPU pinned to logical CPUs0,2; RAM1GiB/Node heap512MiB. Stop if load1&gt;8 or available RAM&lt;8GiB. Allcontainers/network removed; exact START/STOP times recorded and announced. No live timing setting changed. Fable formal and exact CI remain review gates; this PR stays HOLD until after2.4.0. Rollback: revert the PR, no migration. Original December2 live timing analysis remains separate.</p><h2>Changed source and controls</h2><pre>{
+  &quot;baseline&quot;: &quot;5c28af0ca302af51f734c852a01b0cd821946ece&quot;,
+  &quot;sha256&quot;: {
+    &quot;src/hub/head-decode.ts&quot;: &quot;b87be4067f259bcd10265fa156df3ea843ff93d814ed451bd32b158f1567473e&quot;,
+    &quot;src/hub/settings-member-address-decision.ts&quot;: &quot;00600943b37f575aa0e0c1ebf2d8e570fa787dfa1ec3b568aa25af806f10e92a&quot;,
+    &quot;src/hub/settings-web-address-decision.ts&quot;: &quot;63b56b1b8c423ff3d4acc5b28f3af82ac55ad5f7516945453f4fc73f9d32e901&quot;,
+    &quot;src/hub/compose/server.ts&quot;: &quot;3ce99e8f42bb132f9276289e5ba11e5ead1051f2c1bde816f5cff5da13d2ced9&quot;,
+    &quot;src/hub/settings-directory-recovery.ts&quot;: &quot;d82e3bf8fc3f2d9e69dd8e882db4863e18b097ab63749a92f3fc75a1f7f6807e&quot;,
+    &quot;tests/hub-head-decode-m3932.test.ts&quot;: &quot;2bfcd3f5bc41b243ded83e0f637803edcd1c1a0916e930f505466b4799517aee&quot;,
+    &quot;tests/hub-member-address-decision-3429.test.ts&quot;: &quot;f52002e9cfbc5820c8afb96a7346a3fa7aba61e511e04164b314098f134d90fa&quot;,
+    &quot;tests/hub-web-address-decision-3428.test.ts&quot;: &quot;a03fd510a16b51e5b2f1ce261d8ba189d012387ccb7e9b801c912ed7871e7986&quot;,
+    &quot;tests/hub-prepared-reads-m3878.test.ts&quot;: &quot;4a0e25c4c77eda304b0213612ff9f32a616ae8427f263975c1ef7bf2a4f175ee&quot;
+  },
+  &quot;controls&quot;: {
+    &quot;focused&quot;: {
+      &quot;files&quot;: 4,
+      &quot;passed&quot;: 58,
+      &quot;helperStrengthening&quot;: {
+        &quot;passed&quot;: 6,
+        &quot;overlaps&quot;: true
+      }
+    },
+    &quot;baseline&quot;: {
+      &quot;assertionRed&quot;: 4,
+      &quot;retainedPass&quot;: 48,
+      &quot;newHelperExcluded&quot;: &quot;The helper module is new; no missing-module setup failure counted.&quot;
+    },
+    &quot;typesExit&quot;: 0,
+    &quot;fullNativeBuildExit&quot;: {
+      &quot;baseBeforeProductionEdit&quot;: 0,
+      &quot;candidate&quot;: 0
+    },
+    &quot;mutants&quot;: [
+      {
+        &quot;mutant&quot;: &quot;body-ignored&quot;,
+        &quot;control&quot;: &quot;keys a hit&quot;,
+        &quot;assertionRed&quot;: true,
+        &quot;exit&quot;: 1
+      },
+      {
+        &quot;mutant&quot;: &quot;malformed-serves-old-success&quot;,
+        &quot;control&quot;: &quot;refuses same-length&quot;,
+        &quot;assertionRed&quot;: true,
+        &quot;exit&quot;: 1
+      },
+      {
+        &quot;mutant&quot;: &quot;failure-cached&quot;,
+        &quot;control&quot;: &quot;never caches a failure&quot;,
+        &quot;assertionRed&quot;: true,
+        &quot;exit&quot;: 1
+      },
+      {
+        &quot;mutant&quot;: &quot;id-omitted&quot;,
+        &quot;control&quot;: &quot;keys a hit&quot;,
+        &quot;assertionRed&quot;: true,
+        &quot;exit&quot;: 1
+      },
+      {
+        &quot;mutant&quot;: &quot;lent-mutable-head&quot;,
+        &quot;control&quot;: &quot;slice2 member close clears&quot;,
+        &quot;assertionRed&quot;: true,
+        &quot;exit&quot;: 1
+      },
+      {
+        &quot;mutant&quot;: &quot;slot-survives-close&quot;,
+        &quot;control&quot;: &quot;clears on writes and close&quot;,
+        &quot;assertionRed&quot;: true,
+        &quot;exit&quot;: 1
+      }
+    ],
+    &quot;restoredSha256&quot;: {
+      &quot;src/hub/head-decode.ts&quot;: &quot;b87be4067f259bcd10265fa156df3ea843ff93d814ed451bd32b158f1567473e&quot;,
+      &quot;src/hub/settings-member-address-decision.ts&quot;: &quot;00600943b37f575aa0e0c1ebf2d8e570fa787dfa1ec3b568aa25af806f10e92a&quot;
+    },
+    &quot;retained&quot;: &quot;SQL freshness, parameters, same/external writes, rollback, floor, path and sticky checks remain green.&quot;
+  }
+}</pre></html>

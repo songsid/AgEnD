@@ -61,7 +61,7 @@ it("code join → refused share → reconnect keeps the member online without gr
   const sender = exposureSnapshotSender({ snapshot: () => snapshot });
   const frames: HubServerFrame[] = [], logs = vi.fn(), holds = vi.fn();
   // M-3007: the refusal is recorded on the sender (what the owner's Settings shows), as member.ts wires it.
-  const receive = createMemberReceive({ admission: { admit: vi.fn(), fence: vi.fn() }, journal: { acknowledge: vi.fn() }, live: () => true, log: logs,
+  const receive = createMemberReceive({ admission: { admit: vi.fn(), fence: vi.fn(), rejectAdmission: vi.fn() }, journal: { acknowledge: vi.fn() }, live: () => true, log: logs,
     publicationRefused: (requestId, code) => sender.refused(requestId, code) });
   let link!: HubMemberLink;
   const barrier = (l: HubMemberLink) => l.exchange({ v: 1, type: "reconcile", requestId: randomUUID(), linkEpoch: l.linkEpoch,
@@ -123,7 +123,7 @@ it("code join → refused share → reconnect keeps the member online without gr
 });
 
 it.each(["denied", "unavailable"] as const)("only current bounded %s feedback is handled without admitting work", async code => {
-  const log = vi.fn(), admission = { admit: vi.fn(), fence: vi.fn() }, journal = { acknowledge: vi.fn() };
+  const log = vi.fn(), admission = { admit: vi.fn(), fence: vi.fn(), rejectAdmission: vi.fn() }, journal = { acknowledge: vi.fn() };
   const receive = createMemberReceive({ admission, journal, live: () => true, log });
   const link = { current: () => true } as HubMemberLink;
   const frame = { v: 1 as const, type: "error" as const, requestId: randomUUID(), linkEpoch: 1, payload: { code, retryable: code === "unavailable" } };

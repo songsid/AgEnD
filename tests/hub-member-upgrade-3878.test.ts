@@ -4,7 +4,7 @@ import { createPrivateKey, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { hubRig } from "./helpers/hub-rig.js";
+import { hubRig, publishAgentWithSharingPolicy } from "./helpers/hub-rig.js";
 import { createHubMemberFactory, memberSet } from "../src/hub/compose/member.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { operationDigest, sha256, signAsker } from "../src/hub/identity.js";
@@ -50,7 +50,7 @@ it("#3878: reopens an alpha.3 held question, reconnects, and answers new work on
       }, attachExposures: value => { api = value; }, attachAttention() {}, pokeAttention() {},
       linkState: value => links.push(value), report() {}, log() {} });
     service = await create({}, () => true); await service.start();
-    const published = api!.publish({ agent: "probe", dataViewId: "agent", tools: [], expectedRevision: 0 });
+    const published = publishAgentWithSharingPolicy(api!, "probe");
     const key = createPrivateKey(readFileSync(join(r.root, "hub/keys/issuer-key.pem")));
     const question = (): HubQuestion => { const now = Date.now(); return { text: "Owned upgrade fixture", identity: signAsker({ v: 1, issuer: r.identity.hubId,
       issuerKeyId: r.identity.issuerKeyId, messageId: randomUUID(), asker: r.owner, owner: r.owner, destinationFleetId: profile.fleetId,

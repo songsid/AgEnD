@@ -1,6 +1,9 @@
 # Paired Windows runtimes
 
-繁體中文：[連接電腦與一行安裝](remote-runtime.zh-TW.md)（連接流程與 Windows 一行安裝；其餘章節目前只有英文）。
+[Run an agent on Windows](windows-runtime.md)
+
+
+繁體中文：[配對 Windows Runtime](remote-runtime.zh-TW.md)
 
 The default adapter remains per-turn **exec**. For the 2.3.5 alpha line's opt-in persistent Codex/Claude panes, see [Persistent Windows agents](windows-persistent-panes.md) ([繁體中文](windows-persistent-panes.zh-TW.md)). Its disconnect/stop/revocation rules replace the exec-only lifecycle below; ordinary runtime-client exit preserves those resident panes.
 
@@ -26,7 +29,7 @@ AgEnD needs a Runtime that speaks a protocol AgEnD speaks (today: protocol 1) an
 - The Runtime's own window stops with a non-zero exit and says: AgEnD refused it because its version is not compatible, **re-run the install command** shown in Settings → Runtime → Connect a computer, then start it again with `agend-runtime run`. The pairing is kept; no new code is needed.
 - Running the install command again installs this AgEnD's Runtime **next to** the old one. It never deletes or replaces a version folder, so a Runtime that is running keeps working, and `agend-runtime` is repointed only after the new version is whole (see below). If you installed from the ZIP, download the ZIP from the same page instead.
 
-A Runtime that reports nothing at all (installed before reports existed) is not refused: it is shown as legacy, with a hint to run the install command again. There is no automatic update or remote installation.
+A Runtime that reports nothing at all (installed before reports existed) is not refused: it is shown as legacy, with a hint to run the install command again. For eligible managed installations, see [Automatic Runtime updates](#automatic-runtime-updates).
 
 ## CLI diagnostics on a selected computer
 

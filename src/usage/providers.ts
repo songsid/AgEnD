@@ -44,6 +44,7 @@ import { antigravityCapKey, getProviderRateLimit } from "./provider-alerts.js";
 import { MUSE_USAGE_STALE_MS, readMuseUsageSnapshot } from "../muse-usage-relay.js";
 import {
   readStatuslineRateLimits,
+  readTokenStatuslineRateLimits,
   type StatuslineRateLimits,
   type StatuslineWindow,
 } from "./statusline-usage.js";
@@ -104,6 +105,8 @@ export interface ProviderUsage {
   profile?: string;
   /** No configured Fleet or Classic instance currently uses this credential profile. */
   noAgents?: true;
+  /** M-4002: the CLI whose login this row reads (its usage spec's providerId); the page lists the row's agents by it. */
+  backend?: string;
   /**
    * The default (shared) login's row beside profiles: its `name` ends in ` (default)`. The page shows "default", in the
    * page's language, on its own line, as a profile row shows its profile; the chat text says it in the fleet's.
@@ -469,11 +472,28 @@ export interface ClaudeUsageScope { profile?: string; besideProfiles?: boolean; 
  * with the line that signs it in, and never shows the shared account's numbers. Without it: the shared login as
  * always; beside profiles (`besideProfiles`), its statusline fallback leaves the profiles' instances out.
  */
-export function redactManagedClaudeUsage(provider:ProviderUsage):ProviderUsage{
+export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.now()):ProviderUsage{
  if(provider.id!=="claude"&&!provider.id.startsWith("claude:"))return provider;
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
  if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
- return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
+ // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
+ const token=tokenStatusline(profile,now);
+ if(token)return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),...tokenStatuslineUsage(token,now)};
+ return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
+}
+/** The current saved setup-token of a named profile and its agents' freshest bound statusline reading, or null. */
+function tokenStatusline(profile:string|null,now:number):StatuslineRateLimits|null{
+ if(!profile||!isCredentialProfileName(profile))return null;
+ let m;try{m=readClaudeCredentialSelection(getAgendHome(),profile);}catch{return null;}
+ if(!m||m.source!=="managed"||m.kind!=="setup-token"||m.state==="not-connected"||m.state==="needs-replacement")return null;
+ return readTokenStatuslineRateLimits({profile,id:m.id,revision:m.revision,profileHome:credentialProfileHome(getAgendHome(),"claude-code",profile)},getAgendHome(),now);
+}
+/** A setup-token profile's statusline reading as meters, with when it was last seen (minutes, then hours). */
+export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Date.now()):Omit<ProviderUsage,"id"|"name">{
+ const base=statuslineUsage(reading,null,now);
+ const min=Math.max(0,Math.round((now-reading.observedAtMs)/60_000));
+ const [key,n,text]=min<1?["usage.hint.statusline_token_now",0,"just now"] as const:min<60?["usage.hint.statusline_token_minutes",min,`${min}m ago`] as const:["usage.hint.statusline_token_hours",Math.floor(min/60),`${Math.floor(min/60)}h ago`] as const;
+ return {...base,hint:`Last seen ${text} on ${reading.instance}'s statusline (no API call). A setup-token shows no plan or per-model limits.`,hintI18n:i18n(key,reading.instance,n)};
 }
 export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
@@ -1828,8 +1848,15 @@ function hostLoginRows(config: UsageFleetConfig, provider: UsageProvider, backen
 }
 
 /** What a row says about whose login it reads: its profile (#2014), or that it is the default login beside profiles. */
-function rowTags(p: UsageProvider): Pick<ProviderUsage, "profile" | "defaultLogin" | "noAgents"> {
-  return { ...(p.profile ? { profile: p.profile } : {}), ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}) };
+function rowTags(p: UsageProvider): Pick<ProviderUsage, "profile" | "defaultLogin" | "noAgents" | "backend"> {
+  const backend = usageRowBackend(p.id);
+  return { ...(p.profile ? { profile: p.profile } : {}), ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}),
+    ...(backend ? { backend } : {}) };
+}
+/** M-4002: the CLI a usage row belongs to — the one whose usage spec names the row's provider id (before any `:<profile>`). */
+export function usageRowBackend(id: string): string | null {
+  const providerId = id.split(":")[0];
+  return hostIds("usage").find(cli => hostFacts(cli, "usage")?.providerId === providerId) ?? null;
 }
 
 /** Named profile directories only; never scan instance-private homes or follow directory links. */

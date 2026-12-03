@@ -1,4 +1,5 @@
 import {HUB_ROOM_HISTORY_CAPABILITY,ROOM_HISTORY_BYTES,ROOM_HISTORY_NOTE,roomHistorySchema,type HubRoomHistoryResult} from "../room-history-model.js";
+import { validPeopleQuery } from "../people-query.js";
 import {spendRoomHistory,historyBinding,historyCursor,readHistoryCursor} from "./history.js";
 import {boundedRoomText} from "./context.js";
 import {HUB_ROOM_MEMBERS_CAPABILITY} from "../room-members-model.js";
@@ -15,7 +16,7 @@ import { HubCatalogService, exposureOf, readExposure } from "../catalog.js";
 import { RoomPostReplies } from "./post-replies.js";
 import { HubGrantSearch } from "../grant-search.js";
 import { HubRoomAssistant } from "./assistant.js";
-import { canCreateRoom, prepareRoomCreation } from "./admin.js";
+import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admin.js";
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
 import { personKeyString } from "../identity.js";
 import { HubCore, personFromString, type HubOperationPermit } from "../http/core.js";
@@ -275,12 +276,16 @@ export class HubGroupRooms {
           WHERE p.id=? AND p.room_id=? AND p.author_kind='person' AND NOT EXISTS
           (SELECT 1 FROM hub_room_agent_operations op WHERE op.post_id=p.id AND op.member_id=p.author_id)`)
           .get(row.answer_to, row.room_id) as { id: string } | undefined : undefined;
-        const stopped = row.delivery_id && row.stage === "not-answered" ? db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='owner-stopped-sharing'").get(row.delivery_id) : null;
-        const missing=row.delivery_id&&row.stage==="not-answered"?db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='finished-without-answer'").get(row.delivery_id):null;
-        const lapsed = row.delivery_id && row.stage === "not-answered" ? db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND reason_code='share-needs-reshare'").get(row.delivery_id) : null;
-        const reactionAck = row.delivery_id && row.stage === "answered" ? db.prepare("SELECT 1 FROM hub_room_deliveries WHERE id=? AND state='answered' AND reason_code='acknowledged-by-reaction' AND answer_id IS NULL").get(row.delivery_id) : null;
+        const delivery = row.delivery_id ? db.prepare("SELECT state,reason_code,answer_id FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as
+          {state: string; reason_code: string | null; answer_id: string | null} | undefined : undefined;
+        const reason = delivery?.reason_code;
+        const policyStatus = reason === "sharing-owner-expired" || reason === "sharing-policy-expired" || reason === "sharing-policy-wait" || reason === "sharing-owner-decision" ? reason : undefined;
+        const stopped = row.stage === "not-answered" && reason === "owner-stopped-sharing";
+        const missing = row.stage === "not-answered" && reason === "finished-without-answer";
+        const lapsed = row.stage === "not-answered" && reason === "share-needs-reshare";
+        const reactionAck = row.stage === "answered" && delivery?.state === "answered" && reason === "acknowledged-by-reaction" && delivery.answer_id === null;
         const reactions = this.reactions(db, row.id), buttons = row.author_kind === "agent" ? this.buttons.view(db, row.id, id => this.memberName(db, id)) : undefined;
-        return { ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
+        return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
   }
   /** M-3127: a post's reactions, each emoji in the order it first appeared, its members in the order they reacted. */
   private reactions(db: DB, postId: string): NonNullable<RoomMessage["reactions"]> {
@@ -577,7 +582,17 @@ export class HubGroupRooms {
     const summary = { id: room.id, kind: "group" as const, name: room.name, purpose:room.purpose??"", people: counts.find(c => c.kind === "person")?.n ?? 0,
       agents: counts.find(c => c.kind === "agent")?.n ?? 0, online, unread, lastAt: last?.created_at ?? room.created_at,
       lastText: projected?.text.slice(0, 240) ?? "", ...(projected?.system ? { lastSystem: projected.system } : {}), lastAuthor: last?.author_name ?? "", mentioned, archived: room.archived === 1 };
-    return room.assistant_for ? { ...summary, kind: "direct" as const, assistant: true, presence: this.assistant.presence(room.id) } : summary;
+    return room.assistant_for ? { ...summary, kind: "direct" as const, assistant: true,
+      ...(db.prepare("SELECT 1 FROM hub_hidden_assistant_chats WHERE room_id=?").get(room.id) ? { hiddenFromList: true } : {}),
+      presence: this.assistant.presence(room.id) } : summary;
+  }
+  async setAssistantChatHidden(ctx: HubRequestContext, roomId: string, hidden: boolean): Promise<void> {
+    const person = await this.who(ctx);
+    this.core.atomic(db => {
+      if (this.room(db, roomId).assistant_for !== person) throw new HubRoomRefusal(404, "not-found");
+      if (hidden) db.prepare("INSERT OR IGNORE INTO hub_hidden_assistant_chats(room_id) VALUES(?)").run(roomId);
+      else db.prepare("DELETE FROM hub_hidden_assistant_chats WHERE room_id=?").run(roomId);
+    }, this.fence(ctx));
   }
   private addAssistant(db: DB, roomId: string): void {
     if (db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='assistant'").get(roomId)) return;
@@ -609,7 +624,12 @@ export class HubGroupRooms {
     let hint = this.creationHints.get(key);
     if (!hint) {
       const value = (async () => {
-        try { const access = await prepareRoomCreation(this.core, ctx, me); return this.core.atomic(db => access.allows(db)); }
+        try {
+          const role = await provider.requireRoomCreation(ctx);
+          if (provider !== this.core.deps.roomCreation) return false;
+          role.assertCurrent();
+          return true;
+        }
         catch { return false; } // An unavailable display hint never narrows membership reads.
       })();
       hint = { wall, elapsed, provider, value };
@@ -619,19 +639,39 @@ export class HubGroupRooms {
     const result = await hint.value;
     assertSession(); return result;
   }
-  async list(ctx: HubRequestContext) {
+  async list(ctx: HubRequestContext, chatUse?: { person: string; permit: HubOperationPermit }) {
     const me = await this.who(ctx);
     let roleHint = false;
     try { roleHint = await this.creationHint(ctx, me); } catch { /* Membership/session read retains its own fence. */ }
+    let everyone: Awaited<ReturnType<typeof everyoneRoomCreation>>;
+    if (!roleHint && !this.core.atomic(db => canCreateRoom(this.core, db, me))) {
+      try { everyone = await everyoneRoomCreation(this.core, ctx, me, chatUse); } catch { /* A missing create hint does not hide existing rooms. */ }
+    }
     this.agents.sweep();
     return this.core.atomic(db => {
       if(!ctx.application)this.assistantRoom(db, me);
       let canCreateRooms = canCreateRoom(this.core, db, me);
       canCreateRooms ||= roleHint;
+      if (!canCreateRooms && everyone) {
+        try { canCreateRooms = everyone(db); } catch { /* Permission changed while loading the list. */ }
+      }
       return { rooms: (db.prepare("SELECT * FROM hub_room_members WHERE kind='person' AND subject=?").all(me) as MemberRow[])
         .map(m => this.summary(db, this.room(db, m.room_id), m)).sort((a, b) => b.lastAt - a.lastAt),
         me: { canCreateRooms, assistant: this.assistant.availability()?.enabled === true }, invitations: 0 };
     }, this.fence(ctx));
+  }
+  /** M-3975: a pasted list of people, for whoever may search room candidates (the same access as `candidates`). */
+  async resolveCandidates(ctx: HubRequestContext, input: unknown) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "entries") throw new HubProtocolError("invalid");
+    const entries = (input as { entries: unknown }).entries;
+    if (!Array.isArray(entries)) throw new HubProtocolError("invalid");
+    const me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me,
+      db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id
+        WHERE m.kind='person' AND m.subject=? AND m.role='manager' AND r.archived=0`).get(me));
+    const allowed = access.allows;
+    return this.directory.resolve(ctx, me, entries as string[], () => this.core.atomic(db => {
+      if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+    }, this.fence(ctx)));
   }
   async candidates(ctx: HubRequestContext, q: string, kind: string, discovery = false) {
     if (q.length > 64 || /[\u0000-\u001f\u007f]/.test(q) || !["person", "team", "group", "agent"].includes(kind)) throw new HubProtocolError("invalid");
@@ -652,7 +692,7 @@ export class HubGroupRooms {
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
       }, this.fence(ctx)); });
     }
-    if (q.trim().length >= 2 && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
+    if (validPeopleQuery(q.trim()) && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
       }, this.fence(ctx)));

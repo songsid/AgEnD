@@ -12,6 +12,7 @@
  * Passwords: the user's password is used for exactly one bind and is never stored, logged or returned. An empty
  * password is refused before the network (to LDAP it would be an unauthenticated bind that "succeeds").
  */
+import { validPeopleQuery } from "../people-query.js";
 import { isIP } from "node:net";
 import { X509Certificate } from "node:crypto";
 import { AD_EXTENDED_DN, extendedGroupIds, type DirectoryFailure, type PolicyGroupLookup, type PolicyGroupFacts, type PolicyGroupSearch } from "./groups.js";
@@ -20,7 +21,7 @@ import * as tls from "node:tls";
 import type { Client as LdapClient, Control, Entry, Filter } from "ldapts";
 import { HubDirectoryConfigError, resolveDirectoryConfig, type ResolvedDirectoryConfig } from "./config.js";
 import { PROFILES, escapeFilterValue, isDisabled, objectIdMatch, readObjectId, readText, readTextList } from "./profiles.js";
-import type { DirectoryPerson, DirectoryLookupResult, Eligibility, HubDirectory, InitializationLookupResult, PersonKey, SignInResult, RoomGroupRoster } from "./types.js";
+import type { DirectoryPerson, DirectoryLookupResult, Eligibility, HubDirectory, IndexPeopleRead, IndexPerson, InitializationLookupResult, PersonKey, SignInResult, RoomGroupRoster } from "./types.js";
 
 export interface HubDirectorySecrets {
   /** The service account's password (resolved by the caller from the Hub's secret store). */
@@ -28,13 +29,22 @@ export interface HubDirectorySecrets {
 }
 
 export interface HubDirectoryDiagnostic {
-  readonly op: "sign-in" | "eligibility" | "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "group-lookup" | "group-membership" | "group-search" | "person-search" | "room-group-members";
+  readonly op: "sign-in" | "eligibility" | "initialization-lookup" | "pairing-owner-lookup" | "grant-recipient-lookup" | "group-lookup" | "group-membership" | "group-search" | "person-search" | "room-group-members" | "index-read";
   readonly outcome: string;
   /** The underlying error's message, for the technical log. Never contains a password. */
   readonly error?: string;
   /** M-2724: for a group call, which step failed. */
   readonly failure?: DirectoryFailure;
+  /** M-3993: for the people-index read, the step that ended it (a fixed code, never a DN, name or server text). */
+  readonly step?: IndexReadStep;
+  /** M-3993: continuation references the people-index read skipped (counts only). */
+  readonly referencesSkipped?: number;
+  /** M-3993: the thrown error's class name only (e.g. IncompleteDirectoryResult), safe for the host log. */
+  readonly errorName?: string;
+  /** M-3993: entries the people-index read left out (no usable id, or outside the base). */
+  readonly entriesSkipped?: number;
 }
+export type IndexReadStep = "bad-scope" | "connect" | "group-lookup" | "group-not-unique" | "group-not-security" | "member-read" | "everyone-read" | "deadline" | "closed" | "unsupported" | "too-many";
 
 export interface HubDirectoryOptions {
   /** Called once per refused or failed operation. */
@@ -70,8 +80,23 @@ function withinGroupBase(dn: string, base: string): boolean {
 type Ldapts = typeof import("ldapts");
 let ldaptsModule: Promise<Ldapts> | undefined;
 function loadLdapts(): Promise<Ldapts> {
-  ldaptsModule ??= import("ldapts");
+  ldaptsModule ??= import("ldapts").then(m => { noteLdaptsErrorClasses(m); return m; });
   return ldaptsModule;
+}
+/**
+ * M-3993: the class of an error for the host log, from a fixed list (ldapts's error classes, ours, the built-ins), keyed by
+ * prototype. Never the error's own `name`, which anyone can set to any text.
+ */
+const errorClasses = new Map<object, string>([[Error.prototype, "Error"], [TypeError.prototype, "TypeError"], [RangeError.prototype, "RangeError"],
+  [SyntaxError.prototype, "SyntaxError"]]);
+function noteLdaptsErrorClasses(m: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(m)) {
+    if (typeof value === "function" && value.prototype instanceof Error && /^[A-Z][A-Za-z0-9]{0,63}$/.test(key)) errorClasses.set(value.prototype, key);
+  }
+}
+export function errorClassName(err: unknown): string {
+  if (!(err instanceof Error)) return "non-error";
+  return errorClasses.get(Object.getPrototypeOf(err) as object) ?? "other";
 }
 
 const LOGIN_MAX = 256;
@@ -196,17 +221,37 @@ class Session {
     return searchEntries; // Feedback only; referrals are never followed or interpreted as an absence proof.
   }
   async roomMembers(dn: string, attributes: readonly string[], binary: readonly string[]): Promise<Entry[]> {
-    this.assertSecure(); const entries: Entry[] = [];
+    return this.pagedPeople(`(&${this.cfg.userFilter}(memberOf=${escapeFilterValue(dn)}))`, attributes, binary, 4096);
+  }
+  /** A complete paged read of user entries, or an error: over `cap` throws TooManyEntries, a referral is incomplete. */
+  async pagedPeople(filter: string, attributes: readonly string[], binary: readonly string[], cap: number, timeLimit = 5): Promise<Entry[]> {
+    return (await this.pagedPeopleRead(filter, attributes, binary, cap, timeLimit, "partitions")).entries;
+  }
+  /**
+   * M-3993: the same paged read with a rule for continuation references. Active Directory answers every subtree search
+   * based at a domain root with references to its DomainDnsZones, ForestDnsZones and Configuration partitions, which
+   * hold no people; treating those as "incomplete" failed every such read on a real AD.
+   * - "partitions" (the room roster, a completeness snapshot, M-2724): those partition references are skipped; any other
+   *   reference (a child domain, another naming context that can hold people) still makes the read incomplete.
+   * - "skip" (the people-search index, suggestions only): every reference is skipped.
+   * References are counted, never followed.
+   */
+  async pagedPeopleRead(filter: string, attributes: readonly string[], binary: readonly string[], cap: number, timeLimit: number,
+    references: "partitions" | "skip"): Promise<{ entries: Entry[]; referencesSkipped: number }> {
+    this.assertSecure(); const entries: Entry[] = []; let referencesSkipped = 0;
     // sizeLimit=0 makes ldapts refuse SizeLimitExceeded instead of silently accepting capped entries.
     // Paging bounds each response; the deadline and total cap bound this complete snapshot operation.
-    for await (const page of this.client.searchPaginated(this.cfg.baseDn, { scope: "sub", derefAliases: "never", sizeLimit: 0, timeLimit: 5,
-      paged: { pageSize: 100 }, filter: `(&${this.cfg.userFilter}(memberOf=${escapeFilterValue(dn)}))`,
-      attributes: [...attributes], explicitBufferAttributes: [...binary] })) {
+    for await (const page of this.client.searchPaginated(this.cfg.baseDn, { scope: "sub", derefAliases: "never", sizeLimit: 0, timeLimit,
+      paged: { pageSize: 100 }, filter, attributes: [...attributes], explicitBufferAttributes: [...binary] })) {
       this.assertSecure();
-      if (page.searchReferences.length || entries.length + page.searchEntries.length > 4096) throw new IncompleteDirectoryResult();
+      for (const ref of page.searchReferences) {
+        if (references === "partitions" && !isPeoplelessPartitionReference(ref, this.cfg.baseDn)) throw new IncompleteDirectoryResult();
+        referencesSkipped++;
+      }
+      if (entries.length + page.searchEntries.length > cap) throw new TooManyEntries();
       entries.push(...page.searchEntries);
     }
-    return entries;
+    return { entries, referencesSkipped };
   }
   abort(): void { this.tlsSocket?.destroy(); }
 
@@ -223,7 +268,42 @@ class Session {
 }
 
 /** M-2724: nothing found, but part of the subtree lives elsewhere: absence is not proven. */
+/**
+ * M-3993: a continuation reference to one of AD's naming contexts that never hold user objects, directly under a search
+ * base that is a domain root (only DC= RDNs): DC=DomainDnsZones,<base>, DC=ForestDnsZones,<base>, CN=Configuration,<base>,
+ * or CN=Schema,CN=Configuration,<base>. The whole DN is compared (from the reference URL, ldap://host/<DN>?…), never a
+ * prefix; anything unparsable, escaped, quoted or multi-valued never equals one of them, so a roster read stays incomplete.
+ */
+export function isPeoplelessPartitionReference(url: unknown, baseDn: string): boolean {
+  if (typeof url !== "string" || url.length > 4096) return false;
+  const m = /^ldaps?:\/\/[^/]*\/([^?]*)/i.exec(url.trim());
+  if (!m) return false;
+  let dn: string;
+  try { dn = decodeURIComponent(m[1]!); } catch { return false; }
+  const ref = plainRdns(dn), base = plainRdns(baseDn);
+  if (!ref || !base || !base.every(rdn => rdn.startsWith("dc="))) return false;
+  const head = ref.slice(0, ref.length - base.length);
+  if (head.length < 1 || !base.every((rdn, i) => ref[head.length + i] === rdn)) return false;
+  const shape = head.join(",");
+  return shape === "dc=domaindnszones" || shape === "dc=forestdnszones" || shape === "cn=configuration" || shape === "cn=schema,cn=configuration";
+}
+/**
+ * A DN as lower-cased `type=value` RDNs, or undefined when a part is not `type=value`. Escapes, quotes and multi-valued
+ * RDNs are left as text: a partition matches only by exact equality with the fixed names and the base RDNs, which never
+ * contain them in the AD naming contexts, so such a DN never matches.
+ */
+function plainRdns(dn: string): string[] | undefined {
+  if (!dn || dn.length > 4096) return undefined;
+  const out: string[] = [];
+  for (const part of dn.split(",")) {
+    const m = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*=\s*(\S(?:.*\S)?)\s*$/.exec(part);
+    if (!m) return undefined;
+    out.push(`${m[1]!.toLowerCase()}=${m[2]!.toLowerCase()}`);
+  }
+  return out;
+}
 class IncompleteDirectoryResult extends Error { constructor() { super("incomplete group result"); this.name = "IncompleteDirectoryResult"; } }
+class TooManyEntries extends Error { constructor() { super("more entries than the cap"); this.name = "TooManyEntries"; } }
 /** M-2724: the service account's own sign-in (bind) was refused, as opposed to the connection or the lookup. */
 class ServiceBindError extends Error {
   constructor(readonly cause: unknown) {
@@ -231,6 +311,8 @@ class ServiceBindError extends Error {
     super(`service account bind failed: ${cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)}`); this.name = "ServiceBindError";
   }
 }
+for (const [cls, name] of [[InsecureTransportError, "InsecureTransportError"], [IncompleteDirectoryResult, "IncompleteDirectoryResult"],
+  [TooManyEntries, "TooManyEntries"], [ServiceBindError, "ServiceBindError"]] as const) errorClasses.set(cls.prototype, name);
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ECONNRESET", "EPIPE"]);
 const failureOfOne = (err: unknown): DirectoryFailure | undefined => {
   if (!err || typeof err !== "object") return undefined;
@@ -259,11 +341,11 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
   const shape = PROFILES[cfg.profile];
   const now = options.now ?? Date.now;
   const attributes = [shape.idAttribute, cfg.loginAttribute, "displayName", "cn", "mail", shape.departmentAttribute, "memberOf", ...shape.statusAttributes];
-  const report = (op: HubDirectoryDiagnostic["op"], outcome: string, error?: unknown, failure?: DirectoryFailure) => {
+  const report = (op: HubDirectoryDiagnostic["op"], outcome: string, error?: unknown, failure?: DirectoryFailure, step?: IndexReadStep, errorName?: string) => {
     if (!options.onDiagnostic) return;
     const message = error instanceof Error ? `${error.name}: ${error.message}` : error === undefined ? undefined : String(error);
     try {
-      options.onDiagnostic({ op, outcome, ...(message !== undefined ? { error: message } : {}), ...(failure ? { failure } : {}) });
+      options.onDiagnostic({ op, outcome, ...(message !== undefined ? { error: message } : {}), ...(failure ? { failure } : {}), ...(step ? { step } : {}), ...(errorName ? { errorName } : {}) });
     } catch {
       /* a diagnostic sink never changes the answer */
     }
@@ -309,8 +391,14 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
   type Selection = { ok: true; entry: Entry; objectId: string }
     | { ok: false; reason: "not-found" | "not-eligible" | "unavailable"; detail?: string };
   // Shared with sign-in so local designation never acquires a weaker identity/eligibility rule.
-  const selectLogin = async (service: Session, login: string): Promise<Selection> => {
-    const found = await service.search(`(&${cfg.userFilter}(${cfg.loginAttribute}=${escapeFilterValue(login)}))`, attributes, shape.binaryAttributes);
+  const selectLogin = async (service: Session, login: string, signInAliases = false): Promise<Selection> => {
+    let found = await service.search(`(&${cfg.userFilter}(${cfg.loginAttribute}=${escapeFilterValue(login)}))`, attributes, shape.binaryAttributes);
+    // AD aliases are a sign-in convenience only. Never guess from an email local-part, retry a password,
+    // or fall back after an ambiguous/disabled primary match. Keep the configured user filter and size limit.
+    if (!closed && found.length === 0 && signInAliases && cfg.profile === "ad") {
+      const literal = escapeFilterValue(login);
+      found = await service.search(`(&${cfg.userFilter}(|(userPrincipalName=${literal})(mail=${literal})))`, attributes, shape.binaryAttributes);
+    }
     if (closed) return { ok: false, reason: "unavailable" };
     if (found.length === 0) return { ok: false, reason: "not-found" };
     if (found.length !== 1) return { ok: false, reason: "unavailable", detail: "the login matches more than one entry" };
@@ -414,6 +502,74 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       } catch { report("room-group-members", "unknown"); return { ok: false, reason: "unknown" }; }
       finally { clearTimeout(deadline); await service?.close(true); }
     },
+    async readIndexPeople(scope, cap): Promise<IndexPeopleRead> {
+      // M-3975: search suggestions only. Every grant, sign-in and check still reads the live directory by immutable id.
+      // M-3993: every way this read ends without a list says which step, in the host log (fixed codes; no DN or name).
+      const fail = (step: IndexReadStep, err?: unknown, reason: "unknown" | "unsupported" | "too-many" = "unknown"): IndexPeopleRead => {
+        report("index-read", reason, undefined, err === undefined ? undefined : directoryFailure(err), step,
+          err === undefined ? undefined : errorClassName(err));
+        return { ok: false, reason };
+      };
+      if (closed) return fail("closed");
+      if (!Number.isSafeInteger(cap) || cap < 1 || cap > 20_000) return fail("bad-scope");
+      const groups = "groups" in scope ? scope.groups : undefined;
+      if (groups && !groupSupport) return fail("unsupported", undefined, "unsupported");
+      if (groups && (groups.length > 64 || groups.some(key => !key || key.realm !== cfg.realm || !objectIdMatch("ad", key.objectId)))) return fail("bad-scope");
+      let service: Session | undefined, expired = false;
+      const deadline = setTimeout(() => { expired = true; service?.abort(); }, 120_000); deadline.unref();
+      const fields = [shape.idAttribute, cfg.loginAttribute, "displayName", "cn", "mail", shape.departmentAttribute, ...shape.statusAttributes];
+      let step: IndexReadStep = "connect", referencesSkipped = 0, skippedEntries = 0;
+      try {
+        service = await openService(cfg, current => { service = current; if (expired) { current.abort(); throw new InsecureTransportError("index read deadline"); } });
+        const people = new Map<string, IndexPerson>();
+        let missingGroups = 0;
+        const read = async (filter: string, at: IndexReadStep) => {
+          step = at;
+          const r = await service!.pagedPeopleRead(filter, fields, shape.binaryAttributes, cap * 2, 60, "skip");
+          referencesSkipped += r.referencesSkipped; return r.entries;
+        };
+        const take = (entries: readonly Entry[]): boolean => {
+          for (const entry of entries) {
+            const objectId = readObjectId(cfg.profile, entry);
+            // An entry without a usable id, or outside the base, is left out (counted), never a reason to fail the list.
+            if (!objectId || !withinGroupBase(entry.dn, cfg.baseDn)) { skippedEntries++; continue; }
+            if (people.has(objectId) || isDisabled(cfg.profile, entry, now())) continue;
+            const login = readText(entry, cfg.loginAttribute) ?? "", displayName = (readText(entry, "displayName") ?? readText(entry, "cn") ?? login).trim();
+            const email = readText(entry, "mail")?.trim(), department = readText(entry, shape.departmentAttribute)?.trim();
+            const plain = (v: string | undefined) => v === undefined || (v.length <= 256 && !/[\u0000-\u001f\u007f]/.test(v));
+            if (!login || !plain(login) || !displayName || !plain(displayName) || !plain(email) || !plain(department)) continue;
+            people.set(objectId, Object.freeze({ objectId, login, displayName, ...(email ? { email } : {}), ...(department ? { department } : {}) }));
+            if (people.size > cap) throw new TooManyEntries();
+          }
+          return true;
+        };
+        if (!groups) {
+          take(await read(cfg.userFilter, "everyone-read"));
+        } else {
+          const { AndFilter, EqualityFilter, FilterParser } = await loadLdapts();
+          for (const key of groups) {
+            // The group is found by its immutable GUID each time; a renamed group keeps its members, a deleted one has none.
+            const filter = new AndFilter({ filters: [FilterParser.parseString("(objectClass=group)"), new EqualityFilter(objectIdMatch("ad", key.objectId)!)] });
+            step = "group-lookup";
+            const found = await service.search(filter, ["objectGUID", "groupType", "cn"], ["objectGUID"], "sub", cfg.baseDn, undefined, true);
+            if (!found.length) { missingGroups++; continue; }
+            const entry = found[0]!;
+            if (found.length !== 1) return fail("group-not-unique");
+            if (!groupEntry(entry, key.objectId) || !withinGroupBase(entry.dn, cfg.baseDn)) return fail("group-not-security");
+            take(await read(`(&${cfg.userFilter}(memberOf=${escapeFilterValue(entry.dn)}))`, "member-read"));
+          }
+        }
+        if (closed) return fail("closed");
+        if (expired) return fail("deadline");
+        if (referencesSkipped || skippedEntries) {
+          try { options.onDiagnostic?.({ op: "index-read", outcome: "ok", referencesSkipped, ...(skippedEntries ? { entriesSkipped: skippedEntries } : {}) }); } catch { /* never changes the answer */ }
+        }
+        return { ok: true, people: Object.freeze([...people.values()]), missingGroups };
+      } catch (err) {
+        if (err instanceof TooManyEntries) return fail("too-many", undefined, "too-many");
+        return fail(expired ? "deadline" : step, err);
+      } finally { clearTimeout(deadline); await service?.close(true); }
+    },
     async resolvePolicyGroup(dn: string): Promise<PolicyGroupLookup> {
       if (!groupSupport) return { ok: false, reason: "unsupported" };
       if (closed) return { ok: false, reason: "unknown" };
@@ -505,14 +661,14 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       return lookup(login, "grant-recipient-lookup");
     },
     async searchGrantPeople(q: string, options) {
-      if (closed || typeof q !== "string" || q.length < 2 || q.length > 64 || /[\u0000-\u001f\u007f]/.test(q)) return { ok: false as const, reason: "unknown" as const };
+      if (closed || !validPeopleQuery(q)) return { ok: false as const, reason: "unknown" as const };
       let service: Session | undefined, expired = false;
       const deadline = setTimeout(() => { expired = true; service?.abort(); }, 5000); deadline.unref();
       try {
         service = await openService({ ...cfg, timeoutMs: Math.min(cfg.timeoutMs, 5000) }, current => {
           service = current; if (expired) { current.abort(); throw new InsecureTransportError("person search deadline"); }
         });
-        const entries = await service.personPrefix(q, attributes, [shape.idAttribute]);
+        const entries = await service.personPrefix(q, attributes, shape.binaryAttributes);
         if (closed || expired || entries.length > 20) return { ok: false as const, reason: "unknown" as const };
         const people: Array<{ person: PersonKey; login: string; displayName: string; department?: string }> = [], seen = new Set<string>();
         for (const entry of entries) {
@@ -530,7 +686,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       finally { clearTimeout(deadline); await service?.close(true); }
     },
 
-    async signIn(login: string, password: string): Promise<SignInResult> {
+    async signIn(login: string, password: string, beforePasswordBind?: (person: PersonKey) => boolean): Promise<SignInResult> {
       if (closed) return { ok: false, reason: "unavailable" };
       if (!validLogin(login) || !validPassword(password)) {
         report("sign-in", "bad-input");
@@ -539,13 +695,17 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       let service: Session | undefined;
       try {
         service = await openService();
-        const selected = await selectLogin(service, login);
+        const selected = await selectLogin(service, login, true);
         if (!selected.ok) {
-          const reason = selected.reason === "not-found" ? "invalid-credentials" : selected.reason;
+          const reason = selected.reason === "not-found" || cfg.profile === "ad" && selected.detail === "the login matches more than one entry" ? "invalid-credentials" : selected.reason;
           report("sign-in", reason, selected.detail);
           return { ok: false, reason };
         }
         const { entry, objectId } = selected;
+        // Only the caller's private rate budget sees this unauthenticated selection; no identity is returned on failure.
+        if (beforePasswordBind && !beforePasswordBind(Object.freeze({ realm: cfg.realm, objectId }))) {
+          return { ok: false, reason: "backpressure" };
+        }
 
         // The password goes to the directory once, on its own connection, for the DN the service search found.
         const user = await Session.open(cfg, expectedServerFingerprint);
@@ -571,6 +731,13 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         }
         return checked;
       } catch (err) {
+        // LDAP refuses 3+ exact matches at the bounded search limit. Ambiguity is the same public
+        // sign-in refusal as zero matches, not an infrastructure error or an account-enumeration hint.
+        const SizeLimitExceededError = (await ldaptsModule?.catch(() => undefined))?.SizeLimitExceededError;
+        if (cfg.profile === "ad" && SizeLimitExceededError && err instanceof SizeLimitExceededError) {
+          report("sign-in", "invalid-credentials");
+          return { ok: false, reason: "invalid-credentials" };
+        }
         report("sign-in", "unavailable", err);
         return { ok: false, reason: "unavailable" };
       } finally {

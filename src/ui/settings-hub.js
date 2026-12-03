@@ -295,15 +295,15 @@ function HubExposures({ client, pairing }) {
     <p class="note">${hw("classicRoomLead")}</p>
     <p class="note hub-sharing-hint">${t("hubSharingFleet.hint")}</p>
     ${readError ? html`<${ErrorState} message=${hw("errFailed")} onRetry=${load} />` : !rows ? html`<${Skeleton} variant="rows" lines=${3} />` : null}
-    ${rows?.some(row => row.contactLimitNotice) ? html`<div class="note hub-contact-notice" role="status">
-      <p>${hw("contactLimitNotice")}</p>
+    ${["contactLimitNotice", "sharingPolicyNotice"].map(notice => rows?.some(row => row[notice]) ? html`<div key=${notice} class="note hub-contact-notice" role="status">
+      <p>${hw(notice)}</p>
       <button type="button" class="btn btn-sm" disabled=${busy !== null} onClick=${async () => {
         setBusy("notice");
-        try { if (!(await client.acknowledgeContactLimitNotice())) throw Error(); await load(); }
+        try { if (!(await (notice === "sharingPolicyNotice" ? client.acknowledgeSharingPolicyNotice() : client.acknowledgeContactLimitNotice()))) throw Error(); await load(); }
         catch { if (live.current) setMsg({ error: true, text: hw("errUnsaved") }); }
         finally { if (live.current) setBusy(null); }
       }}>${hw("contactNoticeDone")}</button>
-    </div>` : null}
+    </div>` : null)}
     ${rows && !rows.length ? html`<p class="note">${hw("noAgents")}</p>` : null}
     ${rows && rows.length ? html`<ul class="hub-exposure-list">${rows.map((row) => html`<li key=${row.agent} class=${`hub-exposure${row.state === "published" ? " is-shared" : ""}`}>
       <label class="hub-exposure-main">

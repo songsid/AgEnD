@@ -1,4 +1,5 @@
 import {roomHistorySchema,roomHistoryResultSchema} from "./room-history-model.js";
+import { validPeopleQuery } from "./people-query.js";
 import { questionCloseSchema, questionCloseResultSchema } from "./question-close-model.js";
 import {roomAskerIdentitySchema} from './room-asker-identity-model.js';
 import {roomMemberOptions,boundedRoomMembersSchema} from "./room-members-model.js";
@@ -8,6 +9,8 @@ import { agentPicturesSchema, agentPicturesResultSchema, agentPictureChunkSchema
 import { agentCatalogSchema, agentCatalogRefreshSchema, exposureRequestSchema, exposureRequestResultSchema, exposureRequestAckSchema, exposureUndoSchema, exposureUndoResultSchema } from "./agent-catalog-model.js";
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
+import {sharingWaitSchema} from "./sharing-wait-model.js";
+import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
 export { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
@@ -37,6 +40,8 @@ export const HUB_REVOCATION_CATCH_UP_MAX = 1_000_000;
 /** At most one catch-up per this interval, Hub-wide: each one reconnects every Fleet (Fable #4081 F1). */
 export const HUB_REVOCATION_CATCH_UP_INTERVAL_MS = 5 * 60_000;
 export const HUB_CAPABILITIES = ["identity-v1", "receipts-v1", "reconcile-v1"] as const;
+/** The member hello's capability cap (HUB_CAPABILITIES included). */
+export const HUB_HELLO_MAX = 32;
 /** Track C's injectable adapter uses these frames; advertised only when live dispatch is composed (R2). */
 export const HUB_ROOM_ASK_CAPABILITY = "room-ask-v1";
 /** Opted into by the mounted agent room-post adapter, never by an uncomposed member. */
@@ -95,7 +100,8 @@ export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question),
   askerName: plain(256).refine(s => s.trim().length > 0).optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
-  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: reason.optional() });
+  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.literal("finished-without-answer")]).optional() })
+  .refine(r=>r.reasonCode!=="finished-without-answer"||r.stage==="failed");
 const scope = { messageId: uuid, operationId: uuid, exposureRevision: epoch };
 export const authorizationSchema = z.union([
   z.strictObject({ ...scope, phase: z.enum(["admit", "begin"]) }),
@@ -143,7 +149,7 @@ export const roomMembersResultSchema = z.union([boundedRoomMembersSchema,
     owner: z.strictObject({ name: plain(256) }).optional(), presenceReason: plain(32).optional(), presenceNote: plain(256).optional() })).max(200) }),
   z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, message:plain(512).optional(), retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
 ]);
-export const peopleSearchSchema = z.strictObject({ exposureId: uuid, q: plain(64).refine(s => s.trim() === s && s.length >= 2 && !/[\u0000-\u001f\u007f]/.test(s)) });
+export const peopleSearchSchema = z.strictObject({ exposureId: uuid, q: plain(64).refine(s => s.trim() === s && validPeopleQuery(s)) });
 export const peopleSearchResultSchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), people: z.array(z.strictObject({ id: plain(128), name: plain(256), login: plain(256) })).max(20), truncated: z.boolean() }),
   z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, retryAt: epoch.optional() }),
@@ -175,12 +181,19 @@ export const relocationStatementSchema = z.strictObject({ v: z.literal(1), from:
 const frame = <T extends string, P extends z.ZodType>(type: T, payload: P) => z.strictObject({ v: z.literal(1), type: z.literal(type), requestId: uuid, linkEpoch: epoch, payload });
 /** Members can offer 32 names. The client retries a rejected pre-welcome offer once without fleet-update-v1. */
 const memberHelloCapabilities = z.array(identifier).max(32);
-const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(32), memberBootId: uuid });
+const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(HUB_HELLO_MAX), memberBootId: uuid });
 /** Members accept 32 welcome names; Hubs keep at most 16 unless the peer offered fleet-update-v1. */
 const hubWelcomeCapabilities = z.array(identifier).max(16).optional();
+/**
+ * M-3940: a member that offers this accepts up to HUB_WELCOME_WIDE_MAX welcome names. Older members (up to 2.4.0-beta.31)
+ * refuse more than HUB_WELCOME_MAX, so the Hub keeps their welcome at that size (hubWelcomeCapabilities in server.ts).
+ */
+export const HUB_WELCOME_WIDE_CAPABILITY = "welcome-caps-v2";
+export const HUB_WELCOME_MAX = 32;
+export const HUB_WELCOME_WIDE_MAX = 64;
 const welcome = z.strictObject({ selectedVersion: z.literal(1), hubId: uuid, fleetId: uuid, linkEpoch: epoch.min(1), revocationVersion: epoch,
   /** Sent only when the hello offered welcome-caps-v1: the Hub's own optional features. */
-  capabilities: z.array(identifier).max(32).optional(),
+  capabilities: z.array(identifier).max(HUB_WELCOME_WIDE_MAX).optional(),
   /** web-origin-v1 (M-2901): the Hub's current web address, signed with its issuer key (web-origin.ts). Only to a member that asked. */
   webOrigin: webOriginStatementSchema.optional() });
 const chunkData = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).max(Math.ceil(HUB_ATTACHMENT_CHUNK / 3) * 4);
@@ -196,7 +209,7 @@ export const memberFrameSchema = z.union([
   frame("agent.catalog", agentCatalogSchema), frame("exposure.request-result", exposureRequestResultSchema), frame("exposure.undo", exposureUndoSchema),
   frame("room.history",roomHistorySchema), frame("room.list", roomListSchema), frame("room.post", roomPostSchema), frame("room.members", roomMembersSchema), frame("people.search", peopleSearchSchema), frame("room.post-answer-ack", roomPostAnswerAckSchema),
   frame("room.context-state", roomContextRequestSchema), frame("room.context-input", roomContextInputSchema),
-  frame("room.answer", roomAnswerSchema), frame("agent.state", agentStateSchema), frame("room.react", roomReactSchema),
+  frame("sharing-policy.wait", sharingWaitSchema), frame("room.answer", roomAnswerSchema), frame("agent.state", agentStateSchema), frame("room.react", roomReactSchema),
   frame("member.leave", memberLeavePayloadSchema),
   frame("hello", hello), frame("fleet.update-status", fleetUpdateStatusSchema), frame("fleet.info", fleetInfoSchema), frame("fleet.recommendation-ack", recommendationAckSchema), frame("exposure.snapshot", z.strictObject({ revision: epoch, exposures: z.array(exposureSchema).max(64) })),
   frame("receipt", receiptSchema), frame("answer", answerSchema), frame("reconcile", reconcile),
@@ -235,7 +248,10 @@ export function encodeMemberFrame(value: HubMemberFrame): string {
 }
 export function encodeServerFrame(value: HubServerFrame): string {
   const frame = parseServerFrame(JSON.stringify(value));
-  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
+  // The Hub echoes receipt-no-reply-v1 only to a member that offered it; only 64-name-parser builds offer it.
+  // Like fleet-update-v1, that negotiated marker proves this is not a legacy 16-name welcome reader.
+  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)
+    && !frame.payload.capabilities?.includes(HUB_NO_REPLY_RECEIPT_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
   return JSON.stringify(frame);
 }
 export const validateAsker = (input: unknown): HubAskerEnvelope => validated(askerSchema, input);

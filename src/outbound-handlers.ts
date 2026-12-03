@@ -27,7 +27,7 @@ import { truncatePreview } from "./channel/markdown-chunk.js";
 import { crossInstanceVisibility, hideInternalMessageIds, senderTopicNotice, targetTopicNotice } from "./cross-instance-notice.js";
 import { instanceSupportsSteer } from "./steer-capability.js";
 import { assignDisplayLabels, displayInstanceName, readStatuslineModel } from "./topic-commands.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileLogin, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileSignIn, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
 import type { CarryResult } from "./backend/claude-carry.js";
 import { kiroEngineCandidates, kiroEngineStatus } from "./kiro-engine-status.js";
 import { noPlaceMarkers, placeRef, renderPlaceRefs, stripPlaceRefs, webRoute } from "./topic-link.js";
@@ -146,6 +146,8 @@ export interface OutboundContext {
     { ok: true; channel: string; backend: string; profile: string | null; changed: boolean } | { ok: false; error: string; loginCommand?: string }>;
   /** The profile an instance was launched on (a ClassicBot room: its running daemon's), null for the shared login. */
   credentialProfileOf?(name: string, backend: string): string | null;
+  /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
+  credentialProfileLabel?(name: string, backend?: string): string | null;
   restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null } }): Promise<void>;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
   explicitWake?(name: string, timeoutMs?: number, retryStoppedSession?: boolean): Promise<void>;
@@ -157,6 +159,7 @@ export interface OutboundContext {
     options?: OutboundDeliveryOptions,
   ): Promise<void | boolean>;
   /** Connected, caller-scoped room operations; tool arguments never select an agent. */
+  hubPolicyTool?(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean): Promise<unknown>;
   hubSetIntro?(caller: import("./hub/member/room-post.js").RoomCaller,text:string,operationId:string):Promise<import("./hub/agent-intro-model.js").HubAgentIntroResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubRoomToolsAvailable?(): boolean;
   hubRoomList?(caller: import("./hub/member/room-post.js").RoomCaller): Promise<import("./hub/member/room-post.js").RoomListResult>;
@@ -821,7 +824,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(ListInstancesArgs, rawArgs, "list_instances");
   if (!v.ok) { respond(null, v.error); return; }
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
-  const { tags: filterTags, name: filterName, backend: filterBackend, status: filterStatus } = v.data;
+  const { tags: filterTags, name: filterName, backend: filterBackend, status: filterStatus, credential_profile: filterProfile } = v.data;
 
   // Build full instance list (fleet + classic)
   type FullInstance = {
@@ -837,6 +840,8 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     display_name: string | null;
     description: string | null;
     backend: string;
+    /** M-3943: a profile name, "default" for the shared login, "invalid", or null when the backend has no profiles. */
+    credential_profile: string | null;
     model: string;
     kind: "fleet-topic" | "classic";
     tags: string[];
@@ -860,6 +865,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
         display_name: config.display_name ?? null,
         description: config.description ?? null,
         backend,
+        credential_profile: ctx.credentialProfileLabel?.(name, backend) ?? null,
         model: "default", // placeholder, resolved later if needed
         kind: "fleet-topic" as const,
         tags: config.tags ?? [],
@@ -888,6 +894,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
         display_name: ch.displayName ?? `classic: ${ch.name}`,
         description: ch.description ?? `ClassicBot channel (${ch.name})`,
         backend,
+        credential_profile: ctx.credentialProfileLabel?.(ch.instanceName, backend) ?? null,
         model: "default", // placeholder
         kind: "classic" as const,
         tags: ["classic"],
@@ -912,6 +919,9 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   }
   if (filterStatus) {
     allInstances = allInstances.filter(i => i.status === filterStatus);
+  }
+  if (filterProfile) {
+    allInstances = allInstances.filter(i => i.credential_profile === filterProfile);
   }
 
   const externalSessions = [...ctx.sessionRegistry.entries()]
@@ -943,6 +953,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     status: "running" | "paused" | "stopped";
     display_name?: string | null;
     backend: string;
+    credential_profile: string | null;
     model: string;
     kind: "fleet-topic" | "classic";
     tags: string[];
@@ -952,6 +963,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     status: i.status,
     ...(i.display_name ? { display_name: i.display_name } : {}),
     backend: i.backend,
+    credential_profile: i.credential_profile,
     model: i.model,
     kind: i.kind,
     tags: i.tags,
@@ -969,12 +981,16 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     return;
   }
 
-  // Tier 3: Summary output (counts only, no per-instance model resolution)
-  const byBackend: Record<string, number> = {};
-  const byStatus: Record<string, number> = {};
-  const byTag: Record<string, number> = {};
+  // Tier 3: Summary output (counts only, no per-instance model resolution).
+  // Keyed by names people choose (a profile or tag called "constructor"), so the
+  // counters have no prototype to inherit from (M-3943).
+  const byBackend: Record<string, number> = Object.create(null);
+  const byStatus: Record<string, number> = Object.create(null);
+  const byTag: Record<string, number> = Object.create(null);
+  const byProfile: Record<string, number> = Object.create(null);
   for (const inst of allInstances) {
     byBackend[inst.backend] = (byBackend[inst.backend] ?? 0) + 1;
+    if (inst.credential_profile !== null) byProfile[inst.credential_profile] = (byProfile[inst.credential_profile] ?? 0) + 1;
     byStatus[inst.status] = (byStatus[inst.status] ?? 0) + 1;
     for (const tag of inst.tags) {
       byTag[tag] = (byTag[tag] ?? 0) + 1;
@@ -985,8 +1001,9 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     by_backend: byBackend,
     by_status: byStatus,
     by_tag: byTag,
+    by_profile: byProfile,
     external_sessions: externalSessions.length,
-    _guidance: "Use list_instances({tags, backend, status, name}) to filter for a subset, or describe_instance(name) for a specific instance.",
+    _guidance: "Use list_instances({tags, backend, status, name, credential_profile}) to filter for a subset, or describe_instance(name) for a specific instance.",
   });
 };
 
@@ -1017,6 +1034,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         : null,
       topic_id: config.topic_id ?? null,
       backend: config.backend ?? "claude-code",
+      credential_profile: ctx.credentialProfileLabel?.(targetName, config.backend ?? "claude-code") ?? null,
       model: model?.model ?? config.model ?? "default",
       model_source: model?.source ?? (config.model ? "instance" : "unresolved"),
       last_activity: ctx.lastActivityMs(targetName) ? new Date(ctx.lastActivityMs(targetName)).toISOString() : null,
@@ -1031,6 +1049,10 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
     if (channelId) {
       const channel = ctx.classicChannels.getAll().find(ch => ch.instanceName === targetName);
       const model = ctx.resolveInstanceModel?.(targetName);
+      const classicBackend = ctx.classicChannels.getBackendByInstance?.(
+        targetName,
+        ctx.fleetConfig?.defaults?.backend,
+      ) ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
       respond({
         name: targetName,
         ...modelObservation,
@@ -1043,10 +1065,8 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         ...instancePresentation(ctx, targetName),
         last_paused_at: null,
         topic_id: channelId,
-        backend: ctx.classicChannels.getBackendByInstance?.(
-          targetName,
-          ctx.fleetConfig?.defaults?.backend,
-        ) ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code",
+        backend: classicBackend,
+        credential_profile: ctx.credentialProfileLabel?.(targetName, classicBackend) ?? null,
         model: model?.model
           ?? ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model)
           ?? "default",
@@ -1750,7 +1770,8 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   if ((profileSwitched || backendSwitched) && profileAfter) {
     // The same root the launcher resolves the profile under, so the store this
     // probes is the store the CLI will be pointed at.
-    const login = credentialProfileLogin(ctx.dataDir, backendAfter, profileAfter);
+    // M-4082: a profile with a saved setup-token or API key (not one that last failed) is signed in, as the launcher uses it.
+    const login = credentialProfileSignIn(ctx.dataDir, backendAfter, profileAfter);
     if (login.state === "signed-out") {
       rollback();
       // #1699 part 2: a claude-code profile can also be signed in from chat, in the browser terminal.
@@ -2112,9 +2133,13 @@ const replaceInstance: Handler = async (ctx, rawArgs, respond) => {
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(BroadcastArgs, rawArgs, "broadcast");
   if (!v.ok) { respond(null, v.error); return; }
-  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply } = v.data;
+  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply, all } = v.data;
   if (ctx.hubContactRestricted?.(meta.instanceName)) { respond(null, hubContactRefusal(ctx, meta.instanceName)); return; }
   if (rejectOversizedCrossInstanceMessage(ctx, message, respond)) return;
+  // M-4098: every running instance only on an explicit all:true; an empty list is no list.
+  const scoped = !!teamName || !!targets?.length || !!filterTags?.length;
+  if (!scoped && !all) { respond(null, "broadcast needs recipients: pass team, targets or tags, or all: true to reach every running instance. Nothing was sent."); return; }
+  if (scoped && all) { respond(null, "broadcast: all: true cannot be combined with team, targets or tags. Nothing was sent."); return; }
 
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
   const operationId = ctx.admitDurableDelivery ? meta.operationId ?? randomUUID() : meta.operationId;
@@ -2241,11 +2266,12 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
     sent_to: sentTo,
     failed,
     count: sentTo.length,
+    recipients: targetNames.length,
     queued: true,
     ...(held.length ? { held } : {}),
     ...(operationId ? { operation_id: operationId } : {}),
     ...(ctx.admitDurableDelivery ? { durable: true, delivery_state: "queued" } : { durable: false }),
-  } : { sent: sentTo.length, queued: sentTo.length > 0, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
+  } : { sent: sentTo.length, queued: sentTo.length > 0, to: teamName ? `team ${teamName}` : targets?.length ? "targets" : filterTags?.length ? "tags" : "all running", recipients: targetNames.length, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
 };
 
 // ── Teams ────────────────────────────────────────────────────────────────
@@ -2673,6 +2699,15 @@ const deliveryStatus: Handler = (ctx, rawArgs, respond, meta) => {
 
 // ── Registry ────────────────────────────────────────────────────────────
 
+const hubPolicyTool = (operation: "read" | "offer"): Handler => async (ctx, args, respond, meta) => {
+  const boot = meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName);
+  const current = () => (!meta.senderSessionName || meta.senderSessionName === meta.instanceName)
+    && (meta.callerCurrent?.() ?? true) && (!ctx.getDaemonBootId || !!boot && ctx.getDaemonBootId(meta.instanceName) === boot);
+  if (!current() || !ctx.hubPolicyTool) { respond(null, "Hub sharing policy unavailable"); return; }
+  try { respond(await ctx.hubPolicyTool(meta.instanceName, operation, args, current)); }
+  catch (error) { respond(null, (error as Error).message); }
+};
+
 const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Handler => async (ctx, args, respond, meta) => {
   if (meta.senderSessionName && meta.senderSessionName !== meta.instanceName) { respond(null, "Hub rooms require the invoking Fleet agent"); return; }
   const parsed = kind === "intro" ? validateArgs(HubSetIntroArgs,args,"hub_set_intro") : kind === "post" ? validateArgs(HubRoomPostArgs,args,"hub_room_post")
@@ -2704,6 +2739,8 @@ const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Hand
   else respond(await ctx.hubRoomList?.(caller) ?? {ok:false,code:"unavailable"});
 };
 export const outboundHandlers = new Map<string, Handler>([
+  ["hub_policy", hubPolicyTool("read")],
+  ["hub_offer_policy", hubPolicyTool("offer")],
   ["hub_set_intro",hubRoom("intro")],
   ["hub_room_status", (ctx, _args, respond, meta) => { respond({available:(!meta.senderSessionName || meta.senderSessionName === meta.instanceName) && ctx.hubRoomToolsAvailable?.() === true}); }],
   ["hub_room_list", hubRoom("list")],

@@ -15,13 +15,15 @@ import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MessageFlags } from "discord.js";
+import { ChannelType, MessageFlags } from "discord.js";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { AccessManager } from "../src/channel/access-manager.js";
 import { startEventLoopWatch, type LoopDelayHistogram } from "../src/event-loop-watch.js";
 import { validateFleetConfig } from "../src/config-validator.js";
 
-const GUILD = "primary-guild";
+import { FleetManager } from "../src/fleet-manager.js";
+
+const GUILD = "900000000000000001";
 const NOW = 1_800_000_000_000;
 const dirs: string[] = [];
 const adapters: DiscordAdapter[] = [];
@@ -243,4 +245,83 @@ describe("one bot token per connection (#1231)", () => {
     vi.stubEnv("B_TOKEN_1231", "two");
     expect(tokenWarnings(config(["A_TOKEN_1231", "B_TOKEN_1231"]))).toEqual([]);
   });
+});
+
+describe("Discord slash and component placement", () => {
+  it.each([["channel", "800000000000000002"], ["thread", "800000000000000003"]])(
+    "retains the guild and actual %s across command, button and select ingress", async (kind, channelId) => {
+      const isThread = kind === "thread";
+      const parent = isThread ? { id: "800000000000000002", type: ChannelType.GuildText } : null;
+      const channel = { id: channelId, name: kind, type: isThread ? ChannelType.PublicThread : ChannelType.GuildText,
+        parent, parentId: parent?.id ?? null, isThread: () => isThread };
+      const { adapter, commands } = setup();
+      const callback = vi.fn();
+      adapter.on("callback_query", callback);
+      for (const command of ["update", "restart", "clear", "tips", "model", "effort", "backend", "login", "start"]) {
+        const value = command === "start" ? [{ name: "backend", value: "codex" }] :
+          command === "restart" ? [{ name: "mode", value: "full" }] : [];
+        emit(adapter, slash(command, { channel, channelId, user: { id: "700000000000000004", username: "tester" }, editReply: vi.fn().mockResolvedValue({ id: "600000000000000005" }),
+          options: { data: value, getString: (name: string) => value.find(opt => opt.name === name)?.value ?? null } }).interaction);
+        await vi.waitFor(() => expect(commands.at(-1)).toMatchObject({ command, guildId: GUILD, channelId }));
+      }
+      // Use the emitted command, including its response method, where Fleet records the update card.
+      const fm = new FleetManager(dirs.at(-1)!) as any;
+      fm.fleetConfig = { instances: {}, channels: [{ id: adapter.id, type: "discord", group_id: GUILD }] };
+      fm.adapters.set(adapter.id, adapter);
+      vi.spyOn(fm, "fleetAdminGate").mockReturnValue("ok");
+      const card = vi.spyOn(fm, "showUpdateCard").mockResolvedValue(null);
+      await fm.handleUpdateSlash(commands.find(c => c.command === "update"), adapter.id);
+      expect(card).toHaveBeenCalledWith(expect.objectContaining({ adapterId: adapter.id, chatId: GUILD, threadId: channelId }));
+      const update = commands.find(c => c.command === "update");
+      vi.spyOn(fm, "refuseImmediateUpdate").mockReturnValue(null);
+      vi.spyOn(fm, "refreshUpdateOffer").mockResolvedValue(undefined);
+      vi.spyOn(fm, "beginUpdateRun").mockImplementation(() => {});
+      vi.spyOn(fm, "launchInstalledUpdate").mockResolvedValue(null);
+      const progress = vi.spyOn(fm, "beginUpdateProgress").mockImplementation(() => {});
+      await fm.handleUpdateSlash({ ...update, options: { now: true } }, adapter.id);
+      expect(progress).toHaveBeenCalledWith(adapter, GUILD, channelId, "600000000000000005");
+      const event = (name: string) => commands.find(c => c.command === name);
+      vi.spyOn(fm, "isModelAdmin").mockReturnValue(true);
+      vi.spyOn(fm, "isFleetAdmin").mockReturnValue(true);
+      vi.spyOn(fm, "resolveSlashTarget").mockReturnValue("worker");
+      vi.spyOn(fm, "getGroupIdForInstance").mockReturnValue(GUILD);
+      const clear = vi.spyOn(fm, "promptClearConfirmation").mockResolvedValue(null);
+      await fm.handleClearSlash(event("clear"), adapter.id);
+      expect(clear).toHaveBeenCalledWith("worker", channelId, adapter, GUILD, channelId);
+      const tip = vi.spyOn(fm, "promptTip").mockResolvedValue("empty");
+      await fm.handleTipsSlash(event("tips"), adapter.id);
+      expect(tip).toHaveBeenCalledWith("worker", adapter, GUILD, channelId);
+      const restart = vi.spyOn(fm, "requestFullRestart").mockResolvedValue(true);
+      await fm.handleRestartSlash(event("restart"), adapter.id);
+      expect(restart).toHaveBeenCalledWith(adapter, GUILD, channelId, "600000000000000005");
+      const backend = vi.spyOn(fm, "beginBackendCommand").mockResolvedValue(undefined);
+      await fm.handleBackendSlash(event("backend"), adapter.id);
+      expect(backend).toHaveBeenCalledWith(expect.objectContaining({ adapterId: adapter.id, channelId }), []);
+      vi.spyOn(fm, "validateClassicStart").mockReturnValue(null);
+      const start = vi.spyOn(fm, "openClassicModeMenu").mockResolvedValue(undefined);
+      await fm.handleClassicStartSlash(event("start"), adapter.id);
+      expect(start).toHaveBeenCalledWith(expect.objectContaining({ adapterId: adapter.id, channelId, guildId: GUILD }), "codex");
+      vi.spyOn(fm, "getModelOptions").mockResolvedValue([{ id: "fixture-model", label: "Fixture model" }]);
+      vi.spyOn(fm, "effortLevelsFor").mockReturnValue(["high"]);
+      for (const [command, handler, pending] of [
+        ["model", "handleModelSlash", fm.pendingModelSelects],
+        ["effort", "handleEffortSlash", fm.pendingEffortSelects],
+      ] as const) {
+        await fm[handler](event(command), adapter.id);
+        const entries = [...pending.values()];
+        expect(entries, command).toHaveLength(1);
+        expect(entries[0]).toMatchObject({ channelId, adapterId: adapter.id });
+        clearTimeout(entries[0].timer);
+      }
+      const place = { guildId: GUILD, channel, channelId, user: { id: "700000000000000004" },
+        message: { id: "600000000000000005", channel, channelId }, deferUpdate: vi.fn().mockResolvedValue(undefined) };
+      for (const button of [true, false]) {
+        const value = button ? "update-card:fixture:when-idle" : "classic-backend:fixture:codex";
+        emit(adapter, { ...place, isButton: () => button, isStringSelectMenu: () => !button,
+          customId: button ? value : "classic-start-backend", values: [value] });
+        await vi.waitFor(() => expect(callback).toHaveBeenLastCalledWith(expect.objectContaining({
+          callbackData: value, chatId: GUILD, threadId: channelId, messageId: place.message.id,
+        })));
+      }
+    });
 });

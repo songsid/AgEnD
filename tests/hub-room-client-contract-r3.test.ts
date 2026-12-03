@@ -14,7 +14,7 @@ it("returns selected creator names on GET while preserving ID-only writes", asyn
   r = await s3bRig(); const key = r.addPerson("alex", "Alex"), admin = await r.signIn("admin"); await r.signIn("alex");
   const input = { people: [personKeyString(key)], teams: [] }, path = "/hub/v1/admin/rooms/creators";
   expect((await r.call(admin, "PUT", path, input)).json).toEqual(input);
-  expect((await r.call(admin, "GET", path)).json).toEqual({ people: [{ id: personKeyString(key), name: "Alex" }], teams: [] });
+  expect((await r.call(admin, "GET", path)).json).toEqual({ everyone: false, people: [{ id: personKeyString(key), name: "Alex" }], teams: [] });
 });
 it("wraps the owner's agent room projection in rooms for the shared client", async () => {
   r = await s3bRig(); const admin = await r.signIn("admin"), link = r.link(randomUUID(), r.admin, 1, ["welcome-caps-v1", "room-ask-v1"]), exposure = randomUUID();

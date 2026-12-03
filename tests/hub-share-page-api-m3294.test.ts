@@ -37,7 +37,11 @@ it("offers a retained list but never restores it until explicitly selected; sele
   const w = await world(); await w.snapshot([w.exposure(1)], 1);
   const granted = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "reader", days: 7 });
   expect(granted.status).toBe(200); const grant = granted.json.grant;
+  const reader = await w.r.signIn("reader");
+  const opened = await w.r.call(reader, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: grant.id });
+  const room = opened.json.room.id;
   await w.snapshot([], 2); await w.snapshot([w.exposure(3)], 3);
+  expect(w.r.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room)).toEqual({ state: "closed" });
   const path = `/hub/v1/me/agents/${w.exposureId}/previous-access`;
   expect(w.r.db.prepare("SELECT id FROM hub_grants WHERE state='active'").all()).toEqual([]);
   expect((await w.r.call(w.other, "GET", path)).status).toBe(404);
@@ -50,6 +54,7 @@ it("offers a retained list but never restores it until explicitly selected; sele
   expect((await w.r.call(w.browser, "POST", path, input)).status).toBe(200);
   const active = w.r.db.prepare("SELECT id,exposure_revision,expires_at FROM hub_grants WHERE state='active'").all() as any[];
   expect(active).toHaveLength(1); expect(active[0]).toMatchObject({ exposure_revision: 3, expires_at: grant.expiresAt }); expect(active[0].id).not.toBe(grant.id);
+  expect(w.r.db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=?").get(room)).toEqual({ state: "active", grant_id: active[0].id });
   w.r.db.prepare("UPDATE hub_grants SET state='revoked',revision=revision+1 WHERE id=?").run(active[0].id);
   expect((await w.r.call(w.browser, "POST", path, input)).status).toBe(200);
   expect(w.r.db.prepare("SELECT id FROM hub_grants WHERE state='active'").all()).toEqual([]);

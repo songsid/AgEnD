@@ -1,0 +1,16 @@
+{
+  "candidate": "4ed5dfe2750bfe781abdb4fb55664b3ef295fb55",
+  "dependency": "bbc02268f77dfd596db6573c22f69b329742054a",
+  "temporaryComposition": true,
+  "exit": 0,
+  "source": {
+    "src/hub/client.ts": "06840e725f369324719fd8651174f6ccd2465783c3d7e7f1864e1709b167aac0",
+    "src/hub/server.ts": "ae183487b369046844aac9d9ecae6824e30f76b1826830780a0d152bc5d8d9c4",
+    "src/hub/protocol.ts": "802e8ba19cde2fa5e96ab2b07f8e7039656b3cb4cbaa95c5bd6f59faa62f43ba",
+    "src/hub/compose/member.ts": "956a8736af0af0396f3fe8b6a1666454177edfd2d55bc1130ca0a599a601a0dd",
+    "tests/hub-welcome-cap-overflow-m3940.test.ts": "60bb0a1e45e89b94d7256eae775f10acd79da37e3d0d6d931f858a907dda7fab",
+    "tests/hub-room-asker-adapter-m3664.test.ts": "e9775f6ff81fd3aab417eee6b8c21fd046e7c76e0b7135485ed02bf57d279478"
+  },
+  "result": "33 tests pass in two named files; all temporary source/test changes restored byte-identical.",
+  "control": "Actual production offers and TLS negotiation feed the signed-ask adapter. The accepted immutable snapshot and reminder prefix are present; without the identity capability a signed payload is refused, and proofless legacy input creates no accepted snapshot."
+}

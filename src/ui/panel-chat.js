@@ -1,6 +1,7 @@
 import { focusComposerStrip } from "/assets/composer-focus.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
+import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
 // mode only. boot() runs once per page (the chat store must hear the stream from the first frame); <ChatPanel> mounts
@@ -32,7 +33,7 @@ import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { recordEdit } from "/assets/text-undo.js";
 import { toast } from "/assets/ui-toast.js";
-import { openUpdateDialog } from "/assets/app-update.js";
+import { openUpdateCard } from "/assets/app-update.js";
 // cc3ce4fe: registered here, not in the shared chat strings, so a newer panel never shows a bare key on an older page.
 register("nativecli", {
   en: { unverified:"Not yet verified", unverifiedHint:"{0} {1}: AgEnD has not tested this version in Windows panes yet. It still runs; any screen AgEnD does not recognise stops and waits for you in Needs you." },
@@ -1060,20 +1061,32 @@ function CommandReport({ report, command }) {
     wasExpanded.current = expanded;
   }, [expanded]);
   const query = filter.trim().toLocaleLowerCase();
-  const rows = command === "status" && query
+  // M-3943: the status report's columns sort and filter like a spreadsheet's (report-columns.js), kept per browser.
+  const status = command === "status";
+  const [columns, setColumnsState] = useState(() => status ? loadColumns(command, report.columns.length) : NO_COLUMNS);
+  const setColumns = (next) => { setColumnsState(next); saveColumns(command, report.columns.length, next); };
+  const arranged = status && columnsActive(report.rows, columns);
+  const matched = status && query
     ? report.rows.filter(row => row.some(value => value.toLocaleLowerCase().includes(query))) : report.rows;
+  const rows = status ? applyColumns(matched, columns) : matched;
+  const narrowed = !!query || rows.length !== report.rows.length;
+  const colMenu = (label, i, triggerClass) => html`<${ColumnMenu} label=${label} col=${i} rows=${report.rows} state=${columns} onChange=${setColumns} triggerClass=${triggerClass} />`;
+  const ariaSort = (i) => columns.sort?.col === i ? (columns.sort.dir === "asc" ? "ascending" : "descending") : undefined;
   const view = html`<section class=${`cmd-report cmd-report-${command}${expanded ? " cmd-report-expanded" : ""}`} aria-label=${report.title}>
     ${expanded ? null : html`<h3>${report.title}</h3>`}
     <div class="cmd-report-tools">
-      ${command === "status" ? html`<label class="field"><span class="sr-only">${t("chat.cmdReportFilter")}</span>
+      ${status ? html`<label class="field"><span class="sr-only">${t("chat.cmdReportFilter")}</span>
         <input type="search" aria-label=${t("chat.cmdReportFilter")} placeholder=${t("chat.cmdReportFilter")}
           value=${filter} onInput=${e => setFilter(e.target.value)} /></label>` : null}
+      ${arranged ? html`<${ClearColumns} onClear=${() => setColumns(NO_COLUMNS)} />` : null}
       ${expanded ? null : html`<button type="button" class="btn btn-sm btn-ghost" ref=${trigger} data-report-expand onClick=${() => setExpanded(true)}>${t("chat.cmdReportOpen")}</button>`}
     </div>
-    ${command === "status" ? html`<p class="note cmd-report-count">${query ? t("chat.cmdReportMatches", rows.length, report.rows.length) : t("chat.cmdReportCount", report.rows.length)}${report.notes[0] ? " · " + report.notes[0] : ""}</p>` : null}
+    ${status ? html`<div class="report-col-bar" role="group" aria-label=${columnsLabel()}>${report.columns.map((label, i) => colMenu(label, i, "btn btn-sm btn-ghost report-col-chip"))}</div>` : null}
+    ${status ? html`<p class="note cmd-report-count">${narrowed ? t("chat.cmdReportMatches", rows.length, report.rows.length) : t("chat.cmdReportCount", report.rows.length)}${report.notes[0] ? " · " + report.notes[0] : ""}</p>` : null}
     <div class="cmd-report-body" tabIndex="0" aria-label=${report.title}>
-      ${rows.length ? html`<table class=${command === "status" ? "us-table" : "cmd-metrics"}><thead><tr>${report.columns.map(label => html`<th scope="col">${label}</th>`)}</tr></thead>
-        <tbody>${rows.map(row => html`<tr>${row.map((value, i) => html`<td data-label=${report.columns[i]}>${value}</td>`)}</tr>`)}</tbody></table>` : query ? html`<p class="note">${t("chat.cmdReportEmpty")}</p>` : null}
+      ${rows.length ? html`<table class=${status ? "us-table" : "cmd-metrics"}><thead><tr>${report.columns.map((label, i) => status
+          ? html`<th scope="col" aria-sort=${ariaSort(i)}>${colMenu(label, i)}</th>` : html`<th scope="col">${label}</th>`)}</tr></thead>
+        <tbody>${rows.map(row => html`<tr>${row.map((value, i) => html`<td data-label=${report.columns[i]}>${value}</td>`)}</tr>`)}</tbody></table>` : narrowed ? html`<p class="note">${t("chat.cmdReportEmpty")}</p>` : null}
       ${(command === "status" ? report.notes.slice(1) : report.notes).map(note => html`<p class="note">${note}</p>`)}
     </div>
   </section>`;
@@ -1404,7 +1417,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
-  // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest) and it opens the app's Update dialog.
+  // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
   const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
   const pick = palette && palette.length ? palette[Math.min(sel, palette.length - 1)] : null;
   useEffect(() => { if (focused && input.current) input.current.focus(); }, [name]);
@@ -1414,7 +1427,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // number in, Esc closes the list, the arrow keys choose. The caret is read from the box as the page draws (a key that only
   // moves it redraws: the box's keyup and click, below). Not for a guest (no board), a command line, or an IME still composing.
   const [refSel, setRefSel] = useState(0);
-  const [refItems, setRefItems] = useState([]);
+  const [refResult, setRefResult] = useState(null);
   const [refClosed, setRefClosed] = useState(null);    // the draft the list was closed on (Esc); it opens again on change
   const refCaret = useRef(null);                       // where the caret goes once a chosen number is in the box
   const box = input.current;
@@ -1422,12 +1435,13 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const caret = refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === "number" ? box.selectionStart : value.length;
   const refAt = taskRefIndex && !guest && !bindings.composing ? taskRefAt(value, caret) : null;
   const refKey = refAt ? `${refAt.start}:${refAt.query}` : "";
+  const refItems = refResult?.key === refKey ? refResult.items : [];
   const refOpen = !!refAt && refClosed !== value && refItems.length > 0;
   const refPick = Math.min(refSel, Math.max(refItems.length - 1, 0));
   useEffect(() => {
-    if (!refAt) { setRefItems((x) => (x.length ? [] : x)); return undefined; }
+    if (!refAt) { setRefResult(null); return undefined; }
     let live = true;
-    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefItems(items); setRefSel(0); } }); }, refAt.query ? 120 : 0);
+    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefResult({ key: refKey, items }); setRefSel(0); } }); }, refAt.query ? 120 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [refKey]);
   useEffect(() => {
@@ -1463,7 +1477,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const complete = (c) => { recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
   const submit = () => {
     // M-2738 (D3): AgEnD's own Update, whatever the agent's runtime can take (it never reaches the agent).
-    if (!guest && !files.length && isUpdateLine(value)) { setValue(""); openUpdateDialog(); return; }
+    if (!guest && !files.length && isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }
     if (sendingBlocked) return;
     if (!attachmentsSupported && files.length) { toast(t("chat.runtimeNoAttachments"),false); return; }
     if (!commandsSupported && parseCommandLine(value)) { toast(t("chat.runtimeNoCommands"),false); return; }

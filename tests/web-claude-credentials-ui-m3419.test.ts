@@ -9,7 +9,7 @@ beforeEach(async()=>{
  (globalThis as any).fetch=async(url:string,options:any={})=>{
   const method=options.method||"GET",body=options.body?JSON.parse(options.body):null;requestLog.push({url:String(url),method,body});
   if(failure)return {ok:false,status:403,json:async()=>({error:failure})};
-  return {ok:true,status:200,json:async()=>({credential:method==="GET"?null:{id:"11111111-1111-4111-8111-111111111111",revision:++revision,kind:body.kind,state:"saved-unverified",source:"managed"}})};
+  return {ok:true,status:200,json:async()=>({credential:method==="GET"?null:{id:"11111111-1111-4111-8111-111111111111",revision:++revision,kind:body.kind,updatedAt:"2026-08-12T10:30:00Z",state:"saved-unverified",source:"managed"}})};
  };
 });
 async function mount(initial="subscription",onClose=()=>{}){await p.mount(h(C.ClaudeCredentialsDialog,{profile:"spare",initial,onClose}));await settle(12);}
@@ -28,6 +28,68 @@ it("save sends a synthetic secret once to the bound local API, then clears the f
  fire(button("Save credential"),"click");await settle(16);
  const writes=requestLog.filter(r=>r.method==="PUT");expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({url:"/ui/claude-credentials",body:{profile:"spare",revision:0,kind:"api-key"}});
  expect(input.value).toBe("");expect(text()).toContain("Saved · not verified");expect(text()).not.toContain(writes[0].body.value);
+});
+it.each(["en", "zh-TW"])("shows one saved status and one completion action for each method in %s", async language => {
+ i18n.setLang(language, {store:false});
+ for (const method of ["oauth", "api"]) {
+  await p.unmount();
+  let closed = false;
+  await mount(method, () => { closed = true; });
+  const input = p.root.querySelector("#claudeCredentialSecret") as any;
+  input.value = "synthetic-credential-for-tests";
+  fire(input, "input");
+  await settle(4);
+  fire(button(language === "en" ? "Save credential" : "儲存憑證"), "click");
+  await settle(12);
+  expect(p.root.querySelectorAll('[role="status"]')).toHaveLength(1);
+  expect(text()).toContain(language === "en" ? "first successful model request" : "第一次成功的模型請求");
+  expect(text().includes("2026")).toBe(method === "oauth");
+  expect(text().includes(language === "en" ? "one year from creation" : "。setup-token 通常自建立之日起有效一年")).toBe(method === "oauth");
+  expect(p.root.querySelector("#claudeCredentialSecret")).toBeFalsy();
+  fire(button(language === "en" ? "Done" : "完成"), "click");
+  expect(closed).toBe(true);
+ }
+});
+it.each(["before", "after"])("keeps the next account editable when a PUT finishes %s the profile switch", async timing => {
+ let finish!: () => void;
+ const saved = new Promise<void>(resolve => { finish = resolve; });
+ const writes: string[] = [];
+ globalThis.fetch = (async (_url, init) => {
+  if (init?.method !== "PUT") return Response.json({credential:null});
+  writes.push(JSON.parse(String(init.body)).profile);
+  await saved;
+  return Response.json({credential:{kind:"api-key", revision:1}, pending:["first-agent"]});
+ }) as typeof fetch;
+ await mount("api");
+ const input = p.root.querySelector("#claudeCredentialSecret") as any;
+ input.value = "synthetic-credential-for-tests";
+ fire(input, "input");
+ await settle(4);
+ fire(button("Save credential"), "click");
+ await settle(4);
+ expect(writes).toEqual(["spare"]);
+ if (timing === "before") {
+  finish();
+  await settle(12);
+  expect(text()).toContain("first-agent");
+  expect(button("Done")).toBeTruthy();
+ }
+ await p.mount(h(C.ClaudeCredentialsDialog,{profile:"second",initial:"oauth"}));
+ await settle(12);
+ if (timing === "after") {
+  finish();
+  await settle(12);
+ }
+ expect(text()).toContain("second");
+ expect(button("Get a token for me")).toBeTruthy();
+ expect(text()).not.toContain("first-agent");
+ expect(button("Done")).toBeFalsy();
+ const next = p.root.querySelector("#claudeCredentialSecret") as any;
+ expect(next.value).toBe("");
+ next.value = "another-synthetic-credential";
+ fire(next, "input");
+ await settle(4);
+ expect(button("Save credential").disabled).toBe(false);
 });
 it("method switch, close and unmount clear a typed value without sending it",async()=>{
  let closed=0;await mount("oauth",()=>closed++);let input=p.root.querySelector('input[type="password"]') as any;input.value="synthetic-"+"x".repeat(48);

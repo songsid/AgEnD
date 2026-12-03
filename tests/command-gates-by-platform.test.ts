@@ -158,6 +158,7 @@ async function rig(): Promise<Rig> {
   any.cancelLoginSession = async () => { reached.push("login"); return "ok"; };
   any.promptEffortMenu = async () => { reached.push("effort"); };
   any.applyEffort = async () => { reached.push("effort"); return "ok"; };
+  any.checkUpdateNow = async () => ({ ok: true });   // M-3964: bare /update checks first; never the real npm here
 
   async function say(chatId: string, userId: string, text: string, threadId?: string): Promise<void> {
     reached.length = 0;
