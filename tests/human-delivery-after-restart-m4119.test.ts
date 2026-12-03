@@ -114,6 +114,15 @@ describe("M-4119: a person's message after a stop and a start", () => {
     expect(h.failed).toEqual([{ chatId: "room", messageId: "900", phase: "exception", proof: "threw" }]);
   });
 
+  it("one that throws after its paste started gets no ❌: the CLI may already have it (#826 class, Fable #4768 D5)", async () => {
+    const h = harness(0);
+    h.tmux.sendSpecialKey.mockImplementation(async () => { throw new Error("tmux went away during Enter"); });
+    await deliver(h);
+    expect(h.tmux.pasteBuffer).toHaveBeenCalledOnce();
+    expect(h.tmux.sendSpecialKey).toHaveBeenCalled();
+    expect(h.failed).toEqual([]);
+  });
+
   it("a cancel's own drop stays the cancel's notice, with no ❌ added", async () => {
     const h = harness(0);
     vi.spyOn(h.daemon, "prepareHumanReceiptWrite").mockImplementation(() => {
