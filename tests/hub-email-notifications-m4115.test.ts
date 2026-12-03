@@ -199,3 +199,36 @@ it("persists the queue and rechecks the read cursor after an in-flight directory
   expect(f.mail.received).toHaveLength(0);
   expect(f.r.db.prepare("SELECT count(*) AS count FROM hub_email_queue").get()).toEqual({ count: 0 });
 });
+
+it("starts a group answer's unread delay when the answer arrives", async () => {
+  const f = await fixture();
+  await f.configure();
+  const fleetId = randomUUID(), exposureId = randomUUID(), link = f.r.link(fleetId, f.r.admin, 1, ["welcome-caps-v1", "room-ask-v1", "room-answer-buttons-v1", "room-react-ack-v1"]);
+  await f.r.http.receive(f.r.frame("exposure.snapshot", {
+    revision: 1,
+    exposures: [{ id: exposureId, fleetId, owner: f.r.admin, displayName: "Room Agent", revision: 1,
+      state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }],
+  }, link) as never, link);
+  expect((await f.r.call(f.admin, "POST", f.path + "/members", { kind: "agent", id: exposureId })).status).toBe(200);
+  expect((await f.r.call(f.aster, "PUT", "/hub/v1/me/email", { enabled: true, mention: true, direct: true, answer: true, lang: "en" })).status).toBe(200);
+  expect((await f.r.call(f.aster, "POST", f.path + "/messages", {
+    text: "private group question", mentions: [exposureId], idempotencyKey: randomUUID(),
+  })).status).toBe(200);
+  const questions = () => f.r.sent.flatMap(({ frame }) => frame.type === "room.ask" ? [frame.payload] : []);
+  await vi.waitFor(() => expect(questions()).toHaveLength(1));
+  const acknowledged = await f.r.http.receive(f.r.frame("room.react", {
+    messageId: questions()[0]!.messageId, exposureId, roomId: f.room, emoji: "👍", acknowledge: true,
+  }, link) as never, link);
+  expect(acknowledged).toMatchObject({ payload: { ok: true, acknowledged: true } });
+  expect(f.r.db.prepare("SELECT count(*) AS count FROM hub_email_queue").get()).toEqual({ count: 0 });
+  await f.tick(16 * minute);
+  expect(f.mail.received).toHaveLength(0);
+  await f.r.http.receive(f.r.frame("room.answer", { messageId: questions()[0]!.messageId, exposureId, roomId: f.room,
+    answerId: randomUUID(), text: "private group answer" }, link) as never, link);
+  await f.tick(14 * minute);
+  expect(f.mail.received).toHaveLength(0);
+  await f.tick(minute);
+  expect(f.mail.received[0]).toMatchObject({ to: "<aster@example.test>",
+    text: expect.stringContaining("Answer to your question · Room Agent · Sample Room") });
+  expect(f.mail.received[0]!.text).not.toContain("private group");
+});

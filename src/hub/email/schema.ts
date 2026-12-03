@@ -37,8 +37,8 @@ export const HUB_EMAIL_MIGRATION: HubHttpMigration = {
         WHEN OLD.mentions IS NOT NEW.mentions AND NEW.author_kind IN ('person','agent') AND NEW.stage IS NULL AND ${active}
         BEGIN ${mentionRows} END;
 
-      CREATE TRIGGER hub_email_room_answer AFTER UPDATE OF stage ON hub_room_posts
-        WHEN NEW.stage='answered' AND OLD.stage IS NOT NEW.stage AND NEW.answer_to IS NOT NULL AND NEW.content_ref IS NOT NULL AND ${active}
+      CREATE TRIGGER hub_email_room_answer AFTER UPDATE OF content_ref ON hub_room_posts
+        WHEN NEW.stage='answered' AND OLD.content_ref IS NOT NEW.content_ref AND NEW.answer_to IS NOT NULL AND ${active}
         BEGIN
           INSERT OR IGNORE INTO hub_email_queue(person,kind,room_id,message_id,at)
             SELECT q.author_subject,'answer',NEW.room_id,NEW.id,NEW.created_at

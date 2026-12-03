@@ -133,14 +133,18 @@ try {
 
   if (process.env.CAPTURE === "1") {
     browser = await chromium.launch({ executablePath: process.env.CHROME || chromium.executablePath(),
-      args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-proxy-server", "--renderer-process-limit=1",
+      args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server", "--renderer-process-limit=1",
         "--js-flags=--max-old-space-size=192", `--host-resolver-rules=MAP ${host} 127.0.0.1`] });
     for (const [i, lang] of languages.entries()) {
       const context = await browser.newContext({ viewport: { width: 1150, height: 900 }, ignoreHTTPSErrors: true, locale: lang });
       try {
         const [name, value] = admin.cookie.split("=") as [string, string];
         await context.addCookies([{ name, value, url: origin, secure: true, httpOnly: true, sameSite: "Strict" }]);
-        await context.addInitScript(l => { localStorage.setItem("agend_lang", l); localStorage.setItem("agend_tour_done", "1"); }, lang);
+        await context.addInitScript(l => {
+          if (location.protocol !== "https:") return;
+          localStorage.setItem("agend_lang", l);
+          localStorage.setItem("agend_tour_done", "1");
+        }, lang);
         await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
         const page = await context.newPage(), errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
