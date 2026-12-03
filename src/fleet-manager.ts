@@ -1230,8 +1230,12 @@ const UPDATE_CHAT_CARD_LABEL: Readonly<Record<UpdateChatCardAction, string>> = {
 };
 /** M-3967: where a typed `/update` posts the card (the chat it was typed in); a Discord slash answers through its own reply. */
 interface UpdateChatCardHere { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string; respondButtons?: (text: string, choices: Choice[]) => Promise<string | undefined>;
-  /** M-4120 (Prism #4769 1): the card here was deleted on the platform: post it again even if its record is current. */
-  replace?: boolean }
+  /**
+   * M-4120 (Prism #4769 1): the platform said this message (the card here) is gone: post the card again even if its record
+   * is current. Bound to that message: checked under the sync lock against the record, so a proof about an older card
+   * never replaces a newer live one (Prism #4769 r2).
+   */
+  replaceGone?: string }
 const HUB_SHARING_CALLBACK_PREFIX = "hub-share:";
 /** M-3680: a held contact request's card in General ("contact-ticket:" + 32 hex + ":approve" = 55 bytes, under Telegram's 64). */
 const CONTACT_TICKET_PREFIX = "contact-ticket:";
@@ -3167,10 +3171,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const confirming = !!this.updateChatCardConfirming && this.pendingNonceButtons.get(this.updateChatCardConfirming)?.prefix === UPDATE_NOW_CALLBACK_PREFIX;
       // M-4120: a typed /update where the current card already is (General, usually) keeps that card: the same version and
       // state, its buttons live and the same ones. Posting again there left two cards (the old one saying it moved).
-      // Prism #4769: and the same text (a picked time or the waiting names change it), and not one deleted on the platform.
-      if (here && !here.replace && posted && view && live && sameActions && !confirming && posted.version === view.version && posted.state === state
+      // Prism #4769: and the same text (a picked time or the waiting names change it), and not one deleted on the platform:
+      // the gone message must be this record's own card, here (a proof about an older card replaces nothing).
+      const samePlace = !!here && !!posted && posted.adapterId === here.adapterId && posted.chatId === here.chatId && (posted.threadId ?? "") === (here.threadId ?? "");
+      const replacing = samePlace && !!here?.replaceGone && posted!.messageId === here.replaceGone;
+      if (here && !replacing && posted && view && live && sameActions && !confirming && posted.version === view.version && posted.state === state
         && posted.text === this.updateChatCardText(view, current)
-        && posted.adapterId === here.adapterId && posted.chatId === here.chatId && (posted.threadId ?? "") === (here.threadId ?? "")) return "kept";
+        && samePlace) return "kept";
       if (view && view.installable && actions.length > 0 && (here || !confirming)
         && (here || !posted || posted.version !== view.version || posted.state !== state || !live || !sameActions)) {
         // M-3967: the same version's next card (a wait's, or the card back after 立即更新's Cancel) goes where the card is
@@ -3187,7 +3194,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             : posted.state === state ? (!live ? t("update.chatcard.expired") : t("update.chatcard.replaced", view.version))
             // The same version in another state: a wait cancelled (offered again), or an answer from the web (its words).
             : state === "offered" ? t("update.chatcard.cancelled", posted.version) : this.updateChatCardText(view, current);
-          if (here?.replace && posted.nonce) {
+          if (replacing && posted.nonce) {
             // Prism #4769 (1): the card was deleted on the platform: nothing to edit (a failed edit posts its words as a
             // new message); its buttons are retired.
             const entry = this.pendingNonceButtons.get(posted.nonce);
@@ -10050,7 +10057,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         // (a definite Unknown Message) is posted again; an uncertain lookup keeps it.
         if (words !== null && typeof words === "object" && words.kept
           && await adapter.messageGone?.(place.chatId, words.kept, place.threadId).catch(() => null) === true) {
-          words = await this.showUpdateCard({ ...here, replace: true });
+          words = await this.showUpdateCard({ ...here, replaceGone: words.kept });
         }
         // M-4120: the card is already in this channel: the slash's reply points at it (a jump link), with no second card.
         if (words !== null && typeof words === "object") {

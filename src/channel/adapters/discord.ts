@@ -63,7 +63,7 @@ import { stripPlaceRefs } from "../../topic-link.js";
 import { CROSS_INSTANCE_VISIBILITY_MODES } from "../../cross-instance-notice.js";
 import { POLL_STATUS_CALLBACK, type PollRender } from "../../reply-polls.js";
 import { protectDiscordClientRetirement, retireDiscordClient } from "./discord-client-retirement.js";
-import { ReplyTargetGoneError } from "../message-edit-errors.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 
 /**
  * #2281: Discord refused a message over its reply reference: Invalid Form Body (50035), Unknown Message (10008), or
@@ -1711,7 +1711,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         // The reference itself refused (Invalid Form Body / Unknown Message): nothing was posted, so the plain part is
         // no duplicate. Any other failure is the send's own, as before.
         if (!(i === 0 && replyTo && isDiscordReplyRefusal(err))) throw err;
-        if (opts?.replyStrict && isDiscordReplyTargetGone(err)) throw new ReplyTargetGoneError(replyTo, (err as Error).message);
+        // M-4120: a strict reply is never sent without its reference: gone, or refused otherwise (Prism #4769 r2).
+        if (opts?.replyStrict) throw isDiscordReplyTargetGone(err) ? new ReplyTargetGoneError(replyTo, (err as Error).message) : new StrictReplyRefusedError(replyTo, (err as Error).message);
         console.warn(`[discord] reply refused; sending without it: ${(err as Error).message}`);
         sent = await channel.send(payload(false));
       }

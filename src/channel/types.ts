@@ -290,7 +290,8 @@ export interface SendOpts {
   replyTo?: string;
   /**
    * M-4120: the reply's message must still exist. A platform refusal because it is gone throws ReplyTargetGoneError
-   * (message-edit-errors) instead of sending the text without the reply. Telegram and Discord honour it.
+   * (message-edit-errors); any other refusal over the reply throws StrictReplyRefusedError. Either way nothing is sent:
+   * never the text without the reply. Telegram and Discord honour it.
    */
   replyStrict?: boolean;
   /** "html": the caller's own platform HTML. "markdown": an agent's markdown (#1658 — Telegram converts it escape-first). */

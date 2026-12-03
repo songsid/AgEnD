@@ -238,4 +238,63 @@ describe("M-4120: /update in General leaves exactly one update card", () => {
       }
     } finally { g.stop(); }
   });
+
+  // Prism #4769 r2: a proof that card A is gone replaces A only. Two /update see A; both lookups say A is gone; the first
+  // posts B. The second, whether its proof lands after B's post or while B is being posted, keeps B (a link to it).
+  it.each(["after", "during"] as const)("Discord: two held lookups for deleted A; the second completes %s B's post: B stays the one live card", async when => {
+    const g = await generalWithCard("discord");
+    try {
+      const lookups: Array<(v: boolean) => void> = [];
+      (g.adapter as any).messageGone = vi.fn(() => new Promise<boolean>(r => lookups.push(r)));
+      let releaseB: (() => void) | undefined;
+      const bPosting = new Promise<void>(r => { releaseB = r; });
+      let bPostStarted = false;
+      const replies: string[] = [];
+      const respond = vi.fn(async (text: string) => { replies.push(text); return "r"; });
+      const respondButtons = vi.fn(async (text: string) => {
+        bPostStarted = true;
+        if (when === "during") await bPosting;
+        g.log.push({ op: "post-card", via: "slash-reply", text: text.split("\n")[0] });
+        return "B";
+      });
+      const slash = () => g.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, channelName: "general", userId: "1", respond, respondButtons }, g.adapterId);
+      const first = slash(), second = slash();
+      await vi.waitFor(() => expect(lookups).toHaveLength(2));
+      lookups[0](true);
+      if (when === "after") {
+        await first;
+        expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: "B" });
+        lookups[1](true);
+        await second;
+      } else {
+        await vi.waitFor(() => expect(bPostStarted).toBe(true));
+        lookups[1](true);
+        await new Promise(r => setTimeout(r, 30));
+        releaseB!();
+        await Promise.all([first, second]);
+      }
+      report(`discord:two lookups ${when}`, g.log);
+      const b = g.fm.readUpdateChatCard();
+      expect(respondButtons).toHaveBeenCalledTimes(1);
+      expect(b).toMatchObject({ messageId: "B", state: "offered" });
+      expect(g.fm.pendingNonceButtons.get(b.nonce)?.prefix).toBe("update-card:");
+      expect(g.log.filter(e => /retire|edit/.test(String(e.op)))).toEqual([]);
+      expect(replies).toEqual([`The update card is above, and it is current: use its buttons. https://discord.com/channels/${GUILD}/${CHANNEL}/B`]);
+    } finally { g.stop(); }
+  });
+
+  it("Telegram: two /update at once against deleted card A: one new card; the other replies to it", async () => {
+    const g = await generalWithCard("telegram");
+    try {
+      g.deleted.add("card1");
+      const typed = () => new TopicCommands(g.fm).handleGeneralCommand({ text: "/update", chatId: g.chatId, threadId: g.threadId, messageId: "u1", userId: "1", adapterId: g.adapterId, username: "op", timestamp: new Date() } as any);
+      await Promise.all([typed(), typed()]);
+      report("telegram:two /update deleted card", g.log);
+      const cards = g.log.filter(e => e.op === "post-card");
+      expect(cards).toHaveLength(1);
+      expect(g.log.filter(e => /retire|edit/.test(String(e.op)))).toEqual([]);
+      expect(g.log.filter(e => e.op === "send-text")).toEqual([expect.objectContaining({ replyTo: cards[0].messageId })]);
+      expect(g.fm.pendingNonceButtons.get(g.fm.readUpdateChatCard().nonce)?.prefix).toBe("update-card:");
+    } finally { g.stop(); }
+  });
 });

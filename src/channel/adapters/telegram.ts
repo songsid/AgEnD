@@ -17,7 +17,7 @@ import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-mark
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { t } from "../../locale.js";
-import { isTelegramEditNotModified, ReplyTargetGoneError } from "../message-edit-errors.js";
+import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
@@ -1182,7 +1182,8 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     try { return await send(reply); } catch (err) {
       if (!isReplyRefusal(err)) throw err;
       // M-4120: a strict reply is not sent without its message: nothing was posted, and the caller is told it is gone.
-      if (strict) throw new ReplyTargetGoneError(replyTo!, errorMessage(err));
+      // Only "message to be replied not found" says it is gone; another reply refusal is not sent plain either (r2).
+      if (strict) throw /message to be replied not found/i.test((err as GrammyError).description ?? "") ? new ReplyTargetGoneError(replyTo!, errorMessage(err)) : new StrictReplyRefusedError(replyTo!, errorMessage(err));
       console.warn(`[telegram] reply refused; sending without it: ${errorMessage(err)}`);
       return send({});
     }

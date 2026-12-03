@@ -77,7 +77,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { DELAYED_UPDATE_SCRIPT } from "../src/update-dispatch.js";
 import { clearUpdateMarker, readUpdateProgress } from "../src/update-marker.js";
-import { ReplyTargetGoneError } from "../src/channel/message-edit-errors.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "../src/channel/message-edit-errors.js";
 
 const dirs: string[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-update-channel-")); dirs.push(d); return d; };
@@ -411,7 +411,7 @@ describe("M-3964: bare /update answers from a fresh check", () => {
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
       dataDir: scratch(), describeFreshUpdateOffer: async () => "fresh words",
       // Prism #4769 (1): a replacement (the card here was deleted) posts the card.
-      showUpdateCard: async (here: { replace?: boolean }) => { shown.push(here); return here.replace ? null : answer; },
+      showUpdateCard: async (here: { replaceGone?: string }) => { shown.push(here); return here.replaceGone ? null : answer; },
     } as any);
     const msg = { text: "/update", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
@@ -429,16 +429,21 @@ describe("M-3964: bare /update answers from a fresh check", () => {
     sendText.mockRejectedValueOnce(new ReplyTargetGoneError("card7", "message to be replied not found"));
     const sends = sendText.mock.calls.length;
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
-    expect(shown.slice(3)).toEqual([{ adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1" }, { adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1", replace: true }]);
+    expect(shown.slice(3)).toEqual([{ adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1" }, { adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1", replaceGone: "card7" }]);
     expect(sendText.mock.calls.length).toBe(sends + 1);
+    // Prism #4769 r2: refused over the reply for another reason: words that claim no reply, no second card.
+    sendText.mockRejectedValueOnce(new StrictReplyRefusedError("card7", "Cannot reply without permission to read message history"));
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(sendText).toHaveBeenLastCalledWith("chat", "The current update card is already in this chat: use its buttons.", { threadId: "1" });
+    expect(shown).toHaveLength(6);
     // Any other failure of the pointer is not a deleted card: no second card.
     sendText.mockRejectedValueOnce(new Error("network down"));
     await expect(commands.handleGeneralCommand(msg)).rejects.toThrow("network down");
-    expect(shown).toHaveLength(6);
+    expect(shown).toHaveLength(7);
     // A member: the same refusal as before, no card.
     const member = { ...msg, userId: "someone" };
     expect(await commands.handleGeneralCommand(member)).toBe(true);
-    expect(shown).toHaveLength(6);
+    expect(shown).toHaveLength(7);
     expect(spawned).toEqual([]);
   });
 
