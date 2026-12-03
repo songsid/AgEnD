@@ -11809,6 +11809,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const meta = payload.meta as Record<string, string> | undefined;
     if (!meta?.human_receipt_id || !this.deliveryOutbox) return payload;
     const daemon = this.daemons.get(instanceName);
+    // M-4119: the daemon takes the epoch this delivery carries before its owner is captured, not at the pane.
+    daemon?.adoptFleetDeliveryEpoch?.(this.getDeliveryEpoch(instanceName));
     const owner = this.humanReceiptOwner(instanceName, daemon);
     const retained = retainedHumanControl(payload);
     const bind = (wire: string) => retained
