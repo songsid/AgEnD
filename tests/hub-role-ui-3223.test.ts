@@ -143,3 +143,16 @@ it("allows an AD-group recipient for a room-only member role without weakening m
  await vi.waitFor(()=>expect(button(panel,"Add")).toBeTruthy());await click(panel,"Add");await click(panel,"Review");
  expect(client.rolePreview.mock.calls[0][0].assignments[0]).toMatchObject({roleId:"room-creators",subject:{kind:"group",group:group.key,dn:group.dn},scope:{kind:"hub"}});
 });
+
+it.each([
+  ["en", "You can’t change your own role assignments or use this change to grant yourself more access.", "You don’t have permission to make these changes."],
+  ["zh-TW", "你不能變更自己的角色指派，或透過這項變更增加自己的權限。", "你沒有權限進行這些變更。"],
+])("distinguishes self-access and authority refusals in %s", async (lang, selfTarget, denied) => {
+  const p = page();
+  pages.push(p);
+  words.setLang(lang, { store: false });
+  const { roleError } = await import("/ui/js/hub-role-view.js");
+
+  expect(roleError({ code: "self-target" })).toBe(selfTarget);
+  expect(roleError({ code: "denied" })).toBe(denied);
+});
