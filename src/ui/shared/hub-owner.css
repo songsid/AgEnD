@@ -276,6 +276,17 @@
   .hub-admin-tabs { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--s-6)); mask-image: linear-gradient(to left, transparent, #000 var(--s-6)); scroll-padding-inline: var(--s-6); }
   .hub-admin-tabs::after { content: ""; flex: 0 0 var(--s-3); }
 }
+/* Scrolled along, the row fades at its start too, so a tab cut at the left edge reads the same way (where the browser can
+   tie the fade to the scroll; elsewhere only the end fades). */
+@property --hub-tabs-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes hub-tabs-start { from { --hub-tabs-start: 0px; } 5%, to { --hub-tabs-start: 24px; } }
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+    .hub-admin-tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--hub-tabs-start), #000 calc(100% - var(--s-6)), transparent);
+      mask-image: linear-gradient(to right, transparent, #000 var(--hub-tabs-start), #000 calc(100% - var(--s-6)), transparent);
+      animation: hub-tabs-start linear both; animation-timeline: scroll(self inline); }
+  }
+}
 /* Manage → All rooms on a phone: each room is a block (its name and ⋯ on the first line, then two labelled facts a line), not
    a sideways table whose sticky ⋯ covered 房間管理. */
 .hub-admin-col .hub-admin-rooms-table :is(th, td):is(:nth-child(2), :nth-child(3)) { padding-inline-end: var(--s-4); }
@@ -305,7 +316,7 @@
    beside the words and People search before them. */
 .hub-admin-col .card label.s-row:has(> .s-ui-toggle) { min-height: 0; padding: 0; background: none; flex-wrap: nowrap; }
 .hub-admin-col .card label.s-row:has(> .s-ui-toggle) > span { flex: 1 1 auto; min-width: 0; }
-.hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; }
+.hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; align-self: stretch; width: 100%; }   /* full width inside a step, whose body starts its items */
 /* An empty state inside a card is a short block, not a page-sized one (Room assistant's 90 px hole). */
 .hub-admin-col .card .empty { padding: var(--s-3) 0; }
 /* Teams: the lead runs the column's width; the title stays centred on its button on a phone too. */
