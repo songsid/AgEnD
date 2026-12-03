@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { IN_FLIGHT_TURN_FILE, writeInFlightTurnMarker } from "../src/turn-resume.js";
 import { Daemon } from "../src/daemon.js";
+import { launchIdentity } from "../src/compact-watch.js";
 
 // User-visible diagnostics and native error fields from the 2.1.332 / 2.1.333 binaries.
 const old = "This session belongs to another account, so nothing was sent. Send a message to choose which account to use.";
@@ -107,4 +108,19 @@ it("reads only the active launch's session-owner refusal before clearing its rec
   await monitor.pollIncrement();
   expect(d.claudeSessionIssue()).toBeTruthy();
   expect(existsSync(join(dir, IN_FLIGHT_TURN_FILE))).toBe(false);
+});
+
+
+it("follows the launch that owns the monitor after a respawn", () => {
+  const { d, monitor, row, at, hook, launch, path } = setup();
+  const refusal = row(old);
+  d.spawnGeneration++;
+  d.issuedLaunchOwner = launchIdentity(d.interactionOwner());
+  launch.id = "replacement-launch";
+
+  monitor.processEntry(refusal);
+  expect(d.claudeSessionIssue()).toBeNull();
+  hook(launch.id, refusal.sessionId, path);
+  monitor.processEntry(refusal);
+  expect(d.claudeSessionIssue()).toEqual({ since: at });
 });
