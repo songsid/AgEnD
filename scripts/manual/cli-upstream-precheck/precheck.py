@@ -76,13 +76,14 @@ BUN_HEADER = b"\x00\x00\x80"
 MARKDOWN_RE = re.compile(r"\*\*")
 # Bundled CHANGELOG text (M-4125): claude 2.1.335 embeds its release notes as JS strings, one bullet per backslash-n
 # escape ("…\n- [VSCode] Fixed the usage limit banner …"). A prompt-like sentence on such a bullet line is a release
-# note, not a dialog, when all three hold: the bullet starts a line (after a line break); no quote, backslash or control
-# character lies between the bullet and the sentence; and the line before it is a bullet too (release-note context, so a
-# stray "- [Surface] Fixed ..." inside runtime text is still a prompt).
+# note, not a dialog, when all three hold: the bullet starts a line (after an actual line ending); no quote, backslash or
+# control character lies between the bullet and the sentence; and the line before it is a complete bullet line too, the
+# two separated by an actual line ending (release-note context, so a stray "- [Surface] Fixed ..." inside runtime text,
+# or one after a NUL or other control, is still a prompt).
 CHANGELOG_VERB = r"(?:Fixed|Added|Improved|Changed|Removed|Reverted|Updated|Renamed|Restored|Stopped|Made)"
 CHANGELOG_HEAD_RE = re.compile(r"- \[[A-Za-z][A-Za-z0-9 ._/+-]{0,30}\] " + CHANGELOG_VERB + r"\b")
 CHANGELOG_LINE_RE = re.compile(CHANGELOG_HEAD_RE.pattern + r"[^\x00-\x1f\"'`\\]*\Z")
-LINE_BREAK_RE = re.compile(r"\\n|[\x00-\x1f]")     # a line break: a newline, or the backslash-n escape a minified string holds
+LINE_END_RE = re.compile(r"\r\n|\\r\\n|\\n|\n")   # an actual line ending: CRLF (one), its escapes, or a newline; NUL and other controls are none
 CHANGELOG_WINDOW = 400                             # decoded characters before a prompt-like string, in UTF-8 and UTF-16LE alike
 
 
@@ -282,17 +283,16 @@ def forms(text):
 
 def is_changelog_line(before):
     """True when `before`, the decoded text up to a prompt-like string (CHANGELOG_WINDOW characters at most), reads as a
-    bundled release note (M-4125): its line starts with a bullet after a line break, the sentence is on that line, and
-    the line before it is a bullet too. A line break must be proven inside `before`; a window edge is no boundary."""
-    breaks = list(LINE_BREAK_RE.finditer(before))
-    if not breaks:
+    bundled release note (M-4125): two complete bullet lines, each starting after an actual line ending, the second one
+    holding the sentence. The first must be a complete line too (no quote, backslash or control character). A window edge
+    or a NUL is no line ending."""
+    ends = list(LINE_END_RE.finditer(before))
+    if len(ends) < 2:
         return False
-    last = breaks[-1]
-    if CHANGELOG_LINE_RE.match(before[last.end():]) is None:
+    cur, prev = ends[-1], ends[-2]
+    if CHANGELOG_LINE_RE.match(before[cur.end():]) is None:
         return False
-    prior = before[:last.start()]
-    earlier = list(LINE_BREAK_RE.finditer(prior))
-    return bool(earlier) and CHANGELOG_HEAD_RE.match(prior[earlier[-1].end():]) is not None
+    return CHANGELOG_LINE_RE.match(before[prev.end():cur.start()]) is not None
 
 
 def prompt_matches(data):

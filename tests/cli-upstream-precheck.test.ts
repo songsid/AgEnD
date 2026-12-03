@@ -315,6 +315,31 @@ describe("precheck.py's verdict", () => {
     writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${WIDE_PREV}\n${WIDE_NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
     expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
   });
+  // Prism (4a04803dd): NUL and other controls are no line ending. A release note, a NUL and a separate runtime bullet are
+  // not one context, so the runtime sentence is a prompt. A CRLF is one line ending. A quote in the line above is no context.
+  it("NUL-separated control: a release note, NUL, then a separate runtime bullet is a prompt: MAJOR (UTF-8)", () => {
+    const r = pair(OLD.replace("head", `head\\n${PREV}\\n${NOTE}${pad(1)}${LONE}${pad(4)}`));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("NUL-separated control in UTF-16: the same runtime bullet is a prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${PREV}\n${NOTE}\0${LONE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("CRLF is one line ending: a note after a CRLF pair is a note: NONE (UTF-8)", () => {
+    expect(pair(OLD.replace("head", `head\r\n${PREV}\r\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("CRLF is one line ending in UTF-16 too: NONE", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\r\n${PREV}\r\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("a line above with a quote is no complete bullet line, so no release-note context: MAJOR", () => {
+    expect(pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
+  });
   it("a new prompt-like string far from every known literal: MINOR", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);
     expect([r.verdict, /away from known literals/.test(r.out)]).toEqual(["PRECHECK: MINOR", true]);
