@@ -1034,7 +1034,7 @@ it("M3935 an ended unanswered first input fails visibly and the next question st
   const cid=f.deliveries[0]!.correlationId;
   const fleet:any=Object.create(FleetManager.prototype);
   fleet.hubAnswerTurns=new Map([["rep",cid]]);fleet.hubQuestionEnded=(agent:string,c:string|null)=>f.rep.turnEnded(agent,c);
-  fleet.contactWindows=()=>({answered(){},closeAgent(){}});fleet.logger={warn(){}};
+  fleet.contactWindows=()=>({async answered(){},async closeAgent(){}});fleet.logger={warn(){}};
   fleet.hubTurnSignal("rep",{type:"hub_question_turn_ended",correlationId:cid});
   expect(f.journal.reconcile(0,[{messageId:q1.identity.messageId,contentDigest:q1.identity.contentDigest}]).some(r=>r.messageId===q1.identity.messageId&&r.stage==="failed")).toBe(true);
   release();await until(()=>f.state(q2.identity.messageId)?.state==="delivered","second delivered after first failure");
