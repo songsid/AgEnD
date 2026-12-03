@@ -1,4 +1,5 @@
 /** Explicit owner choice after a NEW share. Never called by refresh, publication, request polling or Undo. */
+import { reopenDirectRoom } from "./direct-room-regrant.js";
 import { z } from "zod";
 import { HubAgentCatalogs } from "./agent-catalog.js";
 import { readExposure } from "./catalog.js";
@@ -59,6 +60,7 @@ export class HubPreviousAccess {
         if (db.prepare("SELECT 1 FROM hub_grants WHERE exposure_id=? AND exposure_revision=? AND subject=? AND subject_kind=? AND state='active'").get(id, exposure.revision, grant.subject, grant.subject_kind)) continue;
         db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,subject_kind,subject_label,permissions,starts_at,expires_at,state)
           VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,'active')`).run(freshId, owner, id, exposure.revision, owner, this.core.now(), grant.subject, grant.subject_kind, grant.subject_label, grant.permissions, Math.max(this.core.now(), grant.starts_at), grant.expires_at);
+        if (grant.subject_kind === "person") reopenDirectRoom(db, freshId, this.core.now());
         count++;
       }
       if (count) this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: browser.person }, action: "grant.previous-list-selected", result: "completed", exposureId: id, ownerAtEvent: browser.person });

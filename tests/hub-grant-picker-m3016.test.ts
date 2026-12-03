@@ -45,6 +45,24 @@ it("loads the picker's own served stylesheet once, without depending on the shel
   const picker = await import("/ui/js/hub-grant-picker.js"); picker.linkHubGrantPickerCss(p.document);
   expect(p.document.querySelectorAll(selector)).toHaveLength(1);
 });
+it("marks the owner by directory identity and allows selecting that exact person", async () => {
+  const owner = { realm: "corp", objectId: id };
+  const { p, calls } = await mount(true, true, {
+    [`/hub/v1/exposures/${id}/grant-subjects/search`]: () => ({ ok: true, people: [
+      { person, login: "alex-other", displayName: "Alex" },
+      { person: owner, login: "alex-owner", displayName: "Alex" },
+    ] }),
+  });
+  const q = p.root.querySelector("input[type=search]") as any;
+  q.value = "Al"; fire(q, "input");
+  await until(() => p.root.querySelector(".hub-group-hits button"));
+  const choices: import("./helpers/mini-dom.js").MiniElement[] = p.root.querySelectorAll(".hub-group-hits button");
+  expect(choices.map(button => button.getAttribute("aria-label"))).toEqual(["Choose Alex", "Choose Alex (you)"]);
+  (choices[1] as any).click(); await settle(5);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.some(call => call.path === "/hub/v1/grants"));
+  expect(calls.find(call => call.path === "/hub/v1/grants").body).toMatchObject({ subject: { kind: "person", person: owner }, login: "alex-owner" });
+});
 it.each(["person", "group"])("posts the selected immutable %s and exact revision once, with the chosen expiry", async kind => {
   const { p, calls } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
   if (kind === "group") { const s = p.root.querySelector("[data-grant-kind]") as any; s.value = "group"; fire(s, "change"); await settle(5); }

@@ -1,0 +1,28 @@
+                                                                         │                                 +
+  >_ OpenAI Codex (v0.172.0)                                             │
+     /audit/run-01720/owned-context-first           │ Open in sidebar
+  permissions: YOLO mode                                                 │
+                                                                         │ You can start a side chat after
+                                                                         │ your first message in the main
+                                                                         │ chat.
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+› Ask Codex to do anything                                               │
+                                                                         │
+  00000000-0000-7000-8000-000000000172 · Context 100% left · mock-model  │
+  default · /audit/run-01720/owned-context-first ·  │
+  master                                                                 │
+  ← for agents · ? for shortcuts                ⚠ 1 warning · f2 to view │ esc back · ^x - hide pane

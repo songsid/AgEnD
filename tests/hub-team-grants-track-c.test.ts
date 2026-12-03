@@ -150,3 +150,27 @@ it("policy impact observes live Team grants for known Hub people only and invali
   expect(after.people.find(p => personKeyString(p.key) === personKeyString(w.recipient))?.hasAskGrant).toBe(false);
   expect(after.ordinaryFingerprint).not.toBe(before.ordinaryFingerprint);
 });
+
+it("reuses the asker's closed direct room only when they open with a current team grant", async () => {
+  const w = await world();
+  const initial = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, days: 7, login: "alex" });
+  const open = (who: typeof w.asker, grantId: string) => w.r.call(who, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
+  const room = (await open(w.asker, initial.json.grant.id)).json.room.id;
+  const key = randomUUID();
+  const ask = (idempotencyKey: string) => w.r.call(w.asker, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey, text: "Hello" });
+  expect((await ask(key)).status).toBe(200);
+  expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${initial.json.grant.id}?revision=1`)).status).toBe(200);
+  const fresh = (await w.grant()).json.grant.id;
+  expect((await open(w.other, fresh)).status).not.toBe(200);
+  expect(w.r.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room)).toEqual({ state: "closed" });
+  expect((await open(w.asker, fresh)).json.room).toMatchObject({ id: room, grantId: fresh, state: "active" });
+  expect((await ask(key)).status).toBe(409);
+  expect((await ask(randomUUID())).status).toBe(200);
+  const markerCount = () => w.r.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(room);
+  expect(markerCount()).toEqual({n:1});
+  expect((await open(w.asker, fresh)).json.room.id).toBe(room);
+  expect(markerCount()).toEqual({n:1});
+  const renewed = (await w.grant()).json.grant.id;
+  expect((await open(w.other, renewed)).status).not.toBe(200);
+  expect((await open(w.asker, renewed)).json.room).toMatchObject({ id: room, grantId: renewed, state: "active" });
+});

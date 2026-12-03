@@ -34,6 +34,7 @@ describe("a new fleet.yaml leaves the task board on", () => {
     const answers: WizardAnswers = { channelType: "telegram", backend: "claude-code", botTokenEnv: "AGEND_BOT_TOKEN", groupId: -1001234567890,
       channelMode: "topic", accessMode: "locked", allowedUsers: [], projectRoots: [], instances: [], costGuard: { enabled: false }, dailySummary: { enabled: false } };
     const written = yaml.load(yaml.dump(buildFleetConfig(answers))) as Record<string, any>;
+    expect(written.defaults.auto_pause_after).toBe(120);
     expect([written.defaults.dashboard, validateFleetConfig(written as never).valid, board(written)]).toEqual([undefined, true, "allowed"]);
     expect([loginNoticeMode(written.web), written.web?.notice_delivery, written.defaults.tips ?? true]).toEqual([true, undefined, true]);   // no DM opt-in (hmsg-3b8ac2af)
   });
@@ -42,7 +43,7 @@ describe("a new fleet.yaml leaves the task board on", () => {
     const discord = { type: "discord", token: "d", tokenEnvName: "DC", botUsername: "c", groupId: "200", userId: "123456789012345678" };
     for (const platforms of [[telegram], [telegram, discord]]) {
       const written = yaml.load(yaml.dump(newQuickstartFleet(platforms as never, [], "codex"))) as Record<string, any>;
-      expect([written.defaults, board(written)]).toEqual([{ backend: "codex" }, "allowed"]);
+      expect([written.defaults, board(written)]).toEqual([{ backend: "codex", auto_pause_after: 120 }, "allowed"]);
       expect([loginNoticeMode(written.web), written.web?.notice_delivery, written.defaults.tips ?? true]).toEqual([true, undefined, true]);   // no DM opt-in (hmsg-3b8ac2af)
     }
   });
@@ -70,6 +71,7 @@ describe("the setup page (agend setup, the web quickstart before a fleet)", () =
     const h = await harness();
     expect(existsSync(join(h.dir, "fleet.yaml"))).toBe(false);
     const written = await h.commit();
+    expect(written.defaults.auto_pause_after).toBe(120);
     expect([written.defaults?.dashboard, board(written), validateFleetConfig(written as never).valid]).toEqual([undefined, "allowed", true]);
     expect([loginNoticeMode(written.web), written.web?.notice_delivery, written.defaults.tips ?? true]).toEqual([true, undefined, true]);   // no DM opt-in (hmsg-3b8ac2af)
   });
@@ -77,11 +79,13 @@ describe("the setup page (agend setup, the web quickstart before a fleet)", () =
     const h = await harness("defaults:\n  backend: claude-code\ninstances: {}\n");
     const written = await h.commit();
     expect([written.defaults?.dashboard, board(written)]).toEqual([undefined, "allowed"]);
+    expect(written.defaults.auto_pause_after ?? 0).toBe(0);
     expect([written.web?.notify_login, written.defaults.tips]).toEqual([undefined, undefined]);
   });
   it("control — an existing fleet.yaml that says task_board: false keeps it: the board stays off for its agents", async () => {
-    const h = await harness("defaults:\n  backend: claude-code\n  dashboard:\n    task_board: false\ninstances: {}\n");
+    const h = await harness("defaults:\n  backend: claude-code\n  auto_pause_after: 35\n  dashboard:\n    task_board: false\ninstances: {}\n");
     const written = await h.commit();
+    expect(written.defaults.auto_pause_after).toBe(35);
     expect([written.defaults?.dashboard, board(written)]).toEqual([{ task_board: false }, "off"]);
   });
 });

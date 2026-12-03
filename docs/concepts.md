@@ -301,14 +301,17 @@ When a version can turn it on, the card lists what an On would wait for:
   or none if any changed meanwhile. An agent's messages to itself (its own schedules) and AgEnD's own operational notices
   (delivery outcomes, working recovery, Kiro/MCP problems) don't count; task-board notices and agent-to-agent sends do.
 - **Busy agents** with what each is doing (working on a reply, last conversation's end not confirmed, waiting on tool
-  results, queued messages, starting/stopping); one that isn't running has its own line: start it, or confirm it isn't
-  needed.
+  results, queued messages, starting/stopping). The owner gets the way out as buttons, the existing lifecycle actions
+  under their own permissions (M-3965): a paused agent **Wake** or **Stop**; one that stopped unexpectedly **Start** or
+  **Stop**; an idle agent whose last conversation's end has stayed unconfirmed past a two-minute grace **Restart** (with a
+  confirm: a turn that may still be running is ended, nothing is resent). Stop takes the agent out of what the On waits
+  for, like a deliberately stopped one. Nothing restarts automatically, and the busy test itself is unchanged.
 
 - Can: acknowledge earlier results (owner, verified Settings confirm); Check again.
 - Can't: be turned on in 2.4.0; acknowledge without the owner; resend.
 - Code: `src/fleet-manager.ts` (`requestContextBlockers`, `requestContextUncertainGroups`); `src/delivery-outbox.ts`
   (`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`, `acknowledgeRequestContextLegacyDeliveries`); `src/ui/request-context-control.js`.
-- Refs: M-3963 (#4638), M-3896, S-274.
+- Refs: M-3963 (#4638), M-3965, M-3896, S-274.
 
 ## General contact-change proposals
 
