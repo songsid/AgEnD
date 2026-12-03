@@ -161,6 +161,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("web-mods.json", "post-commit", "web mods"),
   home("web-office-skins", "post-commit", "web office"),
   home("web-offices.json", "post-commit", "web office"),
+  home("web-scenes", "post-commit", "web Test Room scenes (#4567)"),
   home("web-owner-css", "post-commit", "web theme"),
   home("web-pins.json", "post-commit", "web pins"),
   home("web-sessions.json", "post-commit", "web sessions"),

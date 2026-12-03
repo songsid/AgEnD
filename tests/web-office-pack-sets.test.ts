@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { checkPackSet, resolvePackFile, type PackSet } from "../src/web-office-pack-sets.js";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { checkPackSet, PACK_SET_LIMITS, PackSetStore, parsePackSet, resolvePackFile, type PackSet } from "../src/web-office-pack-sets.js";
 import { SKIN_LIMITS, type SkinRecord } from "../src/web-office-skins.js";
 
 const MiB = 1024 * 1024;
@@ -69,5 +72,67 @@ describe("resolvePackFile", () => {
     const removed = store(pack("shared", { "bg.png": 10 }));
     expect(resolvePackFile(s, removed, "mina-1.png")).toMatchObject({ ok: false, error: "unavailable" });
     expect(resolvePackFile(s, removed, "bg.png")).toMatchObject({ ok: true });
+  });
+});
+
+describe("PackSetStore (#4567: sets kept with the packs, through the pack upload flow)", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  function skins(...initial: SkinRecord[]) {
+    const dir = mkdtempSync(join(tmpdir(), "agend-pack-sets-")); dirs.push(dir);
+    const packs = new Map(initial.map(p => [p.id, p] as const));
+    return {
+      packs,
+      store: new PackSetStore({ dir, records: () => ({ packs: [...packs.values()], readable: true }), picture: (id, file) => packs.get(id)?.files[file] ? Buffer.from(`${id}/${file}`) : null }),
+      dir,
+    };
+  }
+  const body = { id: "class-a", name: "Class A", members: [{ pack: "shared", sha: "shared-v1" }, { pack: "mina", sha: "mina-v1" }] };
+
+  it("saves a set that passes its check, in a file the pack store never reads as a pack", () => {
+    const { store, dir } = skins(pack("shared", { "bg.png": 10 }), pack("mina", { "mina-1.png": 10 }));
+    expect(store.put(body)).toMatchObject({ ok: true, set: body });
+    expect(existsSync(join(dir, "pack-sets.json"))).toBe(true);
+    expect(/^[A-Za-z0-9_-]{1,40}$/.test("pack-sets.json")).toBe(false);
+    expect(store.list()).toEqual([{ ...body, ok: true }]);
+  });
+  it("keeps nothing on a refusal at save time", () => {
+    const { store } = skins(pack("shared"));
+    expect(store.put(body)).toMatchObject({ ok: false, error: "missing" });
+    expect(store.put({ ...body, extra: 1 })).toMatchObject({ ok: false, error: "body" });
+    expect(store.put({ ...body, name: "a\u202eb" })).toMatchObject({ ok: false, error: "name" });
+    expect(store.list()).toEqual([]);
+  });
+  it("a member replaced after saving: unavailable at use for that member's files only, and listed as a problem", () => {
+    const { store, packs } = skins(pack("shared", { "bg.png": 10 }), pack("mina", { "mina-1.png": 10 }));
+    store.put(body);
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v2"));
+    expect(store.file("class-a", "mina-1.png")).toMatchObject({ ok: false, error: "unavailable" });
+    expect(store.file("class-a", "bg.png")).toEqual({ ok: true, pack: "shared", bytes: Buffer.from("shared/bg.png") });
+    expect(store.list()[0]).toMatchObject({ ok: false, problem: expect.stringContaining("mina") });
+  });
+  it("a member deleted after saving, an unknown set or name: unavailable", () => {
+    const { store, packs } = skins(pack("shared", { "bg.png": 10 }), pack("mina", { "mina-1.png": 10 }));
+    store.put(body);
+    packs.delete("mina");
+    expect(store.file("class-a", "mina-1.png")).toMatchObject({ error: "unavailable" });
+    expect(store.file("nope", "bg.png")).toMatchObject({ error: "unavailable" });
+    expect(store.file("class-a", "../shared/bg.png")).toMatchObject({ error: "unavailable" });
+  });
+  it("replaces by id, removes, and caps the number of sets", () => {
+    const { store } = skins(pack("shared"));
+    const one = (id: string) => ({ id, name: id, members: [{ pack: "shared", sha: "shared-v1" }] });
+    expect(store.put(one("a"))).toMatchObject({ ok: true });
+    expect(store.put({ ...one("a"), name: "Renamed" })).toMatchObject({ ok: true });
+    expect(store.list().map(s => s.name)).toEqual(["Renamed"]);
+    expect(store.remove("a")).toBe(true);
+    expect(store.remove("a")).toBe(false);
+    for (let i = 0; i < PACK_SET_LIMITS.sets; i++) expect(store.put(one(`s${i}`))).toMatchObject({ ok: true });
+    expect(store.put(one("over"))).toMatchObject({ ok: false, error: "sets" });
+  });
+  it("parsePackSet takes id, name and members of {pack, sha} only", () => {
+    expect(parsePackSet({ id: "x", name: "X", members: [{ pack: "p", sha: "s", path: "../" }] })).toMatchObject({ ok: false, error: "members" });
+    expect(parsePackSet({ id: "x", name: "<b>X</b>", members: [] })).toMatchObject({ ok: false, error: "name" });
+    expect(parsePackSet({ id: "x", name: " X ", members: [] })).toEqual({ id: "x", name: "X", members: [] });
   });
 });
