@@ -119,10 +119,12 @@ describe("M-4127: the room store follows the agent's reported state", () => {
    * the next room GETs wait until `release()`, answered with the state as it was when asked. */
   function fakeClient(agentState: { presence: string; reported?: boolean }) {
     const handlers: any[] = [], held: Array<() => void> = [];
-    let messages: any[] = busy(), holding = false;
+    let messages: any[] = busy(), holding = false, holdOne = false;
     const room = () => ({ id: "r", kind: "direct", name: "Notes", agent: { exposureId: "notes", name: "Notes", owner: { name: "Owner" }, ...agentState } });
     const client = {
-      room: async () => { const answer = { ok: true, room: room(), me: { id: "me" }, members: [] }; return holding ? new Promise((done) => held.push(() => done(answer))) : answer; },
+      room: async () => { const answer = { ok: true, room: room(), me: { id: "me" }, members: [] };
+        if (holdOne) { holdOne = false; return new Promise((done) => held.push(() => done(answer))); }
+        return holding ? new Promise((done) => held.push(() => done(answer))) : answer; },
       roomMessages: async () => ({ ok: true, messages, more: false }),
       roomPins: async () => ({ ok: true, pins: [] }),
       markRoomRead: async () => ({ ok: true }),
@@ -133,7 +135,9 @@ describe("M-4127: the room store follows the agent's reported state", () => {
       set: (next: typeof agentState) => { agentState = next; push("room.changed", { roomId: "r", room: room() }); },
       /** The agent's state changes while the stream is away: no event reaches the page. */
       missed: (next: typeof agentState) => { agentState = next; },
-      hold: () => { holding = true; }, release: () => { holding = false; held.splice(0).forEach((go) => go()); }, held: () => held.length,
+      hold: () => { holding = true; }, holdNext: () => { holdOne = true; }, release: () => { holding = false; held.splice(0).forEach((go) => go()); }, held: () => held.length,
+      /** What the Hub's page holds now (changed while the stream was away: no event reaches the page). */
+      page: (next: any[]) => { messages = next; },
       deliver: () => { messages = messages.map((m) => (m.id === "q" ? ask("q", "delivered") : m)); push("message.updated", { roomId: "r", message: ask("q", "delivered") }); } };
   }
   const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); expect(f()).toBe(true); };
@@ -187,6 +191,64 @@ describe("M-4127: the room store follows the agent's reported state", () => {
     fx.missed({ presence: "idle", reported: true });
     fx.push("reconnected");
     await until(() => hints(store.messages()).length === 0);
+    store.stop?.();
+  });
+
+  it("a reconnect publishes the recovered messages at once, even while its detail read is held (Prism #4776)", async () => {
+    const { createRoomStore } = await load();
+    const fx = fakeClient({ presence: "working", reported: true });
+    const store = createRoomStore("r", { client: fx.client, meId: "me" });
+    await until(() => store.loaded());
+    const missed = { id: "m-missed", roomId: "r", at: 3, author: agent, text: "Missed while away", mentions: [] };
+    fx.page([...busy(), missed]);
+    fx.hold();
+    fx.push("reconnected");
+    await until(() => fx.held() > 0);
+    await until(() => store.messages().some((m: any) => m.text === "Missed while away"));
+    fx.release();
+    store.stop?.();
+  });
+
+  it("my previous question cancelled while I was away: the page drops its working row, and no hint claims it (Prism #4776)", async () => {
+    const { createRoomStore } = await load();
+    const fx = fakeClient({ presence: "working", reported: true });
+    const store = createRoomStore("r", { client: fx.client, meId: "me" });
+    await until(() => store.loaded());
+    expect(hints(store.messages())).toHaveLength(1);
+    // Cancelled; someone else's question is now first, so mine still counts one ahead. The page has no row for "p".
+    fx.page([ask("p", "cancelled"), ask("q", "queued"), row("q", { stage: "queued", ahead: 1 })]);
+    fx.push("reconnected");
+    await until(() => !store.raw().some((m: any) => m.id === "p:answer"));
+    expect(hints(store.messages())).toHaveLength(0);
+    store.stop?.();
+  });
+
+  it("my previous question cancelled on the stream, its working row still held: no hint", async () => {
+    const { createRoomStore } = await load();
+    const fx = fakeClient({ presence: "working", reported: true });
+    const store = createRoomStore("r", { client: fx.client, meId: "me" });
+    await until(() => store.loaded());
+    expect(hints(store.messages())).toHaveLength(1);
+    fx.push("message.updated", { roomId: "r", message: ask("p", "cancelled") });
+    expect(store.raw().some((m: any) => m.id === "p:answer" && m.stage === "working")).toBe(true);   // the row the stream left
+    expect(hints(store.messages())).toHaveLength(0);
+    store.stop?.();
+  });
+
+  it("a reconnect's detail read does not undo a newer detail read applied while it was out", async () => {
+    const { createRoomStore } = await load();
+    const fx = fakeClient({ presence: "idle", reported: true });
+    const store = createRoomStore("r", { client: fx.client, meId: "me" });
+    await until(() => store.loaded());
+    fx.holdNext();
+    fx.push("reconnected");                                                   // its room GET answers idle, later
+    await until(() => fx.held() > 0);
+    fx.missed({ presence: "working", reported: true });
+    fx.push("member.changed", { roomId: "r" });                               // the room read again: working, applied
+    await until(() => hints(store.messages()).length === 1);
+    fx.release();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(hints(store.messages()), "the newer read stands").toHaveLength(1);
     store.stop?.();
   });
 

@@ -167,7 +167,8 @@ export function directDelivery(m, messages) {
 }
 /**
  * M-4127: whether my queued 1:1 question `m` is next after my own previous one, which the agent is answering now: that
- * earlier question of mine has a working answer row (the Hub began its turn), and `m`'s queued row counts exactly one open
+ * earlier question of mine, still with the agent (handed over; not answered, cancelled or failed), has a working answer row
+ * (the Hub began its turn), and `m`'s queued row counts exactly one open
  * question to this agent before it (the count is across askers, so that one is mine).
  */
 function nextAfterMine(m, messages, meId) {
@@ -175,7 +176,9 @@ function nextAfterMine(m, messages, meId) {
   const own = rowOf(m);
   if (!own || own.stage !== "queued" || own.ahead !== 1) return false;
   const at = messages.indexOf(m);
-  return messages.some((p, i) => i < at && p && !p.answerTo && p.author?.kind === "person" && !p.author.via && p.author.id === meId && rowOf(p)?.stage === "working");
+  // The previous question still in the agent's hands (handed over, not answered, cancelled or failed), its turn begun.
+  const active = (p) => (p.receiptStage === "delivered" || p.receiptStage === "consumed") && p.stage !== "not-answered";
+  return messages.some((p, i) => i < at && p && !p.answerTo && p.author?.kind === "person" && !p.author.via && p.author.id === meId && active(p) && rowOf(p)?.stage === "working");
 }
 /** When the server has not yet named failed/blocked, a stored `not-answered` child is failed. */
 function askOf(m, messages) {
@@ -323,6 +326,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
   // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
   let liveTick = 0;
+  // M-4127 (Prism #4776): each change to the room's detail (room.changed: a 1:1 agent's presence; presence.changed; a read
+  // applied). A catch-up's detail read applies only if none came while it was out: that one is newer.
+  let detailTick = 0;
   const rowAt = new Map();
   const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
   // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
@@ -350,12 +356,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
     if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
-  const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
+  const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) { st.detail = d; detailTick++; } else if (!st.detail) st.error = d.code || "failed"; };
   async function refresh() {
     const since = liveTick;
     const [d, page] = await Promise.all([client.room(roomId), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
-    if (d.ok) st.detail = d; else st.error = d.code || "failed";
+    if (d.ok) { st.detail = d; detailTick++; } else st.error = d.code || "failed";
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.error = null;
@@ -372,9 +378,6 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
    * held rows can't be joined to the new ones, so the thread restarts from the newest page (older ones load on scroll).
    */
   let catching = null, catchAgain = false, catchAfterLoad = false;
-  // M-4127 (Prism #4776): each live change to the room's detail (room.changed: a 1:1 agent's presence; presence.changed).
-  // A catch-up's detail read applies only if none came while it was out: the live one is newer.
-  let detailTick = 0;
   function catchUp() {
     // Prism #4670 (1): the stream came back while the first page is still out — that page may predate what was missed.
     if (st.live && !st.loaded) { catchAfterLoad = true; return Promise.resolve(); }
@@ -407,14 +410,18 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
         // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
         // or still being sent: after it.
-        const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x)) : [];
+        // M-4127 (Prism #4776): a held answer-to-come whose question is in the page but which the page no longer has is gone
+        // (the question was answered, cancelled or failed meanwhile): never kept as "working" or "queued".
+        const freshIds = new Set(fresh.map((m) => m.id));
+        const gonePending = (x) => x.answerTo && !x.text && (x.stage === "working" || x.stage === "queued") && freshIds.has(x.answerTo);
+        const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x) && !gonePending(x)) : [];
         const after = st.messages.filter((x) => (!before.has(x.id) || x.id.startsWith("local:")) && !inFresh(x));
         st.messages = [...older, ...merged, ...after];
         // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
         if (!held.size) st.more = more; else if (!joined) st.more = true;
-        const d = await detailRead;
-        if (st.live && d?.ok && detailTick === detailSince) st.detail = d;
         changed();
+        // The detail on its own (Prism #4776): never holds the recovered messages back.
+        void detailRead.then((d) => { if (st.live && d?.ok && detailTick === detailSince) { st.detail = d; detailTick++; changed(); } });
       } while (catchAgain && st.live);
     })().finally(() => { catching = null; });
     return catching;
