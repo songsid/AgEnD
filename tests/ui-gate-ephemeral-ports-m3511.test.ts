@@ -8,8 +8,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { discover } from "../scripts/ci/ui-gate-smokes.mjs";
+import { SMOKES } from "../scripts/ci/keyboard-suite.mjs";
 
-const smokes = discover() as Array<{ file: string; hp: number }>;
+const smokes = [...new Map([
+  ...discover(),
+  ...SMOKES.map(s => ({ ...s, file: `scripts/manual/smoke/${s.file}` })),
+].map(s => [s.file, s])).values()] as Array<{ file: string; hp: number }>;
 const bootCalls = (src: string) => [...src.matchAll(/bootFixture\(\{([^}]*)/g)].map((m) => m[1]!);
 
 describe("every ui-gate smoke boots on ephemeral ports (M-3511)", () => {

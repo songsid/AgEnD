@@ -122,7 +122,7 @@ export class RuntimeTranscriptSource implements TranscriptSource {
         if (before.provider === "codex") {
           // After a gap an orphan end proves no closed turn. Only a subsequent start re-establishes the ledger.
           const orphanEnd = !this.state.turnKnown && entry.type === "event_msg" && ["task_complete", "turn_aborted"].includes(entry.payload?.type);
-          if (!orphanEnd) codexTurnRecord(entry, this.state, events.turns!);
+          if (!orphanEnd) codexTurnRecord(entry, this.state, events.turns!, wasBaseline ? undefined : events.records);
           if (!wasBaseline) codexToolRecord(entry, events);
         } else if (!wasBaseline) {
           const model = parseClaudeModelRecord(entry);

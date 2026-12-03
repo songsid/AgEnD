@@ -16,7 +16,7 @@ export interface RoleDecision {
 export interface RoleEvaluationFacts { readonly subject: RolePersonFacts; readonly target?: RolePersonFacts; /** Owned local T1 roster snapshot, never AD group inference. */ readonly teams?: readonly string[] }
 const knownFacts = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("eligible"), person, observedAt: epoch }),
-  z.strictObject({ kind: z.literal("complete"), person, observedAt: epoch, groups: z.array(uuid).max(256) }),
+  z.strictObject({ kind: z.literal("complete"), person, observedAt: epoch, groups: z.array(uuid).max(256), nestedGroups: z.array(uuid).max(256).optional() }),
   z.strictObject({ kind: z.literal("ineligible"), person, observedAt: epoch, reason: z.enum(["gone", "disabled"]) }),
 ]);
 const same = (a: PersonKey, b: PersonKey) => a.realm === b.realm && a.objectId === b.objectId;
@@ -74,7 +74,9 @@ export function evaluateRolePolicy(input: unknown, subject: PersonKey, permissio
     if (a.subject.kind === "person") { if (!same(a.subject.person, who)) continue; }
     else {
       if (actor.kind !== "complete") { uncertain = true; continue; }
-      if (!actor.groups.includes(a.subject.group.objectId)) continue;
+      const membership = a.subject.includeNested ? actor.nestedGroups : actor.groups;
+      if (!membership) { uncertain = true; continue; }
+      if (!membership.includes(a.subject.group.objectId)) continue;
     }
     if (team && a.scope.kind === "group") {
       if (targetFacts?.kind !== "complete") { uncertain = true; continue; }

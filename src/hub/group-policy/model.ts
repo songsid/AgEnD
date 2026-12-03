@@ -8,7 +8,7 @@ export const GROUP_CAPABILITIES = ["ask_agents", "publish_agents", "pair_fleet"]
 export type GroupCapability = typeof GROUP_CAPABILITIES[number];
 const capabilities = z.array(z.enum(GROUP_CAPABILITIES)).max(3).refine(a => new Set(a).size === a.length);
 const label = z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/);
-const rule = z.strictObject({ group: person, dn: label, allow: capabilities, maxFleets: z.number().int().min(0).max(8) });
+const rule = z.strictObject({ group: person, dn: label, includeNested: z.boolean().optional(), allow: capabilities, maxFleets: z.number().int().min(0).max(8) });
 export const allowedTeamRule = z.strictObject({ teamId: uuid, name: label, allow: capabilities, maxFleets: z.number().int().min(0).max(8) });
 export const allowedPersonRule = z.strictObject({ person, name: label, allow: capabilities, maxFleets: z.number().int().min(0).max(8) });
 const deny = z.strictObject({ person, deny: capabilities });
@@ -53,8 +53,13 @@ export function evaluateGroupPolicy(input: unknown, subject: PersonKey, capabili
   if (facts.kind === "complete" && (facts.groups.length > 256 || facts.groups.some(g => !uuid.safeParse(g).success))) return decision("unknown", "unknown", false);
   if (teams.length > 32 || teams.some(id => !uuid.safeParse(id).success)) return decision("unknown", "unknown", false);
   if (p.denies.some(d => d.person.objectId === who.objectId && d.deny.includes(cap))) return decision("deny", "person-denied", true, [], 0, facts.observedAt);
-  const membership = new Set(facts.kind === "complete" ? facts.groups : []);
-  const matches = p.groups.filter(r => membership.has(r.group.objectId) && r.allow.includes(cap));
+  const relevant = p.groups.filter(rule => rule.allow.includes(cap));
+  const nested = facts.kind === "complete" ? facts.nestedGroups : undefined;
+  if (relevant.some(rule => rule.includeNested) && (!Array.isArray(nested) || nested.length > 256 || nested.some(id => !uuid.safeParse(id).success))) {
+    return decision("unknown", "unknown", false);
+  }
+  const direct = facts.kind === "complete" ? facts.groups : [];
+  const matches = relevant.filter(rule => (rule.includeNested ? nested! : direct).includes(rule.group.objectId));
   const teamSet = new Set(teams), local = [
     ...(p.teams ?? []).filter(r => teamSet.has(r.teamId) && r.allow.includes(cap)),
     ...(p.people ?? []).filter(r => r.person.objectId === who.objectId && r.allow.includes(cap)),

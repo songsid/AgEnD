@@ -3,6 +3,10 @@ import {randomUUID} from "node:crypto";
 import {convertGroupPolicy} from "../src/hub/roles/convert.js";
 import {mergeRoleAllowedList,projectRoleAllowedList} from "../src/hub/roles/allowed-list.js";
 import type {HubGroupPolicy} from "../src/hub/group-policy/model.js";
+import {evaluateRolePolicy} from "../src/hub/roles/evaluate.js";
+import {heldRoleBundle,checkRoleChange} from "../src/hub/roles/delegation.js";
+import {planRoleChange} from "../src/hub/roles/change.js";
+import {parseRolePolicy} from "../src/hub/roles/model.js";
 const root={realm:"corp",objectId:randomUUID()},group={realm:"corp",objectId:randomUUID()};
 function fixture(){const old:HubGroupPolicy={realm:"corp",generation:"g1",revision:3,state:"enabled",groups:[{group,dn:"CN=Members",allow:["ask_agents","pair_fleet"],maxFleets:4}],people:[{person:root,name:"Root",allow:[],maxFleets:0}],denies:[]};return convertGroupPolicy(old,{root,now:100,rolesActive:true});}
 it("round-trips carried rules without changing roles, assignment provenance or role mode",()=>{
@@ -21,4 +25,30 @@ it("refuses collisions with a role assignment the shortcut does not own",()=>{
 it("keeps roles-off and the ever-enabled latch when editing carried person/team rows",()=>{
  const p=fixture();p.rolesActive=false;const next=projectRoleAllowedList(p);next.people=[];const result=mergeRoleAllowedList(p,next,root);expect(result.rolesActive).toBe(false);expect(result.everEnabled).toBe(true);expect(result.assignments).toEqual(p.assignments);
  next.state="never-enabled";expect(()=>mergeRoleAllowedList(p,next,root)).toThrow();
+});
+
+it("carries the nested opt-in through conversion, edits and live checks without extending unrelated role grants", () => {
+ const original = fixture(), draft = projectRoleAllowedList(original), actor = { realm:"corp", objectId:randomUUID() };
+ draft.groups[0]!.includeNested = true;
+ const converted = convertGroupPolicy(draft,{root,now:100,rolesActive:true});
+ const next = mergeRoleAllowedList(original,draft,root);
+ expect(projectRoleAllowedList(converted)).toEqual(draft);
+ expect(projectRoleAllowedList(next)).toEqual(draft);
+ const subject = {kind:"complete" as const,person:actor,groups:[],nestedGroups:[group.objectId],observedAt:100};
+ expect(evaluateRolePolicy(original,actor,"ask_agents",null,{subject},100,root).outcome).toBe("deny");
+ expect(evaluateRolePolicy(next,actor,"ask_agents",null,{subject},100,root).outcome).toBe("allow");
+ const changed = structuredClone(next);
+ changed.assignments[0]!.scope = {kind:"group",group,dn:"CN=Members"};
+ expect(() => parseRolePolicy(changed)).toThrow();
+});
+it("treats switching to nested as a grant increase for a nested administrator", () => {
+ const before = fixture(), draft = projectRoleAllowedList(before);
+ draft.groups[0]!.includeNested = true;
+ const after = mergeRoleAllowedList(before,draft,root);
+ expect(() => planRoleChange(before,after,root,100)).toThrow();
+ const plan = planRoleChange(before,after,root,100,{allowCarriedSelfUse:true});
+ const facts = {kind:"complete" as const,person:root,groups:[],nestedGroups:[group.objectId],observedAt:100};
+ const bundle = heldRoleBundle(before,root,facts,100,root);
+ expect(checkRoleChange(plan,bundle)).toBe("self-target");
+ expect(checkRoleChange(plan,bundle,{allowOwnGroupIncrease:true})).toBe("allow");
 });

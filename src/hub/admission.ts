@@ -50,6 +50,19 @@ export class HubMemberAdmissionAdapter implements HubMemberAdmission {
       this.options.hold(question.identity.messageId, error instanceof HubProtocolError && error.code === "denied" ? "denied" : "unavailable"); throw error;
     }
   }
+  /** Rejection is durable, but never authorizes input. An expired, authentic question can still receive a refusal. */
+  rejectAdmission(question: HubQuestion, stage: "rejected" | "failed"): HubReceipt {
+    const b = this.binding(), identity = question.identity;
+    verifyAsker(identity, question.text, { hubId: b.profile.hub.hubId, issuerKeyId: b.profile.issuerKeyId,
+      issuerPublicKey: createPublicKey(b.profile.hub.issuerPublicKey), fleetId: b.profile.fleetId,
+      owner: b.profile.owner, revocationVersion: b.revocationVersion, now: identity.issuedAt }, question.attachments);
+    // Only the refusal path uses issuance time: the normal admit path still checks the current wall clock.
+    this.options.journal.prepare(question);
+    return this.options.journal.rejectAdmission(question, stage, () => {
+      const live = this.options.binding();
+      return b.current() && live.current() && live.linkEpoch === b.linkEpoch && live.revocationVersion === b.revocationVersion;
+    });
+  }
   async reconcile(input: HubReconcile): Promise<readonly HubReceipt[]> {
     this.binding(); return this.options.journal.reconcile(input.afterReceiptSequence, input.messages);
   }

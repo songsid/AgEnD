@@ -1,0 +1,5 @@
+# The M-3933 literal, as it stands in agy 1.5.20's binary string table (linux-x64 cli_linux_x64.tar.gz,
+# sha512 18f3e9fde2aa605762b1b0950915fa6675ec19c2fbc207119ef20b1e8ff02ff6a85e5c7b... per the maintainer ledger).
+# Its neighbours there are unrelated strings (Go string table), so the live layout is unknown; the synthetic fixtures
+# place it (a) in the footer row and (b) under the error, on a real captured 1.5.20 error screen.
+Press enter to retry your last message, or esc to dismiss

@@ -1,0 +1,62 @@
+{
+  "focused": {
+    "files": 3,
+    "passed": 48
+  },
+  "baseline": {
+    "assertionFailures": 3,
+    "retainedPassing": 45,
+    "prepareCounts": [
+      40,
+      20,
+      20
+    ],
+    "expectedEach": 1
+  },
+  "typesExit": 0,
+  "mutants": [
+    {
+      "mutant": "rows-cached",
+      "control": "M3932 cached reads observe writes",
+      "exit": 1,
+      "assertionRed": true
+    },
+    {
+      "mutant": "bindings-reused",
+      "control": "fresh row results and parameter bindings",
+      "exit": 1,
+      "assertionRed": true
+    },
+    {
+      "mutant": "cross-connection",
+      "control": "the same query on two connections",
+      "exit": 1,
+      "assertionRed": true
+    },
+    {
+      "mutant": "readonly-removed",
+      "control": "never executes a write through the read helper",
+      "exit": 1,
+      "assertionRed": true
+    },
+    {
+      "mutant": "cap-removed",
+      "control": "M3932 retains at most 64",
+      "exit": 1,
+      "assertionRed": true
+    },
+    {
+      "mutant": "overflow-refused",
+      "control": "M3932 retains at most 64",
+      "exit": 1,
+      "assertionRed": true
+    },
+    {
+      "mutant": "teardown-clear-removed",
+      "control": "clears with its owner",
+      "exit": 1,
+      "assertionRed": true
+    }
+  ],
+  "helperRestoredSha256": "a3707f0a77bfd29f04aafb7531d6dde9d7608f3d5d18cfda91c861d5fe6cc8ec"
+}

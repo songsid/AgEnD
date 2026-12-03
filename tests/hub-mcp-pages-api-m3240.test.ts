@@ -43,3 +43,13 @@ it.each(["http://127.0.0.1:43123/callback","https://other-app.example/receive?cl
  const response=await fetch(rig!.base+"/mcp/oauth/authorize?"+query,{redirect:"manual"}),request=new URL(response.headers.get("location")!,rig!.base).searchParams.get("request");
  const view=await rig!.call(w.member,"GET","/hub/v1/mcp/consent?request="+request);expect(view.status).toBe(200);expect(view.json).toMatchObject({name:"Claude Code",redirectOrigin:new URL(redirect).origin});expect(view.json.redirectOrigin).not.toContain("receive");
 });
+it("M-3975: an administrator's pasted list for AI apps resolves; a member is refused; off answers resolved:null",async()=>{
+  const w=await world();
+  (rig!.directory as any).resolveGrantPeople=vi.fn(async(entries:readonly string[])=>({ok:true,rows:entries.map(entry=>({entry,match:"exact",people:[{person:rig!.admin,login:"admin",displayName:"Example Admin"}]}))}));
+  const out=await rig!.call(w.admin,"POST","/hub/v1/admin/ai-apps/resolve",{entries:["admin"]});
+  expect(out.status).toBe(200);expect(out.json).toEqual({resolved:[{entry:"admin",match:"exact",candidates:[{person:rig!.admin,login:"admin",displayName:"Example Admin"}]}]});
+  expect((await rig!.call(w.member,"POST","/hub/v1/admin/ai-apps/resolve",{entries:["admin"]})).status).toBe(403);
+  for(const bad of [{},{entries:[]},{entries:["a"],q:"b"}])expect((await rig!.call(w.admin,"POST","/hub/v1/admin/ai-apps/resolve",bad)).status,JSON.stringify(bad)).toBe(400);
+  (rig!.directory as any).resolveGrantPeople=async()=>({ok:false,reason:"unsupported"});
+  expect((await rig!.call(w.admin,"POST","/hub/v1/admin/ai-apps/resolve",{entries:["admin"]})).json).toEqual({resolved:null,reason:"people-search-off"});
+});

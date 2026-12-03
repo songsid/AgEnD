@@ -100,7 +100,7 @@ describe("/login auth pre-check", () => {
 
     const result = await (fm as any).recoverBackendInstances("codex");
     expect(result).toEqual({ woken: ["codex-paused-live", "codex-paused-marker"], restarted: ["codex-running"], pending: [] });
-    expect(wake).toHaveBeenCalledWith("codex-paused-live", 30_000);
+    expect(wake).toHaveBeenCalledWith("codex-paused-live", 30_000, undefined, { reason: "sign_in" });
     expect(startPersisted).toHaveBeenCalledWith("codex-paused-marker");
     expect(restart).toHaveBeenCalledTimes(1);
     expect(restart).toHaveBeenCalledWith("codex-running");
@@ -194,7 +194,7 @@ describe("/login auth pre-check", () => {
       restarted: ["fleet-kiro", "duplicate-kiro", "classic-running"],
       pending: [],
     });
-    expect(wake).toHaveBeenCalledExactlyOnceWith("classic-paused-live", 30_000);
+    expect(wake).toHaveBeenCalledExactlyOnceWith("classic-paused-live", 30_000, undefined, { reason: "sign_in" });
     expect(startPersisted).toHaveBeenCalledExactlyOnceWith("classic-paused-marker");
     expect(restart.mock.calls.map(([name]) => name)).toEqual([
       "fleet-kiro",

@@ -21,7 +21,7 @@ import type {createHubRoleWriter,RoleWriteCode} from "./writer.js";
 const text=plain(1024),rev=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const impactPerson=z.object({personId:text,name:text.nullable(),login:text.nullable(),capabilities:z.array(z.enum(GROUP_CAPABILITIES)).optional()});
 const resource=z.object({kind:z.enum(["fleet","exposure","asker"]),id:identifier,revision:rev,label:text.nullable(),owner:z.object({name:text.nullable()}).nullable()});
-const impactShape=z.object({losingActions:z.array(impactPerson),losingPublication:z.array(impactPerson),grandfathered:z.array(resource),suspendedOnSave:z.array(resource),adminLosesChat:z.boolean(),held:z.array(impactPerson.extend({reason:z.literal("membership-unknown")})),teamMembers:z.number().int().min(0).optional()});
+const impactShape=z.object({nestedMembership:z.object({gained:z.array(impactPerson),lost:z.array(impactPerson)}).optional(),losingActions:z.array(impactPerson),losingPublication:z.array(impactPerson),grandfathered:z.array(resource),suspendedOnSave:z.array(resource),adminLosesChat:z.boolean(),held:z.array(impactPerson.extend({reason:z.literal("membership-unknown")})),teamMembers:z.number().int().min(0).optional()});
 export function createHubRoleAllowedListControl(options:{
  db:Database.Database;root:PersonKey;directory:HubDirectory;policy:HubGroupPolicyStore;legacy:HubGroupAdminControl;
  management:Pick<HubManagementAuthority,"require">;roleAdmin:RoleAdminControl;writer:ReturnType<typeof createHubRoleWriter>;
@@ -66,6 +66,11 @@ export function createHubRoleAllowedListControl(options:{
   },
   async search(input,incoming){if(!roleMode())return legacy.search?legacy.search(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
    try{const rows=await roleAdmin.search(c,{kind:"group",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,groups:rows.map(r=>({objectId:r.key.objectId,cn:r.name,dn:r.dn!})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
+  },
+  async resolvePeople(input,incoming){if(!roleMode())return legacy.resolvePeople?legacy.resolvePeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
+   try{const out=await roleAdmin.resolve(c,{entries:input.entries});const proof=await admin(c);proof.assertCurrent();
+    return out.resolved===null?{ok:true,...out}:{ok:true,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(r=>({person:r.key,displayName:r.name,login:r.login??r.name}))}))};}
+   catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
   },
   async searchPeople(input,incoming){if(!roleMode())return legacy.searchPeople?legacy.searchPeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
    try{const rows=await roleAdmin.search(c,{kind:"person",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,people:rows.map(r=>({person:r.key,displayName:r.name,login:r.login??r.name})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}

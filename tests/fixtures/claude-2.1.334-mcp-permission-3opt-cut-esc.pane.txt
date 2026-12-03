@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.334
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /scratch/rig-m4101-audits/w/a-much-longer-agent-working-folder/project
+
+
+❯ MCPART go
+
+  Did not run 1 call
+  ⎿  claude-artifacts - Delete this artifact (MCP)(slug: "00000000-0000-4000-8000-000000000001", artifact_title:
+     "Example artifact with a fairly long title for wrapping")
+  ⎿  Interrupted · What should Claude do instead?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

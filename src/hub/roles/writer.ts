@@ -21,7 +21,7 @@ import type { HubRolePolicy } from "./model.js";
 import type { RoleChangePlan } from "./change.js";
 export interface RoleWriteEffects {
   /** Private server inventory/impact preparation; never a browser-supplied callback or effect. */
-  prepare(plan: RoleChangePlan, facts: ReadonlyMap<string, RolePersonFacts>, current: () => void, context?: {readonly actor:PersonKey;readonly requestId:string}): Promise<{
+  prepare(plan: RoleChangePlan, facts: ReadonlyMap<string, RolePersonFacts>, current: () => void, context?: {readonly actor:PersonKey;readonly requestId:string;readonly allowedList?:boolean}): Promise<{
     fingerprint: string; changed: boolean; impact: unknown;
     assertCurrent(): void;
     /** Exact retained-resource consequences, synchronously in the policy transaction. */
@@ -31,7 +31,7 @@ export interface RoleWriteEffects {
     assertCommitted(): void;
   }>;
   /** Full inventory binds preview; ordinary excludes only this plan's exact lifecycle consequences. */
-  snapshot(policies?:readonly HubRolePolicy[]): { fingerprint: string; ordinaryFingerprint: string; people: readonly PersonKey[] };
+  snapshot(policies?:readonly HubRolePolicy[]): { fingerprint: string; ordinaryFingerprint: string; people: readonly PersonKey[]; nestedAskGroupIds?: readonly string[] };
 }
 export interface RoleWriterOptions {
   db: Database.Database; hubId: string; realm: string; generation: string; root: PersonKey;
@@ -119,7 +119,7 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
   };
   const snapshot = (policies?:readonly HubRolePolicy[]) => {
     const s = effects.snapshot(policies); if (!s || typeof s.fingerprint !== "string" || s.fingerprint.length > 1024 || typeof s.ordinaryFingerprint !== "string" || s.ordinaryFingerprint.length > 1024 || !Array.isArray(s.people) || s.people.length > 256) throw new Refusal("unknown");
-    return { fingerprint: s.fingerprint, ordinaryFingerprint: s.ordinaryFingerprint, people: s.people.map(p => validated(person, p)) };
+    return { fingerprint: s.fingerprint, ordinaryFingerprint: s.ordinaryFingerprint, people: s.people.map(p => validated(person, p)), nestedAskGroupIds: s.nestedAskGroupIds ?? [] };
   };
   const rootId = `root-self:${root.objectId}`;
   const rootMarker = () => db.prepare("SELECT * FROM hub_role_root_self WHERE person=?").get(personKeyString(root));
@@ -134,8 +134,9 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
     if (db.inTransaction) throw new Refusal("invalid");
     const before = read(), authEpoch = version(), started = now(), elapsedStart = elapsed();
     const policyImages=[before.policy,input];
-    // Preserve the configured root’s pre-roles Group permissions behaviour, not ordinary role edits.
-    const rootAllowedList=operation==="allowed-list"&&same(actor.person,root);
+    const configuredAdmin = same(actor.person, root);
+    const rootAllowedList = operation === "allowed-list" && configuredAdmin;
+    const delegation = { allowOwnGroupIncrease: rootAllowedList, allowOwnRoleEdit: operation === "ordinary" && configuredAdmin };
     let inventory: ReturnType<typeof snapshot> | null = null;
     const assertBudget = () => { const at = elapsed(); if (now() < started || at < elapsedStart || at >= elapsedStart + 20_000) throw new Refusal("expired"); };
     const assertBefore = () => {
@@ -162,14 +163,20 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
             const fact=facts.get(personKeyString(row.person));if(fact?.kind==="ineligible")throw new Refusal("denied");if(fact?.kind==="unknown")throw new Refusal("unknown");
           }
         }
-        const answer = checkRoleChange(plan, bundle, {allowOwnGroupIncrease:rootAllowedList}); if (answer !== "allow") throw new Refusal(answer);
+        const answer = checkRoleChange(plan, bundle, delegation); if (answer !== "allow") throw new Refusal(answer);
       }
     };
+    let nestedIds = [...new Set(policyImages.flatMap(p => p.assignments.flatMap(a =>
+      a.subject.kind === "group" && a.subject.includeNested ? [a.subject.group.objectId] : [])))];
     const facts = new Map<string, RolePersonFacts>();
     const observe = async (who: PersonKey) => {
       assertBefore(); const began = now();
       const f = await reads.withDirectoryRead(actor.person, async () => {
-        if (readGroups) return snapshotRolePersonFacts(await readGroups(Object.freeze({ ...who })), who, now());
+        if (readGroups) {
+          const key = Object.freeze({ ...who });
+          const fresh = nestedIds.length ? await readGroups(key, nestedIds) : await readGroups(key);
+          return snapshotRolePersonFacts(fresh, who, now());
+        }
         const e = await eligibility(Object.freeze({ ...who }));
         return e.eligible && same(e.person.key, who) ? { kind: "eligible" as const, person: who, observedAt: now() } : e.eligible === false && e.reason !== "unavailable" ? { kind: "ineligible" as const, person: who, reason: e.reason, observedAt: now() } : null;
       });
@@ -178,7 +185,14 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
     // A person without delegation authority must not trigger inventory/other-person directory scans.
     await observe(actor.person);
     authorize(heldRoleBundle(before.policy, actor.person, facts.get(personKeyString(actor.person))!, now(), root));
-    inventory = snapshot(policyImages); const people = new Map<string, PersonKey>();
+    inventory = snapshot(policyImages);
+    // Inventory is available only after authorizing the requester. Repeat their read if an owner grant
+    // asks for another membership proof; every person's impact then uses the same set of target GUIDs.
+    if (inventory.nestedAskGroupIds.some(id => !nestedIds.includes(id))) {
+      nestedIds = [...new Set([...nestedIds, ...inventory.nestedAskGroupIds])];
+      await observe(actor.person);
+    }
+    const people = new Map<string, PersonKey>();
     for (const p of [actor.person, root, ...inventory.people,...(before.policy.people??[]).map(r=>r.person),...(input.people??[]).map(r=>r.person), ...before.policy.assignments.flatMap(a => a.subject.kind === "person" ? [a.subject.person] : []), ...input.assignments.flatMap(a => a.subject.kind === "person" ? [a.subject.person] : [])]) people.set(personKeyString(p), p);
     if (people.size > 256) throw new Refusal("unknown");
     for (const [id, who] of [...people].sort(([a], [b]) => a.localeCompare(b))) if (!facts.has(id)) await observe(who);
@@ -202,7 +216,7 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
     plan = planRoleChange(before.policy, input, actor.person, now(),{allowCarriedSelfUse:operation==="allowed-list"});
     const finalBundle = heldRoleBundle(before.policy, actor.person, facts.get(personKeyString(actor.person))!, now(), root);
     authorize(finalBundle);
-    const value = await effects.prepare(plan, new Map([...facts].map(([id, fact]) => [id, structuredClone(fact)])), assertBefore, Object.freeze({actor:Object.freeze({...actor.person}),requestId:ctx.requestId})); assertBefore();
+    const value = await effects.prepare(plan, new Map([...facts].map(([id, fact]) => [id, structuredClone(fact)])), assertBefore, Object.freeze({actor:Object.freeze({...actor.person}),requestId:ctx.requestId,...(operation==="allowed-list"?{allowedList:true}:{})})); assertBefore();
     if (typeof value.fingerprint !== "string" || value.fingerprint.length > 1024 || typeof value.changed !== "boolean") throw new Refusal("unknown");
     const impact = structuredClone(value.impact), serializedImpact = json(impact);
     if (typeof serializedImpact !== "string" || Buffer.byteLength(serializedImpact,"utf8") > 256 * 1024) throw new Refusal("unknown");
@@ -211,14 +225,14 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
     sync(prepared.assertCurrent());
     await authenticate(ctx, actor); assertBefore();
     plan = planRoleChange(before.policy, input, actor.person, now(),{allowCarriedSelfUse:operation==="allowed-list"});
-    const semanticFacts = json([...facts].map(([id, f]) => [id, f.kind === "complete" ? { kind: f.kind, person: f.person, groups: [...f.groups].sort() } : f.kind === "unknown" ? { kind: f.kind } : { kind: f.kind, person: f.person }]));
+    const semanticFacts = json([...facts].map(([id, f]) => [id, f.kind === "complete" ? { kind: f.kind, person: f.person, groups: [...f.groups].sort(), ...(f.nestedGroups ? { nestedGroups: [...f.nestedGroups].sort() } : {}) } : f.kind === "unknown" ? { kind: f.kind } : { kind: f.kind, person: f.person }]));
     const recipients = [...people].filter(([id, who]) => [before.policy, plan.next].some(p => heldRoleBundle(p, who, facts.get(id)!, now(), root).administrator && facts.get(id)!.kind !== "ineligible" && facts.get(id)!.kind !== "unknown")).map(([id]) => id).sort();
     const assertAuthority = () => {
       if (mayReduceAdministrators(plan) && !hasCurrentAdministrator(plan.next, people.values(), facts, root, now())) throw new Refusal("last-administrator");
       const bundle = heldRoleBundle(before.policy, actor.person, facts.get(personKeyString(actor.person))!, now(), root);
       if (operation === "root-self") {
         if (!same(actor.person, root) || bundle.kind !== "known" || !bundle.administrator) throw new Refusal("denied");
-      } else { const answer = checkRoleChange(plan, bundle, {allowOwnGroupIncrease:rootAllowedList}); if (answer !== "allow") throw new Refusal(answer); }
+      } else { const answer = checkRoleChange(plan, bundle, delegation); if (answer !== "allow") throw new Refusal(answer); }
     };
     assertAuthority();
     const review=roleReview(plan,people.values(),facts,root,now());

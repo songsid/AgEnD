@@ -97,6 +97,13 @@ function agyPrompt(pane: string): SignInPrompt {
 const SCREEN_READERS: Partial<Record<StructuredBackend, (pane: string) => SignInPrompt>> = { antigravity: agyPrompt };
 /** The CLIs that have one (the completeness test checks they are exactly the registry's `screen: "own"`). */
 export const OWN_SCREEN_READER_IDS: readonly string[] = Object.freeze(Object.keys(SCREEN_READERS));
+/**
+ * M-4057: `claude setup-token` (2.1.331 through at least 2.1.333) asks for the code in a boxed input, not `auth login`'s one-line
+ * `Paste code here if prompted >`. Its label is drawn with cursor moves, so the escape-stripped stream the setup-token transport
+ * reads has no spaces in it ("Pastecodehereifprompted"); the box follows and ends the screen. Typed text inside the box still
+ * matches: whether the code was already sent is the session's own state (one code per run).
+ */
+const CLAUDE_BOXED_CODE_FIELD = /(?:^|\n)[ \t]*Paste[ \t]*code[ \t]*here[ \t]*if[ \t]*prompted[ \t]*\n[ \t]*╭─+╮[ \t]*\n[ \t]*│[^\n]*│[ \t]*\n[ \t]*╰─+╯\s*$/;
 /** Plain joined pane only, bounded; raw output never becomes a browser view or an error. */
 export function structuredSignInPrompt(backend: StructuredBackend, input: string): SignInPrompt {
   if (Buffer.byteLength(input, "utf8") > MAX_PANE || /\x1b|\x00/.test(input)) return { phase: "failed", reason: "unsupported_prompt" };
@@ -119,7 +126,7 @@ export function structuredSignInPrompt(backend: StructuredBackend, input: string
   }
   const hint = extractLoginHint(pane, flow);
   const url = hint.url && linkableLoginUrl(backend, hint.url) && hint.url.length <= MAX_VALUE ? hint.url : null;
-  if (backend === "claude-code" && /(?:^|\n)\s*Paste code here if prompted >\s*$/.test(pane)) return { phase: "code", url };
+  if (backend === "claude-code" && (/(?:^|\n)\s*Paste code here if prompted >\s*$/.test(pane) || CLAUDE_BOXED_CODE_FIELD.test(pane))) return { phase: "code", url };
   if (url && (backend !== "codex" || hint.code)) return { phase: "authorization", url, code: hint.code };
   // Unknown interactive screens are not answered. The session gives partial
   // redraws a short grace, then offers the explicit console fallback.

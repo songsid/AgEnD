@@ -85,9 +85,9 @@ describe("1. every route the dashboard calls is on the public link's list, or na
   });
   it("the admin routes this audit settled, with their real methods and shapes", () => {
     const H = "0123456789abcdef0123456789abcdef";
-    for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/settings/instances/dev/pause"],
+    for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/hub/member/sharing-policy-notice"], ["POST", "/api/settings/instances/dev/pause"],
       ["POST", "/api/settings/connections/main/secret/verify"], ["POST", "/api/settings/connections/main/binding/apply"], ["POST", "/ui/devices/lookup"], ["POST", "/ui/themes/dev/reset"],
-      ["GET", "/ui/js/fleet-route-worker.js"], ["PUT", "/ui/offices"], ["PUT", "/ui/office-style"], ["POST", "/ui/schedules"], ["POST", "/ui/teams"], ["POST", "/ui/needs/hub-retry"], ["POST", "/ui/needs/hub-close"],
+      ["GET", "/ui/js/fleet-route-worker.js"], ["PUT", "/ui/offices"], ["PUT", "/ui/office-style"], ["POST", "/ui/schedules"], ["POST", "/ui/teams"], ["POST", "/ui/needs/hub-retry"], ["POST", "/ui/needs/hub-close"], ["POST", "/ui/needs/hub-policy"],
       ["GET", "/ui/api/contact-authorizations"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
     }
@@ -117,7 +117,8 @@ describe("2. Needs you's Try again on held Hub work over the link", () => {
       handleWebRequest(req as never, res as never, new URL(path, origin), { webToken: TOKEN, webSessions: sessions, fleetConfig: { defaults: {}, instances: {} },
         logger: { debug() {}, info() {}, warn() {}, error() {} }, getUiStatus: () => ({ instances: [] }), listWebPrompts: () => [], needsYouItems: () => [], retryHubHeld: retry, closeHubHeld: retry,
         contactActor: (request: unknown, address: URL) => FleetManager.prototype.contactActor.call({ webToken: TOKEN, webSessions: sessions,
-          adapters: new Map([["demo-bot", { type: "discord" }]]), webAuthority: () => ({ authority: opts.verified === false
+          adapters: new Map([["demo-bot", { type: "discord" }]]), contactPersonLabel: (_adapterId: string, userId: string) => userId,   // M-3864 R7: no web profile here: the id
+          webAuthority: () => ({ authority: opts.verified === false
             ? { kind: "none", actor: null, authority_epoch: 0 }
             : { kind: "web-verified", actor: { adapter_id: "demo-bot", user_id: "demo-admin" }, authority_epoch: 0 } }) } as never, request as never, address) } as never);
       req.emit("data", Buffer.from(JSON.stringify({ id: "hub:hold:1" }))); req.emit("end");

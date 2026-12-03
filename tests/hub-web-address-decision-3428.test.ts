@@ -8,6 +8,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensurePrivateDirectory } from "../src/hub/private-files.js";
 import { createHubWebAddressDecision, HUB_WEB_ADDRESS_MIGRATION, type HubWebAddressOperation } from "../src/hub/settings-web-address-decision.js";
+import { clearHubReadStatements } from "../src/hub/read-statement.js";
 const homes: string[] = [];
 const dbs: Database.Database[] = [];
 afterEach(() => {
@@ -57,6 +58,27 @@ function rig() {
     return { db, home, decision, audit, request, clock, records, addJoin, addOffer };
 }
 describe("#3428 authoritative web-address SQL", () => {
+    it("M3932 prepares the operation read once while observing changed operation bytes", () => {
+        const r = rig(), op = r.request(); r.decision.commit(op, () => true);
+        clearHubReadStatements(r.db);
+        const prepare = vi.spyOn(r.db, "prepare");
+        try {
+            for (let i = 0; i < 20; i++) expect(r.decision.head()).toEqual({ operationId: op.id, revision: 1 });
+            expect(prepare.mock.calls.filter(([sql]) => sql === "SELECT body FROM hub_web_address_operations WHERE id=?")).toHaveLength(1);
+            r.db.prepare("UPDATE hub_web_address_operations SET body=? WHERE id=?").run(JSON.stringify({ ...op, revision: 9 }), op.id);
+            expect(() => r.decision.head()).toThrow();
+        } finally { prepare.mockRestore(); clearHubReadStatements(r.db); }
+    });
+    it("M3932 prepares the TLS selector once while reading the current selector", () => {
+        const r = rig(); clearHubReadStatements(r.db);
+        const prepare = vi.spyOn(r.db, "prepare");
+        try {
+            for (let i = 0; i < 20; i++) expect(r.decision.inspect().selector.revision).toBe(1);
+            expect(prepare.mock.calls.filter(([sql]) => sql === "SELECT hub_id,revision,material_id,material_digest FROM hub_browser_tls WHERE singleton=1")).toHaveLength(1);
+            r.db.prepare("UPDATE hub_browser_tls SET hub_id='different-hub'").run();
+            expect(() => r.decision.inspect()).toThrow();
+        } finally { prepare.mockRestore(); clearHubReadStatements(r.db); }
+    });
     it.each(["legacy", "s1"] as const)("retires %s pending records without replaying a reconnect", format => {
         const r = rig(), pending = r.addJoin("pending"), supersedesFleetId = format === "s1" ? randomUUID() : null;
         const raw: Partial<JoinRecord> = { ...pending, reason: format === "s1" ? "offer-pending" : null, supersedesFleetId };
@@ -190,4 +212,24 @@ describe("#3428 authoritative web-address SQL", () => {
         expect(() => r.decision.inspect()).toThrow();
         expect(first.selector.materialId).toBeNull();
     });
+});
+
+it("M3932 slice2 web head skips only repeated pure decode", async () => {
+  const r = rig(), op = r.request(); r.decision.commit(op, () => true);
+  const raw = (r.db.prepare("SELECT body FROM hub_web_address_operations WHERE id=?").get(op.id) as {body:string}).body;
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    for (let i=0;i<5;i++) expect(r.decision.head()).toEqual({operationId:op.id,revision:op.revision});
+    expect(parse.mock.calls.filter(([value]) => value === raw)).toHaveLength(1);
+    const changed=JSON.parse(raw); changed.revision++;
+    r.db.prepare("UPDATE hub_web_address_operations SET body=? WHERE id=?").run(JSON.stringify(changed),op.id);
+    expect(() => r.decision.head()).toThrow();
+  } finally { parse.mockRestore(); }
+});
+it("M3932 slice2 web close clears the scalar slot and owning lookup is isolated", async () => {
+  const r=rig(),op=r.request(); r.decision.commit(op,()=>true); const raw=(r.db.prepare("SELECT body FROM hub_web_address_operations WHERE id=?").get(op.id) as {body:string}).body;
+  const first=r.decision.head();expect(Object.isFrozen(first)).toBe(true);
+  expect(() => { (first as {revision:number}).revision=999; }).toThrow();
+  const owning=r.decision.lookup(op.id)!;owning.revision=999;expect(r.decision.head().revision).toBe(op.revision);
+  const parse=vi.spyOn(JSON,"parse");try{r.decision.close();r.decision.head();expect(parse.mock.calls.filter(([v])=>v===raw)).toHaveLength(1);}finally{parse.mockRestore();}
 });

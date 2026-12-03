@@ -698,8 +698,9 @@ describe("P2: default and in-use protection holds until the rename (accounts.rem
   it("the profile is reserved for the whole operation: tasks and terminals that would start under it are told to wait", async () => {
     const hold = holdInspect(1); const f = fixture({ ownership: { inspect: hold.inspect } }); f.on(); owned(f);
     const request = ask(f, "accounts.remove", { cli: "claude-code", profile: "work", actor }).catch((e: Error) => e); await vi.waitFor(() => expect(hold.calls()).toBe(1));
-    expect(f.accounts.profileReserved("work")).toBe(true); expect(f.accounts.profileReserved("WORK")).toBe(true); expect(f.accounts.profileReserved("home")).toBe(false);
-    hold.gate.resolve(); await request; expect(f.accounts.profileReserved("work")).toBe(false);
+    expect(f.accounts.profileReserved("claude-code", "work")).toBe(true); expect(f.accounts.profileReserved("claude-code", "WORK")).toBe(true); expect(f.accounts.profileReserved("claude-code", "home")).toBe(false);
+    expect(f.accounts.profileReserved("antigravity", "work")).toBe(false);
+    hold.gate.resolve(); await request; expect(f.accounts.profileReserved("claude-code", "work")).toBe(false);
   });
 });
 
@@ -744,11 +745,11 @@ describe("P2: a process that was told to stop is not assumed gone", () => {
     f.runLogout.mockImplementation(async () => { if (first) { first = false; throw new ProcessNotConfirmedEnded(ended.promise); } return 0; });
     const report = vi.fn(); const g = fixture({ report }); g.on(); owned(g); let gFirst = true; g.runLogout.mockImplementation(async () => { if (gFirst) { gFirst = false; throw new ProcessNotConfirmedEnded(ended.promise); } g.setAnswer({ loggedIn: false }); return 0; });
     await expect(ask(g, "accounts.signout", { cli: "claude-code", profile: "work", actor })).rejects.toThrow(/could not be confirmed ended/);
-    expect(g.accounts.profileReserved("work")).toBe(true); expect(g.accounts.idle()).toBe(false); expect(report).toHaveBeenCalledTimes(1);
+    expect(g.accounts.profileReserved("claude-code", "work")).toBe(true); expect(g.accounts.idle()).toBe(false); expect(report).toHaveBeenCalledTimes(1);
     expect(readdirSync(join(g.root, "claude-code")).some(name => /^\.working-[a-f0-9]{16}$/.test(name))).toBe(true);
     g.tick(6000); await expect(ask(g, "accounts.signout", { cli: "claude-code", profile: "work", actor })).rejects.toThrow(/Another operation on "work"/);
     await expect(ask(g, "accounts.remove", { cli: "claude-code", profile: "work", actor })).rejects.toThrow(/Another operation/);
-    ended.resolve(); await vi.waitFor(() => expect(g.accounts.profileReserved("work")).toBe(false));
+    ended.resolve(); await vi.waitFor(() => expect(g.accounts.profileReserved("claude-code", "work")).toBe(false));
     expect(readdirSync(join(g.root, "claude-code"))).toEqual(["work"]); expect(g.accounts.idle()).toBe(true);        // the name is back once the process has ended
     g.tick(6000); await expect(ask(g, "accounts.signout", { cli: "claude-code", profile: "work", actor })).resolves.toEqual({ loggedIn: false });
     void f;

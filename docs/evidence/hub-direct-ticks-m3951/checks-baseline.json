@@ -1,0 +1,152 @@
+{
+  "source": "ce1ecddd7575d81764b2667db9eb65aac4f34a24",
+  "baseline": true,
+  "cases": [
+    {
+      "tag": "desk-light-en",
+      "steps": {
+        "sending": {
+          "mark": null,
+          "box": "Can you summarise yesterday's release notes in three lines?",
+          "drawn": false
+        },
+        "queued": {
+          "mark": null
+        },
+        "delivered": {
+          "mark": null
+        },
+        "working": {
+          "mark": null,
+          "workBar": true,
+          "ms": 3408
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "desk-dark-zh-TW",
+      "steps": {
+        "sending": {
+          "mark": null,
+          "box": "Can you summarise yesterday's release notes in three lines?",
+          "drawn": false
+        },
+        "queued": {
+          "mark": null
+        },
+        "delivered": {
+          "mark": null
+        },
+        "working": {
+          "mark": null,
+          "workBar": true,
+          "ms": 3316
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 260,
+          "right": 0
+        },
+        "composer": {
+          "left": 429,
+          "right": 169
+        },
+        "input": {
+          "left": 437,
+          "right": 217
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "phone-light-zh-TW",
+      "steps": {
+        "sending": {
+          "mark": null,
+          "box": "Can you summarise yesterday's release notes in three lines?",
+          "drawn": false
+        },
+        "queued": {
+          "mark": null
+        },
+        "delivered": {
+          "mark": null
+        },
+        "working": {
+          "mark": null,
+          "workBar": true,
+          "ms": 3176
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
+        }
+      },
+      "ok": true
+    },
+    {
+      "tag": "phone-dark-en",
+      "steps": {
+        "sending": {
+          "mark": null,
+          "box": "Can you summarise yesterday's release notes in three lines?",
+          "drawn": false
+        },
+        "queued": {
+          "mark": null
+        },
+        "delivered": {
+          "mark": null
+        },
+        "working": {
+          "mark": null,
+          "workBar": true,
+          "ms": 3222
+        }
+      },
+      "gutter": {
+        "dock": {
+          "left": 0,
+          "right": 0
+        },
+        "composer": {
+          "left": 9,
+          "right": 9
+        },
+        "input": {
+          "left": 17,
+          "right": 65
+        }
+      },
+      "ok": true
+    }
+  ],
+  "pageErrors": [],
+  "foreign": []
+}
