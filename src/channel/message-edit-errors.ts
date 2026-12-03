@@ -21,3 +21,16 @@ export function isMessageEditLoss(err: unknown): boolean {
     && ((err.status === 404 && [10003, 10008].includes(err.code))
       || (err.status === 403 && [50001, 50013].includes(err.code)));
 }
+
+/**
+ * M-4120: a strict reply (`SendOpts.replyStrict`) was refused because the message it replies to is gone (deleted on the
+ * platform). Nothing was sent. Only a definite refusal naming the reply target is this; a network error stays itself.
+ */
+export class ReplyTargetGoneError extends Error {
+  readonly replyTo: string;
+  constructor(replyTo: string, detail: string) {
+    super(`reply target ${replyTo} is gone: ${detail}`);
+    this.name = "ReplyTargetGoneError";
+    this.replyTo = replyTo;
+  }
+}

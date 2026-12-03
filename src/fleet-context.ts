@@ -134,7 +134,7 @@ export interface FleetContext {
   refreshUpdateOffer?(opts?: { forRun?: boolean }): Promise<void>;
   /** M-3967: bare `/update`: the update card with its buttons, posted where it was typed. Null when posted; else the words to reply. */
   /** M-3967: null = the card was posted here; words = the answer; `kept` (M-4120) = the current card is already here (its message id). */
-  showUpdateCard?(here: { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string }): Promise<string | null | { kept: string }>;
+  showUpdateCard?(here: { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string; replace?: boolean }): Promise<string | null | { kept: string }>;
   /** A pin refuses the immediate path. Null means it may launch. */
   refuseImmediateUpdate?(): string | null;
   /** `/update now` claimed the machine. The card shows updating; the launch is the caller's. */

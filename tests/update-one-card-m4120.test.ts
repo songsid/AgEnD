@@ -21,6 +21,7 @@ vi.mock("node:child_process", async importOriginal => {
 const { FleetManager } = await import("../src/fleet-manager.js");
 const { TopicCommands } = await import("../src/topic-commands.js");
 const { setLocale } = await import("../src/locale.js");
+const { ReplyTargetGoneError } = await import("../src/channel/message-edit-errors.js");
 
 const dirs: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }); });
@@ -41,6 +42,8 @@ async function generalWithCard(platform: "telegram" | "discord") {
   fm.hubRecommendationRead = () => null;
   const log: Array<Record<string, unknown>> = [];
   let n = 0;
+  /** Messages deleted on the platform (a person removed the card). */
+  const deleted = new Set<string>();
   const adapter = {
     id: adapterId, type: platform,
     notifyAlert: vi.fn(async (chat: string, alert: any, opts?: { threadId?: string }) => {
@@ -48,7 +51,9 @@ async function generalWithCard(platform: "telegram" | "discord") {
       log.push({ op: "post-card", chat, thread: opts?.threadId, messageId, text: alert.message.split("\n")[0], buttons: (alert.choices ?? []).map((c: any) => c.label) });
       return { chatId: chat, threadId: opts?.threadId ?? threadId, messageId };
     }),
-    sendText: vi.fn(async (chat: string, text: string, opts?: { threadId?: string; replyTo?: string }) => {
+    sendText: vi.fn(async (chat: string, text: string, opts?: { threadId?: string; replyTo?: string; replyStrict?: boolean }) => {
+      // Prism #4769 (1): a card deleted on the platform refuses a strict reply to it, as Telegram and Discord do.
+      if (opts?.replyStrict && opts.replyTo && deleted.has(opts.replyTo)) throw new ReplyTargetGoneError(opts.replyTo, "message to be replied not found");
       log.push({ op: "send-text", chat, thread: opts?.threadId, replyTo: opts?.replyTo, text }); return { chatId: chat, threadId: opts?.threadId, messageId: `t${++n}` };
     }),
     editMessage: vi.fn(async (chat: string, messageId: string, text: string) => { log.push({ op: "edit", chat, messageId, text }); }),
@@ -74,7 +79,7 @@ async function generalWithCard(platform: "telegram" | "discord") {
   await vi.waitFor(() => { expect(fm.readUpdateChatCard()?.messageId).toBe("card1"); expect(fm.updateChatCardBusy).toBe(false); });
   log.length = 0;   // what follows is the /update's own
   const stop = () => { try { fm.updateCard?.close(); } catch { /* closed */ } fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); (fm.healthServer as Server | undefined)?.close(); };
-  return { fm, adapter, adapterId, chatId, threadId, log, stop };
+  return { fm, adapter, adapterId, chatId, threadId, log, stop, deleted };
 }
 /** With M4120_LOG=<file>, each case's messages are appended there (the repro listing for a given checkout). */
 const report = (name: string, log: unknown[]) => { if (process.env.M4120_LOG) appendFileSync(process.env.M4120_LOG, `M4120 ${name} ${JSON.stringify(log)}\n`); };
@@ -150,6 +155,87 @@ describe("M-4120: /update in General leaves exactly one update card", () => {
       await new TopicCommands(g.fm).handleGeneralCommand({ text: "/update", chatId: g.chatId, threadId: g.threadId, messageId: "u1", userId: "1", adapterId: g.adapterId, username: "op", timestamp: new Date() } as any);
       await vi.waitFor(() => expect(g.log.filter(e => e.op === "post-card")).toHaveLength(1));
       expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: "card2" });
+    } finally { g.stop(); }
+  });
+
+  // Prism #4769 (2): the same version and state can say something else (a picked time, who it waits for).
+  it("not kept: the same version and state with another picked time: the card with the new time is posted", async () => {
+    const g = await generalWithCard("telegram");
+    try {
+      const base = g.fm.updateOfferView();
+      const T1 = Date.UTC(2026, 11, 3, 14, 0), T2 = Date.UTC(2026, 11, 3, 18, 30);
+      let at = T1;
+      vi.spyOn(g.fm, "updateOfferView").mockImplementation(() => ({ ...base, state: "scheduled", scheduledAt: at }));
+      // The picked time's card (from the web, say), in General.
+      await g.fm.syncUpdateChatCard();
+      await vi.waitFor(() => expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: "card2", state: "scheduled" }));
+      const shownAt = String(g.log.find(e => e.op === "post-card")?.text);
+      const typed = () => new TopicCommands(g.fm).handleGeneralCommand({ text: "/update", chatId: g.chatId, threadId: g.threadId, messageId: "u1", userId: "1", adapterId: g.adapterId, username: "op", timestamp: new Date() } as any);
+      // Control: the same time: kept, a pointer only.
+      g.log.length = 0;
+      await typed();
+      expect(g.log).toEqual([expect.objectContaining({ op: "send-text", replyTo: "card2" })]);
+      // Another time was picked (same version, same state): the card says the old time, so it is not kept.
+      at = T2;
+      g.log.length = 0;
+      await typed();
+      await vi.waitFor(() => expect(g.log.filter(e => e.op === "post-card")).toHaveLength(1));
+      report("telegram:/update after a new time", g.log);
+      const posted = g.log.find(e => e.op === "post-card");
+      expect(posted?.text).not.toBe(shownAt);
+      expect(g.log.filter(e => e.op === "send-text")).toEqual([]);
+      expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: posted?.messageId, state: "scheduled" });
+    } finally { g.stop(); }
+  });
+
+  it("not kept: a record from before this fix (no text) posts the current card once", async () => {
+    const g = await generalWithCard("telegram");
+    try {
+      const { text: _text, ...old } = g.fm.readUpdateChatCard();
+      g.fm.writeUpdateChatCard(old);
+      await new TopicCommands(g.fm).handleGeneralCommand({ text: "/update", chatId: g.chatId, threadId: g.threadId, messageId: "u1", userId: "1", adapterId: g.adapterId, username: "op", timestamp: new Date() } as any);
+      await vi.waitFor(() => expect(g.log.filter(e => e.op === "post-card")).toHaveLength(1));
+      expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: "card2", text: expect.stringContaining("2.3.5-beta.3") });
+    } finally { g.stop(); }
+  });
+
+  // Prism #4769 (1): a card deleted on the platform keeps its live buttons in memory: /update must not point at it.
+  it("Telegram: the card was deleted: the strict reply is refused and the card is posted again, with no pointer", async () => {
+    const g = await generalWithCard("telegram");
+    try {
+      g.deleted.add("card1");
+      const oldNonce = g.fm.readUpdateChatCard().nonce;
+      await new TopicCommands(g.fm).handleGeneralCommand({ text: "/update", chatId: g.chatId, threadId: g.threadId, messageId: "u1", userId: "1", adapterId: g.adapterId, username: "op", timestamp: new Date() } as any);
+      await vi.waitFor(() => expect(g.log.filter(e => e.op === "post-card")).toHaveLength(1));
+      report("telegram:/update deleted card", g.log);
+      expect(g.log.filter(e => e.op === "post-card")).toEqual([expect.objectContaining({ chat: "-100", thread: "7", messageId: "card2" })]);
+      expect(g.log.filter(e => e.op === "send-text")).toEqual([]);
+      // Nothing edits the deleted card (a failed edit would post its words as a new message); its buttons are retired.
+      expect(g.log.filter(e => /retire|edit/.test(String(e.op)))).toEqual([]);
+      expect(g.fm.pendingNonceButtons.has(oldNonce)).toBe(false);
+      expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: "card2", state: "offered" });
+    } finally { g.stop(); }
+  });
+
+  it.each([[true, "replaced"], [null, "kept (not known)"], [false, "kept (found)"]] as const)("Discord: the card lookup says gone=%s: %s", async (gone, _what) => {
+    const g = await generalWithCard("discord");
+    try {
+      const messageGone = vi.fn(async () => gone);
+      (g.adapter as any).messageGone = messageGone;
+      const respond = vi.fn(async (text: string) => { g.log.push({ op: "slash-reply", text }); return "r1"; });
+      const respondButtons = vi.fn(async (text: string, choices: any[]) => { g.log.push({ op: "post-card", via: "slash-reply", text: text.split("\n")[0], buttons: choices.map(c => c.label) }); return "r1"; });
+      await g.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, channelName: "general", userId: "1", respond, respondButtons }, g.adapterId);
+      report(`discord:/update gone=${gone}`, g.log);
+      expect(messageGone).toHaveBeenCalledWith(GUILD, "card1", CHANNEL);
+      if (gone === true) {
+        expect(respondButtons).toHaveBeenCalledTimes(1);
+        expect(g.log.filter(e => /retire|edit/.test(String(e.op)))).toEqual([]);
+        expect(respond).not.toHaveBeenCalled();
+        expect(g.fm.readUpdateChatCard()).toMatchObject({ messageId: "r1", state: "offered" });
+      } else {
+        expect(respondButtons).not.toHaveBeenCalled();
+        expect(g.log).toEqual([{ op: "slash-reply", text: `The update card is above, and it is current: use its buttons. https://discord.com/channels/${GUILD}/${CHANNEL}/card1` }]);
+      }
     } finally { g.stop(); }
   });
 });

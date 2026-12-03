@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 const execAsync = promisify(exec);
 import type { FleetContext } from "./fleet-context.js";
 import type { ChannelAdapter, InboundMessage, SendOpts } from "./channel/types.js";
+import { ReplyTargetGoneError } from "./channel/message-edit-errors.js";
 import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi } from "./config.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { formatCents } from "./cost-guard.js";
@@ -1776,9 +1777,16 @@ export class TopicCommands {
     if (!immediate) {
       // M-3967: the card itself, with its buttons, where it was typed (the fresh check first).
       if (this.ctx.showUpdateCard) {
-        const words = await this.ctx.showUpdateCard({ adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) });
-        // M-4120: the card is already here and current: no second card; a reply to it points there.
-        if (words !== null && typeof words === "object") await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, ...(words.kept ? { replyTo: words.kept } : {}) });
+        const here = { adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) };
+        let words = await this.ctx.showUpdateCard(here);
+        // M-4120: the card is already here and current: no second card; a reply to it points there. Prism #4769 (1): the
+        // reply is strict, so a card deleted on the platform is learned (nothing is sent) and the card is posted again.
+        if (words !== null && typeof words === "object" && words.kept) {
+          try { await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, replyTo: words.kept, replyStrict: true }); return; }
+          catch (err) { if (!(err instanceof ReplyTargetGoneError)) throw err; }
+          words = await this.ctx.showUpdateCard({ ...here, replace: true });
+        }
+        if (words !== null && typeof words === "object") await adapter.sendText(chatId, t("update.chatcard.here"), { threadId });
         else if (words !== null) await adapter.sendText(chatId, words, { threadId });
         return;
       }
