@@ -1834,6 +1834,19 @@ export class Daemon extends EventEmitter {
   // It also supplies the older dead-MCP/malformed-call recovery paths, so those
   // paths cannot disagree about whether the turn already spoke to the channel.
   private turnReplyGuard = new TurnReplyGuard();
+  private readonly hubContactAdmissions = new Map<string, { body: string; admit: () => Promise<() => boolean> }>();
+  registerHubContactAdmission(cid: string, body: string, admit: () => Promise<() => boolean>): void {
+    if (this.hubContactAdmissions.has(cid) || this.hubContactAdmissions.size >= 32) throw Error("Hub contact admission unavailable");
+    const spawn = this.spawnGeneration, fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
+    const current = () => !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen && this.spawnGeneration === spawn
+      && this.launchFenceEpoch === fence && this.isDeliveryEpochCurrent(epoch);
+    this.hubContactAdmissions.set(cid, { body, admit: async () => {
+      if (!current()) throw Error("Hub contact input is stale");
+      const durable = await admit();
+      return () => current() && durable();
+    } });
+  }
+  releaseHubContactAdmission(cid: string): void { this.hubContactAdmissions.delete(cid); }
   private _hubReplyInputs?: HubReplyInputs;
   private get hubReplyInputs():HubReplyInputs {return this._hubReplyInputs??=new HubReplyInputs(()=>JSON.stringify([this.bootId,this.spawnGeneration,this.launchFenceEpoch,this.deliveryEpoch]));}
   /** Same-process accepted Hub delivery owner only; never dispatched as a tool or metadata command. */
@@ -3149,6 +3162,7 @@ export class Daemon extends EventEmitter {
     this.deliveryWritesStopping = true;
     this.requestContextAdmission?.changed();
     this.deliveryEpoch++;
+    this.hubContactAdmissions.clear();
     this.replyDraft.reset();
     this.requestContextLifecycle?.turns.fence();
     this.requestContextCalls.clear();
@@ -6847,7 +6861,8 @@ export class Daemon extends EventEmitter {
         if (!current()) { this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
         const inputId=this.requestContextLifecycle&&isHubQuestionMeta(meta)&&typeof msg.request_context_input_id==="string"?msg.request_context_input_id:undefined;
         const hubReplyId=typeof msg.hub_reply_input_id==="string"?msg.hub_reply_input_id:undefined;
-        if(hubReplyId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId);
+        if(msg.hub_contact_input === true)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId,true);
+        else if(hubReplyId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId);
         else if(inputId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId);
         else this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch);
       }).catch(err => {
@@ -8955,6 +8970,7 @@ export class Daemon extends EventEmitter {
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
     this.runtimeMonitorsFrozen = true;
     this.launchFenceEpoch++;
+    this.hubContactAdmissions.clear();
     this.requestContextAdmission?.changed();
     this.interactionObservation.reset(this.interactionOwner());
     this.clearInteractionConfirmation();
@@ -9609,7 +9625,14 @@ export class Daemon extends EventEmitter {
     deliveryEpoch = this.deliveryEpoch,
     requestContextInputId?:string,
     hubReplyInputId?:string,
+    hubContactInput = false,
   ): void {
+    const contactAdmission = hubContactInput && isHubQuestionMeta(meta) ? this.hubContactAdmissions.get(meta.correlation_id) : undefined;
+    if (contactAdmission) this.releaseHubContactAdmission(meta.correlation_id);
+    if (hubContactInput && contactAdmission?.body !== content) {
+      this.reportCrossInstanceDeliveryFailure(meta, { reached: true, phase: "hub-contact", proof: "unowned-input" });
+      return;
+    }
     const ownedHubReply=this.hubReplyInputs.capture(hubReplyInputId,content,meta);
     if(hubReplyInputId&&!ownedHubReply){this.logger.warn("Hub reply input unavailable or already submitted");return;}
     if(requestContextInputId&&!/^hub-input:[a-f0-9-]{36}$/.test(requestContextInputId))throw Error("Hub request input id is unavailable");
@@ -9731,6 +9754,7 @@ export class Daemon extends EventEmitter {
             deliveryEpoch,
             submissionId: meta.message_id,
             ...(requestContextInputId?{requestContextInputId}:{}),
+            ...(contactAdmission ? { hubContactAdmission: contactAdmission.admit } : {}),
             ...(isHubQuestionMeta(meta) ? { hubQuestion: meta.correlation_id, hubContactLimit: meta.hub_contact_limit !== "off", hubAnswerOnly: meta.hub_sharing_policy === "answer-only" } : {}),
             ...(meta.hub_room_context_generation ? { roomContextGeneration: meta.hub_room_context_generation } : {}),
             ...(meta.verification_id ? { humanVerificationId: meta.verification_id, humanMeta: meta } : {}),
@@ -9842,6 +9866,7 @@ export class Daemon extends EventEmitter {
       hubReplyRecovery?: () => boolean;
       /** Board 003648ac: just before each paste of this message (after every wait and fence), synchronously. */
       beforePaneWrite?: () => void;
+      hubContactAdmission?: () => Promise<() => boolean>;
       /**
        * Board 907c7899: each attempt's own look at the pane, awaited after that attempt's last capture and fence (a
        * retry looks again); the fence is asked again after it, and only then is the paste written.
@@ -10022,6 +10047,7 @@ export class Daemon extends EventEmitter {
     // Long idle/dialog waits stay outside because the runtime dismisser may be
     // what makes progress. The one under-lock wait below is explicitly passive:
     // it clears by itself and closes a repaint race immediately before paste.
+    let hubContactCurrent: (() => boolean) | undefined;
     for (let round = 0; ; round++) {
       const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "dialog" | "spawn-started" | "request-context-held" | KiroPendingDelivery> => {
         if (cancelled()) return false;
@@ -10035,6 +10061,13 @@ export class Daemon extends EventEmitter {
         // delivery from the top, where the settle wait runs again outside it.
         if (!settledClean || settleGeneration !== this.spawnGeneration || this.spawning) return "spawn-started";
         if (this.refuseBlockedDelivery(verdict, status)) return false;
+        // The Fleet arms the in-memory restriction immediately and confirms its
+        // durable write before this pane's final readiness check and first paste.
+        if (opts?.hubContactAdmission && !hubContactCurrent) {
+          try { hubContactCurrent = await opts.hubContactAdmission(); }
+          catch { return this.failDelivery(verdict, status, "hub-contact", "persistence-unconfirmed"); }
+        }
+        if (hubContactCurrent && !hubContactCurrent()) return this.failDelivery(verdict, status, "hub-contact", "stale");
         // A passive startup phase may paint after the outer readiness probe.
         // It clears without input, so waiting under the pane lock cannot starve
         // a dialog dismisser and closes the final clear→paste TOCTOU window.
@@ -10063,6 +10096,7 @@ export class Daemon extends EventEmitter {
         // same process, a pause/stop/respawn is not (launchFenceEpoch moves even
         // when a failed pause resumes the monitors).
         const writeCurrent = () => !cancelled()
+          && (hubContactCurrent?.() ?? true)
           && (!this.requestContextAdmission || admissionCurrent() && (this.requestContextAdmission.available(continuation) || !!verdict.paneWriteStarted || !!verdict.durableBeginCommitted))
           && !this.claudeSessionIssue() && !this.staleAuthIssue()
           && !this.deliveryWritesStopping

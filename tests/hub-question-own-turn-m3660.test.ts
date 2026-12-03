@@ -145,6 +145,25 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     expect(events).toEqual([`hub_question_input:${cid}`, "write:hub:idle"]);
   });
 
+  it.each([true, false])("waits for the input's durable window and checks its owner again (%s)", async current => {
+    const { d, events, hub, failures, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`;
+    const text = "A Hub question";
+    let ready!: (permit: () => boolean) => void;
+    const pending = new Promise<() => boolean>(resolve => { ready = resolve; });
+    const admit = vi.fn(() => pending);
+    d.registerHubContactAdmission(cid, text, admit);
+    setQuiet(true);
+    d.handleFleetMessage({ type: "fleet_inbound", content: text, meta: hub(cid), hub_contact_input: true }, () => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(admit).toHaveBeenCalledOnce();
+    expect(events).toEqual([]);
+    ready(() => current);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(events).toEqual(current ? [`hub_question_input:${cid}`, "write:hub:idle"] : []);
+    expect(failures).toEqual(current ? [] : [cid]);
+  });
+
   it("while the Hub answer turn runs, other deliveries wait for it; the next write ends that turn first", async () => {
     const { d, events, hub, human, setQuiet } = rig();
     setQuiet(true);
