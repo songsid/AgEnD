@@ -12,7 +12,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
-import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
+import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
 
 let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any;
 const mounted: AppPage[] = [];
@@ -28,13 +28,15 @@ beforeAll(async () => {
 const realES = g.EventSource, realFetch = g.fetch;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); g.EventSource = realES; g.fetch = realFetch; vi.restoreAllMocks(); });
 
-type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
+type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; holdReadUncommitted?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
 /** room-weekly open; `reads` every POST /read as [roomId, body]. `refuseFirst`: the page's first stream is refused (CLOSED). */
 async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   const reads: Array<[string, any]> = [], held: Array<() => void> = [], heldReads: Array<() => void> = [];
   g.fetch = (url: string, init?: any) => {
     const m = /\/hub\/v1\/rooms\/([^/]+)\/read$/.exec(String(url));
     if (m && init?.method === "POST") reads.push([m[1]!, JSON.parse(init.body)]);
+    if (m && init?.method === "POST" && opts.holdReadUncommitted?.())   // not on the Hub yet: applied when released
+      return new Promise((done) => heldReads.push(() => done(fx.fetch(url, init))));
     if (m && init?.method === "POST" && opts.holdRead?.()) {
       const answer = fx.fetch(url, init);                             // applied on the Hub now; its answer arrives later
       return new Promise((done) => heldReads.push(() => done(answer)));
@@ -78,6 +80,15 @@ const badge = (pg: AppPage, id: string) => pg.root.querySelector(`[data-room="${
 const room = (fx: any, id: string) => fx.rooms.find((r: any) => r.id === id);
 /** room-rd with one unread (its first, system, row read) before the page reads the list. */
 const withUnreadRd = () => { const fx = createHubRoomsFixture(), rd = room(fx, "room-rd"); rd.readUpTo = rd.messages[0].id; return fx; };
+/** A message from someone else lands in room-rd on the "Hub" (after any read), and the stream says its count. */
+const landInRd = (fx: any, id: string, emit = true) => {
+  const rd = room(fx, "room-rd"), last = rd.messages.at(-1);
+  rd.messages.push({ ...last, id, text: `${id}, after the read`, at: last.at + 1 });
+  const from = rd.readUpTo ? rd.messages.findIndex((m: any) => m.id === rd.readUpTo) + 1 : 0;
+  const n = rd.messages.slice(from).filter((m: any) => m.author.kind !== "system").length;
+  if (emit) fx.emit("unread.changed", { roomId: "room-rd", unread: n });
+  return n;
+};
 const menuItem = (pg: AppPage, label: string) => [...pg.root.querySelectorAll("[role=menuitem]")].find((b: any) => b.textContent.trim() === label) as any;
 
 describe("M-4116: a room's unread clears at once, and can be cleared without opening it", () => {
@@ -157,7 +168,9 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     menuItem(pg, "Mark as read").click();
     await until(() => badge(pg, "room-rd") === null);
     held.splice(0).forEach((go) => go());
-    await reading; await settle(10);
+    await reading;
+    expect(badge(pg, "room-rd"), "the older list read's answer does not put the old count back").toBeNull();   // not just healed by a later read
+    await settle(10);
     expect(badge(pg, "room-rd"), "the older list read keeps the room read").toBeNull();
   });
 
@@ -173,11 +186,11 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     menuItem(pg, "Mark as read").click();
     await until(() => heldReads.length > 0);
     holding = false;
-    fx.emit("unread.changed", { roomId: "room-rd", unread: 2 });     // a message after the read's point, on the stream
-    await until(() => badge(pg, "room-rd") === "2");
+    const n = landInRd(fx, "msg-after-read");                       // a message after the read's point, on the stream
+    await until(() => badge(pg, "room-rd") === String(n));
     heldReads.splice(0).forEach((go) => go());
-    await settle(20);
-    expect(badge(pg, "room-rd"), "the stream's newer count stands").toBe("2");
+    await settle(30);
+    expect(badge(pg, "room-rd"), "the stream's newer count stands").toBe(String(n));
   });
 
   it("a list read from before the read does not hide a newer positive count from the stream", async () => {
@@ -193,11 +206,11 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     await until(() => !!menuItem(pg, "Mark as read"));
     menuItem(pg, "Mark as read").click();
     await until(() => badge(pg, "room-rd") === null);
-    fx.emit("unread.changed", { roomId: "room-rd", unread: 2 });
-    await until(() => badge(pg, "room-rd") === "2");
+    const n = landInRd(fx, "msg-after-read");
+    await until(() => badge(pg, "room-rd") === String(n));
     held.splice(0).forEach((go) => go());
-    await reading; await settle(10);
-    expect(badge(pg, "room-rd"), "neither the read nor the older list read hides it").toBe("2");
+    await reading; await settle(30);
+    expect(badge(pg, "room-rd"), "neither the read nor the older list read hides it").toBe(String(n));
   });
 
   // Prism (P2): the reconnect's list read is a fresh one, not one that was already in flight before the drop.
@@ -246,8 +259,13 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
 
   // Prism (P3): an @ alone (count 0) goes with a confirmed read too.
   it("a row with an @ but no count loses its @ once Mark as read is confirmed", async () => {
-    const fx = createHubRoomsFixture();
-    const { pg } = await openRoom(fx, { patchList: (body) => ({ ...body, rooms: body.rooms.map((r: any) => (r.id === "room-rd" ? { ...r, unread: 0, mentioned: true } : r)) }) });
+    // the stream stays away: the confirmed read alone must clear the @ (no stream count or fresh list read to lean on)
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms: any, ...a: any[]) => (ms === client.ROOM_STREAM_RETRY_MS ? 0 : real(fn, ms, ...a))) as any);
+    const fx = createHubRoomsFixture(), rd = room(fx, "room-rd"), readTo = rd.readUpTo;
+    // the Hub's @ on a row with no count — until the row is read on the Hub (its read position moves)
+    const { pg } = await openRoom(fx, { refuseFirst: true, patchList: (body) => ({ ...body, rooms: body.rooms.map((r: any) => (r.id === "room-rd" && rd.readUpTo === readTo ? { ...r, unread: 0, mentioned: true } : r)) }) });
+    rd.messages.push({ ...rd.messages.at(-1), id: "msg-at-me", text: "an @ for me", at: rd.messages.at(-1).at + 1, author: { ...rd.messages.at(-1).author, id: FIXTURE_ME.id } });   // my own: no count
     await until(() => !!pg.root.querySelector(`[data-room="room-rd"] .hub-room-at`));
     expect(badge(pg, "room-rd")).toBeNull();
     fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
@@ -315,5 +333,30 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     const batch = reads.slice(before).map(([id]) => id).filter((id) => id !== "room-weekly");   // the reopened room reads itself: its own
     expect(batch.length, `no fifth read under the new sign-in: ${batch.join(" ")}`).toBe(4);
     expect(batch).not.toContain("room-extra-4");
+  });
+
+  // Prism on #4767, third round (P2): the competing report can also be OLDER than the read (a list read the Hub answered
+  // before it committed the read). The page cannot tell which, so it reads the list again once the read is confirmed.
+  it("with the stream away, a list read the Hub answered before committing the read does not keep the old count", async () => {
+    const retries: Array<() => void> = [], real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms: any, ...a: any[]) => {
+      if (ms === client.ROOM_STREAM_RETRY_MS) { retries.push(fn); return 0 as any; }
+      return real(fn, ms, ...a);
+    }) as any);
+    const fx = withUnreadRd();
+    let holding = false;
+    const { pg, heldReads } = await openRoom(fx, { refuseFirst: true, holdReadUncommitted: () => holding });
+    await until(() => badge(pg, "room-rd") === "1");
+    holding = true;
+    fire(pg.root.querySelector(`[data-room="room-rd"]`) as any, "contextmenu");
+    await until(() => !!menuItem(pg, "Mark as read"));
+    menuItem(pg, "Mark as read").click();
+    await until(() => heldReads.length > 0);                        // sent, not yet committed on the Hub
+    holding = false;
+    await hubPanel.refreshRooms();                                  // started after the read, answered before it: still 1
+    expect(badge(pg, "room-rd")).toBe("1");
+    heldReads.splice(0).forEach((go) => go());                      // the read commits and is confirmed
+    await until(() => badge(pg, "room-rd") === null);
+    expect(badge(pg, "room-rd"), "a fresh list read after the confirmation has the Hub's 0").toBeNull();
   });
 });

@@ -476,13 +476,15 @@ function keepNewer(rooms, since) {
 }
 /**
  * A read of `roomId` is being sent (an open room's, or Mark as read): → `done()` to call once the Hub confirms it, which
- * clears the row's unread and @ mark at once — unless the Hub said something newer about the room meanwhile, or this page
- * is no longer the same sign-in.
+ * clears the row's unread and @ mark at once — unless this page is no longer the same sign-in, or the Hub said something
+ * about the room after the read was sent. That report may be newer than the read (a message after it) or older (a list read
+ * the Hub answered before it committed the read): the page cannot tell, so the list is read again now that the read is in.
  */
 export function beginRoomRead(roomId) {
   const since = ++unreadTick, who = signedInAs();
   return () => {
-    if (typeof roomId !== "string" || !roomId || !who || signedInAs() !== who || seenAt.get(roomId) > since) return;
+    if (typeof roomId !== "string" || !roomId || !who || signedInAs() !== who) return;
+    if (seenAt.get(roomId) > since) { void refreshRoomsAfterWrite(); return; }
     setUnread(roomId, 0, since);
   };
 }
