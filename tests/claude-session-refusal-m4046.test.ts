@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { IN_FLIGHT_TURN_FILE, writeInFlightTurnMarker } from "../src/turn-resume.js";
 import { Daemon } from "../src/daemon.js";
 import { launchIdentity } from "../src/compact-watch.js";
+import type { TranscriptSource } from "../src/transcript-sources.js";
 
 // User-visible diagnostics and native error fields from the 2.1.332 / 2.1.333 binaries.
 const old = "This session belongs to another account, so nothing was sent. Send a message to choose which account to use.";
@@ -122,5 +123,59 @@ it("follows the launch that owns the monitor after a respawn", () => {
   expect(d.claudeSessionIssue()).toBeNull();
   hook(launch.id, refusal.sessionId, path);
   monitor.processEntry(refusal);
+  expect(d.claudeSessionIssue()).toEqual({ since: at });
+});
+
+it("ignores an owned transcript refusal after the launch fence changes", () => {
+  const { d, monitor, row, at, dir } = setup();
+  d.issuedLaunchOwner = launchIdentity(d.interactionOwner());
+  writeInFlightTurnMarker(dir, { version: 1, chatId: "test", backend: "claude-code", cwd: dir, armedAt: at, before: null });
+  d.launchFenceEpoch++;
+
+  monitor.processEntry(row(old));
+
+  expect(d.claudeSessionIssue()).toBeNull();
+  expect(existsSync(join(dir, IN_FLIGHT_TURN_FILE))).toBe(true);
+});
+
+it("releases a refusal hold when the daemon respawns", () => {
+  const { d, monitor, row, at } = setup();
+  monitor.processEntry(row(old));
+  expect(d.claudeSessionIssue()).toEqual({ since: at });
+
+  d.spawnGeneration++;
+
+  expect(d.claudeSessionIssue()).toBeNull();
+});
+
+it("accepts a native refusal only for the current pane and selected session", async () => {
+  const { d, at } = setup();
+  let paneCurrent = true;
+  let selectedSession = "replacement-session";
+  const source: TranscriptSource = {
+    modelObservationSession: () => selectedSession,
+    async poll() {
+      return {
+        records: [["claude_session_refused", "refused-session", at]],
+        toolUses: [], toolResults: [], assistantTexts: [],
+      };
+    },
+    reset() {},
+  };
+  d.nativeTranscriptSource = source;
+  d.nativePaneLifecycle = { current: () => paneCurrent };
+  const monitor = d.buildTranscriptMonitor(source);
+  d.transcriptMonitor = monitor;
+
+  await monitor.pollIncrement();
+  expect(d.claudeSessionIssue()).toBeNull();
+
+  selectedSession = "refused-session";
+  paneCurrent = false;
+  await monitor.pollIncrement();
+  expect(d.claudeSessionIssue()).toBeNull();
+
+  paneCurrent = true;
+  await monitor.pollIncrement();
   expect(d.claudeSessionIssue()).toEqual({ since: at });
 });
