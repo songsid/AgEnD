@@ -1,0 +1,57 @@
+{
+ "checks": [
+  {
+   "key": "grant created",
+   "ok": true
+  },
+  {
+   "key": "direct created",
+   "ok": true
+  },
+  {
+   "key": "question accepted",
+   "ok": true
+  },
+  {
+   "key": "desk-light-en: new lead shown",
+   "ok": true
+  },
+  {
+   "key": "desk-light-en: asker row shown",
+   "ok": true
+  },
+  {
+   "key": "desk-light-en: old lead gone",
+   "ok": true
+  },
+  {
+   "key": "desk-light-en: no overflow",
+   "ok": true
+  },
+  {
+   "key": "phone-dark-zh-TW: new lead shown",
+   "ok": true
+  },
+  {
+   "key": "phone-dark-zh-TW: asker row shown",
+   "ok": true
+  },
+  {
+   "key": "phone-dark-zh-TW: old lead gone",
+   "ok": true
+  },
+  {
+   "key": "phone-dark-zh-TW: no overflow",
+   "ok": true
+  },
+  {
+   "key": "no page errors",
+   "ok": true
+  },
+  {
+   "key": "no foreign requests",
+   "ok": true
+  }
+ ],
+ "errors": []
+}

@@ -453,3 +453,91 @@ The binaries were 2.1.331 (sha256 `4c00839cf46beb2b38ec310105f2d538f7f9321fe46c6
   - MCP skills as `server:skill` in the `/` menu: AgEnD's MCP server offers no skills, and the slash commands AgEnD types (`/compact`, `/model`, …) are unchanged.
 - **Fixtures:** `tests/fixtures/claude-2.1.332-*.pane.txt` (the 2.1.331 set, each from its 2.1.332 capture, the live cold-resume frames, and the MCP approval), held by `tests/claude-2.1.332-screens.test.ts`. The busy-queued capture is registered in `tests/claude-queued-input-1169.test.ts`. Paths are rewritten to `/tmp/agend-audit` and `/tmp/cr332`.
 - **Shipped ledger (dev):** `src/cli-audited.ts` adds 2.1.332, and the Windows Runtime pin moves to 2.1.332: the same two packages, no dependencies, `claude.exe` at the same path, each integrity the registry's and checked against its downloaded tarball. Main has no shipped ledger.
+
+## 2.1.332 → 2.1.333: no detector change; the new sign-in refusal was not reached in the rig (2026-12-01, M-4043)
+
+The binaries were 2.1.332 (sha256 `a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026`) and 2.1.333 (sha256 `d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b`), both byte-identical to the host's `~/.local/share/claude/versions/`. The host had already self-updated to 2.1.333. The daily precheck said MAJOR (hard=2, hinted=0): no detector literal missing, 13 counts changed, and 2 new prompt-like strings beside known literals.
+
+- **Passes:** `OLD=332 NEW=333 PORT=18333`, pass1, extra–extra7, `trust-hooks.sh` and `danger-probe.sh`. The host's tmux server was never used.
+- **Classification:** all 72 captures read alike under the production predicates on both versions, except `132-danger-fast`, the instant-key race (this time 2.1.333 kept the menu with the cursor on `No`, which AgEnD's next poll confirms). `danger-probe.sh` gives the same outcome on both: 4/4 cursor on No for a burst, 4/4 declined at AgEnD's cadence, 8/8 after a 0.5 s or 1 s wait. The screen diffs are spinner verbs, the mock's reply counter, paths, the auto-deny countdown and the footer hints (` · ← for agents`, `◐ medium · /effort`). `predlits.py`: 95 of 362 predicate literals are in the binaries, none missing, 13 counts moved (prose, reordered help, renamed code).
+- **Cold-resume prompt:** unchanged. Live, `333-lookup`, `333-nolookup` and `333-summary-noidle` PASS (Escape, one session, nothing compacted, history kept). `333-summary-lookup` auto-compacts under `tengu_eager_brooks` with no prompt, as 2.1.331 and 2.1.332 did.
+- **The precheck's two hits:**
+  - "resume the chat": release-note prose ("the Screen Recording permission prompt can now restart Claude Code and resume the chat", computer use).
+  - "…To continue this session, change ANTHROPIC_PROFILE or the workload identity. To keep your current sign-in, start a new session": one of new `StoredLoginHeldBackError` texts ("Nothing was sent: this session can't continue on your current sign-in …", reasons `session_owner_profile`, `_login`, `_marked`, `_fixed`, `_fixed_marked`, beside 2.1.332's `session_owner`). It is not a dialog: a send is refused and the turn ends with that text. Claude compares the transcript's `session-owner` record (account and organization; already written by 2.1.331) with the current sign-in, behind the server flag `tengu_calm_fern` (`true` = copy, `"no_copy"`).
+  - **Static reading (not observed):** the comparison takes the current identity from a pinned sign-in: `ANTHROPIC_PROFILE`, a workload identity, or `CLAUDE_CODE_OAUTH_TOKEN` (with `CLAUDE_CODE_ORGANIZATION_UUID`). It is also gated by two conditions that could not be identified in the minified bundle. AgEnD launches with `CLAUDE_CODE_OAUTH_TOKEN` for a managed setup-token credential (`claude-credential-launch.ts`), so that pin is on AgEnD's path.
+- **Profile switch with conversation carry-over (#1753, `claude-carry.ts`), observed in the rig:** `cold-resume/cross-org.sh` (new) copies the rig's session into a fresh case directory signed in to a second fake organization, as the carry does. It serves the flag through the flag proxy (also seeded into the CLI's cached flags) and sends one message with a unique marker. A case passes only when the mock received that marker, exactly one transcript holds the marker once and a mock reply descends from that row (its `parentUuid` chain) before the next independent prompt (a user row that is not only tool results), no row in that turn and no screen text after the marker records a refusal, and (print mode) that run's own exit status, in a file named after its case directory, is 0. Hand-made transcripts check the verdict: the marker in one transcript with an old reply in another, a reply outside the marker's chain, an old reply before it, and the marker in two transcripts, and a reply to a later prompt all fail; a refusal row in the turn fails; a reply after a tool-result continuation passes. Labels are validated and reserved names refused before anything is touched (a scratch control: `h1-aged-backup`, `../x`, `case-x`, an empty or spaced label all exit 2, and the seeded backup's hash is unchanged).
+
+  | case | sign-in | flag | organization | result |
+  |---|---|---|---|---|
+  | co-on | file (claude.ai login) | `true` | other | answered |
+  | co-nocopy | file | `"no_copy"` | other | answered |
+  | co-off | file | none | other | answered |
+  | same-org | file | `true` | same, other account | answered |
+  | co-print (`-p`) | file | `true` | other | answered, exit 0 |
+  | tok-on | `CLAUDE_CODE_OAUTH_TOKEN` + organization | `true` | other | answered |
+  | tok-nocopy | token | `"no_copy"` | other | answered |
+  | tok-off | token | none | other | answered |
+  | tok-same | token | `true` | same | answered |
+  | tok-print (`-p`) | token | `true` | other | answered, exit 0 |
+
+  A negative control (`tok-on` run expecting `refused`) fails, so the verdict is not green by default. The token cases show `Claude API` in the banner (the env token in use, not the file login). The sign-ins and tokens are fake: no refusal was observed, but a real token-pinned account moved across organizations was not tried, and the server decides the flag for a real account. A read-only check of the live fleet's 35 transcripts written that day (four profiles, all file-backed logins, every carried session in one organization) found no refusal either.
+- **Fixtures:** `tests/fixtures/claude-2.1.333-*.pane.txt` (the 2.1.332 set, each from its 2.1.333 capture, and the live cold-resume frames), held by `tests/claude-2.1.333-screens.test.ts`. `error-429-retrying-no-wait` is the real attempt-5 frame with its wait replaced by `…`, as through 2.1.331 (the 2.1.332 copy kept `in 4s`). The busy-queued capture is registered in `tests/claude-queued-input-1169.test.ts`. Paths are rewritten to `/tmp/agend-audit` and `/tmp/cr333`.
+- **Shipped ledger (dev):** `src/cli-audited.ts` adds 2.1.333, and the Windows Runtime pin moves to 2.1.333: the same two packages, no dependencies, `claude.exe` at the same path, each integrity the registry's and checked against its downloaded tarball.
+
+## 2.1.333 → 2.1.334: the trust dialog for a whole repository is held for a person; nothing else changes (2026-12-02, M-4089)
+
+The binaries were 2.1.333 (sha256 `d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b`) and 2.1.334 (sha256 `38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c9f0467b05`), the second byte-identical to the host's `~/.local/share/claude/versions/2.1.334`. The host had already self-updated to it. The daily precheck said MAJOR with three hard hits: the trust dialog, "Accept this plan?" and "Esc to go back".
+
+- **Passes:** `OLD=333 NEW=334 PORT=18334`, pass1, extra–extra7, `trust-hooks.sh`, `trust-repo.sh` (new) and `danger-probe.sh`. The host's tmux server was never used.
+- **Classification:** all 77 captures read alike under the production predicates on both versions, except three instant-key races: `123-mcp-enter-fast`, `124-mcp-enter-fast` and `132-danger-fast`. `danger-probe.sh` gives the same outcome on both versions, 4/4 in each mode. `predlits.py`: 99 of 367 predicate literals are in the binaries, none missing, 17 counts moved. The new ones are the repository trust text (below); the rest are prose, help text and renamed code (`Exit and stop tasks` 3 → 2 is one changelog line; the dialog's own label is unchanged).
+- **The trust dialog (the one detector change, shipped first in #4735 and #4738):** launched in a subfolder of a git repository whose root is not the launch folder (flag `tengu_quiet_zebra`, on by default), the dialog adds "This folder is part of the repository at: <root> / Saying yes trusts that whole repository, including anything added there later, and its settings can run commands." The accept row reads "Yes, I trust this folder and its repository" when that fits the width, and keeps the short label on a narrow pane. AgEnD now recognises it at both widths and holds it for a person, with a notice that says to choose in the agent's pane. A plain folder is still trusted automatically. `trust-repo.sh` also shows that a launch folder or repository root already trusted in `.claude.json` (what AgEnD's `preTrust()` writes) gets no dialog at all, on both versions. Its fixtures and tests: `tests/claude-2.1.334-trust-repo.test.ts`.
+- **The other two hits:** "Accept this plan?" appears only in the embedded release notes. "Esc to go back" is the mod/plugin pane's footer; the login detector cannot match it.
+- **Cold-resume prompt:** unchanged. Live, `334-lookup`, `334-nolookup` and `334-summary-noidle` PASS (Escape, one session, nothing compacted, history kept). `334-summary-lookup` auto-compacts under `tengu_eager_brooks` with no prompt, as 2.1.331 to 2.1.333 did.
+- **Carry to another organization (2.1.333's new refusal):** `cold-resume/cross-org.sh` on 2.1.334: `co-on`, `co-off`, `same-org`, `co-print`, `tok-on` and `tok-print` were all answered (6/6). No refusal was observed, with the same limits as on 2.1.333 (fake sign-ins; the server decides the flag for a real account).
+- **setup-token:** the code step is the same boxed field. Offline, both 2.1.333 and 2.1.334 print the short `authorize?<43-character id>` link form, which AgEnD reads as the link (`tests/claude-setup-token-boxed-code-m4057.test.ts`).
+- **Fixtures:** `tests/fixtures/claude-2.1.334-*.pane.txt` (the 2.1.333 set, each from its 2.1.334 capture, the live cold-resume frames, and the setup-token screen with a synthetic link id), held by `tests/claude-2.1.334-screens.test.ts`. `error-429-retrying-no-wait` is the real attempt-5 frame with its wait replaced by `…`. The busy-queued capture is registered in `tests/claude-queued-input-1169.test.ts`. Paths are rewritten to `/tmp/agend-audit` and `/tmp/cr334`.
+- **Shipped ledger (dev):** `src/cli-audited.ts` adds 2.1.334, and the Windows Runtime pin moves to 2.1.334: the same two packages, no dependencies, `claude.exe` at the same path, each integrity the registry's and checked against its downloaded tarball.
+
+## 2.1.334: the auto-mode screens and a cut MCP option row (2026-12-03, M-4101)
+
+`auto-mode-screens.sh` (`OLD=333 NEW=334`, mockapi.py on `$PORT`) runs 2.1.334 at AgEnD's 120×36 window with three fresh homes:
+- **nudge** (settings `permissions.defaultMode: "default"`): the start-up nudge "Make auto mode your default permission mode?" (`❯ Yes, set auto mode …` / `No, keep manual mode`). Then Down, then Enter. Answering it records `hasSeenAutoDefaultNudge: true`, and the agent stays in manual mode.
+- **start** (no `defaultMode`): 2.1.334 starts in Auto mode, with a banner and the composer. Asking for a tool (`MCPART go`) through `ANTHROPIC_BASE_URL` shows "Auto mode can't check actions in this session" (footer: Enter / shift+Tab / Esc).
+- **mcpcut** (a long launch folder): the 3-option MCP tool prompt with row 2 (`… commands in <cwd>`) cut with `…`. Then Down, then Escape.
+
+The captures are `tests/fixtures/claude-2.1.334-auto-*.pane.txt` and `…-mcp-permission-3opt-cut*.pane.txt`. Rig paths are rewritten to `/scratch/rig-m4101-audits`, which has the same length, so the cut lands where it did. `tests/claude-auto-mode-screens-4101.test.ts` holds them. The nudge's footer ("Not answered yet · ↑/↓ to choose · Esc to cancel") was seen only after a wait in M-4100's rig, so the test derives it.
+
+## 2.1.335: manual approvals start in manual mode; the classifier-billing notice (2026-12-03, M-4111)
+
+`permission-mode-default.sh` (`OLD=334 NEW=335`, mockapi.py on `$PORT`) runs four fresh homes at 120×36, with no `defaultMode` in any settings file:
+- **noflag** (no `--permission-mode`, the launch before M-4111): 2.1.335 starts in Auto mode. There is no nudge, only the banner "Auto mode is now Claude Code's default permission mode." `MCPART go` then shows the classifier-billing notice ("We're changing auto mode to no longer charge for classifier requests …", footer "Enter to continue · Esc to cancel"). Esc interrupts the turn. A second home (**noflag2**) answers Enter: the tool call goes on, and Claude records `autoModeClassifierBillingNoticeAcknowledgedAt` in `.claude.json`. Claude asks again a day later.
+- **default** (`--permission-mode default`, what AgEnD now passes for `skipPermissions: false`) and **manual** (`--permission-mode manual`, a 2.1.333+ alias): manual mode, with the normal MCP "Do you want to proceed?" prompt.
+
+2.1.334 behaves the same at launch (`NEW=334`): no flag means Auto mode, and either flag means manual mode.
+
+**Which Auto-mode screen appears depends on the environment.** The script launches the way a fleet does, without lib.sh's `DISABLE_*` / `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, with a dead `HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY` set to loopback. With those variables set, the same tool call shows "Auto mode can't check actions in this session" (M-4101) instead.
+
+The 2.1.335 binary has three wordings of the notice:
+- the gateway host is named, as in the capture;
+- no host, for a direct-API session ("However, this session isn't eligible." … "If this keeps happening, contact support …");
+- a desktop-managed gateway, titled "Auto mode switched to its built-in safety check for this session".
+
+`tests/claude-2.1.335-auto-default-4111.test.ts` uses web-claude's capture from a real fleet (`claude-2.1.335-classifier-billing-gateway.pane.txt`) and this rig's capture (`…-rig.pane.txt`). It derives the other two wordings from the first.
+
+## 2.1.335: a manual-family defaultMode in the person's settings is kept (2026-12-03, M-4112)
+
+`settings-default-mode.sh` launches the real 2.1.335 (fresh homes, a fleet-like environment, the start screen only) with
+`permissions.defaultMode` in one or more settings files, with and without `--permission-mode`, and reads the footer:
+
+- Files read: `<cwd>/.claude/settings.local.json` over `<cwd>/.claude/settings.json` over the config dir's `settings.json`;
+  a `--settings` file beats all three. A parent folder's `.claude/settings.json` (the git root, cwd one level below) is
+  not read. `manual` is the alias of `default` ("manual mode on").
+- `--permission-mode` overrides every settings file (project `plan` + `--permission-mode default` → manual mode).
+- A defaultMode in the user settings (not the project's) brings up the auto-mode nudge, even with `--permission-mode`
+  given. Its No row names that mode: "No, keep manual mode", "No, keep plan mode", "No, keep accept edits". Answering No
+  keeps the launched mode (user `plan` + `--permission-mode default` → No → manual mode).
+- `CLAUDE_CODE_MANAGED_SETTINGS_PATH` pointing at a user-owned file is not honoured, so managed policy could not be
+  tested without root; AgEnD does not read it for the launch mode.
+
+AgEnD now passes the first manual-family mode it finds in those three files (`default`/`manual`, `acceptEdits`, `plan`)
+and `default` otherwise, and answers all three No rows of the nudge.

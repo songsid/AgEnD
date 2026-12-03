@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { parseStrictJson } from "../src/hub/validation.js";
-import { parseMemberFrame, parseServerFrame, encodeMemberFrame, encodeServerFrame, HUB_CAPABILITIES } from "../src/hub/protocol.js";
+import { parseMemberFrame, parseServerFrame, encodeMemberFrame, encodeServerFrame, HUB_CAPABILITIES, HUB_WELCOME_MAX, HUB_WELCOME_WIDE_MAX } from "../src/hub/protocol.js";
 const hello = () => ({ v: 1, type: "hello", requestId: randomUUID(), linkEpoch: 0, payload: { supportedVersions: [1], capabilities: [...HUB_CAPABILITIES], memberBootId: randomUUID() } } as const);
 const helloWithCapabilities = (count: number) => {
   const frame = hello();
@@ -12,12 +12,22 @@ const welcomeWithCapabilities = (count?: number) => ({ v: 1 as const, type: "wel
   payload: { selectedVersion: 1 as const, hubId: randomUUID(), fleetId: randomUUID(), linkEpoch: 1, revocationVersion: 0,
     ...(count === undefined ? {} : { capabilities: Array.from({ length: count }, (_, i) => `hub-feature-${i}`) }) } });
 describe("Hub P1 closed protocol", () => {
-  it("lets members receive 32 welcome capabilities, refusing 33", () => {
-    for (const count of [undefined, 0, 16, 17, 32]) {
+  it("round trips content-free policy progress only in the member direction", () => {
+    for (const scope of ["room", "direct"] as const) {
+      const frame = {v:1 as const, type:"sharing-policy.wait" as const, requestId:randomUUID(), linkEpoch:2,
+        payload:{scope, exposureId:randomUUID(), messageId:randomUUID(), waiting:true}};
+      expect(parseMemberFrame(encodeMemberFrame(frame))).toEqual(frame);
+      expect(() => parseServerFrame(JSON.stringify(frame))).toThrow();
+      expect(() => parseMemberFrame(JSON.stringify({...frame,payload:{...frame.payload,text:"private"}}))).toThrow();
+    }
+  });
+  // M-3940: members read up to HUB_WELCOME_WIDE_MAX; the Hub keeps an older member (no welcome-caps-v2) at HUB_WELCOME_MAX.
+  it("lets members receive 64 welcome capabilities, refusing 65", () => {
+    for (const count of [undefined, 0, 16, 17, HUB_WELCOME_MAX, HUB_WELCOME_MAX + 1, HUB_WELCOME_WIDE_MAX]) {
       const frame = welcomeWithCapabilities(count);
       expect(parseServerFrame(JSON.stringify(frame))).toEqual(frame);
     }
-    expect(() => parseServerFrame(JSON.stringify(welcomeWithCapabilities(33)))).toThrow();
+    expect(() => parseServerFrame(JSON.stringify(welcomeWithCapabilities(HUB_WELCOME_WIDE_MAX + 1)))).toThrow();
   });
   it("keeps the Hub sending at most 16 welcome capabilities for older members", () => {
     for (const count of [undefined, 0, 16]) {

@@ -180,3 +180,23 @@ describe("a profile name is data, never a property (prototype safety)", () => {
     expect(() => parseCredentialProfileReport({ profiles: [{ name: "__proto__", loggedIn: true }] })).toThrow();
   });
 });
+
+it("round-trips 64 profiles per CLI and keeps an existing overflow default visible", () => {
+  const base = root();
+  for (const cli of ["claude-code", "antigravity"]) {
+    for (let i = 0; i < 64; i++) ensureCredentialProfile(base, cli, `profile-${i}`);
+  }
+  const report = () => parseCredentialProfileReport(credentialProfileReport(base, "zzz"));
+  expect(report().profiles).toHaveLength(64);
+  expect(report().byCli?.antigravity).toHaveLength(64);
+  for (const cli of ["claude-code", "antigravity"]) {
+    expect(() => ensureCredentialProfile(base, cli, "zzz")).toThrow(/64/);
+    mkdirSync(join(base, cli, "zzz"));
+    expect(ensureCredentialProfile(base, cli, "zzz")).toBe(join(base, cli, "zzz"));
+  }
+  const overflow = report();
+  expect(overflow.default).toBe("zzz");
+  expect(overflow.profiles).toHaveLength(64);
+  expect(overflow.byCli?.antigravity).toHaveLength(64);
+  expect(listCredentialProfileNames(base, "antigravity")).toHaveLength(65);
+});

@@ -40,6 +40,7 @@ describe("dependency-review (#2528 PR 3)", () => {
       "LGPL-2.1-or-later",
       "LGPL-3.0-or-later",
       "MIT",
+      "MIT-0", // M-4115: Nodemailer uses MIT without the attribution clause.
       "MPL-2.0",
       "Python-2.0",
       // M-2457: AgEnD's bundled tmux (ncurses X11, utf8proc Unicode-3.0); the action checks each id of an AND on its own.

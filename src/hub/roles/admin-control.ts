@@ -1,4 +1,7 @@
 /** Mounted role settings use the existing writer and operation authority; no alternate policy writer. */
+import { mapResolved, pasteUnits, resolveEntries } from "../people-resolve.js";
+import type { GrantPersonResolve } from "../directory/types.js";
+import { validPeopleQuery } from "../people-query.js";
 import type Database from "better-sqlite3";
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
@@ -19,7 +22,7 @@ import {rolePersonLabel,roleAuditDetailsSchema,roleAuditValue,assignmentAuditVal
 const digest=uuid;
 const applyInput=z.strictObject({policy:z.unknown(),previewDigest:digest});
 const rootInput=z.strictObject({previewDigest:digest});
-const searchInput=z.strictObject({kind:z.enum(["person","group"]),q:plain(64).trim().min(2).max(64).regex(/^[^\u0000-\u001f\u007f]+$/)});
+const searchInput=z.strictObject({kind:z.enum(["person","group"]),q:plain(64).trim().max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(validPeopleQuery)});
 const auditInput=z.strictObject({cursor:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),from:epoch.optional(),to:epoch.optional(),person:plain(256).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),action:z.string().regex(/^[a-z][a-z0-9.-]{0,79}$/).optional()}).refine(q=>q.from===undefined||q.to===undefined||q.from<=q.to);
 const personHit=z.strictObject({person,displayName:plain(256),login:plain(256)});
 const groupHit=z.strictObject({objectId:uuid,cn:plain(256),dn:plain(4096)});
@@ -75,6 +78,18 @@ export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminCon
    }
    live(ctx);proof.assertCurrent();if(directory.realm!==realm||directory.searchGrantPeople!==people||directory.searchPolicyGroups!==groups||out.some(row=>row.key.realm!==realm))throw new HubProtocolError("unavailable");
    if(query.kind==="person")db.transaction(()=>{live(ctx);proof.assertCurrent();rememberRoomPeople(db,out.map(row=>({id:personKeyString(row.key),login:row.login!,displayName:row.name})),now());live(ctx);proof.assertCurrent();}).immediate();
+   return out;
+  },
+  // M-3975: a pasted list of people, under roles.assign and the same bucket as search.
+  async resolve(ctx,input){
+   const body=validated(z.strictObject({entries:resolveEntries}),input),proof=await management.require(ctx,"roles.assign");live(ctx);proof.assertCurrent();
+   const at=now();for(const [key,b]of buckets)if(at<b.at||at-b.at>=60000)buckets.delete(key);
+   const id=JSON.stringify([proof.actor.person,proof.actor.sessionId]),bucket=buckets.get(id);const units=pasteUnits(body.entries);if(bucket?bucket.count+units>30:buckets.size>=1024)throw new HubProtocolError("backpressure");buckets.set(id,{at:bucket?.at??at,count:(bucket?.count??0)+units});
+   const resolve=directory.resolveGrantPeople,people=directory.searchGrantPeople,realm=directory.realm;
+   const found:GrantPersonResolve=resolve?await reads.withDirectoryRead(proof.actor.person,()=>resolve.call(directory,body.entries)):{ok:false,reason:"unsupported"};
+   live(ctx);proof.assertCurrent();if(directory.realm!==realm||directory.resolveGrantPeople!==resolve||directory.searchGrantPeople!==people)throw new HubProtocolError("unavailable");
+   const out=mapResolved(found,realm,body.entries,p=>({kind:"person" as const,key:p.person,name:p.displayName||p.login,login:p.login}));
+   if(out.resolved)db.transaction(()=>{live(ctx);proof.assertCurrent();rememberRoomPeople(db,out.resolved!.flatMap(row=>row.candidates).map(row=>({id:personKeyString(row.key),login:row.login,displayName:row.name})),now());live(ctx);proof.assertCurrent();}).immediate();
    return out;
   },
   async preview(ctx,input){

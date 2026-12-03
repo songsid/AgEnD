@@ -35,12 +35,15 @@ a { color: inherit; text-decoration: none; }
   transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .btn:hover:not(:disabled) { background: var(--surface); }
-.btn:disabled { opacity: 0.45; cursor: default; }
+/* M-3842 (style guide §4, disabled controls): an off button stays readable (text ≥ 3:1 on the page and on a card, in every
+   theme and palette) and reads as off: no fill, muted text, a dashed edge. Never opacity, which washed it out on dark. */
+.btn:disabled { opacity: 1; cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; border-color: var(--border); border-style: dashed; }
 .btn-primary { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
 .btn-primary:hover:not(:disabled) { background: var(--accent-fill); opacity: 0.88; }
 .btn-danger { background: var(--danger-fill); color: var(--on-danger); border-color: transparent; }
 .btn-danger:hover:not(:disabled) { background: var(--danger-fill); opacity: 0.9; }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+.btn-ghost:disabled { border-color: transparent; }   /* a link-like button keeps no edge when off (M-3842) */
 .btn-ghost:hover:not(:disabled) { color: var(--text); background: var(--surface); }
 .btn.danger, .btn-ghost.danger { color: var(--danger); }
 .btn-sm { min-height: 30px; padding: 0 var(--s-3); font-size: var(--fs-xs); }
@@ -144,13 +147,13 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
    tests/web-left-bar-2330.test.ts keeps a coloured border-left off rounded boxes. */
 .lbar, .reply-bar, .msg-quote, .p-log .log-item.k-error, .p-log .log-item.s-failed, .org-node, .us-basis, .us-partial, .cmd-card.bad, .s-dirty,
 .search-row.on, .search-recent-item:hover, .search-recent-item:focus-visible, .search-ctx-line.here, .tw-line:hover, .tw-line:focus-visible,
-.u-crow:focus-visible, .p-settings .s-nav .seg-item.active, .s-find-item.on { position: relative; }
+.u-crow:has(.u-crow-open:focus-visible), .p-settings .s-nav .seg-item.active, .s-find-item.on { position: relative; }
 .lbar::before, .reply-bar::before, .msg-quote::before, .p-log .log-item.k-error::before, .p-log .log-item.s-failed::before, .org-node::before,
 .us-basis::before, .us-partial::before, .cmd-card.bad::before, .s-dirty::before,
 /* #2478 item 7 (the user's fixed template): a selected, hovered or keyboard-focused row is the straight bar and a flat
    background at most — never a rounded fill, a curved inset edge or a rounded ring. */
 .search-row.on::before, .search-recent-item:hover::before, .search-recent-item:focus-visible::before, .search-ctx-line.here::before,
-.tw-line:hover::before, .tw-line:focus-visible::before, .u-crow:focus-visible::before,
+.tw-line:hover::before, .tw-line:focus-visible::before, .u-crow:has(.u-crow-open:focus-visible)::before,
 .p-settings .s-nav .seg-item.active::before, .s-find-item.on::before {
   content: ""; position: absolute; left: var(--lbar-left, 0); top: var(--lbar-inset, var(--s-2)); bottom: var(--lbar-inset, var(--s-2)); width: 3px;
   background: var(--lbar-color, var(--accent)); pointer-events: none; }
@@ -807,9 +810,26 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .s-setting-row .note { margin: 5px 0 0; }
 .request-context-toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
 .request-context-control, .request-context-blocked { overflow-wrap: anywhere; }
+/* M-3963: every line wraps inside the card, whatever an outer container sets (a busy-agent line ran off the right edge). */
+.request-context-control, .request-context-need, .request-context-blocked { min-width: 0; max-width: 100%; }
+.request-context-blocked p, .request-context-control > p { white-space: normal; word-break: normal; overflow-wrap: anywhere; max-width: 100%; }
 .request-context-control .btn, .request-context-need .btn { min-height: 44px; }
 .request-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .request-context-actions > .btn { width: auto; flex: 0 0 auto; }
+.request-context-uncertain { display: grid; gap: 8px; margin: 4px 0 8px; }
+.request-context-uncertain > p { margin: 0; color: var(--text-2); }
+.request-context-uncertain-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.request-context-uncertain-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 6px 10px; }
+.request-context-uncertain-list > li + li { border-top: 1px solid var(--border); }
+.request-context-uncertain-list > li > span { min-width: 0; }
+.request-context-uncertain-list .btn { width: auto; flex: 0 0 auto; border-color: var(--border-strong); }
+.request-context-nowrap { white-space: nowrap; }
+.request-context-uncertain-when { display: block; color: var(--text-2); font-size: 0.92em; }
+/* M-3965: a held agent's own row: its line, then its buttons (beside it when there is room, under it on a phone). */
+.request-context-agent-list { margin: 4px 0 8px; }
+.request-context-agent-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.request-context-agent-list > li > span:first-child { flex: 1 1 18em; }
+.request-context-agent-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .p-settings .request-context-toggle input.s-ui-toggle:not(:checked) { border-color: var(--text-2); background: var(--surface-3, var(--surface-2)); }
 .p-settings .request-context-toggle input.s-ui-toggle:indeterminate::after { transform: translateX(8px); border-radius: 2px; }
 .p-settings input.s-ui-toggle, .p-hub input.s-ui-toggle, .p-fleet input.s-ui-toggle { appearance: none; position: relative; display: inline-block; flex: none; width: 38px; height: 22px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--border-strong); border-radius: 20px; background: var(--surface-3, var(--surface-2)); cursor: pointer; }
@@ -859,6 +879,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .p-settings #g-wakes select { min-height: var(--tap); }
   .p-settings #g-wakes .s-switch { min-height: var(--tap); }
   .p-settings #g-wakes .s-switch input[type="checkbox"] { width: var(--tap); }
+  /* …and for "Tell me when main tasks finish" (#4626 review: the ui-gate's phone tap rule). */
+  .p-settings #g-news .s-switch { min-height: var(--tap); }
+  .p-settings #g-news .s-switch input[type="checkbox"] { width: var(--tap); }
+  /* And the switch of "Main tasks wait for you to confirm them" (#4625, ui-gate). */
+  .p-settings #g-confirm .s-switch { min-height: var(--tap); }
+  .p-settings #g-confirm .s-switch input[type="checkbox"] { width: var(--tap); }
   /* Settings' dialogs are full-screen sheets (§7): an agent's or a connection's fields get the whole screen, the title on
      top and the actions at the bottom, inside it. The app's own questions (ask()) stay bottom sheets. */
   .p-settings .dlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
@@ -1117,6 +1143,43 @@ html.lb-open .scroller { overflow: hidden; }
 .pv-note .pv-fix { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 /* Chinese wraps between words, not inside one (建立, 查得到, 使用). */
 :lang(zh) .pv-note, :lang(zh) .fixed-preview, :lang(zh) .s-public-entry .note { word-break: keep-all; overflow-wrap: anywhere; }
+/* M-3975: paste a list of people (hub-people-paste.js): one review list, then one Add button. */
+.hub-paste { margin-top: 8px; min-width: 0; }
+.hub-paste-text { width: 100%; box-sizing: border-box; resize: vertical; }
+.hub-paste-rows { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.hub-paste-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.hub-paste-row > .hub-paste-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hub-paste-row > .chip-btn { flex: 0 0 auto; align-self: flex-start; }
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] { width: 18px; height: 18px; min-width: 0; min-height: 0; flex: 0 0 auto; margin: 2px 8px 0 0; padding: 0; }
+/* The leader's capture check: the unticked box and radio need ≥ 3:1 against the card in dark mode too, so they draw their
+   own body-coloured 2 px outline instead of the native control's dim grey. */
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] {
+  appearance: none; -webkit-appearance: none; display: inline-grid; place-content: center; box-sizing: border-box;
+  border: 2px solid var(--text-2); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.hub-paste .hub-paste-rows input[type=radio] { border-radius: 50%; }
+.hub-paste .hub-paste-rows input:checked { background: var(--accent-fill); border-color: var(--accent-fill); }
+.hub-paste .hub-paste-rows input[type=checkbox]:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.hub-paste .hub-paste-rows input[type=radio]:checked::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); }
+.hub-paste .hub-paste-rows input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hub-paste .hub-paste-rows input:disabled { opacity: .5; cursor: default; }
+.hub-paste-detail { display: block; }
+.hub-paste-pick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
+:lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-paste-already { color: var(--text-2); }
+.hub-paste-already .note { color: var(--text-2); }
+.hub-paste-status { color: var(--text-2); font-weight: 600; }
+.hub-paste-missing { color: var(--text); }
+.hub-paste .chip-btn { color: var(--text-2); }
+.hub-paste-done { color: var(--text); margin: 6px 0 0; word-break: keep-all; overflow-wrap: anywhere; }
+.hub-paste-entry { color: var(--text-3); }
+.hub-paste-pick { display: grid; gap: 4px; min-width: 0; }
+.hub-paste-rows { font-size: var(--fs-sm); }
+.hub-paste-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hub-paste .note, .hub-paste .err, .hub-paste-pick-head { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+/* M-3975: Administration → People search. zh words stay whole (a line breaks at punctuation), and no lone last word. */
+.hub-people-index p { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-people-index .hub-people-index-lead, .hub-people-index .hub-people-index-status { color: var(--text); }
 /* M-3814: the fixed preview address's Cloudflare step, under the fixed hostname. */
 .fixed-preview { margin-top: var(--s-3); }
 /* No fixed public hostname yet: why there is no preview field — body-size, set apart (the 429 link lands here). */
@@ -1315,10 +1378,10 @@ img.amb-p { object-fit: contain; }
 /* #1266: an agent reply's buttons — choices under the text; one answers for everyone. */
 .rb-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .rb-btn { max-width: 100%; white-space: normal; text-align: left; }
-.rb-btn.chosen, .rb-btn.chosen:disabled { border-color: var(--ok); color: var(--text); background: color-mix(in srgb, var(--ok) 14%, transparent); font-weight: var(--fw-semibold); opacity: 1; }
-.rb-btn:disabled:not(.chosen) { opacity: 0.55; }
-/* #1823: a poll — its closed buttons show the tally, so they stay readable; the time left keeps its width. */
-.rb-row.poll .rb-btn:disabled { opacity: 0.85; }
+.rb-btn.chosen, .rb-btn.chosen:disabled { border-color: var(--ok); border-style: solid; color: var(--text); background: color-mix(in srgb, var(--ok) 14%, transparent); font-weight: var(--fw-semibold); opacity: 1; }
+/* M-3842: an unchosen, answered or expired choice is the shared off button (.btn:disabled): muted, no fill, dashed; no opacity. */
+/* #1823: a poll — its closed buttons show the tally, so they stay readable (M-3842: --text-2, no opacity); the time left keeps its width. */
+.rb-row.poll .rb-btn:disabled:not(.chosen) { color: var(--text-2); }
 .rb-row.poll .poll-left { font-variant-numeric: tabular-nums; }
 .poll-voters { margin: var(--s-1) 0 0; padding-left: var(--s-4); color: var(--text-2); font-size: var(--fs-sm); }
 .rb-note { font-size: var(--fs-xs); color: var(--text-3); }
@@ -1394,7 +1457,13 @@ img.amb-p { object-fit: contain; }
 .composer textarea {
   flex: 1; min-width: 0; background: transparent; color: var(--text); border: 0; padding: 7px var(--s-1); outline: none; user-select: text; -webkit-user-select: text;
   font-size: var(--fs-md); line-height: var(--lh-md); resize: none; min-height: 24px; max-height: 240px; overflow-y: auto;
+  overscroll-behavior: contain;   /* M-4055: a drag at the draft's start or end never moves the page */
 }
+/* M-4055: with the keyboard up the shell is the visible view (--view-h, app-shell.js): the box takes what the view has
+   left after the title bar, the chat's header, a little of the conversation and the composer's own rows (~300px), between
+   two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
+   ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
+.shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
@@ -1403,6 +1472,7 @@ img.amb-p { object-fit: contain; }
   font-size: var(--fs-md); line-height: var(--lh-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-field textarea:not(:placeholder-shown) + .composer-ph { display: none; }   /* text in the box, composing text too */
 .btn-send { width: 36px; padding: 0; }
+.btn-send:disabled { background: var(--surface-2); color: var(--text-3); border-color: transparent; border-style: solid; }   /* M-3842: an empty composer's Send is a quiet filled circle a step off the composer, its icon ≥ 3:1 */
 .btn-send .send-label { display: none; }
 /* A narrow phone: Stop reply beside Send leaves the message box no room — the label is for screen readers there. */
 @media (max-width: 479px) { .btn-stop .stop-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; } }
@@ -1491,6 +1561,11 @@ img.amb-p { object-fit: contain; }
 .webauth-chip .btn-sm { min-height: 24px; }
 /* M-3710 (#4447 review): Needs you's Authorize this browser is a full touch target on a phone. */
 @media (pointer: coarse), (max-width: 479px) { .contact-verify-need .webauth-chip .btn-sm { min-height: var(--tap); min-width: var(--tap); } }
+/* M-3864 R6 (#4583): Permissions / Authorizations when a verified administrator is needed: the line, this browser's
+   authorize line, then Try again, stacked with room between them; touch-sized on a phone as the Needs you line is. */
+.contact-verify { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.contact-verify > .note { margin: 0; }
+@media (pointer: coarse), (max-width: 479px) { .contact-verify .btn-sm { min-height: var(--tap); min-width: var(--tap); } }
 /* #1939 S2a: Settings → Web → Web authority. */
 .s-web-authority .s-va-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 .s-web-authority .s-va-sessions li { padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); overflow-wrap: anywhere; }
@@ -1894,6 +1969,17 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* M-3248: "No agents on this profile" — a quiet ⓘ right of the login's name (the muted text colour, never a warning's). In the
    full card it is the shared info icon (.info-tip); in a compact row only drawn (the row's name carries the words: M-3443). */
 .u-profile.has-na { display: flex; align-items: center; gap: 6px; }
+/* M-4002: the agents' bubble (under the row, so its figures stay in view) — a title, then one line per agent: its name, and
+   its state at the end in the secondary text colour, a running or crashed one marked by a coloured dot; "and N more"
+   after twelve. */
+.u-agents-tip .info-tip-body { min-width: 12em; }
+.u-agents-title { display: block; margin-bottom: 2px; font-weight: var(--fw-semibold); }
+.u-agents-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.u-agents-name { min-width: 0; overflow-wrap: anywhere; }
+.u-agents-state { flex: none; color: var(--text-2); }
+.u-agents-state.is-running::before, .u-agents-state.is-crashed::before { content: "●"; margin-right: 4px; color: var(--ok); }
+.u-agents-state.is-crashed::before { color: var(--danger); }
+.u-agents-more { display: block; color: var(--text-3); }
 .u-profile.has-na .u-profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .u-na { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--text-3); }
 .u-order { margin-left: auto; display: flex; gap: 2px; flex: none; }
@@ -1962,7 +2048,11 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* #2478 (Prism r1): the compact rows sit in .u-cgroup, rounded and clipping (overflow: hidden) — the bar keeps clear of
    its 12 px corners (4 px in, 6 px off the row's ends) and there is no full-width underline to be rounded at the ends:
    the bar is the focus mark (hover has none). */
-.u-crow:focus-visible { outline: none; background: var(--surface-2); --lbar-left: var(--s-1); --lbar-inset: 6px; }
+.u-crow:has(.u-crow-open:focus-visible) { outline: none; background: var(--surface-2); --lbar-left: var(--s-1); --lbar-inset: 6px; }
+/* M-4002: the row's action is its name's button (its click reaches the row); drawn as the name, the row's bar its focus mark. */
+.u-crow-open { display: flex; flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; }
+.u-crow-open:focus-visible { outline: none; }
 /* The name never gives way to the plan (#2415); the reset keeps its room on the right. */
 .u-crow-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
 .u-crow-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-semibold); color: var(--text); }
@@ -2098,6 +2188,12 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   font-size: var(--fs-xs); line-height: 1.5; font-weight: var(--fw-regular); text-transform: none; letter-spacing: 0; white-space: normal; text-align: left;
   box-shadow: var(--shadow-2); cursor: default; }
 .info-tip-body[hidden] { display: none; }
+/* M-4002: a bubble taller than the room on either side is bounded there and scrolls inside (info-tip.js measures it). */
+.info-tip-body { max-height: var(--tip-max, none); overflow-y: auto; overscroll-behavior: contain; }
+/* …and fades at its foot while more is below it: the cue to scroll, the same in every language (gone at the end). */
+.info-tip-body.is-capped::after { content: ""; position: sticky; bottom: calc(-1 * var(--s-2)); display: block; height: 28px; margin: -28px calc(-1 * var(--s-3)) calc(-1 * var(--s-2));
+  background: linear-gradient(to bottom, transparent, var(--surface-2) 85%); pointer-events: none; }
+.info-tip-body.is-capped.at-end::after { display: none; }
 .info-tip-body.above { top: auto; bottom: var(--tip-y); }
 .s-shared .field { container-type: inline-size; }
 .s-shared .field:has(.s-tipbody:not([hidden])) { position: relative; z-index: 5; }
@@ -2279,6 +2375,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .update-line { justify-content: flex-start; }
   .update-text { flex: 1 1 100%; }
   .update-actions.indent { margin-left: 26px; }
+  /* M-3967: four buttons (Update now first) wrap to a second row rather than run off a phone's edge. */
+  .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 }
 /* S-241 (Lumen's point 8): an answered update card (waiting for idle, scheduled) is one line on a phone — its short words
    and Change; Change opens the full line. The desk never shows the short words or Change. "A phone" is the app's own
@@ -2299,6 +2397,13 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .uc-answered:not(.open) .uc-short { display: inline; }
   .uc-answered:not(.open) .update-actions.indent { margin-left: 0; }
 }
+/* M-3967: the card in /update's dialog: no banner band; its words and buttons share one left edge. */
+.update-card-dialog .update-line { justify-content: flex-start; background: none; border: 0; padding: 0; }
+.update-card-dialog .update-text { flex: 1 1 100%; }                       /* the buttons always on their own row, under the words */
+.update-card-dialog .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+/* In line with the words, past the spinner (16 px) or the icon (18 px) and the gap. */
+.update-card-dialog .update-text:has(.update-spinner) + .update-actions { margin-left: calc(16px + var(--s-2)); }
+.update-card-dialog .update-text:has(.update-icon) + .update-actions { margin-left: calc(18px + var(--s-2)); }
 /* M-2738: Settings → Advanced → Version and update */
 /* M-3770 1.4: the update card's Settings part — its state, "Updates on this machine", and the controls (pause windows;
    Advanced: pin, longest wait). Phone: every control a 44 px box, the day ticks wrap. */
@@ -3243,13 +3348,35 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-report-expanded .cmd-report-body { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
 .cmd-report-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-2); }
 .cmd-report-tools .field { flex: 1; min-width: 0; }
-.cmd-report-status .us-table th:first-child { width: 28%; }
-.cmd-report-status .us-table th:nth-child(3) { width: 20%; }
+.cmd-report-status .us-table th:first-child { width: 24%; }
+/* M-3943: Profile (3rd) beside Backend; Model (4th) keeps the room it had. */
+.cmd-report-status .us-table th:nth-child(3) { width: 12%; }
+.cmd-report-status .us-table th:nth-child(4) { width: 18%; }
 .cmd-report h3 { margin: 0 0 var(--s-2); font-size: var(--fs-sm); }
 .cmd-report .note { overflow-wrap: anywhere; white-space: pre-wrap; }
 .cmd-report table { table-layout: fixed; width: 100%; border-collapse: collapse; }
 .cmd-report td, .cmd-report th { overflow-wrap: anywhere; }
 .cmd-metrics td, .cmd-metrics th { padding: var(--s-2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+/* M-3943: each status column's sort and filter menu — the header itself on a desk, a row of buttons on a phone. */
+.report-col-menu { display: block; }
+.report-col-btn { display: flex; align-items: center; gap: var(--s-1); width: 100%; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; font-weight: inherit; text-align: left; cursor: pointer; border-radius: var(--r-sm); }
+.report-col-btn:hover, .report-col-btn:focus-visible { color: var(--accent); }
+.report-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.report-col-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.report-col-mark { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--text-3); }
+.report-col-mark .icon { display: block; }
+/* Value checkboxes read as boxes, ticked or not (the shared menu draws only the tick). */
+.report-col-menu [role=menuitemcheckbox] .menu-tick { width: 16px; height: 16px; box-sizing: border-box; justify-content: center; align-items: center;
+  border: 1.5px solid var(--text-3); border-radius: 3px; }
+.report-col-menu [role=menuitemcheckbox][aria-checked=true] .menu-tick { border-color: var(--accent); }
+.report-col-menu [role=menuitemcheckbox] .menu-tick .icon { width: 12px; height: 12px; }
+/* A long list ends with room below its last item (Clear filter), not flush against the edge. */
+.report-col-menu > .menu-list { padding-bottom: var(--s-3); }
+.report-col-btn.active .report-col-mark, .report-col-chip.active, .report-col-chip.active .report-col-mark { color: var(--accent); }
+/* Open is not filtered: an open menu's button gets a plain fill; only a sort or filter turns a column the accent colour. */
+.cmd-report .report-col-btn[aria-expanded=true], .cmd-report .report-col-chip[aria-expanded=true] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.report-col-bar { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .cmd-report-body { max-height: 25vh; }
   .cmd-report-tools input, .cmd-report-tools .btn { min-height: var(--tap); }
@@ -3260,6 +3387,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .cmd-report-status .us-table tr { margin-bottom: var(--s-3); padding: var(--s-2); border-bottom: 1px solid var(--border); }
   .cmd-report-status .us-table td { display: flex; justify-content: space-between; gap: var(--s-3); border: 0; }
   .cmd-report-status .us-table td::before { content: attr(data-label); color: var(--text-3); flex-shrink: 0; }
+  .report-col-bar { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-2); }
+  .cmd-report-status .cmd-report-tools .field { flex-basis: 100%; }
+  .report-col-chip { min-height: var(--tap); }
+  .report-col-chip .report-col-label { overflow-wrap: normal; }
 
 }
 .cmd-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-ui); color: var(--text-2); }
@@ -4217,7 +4348,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-access-session > .grid2, .p-settings .s-public-entry > .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .p-settings .s-access-policy { color: var(--text-3); font-size: var(--fs-sm); }
 .p-settings .s-access-policy > summary { display: flex; align-items: center; gap: var(--s-2); width: fit-content; cursor: pointer; padding: var(--s-1) 0; }
-.p-settings .s-access-policy > p { max-width: 80ch; margin: var(--s-2) 0 0; line-height: 1.6; }
+.p-settings .s-access-policy > p { max-width: 80ch; margin: var(--s-2) 0 0; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
 .p-settings .s-terminal-disclosure, .p-settings .s-public-credentials { min-width: 0; }
 .p-settings .s-terminal-disclosure > summary, .p-settings .s-public-credentials > summary { padding: var(--s-2) 0; }
 .p-settings .s-terminal-disclosure > .drawer-body > .s-web-fields > .card { padding: 0; background: transparent; }
@@ -4770,7 +4901,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-chat-section-head .s-list-toolbar > span { font-size: var(--fs-xs); color: var(--text-3); }
 .p-settings .s-chat-empty { display: flex; align-items: center; gap: 12px; padding: 20px 16px; min-height: 76px; border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--text-3); }
 .p-settings .s-chat-empty > svg { flex: none; }
-.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
+.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; min-width: 0; }
+/* M-4053: Clear filter / New connection beside the empty line: its own size on a phone, at the row's end. */
+.p-settings .s-chat-empty > .btn { flex: none; margin-left: auto; }
 .p-settings .s-classic-area { display: grid; gap: 20px; }
 .p-settings [data-section="chat"] .s-web-chat { margin: 0; padding: 24px; gap: 12px; }
 .p-settings [data-section="chat"] .s-web-chat > h3 { font-size: var(--fs-lg); color: var(--text); letter-spacing: 0; text-transform: none; }
@@ -4809,7 +4942,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   background: color-mix(in srgb, var(--accent) 9%, var(--surface)); color: var(--text-2); font-size: 14px; line-height: 1.6;
 }
 .p-settings :is(.s-access-banner, .s-effective-notice) > svg { flex: none; color: var(--accent); margin-top: 2px; }
-.p-settings .s-access-banner > p { margin: 0; flex: 1; }
+.p-settings .s-access-banner > p { margin: 0; flex: 1; word-break: keep-all; overflow-wrap: anywhere; }   /* M-3900: zh words whole on a phone (「立即」, never 「立 / 即」) */
 .p-settings .s-access-banner .s-access-policy { flex: 0 1 auto; }
 .p-settings .s-access-banner .s-access-policy[open] { flex: 1 0 100%; }
 .p-settings .s-access-banner { flex-wrap: wrap; }
@@ -5130,6 +5263,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 .hub-setup-fingerprint > span { display: inline-block; white-space: nowrap; }
 @media (max-width: 600px) {
+  .hub-admin-creators label.check { min-height: var(--tap); }
   .hub-setup :is(input:not([type="checkbox"]), select) { min-height: var(--tap); }
 }
 
@@ -5615,7 +5749,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 /* Scoped grant metadata wraps as whole phrases; disabled decisions stay readable. */
 .contact-grant-meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
-.contact-grant-dialog .btn-primary:disabled { opacity: 1; background: var(--surface-2); color: var(--text-2); border-color: var(--border); }
 /* #4497: the expiry as a day and a 24-hour time from selects; they wrap as a group on a narrow sheet. */
 .contact-grant-when { display: flex; flex-direction: column; gap: var(--s-2); }
 .contact-until { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
@@ -5625,9 +5758,16 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* #4497 recheck: the body scrolls between the head and the footer (a flex child's min-height: auto let it run under the
    footer buttons on a phone), with room after its last line so that line scrolls clear of them. */
 .contact-grant-dialog .dlg-body { min-height: 0; padding-bottom: var(--s-6); }
+.contact-grant-dialog .dlg-title { text-wrap: balance; }   /* M-3783: a two-line title on a phone splits evenly, no one-word last line */
+/* M-3783: the essentials in one line; what the rule allows, folded under it. */
+.contact-grant-more summary { cursor: pointer; color: var(--accent); font-size: var(--fs-sm); }
+.contact-grant-more > p { margin: var(--s-1) 0 0; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .contact-grant-more summary { display: list-item; min-height: var(--tap); padding-block: var(--s-2); box-sizing: border-box; }   /* keeps its ▶ marker */
+}
 /* #4497: the save button's two-part label wraps inside the button on a phone instead of widening the dialog (m3409's overflow
    check), as the Hub directory editor's footer does. */
-.contact-grant-dialog .dlg-actions .btn { white-space: normal; overflow-wrap: anywhere; text-align: center; padding-block: var(--s-2); }
+.contact-grant-dialog .dlg-actions .btn { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; padding-block: var(--s-2); }   /* zh words whole: 「…並設為 / 常用轉交」, never 常 / 用 (M-3783) */
 /* #4497 recheck: the card's decision buttons keep their whole words; the row wraps to a second line instead of clipping. */
 .rc-card .rc-decide > .btn { flex: 0 0 auto; max-width: 100%; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
@@ -5661,3 +5801,14 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .request-provenance summary { min-height: var(--tap); display: list-item; padding-block: var(--s-3); }
   .request-provenance .msg-tools button { min-height: var(--tap); min-width: var(--tap); }
 }
+
+/* One neutral viewport for Hub startup, before any workspace identity is drawn. */
+.session-loading-page { display: grid; place-items: center; min-height: 100dvh; box-sizing: border-box; margin: 0; padding: var(--s-4); background: var(--bg); color: var(--text-2); }
+/* Like .sk-boot, the initial frame is visible immediately, without content's anti-flash delay. */
+.session-loading-page .skeleton { opacity: 1; animation: none; }
+
+/* Beta.28 wording pass: the request-based approvals card keeps zh words whole (「關閉」, never 「關 / 閉」); a word too long still breaks. */
+.request-context-control p { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* Keep Traditional Chinese clauses together in the same card on Needs you. */
+:lang(zh) .request-context-need p { word-break: keep-all; overflow-wrap: anywhere; }

@@ -6,7 +6,7 @@ import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
 import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join, extname, basename } from "node:path";
-import { atomicWriteFileSync } from "../../atomic-write.js";
+import { OrderedAtomicFileWriter, persistenceWithin } from "../../atomic-write-async.js";
 import { Bot, GrammyError, HttpError, InputFile } from "grammy";
 import type { Context, InlineKeyboard as InlineKeyboardType } from "grammy";
 import { InlineKeyboard } from "grammy";
@@ -17,7 +17,7 @@ import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-mark
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { t } from "../../locale.js";
-import { isTelegramEditNotModified } from "../message-edit-errors.js";
+import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
@@ -243,8 +243,9 @@ function threadOptions(threadId: string | null | undefined): { message_thread_id
  * id that is not Telegram's (digits) is no reply. `allow_sending_without_reply`: the message is still sent, unthreaded,
  * when the one it replies to has been deleted.
  */
-function replyOptions(replyTo: string | undefined): { reply_parameters?: { message_id: number; allow_sending_without_reply: true } } {
-  return replyTo && /^\d{1,15}$/.test(replyTo) ? { reply_parameters: { message_id: Number(replyTo), allow_sending_without_reply: true } } : {};
+function replyOptions(replyTo: string | undefined, strict = false): { reply_parameters?: { message_id: number; allow_sending_without_reply: boolean } } {
+  // M-4120: a strict reply (SendOpts.replyStrict) is refused when its message is gone, so the caller learns it.
+  return replyTo && /^\d{1,15}$/.test(replyTo) ? { reply_parameters: { message_id: Number(replyTo), allow_sending_without_reply: !strict } } : {};
 }
 /**
  * #2281: Telegram refused the send over the message it replies to (a 400 naming that message — "message to be replied
@@ -340,6 +341,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private backlogDrained = false;
   private readonly backlogUpdateIds = new Set<number>();
   private persistFloorTimer: ReturnType<typeof setImmediate> | undefined;
+  private floorWriter: OrderedAtomicFileWriter | undefined;
 
   constructor(opts: TelegramAdapterOptions) {
     super();
@@ -784,13 +786,22 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private stopped = false;
   private pollingGeneration = 0;
   private receiveStop: Promise<void> | null = null;
+  private receiveDrain: Promise<void> | null = null;
+  private receiveDrainComplete = false;
   connectionEvidence(): { ready: boolean; authRejected: boolean; stopped: boolean } {
     return { ready: this.pollingReady, authRejected: this.authRejected, stopped: this.stopped };
   }
 
   async start(): Promise<void> {
+    // A reused adapter must not let the old generation's queued rename overtake its new floor.
+    if (this.receiveStop) {
+      if (this.receiveDrain && !this.receiveDrainComplete) throw new Error("Telegram's previous stop is still draining");
+      await (this.receiveDrain ?? this.receiveStop);
+      this.floorWriter = undefined;
+    }
     // #1537 review: a new start borrows nothing from the last one — not ready until its own onStart, and not stopped.
     this.pollingReady = false; this.stopped = false; this.receiveStop = null;
+    this.receiveDrain = null; this.receiveDrainComplete = false;
     const generation = ++this.pollingGeneration, current = () => !this.stopped && this.pollingGeneration === generation;
     this.backlogDrained = false;
     this.backlogUpdateIds.clear();
@@ -878,8 +889,20 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (this.receiveStop) return this.receiveStop;
     // Set before bot.stop (and its final getUpdates ACK); do not close the outbound queue yet.
     this.pollingReady = false; this.stopped = true; this.pollingGeneration++;
-    this.flushPersistFloor();
-    this.receiveStop = this.bot.stop();
+    // The stopped API transformer suppresses even grammY's final getUpdates ACK. Stop polling NOW:
+    // awaiting disk first would spin on synthetic empty batches while async IO is still pending.
+    const pollingStopped = this.bot.stop();
+    this.receiveDrainComplete = false;
+    this.receiveDrain = (async () => {
+      await Promise.all([pollingStopped, this.flushPersistFloor()]);
+      await this.floorWriter?.close();
+    })();
+    void this.receiveDrain.then(() => { this.receiveDrainComplete = true; }, () => {});
+    this.receiveStop = persistenceWithin(this.receiveDrain, `telegram:${this.id}`).catch(error => {
+      console.warn(`[telegram:${this.id}] ${errorMessage(error)}`);
+      // A timeout is not retirement. start() refuses until the real drain, retained separately, completes.
+      throw error;
+    });
     return this.receiveStop;
   }
 
@@ -933,34 +956,35 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   }
 
   private schedulePersistFloor(): void {
-    if (this.persistFloorTimer) return;
+    if (this.stopped || this.persistFloorTimer) return;
     this.persistFloorTimer = setImmediate(() => {
       this.persistFloorTimer = undefined;
-      this.writeFloor();
+      void this.writeFloor();
     });
   }
 
-  private flushPersistFloor(): void {
+  private async flushPersistFloor(): Promise<void> {
     if (this.persistFloorTimer) {
       clearImmediate(this.persistFloorTimer);
       this.persistFloorTimer = undefined;
     }
-    this.writeFloor();
+    await this.writeFloor();
   }
 
-  private writeFloor(): void {
+  private async writeFloor(): Promise<void> {
     try {
       const rec: { update_id: number; bot_id?: number; recorded_at?: number } = { update_id: this.lastUpdateId };
       if (this.floorBotId != null) rec.bot_id = this.floorBotId;
       if (this.floorRecordedAt > 0) rec.recorded_at = this.floorRecordedAt;
-      atomicWriteFileSync(this.lastUpdateIdFile(), `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+      this.floorWriter ??= new OrderedAtomicFileWriter(this.lastUpdateIdFile(), { mode: 0o600 });
+      await this.floorWriter.write(`${JSON.stringify(rec)}\n`);
     } catch (err) {
       console.warn(`[telegram:${this.id}] could not persist last update_id (${errorMessage(err)})`);
     }
   }
 
   private noteGetUpdatesBacklog(method: string, result: unknown): void {
-    if (method !== "getUpdates" || this.backlogDrained) return;
+    if (this.stopped || method !== "getUpdates" || this.backlogDrained) return;
     if (result && typeof result === "object" && "ok" in result && (result as { ok: unknown }).ok !== true) return;
     // Transformers see the raw Bot API envelope `{ ok, result }`; callApi unwraps after.
     const updates = result && typeof result === "object" && "result" in result
@@ -1069,7 +1093,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (links && text.length <= (opts?.chunkLimit ?? 4096)) {
       const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.bot.api.sendMessage(Number(chatId), text, {
         ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply,
-      }));
+      }), opts?.replyStrict);
       return { messageId: String(msg.message_id), chatId, threadId: opts?.threadId };
     }
     // Try rich message for content with tables, code blocks, headings, etc.
@@ -1084,7 +1108,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
             rich_message: { markdown: text },
             ...threadOptions(opts?.threadId),
             ...reply,
-          }));
+          }), opts?.replyStrict);
           return { messageId: String(result.message_id), chatId, threadId: opts?.threadId };
         } catch (err) {
           if (!isDefiniteTelegramRejection(err)) {
@@ -1125,7 +1149,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         ...threadOptions(threadId),
         ...(opts?.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
         ...reply,
-      }))
+      }), opts?.replyStrict)
         .then((msg) => {
           const result: SentMessage = {
             messageId: String(msg.message_id),
@@ -1152,11 +1176,14 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
    * is gone (allow_sending_without_reply); a refusal naming the reply is retried once without it — a definite 400, so
    * nothing was posted and the retry is no duplicate.
    */
-  private async replyOrPlain<T>(replyTo: string | undefined, send: (reply: ReturnType<typeof replyOptions>) => Promise<T>): Promise<T> {
-    const reply = replyOptions(replyTo);
+  private async replyOrPlain<T>(replyTo: string | undefined, send: (reply: ReturnType<typeof replyOptions>) => Promise<T>, strict = false): Promise<T> {
+    const reply = replyOptions(replyTo, strict);
     if (!reply.reply_parameters) return send({});
     try { return await send(reply); } catch (err) {
       if (!isReplyRefusal(err)) throw err;
+      // M-4120: a strict reply is not sent without its message: nothing was posted, and the caller is told it is gone.
+      // Only "message to be replied not found" says it is gone; another reply refusal is not sent plain either (r2).
+      if (strict) throw /message to be replied not found/i.test((err as GrammyError).description ?? "") ? new ReplyTargetGoneError(replyTo!, errorMessage(err)) : new StrictReplyRefusedError(replyTo!, errorMessage(err));
       console.warn(`[telegram] reply refused; sending without it: ${errorMessage(err)}`);
       return send({});
     }
@@ -1772,7 +1799,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         if (alert.type === "login" && index > 0 && index % 2 === 0) keyboard.row();
         keyboard.text(choice.label, choice.id);
       }
-      const message = stripPlaceRefs(alert.message);
+      const message = alert.literalText ? alert.message : stripPlaceRefs(alert.message);
       const links = plainTextLinks(message, opts);
       const msg = await this.bot.api.sendMessage(Number(chatId), message, {
         ...threadOptions(threadId),

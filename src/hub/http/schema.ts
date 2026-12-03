@@ -1,3 +1,4 @@
+import { HUB_EMAIL_MIGRATION } from "../email/schema.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../room-agent-discovery-model.js";
 import { HUB_LAPSE_EVIDENCE_MIGRATION } from "../lapse-carry.js";
@@ -163,5 +164,41 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_SESSION_LIMITS_MIGRATION,
   HUB_AGENT_PICTURES_MIGRATION,
   HUB_DIRECT_POSTS_MIGRATION,
+  Object.freeze({ component: "s3-direct-reopens", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_direct_reopens(id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES hub_rooms(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL, at INTEGER NOT NULL, UNIQUE(room_id,sequence))`);
+  } }),
   HUB_AGENT_CHARACTERS_MIGRATION,
+  Object.freeze({ component: "s3-hidden-direct-chats", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_hidden_direct_chats (
+      room_id TEXT PRIMARY KEY REFERENCES hub_rooms(id) ON DELETE CASCADE, grant_id TEXT NOT NULL);
+      CREATE TRIGGER hub_show_chat_on_question AFTER INSERT ON hub_messages BEGIN
+        DELETE FROM hub_hidden_direct_chats WHERE room_id=NEW.room_id; END;
+      CREATE TRIGGER hub_show_chat_on_answer AFTER UPDATE OF answer_ref ON hub_messages
+        WHEN NEW.answer_ref IS NOT NULL AND OLD.answer_ref IS NOT NEW.answer_ref BEGIN
+        DELETE FROM hub_hidden_direct_chats WHERE room_id=NEW.room_id; END;
+      CREATE TRIGGER hub_show_chat_on_post AFTER INSERT ON hub_direct_posts BEGIN
+        DELETE FROM hub_hidden_direct_chats WHERE room_id=NEW.room_id; END;
+      CREATE TABLE hub_hidden_assistant_chats(room_id TEXT PRIMARY KEY REFERENCES hub_group_rooms(id) ON DELETE CASCADE);
+      CREATE TRIGGER hub_show_assistant_chat_on_post AFTER INSERT ON hub_room_posts
+        WHEN NEW.author_kind='person' OR (NEW.author_kind='assistant' AND NEW.stage='answered') BEGIN
+        DELETE FROM hub_hidden_assistant_chats WHERE room_id=NEW.room_id; END;
+      CREATE TRIGGER hub_show_assistant_chat_on_answer AFTER UPDATE OF stage ON hub_room_posts
+        WHEN NEW.author_kind='assistant' AND NEW.stage='answered' AND OLD.stage IS NOT NEW.stage BEGIN
+        DELETE FROM hub_hidden_assistant_chats WHERE room_id=NEW.room_id; END;`);
+  } }),
+  Object.freeze({ component: "s3-owner-direct", version: 1, up(db: Database.Database) {
+    db.exec(`ALTER TABLE hub_rooms ALTER COLUMN grant_id DROP NOT NULL;
+      CREATE UNIQUE INDEX hub_owner_direct_active ON hub_rooms(asker,exposure_id)
+        WHERE grant_id IS NULL AND state='active';
+      CREATE VIEW hub_direct_room_access AS SELECT id,asker,exposure_id,owner_at_creation,
+        COALESCE(grant_id,id) AS grant_id,state,created_at FROM hub_rooms;`);
+  } }),
+  Object.freeze({ component: "s3-room-creation-everyone", version: 1, up(db: Database.Database) {
+    db.exec("CREATE TABLE hub_room_creation_everyone(enabled INTEGER PRIMARY KEY CHECK(enabled=1))");
+  } }),
+  Object.freeze({ component: "s3-nested-grants", version: 1, up(db: Database.Database) {
+    db.exec("ALTER TABLE hub_grants ADD COLUMN include_nested INTEGER NOT NULL DEFAULT 0 CHECK(include_nested IN (0,1))");
+  } }),
+  HUB_EMAIL_MIGRATION,
 ]);

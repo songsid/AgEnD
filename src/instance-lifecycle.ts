@@ -1,4 +1,5 @@
 import type { RequestContextStartPreparation } from "./request-context-start.js";
+import type { SettingsStopAdvance } from "./settings-route-lifetime.js";
 import { NativePaneRecoveryError } from "./native-pane-recovery.js";
 import { addsSecondGeneral } from "./web-only-fleet.js";
 import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
@@ -43,13 +44,14 @@ import { thinkingOn } from "./log-service.js";
 import type { TmuxControlClient } from "./tmux-control.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import type { DeliveryStatus } from "./status-emojis.js";
-import { clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason, writePausedMarker, type PauseReason } from "./pause-marker.js";
+import { clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { antigravityCapKey, reportProviderRateLimit } from "./usage/provider-alerts.js";
 import { isFleetStartCommandLine } from "./fleet-lock.js";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-instance.js";
 import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
 import { BACKEND_AUTH_CHECKS, checkAuthStatus, LOGIN_FLOWS } from "./login-flows.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, credentialHomeSpec, credentialProfileLaunch, credentialProfileLoginCommand, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { managedClaudeAuthVerdict } from "./claude-credential-launch.js";
 import { fetchClaudeUsage, fetchCodexUsage, type ProviderUsage } from "./usage/providers.js";
 import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
@@ -830,6 +832,13 @@ export class InstanceLifecycle {
    * profile's environment (used by startup pre-flight priming).
    */
   verifyBackendAuth(backend: string, profile: string | null = null): Promise<"valid" | "invalid" | "unknown"> {
+    // M-4085: a Claude login that starts on a saved setup-token or API key (the launcher binds it) is judged by that
+    // credential, not by the CLI's own login file, which may be ended on purpose. Read each time (metadata only, cheap):
+    // it changes as requests are observed. No managed credential, or unreadable state: the CLI is asked as before.
+    if (backend === "claude-code") {
+      const managed = managedClaudeAuthVerdict(getAgendHome(), profile);
+      if (managed) return Promise.resolve(managed);
+    }
     const key = InstanceLifecycle.loginKey(backend, profile);
     const cached = this.authVerifyCache.get(key);
     if (cached && Date.now() - cached.at < AUTH_VERIFY_CACHE_MS) return cached.promise;
@@ -892,7 +901,15 @@ export class InstanceLifecycle {
     // (#1699 part 2), codex's and kiro-cli's (#3212 PR 4) are signed in from chat (`/login <backend> <profile>`); any
     // other backend's on the host.
     const profileLogin = profile ? credentialProfileLoginCommand(getAgendHome(), backend, profile) : null;
-    const chatLogin = !!profileLogin && CHAT_PROFILE_LOGIN_BACKENDS.has(backend);
+    // M-4088: a Claude profile that starts on a saved token or API key launches on it whatever the CLI's own login says,
+    // and /login is refused for it: the fix is replacing the credential in Settings, so no sign-in text and no button.
+    const savedCredential = backend === "claude-code" && managedClaudeAuthVerdict(getAgendHome(), profile) !== null;
+    const chatLogin = !savedCredential && !!profileLogin && CHAT_PROFILE_LOGIN_BACKENDS.has(backend);
+    if (savedCredential) {
+      // The pane's or MCP's own headline names /login or the CLI sign-in: neither applies here.
+      this.notifyIncident(notificationTarget, "auth_error", `🔑 ${t("inst.auth_saved_credential_refused")}\n\nAffects ${scope}. ${t("inst.auth_saved_credential_replace")}`);
+      return;
+    }
     const remedy = chatLogin
       // 721ca0c3: never guide a person to type a host command — the chat sign-in is the way.
       ? `Use \`/login ${backend} ${profile}\` to sign that profile in remotely.`
@@ -1447,7 +1464,7 @@ export class InstanceLifecycle {
         this.ctx.logger.error({ err, name }, "MCP auto-restart failed"));
     }, this.ctx.logger, `daemon.mcp_restart_requested[${name}]`));
 
-    daemon.on("dialog_parked", safeHandler((data: { name: string; description: string; holdOnly: boolean; kind?: InteractionKind; episode?: number; backend?: string; unrecognised?: boolean; question?: string | null; advice?: "claude-resume"; screen?: string }) => {
+    daemon.on("dialog_parked", safeHandler((data: { name: string; description: string; holdOnly: boolean; kind?: InteractionKind; episode?: number; backend?: string; unrecognised?: boolean; question?: string | null; advice?: "claude-resume" | "claude-repo-trust"; screen?: string }) => {
       // A CLI dialog the daemon will NOT answer on its own. No assist buttons
       // here on purpose: the General "Confirm" assist sends Enter, and Enter is
       // exactly the destructive default for Claude's resume prompt. The text
@@ -1479,7 +1496,8 @@ export class InstanceLifecycle {
         return;
       }
       const category = data.kind && data.kind !== "dialog" ? interactionCategory(data.kind, data.backend) : null;
-      const text = category ? t("inst.interaction_parked", label, category) : data.holdOnly
+      // #4735: Claude's trust dialog for a whole repository is recognised and held on purpose — its own notice, not "not recognised".
+      const text = category ? t("inst.interaction_parked", label, category) : data.advice === "claude-repo-trust" ? t("inst.dialog_parked_claude_repo_trust", label) : data.holdOnly
         // #2872: the Claude session-resume advice only for that prompt (it read as nonsense under a grok or kiro dialog).
         ? t("inst.dialog_parked_hold", label, data.description) + (data.advice === "claude-resume" ? " " + t("inst.dialog_parked_hold_claude_resume") : "")
         : t("inst.dialog_parked_stuck", label, data.description) + (data.advice === "claude-resume" ? " " + t("inst.dialog_parked_stuck_claude_resume") : "");
@@ -1549,6 +1567,11 @@ export class InstanceLifecycle {
       if (daemon.usesNativePane?.()) {
         // Native credentials and quotas belong to its runner. Never probe a Linux login or group its peers with it.
         if (this.daemons.get(name) !== daemon) return;
+        // M-4093: a low-usage reminder is a record on a native pane too: the webhook, no topic post, no action.
+        if (data.quotaAdvisory) {
+          this.ctx.webhookEmit("pty_error", name, { type: data.type, action: data.action, message: data.message });
+          return;
+        }
         this.notifyIncident(name, data.type, data.notice ?? data.message);
         if (data.action === "pause") {
           if (data.type === "auth_error") { daemon.confirmAuthFailure?.(); daemon.requestPauseWhenIdle({ reconfirmAuth: true, reason: "auth" }); }
@@ -1684,6 +1707,9 @@ export class InstanceLifecycle {
           : t("inst.notification", emoji, name, incidentMessage, data.action));
       }
       this.ctx.webhookEmit("pty_error", name, { type: data.type, action: data.action, message: data.message });
+      // M-4093: a low-usage reminder interrupted nothing: the turn and its Cancel button go on, and no action follows.
+      // The account's usage evaluator, not this event, tells the person.
+      if (data.quotaAdvisory) return;
 
       // The CLI interrupted itself on this error, so any pending Cancel button is
       // now useless — retire it. We only reach here when the error wasn't
@@ -2226,17 +2252,16 @@ export class InstanceLifecycle {
       await this.pause(name, data?.reason ?? "idle");
     }, this.ctx.logger, `autoPause[${name}]`));
 
-    daemon.on("auto_paused", (data: { pausedAt: number }) => {
-      this.ctx.eventLog?.insert(name, "instance_paused", { reason: "idle", paused_at: data.pausedAt });
-      this.ctx.logger.info({ name, pausedAt: data.pausedAt }, "Instance auto-paused after idle timeout");
+    daemon.on("auto_paused", (data: { pausedAt: number; reason: PauseReason }) => {
+      this.ctx.eventLog?.insert(name, "instance_paused", { reason: data.reason, paused_at: data.pausedAt });
+      this.ctx.logger.info({ name, ...data }, "Instance paused");
       this.ctx.setTopicIcon(name, "remove");
       this.ctx.onAttentionChanged?.(name);
     });
 
-    daemon.on("auto_woke", () => {
+    daemon.on("auto_woke", (data: { reason: WakeReason; durationMs: number }) => {
       this.ctx.onAttentionChanged?.(name);
-      this.ctx.eventLog?.insert(name, "instance_resumed", { reason: "message" });
-      this.ctx.logger.info({ name }, "Instance auto-woke for delivery");
+      this.ctx.eventLog?.insert(name, "instance_resumed", { reason: data.reason, duration_ms: data.durationMs });
       this.ctx.setTopicIcon(name, "green");
       this.ctx.touchActivity(name);
     });
@@ -2278,6 +2303,11 @@ export class InstanceLifecycle {
     }
   }
 
+  /** M-3960: a wake of `name` is under way (joined by any later wake until it settles). */
+  wakeInFlight(name: string): boolean {
+    return this.wakeFlights.has(name);
+  }
+
   isPaused(name: string): boolean {
     return this.daemons.get(name)?.isPaused ?? hasPausedMarker(this.ctx.getInstanceDir(name));
   }
@@ -2302,7 +2332,10 @@ export class InstanceLifecycle {
         if(this.daemons.get(name)!==nativeDaemon||admission&&!admission.current())return;
         await this.stopInTransition(name);
         this.ctx.setNativePanePaused?.(name, true);
-        writePausedMarker(this.ctx.getInstanceDir(name), Date.now(), reason);
+        const pausedAt = Date.now();
+        writePausedMarker(this.ctx.getInstanceDir(name), pausedAt, reason);
+        this.ctx.eventLog?.insert(name, "instance_paused", { reason, paused_at: pausedAt });
+        this.ctx.logger.info({ name, pausedAt, reason }, "Instance paused");
         this.ctx.onAttentionChanged?.(name);
       });
       return;
@@ -2343,29 +2376,30 @@ export class InstanceLifecycle {
     name: string,
     timeoutMs = 30_000,
     transition?: TransitionHandle,
-    opts: { source?: "coordinator" | "external" } = {},
+    opts: { source?: "coordinator" | "external"; reason?: WakeReason } = {},
   ): Promise<void> {
-    const woke = await this.wakeInner(name, timeoutMs, transition).finally(() => this.ctx.onAttentionChanged?.(name));
+    const reason = opts.reason ?? (opts.source === "coordinator" ? "coordinator" : "operator");
+    const woke = await this.wakeInner(name, timeoutMs, reason, transition).finally(() => this.ctx.onAttentionChanged?.(name));
     // Only a successful operator/user wake lifts the coordinator's park.
     if (opts.source !== "coordinator") this.ctx.onExternalWake?.(name);
     return woke;
   }
 
-  private async wakeInner(name: string, timeoutMs: number, transition?: TransitionHandle): Promise<void> {
-    if (this.holds(name, transition)) return this.wakeInTransition(name, timeoutMs, transition);
+  private async wakeInner(name: string, timeoutMs: number, reason: WakeReason, transition?: TransitionHandle): Promise<void> {
+    if (this.holds(name, transition)) return this.wakeInTransition(name, timeoutMs, reason, transition);
     // An explicit wake that meets a restart joins it: the restart of a paused
     // instance is itself a wake (Phase 2a), and a second flight would race it.
     const restarting = this.ctx.restartInFlight?.(name);
     if (restarting) { await restarting; return; }
     const inFlight = this.wakeFlights.get(name);
     if (inFlight) return inFlight;
-    const flight = this.runTransition(name, handle => this.wakeInTransition(name, timeoutMs, handle))
+    const flight = this.runTransition(name, handle => this.wakeInTransition(name, timeoutMs, reason, handle))
       .finally(() => { if (this.wakeFlights.get(name) === flight) this.wakeFlights.delete(name); });
     this.wakeFlights.set(name, flight);
     return flight;
   }
 
-  private async wakeInTransition(name: string, timeoutMs: number, transition: TransitionHandle): Promise<void> {
+  private async wakeInTransition(name: string, timeoutMs: number, wakeReason: WakeReason, transition: TransitionHandle): Promise<void> {
     assertNoSessionOomStop(this.ctx.getInstanceDir(name));
     const epoch = this.epochOf(name);
     let daemon = this.daemons.get(name);
@@ -2395,7 +2429,7 @@ export class InstanceLifecycle {
       daemon = undefined;
     }
     if (daemon) {
-      await daemon.wake(timeoutMs);
+      await daemon.wake(timeoutMs, wakeReason);
       // A stop/restart requested while the resident CLI was respawning is
       // queued behind this wake and will tear it down next: do not open a
       // pre-claim window or restart its watchers on the way out.
@@ -2407,6 +2441,7 @@ export class InstanceLifecycle {
       const reason = readPauseReason(instanceDir);
       clearPausedMarker(instanceDir);
       this.markActivitySeedNow(name);
+      const startedAt = performance.now();
       try {
         if (isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.setNativePanePaused?.(name, false);
         await this.ctx.startPersistedPausedInstance(name, transition);
@@ -2416,6 +2451,9 @@ export class InstanceLifecycle {
         if (isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.setNativePanePaused?.(name, true);
         throw err;
       }
+      const durationMs = Math.round(performance.now() - startedAt);
+      this.ctx.logger.info({ name, reason: wakeReason, durationMs }, "Instance ready after wake");
+      this.ctx.eventLog?.insert(name, "instance_resumed", { reason: wakeReason, duration_ms: durationMs });
     }
     this.noteWokeForWork(name);
     if (!isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.startStatuslineWatcher(name);
@@ -2443,21 +2481,23 @@ export class InstanceLifecycle {
   }
 
   /** Stop the registered daemon only if it is still `daemon` (a concurrent restart may have replaced it). */
-  async stopIfCurrent(name: string, daemon: unknown): Promise<boolean> {
+  async stopIfCurrent(name: string, daemon: unknown, advance?: SettingsStopAdvance): Promise<boolean> {
     if (this.daemons.get(name) !== daemon) return false;
-    await this.stop(name);
+    await this.stop(name, undefined, advance);
     return true;
   }
 
-  async stop(name: string, transition?: TransitionHandle): Promise<void> {
+  async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance): Promise<void> {
     // Synchronously, before queueing: a start still spawning must see this and
     // not publish when it finishes (Phase 2a publication fence).
-    if (!this.holds(name, transition)) this.invalidate(name);
-    return this.runTransition(name, () => this.stopInTransition(name), transition);
+    if (!this.holds(name, transition)) {
+      const before = this.epochOf(name); this.invalidate(name); advance?.(before, this.epochOf(name));
+    }
+    return this.runTransition(name, () => this.stopInTransition(name, undefined, advance), transition);
   }
 
-  private async stopInTransition(name: string,nativeOwner?:symbol): Promise<void> {
-    this.invalidate(name,nativeOwner);
+  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance): Promise<void> {
+    const before = this.epochOf(name); this.invalidate(name,nativeOwner); advance?.(before,this.epochOf(name));
     this.wokeAt.delete(name);
     this.ctx.setTopicIcon(name, "remove");
     // #2897: a stopped instance holds no dialog — its "needs a human" notices are out of date.

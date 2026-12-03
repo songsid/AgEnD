@@ -1,3 +1,4 @@
+import {requestUncertainHumanImages} from "./request-context-human.js";
 import {labelHubRequest} from "./request-hub-context.js";
 import {labelUnprovedRequest} from "./request-context-unproved-label.js";
 import {labelOutsideRequest} from "./request-context-outside-label.js";
@@ -186,6 +187,29 @@ function payloadMessageId(payload: unknown): string | null {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+/** How far one of AgEnD's own notices has got (DeliveryOutbox.noticeProgress). */
+export interface NoticeProgress {
+  target: string;
+  state: OutboxState;
+  createdAt: string;
+  finishedAt: string | null;
+  /** When the CLI's transcript showed the instance took it up (#1201); null until then. */
+  consumedAt: string | null;
+  /** M-3908: why a `failed` notice failed, as a category (noticeFailure); absent for any other state. */
+  failure?: NoticeFailure;
+}
+
+/** Why one of AgEnD's own notices failed, for a person to read: the instance stayed unavailable until the notice expired, several tries did not get through, or the submission itself failed. */
+export type NoticeFailure = "expired" | "attempts" | "other";
+
+/** The category of a failed notice's recorded error (the categories safeErrorSummary reads); never the recorded text itself. */
+export function noticeFailure(lastError: string | null): NoticeFailure {
+  const e = (lastError ?? "").toLowerCase();
+  if (e.includes("ttl expired")) return "expired";
+  if (e.includes("attempt limit")) return "attempts";
+  return "other";
+}
+
 export interface DeliveryStatusItem {
   request_provenance?:import("./request-context-view.js").RequestProvenanceView;
   delivery_id: string;
@@ -337,6 +361,18 @@ export const NEEDS_ATTENTION_SQL = `
     AND NOT (kind = 'raw_paste' AND source_key LIKE 'schedule:%')
     AND source_instance <> 'agend-system' AND kind <> 'broadcast'
   ORDER BY finished_at DESC LIMIT ?`;
+
+/**
+ * M-3963: an earlier unscoped uncertain delivery with no second party — an agent's own schedule or a send to itself — or
+ * one of AgEnD's own operational notices is no contact between agents, so it never holds the first On of request-based
+ * contact approvals. Scoped rows, schedules aimed at another agent and broadcasts still do. Used against `deliveries d`.
+ * Fable #4638: only the agend-system notices listed here are AgEnD's own (a delivery outcome, working recovery, a Kiro or
+ * MCP problem, and M-4097's Hub question held until the owner saves a sharing policy); any other agend-system row — a
+ * task-board notice quoting another agent, a reply reminder, a contact outcome, poll results, human control, or a notice
+ * added later — still holds the On.
+ */
+export const REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL = "(d.source_instance=d.target_instance OR d.source_instance='agend-system' AND ("
+  + ["failure-notice:", "working-recovery:", "kiro-incompat:", "mcp-missing:", "hub-policy-hold:"].map(prefix => `substr(d.source_key,1,${prefix.length})='${prefix}'`).join(" OR ") + "))";
 
 /** A silent schedule's raw paste (fleet-manager admits it as `raw_paste` under a `schedule:` source key). */
 export function isSilentScheduleDelivery(row: { kind: string; sourceKey: string | null }): boolean {
@@ -724,6 +760,34 @@ export class DeliveryOutbox extends EventEmitter {
   noticeStateByKey(sourceKey: string): string | null {
     const row = this.db.prepare("SELECT state FROM deliveries WHERE source_key=?").get(sourceKey) as { state: string } | undefined;
     return row?.state ?? null;
+  }
+
+  /**
+   * How far AgEnD's own notices with these keys have got (the task board's comment status, docs/design/task-board.md, "Comment
+   * status"): the row's state, when it was admitted and finished, when the CLI's transcript showed it consumed (#1201: the
+   * instance has read it). One read for any number of keys; a key with no row is absent. Only what a page may say of a notice —
+   * never its text, and not the failure's cause (the state says it: failed, unconfirmed, or withdrawn because its card moved on).
+   */
+  noticeProgress(keys: readonly string[]): Map<string, NoticeProgress> {
+    const out = new Map<string, NoticeProgress>();
+    if (!keys.length) return out;
+    const consumed = hasColumn(this.db, "deliveries", "consumed_at") ? "consumed_at" : "NULL";
+    for (let i = 0; i < keys.length; i += 200) {
+      const chunk = keys.slice(i, i + 200);
+      const rows = this.db.prepare(`SELECT source_key, target_instance, state, reconciliation_pending, created_at, finished_at, ${consumed} AS consumed_at, last_error
+        FROM deliveries WHERE kind=? AND source_key IN (${chunk.map(() => "?").join(",")})`).all(SYSTEM_NOTICE_KIND, ...chunk) as Array<{
+        source_key: string; target_instance: string; state: OutboxState; reconciliation_pending: number; created_at: string; finished_at: string | null;
+        consumed_at: string | null; last_error: string | null }>;
+      for (const r of rows) {
+        out.set(r.source_key, {
+          target: r.target_instance,
+          state: r.state === "submission_started" && r.reconciliation_pending === 1 ? "reconciliation_pending" : r.state,
+          createdAt: r.created_at, finishedAt: r.finished_at, consumedAt: r.consumed_at,
+          ...(r.state === "failed" ? { failure: noticeFailure(r.last_error) } : {}),
+        });
+      }
+    }
+    return out;
   }
 
   /** #3647: when `source` last sent anyone a message through the outbox (epoch ms), or null. */
@@ -1249,13 +1313,29 @@ export class DeliveryOutbox extends EventEmitter {
   /** L owns activation and drain intent on this same connection; constructing it installs no schema. */
   requestContextInstallation(): RequestContextInstallationStore { return new RequestContextInstallationStore(this.db); }
 
+  requestContextUncertainHumanImages(root:string){return requestUncertainHumanImages(this.db,root);}
+  /** Exact owned stop only. No receipt is marked delivered and no uncertain effect is discarded. */
+  resolveRequestContextStoppedWork(root:string,epoch:string,confirmed:Readonly<{ownerBinding:string;blockerSha256:string;receipts:import("./request-context-resolution.js").RequestContextResolution["receipts"];pointers:ReadonlyArray<import("./request-context-turns.js").RequestContextRecoveryPointer>}>,
+    drain:import("./request-context-drain.js").RequestContextDrain,retired:()=>boolean,current:()=>boolean):void {
+    this.db.transaction(()=>{
+      const check=()=>{if(!current()||!retired())throw Error("Stopped work owner changed");};check();
+      const selected=new Set(confirmed.receipts.map(row=>`human-input:hmsg-${row.receiptId}`));
+      const clearable=()=>{check();return drain.inspect(root,epoch).blockers.every(value=>value==="recovery-pointer"||selected.has(value));};
+      for(const pointer of confirmed.pointers){
+        const context=this.requestContext(pointer.contextId);if(context?.ref.rootContextId!==root)throw Error("Stopped work pointer changed");
+        this.requestContextRecovery.clear(pointer,clearable);
+      }
+      drain.recordStoppedWork(root,epoch,confirmed,retired,current);
+      check();
+    })();
+  }
   /** Bounded read-only controller inventory. These rows are evidence, never input/approval authority. */
   requestContextControlInventory(roots?:ReadonlySet<string>){
     const has=(name:string)=>hasTable(this.db,name),limit=10001;
     const scoped=has("request_context_operations_v1");new RequestContextStore(this.db).context("00000000-0000-4000-8000-000000000000");
-    const deliveries=this.db.prepare(`SELECT d.delivery_id id,d.source_instance source,d.target_instance target,d.state,${scoped?"o.context_id":"NULL"} root
+    const deliveries=this.db.prepare(`SELECT d.delivery_id id,d.source_instance source,d.target_instance target,d.state,d.finished_at finished,${scoped?"o.context_id":"NULL"} root
       FROM deliveries d ${scoped?"LEFT JOIN request_context_operations_v1 o ON o.delivery_id=d.delivery_id":""}
-      WHERE d.state IN ('queued','delivering','submission_started','retry_wait','uncertain') ORDER BY d.created_seq LIMIT ?`).all(limit)as Array<{id:string;source:string;target:string;state:string;root:string|null}>;
+      WHERE d.state IN ('queued','delivering','submission_started','retry_wait','uncertain') AND (d.state<>'uncertain' OR ${scoped?"o.delivery_id IS NOT NULL":"0"} OR (d.acknowledged_at IS NULL AND NOT ${REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL})) ORDER BY d.created_seq LIMIT ?`).all(limit)as Array<{id:string;source:string;target:string;state:string;finished:string|null;root:string|null}>;
     const recoveries:Array<{instance:string;pointer:import("./request-context-turns.js").RequestContextRecoveryPointer;root:string}>=[];
     if(has("request_context_recovery_v1"))for(const row of this.db.prepare("SELECT instance FROM request_context_recovery_v1 ORDER BY instance LIMIT ?").all(limit)as Array<{instance:string}>){
       const pointer=this.requestContextRecovery.pointer(row.instance);if(!pointer)throw Error("Recovery inventory changed");
@@ -1734,6 +1814,33 @@ export class DeliveryOutbox extends EventEmitter {
       WHERE delivery_id=? AND state IN ('uncertain','failed') AND acknowledged_at IS NULL
     `).run(atIso, by, deliveryId);
     return result.changes === 1;
+  }
+
+  /** Same existing acknowledgement, with an exact legacy image for Settings/retirement CAS. */
+  private requestContextLegacyAcknowledgementRow(id:string):Record<string,unknown> {
+    const row=this.db.prepare("SELECT * FROM deliveries WHERE delivery_id=?").get(id) as Record<string,unknown>|undefined;
+    if(!row||!["uncertain","failed"].includes(String(row.state))||this.requestContextForDelivery(id))throw Error("stale");
+    return row;
+  }
+  requestContextLegacyAcknowledgementImage(id:string):string {return requestContextDigest(this.requestContextLegacyAcknowledgementRow(id));}
+  acknowledgeRequestContextLegacyDelivery(id:string,imageSha256:string,by:string,current:()=>boolean):boolean {
+    return this.db.transaction(()=>{
+      if(!current()||!by||by.length>512)throw Error("owner-required");
+      const row=this.requestContextLegacyAcknowledgementRow(id);if(requestContextDigest(row)!==imageSha256)throw Error("stale");
+      if(row.acknowledged_at!==null)return false;
+      const at=new Date().toISOString();if(!this.acknowledge(id,by,at))throw Error("stale");
+      if(!current()||requestContextDigest(this.requestContextLegacyAcknowledgementRow(id))!==requestContextDigest({...row,acknowledged_at:at,acknowledged_by:by}))throw Error("stale");
+      return true;
+    })();
+  }
+
+  /** M-3963: a group of exact images acknowledged in one transaction; any changed or settled row refuses them all. */
+  acknowledgeRequestContextLegacyDeliveries(rows:ReadonlyArray<readonly [id:string,imageSha256:string]>,by:string,current:()=>boolean):number {
+    return this.db.transaction(()=>{
+      if(!rows.length)throw Error("stale");
+      let acknowledged=0;for(const [id,image] of rows)if(this.acknowledgeRequestContextLegacyDelivery(id,image,by,current))acknowledged++;
+      if(acknowledged!==rows.length)throw Error("stale");return acknowledged;
+    })();
   }
 
   countForTarget(target: string, states: readonly OutboxState[]): number {

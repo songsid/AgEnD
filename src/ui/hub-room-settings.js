@@ -17,6 +17,7 @@ import { hroom, styleName } from "./hub-room-strings.js";
 import { hs } from "./hub-room-settings-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomPicker } from "./hub-room-new.js";
+import { pasteText } from "./hub-people-paste.js";
 import { OwnerAgentRequestDialog, OwnerAgentRequestRows } from "./hub-room-owner-requests.js";
 import { hrq } from "./hub-room-owner-requests-strings.js";
 import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
@@ -132,9 +133,11 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     void act(() => client.updateRoom(roomId, { name: title }), () => setName(room.name ?? ""));
   };
   /** A picked item is sent at once (the picker then starts empty again): a person, team or group joins; my agent joins; someone else's agent, or a team's agents, are invited. */
+  // M-3975 (Prism, #4652): returns what wasn't added, so a pasted list keeps refused and untried people with a reason.
   const add = async (next, setter) => {
     setter([]);
-    for (const item of next) {
+    const notAdded = [];
+    for (const [i, item] of next.entries()) {
       const send = item.kind === "agent" && item.mine ? () => client.addRoomMember(roomId, { kind: "agent", id: item.id })
         : item.kind === "agent" ? () => client.inviteToRoom(roomId, { agents: [item.id] })
         : item.kind === "team-agents" ? () => client.inviteToRoom(roomId, { team: item.id })
@@ -145,8 +148,12 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
         if (no?.status === 503 && no.code === "group-unavailable" && item.kind === "group") { setPeopleNote(hn("groupUnavailable", item.name)); return true; }
         return false;
       });
-      if (!r?.ok) break;
+      if (!r?.ok) {
+        notAdded.push({ id: item.id, reason: pasteText("refusedRow") }, ...next.slice(i + 1).map(rest => ({ id: rest.id, reason: pasteText("notTried") })));
+        break;
+      }
     }
+    return { notAdded };
   };
   const rowMenu = (m) => html`<${Menu} label=${hs("rowMenu", m.name)} items=${[
     m.kind === "person" ? { key: "role", label: m.role === "manager" ? hroom("makeMember") : hroom("makeManager"),
@@ -183,8 +190,8 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     </section>
     <section class="form"><h4>${hroom("membersAndAgents")}</h4>
       <ul class="hub-settings-people">${members.filter(m => m.kind === "person").map(memberRow)}</ul>
-      <${RoomPicker} client=${client} id="hubRoomAddPeople" kinds=${["person", "team", "group"]} label=${hroom("addMembers")} placeholder=${hroom("addPeople")}
-        picked=${addPeople} exclude=${taken} note=${peopleNote} onChange=${(next) => { void add(next, setAddPeople); }} />
+      <${RoomPicker} client=${client} id="hubRoomAddPeople" alreadyLabel=${pasteText("alreadyRoom")} kinds=${["person", "team", "group"]} label=${hroom("addMembers")} placeholder=${hroom("addPeople")}
+        picked=${addPeople} exclude=${taken} note=${peopleNote} onChange=${(next) => add(next, setAddPeople)} />
       <ul class="hub-settings-agents">${members.filter(isAgent).map(memberRow)}</ul>
       ${invited.length ? html`<ul class="hub-settings-invited">${invited.map(row => html`<li class="hub-settings-row" key=${row.id} data-invitation=${row.id}><span>${invitedLabel(row)}</span>
         ${row.state === "expired"

@@ -9,10 +9,13 @@ const button=(label:string)=>p.root.querySelectorAll("button").find((b:any)=>b.t
 it.each(["en","zh-TW"])("%s renders the private flow with paste retained and no secret or terminal access",async language=>{
  i18n.setLang(language,{store:false});const saved:any[]=[],busy:any[]=[];
  await p.mount(h(ui.ClaudeTokenFetch,{profile:"sample",read:{ok:true,local:true,credential:{revision:1},consumers:{users:[]}},onBusy:(v:any)=>busy.push(v),onSaved:(v:any)=>saved.push(v)}));await settle(4);
- fire(button(language==="en"?"Get a token for me":"幫我取得 Token"),"click");await settle(8);
+ fire(button(language==="en"?"Get a token for me":"幫我取得權杖"),"click");await settle(8);
  expect(requests[0]).toMatchObject({url:"/ui/claude-credentials/setup-token",body:{operation:"start",profile:"sample",revision:1}});
  expect(p.root.textContent).toContain(language==="en"?"Or paste a setup-token below":"或在下方貼上 setup-token");
  const link=p.root.querySelector("a");expect(link.getAttribute("target")).toBe("_blank");expect(link.getAttribute("href")).toContain("https://claude.ai/");
+ // M-4057: the field says the code from Claude's page goes here, not in the setup-token box.
+ const hint=p.root.querySelector("#claudeSetupTokenCodeHint");expect(p.root.querySelector("#claudeSetupTokenCode").getAttribute("aria-describedby")).toBe("claudeSetupTokenCodeHint");
+ expect(hint.textContent).toBe(language==="en"?"After you sign in, Claude’s page shows a code to paste into Claude Code. Paste it here. It is not a setup-token, so it does not go in the box below.":"登入後，Claude 網頁會顯示一組要貼到 Claude Code 的驗證碼。請貼在這裡的「授權碼」；它不是 setup-token，不要貼到下方的欄位。");
  const input=p.root.querySelector("input");input.value="fixture-code";
  answer=()=>({login:{id:"a".repeat(32),revision:3,phase:"done",mine:true},credential:{revision:2,kind:"setup-token"},pending:[]});
  fire(button(language==="en"?"Submit authorization code":"送出授權碼"),"click");await settle(8);
@@ -39,12 +42,12 @@ it.each([["first","second"],[undefined,"default"]])("reused profile %s → %s re
  fire(button("Get a token for me"),"click");await settle(4);
  await p.mount(h(C.ClaudeCredentialsDialog,{profile:second,initial:"oauth"}));await settle(8);
  release({started:oldId,login:{id:oldId,revision:2,phase:"done",mine:true},credential:{revision:999,kind:"setup-token"},pending:[]});await settle(12);
- expect(p.root.textContent).not.toContain("Token saved.");
+ expect(p.root.textContent).not.toContain("Saved · not verified");
  expect(requests.filter(r=>r.body?.operation==="cancel").map(r=>r.body.id)).toEqual([oldId]);
  fire(button("Get a token for me"),"click");await settle(8);
  expect(requests.filter(r=>r.body?.operation==="start").map(r=>r.body)).toEqual([{operation:"start",profile:first||null,revision:5},{operation:"start",profile:second,revision:7}]);
  const input=p.root.querySelector("#claudeSetupTokenCode");input.value="current-code";fire(button("Submit authorization code"),"click");await settle(8);
- expect(p.root.textContent).toContain("Token saved.");
+ expect(p.root.textContent).toContain("Saved · not verified");
  expect(requests.filter(r=>r.body?.operation==="input").map(r=>r.body.id)).toEqual([newId]);
  expect(requests.filter(r=>r.body?.operation==="cancel").map(r=>r.body.id)).toEqual([oldId]);
 });
@@ -53,9 +56,9 @@ it.each(["en", "zh-TW"])("%s unsupported step ends the waiting state with a conc
  i18n.setLang(language, { store: false }); const busy: boolean[] = [], saved: any[] = [];
  answer = () => ({ started: "a".repeat(32), login: { id: "a".repeat(32), revision: 2, phase: "failed", reason: "unsupported_prompt", mine: true } });
  await p.mount(h(ui.ClaudeTokenFetch, { read: { ok: true, local: true, credential: { revision: 0 } }, onBusy: (v: boolean) => busy.push(v), onSaved: (v: any) => saved.push(v) }));
- fire(button(language === "en" ? "Get a token for me" : "幫我取得 Token"), "click"); await settle(8);
+ fire(button(language === "en" ? "Get a token for me" : "幫我取得權杖"), "click"); await settle(8);
  expect(p.root.querySelector('[role="alert"]').textContent).toContain(language === "en" ? "Run claude setup-token on your own computer" : "請在自己的電腦執行 claude setup-token");
  expect(p.root.textContent).not.toContain(language === "en" ? "Waiting for Claude’s sign-in page" : "正在等候 Claude 登入頁面");
- expect(button(language === "en" ? "Get a token for me" : "幫我取得 Token").disabled).toBe(false);
+ expect(button(language === "en" ? "Get a token for me" : "幫我取得權杖").disabled).toBe(false);
  expect(busy.at(-1)).toBe(false); expect(saved).toEqual([]);
 });

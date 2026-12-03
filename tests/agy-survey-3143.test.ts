@@ -98,7 +98,9 @@ describe("legacy survey after a turn, actual daemon with inert pane and fake clo
     d.tmux = {
       capturePane: vi.fn(async () => pane), capturePaneWithHistory: vi.fn(async () => pane),
       isWindowAlive: vi.fn(async () => true), getWindowId: () => "@owned-stub",
-      pasteText: vi.fn(async (key: string) => { keys.push(key); pane = emptyBox; return true; }),
+      // #4761: the skip is typed (sendKeys), never pasted.
+      sendKeys: vi.fn(async (key: string) => { keys.push(key); pane = emptyBox; return true; }),
+      pasteText: vi.fn(async () => true),
       sendSpecialKey: vi.fn(async () => true),
     };
     d.startErrorMonitor();
@@ -107,6 +109,7 @@ describe("legacy survey after a turn, actual daemon with inert pane and fake clo
       await vi.advanceTimersByTimeAsync(11_000);
       expect(keys).toEqual(["0"]);
       expect(d.tmux.sendSpecialKey).not.toHaveBeenCalled();
+      expect(d.tmux.pasteText).not.toHaveBeenCalled();
       expect(d.paneAuthoritativelyIdle(pane)).toBe(true);
     } finally { d.freezeRuntimeMonitors(); }
   });

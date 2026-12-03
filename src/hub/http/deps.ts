@@ -11,8 +11,8 @@ import type { HubPollBallot } from "../types.js";
 
 /** The `hub` section the sealed manifest covers — frozen, validated, never re-read from a request. */
 export interface HubHttpConfig {
-  /** M-3563: sign-in is by sAMAccountName (no "@" possible): the sign-in page may say to drop an "@…" part. */
-  readonly loginWithoutAt?: boolean;
+  /** AD sign-in supports exact email/UPN aliases; show the matching hint only on capable shells. */
+  readonly loginWithEmail?: boolean;
   readonly hubId: string;
   readonly name: string;
   readonly memberOrigin: string;
@@ -34,6 +34,8 @@ export interface HubContentStore {
   get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
 export interface HubHttpDeps {
+  /** Mount-owned key material for encrypting SMTP credentials and authenticating unsubscribe links. */
+  emailKey?: Buffer;
   roleAdmin?: import("../roles/admin-types.js").RoleAdminControl;
   /** Mount-local personal execution adapter; absent leaves personal sources unusable. */
   personal?: import("../personal/types.js").HubPersonalPort;
@@ -89,6 +91,8 @@ export interface HubHttpDeps {
   /** Original security-notice recipients; independent of operational group or administrator permissions. */
   memberAddressNotices?: import("../settings-member-address-notices.js").HubMemberAddressNotices;
   directoryNotices?: Pick<import("../settings-directory-notices.js").HubDirectoryNotices, "forSession" | "acknowledgeSession">;
+  /** M-3975: the people-search index. Admin-only status, switch and refresh; searches go through the directory. */
+  peopleIndex?: import("../directory/people-index.js").HubPeopleIndex;
   store: HubTransportStore;
   /** Reconnect member links only after a committed authorization-version change. Absent: no resumable sharing. */
   refreshAuthorization?(): void;

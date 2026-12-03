@@ -63,6 +63,7 @@ import { stripPlaceRefs } from "../../topic-link.js";
 import { CROSS_INSTANCE_VISIBILITY_MODES } from "../../cross-instance-notice.js";
 import { POLL_STATUS_CALLBACK, type PollRender } from "../../reply-polls.js";
 import { protectDiscordClientRetirement, retireDiscordClient } from "./discord-client-retirement.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 
 /**
  * #2281: Discord refused a message over its reply reference: Invalid Form Body (50035), Unknown Message (10008), or
@@ -72,6 +73,14 @@ import { protectDiscordClientRetirement, retireDiscordClient } from "./discord-c
 function isDiscordReplyRefusal(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;
   return code === 50035 || code === 10008 || code === 160002;
+}
+/**
+ * M-4120: a strict reply's reference refused because its message is gone: Unknown Message (10008), or Invalid Form Body
+ * (50035) naming the message reference (MESSAGE_REFERENCE_UNKNOWN_MESSAGE). Another form error is not this.
+ */
+function isDiscordReplyTargetGone(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 10008 || code === 50035 && /message_reference|unknown message/i.test((err as Error).message ?? "");
 }
 /** #2897: Unknown Message (10008) or Unknown Channel (10003) — what a delete may treat as already done. */
 function isDiscordGone(err: unknown): boolean {
@@ -864,7 +873,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
               username,
               humanOrigin: nativeHumanOrigin("discord", this.id, interaction.user.id, username, interaction.user.bot, null, { anchor: "", event: interaction.id }, interaction.guildId?{kind:"guild",id:interaction.guildId,roomId:interaction.channelId??""}:undefined),
               text,
-              respond: async (reply: string) => { try { const m = await interaction.editReply(reply); return m.id; } catch { return undefined; } },
+              respond: (reply: string) => this.slashRespond(interaction, [async () => (await interaction.editReply(reply)).id]),
             });
           } else {
             // Extract options as key-value pairs for fleet-manager
@@ -881,7 +890,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
               username,
               humanOrigin: nativeHumanOrigin("discord", this.id, interaction.user.id, username, interaction.user.bot, null, { anchor: "", event: interaction.id }, interaction.guildId?{kind:"guild",id:interaction.guildId,roomId:interaction.channelId??""}:undefined),
               options,
-              respond: async (reply: string) => { try { return await this._editReplyLong(interaction, reply); } catch { return undefined; } },
+              respond: (reply: string) => this.slashRespond(interaction, this._replySteps(interaction, reply)),
               dismissResponse: async () => {
                 try { await interaction.deleteReply(); } catch { /* interaction may already be gone */ }
               },
@@ -1265,6 +1274,43 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   }
 
   /**
+   * M-3916: the answer to an acknowledged slash command. It used to be `try { … } catch { return undefined }`, so a reply
+   * Discord did not take (a network blip, a reset REST socket) left the user on "thinking…" with nothing logged.
+   *
+   * The answer is a list of steps (the edit of the "thinking…" message, then any follow-up chunks of a long answer). Each
+   * step that fails is logged with the command, error code and channel and tried once more ON ITS OWN: a step that went
+   * through is never sent again, so a long answer is never posted twice. A step failing twice stops the rest, and a
+   * short neutral notice goes to the channel: it never repeats the answer (a slash reply is often private) and never
+   * claims the command ran or asks for a plain rerun (some commands act before they answer: /collab toggles), so it
+   * says to check first. Resolves to the first step's message id, or undefined when nothing could be shown.
+   */
+  private async slashRespond(
+    interaction: { commandName: string; channelId: string | null; user: { id: string }; channel: unknown },
+    steps: ReadonlyArray<() => Promise<string | undefined>>,
+  ): Promise<string | undefined> {
+    const where = `/${interaction.commandName} in channel ${interaction.channelId ?? "none"}`;
+    const why = (err: unknown) => String((err as { code?: unknown })?.code ?? (err as Error)?.message ?? "error");
+    let firstId: string | undefined;
+    for (const [i, step] of steps.entries()) {
+      const part = steps.length > 1 ? ` (part ${i + 1}/${steps.length})` : "";
+      let id: string | undefined;
+      try { id = await step(); } catch (first) {
+        console.warn(`[discord:${this.id}] ${where}: the answer${part} was not accepted (${why(first)}) — trying once more`);
+        try { id = await step(); } catch (second) {
+          console.warn(`[discord:${this.id}] ${where}: the answer${part} failed again (${why(second)}) — telling the channel`);
+          const channel = interaction.channel as { send?: (content: string) => Promise<unknown> } | null;
+          const notice = t("slash.reply_failed", `<@${interaction.user.id}>`, `/${interaction.commandName}`);
+          if (typeof channel?.send !== "function") console.warn(`[discord:${this.id}] ${where}: no channel to tell — the user saw no answer`);
+          else await channel.send(notice).catch(e => console.warn(`[discord:${this.id}] ${where}: could not tell the channel either (${why(e)})`));
+          return firstId;
+        }
+      }
+      if (i === 0) firstId = id;
+    }
+    return firstId;
+  }
+
+  /**
    * Update the bot's profile activity without touching any channel messages.
    * Presence is deliberately best-effort: a reconnecting or not-yet-ready
    * generation has no user object to update, and the next usage refresh will
@@ -1527,18 +1573,17 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
    * table readable); long text goes into embed(s) whose description allows 4096
    * chars, with followUp embeds for anything beyond that.
    */
-  private async _editReplyLong(interaction: ChatInputCommandInteraction, reply: string): Promise<string | undefined> {
+  private _replySteps(interaction: ChatInputCommandInteraction, reply: string): Array<() => Promise<string | undefined>> {
     const EMBED_MAX = 4096;
     if (reply.length <= DISCORD_MAX_LENGTH) {
-      const message = await interaction.editReply({ content: reply, components: [] });
-      return message.id;
+      return [async () => (await interaction.editReply({ content: reply, components: [] })).id];
     }
     const chunks = splitTextFenceAware(reply, EMBED_MAX);
-    const message = await interaction.editReply({ content: "", embeds: [{ description: chunks[0] }], components: [] });
-    for (let i = 1; i < chunks.length; i++) {
-      await interaction.followUp({ flags: MessageFlags.Ephemeral, embeds: [{ description: chunks[i] }] });
-    }
-    return message.id;
+    return [
+      async () => (await interaction.editReply({ content: "", embeds: [{ description: chunks[0] }], components: [] })).id,
+      // M-3916: each chunk is its own step, so a retry sends only the chunk that failed.
+      ...chunks.slice(1).map(chunk => async () => { await interaction.followUp({ flags: MessageFlags.Ephemeral, embeds: [{ description: chunk }] }); return undefined; }),
+    ];
   }
 
   getBotUserId(): string | undefined { return this.client.user?.id; }
@@ -1656,7 +1701,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       : opts?.allowedMentions;
     for (const [i, chunk] of chunks.entries()) {
       const components = replyRows && i === chunks.length - 1 ? { components: replyRows } : {};
-      const reply = replyTo && i === 0 ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {};
+      // M-4120: a strict reply (replyStrict) is refused by Discord when its message is gone, and the caller is told.
+      const reply = replyTo && i === 0 ? { reply: { messageReference: replyTo, failIfNotExists: !!opts?.replyStrict } } : {};
       const payload = (withReply: boolean): string | MessageCreateOptions => opts?.disablePreview || allowedMentions || replyRows || (withReply && replyTo && i === 0)
         ? { content: chunk, ...(opts?.disablePreview ? { flags: MessageFlags.SuppressEmbeds as const } : {}), ...(allowedMentions ? { allowedMentions } : {}), ...components, ...(withReply ? reply : {}) }
         : chunk;
@@ -1665,6 +1711,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         // The reference itself refused (Invalid Form Body / Unknown Message): nothing was posted, so the plain part is
         // no duplicate. Any other failure is the send's own, as before.
         if (!(i === 0 && replyTo && isDiscordReplyRefusal(err))) throw err;
+        // M-4120: a strict reply is never sent without its reference: gone, or refused otherwise (Prism #4769 r2).
+        if (opts?.replyStrict) throw isDiscordReplyTargetGone(err) ? new ReplyTargetGoneError(replyTo, (err as Error).message) : new StrictReplyRefusedError(replyTo, (err as Error).message);
         console.warn(`[discord] reply refused; sending without it: ${(err as Error).message}`);
         sent = await channel.send(payload(false));
       }
@@ -1784,6 +1832,21 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     const channel = await this._fetchTextChannel(threadId ?? chatId);
     const msg = await channel.messages.fetch(messageId);
     await msg.edit({ components: [] });
+  }
+
+  /**
+   * M-4120: whether a message is gone: fetched fresh from its channel (or thread). Unknown Message / Unknown Channel is
+   * true; found is false; anything else (no access, a network error, not a channel here) is null — not known.
+   */
+  async messageGone(chatId: string, messageId: string, threadId?: string): Promise<boolean | null> {
+    if (!/^\d{15,25}$/.test(messageId)) return null;
+    try {
+      const channel = await this._fetchTextChannel(threadId ?? chatId);
+      await channel.messages.fetch({ message: messageId, force: true });
+      return false;
+    } catch (err) {
+      return isDiscordGone(err) ? true : null;
+    }
   }
 
   async editMessageRemoveButtons(chatId: string, messageId: string, text: string, threadId?: string): Promise<void> {
@@ -2206,7 +2269,12 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       const channelId = opts?.threadId ?? chatId;
       const channel = await this._fetchTextChannel(channelId);
 
-      const msg = await channel.send({ content: stripPlaceRefs(alert.message), components: buttonRows(alert.choices) });
+      const msg = await channel.send({
+        // Policy fields reject embedded fences; the block displays their literal text.
+        content: alert.literalText ? ["```", alert.message, "```"].join("\n") : stripPlaceRefs(alert.message),
+        ...(alert.literalText ? { allowedMentions: { parse: [] } } : {}),
+        components: buttonRows(alert.choices),
+      });
       // The address this adapter's own callbacks report for these buttons
       // (guild + channel as thread), not the caller's spelling of it (#1131).
       // A native slash command addresses its channel as the chat; the button

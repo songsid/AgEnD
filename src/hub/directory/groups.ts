@@ -19,7 +19,7 @@ export type PolicyGroupLookup = { readonly ok: true; readonly group: DirectoryPo
 export type PolicyGroupSearch = { readonly ok: true; readonly groups: readonly { readonly objectId: string; readonly cn: string; readonly dn: string }[]; readonly truncated: boolean }
   | { readonly ok: false; readonly reason: "unsupported" | "unknown"; readonly failure?: DirectoryFailure };
 export type PolicyGroupFacts =
-  | { readonly kind: "complete"; readonly person: PersonKey; readonly groups: readonly string[]; readonly observedAt: number }
+  | { readonly kind: "complete"; readonly person: PersonKey; readonly groups: readonly string[]; readonly nestedGroups?: readonly string[]; readonly observedAt: number }
   | { readonly kind: "ineligible"; readonly person: PersonKey; readonly reason: "gone" | "disabled"; readonly observedAt: number }
   | { readonly kind: "unknown"; readonly failure?: DirectoryFailure };
 

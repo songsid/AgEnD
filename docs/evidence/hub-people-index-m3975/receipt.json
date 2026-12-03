@@ -1,0 +1,914 @@
+{
+  "source": "f282970be9aff3f2c443c1481960fadcda8a602a",
+  "scope": "Actual sealed production factory, HTTPS, SQLite and shipped UI; inert directory with synthetic people (its readIndexPeople feeds the real index). No live AD, Fleet, CLI, model or deployment claim.",
+  "checks": [
+    {
+      "name": "both actual TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light off fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light on fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-light Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "a surname alone finds both 王",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark off fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark on fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-en-dark Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light off fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light on fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-light Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark off fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark on fits",
+      "ok": true
+    },
+    {
+      "name": "desktop-zh-TW-dark Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light off fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light on fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-light Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark off fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark on fits",
+      "ok": true
+    },
+    {
+      "name": "phone-en-dark Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light off fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light on fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-light Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark off by default (or turned off)",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark off fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark on fits",
+      "ok": true
+    },
+    {
+      "name": "phone-zh-TW-dark Refresh now present",
+      "ok": true
+    },
+    {
+      "name": "the index was read through readIndexPeople",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "desktop-en-light-off.png",
+      "sha256": "4ba701f729ddce37b855b3227f7e66eba762ce44abe39765cc16a6af17bccec0"
+    },
+    {
+      "path": "desktop-en-light-on.png",
+      "sha256": "785e7884ef3deca8a0d38a588c3660eac31e02dc468105c1a16c0a3e5b93555a"
+    },
+    {
+      "path": "desktop-en-light-surname-search.png",
+      "sha256": "b02ad2bba264165f5b766252e7ae265ba2d92d8a7278cd2beeaf8f4b4b725e4c"
+    },
+    {
+      "path": "desktop-en-dark-off.png",
+      "sha256": "f33b7d6c0d61c39256bb7b59fa26d8627e7eed197fccfb2bf09386cd3fb339f9"
+    },
+    {
+      "path": "desktop-en-dark-on.png",
+      "sha256": "cb1b1844847a1e813bd782fdabf094782bfe6ca060b586ddddb7cf0c02bae706"
+    },
+    {
+      "path": "desktop-zh-TW-light-off.png",
+      "sha256": "05d4a893f09e5f26adc0e4907d30838940e2338bc28df243ee65daccc9a68a0f"
+    },
+    {
+      "path": "desktop-zh-TW-light-on.png",
+      "sha256": "52017463e53ca137b6d183e4af74fb7e8afd4815d92acf00d7f63eda573c0c98"
+    },
+    {
+      "path": "desktop-zh-TW-dark-off.png",
+      "sha256": "e22df5364915440e8f14ab1254d84ea2f210f880e365cac3b118fe83a512c5dd"
+    },
+    {
+      "path": "desktop-zh-TW-dark-on.png",
+      "sha256": "e3c6e2a19cfd71ec64ff29c97d184d89ac25e67b18e488e9545a86383865a122"
+    },
+    {
+      "path": "phone-en-light-off.png",
+      "sha256": "b030fc9808e797495e1c2f67a33235ecd8ea8f1d596970b81e707dc29b668261"
+    },
+    {
+      "path": "phone-en-light-on.png",
+      "sha256": "28fc86015112aa6d3e5c23b8d984b2c3682886e076352add9b43f91fe28347a5"
+    },
+    {
+      "path": "phone-en-dark-off.png",
+      "sha256": "56deefba11efe4395eb7c497b99b2106ae39f1516de7dd1db47bb2bf8160b1bd"
+    },
+    {
+      "path": "phone-en-dark-on.png",
+      "sha256": "bfb4609a097cf5cb95e7ba8d791962373e5a6e6d43f5a493adf859c12499d6aa"
+    },
+    {
+      "path": "phone-zh-TW-light-off.png",
+      "sha256": "abe46fc274266c2dc488edc7cc9eb305cac27d5bc96ca3f6f5ff87ce015775b8"
+    },
+    {
+      "path": "phone-zh-TW-light-on.png",
+      "sha256": "3905d127c16bcd4a89a3670f6e32f35206a6727a8058dabd93d7e640ee697d72"
+    },
+    {
+      "path": "phone-zh-TW-dark-off.png",
+      "sha256": "f96be8dab6fe9a7a05353883238c8b44188d102de7e147370a6ad03c9d1c25ba"
+    },
+    {
+      "path": "phone-zh-TW-dark-on.png",
+      "sha256": "7ec72ddcb8adc7cef4e1b147eb3ca7cf73ea99ef9a256ade3a9870927bfd5b0c"
+    }
+  ],
+  "geometry": [
+    {
+      "tag": "desktop-en-light",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-en-light",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-en-dark",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-en-dark",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-zh-TW-light",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-zh-TW-light",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-zh-TW-dark",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "desktop-zh-TW-dark",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-en-light",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-en-light",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-en-dark",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-en-dark",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-zh-TW-light",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-zh-TW-light",
+      "name": "on",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-zh-TW-dark",
+      "name": "off",
+      "fits": true,
+      "page": true
+    },
+    {
+      "tag": "phone-zh-TW-dark",
+      "name": "on",
+      "fits": true,
+      "page": true
+    }
+  ],
+  "servedAssets": [
+    {
+      "path": "/assets/agent-widget.js",
+      "sha256": "acb1d6107adb005be5f07867da951228113ae1bb2976261928ff8c9c20cf6486"
+    },
+    {
+      "path": "/assets/app-ctx.js",
+      "sha256": "f20813f7fa32b98ada2353b04273eedbe192046e0ef03334098d0e8c2a7eced6"
+    },
+    {
+      "path": "/assets/app-html.js",
+      "sha256": "8949e374c68b9252d5ee3ee788ec1b0340d12c4a6999ef8b734fe89562266bd9"
+    },
+    {
+      "path": "/assets/app-i18n.js",
+      "sha256": "3f4627918a9434ae305b1ef4ccbbe64b7460de5d1cba90bb7ce3e1b41683310c"
+    },
+    {
+      "path": "/assets/app-install.js",
+      "sha256": "4117fc2e4c0258826e4c6a56335e1ccd87138967ba7ff31eab5f9594b2c39c9e"
+    },
+    {
+      "path": "/assets/app-nav.js",
+      "sha256": "339642557680e95b818587035aa25cde0bb626bf2354bf0a5da28ce013e4d89c"
+    },
+    {
+      "path": "/assets/app-needs.js",
+      "sha256": "c7d06aa0d1f47f792e4893e820bea15e9e8b452137933af4bf51d818637eca76"
+    },
+    {
+      "path": "/assets/app-prefs.js",
+      "sha256": "11a19a85aba6cd57ffe474bf226315c52254c64a4efb7ef25d89741a75ec8bbd"
+    },
+    {
+      "path": "/assets/app-route.js",
+      "sha256": "f8cf7a4bcfc20172237e64176309bae9ccfa02b0624894495ffb6d1915d09561"
+    },
+    {
+      "path": "/assets/app-session.js",
+      "sha256": "b64d1b793977cd1af76791f78b8639307e9f46bc0b3f61cb5aa9a1359737fe70"
+    },
+    {
+      "path": "/assets/app-shell.js",
+      "sha256": "ae6d98682b2ac09432e7f01c723328e629bb92e3b428b5effc1fbeb2d6c83d8e"
+    },
+    {
+      "path": "/assets/app-store.js",
+      "sha256": "ee22617828ff1a1f602c2aebc1cb18733517c3f99f11392a7a41a3d36e24789f"
+    },
+    {
+      "path": "/assets/app-stream.js",
+      "sha256": "da7f3ea088d08fa35ac69f4e27f0fe9141a476ec079ff35ebd40cca828a2d074"
+    },
+    {
+      "path": "/assets/app-swipe.js",
+      "sha256": "2b5e7154b853394cb9e823281c2bae19d97260183d525d478a2e5f8efd207986"
+    },
+    {
+      "path": "/assets/app-themes.js",
+      "sha256": "585aa0abfffde88d440a141c2c1a2fd8cddfca756751685f89c99aea0b1d5cf8"
+    },
+    {
+      "path": "/assets/app-update.js",
+      "sha256": "c30bd284e0aa16ceba577ded5915650003eb7bdde545079876ef3c10118895a1"
+    },
+    {
+      "path": "/assets/app.css",
+      "sha256": "5d521175e7d86ab0cfa80fc103099dfa27c5e94d6d94f3781f628702010ccca0"
+    },
+    {
+      "path": "/assets/app.js",
+      "sha256": "5bf27aedaa5d59289c4ec48cfabc549eefc3d7faafd2fda4b58367ec5b75172f"
+    },
+    {
+      "path": "/assets/asset-url.js",
+      "sha256": "09192b8e8ca4417d8322e1d9c8667db7c9e970a3f970d7cfa81fa95099bb2378"
+    },
+    {
+      "path": "/assets/chat-composer.js",
+      "sha256": "d41717a4e2182b18ca6b64041151d063a7bb53e162e0c989d71c8eaa9606f4f3"
+    },
+    {
+      "path": "/assets/chat-md-strings.js",
+      "sha256": "31a90eea31b3f957965ffce28897cf6fb1571698ecc4a320dd95d310c4c37d3b"
+    },
+    {
+      "path": "/assets/chat-msg-actions.js",
+      "sha256": "0b6eb3afcc9682acfd27c1b0662a6a95ef7b35c24c3ad4533ca1569b41e25207"
+    },
+    {
+      "path": "/assets/chat-quote.js",
+      "sha256": "ac3cbf6f30634ee968a3cb1cce7eb3d986b59b2b1fe9597afa9f54a5e35f3846"
+    },
+    {
+      "path": "/assets/chat-render.js",
+      "sha256": "e4e1a146a41abce20486dc644a80a3243fce240d8fc9932a2bb4708038f50046"
+    },
+    {
+      "path": "/assets/chat-strings.js",
+      "sha256": "fd763537e51a4ec5e2474ceafc2e2dfb158725291252f4f89a684f44db47c02e"
+    },
+    {
+      "path": "/assets/chat-table-select.js",
+      "sha256": "750208d9e70157e74f227faed858275ba0d5180f6267607f7ade82edb4bf63cd"
+    },
+    {
+      "path": "/assets/chat-thread.js",
+      "sha256": "7fc273b00bfc6c91b46e1d2513c0342eba4ef235097de3b30d76784fe7362df0"
+    },
+    {
+      "path": "/assets/chat-time.js",
+      "sha256": "ea89e2157ff257d84c0ba1193fd00a490cf088b068b2d67f9d273df8e66ec4a3"
+    },
+    {
+      "path": "/assets/clock-text.js",
+      "sha256": "174c05563dad9ec52b04290324d83e3c4a621eaeca54b3de47752b37e93d8e3b"
+    },
+    {
+      "path": "/assets/composer-focus.js",
+      "sha256": "74fb04bab137645d1c7f5ea690b56a8027b0485c8e36110c6dc184747b994684"
+    },
+    {
+      "path": "/assets/device-roles.js",
+      "sha256": "7456698444774149ce065aaf19149f82dcf72a047c4226efaa663a5dbe6d609c"
+    },
+    {
+      "path": "/assets/header-tools.js",
+      "sha256": "fa17fa458645e5f9b747163854449c1a5cb0c45d51379fea86ff601dc03e682d"
+    },
+    {
+      "path": "/assets/htm.module.js",
+      "sha256": "ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4"
+    },
+    {
+      "path": "/assets/html-attachment.js",
+      "sha256": "45ce6f2b941c6f0d8e154c51e7d6977cea9241a6ddfc03c6bf8b848323448643"
+    },
+    {
+      "path": "/assets/hub-chat.css",
+      "sha256": "ab4cfeca206b73894aed75fe19600abb67ff29a33e76db250da7365e582d1a08"
+    },
+    {
+      "path": "/assets/hub-owner.css",
+      "sha256": "79e100a0a12dc9a6f551161bd223d86934c11593b0317a9aca5605a3af7bc9e9"
+    },
+    {
+      "path": "/assets/hub-quota.css",
+      "sha256": "dbb490b50f06f45d538259cad57f5d130ed29c17f4295d8d3c4c848b037190fb"
+    },
+    {
+      "path": "/assets/hub-rooms-u2.css",
+      "sha256": "f5389e0e9fd16dfb9a6a29fb6e1571d0275aeca1216c81a95927fc556484f9a5"
+    },
+    {
+      "path": "/assets/hub-signin.css",
+      "sha256": "de5330e55b62b835859c47044570c5e26a32670b4855bd5af52c33417c945aaf"
+    },
+    {
+      "path": "/assets/hub-teams.css",
+      "sha256": "e599a2fd7849242c4bed1872edb79e9485f3156bc5f566386b908e7f310e5590"
+    },
+    {
+      "path": "/assets/hub.css",
+      "sha256": "8fbb588874a8baf2b0a8134c9f150bb0fa396ae8d60a38e42964efef50797241"
+    },
+    {
+      "path": "/assets/identity-color.js",
+      "sha256": "e3e03f14648322ac8c159ebc16de5c44ad02be82bd83d79478e71fae91e52c5a"
+    },
+    {
+      "path": "/assets/image-lightbox.js",
+      "sha256": "6d9b28e3806a8008baf91e8041c76cbc766dac24a6d680e6b461d9d7aa78d8e5"
+    },
+    {
+      "path": "/assets/image-zoom.js",
+      "sha256": "acabf42a7aa0a5cd29eb24fc179dfc8bd01acf061650c39184afb6100b8932a5"
+    },
+    {
+      "path": "/assets/info-tip.js",
+      "sha256": "8b121caa811c99a662968849d8007f4344d5281a688492d003e3faa31cec9250"
+    },
+    {
+      "path": "/assets/instance-nav.js",
+      "sha256": "74fb785d26c06829d90592e7638a1a9decb98761176c75920c7a8b816392324a"
+    },
+    {
+      "path": "/assets/inter.woff2",
+      "sha256": "6dc9db6cb53e6ce9c82b760d5c94c3a773003abac2c8efa2cb535a9d87c7ecea"
+    },
+    {
+      "path": "/assets/jump-idle.js",
+      "sha256": "b77ab6651d09a3b426bc749a7802b20429f843ee29d7ad556596385e1c20beb0"
+    },
+    {
+      "path": "/assets/loading.css",
+      "sha256": "ce2756c19eb6c7e114e43e0fa031b13a7476f6c33376b5d51461eda037535699"
+    },
+    {
+      "path": "/assets/machine-name.js",
+      "sha256": "9897ad69ca4983e96ede71578f6b53a47b6f2a6bcb53832aba5d8e1bcc1542ae"
+    },
+    {
+      "path": "/assets/model-observation.js",
+      "sha256": "97a150ad0798f61a0976de36f9c9f179f87fca9833e3fa72beacaa19488524ef"
+    },
+    {
+      "path": "/assets/module-warm.js",
+      "sha256": "cd4aef9e67a34b044df108a035b2e1f72ae3dc96a4c1e96f50945d073f42674c"
+    },
+    {
+      "path": "/assets/owner-css.js",
+      "sha256": "faa019b08c2dad62fc1e2c49c748ae069d9d4cb3c699f624411cf416b34a3bb7"
+    },
+    {
+      "path": "/assets/page-head.js",
+      "sha256": "52e2fb81b5fbb1acabdd6b5e02ea89b6125494d6be6d722d963c4ec053a81707"
+    },
+    {
+      "path": "/assets/preact-hooks.module.js",
+      "sha256": "f3555e7a8dba84175c94f17148ba6670e4b3716888fe06b3330a485637296a38"
+    },
+    {
+      "path": "/assets/preact.module.js",
+      "sha256": "c30e721ebfdc6e2ad4c18c14d2dfb82667829c8aec27de1207774e3fc16858a8"
+    },
+    {
+      "path": "/assets/preview-pages.js",
+      "sha256": "6a1fd446d3200fa3ebebafec1f814c95b365315d1e7553924a2bf587a9553925"
+    },
+    {
+      "path": "/assets/preview-panel-actions.js",
+      "sha256": "95da3f86c47afc846e21d94b402b20cdc5068a610c0d486d8d6cff6edc94b07b"
+    },
+    {
+      "path": "/assets/preview-panel.js",
+      "sha256": "855b37a66e9b64f4557cb195cce1461f3f1778c61271dc223823d96bbdca6389"
+    },
+    {
+      "path": "/assets/preview-versions.js",
+      "sha256": "0583433c1027b8ca25410392c623e4f83f92dd1db6f62f46e40be23b71431814"
+    },
+    {
+      "path": "/assets/preview.js",
+      "sha256": "9b7151b5394fcecdd6875764c509b64979be852ee267611818aa0c0adf88d754"
+    },
+    {
+      "path": "/assets/read-stream.js",
+      "sha256": "01e6cd78752e902232b60c87fdb5281947dbdc11ae9b1a09b17e9e0241d48c41"
+    },
+    {
+      "path": "/assets/settings-width.js",
+      "sha256": "46dc2cb17194565a8ed15d5c3477954c98323bfd4874cdbf6ee69df4b34939e1"
+    },
+    {
+      "path": "/assets/side-panel.js",
+      "sha256": "aefbba84067328f2bb16c86bdbe7328cf125f63f40795ee88b3b87e09c27f946"
+    },
+    {
+      "path": "/assets/side-rail.js",
+      "sha256": "80827afbb28969692e1575339c9e4b54a372812653ede0221a361a2c6a14ad56"
+    },
+    {
+      "path": "/assets/stale-tab.js",
+      "sha256": "c951cb7122e5c3f7c76f3e01ab072f0a5d0ac7433ad1088a9a9e1cffc3fcf657"
+    },
+    {
+      "path": "/assets/text-undo.js",
+      "sha256": "ae40b760eb584c3a7aa32a78891775a4052a186c81885ec331df1fe5c6e498af"
+    },
+    {
+      "path": "/assets/theme-picker.js",
+      "sha256": "484e7ce1f5b0d0fc357902b705d9f5682b26567dcc06895f4628417436381611"
+    },
+    {
+      "path": "/assets/theme.js",
+      "sha256": "a7bc92a54cf0ce1f52962599ff2ad16e44f002e83f3a8fdc5e299370f610ef7c"
+    },
+    {
+      "path": "/assets/tokens.css",
+      "sha256": "bbbda68c5ab89f8a7ebe429bf651d853366b725169a2d7dc79ec9727ddad89e0"
+    },
+    {
+      "path": "/assets/ui-confirm.js",
+      "sha256": "ad0502a7080789b63df2db2dc6da67753467ba634a9a833659409a182828d882"
+    },
+    {
+      "path": "/assets/ui-dialog.js",
+      "sha256": "25c22c87ff575b89b52ef1ab58ff921d02aaf2744122e064d824a1fa2fd95ff6"
+    },
+    {
+      "path": "/assets/ui-icons.js",
+      "sha256": "9390a58203f5f44a9a073ee3154cee680904e1877f7bbce742847c6698266a9a"
+    },
+    {
+      "path": "/assets/ui-menu.js",
+      "sha256": "faa42f965aa8e61320a56aa91bcf09cfd643758ff1e5e1b98371e300f0205b3a"
+    },
+    {
+      "path": "/assets/ui-states.js",
+      "sha256": "477a8ae5696c4ad1e294a192a71f6d038772df43de1d448461c43cabb2d6dedd"
+    },
+    {
+      "path": "/assets/ui-toast.js",
+      "sha256": "993b0c3b9e1b21d5f3ec419a23f6e0b1c95df61d16d81cffd30578587143e964"
+    },
+    {
+      "path": "/assets/update-card-ui.js",
+      "sha256": "ca130c2db167d52bf7f8e3337742faea84b2f7e05d0c84ed56a1b3984cb8cfe7"
+    },
+    {
+      "path": "/assets/usage-dialog.js",
+      "sha256": "db56f56e5a72e85f3c7bc0fdae681ceaccf0265732e4e69123c3d23dc74a81bb"
+    },
+    {
+      "path": "/assets/usage-meter.js",
+      "sha256": "2766db3d5d230dd18fdacdf44719c49ba9e25eff02ffb500c6345dcfee090200"
+    },
+    {
+      "path": "/assets/view-roster-store.js",
+      "sha256": "f73502bef7f44e8fe028b1bf9f4ee304af6d6318be61523006e316e38638b4d8"
+    },
+    {
+      "path": "/assets/view-strings.js",
+      "sha256": "d983222bd544bbb0b843888c527b2a1174e765c223c4ece7b9378837360a9fb3"
+    },
+    {
+      "path": "/assets/web-authorize.js",
+      "sha256": "3625ef2018b93e6661a4e8ffec67e4b4a37206a47ac8346b9a5edac1f9d5939a"
+    },
+    {
+      "path": "/ui/js/hub-admin-rooms-strings.js",
+      "sha256": "154b421a63a1932cc85732b45c536d612d24327b6559fa93e82fb61a8d7dc761"
+    },
+    {
+      "path": "/ui/js/hub-admin-rooms.js",
+      "sha256": "891d54c3950dfc4ea4419cc0398676416bfe6dc1a528c5e5efcb18f6386932b2"
+    },
+    {
+      "path": "/ui/js/hub-agent-intro.js",
+      "sha256": "bdda05d50737a724a8fa0cc00472ca8c88510a7c8ab7a4c8c50f1ca45acd3607"
+    },
+    {
+      "path": "/ui/js/hub-ai-apps-strings.js",
+      "sha256": "e07ebf330c2eedcd2c237f1a81c36fb762ee355bc171e21fd2f9926b8cf71ae2"
+    },
+    {
+      "path": "/ui/js/hub-attachments.js",
+      "sha256": "cbb5e95b43c7e288388241016473c1d4bbd87dff73bb1e6c5d9f48469589607e"
+    },
+    {
+      "path": "/ui/js/hub-button-actions.js",
+      "sha256": "0ed438dca5c96bedafd603761e786287a8465a9fc7c6bda1aca1fb6affb65063"
+    },
+    {
+      "path": "/ui/js/hub-chat-store.js",
+      "sha256": "888ab2c18db8c1fa158920e00e9a56b9a96eb7c50379e3c0ee786ca1079c4b6f"
+    },
+    {
+      "path": "/ui/js/hub-chat-strings.js",
+      "sha256": "97e9fe5cc699c213c7fa69fc99820761c1649731e0342eab6eb2f90c0dd94176"
+    },
+    {
+      "path": "/ui/js/hub-client.js",
+      "sha256": "ecc92910f135d39371c347d42983e447a13e4dfc18e83db430f498a7980cc26b"
+    },
+    {
+      "path": "/ui/js/hub-company-join-strings.js",
+      "sha256": "e11e7cd022cb23c758726f1cd7f07d530608ab38f1907085ae86a8926ac29676"
+    },
+    {
+      "path": "/ui/js/hub-company-join.js",
+      "sha256": "7840122cfb793af9b9ae44e9081252064c8993274d3fc0a9e485c908259b9f58"
+    },
+    {
+      "path": "/ui/js/hub-directory-notice-strings.js",
+      "sha256": "90f089c96321bdf5a45be4921fb6133f9203f0aa4826e796c02f1dc9dcb8896e"
+    },
+    {
+      "path": "/ui/js/hub-directory-notices.js",
+      "sha256": "1c3df434114211dfebef796864bf5d3a783e38774fe940e4edd62a5efe50d7e2"
+    },
+    {
+      "path": "/ui/js/hub-enrolment-code-strings.js",
+      "sha256": "1ae6496f5838934df8008c782b0f249404a3d3dfdff96769c39879f24a2b6324"
+    },
+    {
+      "path": "/ui/js/hub-enrolment-code.js",
+      "sha256": "6cc8490374ccbdd4338570f608d1f09637c0b17143385f4ca14c923cc8931fa9"
+    },
+    {
+      "path": "/ui/js/hub-fleet-versions.js",
+      "sha256": "fc6c93dc0da5d483cf252bb21127371d8d63029957e7690825832555b039423b"
+    },
+    {
+      "path": "/ui/js/hub-grant-strings.js",
+      "sha256": "63d4e7dffad21cb5262d4feb959ed9d04d1c79b68b94dc83a54e9ae2088433c4"
+    },
+    {
+      "path": "/ui/js/hub-group-search.js",
+      "sha256": "1544d43538beba78ef1317f2091671e2951f864395b03bc485de2cbae5a6132e"
+    },
+    {
+      "path": "/ui/js/hub-intro-notice.js",
+      "sha256": "be3c64164908328f5ab8312d8f5bbb8c11f858f26d891e35defabad776b3116b"
+    },
+    {
+      "path": "/ui/js/hub-join-approval.js",
+      "sha256": "abfdaf90a367c11b1c229e6b5d8e00b75ead6b1b799fcfdfcb7d28414616c2e1"
+    },
+    {
+      "path": "/ui/js/hub-join-queue.js",
+      "sha256": "179924257dc1da1c8b752c46c0c413417c2e8787a69c625430953b793e094764"
+    },
+    {
+      "path": "/ui/js/hub-join-steps.js",
+      "sha256": "ed9bdfaf827670df4da489e54ddde2dfb4be5ab4fe9dda5b6e6ad3258c05b987"
+    },
+    {
+      "path": "/ui/js/hub-joincode-flow-strings.js",
+      "sha256": "4c48aed807c6249f2f7695be97cf773ddabb8e4c99a47ce496ad2c3d0d0383e3"
+    },
+    {
+      "path": "/ui/js/hub-notify-keep.js",
+      "sha256": "81b7544e0c9aa4fd0f9b673a659b1e33c091c63da3234d98254554a16c2d0b97"
+    },
+    {
+      "path": "/ui/js/hub-owner-strings.js",
+      "sha256": "f776cc2810b1c085a408a91c4897f975527cb5f1ae95fb85de9c4cbbbf188a37"
+    },
+    {
+      "path": "/ui/js/hub-people-index.js",
+      "sha256": "eaf59291049080315d5170fe9300a4bbe026d190e81401e98aaad7e1d805c35b"
+    },
+    {
+      "path": "/ui/js/hub-people-query.js",
+      "sha256": "351243e78ffa472477b410ed7d6c7124aac3deca8f97677cd2788b6e9027c7d1"
+    },
+    {
+      "path": "/ui/js/hub-personal-agent-strings.js",
+      "sha256": "5803fcfdc1f484c1d81e8061394c9bd128f0849efb7d7558c819af59f7a30ee1"
+    },
+    {
+      "path": "/ui/js/hub-personal-agent.js",
+      "sha256": "8c9e918cff4e0d9debc6d43b511788d6fd5dbc818ab905367e537a4f02137bc6"
+    },
+    {
+      "path": "/ui/js/hub-policy-subjects.js",
+      "sha256": "79fbc881a9ad1ad85fc308fd7d043a07338dd016d6925db7b1a0766ef856f097"
+    },
+    {
+      "path": "/ui/js/hub-preview.js",
+      "sha256": "b653dd4b49b92b91c1db71d6e652a08da06cc8164db5dfad4bdb46fe6ef711d5"
+    },
+    {
+      "path": "/ui/js/hub-quick-pairing.js",
+      "sha256": "f85981056da3a0a801762b346386a341c3e852129af78577344f4c20cf8a9a56"
+    },
+    {
+      "path": "/ui/js/hub-quick-strings.js",
+      "sha256": "0a6b59ad416fe04765c9ec8fcb06aea0d75f1c22cededf746415377fe19c4c35"
+    },
+    {
+      "path": "/ui/js/hub-quota.js",
+      "sha256": "014b4758b906e79e573ec3ae0ebc67a0b2ef1df76e7186cabeebe3fab3681f96"
+    },
+    {
+      "path": "/ui/js/hub-read-strings.js",
+      "sha256": "1be8bee71352ed41e8b71592b6acc404829f574327f3ab2aab433c64ace4a046"
+    },
+    {
+      "path": "/ui/js/hub-role-notices.js",
+      "sha256": "b066ed86d7e9cc20314fead2fd3c50119056001533b7f912f85a6204d59272c6"
+    },
+    {
+      "path": "/ui/js/hub-roles-strings.js",
+      "sha256": "ecfc1250876eec03e1e607a7d2e826d46bb016c5faf65ce838ddeb4a46988e56"
+    },
+    {
+      "path": "/ui/js/hub-room-agent-strings.js",
+      "sha256": "37aa885b98b1ed861bfb99187759a3373e8a791b66d93719429d658faa2cc268"
+    },
+    {
+      "path": "/ui/js/hub-room-composer.js",
+      "sha256": "b0c6926bba40f6389b6681905eef848ee16c707368f5dfe9e7f9f02a75336a37"
+    },
+    {
+      "path": "/ui/js/hub-room-favorites.js",
+      "sha256": "588bce06acfd85b37ddc48c1c0b7449cc41dd029f30d8164789a4e1283ae508f"
+    },
+    {
+      "path": "/ui/js/hub-room-list.js",
+      "sha256": "f03303ec91007304032f9d91ec2ef40716fd3531b74e3f623b99824f4eb7610d"
+    },
+    {
+      "path": "/ui/js/hub-room-new-strings.js",
+      "sha256": "efb000eb23300e126111eb6b8cdd4af9c3f7022479890ac768b37903b27c8559"
+    },
+    {
+      "path": "/ui/js/hub-room-new.js",
+      "sha256": "cb1c7b33d7e05a32a7b09c918421f0b30da5e51163ea4598afd41c1c1cc5da46"
+    },
+    {
+      "path": "/ui/js/hub-room-notify.js",
+      "sha256": "783e48251218e051b37fe773e6852d9d79d8cffe51c379eaaa02358b859ce2a5"
+    },
+    {
+      "path": "/ui/js/hub-room-office.js",
+      "sha256": "05467db0e41ecefe5a4a4a74258b6d0ad19f5408e19c5afdc4e88b6c33a1ea64"
+    },
+    {
+      "path": "/ui/js/hub-room-owner-requests-strings.js",
+      "sha256": "0238f026133de7e8e17342e68ee7f6bd64e9d836a0ff6e38da987a3dc911d5f5"
+    },
+    {
+      "path": "/ui/js/hub-room-pins.js",
+      "sha256": "2b7f1d3f6a471015537449a7d89986aba2ed91dfe7158781bb6b35d7c50b6dd8"
+    },
+    {
+      "path": "/ui/js/hub-room-presence.js",
+      "sha256": "8651a86caaceea38ff7080c77efea94132842e817f621d86298c781982ef412f"
+    },
+    {
+      "path": "/ui/js/hub-room-purpose.js",
+      "sha256": "ac18bbc50135fe4cf5de7acad6cecb261e59b5b4f58b963413b52d7a48c139fc"
+    },
+    {
+      "path": "/ui/js/hub-room-settings-strings.js",
+      "sha256": "38aa8736b5562b363280b35e0c6fa4e3d4654063b65fd58d2afe2d4c9085d166"
+    },
+    {
+      "path": "/ui/js/hub-room-source-strings.js",
+      "sha256": "ce9835cbe83444d00c8dc6645f040fd43d2a8cafac050291f64bd119ed864902"
+    },
+    {
+      "path": "/ui/js/hub-room-source.js",
+      "sha256": "28f5d33d7384b1fac1ff3eaeced87caf7748a3096967ca4190e4f3b795e9454a"
+    },
+    {
+      "path": "/ui/js/hub-room-strings.js",
+      "sha256": "90aee60a152a72b7a87fa9209e87f8559c75f016321fe028003648b7565b9162"
+    },
+    {
+      "path": "/ui/js/hub-room-thread.js",
+      "sha256": "e60426abef2317010cc65f91b47e69c0f686292b07ee445b431e8b9ab06597fe"
+    },
+    {
+      "path": "/ui/js/hub-room-unread.js",
+      "sha256": "0d3cb93701525bcdbfb44bb8b6ef285493b53fff928e096fa595c3ddc85c3e1b"
+    },
+    {
+      "path": "/ui/js/hub-room-working.js",
+      "sha256": "de00cf8b878cdc8713ef6f7405b4b560e4ba14a7029f09e3ebab0584a12499fc"
+    },
+    {
+      "path": "/ui/js/hub-session-limits.js",
+      "sha256": "1a3a0f889b0d3299e614b7b69c0c0c371214778c87e8deca904875d2a669532a"
+    },
+    {
+      "path": "/ui/js/hub-strings.js",
+      "sha256": "53fab2aa0633a1574d9e1c321d5808e6306f35664d3a8fab856647d1aa975b0f"
+    },
+    {
+      "path": "/ui/js/hub-subject-picker.js",
+      "sha256": "335bad018d70ff0dfe5b196b916a2c7e11b6b4e6253390017155781b4e8ba766"
+    },
+    {
+      "path": "/ui/js/hub-teams-strings.js",
+      "sha256": "634e94ce9355b7edda9b51af9852f8e4f192d62de245226c3137a1acdaf244fd"
+    },
+    {
+      "path": "/ui/js/hub-teams.js",
+      "sha256": "fc66964d3cbb0318a4d202997e18e7b632f2d913bcbef437beafb711b853e870"
+    },
+    {
+      "path": "/ui/js/hub-this-hub.js",
+      "sha256": "3156f766de2cf9afab32f250a9c54531807aacdc58fe1048df9fdbce60757b3a"
+    },
+    {
+      "path": "/ui/js/panel-hub.js",
+      "sha256": "9aaec47fb692be2633efaad1be4b1acbcbcf99a340a6163dbbde1a42a4d50326"
+    },
+    {
+      "path": "/ui/js/runtime-commands.js",
+      "sha256": "82adfb24a492ef2b4c985191541d565f759c73f998d86b37a265ad73b3d54809"
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "browser": "156.0.8078.4",
+  "indexReads": 8,
+  "surname": "Add a group, team or person\nAD group\nTeam\nPerson\nFind a person\n\nUX7-王小明\nwxming\nChoose\nUX8-王大同\nwdtong\nChoose",
+  "status": "PASS"
+}

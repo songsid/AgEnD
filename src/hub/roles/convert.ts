@@ -18,7 +18,7 @@ export function convertGroupPolicy(input: unknown, options: { root: PersonKey; n
     if (!converted.roles.some(r => r.id === roleId)) converted.roles.push({ id: roleId, name: `Carried over ${mask}`, kind: "carried-over",
       permissions: GROUP_CAPABILITIES.filter((_, i) => mask & (1 << i)), defaultMaxFleets: 0 });
     converted.assignments.push({ id: `legacy:group:${rule.group.objectId}`, roleId,
-      subject: { kind: "group", group: rule.group, dn: rule.dn }, scope: { kind: "hub" }, maxFleets: rule.maxFleets,
+      subject: { kind: "group", group: rule.group, dn: rule.dn, ...(rule.includeNested ? { includeNested: true } : {}) }, scope: { kind: "hub" }, maxFleets: rule.maxFleets,
       startsAt: 0, expiresAt: null, assignedBy: root, assignedAt: now });
   }
   return parseRolePolicy(converted);
