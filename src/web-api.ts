@@ -304,6 +304,11 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
   base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host');
+  // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
+  if (admin && ctx.ownerQuestionNeeds) {
+    const owner = ctx.hubPolicyAdminActor?.(req, url);
+    if (owner) base = [...base, ...ctx.ownerQuestionNeeds()];
+  }
   const ordinary = base.filter(item => !item || typeof item !== "object" || (item as { type?: string }).type !== "contact");
   if(ctx.requestContactApi){
     // Active host replaces the count-only fallback with per-target scoped ids, including before verification.
@@ -717,7 +722,11 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #1386: the web's Acknowledge of a delivery item; `principal` is "web:<session handle>" or "cli". */
   acknowledgeNeedsItem?(id: string, principal: string): { status: number; message: string };
   /** M-3632: Needs you → "Try again" on held Hub work. */
+  ownerQuestionNeeds?(): unknown[];
+  decideOwnerQuestion?(id: string, decision: "allow" | "decline", currentActor: () => import("./contact-auth-types.js").ContactPerson | null): boolean;
   closeHubHeld?(id: string, actor: import("./contact-auth-types.js").ContactPerson): Promise<{ status: number; code: string }>;
+  /** M-4097 P3: save P2's rendered first-policy choice (`id` + level) for a verified administrator, re-read at the save. */
+  saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string }>;
   retryHubHeld?(id: string): { status: number; code: string };
   /** alpha.2 (M-2300): agents' requests waiting for a web-only fleet's verified owner; null: not that owner. */
   webAgentProposals?(req: IncomingMessage): import("./settings-confirmation.js").SettingsPendingView[] | null;
@@ -743,8 +752,10 @@ export interface WebApiContext extends ClaudeCredentialApi {
   webNoticesFeed?(): { view(): { items: unknown[]; seen: number; unread: number }; markSeen(id: number): number; unread(): number } | null;
   /** Answer one of them, exactly as a click on its platform button would. */
   /** `text`: #2675 — the typed answer, for the one action the page shows a text box for. */
+  hubPolicyAdminActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
+  webPromptNeedsPolicyActor?(nonce: string): boolean;
   webPromptNeedsHuman?(nonce: string): boolean;
-  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean): Promise<{ status: number; error?: string }>;
+  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; error?: string }>;
   /** #1266: a click on an agent reply's button. */
   clickWebReplyButton?(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string }): Promise<{ status: number; error?: string; options?: number[] }>;
   /** Interrupt the current reply and drop what was queued for it; false when the instance is not running. */
@@ -3474,7 +3485,8 @@ export function handleWebRequest(
           json(res, 403, { error: "This decision needs a signed-in administrator" }); return;
         }
       }
-      const r = needsHuman ? await click(instance, nonce, action, text, true)
+      const r = ctx.webPromptNeedsPolicyActor?.(nonce) ? await click(instance, nonce, action, text, needsHuman, () => ctx.hubPolicyAdminActor?.(req, url) ?? null)
+        : needsHuman ? await click(instance, nonce, action, text, true)
         : text === undefined ? await click(instance, nonce, action) : await click(instance, nonce, action, text);
       // 409: answered elsewhere first, expired, or never open — the page drops the buttons on `gone`.
       json(res, r.status, r.status === 200 ? { answered: true } : { error: r.error ?? "Refused", ...(r.status === 409 ? { gone: true } : {}) });
@@ -3842,6 +3854,27 @@ export function handleWebRequest(
     return true;
   }
 
+  if (method === "POST" && path === "/ui/needs/hub-owner-question") {
+    (async () => {
+      const readActor = () => adminAdmissionOf(req, url, ctx) ? ctx.hubPolicyAdminActor?.(req, url) ?? null : null;
+      const initial = readActor();
+      if (!initial) { json(res, 403, { error: "verification-required" }); return; }
+      const actor = () => {
+        const latest = readActor();
+        return latest?.platform === initial.platform && latest.adapterId === initial.adapterId &&
+          latest.userId === initial.userId ? latest : null;
+      };
+      const body = await parseBody(req);
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!actor()) { json(res, 403, { error: "verification-required" }); return; }
+      if (typeof body.id !== "string" || body.id.length > 128 || !["allow", "decline"].includes(String(body.decision))) {
+        json(res, 400, { error: "invalid" }); return;
+      }
+      const ok = ctx.decideOwnerQuestion?.(body.id, body.decision as "allow" | "decline", actor);
+      json(res, ok ? 200 : 409, { ok: !!ok });
+    })().catch(() => { if (!res.headersSent) json(res, 400, { error: "invalid" }); });
+    return true;
+  }
   if (method === "POST" && path === "/ui/needs/hub-close") {
     (async () => {
       let body: Record<string, unknown>;
@@ -3852,6 +3885,24 @@ export function handleWebRequest(
       if (typeof body.id !== "string" || body.id.length > 200) { json(res, 400, { error: "invalid" }); return; }
       if (!ctx.closeHubHeld) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
       const out = await ctx.closeHubHeld(body.id, actor);
+      json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
+    })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
+    return true;
+  }
+  // M-4097 P3: Needs you → a first Hub sharing policy chosen here. Only a verified administrator (contactActor, re-read
+  // inside the save); only P2's rendered choice by its id and level — the page never sends policy text.
+  if (method === "POST" && path === "/ui/needs/hub-policy") {
+    (async () => {
+      let body: Record<string, unknown>;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "invalid", code: "invalid" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!ctx.contactActor?.(req, url)) { json(res, 403, { error: "verification-required", code: "verification-required" }); return; }
+      const { agent, id, level } = body ?? {};
+      if (typeof agent !== "string" || agent.length > 200 || typeof id !== "string" || id.length > 200 || (level !== 1 && level !== 2 && level !== 3)) {
+        json(res, 400, { error: "invalid", code: "invalid" }); return;
+      }
+      if (!ctx.saveHubPolicyChoice) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
+      const out = await ctx.saveHubPolicyChoice(agent, id, level, () => ctx.contactActor?.(req, url) ?? null);
       json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
     })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
     return true;

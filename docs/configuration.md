@@ -263,7 +263,7 @@ Any identified creator may set a new agent's `tool_set` through `create_instance
 | `model` | string | — | Model override (format depends on backend) |
 | `model_failover` | string[] | — | Ordered fallback models on rate limit |
 | `resume_interrupted_work` | boolean | inherited | Override automatic task-work continuation for this instance. `false` leaves interrupted work deferred and keeps journal observations. Takes effect without restarting the instance. |
-| `auto_pause_after` | number | `0` (disabled) | Minutes idle before auto-pause. 0 = disabled. |
+| `auto_pause_after` | number | `0` (disabled) | New Fleet setup writes 120 minutes. Existing Fleets keep their setting. Zero disables the idle timer. |
 | `agent_mode` | `"mcp"` \| `"cli"` | `"mcp"` | Communication mode. `"mcp"` is the default for every backend, Antigravity included; `"cli"` opts into `agend-agent` HTTP commands |
 | `tool_set` | string | `"worker"` | Tool profile: `"worker"` (the default — talk, read, do the work), `"coordinator"` (worker plus the verbs that run the fleet: create/delete/restart instances, teams, schedules), `"full"` (every tool), `"standard"` (30), `"minimal"` (9). Not user-settable: `"general"` (administrator/dispatcher profile — includes the full orchestration tool set) is assigned internally to General instances only — setting it by hand fails validation. |
 | `tool_progress` | `"off"` \| `"standard"` \| `"verbose"` | `"off"` | Tool-activity detail shown in the channel's processing bubble. `standard` shows semantic labels with no shell arguments; `verbose` adds truncated command previews. Opt-in — the bubble broadcasts activity into the channel. It also decides the web chat's activity block above each reply (#3648; a signed-in admin only): `off` none, `standard` each step's summary (the tool, a path, the program — never a command's arguments or output), `verbose` adds the command, arguments and output. |
@@ -533,6 +533,8 @@ instances:
 
 ## Credential profiles (multiple subscriptions of one backend)
 
+In **Settings → AI accounts & keys → Accounts**, select the named account and choose **Connect**. The host commands below are alternatives where offered.
+
 For Kiro CLI, Codex and Claude Code, `backend_options.<backend>.credential_profile` selects a
 named login isolated from the default shared login. Other backends warn that the
 option is ignored. Names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. Set it under
@@ -561,7 +563,7 @@ that name the same profile.
 
 ### Kiro
 
-Log the profile in once on the host:
+To sign in from the host terminal:
 
 ```bash
 XDG_DATA_HOME=~/.agend/credential-profiles/kiro-cli/work kiro-cli login
@@ -794,3 +796,5 @@ A private `quota-notices.json` reserves account/window/threshold dispatches befo
 Reminders need a readable fresh usage row and a ready General/Notices or selected topic target. The old CLI running-low line is not a fallback when those are unavailable. If dispatch state is corrupt or unreadable, restore a valid backup and restart AgEnD; do not delete it to retry a possibly submitted reminder. The warning is logged and reminders remain held until recovery.
 
 Only low-quota reminders are configurable. Hard exhausted/blocked CLI messages, per-agent pause and auto-continue state, and the existing quota verification/history fences remain active.
+
+[Update the Fleet, inspect usage and manage AI accounts](fleet-operations.md)

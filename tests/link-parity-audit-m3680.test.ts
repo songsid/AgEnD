@@ -85,9 +85,9 @@ describe("1. every route the dashboard calls is on the public link's list, or na
   });
   it("the admin routes this audit settled, with their real methods and shapes", () => {
     const H = "0123456789abcdef0123456789abcdef";
-    for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/settings/instances/dev/pause"],
+    for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/hub/member/sharing-policy-notice"], ["POST", "/api/settings/instances/dev/pause"],
       ["POST", "/api/settings/connections/main/secret/verify"], ["POST", "/api/settings/connections/main/binding/apply"], ["POST", "/ui/devices/lookup"], ["POST", "/ui/themes/dev/reset"],
-      ["GET", "/ui/js/fleet-route-worker.js"], ["PUT", "/ui/offices"], ["PUT", "/ui/office-style"], ["POST", "/ui/schedules"], ["POST", "/ui/teams"], ["POST", "/ui/needs/hub-retry"], ["POST", "/ui/needs/hub-close"],
+      ["GET", "/ui/js/fleet-route-worker.js"], ["PUT", "/ui/offices"], ["PUT", "/ui/office-style"], ["POST", "/ui/schedules"], ["POST", "/ui/teams"], ["POST", "/ui/needs/hub-retry"], ["POST", "/ui/needs/hub-close"], ["POST", "/ui/needs/hub-policy"],
       ["GET", "/ui/api/contact-authorizations"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
     }
