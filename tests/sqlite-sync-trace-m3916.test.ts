@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 import { installSqliteSyncTrace, restoreSqliteSyncTraceForTests, sqliteTraceLabel, SQLITE_SYNC_TRACE_ENV } from "../src/sqlite-sync-trace.js";
 import { resetSyncWorkAttributionForTests, slowSyncWorkSince } from "../src/sync-work-attribution.js";
@@ -49,11 +50,16 @@ describe("SQLite write attribution in the stall log (M-3916)", () => {
     resetSyncWorkAttributionForTests();
     const b = slowDb("events.db");
     const ins = b.prepare("INSERT INTO t VALUES (spin(40))");
+    // M-4117: measured around the whole transaction call, not a fixed bound (a loaded CI runner took 186 ms for ~80 ms of
+    // spin). The entry is the transaction's own time, so it cannot exceed what the call took; with the inner run()s added
+    // again it would be about twice that (outer + both inner runs), however slow the runner.
+    const before = performance.now();
     b.transaction(() => { ins.run(); ins.run(); })();
+    const outerMs = performance.now() - before;
     const entries = work();
     expect(entries.map(w => w.caller)).toEqual(["sqlite:events.db"]);
     expect(entries[0]!.durationMs).toBeGreaterThanOrEqual(70);
-    expect(entries[0]!.durationMs).toBeLessThan(150);   // ~80 ms of spinning, not ~160 (inner runs are not added again)
+    expect(entries[0]!.durationMs).toBeLessThanOrEqual(Math.round(outerMs) + 1);   // rounding: durationMs is Math.round'ed
     expect(entries[0]!.count ?? 1).toBe(1);
     a.close(); b.close();
   });
