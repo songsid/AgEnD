@@ -476,6 +476,15 @@ export function boardProgressWakesOn(fleet: { defaults?: { task_board?: { progre
 }
 
 /**
+ * `defaults.task_board.person_news` (default on): whether the person is told when a board main task finishes by itself or waits for
+ * them (a Notice on a web-only fleet, a line in General on a chat fleet; docs/design/task-board.md, "The person is told"). Only an
+ * explicit `false` turns it off; read at each write.
+ */
+export function boardPersonNewsOn(fleet: { defaults?: { task_board?: { person_news?: unknown } } } | null | undefined): boolean {
+  return fleet?.defaults?.task_board?.person_news !== false;
+}
+
+/**
  * `defaults.task_board.person_confirms_main` (default off): whether every main task an instance opens waits for the person's
  * confirmation when its sub tasks are done (docs/design/task-board.md, "Main tasks the person confirms"). Only an explicit
  * `true` turns it on; the board reads it as each main task is opened.

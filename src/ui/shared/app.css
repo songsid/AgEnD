@@ -879,6 +879,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .p-settings #g-wakes select { min-height: var(--tap); }
   .p-settings #g-wakes .s-switch { min-height: var(--tap); }
   .p-settings #g-wakes .s-switch input[type="checkbox"] { width: var(--tap); }
+  /* …and for "Tell me when main tasks finish" (#4626 review: the ui-gate's phone tap rule). */
+  .p-settings #g-news .s-switch { min-height: var(--tap); }
+  .p-settings #g-news .s-switch input[type="checkbox"] { width: var(--tap); }
   /* And the switch of "Main tasks wait for you to confirm them" (#4625, ui-gate). */
   .p-settings #g-confirm .s-switch { min-height: var(--tap); }
   .p-settings #g-confirm .s-switch input[type="checkbox"] { width: var(--tap); }
