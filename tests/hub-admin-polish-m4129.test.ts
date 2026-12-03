@@ -95,7 +95,9 @@ describe("M-4129 stylesheet", () => {
     ]) expect(css).toContain(rule);
     // Desktop sizes apply to a fine or absent pointer (a headless browser has none); a touch screen keeps the fingertip size.
     expect(css).not.toContain("(pointer: fine)");
-    expect(css.match(/@media \(min-width: 900px\) and \(not \(pointer: coarse\)\)/g)?.length).toBe(2);
+    expect(css.match(/@media \(min-width: 900px\) and \(not \(pointer: coarse\)\)/g)?.length).toBe(3);
+    // One button size on these pages: a small button is drawn full size; a desktop gives it the full height too.
+    expect(css).toContain(".hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }");
   });
   it("the tab row's gap is set after the tab row's own rules, so it wins over the phone padding", () => {
     expect(css.lastIndexOf(".hub-admin-tabs-wrap { padding-inline: 0;")).toBeGreaterThan(css.indexOf(".hub-admin-tabs-wrap { padding: var(--s-2) var(--s-4) 0; }"));

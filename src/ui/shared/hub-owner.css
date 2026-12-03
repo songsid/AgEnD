@@ -328,3 +328,15 @@
 /* Email: the switch's words are the fields' label size; the form's notes sit at the card's gap from the buttons. */
 .hub-admin-col .card > form:not(.form) { display: flex; flex-direction: column; gap: var(--s-3); }
 .hub-admin-col .card > form > .s-hang-row { font-size: var(--fs-sm); }
+/* M-4129 round 3. Every button on these pages is one size: a small button (.btn-sm, 30 px, 12 px words) sat beside full-size
+   ones (複製這段說明 by 建立加入碼, Personal Agent's 儲存); disabled or not, only the dashed edge differs. */
+.hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }
+@media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .btn-sm { min-height: 36px; } }
+/* A phone's Personal Agent: 貼上名單 has its own row under the search box, its words at the box's edge. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-col .hub-personal-find > .hub-paste-open { flex: 1 1 100%; justify-content: flex-start; padding-inline: 0; }
+}
+/* Teams: the lead sits the same gap above the first card as Manage's lead does (the column's gap). */
+.hub-admin-col .hub-teams > .hub-page-lead { margin-bottom: var(--s-3); }
+/* A switch's words read in the text colour on every card (a join step's grey had carried into its switch). */
+.hub-admin-col .card :is(label.check:has(> .s-ui-toggle), label.s-row:has(> .s-ui-toggle)) > span { color: var(--text); }
