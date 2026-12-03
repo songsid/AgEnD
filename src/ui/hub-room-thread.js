@@ -508,6 +508,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       // The stream's copy, when it came first, is at least as new as the send's answer (its stage may already be ✓).
       if (ok && sent && !st.messages.some((m) => m.id === sent.id)) upsert(sent);
       if (draws || (ok && sent)) changed();
+      // M-4127: a 1:1 question still waiting has an answer row with its place in the agent's queue, which only a page read
+      // carries (the stream sends the question alone): read the newest page, so the thread knows whether it is next.
+      if (ok && sent && st.detail?.room?.kind === "direct" && sent.receiptStage === "queued") void catchUp();
       // M-4027: the key this send carried (a retry must repeat the key of exactly what it sends).
       return r && typeof r === "object" ? { ...r, sentKey: idempotencyKey } : r;
     },

@@ -156,6 +156,27 @@ describe("M-4127: the room store follows the agent's reported state", () => {
     store.stop?.();
   });
 
+  it("a question I send while my previous one is being answered gets the hint: its queued row is read after the send", async () => {
+    const { createRoomStore } = await load();
+    const handlers: any[] = [];
+    let messages: any[] = [ask("p", "delivered"), row("p", { stage: "working", startedAt: 1 })];
+    const client = {
+      room: async () => ({ ok: true, room: { id: "r", kind: "direct", name: "Notes", agent: { exposureId: "notes", name: "Notes", owner: { name: "Owner" }, presence: "working", reported: true } }, me: { id: "me" }, members: [] }),
+      roomMessages: async () => ({ ok: true, messages, more: false }),
+      roomPins: async () => ({ ok: true, pins: [] }), markRoomRead: async () => ({ ok: true }),
+      subscribeRooms: (h: any) => { handlers.push(h); return () => {}; },
+      // The Hub stores it with its queued row; its answer (and the stream's copy) is the question alone.
+      sendRoomMessage: async (_id: string, body: any) => { const q = { ...ask("q", "queued"), idempotencyKey: body.idempotencyKey };
+        messages = [...messages, q, row("q", { stage: "queued", ahead: 1 })]; return { ok: true, message: q }; },
+    };
+    const store = createRoomStore("r", { client, meId: "me" });
+    await until(() => store.loaded());
+    await store.send("Question q");
+    await until(() => hints(store.messages()).length === 1);
+    expect(hints(store.messages())[0].roomMessage).toBe("q");
+    store.stop?.();
+  });
+
   it("a working → idle change missed while the stream was away is read again on reconnect", async () => {
     const { createRoomStore } = await load();
     const fx = fakeClient({ presence: "working", reported: true });
