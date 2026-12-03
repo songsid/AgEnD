@@ -1,4 +1,5 @@
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
+import { dateTimeText } from "/assets/clock-text.js";
 import { modelSwitchText } from "/assets/model-observation.js";
 // #1408 step 4 = #1386 part (b): the "Needs you" panel (/ui/needs) — everything waiting on the person, from every
 // world, in one list. Behind the session gate (/ui/js/), loaded the first time it is opened.
@@ -19,7 +20,7 @@ import { t, register } from "/assets/app-i18n.js";
 import { appStore, createStore, useStore } from "/assets/app-store.js";
 import { useLease } from "/assets/app-ctx.js";
 import { PanelHeader, setTitle } from "/assets/app-shell.js";
-import { fleetPath, chatPath } from "/assets/app-route.js";
+import { fleetPath, chatPath, settingsPath } from "/assets/app-route.js";
 import { namesOf, namesStore } from "/assets/instance-nav.js";
 import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -34,12 +35,16 @@ import { GeneralLocation } from "./general-location.js";
 import { runtimeUpdateText } from "./runtime-update-status.js";
 import { ContactNeedsItem, ContactSuggestionsGroup, isRestrictedSuggestion } from "./contact-needs.js";
 import { ContactVerifyNeed, contactVerifyCount, isContactVerify } from "./contact-verify-need.js";
+import { RequestContextNeed } from "./request-context-control.js";
 import { HostDirectoryNotices, hostDirectoryNoticesOffered } from "./hub-host-security-notices.js";
+// M-3770 1.4: AgEnD's own update in Needs you — only a failure or "can't update here" (design §3.1).
+import { UpdateNeedsItem, updateAttention } from "/assets/update-card-ui.js";
+import { updateStore } from "/assets/app-update.js";
 
 // A pre-upgrade tab retains app-i18n.js. Register these reasons when the updated panel is loaded, too.
 register("app", {
-  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_tmux_hold: "Held: an old tmux server or window" },
-  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
+  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_claude_session_refused: "Claude couldn’t send your message on this AI account. Start a fresh session or switch back to the account that started this one, then resend your message. If you switched accounts in Claude’s terminal, restart the agent before resending.", needs_reason_model_unavailable: "Choose an available Codex model", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_tmux_hold: "Held: an old tmux server or window" },
+  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_claude_session_refused: "Claude 無法使用目前的 AI 帳號傳送這則訊息。請開始新的對話，或切回原本開始這段對話的帳號，再重新傳送訊息。如果是在 Claude 終端機內切換帳號，請先重新啟動 Agent 再傳送。", needs_reason_model_unavailable: "請選擇可用的 Codex 模型", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
 });
 
 register("needs", {
@@ -48,9 +53,17 @@ register("needs", {
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", fleetSignIns: "AI accounts", signIn: "Connect account",
     gap: "not wrapped up: {0}", gapUnchecked: "{0} checklist item(s) unchecked", gapNoResult: "no result", gapJoin: ", ", acknowledge: "Acknowledge", acknowledging: "Acknowledging…", answering: "Answering…",
     hubClose: "Close this question", hubClosing: "Closing…", hubCloseTitle: "Close this question?", hubCloseConfirm: "Close question", hubCloseDetail: "You can close this question without sending it to the agent again.", hubCloseMessage: "The Hub will tell the asker this question will not be answered. This can't be undone. The same message can't be retried; the asker can send a new question. An answer already sent stays visible. This does not stop work the agent has already started.", hubCloseDone: "The question is closed on the Hub.", hubCloseAnswered: "An answer already reached the Hub; it was kept.", hubCloseVerify: "Verify your admin account, then close this question again.", hubCloseForbidden: "Only an admin who manages this agent can close its question.", hubCloseUnsupported: "Update the Hub to close this question. It is still held.", hubCloseUnavailable: "The Hub did not confirm closure. Check its connection and try closing again; the question was not resent.",
+    ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.",
     hubRetry: "Try again", hubRetrying: "Trying again…", hubRetryDone: "Asked the Hub again.",
     hubRetryGone: "This item has already changed. The list will refresh.", hubRetryNot: "This one can't be tried again: the Hub refused it, or the agent changed. Ask the person to send the question again.",
     hubHoldDetail: "The Hub could not confirm this question before it reached the agent. Try again asks the Hub again; nothing is sent without its OK.",
+    hubPolicyAsk: "{0} Hub questions are waiting until you choose how this agent answers. It has asked you in its chat.",
+    hubPolicyAskOne: "1 Hub question is waiting until you choose how this agent answers. It has asked you in its chat.",
+    hubPolicyChoose: "{0} Hub questions are waiting. Pick how this agent answers on the Hub; the questions go to it as soon as you pick.",
+    hubPolicyChooseOne: "1 Hub question is waiting. Pick how this agent answers on the Hub; the question goes to it as soon as you pick.",
+    hubPolicyAdmin: "Only a verified Fleet administrator can save this.",
+    hubPolicySaving: "Saving…", hubPolicySaved: "Saved. The waiting questions go to the agent now.",
+    hubPolicyVerify: "Verify your administrator identity in Sign-in status, then choose again.", hubPolicyForbidden: "Only a Fleet administrator can save this.",
     ageNow: "just now", ageMin: "{0} min ago", ageHour: "{0} h ago", ageDay: "{0} d ago",
     notifySection: "This device", notifyTitle: "Notify me on this device", notifyOn: "Notifications are on for this browser while a tab is open.",
     notifyOff: "Get a desktop notification when something new needs you while this tab is in the background.",
@@ -73,13 +86,21 @@ register("needs", {
     e_confirmation_not_pending: "This request was already decided or ran out.", e_not_found: "This request is no longer here.",
   },
   "zh-TW": {
-    otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "agent 在等你時，會出現在這裡。",
+    otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "Agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "Agent 在等你時，會出現在這裡。",
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     gap: "還沒補齊：{0}", gapUnchecked: "還有 {0} 項沒勾", gapNoResult: "沒有產出總結", gapJoin: "、", acknowledge: "確認", acknowledging: "確認中…", answering: "回覆中…",
     hubClose: "不處理這題", hubClosing: "結束中…", hubCloseTitle: "不處理這題？", hubCloseConfirm: "不處理這題", hubCloseDetail: "可以結束這題，不會再把問題送給 Agent。", hubCloseMessage: "Hub 會告訴提問者這題不會回答。關閉後無法復原。同一則訊息無法再試一次；提問者可以另問一題。已經送出的答案會保留。這不會停止 Agent 已經開始的工作。", hubCloseDone: "Hub 已確認結束這題。", hubCloseAnswered: "答案已經送達 Hub，原有答案會保留。", hubCloseVerify: "請先驗證管理員帳號，再結束這題。", hubCloseForbidden: "只有管理這個 Agent 的管理員可以結束這題。", hubCloseUnsupported: "請先更新 Hub，才能結束這題。目前仍保留暫停項目。", hubCloseUnavailable: "Hub 尚未確認結束。請檢查連線後再試；問題沒有重新送出。",
+    ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。",
     hubRetry: "再試一次", hubRetrying: "重試中…", hubRetryDone: "已重新詢問 Hub。",
     hubRetryGone: "這個項目已經有變化，清單會重新整理。", hubRetryNot: "這則無法再試：Hub 已拒絕，或 Agent 已變更。請提問的人重新送出問題。",
     hubHoldDetail: "Hub 在問題交給 Agent 之前無法確認。按「再試一次」會重新詢問 Hub，未經 Hub 同意不會送出。",
+    hubPolicyAsk: "Hub 上有 {0} 個問題在等你決定它可以回答到什麼程度。它已經在自己的聊天裡問你了。",
+    hubPolicyAskOne: "Hub 上有 1 個問題在等你決定它可以回答到什麼程度。它已經在自己的聊天裡問你了。",
+    hubPolicyChoose: "Hub 上有 {0} 個問題在等。請選它在 Hub 上可以回答到什麼程度，選了之後問題就會交給它。",
+    hubPolicyChooseOne: "Hub 上有 1 個問題在等。請選它在 Hub 上可以回答到什麼程度，選了之後問題就會交給它。",
+    hubPolicyAdmin: "只有已驗證的 Fleet 管理員可以儲存。",
+    hubPolicySaving: "儲存中…", hubPolicySaved: "已儲存，等待中的問題會交給 Agent。",
+    hubPolicyVerify: "請先在「登入狀態」驗證管理員身分，再選一次。", hubPolicyForbidden: "只有 Fleet 管理員可以儲存。",
     ageNow: "剛剛", ageMin: "{0} 分鐘前", ageHour: "{0} 小時前", ageDay: "{0} 天前",
     notifySection: "這台裝置", notifyTitle: "在這台裝置通知我", notifyOn: "這個瀏覽器的通知已開啟（需要開著分頁）。",
     notifyOff: "分頁在背景時，有新的事等你處理就跳出桌面通知。",
@@ -107,6 +128,7 @@ const tn = (k, ...v) => t(`needs.${k}`, ...v);
 function itemReason(item) {
   if (item.runtimeUpdate) return runtimeUpdateText("attention");
   const text = reasonText(item);
+  if (item.reason === "claude_session_refused" && text === "app.needs_reason_claude_session_refused") return item.detail;
   if (typeof text === "string" && text.startsWith("app.needs_reason_") && (item.type === "missed" || item.reason === "missed_offline")) {
     return tn("typeMissed");
   }
@@ -158,6 +180,7 @@ const BAD = new Set(["crashed", "delivery_failed", "hang", "exited"]);
  * its question or what it lacks; anything else is the server's own words.
  */
 function detailOf(item) {
+  if (item.reason === "claude_session_refused") return ""; // The title already carries the remedy.
   if (item.reason === "stale_auth") return t("app.needs_stale_auth_detail");
   if (item.modelSwitch) return modelSwitchText(item.modelSwitch);
   const c = item.type === "task" ? item.card : null;
@@ -223,7 +246,9 @@ export function NeedsPanel({ navKey }) {
   const verify = items.find(isContactVerify);
   const groups = groupNeeds(items.filter(item => !item.runtimeUpdate && !isRestrictedSuggestion(item) && !isContactVerify(item)));
   // M-3710: the verify line counts as the requests it stands for (as the badge and tab title do).
-  const shownCount = items.length - suggestions.length + (suggestions.length ? 1 : 0) + asks.length + (verify ? contactVerifyCount(verify) - 1 : 0);
+  // #4487 review P2: AgEnD's own update item — rendered, counted and weighed for the empty state from the one answer.
+  const updateInfo = useStore(updateStore).info, updateNeed = !!updateAttention(updateInfo);
+  const shownCount = items.length - suggestions.length + (suggestions.length ? 1 : 0) + asks.length + (verify ? contactVerifyCount(verify) - 1 : 0) + (updateNeed ? 1 : 0);
   if (updates.length) groups.push({ instance: "", items: updates });
   const nowMs = Date.now();
   return html`<div data-effect-panel="needs" class="panel p-needs">
@@ -235,11 +260,12 @@ export function NeedsPanel({ navKey }) {
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
       ${verify ? html`<${ContactVerifyNeed} item=${verify} />` : null}
-      ${(!ready || needsLoaded === false) && !items.length && !asks.length ? html`<${Skeleton} variant="rows" lines=${3} />`
-        : !items.length && !asks.length && !decidedHere.length ? hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
+      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} settingsHref=${`${settingsPath("advanced")}#settings-update`} />` : null}
+      ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
+        : !items.length && !asks.length && !decidedHere.length ? updateNeed ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
         : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config",g.items[0]?.type === 'host', !!g.items[0]?.runtimeUpdate])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance}>
           <h2 class="n-group-head">${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? html`<a href=${chatPath(g.instance)} title=${g.instance}>${nameFor(g.instance)}</a>` : g.items[0]?.type==='host'?hostAlertText('title'):g.items[0]?.type === "config" ? t("app.settings") : tn(g.items.some(i => i.type === "backend") ? "fleetSignIns" : "noAssignee")}</h2>
-          ${g.items.map((item) => item.type === "contact"
+          ${g.items.map((item) => item.reason === "request_context_cutover" ? html`<${RequestContextNeed} key=${item.id} item=${item} />` : item.type === "contact"
             // M-3339: a contact request or the restricted-mode suggestion — its own card (contact-needs.js; references only).
             ? html`<${ContactNeedsItem} key=${item.id} item=${item} />`
             : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} />`)}
@@ -333,6 +359,42 @@ function NeedsItem({ item, nowMs, owner }) {
     setClaim("acks", hubKey, ok ? "done" : null);
     toast(ok ? tn("hubRetryDone") : res && res.status === 404 ? tn("hubRetryGone") : res && res.status === 409 ? tn("hubRetryNot") : t("app.failed"), ok);
   };
+  // M-4097 P3: the owner chooses a first Hub sharing policy here (a room, an agent that cannot converse, P2's fallback).
+  // The server saves only P2's rendered choice (choiceId + level) for a verified administrator; never text from the page.
+  // Each choice's full text (exactly what its press saves) is shown above the buttons, as in P2's chat card.
+  const policyKey = `hub-policy:${item.id}:${item.hubPolicy?.choiceId ?? ""}`, policyAck = c.acks[policyKey];
+  const choosePolicy = async (level) => {
+    if (claims.get().acks[policyKey] || !item.hubPolicy?.choiceId) return;
+    setClaim("acks", policyKey, "busy");
+    let res = null, body = {};
+    try {
+      res = await fetch("/ui/needs/hub-policy", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent: item.instance, id: item.hubPolicy.choiceId, level }) });
+      body = await res.json().catch(() => ({}));
+    } catch { /* a connection error: the generic failure below */ }
+    setClaim("acks", policyKey, res?.ok ? "done" : null);
+    toast(res?.ok ? tn("hubPolicySaved") : body.code === "verification-required" ? tn("hubPolicyVerify")
+      : body.code === "forbidden" ? tn("hubPolicyForbidden") : body.code === "not-found" || body.code === "conflict" ? tn("hubRetryGone") : t("app.failed"), !!res?.ok,
+      { detail: true });   // S-284 walk: a phone's one-line toast cut these to "…in Sign-in st…" and a tap dismisses it
+  };
+  const decideOwnerQuestion = async decision => {
+    if (claims.get().acks[item.id]) return;
+    setClaim("acks", item.id, "busy");
+    let ok = false;
+    try {
+      const response = await fetch("/ui/needs/hub-owner-question", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, decision }) });
+      ok = response.ok;
+    } catch { ok = false; } finally {
+      setClaim("acks", item.id, ok ? "done" : null);
+      toast(ok ? tn("ownerDecided") : t("app.failed"), ok);
+    }
+  };
+  if (item.ownerQuestion) return html`<article class="n-item">
+    <div class="n-body"><div class="n-title"><strong>${tn("ownerQuestion")}</strong><time dateTime=${new Date(item.since).toISOString()}>${dateTimeText(item.since)}</time></div>
+    <p class="n-detail">${item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
+    <div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${!!ack} onClick=${() => decideOwnerQuestion("allow")}>${tn("ownerAllow", item.instance)}</button>
+    <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div></div></article>`;
   const answering = (p ? p.busy && !p.confirming : fallback === "busy");
   // M-3757: Claude's usage-credits prompt in the standard layout: the question, one sentence on the bill, Claude's own
   // words folded, then its choices (named by what they do) and Open chat.
@@ -356,6 +418,9 @@ function NeedsItem({ item, nowMs, owner }) {
       ${item.type==='host'&&item.hostAlert?html`<p class="n-detail">${hostAlertText(item.hostAlert.level)} · ${hostAlertDescription(item.hostAlert)}</p>`:item.type==='host'?html`<p class="n-detail">${hostAlertText('failed')}</p>`:detailOf(item)?html`<p class="n-detail">${detailOf(item)}</p>`:null}
       ${item.type === "hub" && item.hubClose ? html`<p class="n-detail">${tn("hubCloseDetail")}</p>` : null}
       ${item.type === "hub" && item.hubRetry ? html`<p class="n-detail">${tn("hubHoldDetail")}</p>` : null}
+      ${item.type === "hub" && item.hubPolicy ? html`<p class="n-detail">${tn((item.hubPolicy.choices ? "hubPolicyChoose" : "hubPolicyAsk") + (item.hubPolicy.count === 1 ? "One" : "")).replace("{0}", String(item.hubPolicy.count))}</p>` : null}
+      ${item.type === "hub" && item.hubPolicy?.choices ? item.hubPolicy.choices.map((ch) => html`<pre key=${ch.level} class="n-raw-text n-policy-text">${ch.text}</pre>`) : null}
+      ${item.type === "hub" && item.hubPolicy?.choices ? html`<p class="n-detail">${tn("hubPolicyAdmin")}</p>` : null}
       ${item.type === "hub" && item.hubProposal ? html`<p class="n-detail">${item.hubProposal.action}</p><pre>${item.hubProposal.arguments}</pre><p class="n-detail">${item.hubProposal.consequences}</p>` : null}
       ${item.generalLocation ? html`<${GeneralLocation} name=${item.instance} attentionOnly=${true} />` : null}
       ${item.type==='host'?(item.hostAlert?html`<${HostAlertActions} record=${item.hostAlert}/>`:html`<a class="btn btn-sm" href=${fleetPath('host-health')}>${hostAlertText('open')}</a>`):null}
@@ -364,6 +429,8 @@ function NeedsItem({ item, nowMs, owner }) {
             disabled=${promptBusy} onClick=${() => answer(a.id)}>${(p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
         ${item.type === "hub" && item.hubRetry ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${!!hubAck || !!closeAck} onClick=${retryHub}>
             <${Icon} name="restart" size=${14} />${hubAck === "busy" ? tn("hubRetrying") : tn("hubRetry")}</button>` : null}
+        ${item.type === "hub" && item.hubPolicy?.choices ? item.hubPolicy.choices.map((ch) => html`<button key=${ch.level} type="button" class="btn btn-sm"
+            disabled=${!!policyAck} onClick=${() => choosePolicy(ch.level)}>${policyAck === "busy" ? tn("hubPolicySaving") : ch.title}</button>`) : null}
         ${item.type === "hub" && item.hubClose ? html`<button type="button" class="btn btn-sm hub-close" disabled=${!!closeAck || !!hubAck} onClick=${closeHub}>${tn(closeAck === "busy" ? "hubClosing" : "hubClose")}</button>` : null}
         ${item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing" ? html`<button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
             <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : tn("acknowledge")}</button>` : null}

@@ -107,3 +107,17 @@ it.each(["claude","codex","generic"])("builds a remote-only setup prompt for %s 
  const text=hubConnectorPrompt("https://hub.example.com/mcp",app,k=>({prompt:"Set up {app}",config:"Configuration",claude:"Claude Code",codex:"Codex",generic:"MCP app"}[k]||k));
  expect(text).toContain("https://hub.example.com/mcp");expect(text).not.toMatch(/command|wsl\.exe|access_token|client_secret/);for(const url of["http://hub.example.com/mcp","https://person:secret@hub.example.com/mcp","https://hub.example.com/mcp?token=secret"])expect(hubConnectorPrompt(url,app,k=>k)).toBe("");
 });
+// M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, the page keeps the reason and the existing
+// connections, but not the setup steps, the address or the copy actions; once allowed again they come back.
+it.each(["en","zh-TW"])("a denied member sees the reason and the connections, no setup steps or copy actions (%s)",async language=>{
+ const{p,client}=await mount("MyAiAppsPage",language,{aiApps:vi.fn(async()=>({ok:true,address:"https://hub.example.com/mcp",available:false,apps:[{id:"app-one",name:"Example AI",scopes:[...ui.APP_SCOPES],connectedAt:1800000000000,lastUsedAt:1800000001000}]}))});
+ expect(p.root.querySelector('[role="status"]').textContent).toBe(words.t("hubApps.denied"));
+ expect(p.root.textContent).toContain("Example AI");
+ expect(p.root.querySelector('input[type="url"]')).toBeNull();expect(p.root.querySelector("select")).toBeNull();
+ expect(p.root.textContent).not.toContain(words.t("hubApps.connectTitle"));expect(button(p,words.t("hubApps.copyAddress"))).toBeUndefined();expect(button(p,words.t("hubApps.copyPrompt"))).toBeUndefined();
+ expect(p.root.textContent).not.toContain("https://hub.example.com/mcp");
+ client.aiApps.mockResolvedValue({ok:true,address:"https://hub.example.com/mcp",available:true,apps:[]});
+ fire(button(p,language==="en"?"Disconnect":"中斷連接"),"click");await settle(20);
+ expect(p.root.querySelector('input[type="url"]').value).toBe("https://hub.example.com/mcp");expect(p.root.textContent).toContain(words.t("hubApps.connectTitle"));
+ expect(button(p,words.t("hubApps.copyAddress"))).toBeTruthy();
+});

@@ -136,8 +136,8 @@ describe("M-2901 Settings → Hub → Hub address (the host owner's card)", () =
     const f = await fixture({ language, commit: () => ({ status: 409, body: { ok: false, code: "joining", retryAt } }) });
     await f.click(change); await f.type("#hubAddrNew", "hub2.example.com"); await f.submit(); await f.click(confirm);
     expect(f.q('[role="alert"]').textContent).toBe(language === "en"
-      ? `A colleague's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again after ${time}.`
-      : `有同仁的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請在 ${time} 之後再試一次。`);
+      ? `A member's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again after ${time}.`
+      : `有成員的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請在 ${time} 之後再試一次。`);
     expect(f.q("#hubAddrNew").value).toBe("hub2.example.com");
   });
   it.each(["en", "zh-TW"])("%s: joining without a deadline asks to retry in a few minutes", async language => {

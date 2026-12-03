@@ -55,3 +55,17 @@ it("a lease cannot cross link/revocation generations or survive its bounded time
     expect(() => verifyLease(lease, request, expected)).toThrow();
   }
 });
+
+it.each([-200, 200, 1000])("M3935 accepts a bounded Hub clock offset %ims without changing the lease", offset => {
+  const now=1_800_000_000_000,request={messageId:randomUUID(),operationId:randomUUID(),exposureRevision:1,phase:"admit" as const};
+  const lease={decisionId:randomUUID(),...request,operationDigest:operationDigest(request),revocationVersion:2,linkEpoch:3,expiresAt:now+5000+offset};
+  let observed:unknown;expect(()=>{observed=verifyLease(lease,request,{linkEpoch:3,revocationVersion:2,now});}).not.toThrow();
+  expect(observed).toEqual(lease); expect(canonicalArguments(observed)).toBe(canonicalArguments(lease));
+});
+it("M3935 refuses beyond the skew allowance and keeps real expiry and binding fences",()=>{
+  const now=1_800_000_000_000,request={messageId:randomUUID(),operationId:randomUUID(),exposureRevision:1,phase:"begin" as const};
+  const lease={decisionId:randomUUID(),...request,operationDigest:operationDigest(request),revocationVersion:2,linkEpoch:3,expiresAt:now+6001};
+  expect(()=>verifyLease(lease,request,{linkEpoch:3,revocationVersion:2,now})).toThrow();
+  expect(()=>verifyLease({...lease,expiresAt:now},request,{linkEpoch:3,revocationVersion:2,now})).toThrow();
+  expect(()=>verifyLease({...lease,expiresAt:now+5000},request,{linkEpoch:4,revocationVersion:2,now})).toThrow();
+});

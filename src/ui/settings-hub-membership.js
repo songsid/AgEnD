@@ -1,4 +1,3 @@
-import { CompanyJoinSettings } from "./settings-hub-company-join.js";
 // Pure lazy owner Settings while off. Hub clients/pairing UI load only after a saved on state and a member page mark.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
@@ -45,7 +44,7 @@ export const markMember = on => {
 export function HubMembershipSettings() {
   // M-3278 (decision 7933bf90): over the public link too, for its admin session (the server refuses anyone else).
   const [view, setView] = useState(null), [busy, setBusy] = useState(false), [messageKey, setMessageKey] = useState("loading");
-  const [Connect, setConnect] = useState(null);
+  const [Company, setCompany] = useState(null), [Connect, setConnect] = useState(null);
   const [connectError, setConnectError] = useState(false), [attempt, setAttempt] = useState(0);
   const owner = useRef({ mounted: true, seq: 0, busy: false });
   const read = async () => {
@@ -59,7 +58,12 @@ export function HubMembershipSettings() {
   useEffect(() => {
     owner.current.mounted = true;
     read();
-    return () => { owner.current.mounted = false; owner.current.seq++; };
+    // This module also supplies markMember to the connection card. Keep the join form out of its import graph.
+    let live = true;
+    import("./settings-hub-company-join.js").then(m => {
+      if (live) setCompany(() => m.CompanyJoinSettings);
+    }, () => { if (live) setCompany(false); });
+    return () => { live = false; owner.current.mounted = false; owner.current.seq++; };
   }, []);
   useEffect(() => {
     let live = true;
@@ -81,7 +85,9 @@ export function HubMembershipSettings() {
     } catch { if (owner.current.mounted) { setView(null); setMessageKey("failed"); } }
     finally { owner.current.busy = false; if (owner.current.mounted) setBusy(false); }
   };
-  return html`<div class="form hub-membership-settings"><${CompanyJoinSettings} onSaved=${read} memberEnabled=${view?.enabled === true} /><section class="card" id="hub-membership">
+  return html`<div class="form hub-membership-settings">${Company ? html`<${Company} onSaved=${read} memberEnabled=${view?.enabled === true} />`
+    : Company === false ? html`<${ErrorState} retryLabel=${t("app.reloadPage")} onRetry=${() => location.reload()} />`
+      : html`<${Skeleton} variant="form" lines=${3} />`}<section class="card" id="hub-membership">
     <h3>${copy("title")}</h3><p class="note">${copy("hint")}</p>
     ${!view && messageKey === "loading" ? html`<${Skeleton} variant="rows" lines=${2} label=${copy("loading")} />` : html`<label class="check"><input id="hubMemberEnabled" class="s-ui-toggle" type="checkbox" role="switch" checked=${view?.enabled === true}
       disabled=${!view || busy} onChange=${e => change(e.target.checked)} /><span>${copy("enabled")}</span></label>`}

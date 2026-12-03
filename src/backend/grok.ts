@@ -206,6 +206,29 @@ function grokWeeklyLimitScrollbackDialog(): RuntimeDialog {
 }
 
 /** 1.0.88 paints a composer behind sign-in, including when discovery is offline. Never type into it. */
+/**
+ * M-4044: "Subagents are still running. Stop them?" — what grok asks when Ctrl+C (AgEnD's cancel key) lands on a turn
+ * that is waiting for a subagent (spawn_subagent with background false). Live on 1.0.70, 1.0.92 and 1.0.97. The options
+ * are `1 Stop running`, `2 Continue to run` and two "Always" rows. 1.0.70 preselects Stop running; from 1.0.92 Continue
+ * to run is preselected and rows 3 and 4 swapped. So the dialog is recognised by its question and its `1 … Stop running`
+ * row, never by which row is preselected, and it must be the current bottom of the pane: no composer after the
+ * question, and its own legend last.
+ */
+const GROK_STOP_SUBAGENTS_Q = "Subagents are still running. Stop them?";
+const GROK_STOP_SUBAGENTS_ROW = /\b1 \([○●]\) Stop running\b/;
+const GROK_STOP_SUBAGENTS_LEGEND = /Enter:confirm\s+│\s+Esc:keep running\s*$/;
+/** M-4044: how long after AgEnD's own cancel key the dialog counts as the answer to that Stop. */
+export const GROK_STOP_ANSWER_MS = 10_000;
+export function grokStopSubagentsShowing(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n").map(r => r.trimEnd()).filter(r => r.trim() !== "");
+  if (!GROK_STOP_SUBAGENTS_LEGEND.test(rows.at(-1) ?? "")) return false;
+  const tail = rows.slice(-14);
+  const q = tail.findIndex(r => r.includes(GROK_STOP_SUBAGENTS_Q));
+  if (q < 0) return false;
+  const after = tail.slice(q);
+  return after.some(r => GROK_STOP_SUBAGENTS_ROW.test(r)) && !after.some(r => /│\s*❯/.test(r));
+}
+
 function grokSignInDialog(): RuntimeDialog {
   const pattern = /^[ \t]*Sign in with Grok[ \t]+l[ \t]*\r?\n[ \t]*Quit[ \t]+q[ \t]*$/m;
   return {
@@ -439,6 +462,24 @@ export class GrokBackend implements CliBackend {
   // Cached from buildCommand/writeConfig so getSessionId() (which takes no args)
   // can scope to grok's per-cwd session directory.
   private workingDirectory?: string;
+  /**
+   * M-4044: one Stop of AgEnD's own, as one episode: armed when its cancel key was confirmed sent (Daemon.sendEscape);
+   * `answering` once the modal was seen while armed — it then stays AgEnD's through both keys of the answer; spent when
+   * the poller has delivered both keys (onAnswered), or the first time the modal is gone, or when the window ends unseen.
+   * A modal still showing after that, an identical one replacing it, or a second one needs a second Stop.
+   */
+  private ownStop: { at: number; answering: boolean } | null = null;
+  noteCancelSent(): void { this.ownStop = { at: performance.now(), answering: false }; }
+  /** Whether the modal on `pane` answers AgEnD's own Stop. Advances the episode (see ownStop). */
+  private ownStopFor(pane: string): boolean {
+    const own = this.ownStop;
+    if (!own) return false;
+    const showing = grokStopSubagentsShowing(pane);
+    if (own.answering) { if (!showing) this.ownStop = null; return showing; }
+    if (performance.now() - own.at > GROK_STOP_ANSWER_MS) { this.ownStop = null; return false; }
+    if (showing) own.answering = true;
+    return showing;
+  }
   /** Try-again keys are in flight: keep matching until the modal leaves (see grokWeeklyLimitTryAgainDialog). */
   private readonly grokWeeklyTryAgainPending: GrokTryAgainGate = { value: false, claimFailed: false };
 
@@ -779,6 +820,8 @@ export class GrokBackend implements CliBackend {
 
   getRuntimeDialogs(): RuntimeDialog[] {
     const dir = this.instanceDir;
+    // M-4044: the Stop episode this dialog object found active; its answer spends that episode and no newer one.
+    let answering: { at: number; answering: boolean } | null = null;
     return [
       // Same intro-logo skip as startup: if a respawn/crash leaves the pane on the
       // spinning splash, the 5s error-monitor cycle dismisses it without waiting
@@ -794,6 +837,18 @@ export class GrokBackend implements CliBackend {
       grokWeeklyLimitDialog(dir, this.grokWeeklyTryAgainPending),
       grokWeeklyLimitScrollbackDialog(),
       grokSignInDialog(),
+      // M-4044: AgEnD's own Stop met "Subagents are still running. Stop them?": the person asked to stop, so stop them
+      // too — row 1 by its number (the same row in every version), then Enter. Only right after AgEnD's own cancel key.
+      // literalKeys: "1" is typed as a key, never pasted (a paste submits its own Enter).
+      { pattern: /Subagents are still running\. Stop them\?/,
+        isActive: pane => { const own = this.ownStopFor(pane); answering = own ? this.ownStop : null; return own; },
+        keys: ["1", "Enter"], literalKeys: true, blocksDelivery: true, answeredByAgend: true,
+        onAnswered: () => { if (answering && this.ownStop === answering) this.ownStop = null; answering = null; },
+        description: "Grok 'Subagents are still running. Stop them?' after AgEnD's Stop — Stop running" },
+      // The same question opened by someone else's Ctrl+C (an attached pane): theirs to answer; held, never answered.
+      { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => grokStopSubagentsShowing(pane) && !this.ownStopFor(pane),
+        keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
+        description: "Grok 'Subagents are still running. Stop them?' — waiting for a person" },
       // Mid-task tool-approval prompt ("1. Yes, always  2. Yes  3. No"). Select
       // option 1 so the fleet runs unattended. Primary mechanism is
       // --always-approve at launch; this is the net if that flag is absent/ignored.

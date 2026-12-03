@@ -63,16 +63,21 @@ const DEFS: Array<[string, ZodType, string]> = [
     "List eligible Hub rooms and existing one-to-ones (kind: direct), by ID/name, without history."],
   ["hub_room_post", schemas.HubRoomPostArgs,
     "Use a room ID from hub_room_list. Files: one-to-one only. Group owner posts need a verified receipt_id under 24h. Uncertain may be committed: never resend as a fresh call. Group mention/depth/rate limits apply."],
+  ["hub_offer_policy", schemas.HubOfferPolicyArgs,
+    "Offer two policies in your Fleet chat. AgEnD adds Always ask me first; an admin chooses."],
+  ["hub_policy", schemas.HubPolicyArgs, "Read your saved Hub sharing policy."],
   ["hub_set_intro", schemas.HubSetIntroArgs,
-    "Set this agent's public Hub introduction (not another agent's). At most 50 visible characters and five changes per UTC day. Empty clears it. Your owner may edit it too; the last write wins. Requires a compatible connected Hub. An uncertain outcome may already be committed; check the Hub rather than resending as a new call."],
+    "Set your Hub introduction: ≤50 visible characters, five changes/UTC day; empty clears. Owner edits also apply (last write wins). Compatible Hub required. If uncertain, check the Hub; never resend as new."],
+  ["hub_room_history",schemas.HubRoomHistoryArgs,
+    "Group-room history requires request-context On: ≤50/call, 30/hour; page next_cursor backward. Hub turns: original room ID only, no 1:1. Never relay history to another room/conversation. New Hubs only."],
   ["hub_room_members", schemas.HubRoomMembersArgs,
-    "Look up people and agents in one of this agent's Hub rooms, without history. Compatible Hubs return purpose/counts first, 20 rows by default (limit up to 50), under 8 KiB. query matches name, owner or introduction; kind filters agents/people. Follow next_cursor with the same query/kind. Use exact returned names for @mentions. Updated Hubs return stable person ids matching 1:1 askers. Older Hubs keep the legacy list and do not support filters/paging."],
+    "Room roster/purpose/counts: default 20, max 50 rows/8 KiB. query: name/owner/intro; kind: agent/person. Page next_cursor with unchanged filters. Use exact names for @mentions; person IDs match 1:1. Old Hubs: legacy list, no paging/filters."],
   ["hub_people_search", schemas.HubPeopleSearchArgs,
-    "Search people by name through the invoking agent owner's existing Hub person picker. Bounded and rate-limited; names and sign-in names only, no broader directory fields."],
+    "Search your owner's Hub person picker by name. Bounded/rate-limited; names and logins only, no extra directory fields."],
   ["reply", schemas.ReplyArgs,
     "Reply on the channel; routing is automatic (never pass chat_id or thread_id). Optional: buttons or a poll, stickers, files, code previews."],
   ["react", schemas.ReactArgs,
-    "Add an emoji reaction to a message — a Discord/Telegram message or a web chat message (its message_id starts with web-). A reaction is a complete answer to a message that only acknowledges or thanks (\"OK\", \"thanks\", \"收到\"), on every platform including the web chat; a task that needs a conclusion still needs reply. On the web chat use one emoji from the reaction set (e.g. 👍 👌 ❤ 🙏 🎉 🔥 💯) and never AgEnD's delivery marks; another emoji is refused with an error naming allowed ones."],
+    "React to a Discord/Telegram/web message, or a Hub room ask (message_id = hub-room- correlation id). Reactions finish acknowledgements/thanks; conclusions need reply (Hub: report_result). Hub asks finish only after accepted acknowledgement on supported links; legacy reactions stay owed. Web: use one allowed emoji (e.g. 👍 👌 ❤ 🙏 🎉 🔥 💯), never AgEnD delivery marks; refusal names allowed emoji."],
   ["edit_message", schemas.EditMessageArgs,
     "Edit a message the bot previously sent. Useful for interim progress updates."],
   ["download_attachment", schemas.DownloadAttachmentArgs,
@@ -93,7 +98,7 @@ const DEFS: Array<[string, ZodType, string]> = [
     + "Finish a sub task with done; a main task goes to review unless nobody else confirms it; move to blocked/cancelled needs a reason. "
     + "list/get are compact (detail:true for full records; follow next_cursor with the same filters). A field an action does not take is refused, nothing changed. "
     + "A [Task board] notice is news on your cards. A comment on your card, or an @<instance> naming you, wakes you: answer only if it asks or needs something. "
-    + "Write @<instance> in your comment to wake one; watch / unwatch follows a card. " + TASK_CARD_REF_HINT
+    + "Write @<instance> in your comment to wake one; watch / unwatch follows a card." + TASK_CARD_REF_HINT
     + " The task-board skill has every action and rule."],
   ["post_decision", schemas.PostDecisionArgs,
     "Record a decision. scope='team' is visible to every member of a team, wherever they work — use it for your team's workflow rules, review policies and conventions; it is the default when you are in a team (pass team to choose when you are in several). scope='project' is visible only to instances in this exact working directory (the default when you are in no team). scope='fleet' is visible to EVERY instance on the fleet — only for rules every team follows; on a fleet with several teams, ask whether the other teams need it before posting it there."],
@@ -104,7 +109,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["update_decision", schemas.UpdateDecisionArgs,
     "Update or archive an existing decision."],
   ["broadcast", schemas.BroadcastArgs,
-    "Send a message to multiple instances at once. Priority: team > targets > tags > all running. Compact ack: sent count, queued, actual per-recipient delivery_ids and any failed targets. detail:true returns the legacy full ack."],
+    "Message a team, targets or tags (in order), or all running agents with all: true; none is refused. Ack: to, recipients, sent, queued, delivery_ids, failed; detail:true: legacy ack."],
   ["send_to_instance", schemas.SendToInstanceArgs,
     "Send a message to another instance. Use steer=true only for a mid-turn supplement to work you just sent. Returns {sent, queued, correlation_id} at once — acceptance, not delivery; a durable send returns delivery_id for delivery_status. Compact by default; detail:true includes operation_id and all legacy metadata. forwards explicitly grants this receiver read-only delivery_status on up to 16 delivered rows you can read; each hop needs forwards, and an ID in the message text grants nothing."],
   ["request_information", schemas.RequestInformationArgs,
@@ -126,7 +131,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["describe_instance", schemas.DescribeInstanceArgs,
     "Get detailed information about a specific instance: description, working directory, status, tags, and recent activity. An active model switch is compact by default; detail:true adds configured, session and last-served model metadata. Detection never changes a model."],
   ["list_instances", schemas.ListInstancesArgs,
-    "List the fleet's and ClassicBot instances (running, paused or stopped), excluding yourself. Filter by tags, name, backend or status. The name filter also matches display_name."],
+    "List the fleet's and ClassicBot instances (running, paused or stopped), excluding yourself. Filter by tags, name, backend, status or credential_profile (\"default\" = shared login). The name filter also matches display_name."],
   ["start_instance", schemas.StartInstanceArgs,
     "Start a stopped instance by name."],
   ["restart_instance", schemas.RestartInstanceArgs,
@@ -247,7 +252,8 @@ const DEFS: Array<[string, ZodType, string]> = [
 
 /** The runtime schemas, including internal routing fields, for every MCP tool. */
 export const OUTBOUND_TOOL_SCHEMAS: ReadonlyMap<string, ZodType> = new Map(
-  DEFS.map(([name, schema]) => [name, schema]),
+  // The Fleet owns policy field errors and the two retries; native callers must reach that same counter.
+  DEFS.map(([name, schema]) => [name, name === "hub_offer_policy" ? z.looseObject({}) : schema]),
 );
 
 // Derive routing capability from the schemas themselves. A new schema with a

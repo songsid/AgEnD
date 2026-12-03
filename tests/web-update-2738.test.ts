@@ -74,6 +74,7 @@ async function fleet() {
   fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
   fm.fleetConfig = { instances: { alpha: { working_directory: "/tmp" } }, defaults: {} };
   vi.spyOn(fm, "runningAgendVersion").mockReturnValue("2.3.5-beta.2");
+  fm.refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   fm.initializeWebAuthTokens(); fm.startHealthServer(0);
   await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
   const port = ((fm.healthServer as Server).address() as { port: number }).port, origin = `http://127.0.0.1:${port}`;
@@ -343,6 +344,8 @@ describe("M-2738: /ui/update on the dashboard", () => {
       const r = await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}");
       expect(r.status).toBe(200);
       expect(r.body.offer).toMatchObject({ version: "2.3.5-beta.3", installable: true });
+      expect(r.body.checkStartedAt).toEqual(expect.any(Number));
+      expect(r.body.checkStartedAt).toBeLessThanOrEqual(r.body.now);
       expect(notify).not.toHaveBeenCalled();
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).status).toBe(429);
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).body).toEqual({ error: "checked_recently" });

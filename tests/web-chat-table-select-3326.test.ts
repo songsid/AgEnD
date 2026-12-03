@@ -50,6 +50,13 @@ describe("the grid and its text (pure)", () => {
     cell(1, 1).textContent = "a\tb\nc";
     expect(mod.cellText(cell(1, 1))).toBe("a b c");
   });
+  it("M-4063 (CodeQL #111): a non-breaking space in a cell copies as a plain space", async () => {
+    const { mod, table, cell } = await setup();
+    cell(1, 0).textContent = "\u00a0New\u00a0York\u00a0"; cell(2, 0).textContent = "a\u00a0\tb";
+    expect(mod.cellText(cell(1, 0))).toBe("New York");
+    expect(mod.toTsv(mod.rectCells(table, cell(1, 0), cell(2, 0)))).toBe("New York\na  b");
+    expect(mod.toTsv(mod.rectCells(table, cell(1, 0), cell(2, 0)))).not.toContain("\u00a0");
+  });
 });
 
 describe("selecting cells with a mouse (a desk)", () => {

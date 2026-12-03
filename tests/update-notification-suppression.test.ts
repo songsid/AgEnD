@@ -22,6 +22,7 @@ import {
 } from "../src/update-marker.js";
 import { InstanceLifecycle, type LifecycleContext, type IncidentEventSource } from "../src/instance-lifecycle.js";
 import { StormWindow } from "../src/storm-window.js";
+import { removeFleetDir } from "./helpers/fleet-scratch-dir.js";
 
 /**
  * `agend update` is not an incident. It replaces the package on disk under the
@@ -33,7 +34,8 @@ import { StormWindow } from "../src/storm-window.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "agend-update-")); });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+const fleets: unknown[] = [];   // M-4102: finishStartup leaves a write in flight; removeFleetDir waits for it
+afterEach(async () => { await removeFleetDir(dir, ...fleets.splice(0)); });
 
 describe("update marker", () => {
   it("is absent until an update starts, and gone once cleared", () => {
@@ -231,7 +233,7 @@ describe("incident alerts during a tmux server storm", () => {
 describe("FleetManager.isPlannedRestart", () => {
   it("is false on a healthy fleet and true while an update marker is fresh", async () => {
     const { FleetManager } = fleetManagerModule;
-    const fm = new FleetManager(dir);
+    const fm = new FleetManager(dir); fleets.push(fm);
     expect(fm.isPlannedRestart()).toBe(false);
     markUpdateInProgress(dir);
     expect(fm.isPlannedRestart()).toBe(true);
@@ -244,7 +246,7 @@ describe("FleetManager.isPlannedRestart", () => {
     // itself has to end the quiet window — otherwise the first post-upgrade
     // crash goes unreported for the rest of the marker's lifetime.
     const { FleetManager } = fleetManagerModule;
-    const fm = new FleetManager(dir);
+    const fm = new FleetManager(dir); fleets.push(fm);
     markUpdateInProgress(dir);
     // startAll hands finishStartup the marker it adopted at boot (#1737 review fence): this one.
     (fm as unknown as { finishStartup(boot: unknown): void }).finishStartup(updateMarkerIdentity(dir));
@@ -254,7 +256,7 @@ describe("FleetManager.isPlannedRestart", () => {
 
   it("is true for the whole of a graceful stop, marker or not", async () => {
     const { FleetManager } = fleetManagerModule;
-    const fm = new FleetManager(dir);
+    const fm = new FleetManager(dir); fleets.push(fm);
     // `agend restart` / SIGTERM reaches this process directly: no marker exists,
     // but everything that dies from here on dies because we asked it to.
     const stopping = fm.stopAll();

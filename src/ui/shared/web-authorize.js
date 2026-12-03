@@ -59,7 +59,7 @@ register("webauth", {
     reason_host_sign_in: "這個瀏覽器已沒有這台電腦的管理員授權。請用這台電腦的新登入碼重新綁定。",
     reason_not_admin: "你的帳號在這裡不是 fleet 管理員。",
     reason_not_admin_session: "訪客無法授權。",
-    reason_token_rotated: "儀表板的 token 已變更：請重新登入。",
+    reason_token_rotated: "儀表板的權杖已變更：請重新登入。",
     reason_public_link: "這個登入無法透過這個連結授權。",
     reason_named_link_off: "透過固定網域：請在這台電腦的 設定 → 存取與安全 開啟「也允許透過我的固定網域」。",
     reason_quick_link_off: "透過臨時公開連結：請在這台電腦的 設定 → 存取與安全 開啟「也允許透過臨時公開連結」。",
@@ -272,5 +272,5 @@ function body(a) {
     return html`<span class="note">${tn("notVerified")} ·</span> <button type="button" class="btn btn-sm" onClick=${a.ask}>${tn("authorize")}</button>`;
   const why = REASONS.includes(st.reason) ? tn(`reason_${st.reason}`) : tn("reason_other");
   // The fix, where there is one the person can take here: the switch lives in Settings → Web.
-  return html`<span class="note">${tn("notVerified")}: ${why}</span>${fixable(st.reason) ? html` <a href="/settings/access#webAuthority">${tn("settings")}</a>` : null}${st.reason === "host_sign_in" ? html` <${Rebind} />` : null}`;
+  return html`<span class="note">${tn("notVerifiedWhy", why)}</span>${fixable(st.reason) ? html` <a href="/settings/access#webAuthority">${tn("settings")}</a>` : null}${st.reason === "host_sign_in" ? html` <${Rebind} />` : null}`;
 }

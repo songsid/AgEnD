@@ -1,3 +1,4 @@
+import {roomHistoryOptions} from "./hub/room-history-model.js";
 export { ProposeContactChangeArgs, ContactStateArgs } from "./contact-change-proposals.js";
 import {roomMemberOptions} from "./hub/room-members-model.js";
 /**
@@ -86,7 +87,7 @@ export const ValidateConfigArgs = z.object({});
 
 // ── Schedules ───────────────────────────────────────────────────────────
 
-export const CreateScheduleArgs = z.object({
+export const CreateScheduleArgs = z.strictObject({
   cron: NonEmptyString.optional()
     .describe("Recurring cron expression, e.g. '0 7 * * *'. Mutually exclusive with at."),
   at: OneShotAt.optional()
@@ -112,7 +113,7 @@ export const ListSchedulesArgs = z.object({
   target: z.string().optional().describe("Filter by target instance name"),
 });
 
-export const UpdateScheduleArgs = z.object({
+export const UpdateScheduleArgs = z.strictObject({
   id: NonEmptyString.describe("Schedule ID"),
   cron: NonEmptyString.optional().describe("New recurring cron expression; clears at"),
   at: OneShotAt.optional().describe("New one-shot ISO datetime; clears cron"),
@@ -137,7 +138,7 @@ export const TaskBoardArgs = z.object({
   limit: z.number().int().min(1).max(100).optional().describe("Page size, default20; maximum100"),
   cursor: z.string().min(1).max(128).optional().describe("next_cursor from the previous page; keep the same filters"),
 
-  action: z.enum(["create", "list", "claim", "done", "update", "get", "mine", "move", "projects", "create_project", "move_project", "watch", "unwatch", "attach"])
+  action: z.enum(["create", "list", "claim", "done", "update", "get", "mine", "move", "projects", "create_project", "move_project", "watch", "unwatch", "attach", "edit_comment"])
     .describe("Operation to perform"),
   title: z.string().optional().describe("Task title (create/update)"),
   description: z.string().optional().describe("Task details; a board card's goal (create/update)"),
@@ -172,7 +173,9 @@ export const TaskBoardArgs = z.object({
   context: z.string().optional().describe("Pointers only: paths, related cards, decisions (create/update)"),
   state: z.string().optional().describe("Overwritten each time: done / next / watch out, at most 5 lines (update)"),
   log: z.string().optional().describe("One progress line appended to the card's log (update)"),
-  comment: z.string().optional().describe("A comment on the card, Markdown (update/move/attach)"),
+  comment: z.string().optional().describe("A comment on the card, Markdown (update/move/attach/edit_comment)"),
+  reply_to: z.string().optional().describe("update: the comment you answer (c12 in get)"),
+  comment_id: z.string().optional().describe("edit_comment: your comment (c12)"),
   attach: z.array(z.string()).max(10).optional().describe("Files to put on the card (update/move/attach)"),
   needs_review: z.boolean().optional().describe("Stop at review when finished (create/update)"),
   size: z.enum(["S", "M", "L"]).optional().describe("S small, M one unit, L too big: split it (create/update)"),
@@ -382,6 +385,7 @@ export const ListInstancesArgs = z.object({
   name: z.string().optional().describe("Filter by name (fuzzy match, contains) — also matches display_name"),
   backend: z.string().optional().describe("Filter by backend (exact match)"),
   status: z.enum(["running", "paused", "stopped"]).optional().describe("Filter by status"),
+  credential_profile: z.string().optional(),
 });
 
 export const DescribeInstanceArgs = z.object({
@@ -553,7 +557,8 @@ export const UpdateFleetDefaultsArgs = z.object({
   }).describe("Fields to merge-patch into fleet defaults"),
 });
 
-export const DeleteInstanceArgs = z.object({
+// M-4098: strict — delete_topic defaults to true, so a misspelt "keep the topic" key must not be dropped silently.
+export const DeleteInstanceArgs = z.strictObject({
   name: NonEmptyString.describe("The instance name to delete (from list_instances)"),
   delete_topic: z.boolean().optional()
     .describe("Also delete the agent's own chat topic, through its own bot. Defaults to true; false keeps the topic. "
@@ -627,29 +632,29 @@ export const CreateInstanceToolArgs = CreateInstanceArgs.extend({
 
 const ForwardMessageIds = z.array(z.string().min(1).max(256).regex(/^[^\s\u0000-\u001f\u007f]+$/))
   .max(16).refine(ids => new Set(ids).size === ids.length, "Each forwarded message ID must appear only once")
-  .optional().describe("Explicit message IDs to share read-only verification access with the receiver. You must already be able to read each delivered row. Mentioning an ID in text grants no access; every relay hop must forward it explicitly.");
+  .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
 
 export const SendToInstanceArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   instance_name: NonEmptyString.describe(
-    "Name of the target instance (e.g., 'ccplugin', 'blog-t1385'). Use list_instances to see available instances.",
+    "Target name from list_instances.",
   ),
   message: NonEmptyString.describe("The message to send to the target instance."),
   forwards: ForwardMessageIds,
   steer: z.boolean().optional().describe(
-    "Inject as a supplement into the target's CURRENT turn — for correcting or adding to work you just sent. Omit for a new task. Safe: an idle target receives it normally; an unsupported backend falls back to the idle queue.",
+    "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
   ),
   request_kind: z.enum(["query", "task", "report", "update"]).optional().describe(
-    "Categorizes the message intent. 'query' = asking a question, 'task' = delegating work, 'report' = returning results, 'update' = status notification.",
+    "Message intent.",
   ),
   requires_reply: z.boolean().optional()
     .describe("Whether you expect the recipient to respond. Default: false."),
   correlation_id: z.string().optional()
-    .describe("Echo this from a previous message to link request-response pairs. Keep one id per thread (a PR, a task): a newer message on it replaces an older one still waiting to be delivered."),
+    .describe("Reuse the inbound ID per thread. A newer queued message with this ID supersedes its predecessor."),
   task_summary: z.string().optional()
-    .describe("Brief summary of the task or request (shown in logs and Telegram visibility posts)."),
+    .describe("Summary for logs and Telegram."),
   working_directory: z.string().optional()
-    .describe("Working directory context to pass along (e.g. the repo path you are working in)."),
+    .describe("Working directory for context."),
   branch: z.string().optional().describe("Git branch context to pass along."),
 });
 
@@ -658,10 +663,12 @@ export const SendToInstanceArgs = z.object({
 // send_to_instance accepts all four inline.
 const BroadcastRequestKind = z.enum(["query", "task", "update"]);
 
-export const BroadcastArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+// M-4098: strict, and "everyone" is never a default. A misspelt key (`instances` for `targets`) used to be dropped,
+// and the omission then meant all running instances: one typo reached the whole fleet.
+export const BroadcastArgs = z.strictObject({
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   message: NonEmptyString.describe("Message to send"),
-  targets: z.array(z.string()).optional().describe("Instance names. Omit for all running."),
+  targets: z.array(z.string()).optional().describe("Instance names."),
   team: z.string().optional()
     .describe("Team name. Send to all running members of this team. Overrides targets."),
   tags: z.array(z.string()).optional()
@@ -669,6 +676,7 @@ export const BroadcastArgs = z.object({
   task_summary: z.string().optional().describe("Brief summary shown in logs"),
   request_kind: BroadcastRequestKind.optional().describe("Message intent"),
   requires_reply: z.boolean().optional().describe("Whether recipients should reply"),
+  all: z.literal(true).optional().describe("Every running instance (required for that)."),
 });
 
 // `correlation_id` is optional on both: omit it and one is minted, or pass the id
@@ -676,7 +684,7 @@ export const BroadcastArgs = z.object({
 // be absent from these two schemas, so zod stripped it and wrapAsSend's forwarding
 // (which reads v.data.correlation_id) was dead for everything except report_result.
 export const RequestInformationArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   target_instance: NonEmptyString.describe("Name of the instance to ask."),
   question: NonEmptyString.describe("The question to ask."),
   context: z.string().optional().describe("Optional context to help the recipient answer."),
@@ -685,12 +693,12 @@ export const RequestInformationArgs = z.object({
 });
 
 export const DelegateTaskArgs = z.object({
-  detail: z.boolean().optional().describe("Return the complete legacy acknowledgement. Default: compact acceptance and delivery IDs, with any warning."),
+  detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   target_instance: NonEmptyString.describe("Name of the instance to delegate to."),
   task: NonEmptyString.describe("Description of the task to perform."),
   forwards: ForwardMessageIds,
   steer: z.boolean().optional().describe(
-    "Inject as a supplement into the target's CURRENT turn — for correcting or adding to work you just sent. Omit for a new task. Safe: an idle target receives it normally; an unsupported backend falls back to the idle queue.",
+    "Supplement the target's CURRENT turn. Omit for a new task. An idle target receives it normally; an unsupported backend falls back to the idle queue.",
   ),
   success_criteria: z.string().optional()
     .describe("How the recipient should judge if the task is complete."),
@@ -699,9 +707,17 @@ export const DelegateTaskArgs = z.object({
     .describe("Optional: thread this onto an existing exchange (from an inbound block)."),
 });
 
+// Field validation belongs to the Fleet so every failed attempt can advance the fallback.
+export const HubOfferPolicyArgs = z.strictObject({
+  levels: z.array(z.strictObject({title:z.string(), example:z.string(), withholds:z.string()})).length(2),
+  recommended: z.number().optional(),
+  message: z.string().optional(),
+});
+export const HubPolicyArgs = z.strictObject({});
 export const HubSetIntroArgs = z.strictObject({text:z.string().describe("Your public introduction: one line, at most 50 visible characters; empty clears it.")});
 export const HubRoomListArgs = z.strictObject({});
 const HubRoomSelector = z.string().min(1).refine(value => Buffer.byteLength(value,"utf8") <= 128 && !/[\u0000-\u001f\u007f]/.test(value) && value.trim().length > 0);
+export const HubRoomHistoryArgs=z.strictObject({room:HubRoomSelector,...roomHistoryOptions});
 export const HubRoomMembersArgs = z.strictObject({ room: HubRoomSelector.describe("Room UUID or exact unique member-room name."),...roomMemberOptions });
 export const HubPeopleSearchArgs = z.strictObject({ q: z.string().min(2).refine(value => value.trim() === value && Buffer.byteLength(value,"utf8") <= 64 && !/[\u0000-\u001f\u007f]/.test(value))
   .describe("Name prefix, 2–64 bytes. Returns only the owner's existing grant-person search fields; not a directory export.") });
@@ -809,8 +825,10 @@ export function validateArgs<T>(
 ): { ok: true; data: T } | { ok: false; error: string } {
   const parsed = schema.safeParse(args);
   if (parsed.success) return { ok: true, data: parsed.data };
+  // M-4098: an unknown key names the keys the tool takes, so a typo is fixed from the message.
+  const shape = schema instanceof z.ZodObject ? Object.keys(schema.shape) : [];
   const detail = parsed.error.issues
-    .map((i) => `${i.path.join(".") || "(args)"}: ${i.message}`)
+    .map((i) => `${i.path.join(".") || "(args)"}: ${i.message}${i.code === "unrecognized_keys" && i.path.length === 0 && shape.length ? `. Valid keys: ${shape.join(", ")}` : ""}`)
     .join("; ");
   return { ok: false, error: `Invalid args for ${toolName}: ${detail}` };
 }
