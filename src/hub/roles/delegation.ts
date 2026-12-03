@@ -57,8 +57,8 @@ function contained(plan: RoleChangePlan, before: HubRoleAssignment | null, after
   return old.permissions.includes(permission) && (!team(permission) || scopeCovers(before.scope, after.scope))
     && (permission !== "pair_fleet" || (before.maxFleets ?? old.defaultMaxFleets) >= (after.maxFleets ?? next.defaultMaxFleets));
 }
-/** The sealed configured-root allowed-list operation alone selects own-group compatibility. */
-export function checkRoleChange(plan: RoleChangePlan, bundle: HeldRoleBundle, options: {allowOwnGroupIncrease?:boolean} = {}): "allow" | "denied" | "unknown" | "self-target" {
+/** The writer selects the configured-root exceptions after authenticating the directory identity. */
+export function checkRoleChange(plan: RoleChangePlan, bundle: HeldRoleBundle, options: { allowOwnGroupIncrease?: boolean; allowOwnRoleEdit?: boolean } = {}): "allow" | "denied" | "unknown" | "self-target" {
   if (bundle.kind !== "known") return bundle.kind === "unknown" ? "unknown" : "denied";
   if (!bundle.administrator) {
     if (!bundle.rolesActive) return "denied";
@@ -80,11 +80,15 @@ export function checkRoleChange(plan: RoleChangePlan, bundle: HeldRoleBundle, op
         && end(g.expiresAt) >= end(a.expiresAt) && (permission !== "pair_fleet" || g.maxFleets >= (a.maxFleets ?? role.defaultMaxFleets)))) return bundle.unknownGroups ? "unknown" : "denied";
     }
   }
+  const editedAssignments = new Set(plan.assignments.map(d => (d.after ?? d.before)!.id));
   for (const d of plan.affected) {
     const a = d.after; if (!a) continue;
     const role = plan.next.roles.find(r => r.id === a.roleId)!;
     const increases = role.permissions.filter(p => !contained(plan, d.before, a, p));
     if (!increases.length) continue;
+    // An ordinary role edit may affect the configured administrator through an existing,
+    // unchanged assignment. Assignment edits and personal denies are checked independently.
+    if (bundle.administrator && options.allowOwnRoleEdit && d.before && !editedAssignments.has(a.id)) continue;
     if (a.subject.kind === "person") { if (same(a.subject.person, bundle.actor)) return "self-target"; }
     else {
       const membership = a.subject.includeNested ? bundle.nestedGroups : bundle.groups;

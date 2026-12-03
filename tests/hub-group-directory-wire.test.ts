@@ -236,6 +236,20 @@ describe("M-4080 selected groups over real LDAP BER", () => {
     expect(await ids(true)).toEqual(users.slice(0, 102).map(u => u.id));
     expect(chainReads().map(s => [s.base, s.scope])).toEqual([[root, 2], [root, 2]]);
   });
+  it("refuses an otherwise positive nested observation when the person's DN changes mid-read", async () => {
+    const d = await open(), user = users[1]!, person = { realm: "example", objectId: user.id };
+    const oldDn = user.dn;
+    let checks = 0;
+    peer.state.beforeChainRead = () => {
+      if (++checks === 2) user.dn = `CN=Moved,OU=People,${root}`;
+    };
+    try {
+      expect(await d.readPolicyGroups!(person, [GROUP_A, GROUP_B])).toMatchObject({ kind: "unknown" });
+      expect(checks).toBe(2);
+    } finally {
+      user.dn = oldDn;
+    }
+  });
   it("a rejected matching rule or a same-DN replacement during evaluation leaves the answer unknown", async () => {
     const d = await open(), person = { realm: "example", objectId: users[1]!.id };
     peer.state.chainFailure = 18;

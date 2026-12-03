@@ -241,10 +241,10 @@ import { createLogger, rotateLogIfNeeded, type Logger } from "./logger.js";
 import { processAttachments } from "./channel/attachment-handler.js";
 import { routeToolCall } from "./channel/tool-router.js";
 import { Scheduler } from "./scheduler/index.js";
-import { boardActivity, boardCardLimit, boardCommentWakesOn, boardLeader, boardProgressWakesOn, boardToolAction } from "./task-board-tool.js";
+import { boardActivity, boardCardLimit, boardCommentWakesOn, boardLeader, boardPersonConfirmsMain, boardPersonNewsOn, boardProgressWakesOn, boardToolAction } from "./task-board-tool.js";
 import { TaskBoardWaker, cardsOfKey } from "./task-board-waker.js";
 import { DispatcherLiveness, LIVENESS_STARTUP_GRACE_MS, livenessSettings, questionNotices, turnQuestion, type AssigneeFacts, type LivenessCard } from "./dispatcher-liveness.js";
-import { TaskBoardError, waitsForPerson, wrapUpGap, type Actor, type Wake } from "./scheduler/task-board.js";
+import { TaskBoardError, waitsForPerson, wrapUpGap, type Actor, type PersonNews, type Wake } from "./scheduler/task-board.js";
 import type { SchedulerDb } from "./scheduler/db.js";
 import type { Schedule, ScheduleRetry, ScheduleRetryDrop, SchedulerConfig } from "./scheduler/index.js";
 import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./scheduler/retry-label.js";
@@ -19853,14 +19853,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         case "create": {
           const title = asStr(args.title);
           if (!title) return { error: "title is required" };
-          return ack(db.createTask({
+          // #4625 review: a main task the person confirms says so in the answer that opened it (the board's note).
+          return noted(ack(db.createTask({
             title,
             description: asStr(args.description),
             priority: asPriority(args.priority),
             assignee: asStr(args.assignee),
             depends_on: asStrArr(args.depends_on),
             created_by: instance,
-          }));
+          })));
         }
         case "list": {
           const filterAssignee = asStr(args.filter_assignee) || undefined;
@@ -20027,7 +20028,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             depends_on: payload.depends_on as string[] | undefined,
             created_by: meta.instance_name || instanceName,
           });
-          result = ack(logTask);
+          result = noted(ack(logTask));
           break;
         case "list": {
           // P3: normalize empty strings to undefined — SchedulerDb.listTasks
@@ -22404,9 +22405,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * Returns whether the notice was dispatched. `throttle: false` is for a
    * caller that does its own de-duplication (one notice per failure streak):
    * the shared 10-minute text throttle would otherwise swallow the next
-   * streak's notice, and it is neither consulted nor recorded.
+   * streak's notice, and it is neither consulted nor recorded. `sendOpts` reaches the chat send (General's topic, or the primary
+   * channel's notice target): e.g. `allowedMentions` for words an agent wrote.
    */
-  notifyFleetError(text: string, opts: { throttle?: boolean; ack?: (delivered: boolean) => void } = {}): boolean {
+  notifyFleetError(text: string, opts: { throttle?: boolean; ack?: (delivered: boolean) => void; sendOpts?: import("./channel/types.js").SendOpts } = {}): boolean {
     const throttled = opts.throttle !== false;
     const now = Date.now();
     const key = text.slice(0, 200);
@@ -22439,14 +22441,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.emitSseEvent("message", { instance: general, role: "status", sender: "AgEnD", text: body, ts: new Date().toISOString() });
     }
     if (general && !(opts.ack && generalIsNative)) {
-      dispatched = this.notifyInstanceTopic(general, body, undefined, opts.ack);
+      dispatched = this.notifyInstanceTopic(general, body, opts.sendOpts, opts.ack);
     } else {
       // No General instance — fall back to the primary channel's own notice
       // target. Posting to the bare group id looked right but is a guild id on
       // Discord, so every such fallback failed inside the catch handler.
       const target = this.fleetNoticeTarget();
       if (this.adapter && target) {
-        const out = this.renderPlaces(this.getPrimaryAdapterId(), body, target.opts);
+        const out = this.renderPlaces(this.getPrimaryAdapterId(), body, opts.sendOpts ? { ...target.opts, ...opts.sendOpts } : target.opts);
         this.adapter.sendText(target.chatId, out.text, out.opts)
           .then(() => { this.logger.info({ notice: noticePreview(body) }, "Fleet notice delivered"); opts.ack?.(true); },
             err => { this.logger.warn({ err }, "Failed to send fleet error notification"); opts.ack?.(false); });
@@ -22501,12 +22503,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * #2910 D2: on a web-only fleet (no chat connection at all), keep what General or an agent's topic would have been
    * told as a Notice, and push it to the dashboard. False on any other fleet (its chat says it; nothing is kept).
    */
-  private recordWebNotice(kind: NoticeKind, text: string, instance?: string): boolean {
+  private recordWebNotice(kind: NoticeKind, text: string, instance?: string, card?: string): boolean {
     if (!this.webOnlyPromptPlace()) return false;
     const store = this.webNoticeStore();
     if (!store) return false;
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
-    const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}) });
+    const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}) });
     this.emitSseEvent("notice", { notice, unread: store.unread() });
     return true;
   }
@@ -28679,6 +28681,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     db.board.setCardLimit((name) => boardCardLimit(this.fleetConfig, name));
     // An instance with the task board switched off is handed no cards and sent no notices (read at each write and wake).
     db.board.setBoardOff((name) => taskBoardOffIn(this.fleetConfig, name));
+    // The person confirms the main tasks an agent opens, when the fleet says so (read as each main task is opened).
+    db.board.setPersonConfirmsMain(() => boardPersonConfirmsMain(this.fleetConfig));
     // Comments and @mentions wake (docs/design/task-board.md): the fleet's instance names, and its switch, read at each comment.
     db.board.setCommentRouting({
       instances: () => Object.keys(this.fleetConfig?.instances ?? {}),
@@ -28730,7 +28734,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       },
       log: (level, message, extra) => this.logger[level](extra ?? {}, message),
     });
-    db.board.onChange(({ rev, ids, projects, wakes, changed, recalled }) => {
+    db.board.onChange(({ rev, ids, projects, wakes, changed, recalled, news }) => {
       // Refresh both old and new owners on reassignment; wakes are not an ownership index.
       if (ids.length) for (const name of this.daemons.keys()) this.observeWorkingState(name, "tasks");
       this.emitSseEvent("tasks", { rev, ids, projects });
@@ -28738,9 +28742,56 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // A comment edited or deleted: a notice still waiting that quotes it is withdrawn and told anew with what stands (the waker).
       if (recalled?.length) waker.recalled(recalled);
       waker.note(this.withWriterOrigins(wakes));
+      // A main task that finished by itself, or waits for the person: they are told (Notices, or General on a chat fleet).
+      if (news.length) this.tellPersonTaskNews(news);
       // step 3: cards waiting for the person are Needs you items; #2355 review: a project's lead routes them too.
       if (ids.length || projects) this.needsYou?.poke();
     });
+  }
+
+  /**
+   * What the person is told of a main task (docs/design/task-board.md, "The person is told"): it finished by itself because nobody had to
+   * confirm it, or it went to review for them. On a web-only fleet that is a Notice (`task`, with the card to open); on a chat fleet it
+   * is said in General, as the daily summary is. A card that waits for them is left to Needs you wherever the fleet asked for it there
+   * (needs_you.task_board, web-only or chat: the web Needs you page lists it as well), which lists it with its buttons: it is not said
+   * twice. Not throttled (postFleetNews): each notice is its own card's, and a main task is one per many sub tasks, so many finishing
+   * at once is not a flood. `defaults.task_board.person_news: false` turns it all off (boardPersonNewsOn, read at each write).
+   */
+  private tellPersonTaskNews(news: readonly PersonNews[]): void {
+    if (!boardPersonNewsOn(this.fleetConfig)) return;
+    const web = !!this.webOnlyPromptPlace();
+    for (const n of news) {
+      try {
+        if (n.kind === "review" && this.fleetConfig?.needs_you?.task_board === true) continue;
+        const text = this.taskNewsText(n);
+        if (web) this.recordWebNotice("task", text, n.assignee ?? undefined, n.code);
+        else this.postFleetNews(`${text}${t("tasks.news_sep")}${t("tasks.news_open")}`);
+      } catch (err) {
+        this.logger.warn({ err: (err as Error)?.message, card: n.code }, "A main task's news for the person was not delivered");
+      }
+    }
+  }
+
+  /**
+   * News for the person in General (or the primary channel's notice target): not an alert, though it goes the way fleet alerts do
+   * (notifyFleetError: General's topic, else the notice target, else a Notice). Never throttled (each line is its own card's), and
+   * it pings nobody: its words carry a card title an agent wrote, so `@everyone`, `@here` or a role in it stays text
+   * (`allowedMentions: { parse: [] }`).
+   */
+  private postFleetNews(text: string): boolean {
+    return this.notifyFleetError(text, { throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+  }
+
+  /** One notice's words: the card, what happened, and what is still missing and who is asked to fill it in. */
+  private taskNewsText(n: PersonNews): string {
+    const title = n.title.length > 80 ? `${n.title.slice(0, 79)}…` : n.title;
+    // Only the board's own move says why (its sub tasks are done); a main task its owner sent to review by hand may have none.
+    const head = t(n.kind === "done" ? "tasks.news_done" : n.auto ? "tasks.news_review" : "tasks.news_review_sent", n.code, title);
+    if (!n.gap) return head;
+    const missing = [n.gap.unchecked ? t("tasks.news_checked", n.checked, n.total) : "", n.gap.noResult ? t("tasks.news_no_result") : ""].filter(Boolean).join(t("tasks.news_join"));
+    const sep = t("tasks.news_sep");
+    const owner = n.assignee && Object.hasOwn(this.fleetConfig?.instances ?? {}, n.assignee) ? `${sep}${t("tasks.news_owner", n.assignee)}` : "";
+    return `${head}${sep}${t("tasks.news_gap", missing)}${owner}`;
   }
 
   /** A card page showing a comment's status reads it again: the card numbers whose comments moved (the page asks for the rest). */
