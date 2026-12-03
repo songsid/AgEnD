@@ -87,7 +87,7 @@ describe("M-4129 stylesheet", () => {
       ".hub-admin-col .hub-admin-rooms > section { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }",
       ".hub-admin-col .card h4 { margin: 0; }",
       ".hub-admin-col .hub-admin-rooms-table td[data-label]::before { content: attr(data-label); color: var(--text-2); margin-inline-end: var(--s-2); }",
-      ".hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; }",
+      ".hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; align-self: stretch; width: 100%; }",
       ".hub-admin-col .card .empty { padding: var(--s-3) 0; }",
       // hub-teams.css / hub-ai-apps.css load after this sheet: the desktop size needs their own two classes plus the scope.
       ".hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }",
