@@ -141,3 +141,16 @@ it("a stopped agent with no one kept, in a room, says no one can ask it now inst
   expect(p.root.textContent).not.toContain(words.t("hubRoom.agentNoOneToOne"));
   expect(p.root.textContent).not.toContain(words.t("hubRoom.roomsCanAskIt"));
 });
+// M-4069: the expiry on the owner's Who may ask list: a zh-TW page shows a zh-TW date (not the browser's English one),
+// and the bracket group 「（還有 N 天）」 never wraps inside; en keeps its words.
+it.each(["en", "zh-TW"])("the Who may ask expiry: a date in the page's language, its bracket group on one line (%s)", async lang => {
+  const { p } = await mount({ lang });
+  const en = lang === "en";
+  const note = [...p.root.querySelectorAll(".hub-row-text .note")].find((n: any) => n.querySelector(".hub-nowrap")) as any;
+  expect(note).toBeTruthy();
+  const group = note.querySelector(".hub-nowrap");
+  expect(group.textContent).toBe(en ? "(1 day left)" : "（還有 1 天）");
+  // en follows the browser's own date style (unchanged), so only its words are pinned.
+  expect(note.textContent).toMatch(en ? /^alex · until [^年]+ \(1 day left\)$/ : /^alex · 到 \d{4}年\d{1,2}月\d{1,2}日（還有 1 天）$/);
+  expect(note.textContent).not.toMatch(/\u0001/);
+});
