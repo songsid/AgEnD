@@ -1,0 +1,121 @@
+import { html, useEffect, useState } from "/assets/app-html.js";
+import { lang } from "/assets/app-i18n.js";
+import { Skeleton } from "/assets/ui-states.js";
+import { dateTimeText } from "/assets/clock-text.js";
+import { he } from "./hub-email-strings.js";
+
+function useEmailSettings(client, scope, admin) {
+  const [saved, setSaved] = useState(undefined);
+  const [form, setForm] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setSaved(undefined);
+    setForm(null);
+    const read = admin ? client.emailAdmin(scope) : client.emailPreferences(scope);
+    void read.then(result => {
+      if (!active) return;
+      setSaved(result.ok ? result : null);
+      setForm(result.ok ? { ...result, password: "" } : null);
+    });
+    return () => { active = false; };
+  }, [client, scope, admin]);
+  return { saved, setSaved, form, setForm };
+}
+
+export function HubEmailAdmin({ client, scope }) {
+  const { saved, setSaved, form, setForm } = useEmailSettings(client, scope, true);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  if (saved === undefined) return html`<${Skeleton} variant="rows" lines=${4} />`;
+  if (!saved || !form) return html`<p role="alert">${he("unavailable")}</p>`;
+  const set = (key, value) => { setForm({ ...form, [key]: value }); setFeedback(null); };
+  const fields = ["enabled", "host", "port", "security", "user", "sender"];
+  const changed = fields.some(key => form[key] !== saved[key]) || !!form.password;
+  const save = async e => {
+    e.preventDefault();
+    if (busy || !changed) return;
+    setBusy(true);
+    const value = Object.fromEntries(fields.map(key => [key, key === "port" ? Number(form[key]) : typeof form[key] === "string" ? form[key].trim() : form[key]]));
+    const result = await client.saveEmailAdmin(scope, { ...value, ...(form.password ? { password: form.password } : {}) });
+    if (result.ok) { setSaved(result); setForm({ ...result, password: "" }); }
+    setFeedback({ ok: result.ok, text: he(result.ok ? "saved" : "failed") });
+    setBusy(false);
+  };
+  const test = async () => {
+    if (busy || changed) return;
+    setBusy(true);
+    const result = await client.testEmailAdmin(scope);
+    setFeedback({ ok: result.ok, text: he(result.ok ? "sent" : result.reason ? `reason_${result.reason}` : "sendFailed") });
+    setBusy(false);
+  };
+  const input = (key, type = "text", opts = {}) => html`<label class="field"><span>${he(key)}</span>
+    <input id=${`hub-email-${key}`} type=${type} value=${form[key]} disabled=${busy}
+      min=${opts.min} max=${opts.max} autocomplete=${opts.autocomplete ?? "off"} placeholder=${opts.placeholder}
+      required=${opts.required} onInput=${e => set(key, e.currentTarget.value)} /></label>`;
+  return html`<section class="card" id="hub-admin-email">
+    <h3>${he("title")}</h3>
+    <form onSubmit=${save}>
+      <label class="s-hang-row"><input type="checkbox" role="switch" checked=${form.enabled} disabled=${busy} onChange=${e => set("enabled", e.currentTarget.checked)} /><span>${he("enabled")}</span></label>
+      <div class="grid2">
+        ${input("host", "text", { required: form.enabled })}
+        ${input("port", "number", { min: 1, max: 65535, required: true })}
+        <label class="field"><span>${he("security")}</span><select value=${form.security} disabled=${busy} onChange=${e => set("security", e.currentTarget.value)}>
+          ${["starttls", "required", "tls", "none"].map(key => html`<option key=${key} value=${key}>${he(key)}</option>`)}</select></label>
+        ${input("sender", "email", { required: form.enabled })}
+        ${input("user")}
+        ${input("password", "password", { autocomplete: "new-password", placeholder: saved.hasPassword ? he("savedPassword") : "" })}
+      </div>
+      <p class="note">${he("testHint")}</p>
+      ${saved.skipped ? html`<p class="note">${he("skipped", saved.skipped)}</p>` : null}
+      ${feedback ? html`<p role=${feedback.ok ? "status" : "alert"} class=${feedback.ok ? "note" : "err"}>${feedback.text}</p>` : null}
+      <div class="row">
+        <button class="btn btn-primary" type="submit" disabled=${busy || !changed}>${he("save")}</button>
+        <button class="btn" type="button" disabled=${busy || changed || !saved.host || !saved.sender} onClick=${test}>${he("test")}</button>
+      </div>
+    </form>
+  </section>`;
+}
+
+export function HubEmailPreferences({ client, scope }) {
+  const { saved, setSaved, form, setForm } = useEmailSettings(client, scope, false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  if (saved === undefined) return html`<${Skeleton} variant="rows" lines=${4} />`;
+  if (!saved || !form) return html`<p role="alert">${he("unavailable")}</p>`;
+  const fields = ["enabled", "mention", "direct", "answer"];
+  const changed = fields.some(key => form[key] !== saved[key]);
+  const save = async e => {
+    e.preventDefault();
+    if (busy || !changed) return;
+    setBusy(true);
+    const result = await client.saveEmailPreferences(scope, { ...Object.fromEntries(fields.map(key => [key, !!form[key]])), lang: lang() });
+    if (result.ok) { setSaved(result); setForm(result); }
+    setFeedback({ ok: result.ok, text: he(result.ok ? "saved" : "failed") });
+    setBusy(false);
+  };
+  return html`<section class="card" id="hub-email-preferences"><form onSubmit=${save}>
+    <p>${he("hint")}</p><p class="note">${he("privacy")}</p>
+    ${fields.map(key => html`<label key=${key} class="s-hang-row">
+      <input type="checkbox" role="switch" checked=${form[key]} disabled=${busy || key !== "enabled" && !form.enabled}
+        onChange=${e => { setForm({ ...form, [key]: e.currentTarget.checked }); setFeedback(null); }} /><span>${he(key)}</span></label>`)}
+    ${feedback ? html`<p role=${feedback.ok ? "status" : "alert"} class=${feedback.ok ? "note" : "err"}>${feedback.text}</p>` : null}
+    <button class="btn btn-primary" type="submit" disabled=${busy || !changed}>${he("save")}</button>
+  </form></section>`;
+}
+
+export function HubEmailNotice({ client, scope }) {
+  const [failure, setFailure] = useState(null);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const result = await client.emailAdmin(scope);
+      if (active) setFailure(result.ok ? result.failure ?? null : null);
+    };
+    void load();
+    const timer = setInterval(load, 30_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [client, scope]);
+  return failure ? html`<section class="card"><h3>${he("failure")}</h3>
+    <p>${he(`reason_${failure.reason}`)} <time dateTime=${new Date(failure.at).toISOString()}>${dateTimeText(failure.at)}</time></p>
+    <a href="/ui/hub/admin?view=email">${he("title")}</a></section>` : null;
+}

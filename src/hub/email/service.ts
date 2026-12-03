@@ -1,0 +1,333 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
+import { z } from "zod";
+import { personFromString, type HubCore } from "../http/core.js";
+import { personKeyString } from "../identity.js";
+import { exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
+import { HubProtocolError } from "../validation.js";
+import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage, type HubSmtpSettings } from "./transport.js";
+
+const kinds = ["mention", "direct", "answer"] as const;
+type Kind = typeof kinds[number];
+type Lang = "en" | "zh-TW";
+const minute = 60_000;
+const wait = 15 * minute;
+const cooldown = 30 * minute;
+const testCooldown = 30_000;
+const lifetime = 24 * 60 * minute;
+const maxAttempts = 3;
+const defaults = { host: "", port: 25, security: "starttls", user: "", sender: "" } as const;
+const boundedLine = (x: string) => x.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 160);
+const mailbox = (s: string) => s.length <= 254 && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/.test(s);
+const prefsInput = z.strictObject({ enabled: z.boolean(), mention: z.boolean(), direct: z.boolean(), answer: z.boolean(), lang: z.enum(["en", "zh-TW"]) });
+const configInput = z.strictObject({
+  enabled: z.boolean(), host: z.string().max(253).refine(s => !s || /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(s)),
+  port: z.number().int().min(1).max(65535), security: z.enum(["starttls", "required", "tls", "none"]),
+  user: z.string().max(256).refine(s => !/[\r\n\0]/.test(s)), password: z.string().max(4096).refine(s => !/[\r\n\0]/.test(s)).optional(),
+  sender: z.string().refine(s => !s || mailbox(s)),
+});
+const preferenceDefaults = { enabled: 1, mention: 1, direct: 1, answer: 0, lang: "en", mention_rev: 0, direct_rev: 0, answer_rev: 0 } as const;
+type PrefRow = Record<Kind | "enabled" | `${Kind}_rev`, number> & { lang: Lang };
+type SettingsRow = { enabled: number; config: string; credential: string | null; skipped: number; failure: HubEmailFailure | null; failed_at: number | null };
+type MailEvent = { person: string; kind: Kind; room_id: string; message_id: string; at: number; who: string; place: string; exposure_id: string | null; grant_id: string | null };
+type Fence = { assertCurrent(): void };
+
+function settings(db: Database.Database): SettingsRow {
+  return db.prepare("SELECT * FROM hub_email_settings WHERE id=1").get() as SettingsRow;
+}
+function prefs(db: Database.Database, person: string): PrefRow {
+  return db.prepare("SELECT * FROM hub_email_prefs WHERE person=?").get(person) as PrefRow ?? preferenceDefaults;
+}
+function exportPrefs(p: PrefRow) {
+  return { enabled: !!p.enabled, mention: !!p.mention, direct: !!p.direct, answer: !!p.answer, lang: p.lang };
+}
+function configured(row: SettingsRow): HubSmtpSettings {
+  return { ...defaults, ...JSON.parse(row.config) };
+}
+function sameSettings(a: SettingsRow, b: SettingsRow) {
+  return a.enabled === b.enabled && a.config === b.config && a.credential === b.credential;
+}
+const words = {
+  en: { subject: "Unread activity on your Hub", intro: "You have unread activity on your Hub.",
+    kind: { mention: "Mention", direct: "Direct message", answer: "Answer to your question" },
+    open: "Open Hub", unsubscribe: "Turn off emails for", tail: "This is an automatic notice. Please don't reply.",
+    test: "Hub email test", testBody: "Your Hub can send email." },
+  "zh-TW": { subject: "Hub 有未讀動態", intro: "你的 Hub 有未讀動態。",
+    kind: { mention: "提及你", direct: "一對一訊息", answer: "你的問題有回覆" },
+    open: "開啟 Hub", unsubscribe: "關閉這類電子郵件通知", tail: "這是自動通知，請勿回覆。",
+    test: "Hub 電子郵件測試", testBody: "你的 Hub 可以寄送電子郵件。" },
+};
+
+export class HubEmail {
+  private readonly passwordKey: Buffer;
+  private readonly unsubscribeKey: Buffer;
+  private readonly timer: ReturnType<typeof setInterval>;
+  private active: Promise<void> | undefined;
+  private stopped = false;
+  private testAfter = 0;
+
+  constructor(private readonly core: HubCore, key: Buffer, private readonly deliver = sendHubEmail) {
+    this.passwordKey = Buffer.from(hkdfSync("sha256", key, "", "hub-email-password-v1", 32));
+    this.unsubscribeKey = Buffer.from(hkdfSync("sha256", key, "", "hub-email-unsubscribe-v1", 32));
+    this.timer = setInterval(() => { void this.tick(); }, 15_000);
+    this.timer.unref();
+  }
+
+  private seal(password: string, cfg: HubSmtpSettings): string {
+    const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.passwordKey, iv);
+    cipher.setAAD(Buffer.from(JSON.stringify([cfg.host, cfg.port, cfg.security, cfg.user])));
+    return Buffer.concat([iv, cipher.update(password, "utf8"), cipher.final(), cipher.getAuthTag()]).toString("base64");
+  }
+  private password(row: SettingsRow, cfg: HubSmtpSettings): string {
+    if (!row.credential) return "";
+    const buf = Buffer.from(row.credential, "base64"), decipher = createDecipheriv("aes-256-gcm", this.passwordKey, buf.subarray(0, 12));
+    decipher.setAAD(Buffer.from(JSON.stringify([cfg.host, cfg.port, cfg.security, cfg.user])));
+    decipher.setAuthTag(buf.subarray(-16));
+    return Buffer.concat([decipher.update(buf.subarray(12, -16)), decipher.final()]).toString("utf8");
+  }
+
+  admin(fence: Fence, input?: unknown) {
+    const valid = input === undefined ? null : configInput.safeParse(input);
+    if (valid && !valid.success) throw new HubProtocolError("invalid");
+    return this.core.atomic(db => {
+      let row = settings(db);
+      if (valid?.success) {
+        const { enabled, password, ...cfg } = valid.data, old = configured(row);
+        if (enabled && (!cfg.host || !cfg.sender) || cfg.user && cfg.security === "none" || password && !cfg.user) throw new HubProtocolError("invalid");
+        const same = cfg.host === old.host && cfg.port === old.port && cfg.security === old.security && cfg.user === old.user;
+        const credential = cfg.user && password ? this.seal(password, cfg) : cfg.user && same ? row.credential : null;
+        if (cfg.user && !credential) throw new HubProtocolError("invalid");
+        db.prepare("UPDATE hub_email_settings SET enabled=?,config=?,credential=?,failure=NULL,failed_at=NULL WHERE id=1")
+          .run(+enabled, JSON.stringify(cfg), credential);
+        if (!enabled) db.exec("DELETE FROM hub_email_queue");
+        if (!same || !row.enabled) db.exec("UPDATE hub_email_delivery SET failures=0");
+        row = settings(db);
+      }
+      return { ...configured(row), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
+        ...(row.failure ? { failure: { reason: row.failure, at: row.failed_at } } : {}) };
+    }, fence);
+  }
+
+  preferences(person: string, fence: Fence, input?: unknown) {
+    const parsed = input === undefined ? null : prefsInput.safeParse(input);
+    if (parsed && !parsed.success) throw new HubProtocolError("invalid");
+    return this.core.atomic(db => {
+      if (parsed?.success) {
+        const p = parsed.data;
+        db.prepare(`INSERT INTO hub_email_prefs(person,enabled,mention,direct,answer,lang) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(person) DO UPDATE SET enabled=excluded.enabled,lang=excluded.lang,
+            mention=excluded.mention,direct=excluded.direct,answer=excluded.answer,
+            mention_rev=mention_rev+(mention<>excluded.mention),direct_rev=direct_rev+(direct<>excluded.direct),
+            answer_rev=answer_rev+(answer<>excluded.answer)`).run(person, +p.enabled, +p.mention, +p.direct, +p.answer, p.lang);
+        const remove = db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=?");
+        for (const kind of kinds) if (!p.enabled || !p[kind]) remove.run(person, kind);
+      }
+      return exportPrefs(prefs(db, person));
+    }, fence);
+  }
+
+  language(person: string, fence: Fence, value: unknown) {
+    if (value !== "en" && value !== "zh-TW") throw new HubProtocolError("invalid");
+    this.core.atomic(db => {
+      db.prepare(`INSERT INTO hub_email_prefs(person,lang) VALUES(?,?)
+        ON CONFLICT(person) DO UPDATE SET lang=excluded.lang WHERE lang<>excluded.lang`).run(person, value);
+    }, fence);
+  }
+
+  private token(person: string, kind: Kind, revision: number): string {
+    const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.unsubscribeKey, iv);
+    return Buffer.concat([iv, cipher.update(JSON.stringify([person, kind, revision])), cipher.final(), cipher.getAuthTag()]).toString("base64url");
+  }
+
+  unsubscribe(token: unknown): void {
+    if (typeof token !== "string" || !/^[\w-]{40,512}$/.test(token)) throw new HubProtocolError("invalid");
+    let payload: [string, Kind, number];
+    try {
+      const buf = Buffer.from(token, "base64url");
+      if (buf.toString("base64url") !== token) throw new Error("invalid encoding");
+      const decipher = createDecipheriv("aes-256-gcm", this.unsubscribeKey, buf.subarray(0, 12));
+      decipher.setAuthTag(buf.subarray(-16));
+      payload = JSON.parse(Buffer.concat([decipher.update(buf.subarray(12, -16)), decipher.final()]).toString("utf8"));
+    } catch { throw new HubProtocolError("invalid"); }
+    const [person, kind, revision] = payload;
+    if (!kinds.includes(kind)) throw new HubProtocolError("invalid");
+    this.core.atomic(db => {
+      const p = prefs(db, person);
+      if (!p[kind] || p[`${kind}_rev`] !== revision) return;
+      db.prepare("INSERT OR IGNORE INTO hub_email_prefs(person) VALUES(?)").run(person);
+      db.prepare(`UPDATE hub_email_prefs SET ${kind}=0,${kind}_rev=${kind}_rev+1 WHERE person=?`).run(person);
+      db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=?").run(person, kind);
+    });
+  }
+
+  private async recipient(person: string): Promise<string | null | undefined> {
+    const selected = personFromString(person);
+    const result = await this.core.deps.directory.checkEligibility(selected);
+    if (!result.eligible) {
+      if (result.reason === "unavailable") throw new HubProtocolError("unavailable");
+      return undefined;
+    }
+    if (personKeyString(result.person.key) !== person) return undefined;
+    const address = result.person.email?.trim();
+    return address && mailbox(address) ? address : null;
+  }
+
+  async test(person: string, fence: Fence): Promise<{ ok: true } | { ok: false; reason: HubEmailFailure | "no-address" }> {
+    const now = this.core.now();
+    if (now < this.testAfter) throw new HubProtocolError("backpressure");
+    this.testAfter = now + testCooldown;
+    const row = this.core.atomic(settings, fence), cfg = configured(row);
+    if (!cfg.host || !cfg.sender) throw new HubProtocolError("invalid");
+    let to: string | null | undefined;
+    try { to = await this.recipient(person); } catch { return { ok: false, reason: "directory" }; }
+    if (!to) return { ok: false, reason: "no-address" };
+    const text = words[this.core.atomic(db => prefs(db, person), fence).lang];
+    if (!sameSettings(row, this.core.atomic(settings, fence))) throw new HubProtocolError("stale");
+    try { await this.deliver(cfg, this.password(row, cfg), { to, subject: text.test, text: `${text.testBody}\n\n${text.tail}` }); }
+    catch (error) { return { ok: false, reason: emailFailure(error) }; }
+    return { ok: true };
+  }
+
+  private read(person: string, through: number): MailEvent[] {
+    return this.core.atomic(db => db.prepare("SELECT * FROM hub_email_unread WHERE person=? AND at<=? ORDER BY at,room_id,message_id LIMIT 100")
+      .all(person, through) as MailEvent[]);
+  }
+  private remove(db: Database.Database, events: readonly MailEvent[]) {
+    const drop = db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=? AND room_id=? AND message_id=?");
+    for (const e of events) drop.run(e.person, e.kind, e.room_id, e.message_id);
+  }
+  private content(person: string, p: PrefRow, events: readonly MailEvent[], to: string): HubEmailMessage {
+    const copy = words[p.lang], hub = new URL("/ui/hub", this.core.deps.config.webOrigin);
+    const rows = [...new Map(events.map(e => [JSON.stringify([e.kind, e.who, e.place]), e])).values()];
+    const lines = rows.map(e => `${copy.kind[e.kind]} · ${boundedLine(e.who)} · ${boundedLine(e.place)}`);
+    const links = kinds.filter(k => events.some(e => e.kind === k)).map(k => {
+      const url = new URL("/hub/email/unsubscribe", hub);
+      url.hash = this.token(person, k, p[`${k}_rev`]);
+      return `${copy.unsubscribe} (${copy.kind[k]}): ${url}`;
+    });
+    return { to, subject: copy.subject, text: [copy.intro, lines.join("\n"), `${copy.open}: ${hub}`, links.join("\n"), copy.tail].join("\n\n") };
+  }
+
+  private async checkDirect(event: MailEvent, person: string): Promise<Fence | null> {
+    if (!event.grant_id || !event.exposure_id) return null;
+    const asker = personFromString(person);
+    const owner = this.core.atomic(db => readExposure(db, event.exposure_id!)?.owner);
+    if (!owner || !await this.core.eligibleOrUnavailable(personFromString(owner))) throw new HubProtocolError("revoked");
+    const permit = await this.core.exposureGrant(event.exposure_id, event.grant_id, asker, { requestId: randomUUID(), current: () => !this.stopped });
+    return { assertCurrent: () => {
+      permit.assertCurrent();
+      this.core.atomic(db => {
+        const grant = readDirectAccess(db, event.grant_id!);
+        const source = readExposure(db, event.exposure_id!);
+        if (!grant || !source || exposureOf(source).state === "withdrawn" || grant.state !== "active" ||
+          this.core.now() >= grant.expires_at || !grantSubjectApplies(grantOf(grant), asker, permit.grant) ||
+          !grantOf(grant).permissions.includes("read-own-room")) throw new HubProtocolError("revoked");
+      });
+    } };
+  }
+
+  private async sendPerson(person: string, row: SettingsRow) {
+    const now = this.core.now(), through = now - wait;
+    const candidates = this.read(person, through);
+    if (!candidates.length) return;
+    let to: string | null | undefined;
+    try { to = await this.recipient(person); } catch { this.failed(person, row, candidates, "directory"); return; }
+    if (!to) {
+      this.core.atomic(db => {
+        if (!sameSettings(row, settings(db))) return;
+        const unread = this.read(person, through);
+        this.remove(db, unread);
+        if (to === null) db.prepare("UPDATE hub_email_settings SET skipped=skipped+? WHERE id=1").run(unread.length);
+      });
+      return;
+    }
+
+    const checks = new Map<string, Fence | null>();
+    for (const e of candidates) {
+      if (!e.grant_id || checks.has(e.room_id)) continue;
+      try { checks.set(e.room_id, await this.checkDirect(e, person)); }
+      catch (error) {
+        if (error instanceof HubProtocolError && ["revoked", "not-found", "denied"].includes(error.code)) checks.set(e.room_id, null);
+        else { this.failed(person, row, candidates, "directory"); return; }
+      }
+    }
+    if (this.stopped) return;
+    const batch = this.core.atomic(db => {
+      if (!sameSettings(row, settings(db))) return null;
+      const p = prefs(db, person);
+      const pending = this.read(person, through), allowed: MailEvent[] = [];
+      for (const e of pending) {
+        if (e.grant_id) {
+          if (!checks.has(e.room_id)) continue; // appeared while resolving other rooms
+          const check = checks.get(e.room_id);
+          if (!check) { this.remove(db, [e]); continue; }
+          try { check.assertCurrent(); } catch { continue; }
+        }
+        allowed.push(e);
+      }
+      if (!allowed.length) return null;
+      // Reserve before SMTP. A crash after relay acceptance cannot cause an immediate duplicate after restart.
+      db.prepare(`INSERT INTO hub_email_delivery(person,next_at) VALUES(?,?)
+        ON CONFLICT(person) DO UPDATE SET next_at=excluded.next_at`).run(person, this.core.now() + cooldown);
+      return { allowed, message: this.content(person, p, allowed, to) };
+    });
+    if (!batch) return;
+    const cfg = configured(row);
+    try { await this.deliver(cfg, this.password(row, cfg), batch.message); }
+    catch (error) { this.failed(person, row, batch.allowed, emailFailure(error)); return; }
+    if (!this.stopped) this.core.atomic(db => {
+      this.remove(db, batch.allowed);
+      db.prepare("UPDATE hub_email_delivery SET failures=0 WHERE person=?").run(person);
+    });
+  }
+
+  private failed(person: string, row: SettingsRow, events: readonly MailEvent[], reason: HubEmailFailure) {
+    if (this.stopped) return;
+    this.core.atomic(db => {
+      if (!sameSettings(row, settings(db))) return;
+      const now = this.core.now();
+      const { failures } = db.prepare(`INSERT INTO hub_email_delivery(person,next_at,failures) VALUES(?,?,1)
+        ON CONFLICT(person) DO UPDATE SET next_at=excluded.next_at,failures=failures+1 RETURNING failures`)
+        .get(person, now + cooldown) as { failures: number };
+      if (failures >= maxAttempts) {
+        this.remove(db, events);
+        db.prepare("UPDATE hub_email_settings SET failure=?,failed_at=? WHERE id=1").run(reason, now);
+        db.prepare("UPDATE hub_email_delivery SET failures=0 WHERE person=?").run(person);
+      }
+    });
+  }
+
+  async tick() {
+    if (this.stopped || this.active || !this.core.live()) return;
+    this.active = this.drain();
+    try { await this.active; }
+    catch { if (!this.stopped) this.core.deps.log?.("warn", "Hub email queue could not be processed"); }
+    finally { this.active = undefined; }
+  }
+  private async drain() {
+    const now = this.core.now();
+    const { row, people } = this.core.atomic(db => {
+      const row = settings(db);
+      if (!row.enabled) return { row, people: [] };
+      db.prepare("DELETE FROM hub_email_queue WHERE at<?").run(now - lifetime);
+      db.prepare("DELETE FROM hub_email_delivery WHERE next_at<? AND failures=0").run(now - lifetime);
+      const people = db.prepare(`SELECT q.person,MIN(q.at) AS oldest FROM hub_email_unread q
+        LEFT JOIN hub_email_delivery d ON d.person=q.person
+        WHERE q.at<=? AND COALESCE(d.next_at,0)<=? GROUP BY q.person ORDER BY oldest LIMIT 20`).all(now - wait, now) as { person: string }[];
+      return { row, people };
+    });
+    for (const { person } of people) {
+      if (this.stopped || !sameSettings(row, this.core.atomic(settings))) break;
+      await this.sendPerson(person, row);
+    }
+  }
+
+  async close() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    // The composition closes the database only after its SMTP worker has stopped.
+    await this.active?.catch(() => {});
+    this.passwordKey.fill(0);
+    this.unsubscribeKey.fill(0);
+  }
+}
