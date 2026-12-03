@@ -5797,6 +5797,16 @@ export class Daemon extends EventEmitter {
     }
   }
 
+  /**
+   * M-4119: take the fleet's delivery epoch before a person's message is bound to this daemon's owner. A daemon started
+   * after a cancel or a mid-turn stop begins at 0 while the fleet's count is already higher; raising it only when the
+   * message reached the pane (captureDeliveryEpoch) changed the owner between admission and write, and the message was
+   * dropped as "Human delivery ownership changed" (a project agent, 12/3: the first message after each start, twice).
+   */
+  adoptFleetDeliveryEpoch(epoch: number): void {
+    if (Number.isSafeInteger(epoch) && epoch > this.deliveryEpoch) this.deliveryEpoch = epoch;
+  }
+
   private captureDeliveryEpoch(value: unknown): number {
     const epoch = typeof value === "number" && Number.isSafeInteger(value) && value >= 0
       ? value
@@ -9763,7 +9773,14 @@ export class Daemon extends EventEmitter {
         if (durable && verdict.paneWriteStarted) this.finishDurableDelivery(durable, "uncertain", (err as Error).message, verdict);
         else if (durable && verdict.durableBeginCommitted) this.abortDurableDelivery(durable, (err as Error).message);
         else if (durable) this.retryDurableDeliveryBeforeBegin(durable, (err as Error).message);
-        else throw err;
+        else {
+          // M-4119: a person's message that threw before any pane write is told failed (❌), never dropped without a
+          // word; a cancel (epoch moved) keeps its own notice below.
+          const status = meta.from_instance || verdict.paneWriteStarted || !this.isDeliveryEpochCurrent(deliveryEpoch)
+            ? undefined : channelStatus(meta);
+          if (status) this.emit("message_failed", { ...status, phase: "exception", proof: "threw" });
+          throw err;
+        }
         this.logger.warn({ err: (err as Error).message }, "Durable pane delivery deferred after exception");
       } finally {
         if(ownedHubReply&&!delivered)this.hubReplyInputs.release(ownedHubReply.binding);

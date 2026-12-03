@@ -271,13 +271,18 @@ and everything else defaults to `worker` (`resolveToolSet`, `:201-208`).
 - `general`: General's administrator profile — as of beta.8, worker plus
   every orchestration verb (fleet decision 9e3bea6c); before beta.8 only
   `create/start/restart/wake_instance` — and the user's web settings.
-- `worker`: the default. Doing the work, with reporting (`report_result`)
-  that `standard` lacks.
+- `worker`: the default. Doing the work, with the full delegate → work →
+  report protocol.
 - `standard`: broad read access plus own schedules and themes, but no
-  `report_result`, `delegate_task` or `request_information` — so it cannot
-  complete the delegate → work → report protocol.
+  `delegate_task` or `request_information` — so it cannot complete the
+  delegate → work → report protocol. It has `report_result`, so it can answer
+  a Hub question (M-4114).
 - `minimal`: a narrow sender — reply, forward, check delivery, read decisions,
-  download, and see emoji/sticker listings.
+  download, see emoji/sticker listings, and answer a Hub question
+  (`report_result`). It has no Hub policy tools: when a shared `minimal` agent's
+  first Hub question waits for a sharing policy, its owner chooses one in Needs you.
+- Every tool set can answer a Hub question: `HUB_ANSWER_TOOLS` in
+  `src/tool-permissions.ts` is in all of them.
 - Code: `src/tool-permissions.ts:30-155`.
 - Refs: #804.
 

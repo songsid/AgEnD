@@ -119,7 +119,9 @@ const BEFORE: Record<string, string[]> = {
 describe("tool profiles include durable delivery lookup", () => {
   it("preserves the prior profile members and adds delivery_status", () => {
     for (const [name, tools] of Object.entries(BEFORE)) {
-      expect([...toolsFor(name as never)].sort(), name).toEqual([...tools, ...(name === "minimal" ? [] : ["hub_policy","hub_offer_policy","hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search"])].sort());
+      // M-4114: standard and minimal also answer Hub questions (report_result; the other profiles already had it).
+      const hubAnswer = ["standard", "minimal"].includes(name) ? ["report_result"] : [];
+      expect([...toolsFor(name as never)].sort(), name).toEqual([...tools, ...hubAnswer, ...(name === "minimal" ? [] : ["hub_policy","hub_offer_policy","hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search"])].sort());
     }
   });
 
@@ -193,10 +195,11 @@ describe("tool profiles include durable delivery lookup", () => {
 
 describe("the worker profile", () => {
   it("can complete the protocol the fleet asks of it", () => {
-    // `standard` has no report_result, which is why every worker ran on `full`.
+    // `standard` had no report_result, which is why every worker ran on `full`. M-4114 gave it report_result (a Hub
+    // answer), not the rest of the delegation protocol.
     for (const tool of ["send_to_instance", "report_result", "request_information", "broadcast", "delegate_task"]) {
       expect(mayUseTool("worker", tool), tool).toBe(true);
-      if (tool !== "send_to_instance" && tool !== "broadcast") {
+      if (tool !== "send_to_instance" && tool !== "broadcast" && tool !== "report_result") {
         expect(mayUseTool("standard", tool), `standard should still lack ${tool}`).toBe(false);
       }
     }

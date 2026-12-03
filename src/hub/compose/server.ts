@@ -110,6 +110,7 @@ export { SERVER_SET } from "./storage.js";
 
 /** What S3b's createHubHttp receives (agreed in cid-hub-s3b-deps). */
 export interface HubHttpDeps {
+  emailKey?: Buffer;
   roleAdmin?:import("../roles/admin-types.js").RoleAdminControl;
   teams?: import("../http/deps.js").HubHttpDeps["teams"];
   personalAgents?: import("../http/deps.js").HubHttpDeps["personalAgents"];
@@ -592,6 +593,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const roomAssistant = options.roomAssistant?.();
       if (roomAssistant) teardown.add("the room assistant", () => roomAssistant.close());
       const http = httpEntry.createHubHttp({
+        emailKey: contentKey,
         // M-3533 R1: rooms' offices (the room page draws them; room-office-v1).
         roomOffice: true,
         ...(personalHost?{personalAgents:(core:import("../http/core.js").HubCore)=>{
