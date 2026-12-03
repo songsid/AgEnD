@@ -55,6 +55,27 @@ or the board itself.
   `update status=done`) on such a card is `review`, unless the caller is the one who confirms it. Only a person
   reopens finished work — including by adding a sub task to a done main task. A card opened on the board carries
   `on_board` (#2434): before, a main task's default review marked it as the board's rather than a plain `task`.
+- **Main tasks the person confirms (`person_confirms_main`).** The rule above leaves a person who only *asked* an agent
+  for the work out: the agent opens the main task with its own tool, so it has no dispatcher of the person's (an agent
+  cannot name them one) and finishes by itself, however much the person was waiting for it. `defaults.task_board.person_confirms_main:
+  true` (Settings › Advanced, off by default, read as each main task is opened) says that every main task an
+  *instance* opens is the person's to confirm: the card is opened with `person_review = 1` and `needs_review = 1`, the
+  agent is told so in the answer that opened it (`main_person_confirms`), and when its last sub task is done it goes to
+  `review` and waits under Waiting for you, project counts and unread, as one the person handed out does. It is only
+  the confirmation: the card keeps an instance dispatcher (or none), so its sub tasks are still handed out, blocked
+  questions answered and confirmed by the instance that opened them, a blocked main task is still no question for the person, and
+  nobody is woken to confirm it (`to_confirm`, `confirm_own`) — its owner still gets the wrap-up notice. An agent cannot clear its
+  review (`personReviews`, like `personConfirms` for one the person handed out), nor take the mark off. **Once it waits for
+  the person, only the person sends it back or cancels it** (#4625 review): its owner cannot take it back from review (the own-card
+  withdrawal in `checkManualMove`'s `claimed` case is refused while `person_review` and `needs_review` hold), and no agent cancels it
+  once it has been sent to them (`checkNotWaitingForPerson`: `person_review` and `submitted_at` set) — also while it is back in
+  progress because a sub task was reopened or added (the work goes on; done, it waits for them again). Before it first goes to
+  review its opener may cancel it as ever. Only `person_review`, so a card the person handed out is withdrawn and cancelled as before.
+  The person can turn the review off on the card (it then finishes by itself) and on again. A card keeps what it was opened with when
+  the switch is turned off, and one opened before it is turned on is never touched (the switch is not retroactive). The task tool's
+  plain main task (`legacyCreate`: `task create` with no board field on a board without projects) is marked too, so the switch holds
+  for the way an agent most often opens work there; marked, it needs review, so it is held to the board's rules (`isOnBoard`), as a
+  plain task a person set a review on always was. A main task the person opens and a sub task are not marked.
 - **Main tasks follow their sub tasks.** With sub tasks (not cancelled), a main task is `open` until one starts,
   `claimed` while they run, and `review` (or `done`, when it skips review) when all are done. An instance moves the
   sub tasks, not the main task: it may block it, resubmit it after a send-back with a result, or cancel one it opened.
@@ -145,6 +166,10 @@ A release without the board reads and writes the same rows and ignores the new c
 not know. Its prune knows no projects: after a rollback it deletes finished board cards past `retention_days`, leaving
 their entries and events. Before rolling back, raise `retention_days`; the next prune here clears what an old one left.
 `scripts/data-downgrade-phase.mjs` runs 2.1.12 against board data (docs/downgrade-compatibility.md).
+
+`tasks.person_review` (INTEGER, default 0; "Main tasks the person confirms") is one more additive column: a release without it neither reads nor
+writes it, its `UPDATE` leaves it as it is, and a card it opens has 0. Rolled back, such a main task reads as an agent's own that needs review
+(its owner or dispatcher confirms it, a person may, and its owner may take it back or cancel it there); back on this release it is the person's again.
 
 Comment status and unread add one column, two tables and an index: `task_entries.wakes`, `task_card_reads`, `task_reads_floor` and `idx_task_entries_at` ("Comment status", "Unread"); handoffs add one more table, `task_handoffs` ("Handoffs"). A release without them neither reads nor writes them; its prune leaves the marks of a pruned card behind and the next prune here sweeps them.
 
@@ -692,7 +717,8 @@ Status: unread, on the comment status. A person can leave the Tasks page and not
 - `reply`: a comment under one of P's comments (`parent_id`);
 - `mention`: a comment whose words `@`-name P (the board's `@` rules: not in code, not part of an address);
 - `answer`: the first comment by an instance after a comment of P's that woke it (`wakes`, above) — the answer P was waiting for, which an agent writes without `reply_to`;
-- `review` / `blocked`: the card now waits for P to confirm or answer (`waitsForPerson`) and someone else put it there since P last opened it.
+- `review` / `blocked`: the card now waits for P to confirm or answer (`waitsForPerson`) and someone else put it there since P last opened it;
+- `finished` (the weakest): a main task that finished by itself — its last move is the board's own (`auto`) to `done`, by someone other than P, and nothing had to confirm it — since P last opened it (the card's `seen_event` mark). It was the one thing that happened to P's card that nothing told them. No new data: it reads the card's last `moved` event.
 Only a comment of the last 30 days (`UNREAD_WINDOW_DAYS`) on a card that is not cancelled can be news. The window is in the query itself: the first comment inside it is found by `idx_task_entries_at` (an additive index on `task_entries(at)`), and the range of comment numbers the query reads starts there, so a card nobody opens does not keep every unread query (one per open page per `tasks` ping) walking its history since the person's floor; a finished card still counts (an agent often answers as it finishes). Everything else on a card — the progress log, history, other comments — is not unread. (Whether the card is one P commented on or owns would widen this to "all activity on my cards"; that is left open, below.)
 
 **Data** (additive): `task_card_reads(person, task_id, seen_entry, seen_event, at)` — one mark per person and card, moving only forward; `task_reads_floor(person, entry_floor, event_floor, at)` — written the first time a person is asked, so an old history is never unread (`person` is `key:<the dashboard key>` or `name:<name>`, as above); and the index `idx_task_entries_at`. Nothing else is stored: what is unread is worked out from the comments, `wakes` and the history against the mark. Pruning a card drops its marks. A release without it ignores both tables.
@@ -704,6 +730,23 @@ Only a comment of the last 30 days (`UNREAD_WINDOW_DAYS`) on a card that is not 
 **The page.** `task-unread.js` keeps the answer in the app store (`taskUnread`) and reads it again on the stream's `tasks` ping, on a reconnect, when the tab is shown and once a minute (a page that polls hears no ping) — not on `task_wakes`: how far a delivery got is never news to the person. It is shown as: a number on the **Fleet row of the sidebar** (a phone's drawer has no counts, M-3166: the Tasks page says it there), a **dot with the number on a card's tile and row** (a main task counts its sub tasks'), a **strip at the top of Home and of a project's board** (the first five cards: "dev answered you · +1 more · 2 min ago"), and on the card page a **"New" tag on each new comment**. **Opening a card marks it read** a moment after it is shown (at once when the tab comes to the front); the tags stay until the card is left.
 
 **Left open** (nothing below is built; each is cheap to add on this): browser desktop notifications (Web Notifications, the person turns them on — `notifyOn` of Needs you is the model); a message in a chat channel (Telegram / Discord) when an agent answers; the scope — only what is addressed to the person (above), or every activity on a card they commented on or own; a `(N)` in the tab title (Needs you already has one).
+
+## The person is told
+
+Status: a main task that finishes by itself, or waits for the person, is said to them. Before, the person learned of it only by opening the card: the Notices page holds fleet / agent / update / schedule / summary notices, Needs you lists a card only for the person who handed it out and only where the fleet turned `needs_you.task_board` on (off by default), and the board's own notice went to the agents.
+
+**What is told** (`TaskBoard.settlePersonNews`, `BoardChange.news`, read once the write ends so it says what stands): a **main** task that
+- went to `done` by the board — its last sub task was done and nobody had to confirm it (`kind: "done"`); or
+- is in `review` for the person (`waitsForPerson`: one they handed out, or one the fleet asked them to confirm, `person_confirms_main`) — by the board, or because its owner moved it there (`kind: "review"`; `auto` says which: only the board's move says "every sub task is done").
+Not a sub task; not a main task an instance moved to `done` by hand (a main task without sub tasks: that is its owner's own move, not the board finishing it); not what waits for an agent (an instance dispatcher's review); not what the person moved themselves, nor the board's own catch-up of a main task read behind its sub tasks (actor `system`). Each carries what the card still lacked (`wrapUpGap`: unticked definition-of-done items, no result), the ticked and total items, the owner and who moved the last sub task.
+
+**Where it goes** (`FleetManager.tellPersonTaskNews`): on a web-only fleet, a **Notice** of kind `task` (the card's number, and its owner when it is an agent of the fleet) — the Notices page labels it Task, with **Open the card** (`/ui/fleet?card=M-12`) and the owner's chat — pushed to the open dashboards (SSE `notice`) like any other; on a chat fleet, a message in General (`postFleetNews`: the fleet-notice path of `notifyFleetError`, under a name that does not read as an alert; not throttled: each is its own). That message carries a card title an agent wrote, so it is sent with `allowedMentions: { parse: [] }`: an `@everyone`, `@here` or role mention in the title stays text (the General topic and the primary channel's notice target alike). A card that waits for the person is left to Needs you when the fleet asked for it there (`needs_you.task_board`, on a web-only fleet too: the web Needs you page lists the same items), which lists it with its buttons and is not said twice; one that finished by itself is not in Needs you and is said either way. A notice that cannot be delivered is logged and never fails the write that finished the card. The words are the fleet's language (English, 繁體中文): the card, what happened, `Not wrapped up yet: 0 of 2 definition-of-done items ticked, no result. <owner> is asked to fill that in.` (the owner's own wrap-up notice is the existing `wrap_up`).
+
+**The switch** (`defaults.task_board.person_news`, `boardPersonNewsOn`; Settings › Advanced › "Tell me when main tasks finish"): on by default, so a fleet gets this news after an upgrade; only an explicit `false` turns it off, and then nothing above is sent — no Notice, no line in General. Read at each write (no restart). It changes no card and not the Tasks page's unread (below); a release without it ignores the key.
+
+**Unread** (above) says it on the Tasks page too: a card whose last move is the board's `done` since the person last opened it has the weakest reason, `finished`.
+
+**Data**: none of the board's. The Notices file (`web-notices.json`) gains the kind `task` and an optional `card` on a notice (a card number, validated: `M-12`, `S-3`); see docs/downgrade-compatibility.md.
 
 ## Live state and handoffs
 

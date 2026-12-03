@@ -524,7 +524,7 @@ export interface RuntimeDialog {
    */
   literalKeys?: boolean;
   /** #2872: the parked notice adds this advice (Claude's session-resume prompt only). */
-  parkedAdvice?: "claude-resume";
+  parkedAdvice?: "claude-resume" | "claude-repo-trust";
   /**
    * A held dialog that a sibling entry could have answered automatically: why it didn't, as log fields (daemon.log, once
    * per hold). Log only, never shown in a channel; null when there is nothing to add.
@@ -1111,6 +1111,12 @@ export interface CliBackend {
 
   /** Clean up config files on shutdown. */
   cleanup?(config: CliBackendConfig): void;
+
+  /**
+   * M-4087: the launch's window was just created or respawned (respawn-window -k: the previous CLI was killed; a new
+   * window: the previous pane had died), so files only an earlier launch's CLI used can go. Best effort; never throws.
+   */
+  launchSpawned?(): void;
 
   /**
    * List selectable models for `/model`. Best-effort — may exec the CLI's own

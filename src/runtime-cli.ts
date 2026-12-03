@@ -189,7 +189,7 @@ export async function runtimeMain(argv = process.argv.slice(2), options: Runtime
         const credentials = target.credentials();
         let credentialProfile: string | undefined; try { credentialProfile = target.credentialDefault(); } catch { /* status must still report the rest */ }
         return { profile: target.directory, paired: !!credentials, ...(credentials ? { server: credentials.server, machineId: credentials.machineId, name: credentials.name } : {}),
-          credentialProfiles: redactedReport(credentialProfileReport(root, credentialProfile, name => isCreatedProfile(root, "claude-code", name))),
+          credentialProfiles: redactedReport(credentialProfileReport(root, credentialProfile, (cli, name) => isCreatedProfile(root, cli, name))),
           rotationPending: !!credentials?.pendingCredential, blocked: target.blocked(), jobs: target.list().map(job => ({ id: job.task.id, seq: job.seq, status: job.task.status, uncertain: job.uncertain })) };
       } catch (error) { return { profile: target.directory, paired: false, blocked: false, error: error instanceof Error ? error.message : "This profile could not be read" }; }
     };

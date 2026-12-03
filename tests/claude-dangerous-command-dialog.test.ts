@@ -7,7 +7,10 @@ import { Daemon } from "../src/daemon.js";
 
 const WARNING = "Dangerous rm operation on possibly-empty variable path: rewrite it as \"${TARGET:?}\"/* or use a literal path";
 const QUESTION = "Do you want to proceed?";
+// #4745 review P2: the keyed entries need the shell card's own header (its top rule, then "Bash command") above the question.
+const CARD_TOP = ["─".repeat(40), " Bash command"];
 const DANGER_YES = [
+  ...CARD_TOP,
   " command preview: rm -rf -- \"$TARGET\"/*",
   WARNING,
   QUESTION,

@@ -1550,6 +1550,18 @@ export class CodexPaneDetectors {
         formatMessage: (m) => `Codex ${m[2].toLowerCase()} limit: less than ${m[1]}% left`,
         notice: (m) => (m ? quotaLowLine(m[2]!, m[1]!) : quotaLine("Codex", "usage")),
       },
+      // M-4093: codex names a 5-hour window "5h" (get_limits_duration) and prints its warning next to the weekly one.
+      // A pattern of its own, not one more alternative above: the daemon reports a pattern's LAST match, so a shared
+      // pattern would turn the weekly notice into the 5h one whenever both lines are on screen.
+      {
+        pattern: /less\s+than\s+(\d+)\s*%\s+of\s+your\s+(5h)\s+limit/i,
+        type: "quota",
+        action: "notify",
+        message: "Codex usage limit running low",
+        quotaAdvisory: true,
+        formatMessage: (m) => `Codex ${m[2].toLowerCase()} limit: less than ${m[1]}% left`,
+        notice: (m) => (m ? quotaLowLine(m[2]!, m[1]!) : quotaLine("Codex", "usage")),
+      },
     ];
   }
 

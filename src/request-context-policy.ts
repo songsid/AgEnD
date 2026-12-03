@@ -17,8 +17,8 @@ export class RequestContextPolicyError extends Error {
  readonly code:string;
  constructor(readonly reason:RequestContextPolicyCode,locale:Locale=getLocale()) {super(REQUEST_CONTEXT_POLICY_COPY[locale][reason]);this.name="RequestContextPolicyError";this.code=`request-context-${reason}`;}
 }
-const READS=new Set(["download_attachment","list_instances","describe_instance","list_teams","list_models","get_fleet_status","get_fleet_config","get_web_settings","get_usage","get_effort","get_instance_logs","kiro_engine_status","get_cache_report","get_usage_report","list_decisions","list_schedules","list_deployments","validate_config","delivery_status","contact_state","hub_room_list","hub_room_history","hub_room_members","hub_people_search","list_emojis","preview_emojis","list_stickers","preview_stickers","get_web_theme","get_web_appearance","preview_web_appearance","office_view","office_pack_check","office_pack_list"]);
-const HUB_PRIVATE_READS=new Set(["get_fleet_config","get_web_settings","get_instance_logs","get_usage","get_cache_report"]);
+const READS=new Set(["download_attachment","list_instances","describe_instance","list_teams","list_models","get_fleet_status","get_fleet_config","get_web_settings","get_usage","get_effort","get_instance_logs","kiro_engine_status","get_cache_report","get_usage_report","list_decisions","list_schedules","list_deployments","validate_config","delivery_status","contact_state","hub_policy","hub_room_list","hub_room_history","hub_room_members","hub_people_search","list_emojis","preview_emojis","list_stickers","preview_stickers","get_web_theme","get_web_appearance","preview_web_appearance","office_view","office_pack_check","office_pack_list"]);
+const HUB_PRIVATE_READS=new Set(["hub_policy","get_fleet_config","get_web_settings","get_instance_logs","get_usage","get_cache_report"]);
 const TASK_READS=new Set(["list","get","mine","projects"]);
 const CONTACTS=new Set(["send_to_instance","request_information","report_result","delegate_task","broadcast"]);
 const DERIVATIVES=new Set(["post_decision","update_decision","create_schedule","update_schedule","delete_schedule","create_instance","deploy_template","create_team"]);
@@ -78,6 +78,16 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
  }
  if(!hub)return {kind:"ordinary",tool,args,context};
  return hubOperation(context,tool,args,read,locale);
+}
+/** Additional restriction for an administrator-defined sharing policy, scoped to the
+ * daemon-owned Hub input. The ordinary Hub route still verifies and delivers the result. */
+export function assertSharingPolicyAnswer(correlationId: string, tool: string, args: Record<string, unknown>): void {
+ const call = expandCompositeCall(tool, args);
+ if ("error" in call || call.name !== "report_result") throw new RequestContextPolicyError("settings");
+ if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
+ if (call.args.target_instance !== "agend-hub" || call.args.correlation_id !== correlationId) {
+  throw new RequestContextPolicyError("audience");
+ }
 }
 function hubOperation(context:RequestContextV1,tool:string,args:Record<string,unknown>,read:boolean,locale:Locale):RequestContextOperationPermit {
  const refuse=(code:RequestContextPolicyCode):never=>{throw new RequestContextPolicyError(code,locale);};

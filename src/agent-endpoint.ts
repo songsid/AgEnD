@@ -70,6 +70,8 @@ const OP_MAP: Record<string, string> = {
   edit: "edit_message",
   download: "download_attachment",
   // Communication
+  "hub-policy": "hub_policy",
+  "hub-offer-policy": "hub_offer_policy",
   "hub-set-intro": "hub_set_intro",
   "hub-room-list": "hub_room_list",
   "hub-room-post": "hub_room_post",

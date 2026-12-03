@@ -2,12 +2,13 @@
 import type { TranscriptEvents } from "./transcript-sources.js";
 import type { TranscriptTurnEvent } from "./transcript-turns.js";
 import { claudeFollowRecords, type FollowObservation } from "./workspace-follow-records.js";
-import type { ClaudeModelRecord } from "./claude-model-observation.js";
+import { isClaudeMainRecord, type ClaudeModelRecord } from "./claude-model-observation.js";
 export type TranscriptRecordEvent =
   | ["tool_use", string, unknown] | ["tool_result", string, unknown]
   | ["assistant_text", string] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt"]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
+  | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
   | ["model_observation", ClaudeModelRecord, undefined, boolean];
 export interface CodexRecordState { appliedModel?: string; openTurnId: string; openTurn: string | null; turnKnown: boolean }
@@ -111,6 +112,15 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
         ? msg.content.map((b: any) => (b?.type === "text" && typeof b.text === "string" ? b.text : "")).join("")
         : String(msg.content);
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+      // Claude emits stored_login_refused for several unrelated configuration problems.
+      // Only these session-owner diagnostics require the original AI account.
+      if (entry.apiError === "stored_login_refused" && entry.error === "invalid_request" &&
+          msg.role === "assistant" && isClaudeMainRecord({ ...entry, isApiErrorMessage: false }) &&
+          typeof entry.sessionId === "string" && entry.sessionId && Number.isFinite(at) &&
+          (text === "This session belongs to another account, so nothing was sent. Send a message to choose which account to use." ||
+           text.startsWith("Nothing was sent: this session can't continue on your current sign-in."))) {
+        emit("claude_session_refused", entry.sessionId, at);
+      }
       emit("api_error", text, typeof entry.apiErrorStatus === "number" ? entry.apiErrorStatus : null, Number.isFinite(at) ? at : null,
         typeof entry.error === "string" ? entry.error : null);
       return;

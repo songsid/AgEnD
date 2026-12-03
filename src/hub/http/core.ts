@@ -7,7 +7,7 @@ import type Database from "better-sqlite3";
 import { HubProtocolError, person as personSchema, validated } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import type { HubAuditRecord, HubExposure, HubRequestContext, HubTx, PersonKey } from "../types.js";
-import { exposureOf, readExposure, readGrant, grantOf } from "../catalog.js";
+import { exposureOf, readExposure, readDirectAccess, grantOf } from "../catalog.js";
 import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy/authorization.js";
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
 import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
@@ -138,7 +138,7 @@ export class HubCore {
   async withGrant(permit: HubOperationPermit, ids: readonly string[], asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
     const grant = await this.grantAccess(ids, asker, ctx);
     this.atomic(db => { for (const id of ids) {
-      const row = readGrant(db, id);
+      const row = readDirectAccess(db, id);
       if (!row || !grant.allows(grantOf(row), asker)) throw new HubProtocolError(refusal);
     } }, grant);
     return { grant, assertCurrent() { grant.assertCurrent(); permit.assertCurrent(); } };
@@ -146,7 +146,7 @@ export class HubCore {
   async exposureGrant(exposureId: string, grantId: string, asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
     const base = await this.groupExposure(exposureId, asker, ctx), permit = await this.withGrant(base, [grantId], asker, ctx, refusal);
     this.atomic(db => {
-      const grant = readGrant(db, grantId), exposure = readExposure(db, exposureId);
+      const grant = readDirectAccess(db, grantId), exposure = readExposure(db, exposureId);
       if (!grant || !exposure || grant.exposure_id !== exposure.id || grant.owner !== exposure.owner) throw new HubProtocolError(refusal);
     }, permit);
     return permit;

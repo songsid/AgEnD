@@ -259,3 +259,14 @@ it("names the unavailable Codex model in Needs you", async () => {
   fm.startNeedsYou(); await flush(); fm.needsYou.recompute();
   expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "gen", reason: "model_unavailable", detail: "test-model" }));
 });
+
+it("projects the Claude session refusal for a running agent until its session is repaired", async () => {
+  const { fm } = fleet();
+  let hold: { since: number } | null = { since: 1000 };
+  fm.lifecycle.daemons.set("gen", { getProcessStatus: () => "running", isPaused: false, getInteractionSnapshot: () => null,
+    getInstanceState: () => "working", claudeSessionIssue: () => hold });
+  fm.startNeedsYou(); await flush(); fm.needsYou.recompute();
+  expect(fm.needsYouItems()).toContainEqual(expect.objectContaining({ instance: "gen", reason: "claude_session_refused", detail: expect.stringContaining("restart the agent"), since: 1000 }));
+  hold = null; fm.needsYou.recompute();
+  expect(fm.needsYouItems().some((item: any) => item.reason === "claude_session_refused")).toBe(false);
+});

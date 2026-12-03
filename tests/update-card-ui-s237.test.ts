@@ -143,6 +143,35 @@ describe("M-3770 1.4: the card on the banner", () => {
     expect(answers()[0]!.body).toEqual({ action: "now", confirm: "update-agend" });
     expect(p.document.body.textContent + q).toContain("2 agents are working");
   });
+  it("M-4034: the clock passes Tonight's cutoff with the picker open: Schedule sends the instant shown, or asks again once it has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const at = (h: number, m: number, s = 0) => { const d = new Date(2026, 11, 2, h, m, s); return d.getTime(); };
+      const today22 = new Date(2026, 11, 2, 22, 0, 0, 0).getTime();
+      answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "scheduled", scheduledAt: today22 }) } } : undefined);
+      vi.setSystemTime(at(21, 29, 0));
+      await mountShell();
+      await press("Pick a time");
+      const shown = (p.document.body.textContent.match(/Tonight · ([^<]*?)Tomorrow/) ?? [])[1];
+      expect(shown).toBeTruthy();
+      vi.setSystemTime(at(21, 30, 30));                              // past the 30-minute cutoff, no render in between
+      expect(uc.nextAt(22)).not.toBe(today22);                        // what the label and Schedule used to work out again
+      await press("Schedule");
+      await vi.waitFor(() => expect(answers().length).toBe(1));
+      expect(answers()[0]!.body).toEqual({ action: "pick-time", at: today22 });
+      // Opened before 22:00, Schedule pressed after it: the shown time has passed, so it asks again and sends nothing.
+      await p.unmount(); reqs = [];
+      answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : undefined);
+      vi.setSystemTime(at(21, 29, 0));
+      await mountShell();
+      await press("Pick a time");
+      vi.setSystemTime(at(22, 0, 30));
+      await press("Schedule");
+      expect(answers()).toEqual([]);
+      expect(p.document.body.textContent).toContain("Pick a time in the next 7 days.");
+      expect(p.document.body.textContent).toContain("When should AgEnD update?");
+    } finally { vi.useRealTimers(); }
+  });
   it("Pick a time: tonight at 22:00 is sent as its ms; Cancel on a scheduled card answers cancel", async () => {
     answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/ui/update/answer" ? { body: { card: CARD({ state: "scheduled", scheduledAt: uc.nextAt(22) }) } } : undefined);
     await mountShell();

@@ -46,6 +46,37 @@ describe("beforeInput in the delivery facade", () => {
     fm.stormWindow.shutdown();
   });
 
+  it("requires matching consent and an approval for this policy version, while preserving a legacy share", async () => {
+    const { fm } = manager();
+    try {
+      (fm as any).fleetConfig = { instances: { worker: { backend: "claude-code" } } };
+      const deliver = vi.spyOn(fm, "deliverToInstance").mockResolvedValue(true);
+      const consent = { exposureId: "share", consentId: "original" };
+      const input = { sharingConsent: consent, agent: "worker", correlationId: "hub-test", text: "Question",
+        stillCurrent: () => true, beforeInput: async () => true };
+      const policy = { level: 3, version: 3, text: "Ask first" };
+      for (const view of [null, { ...consent, legacy: false, policy: null },
+        { ...consent, consentId: "changed", policy }, { ...consent, policy }]) {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => view };
+        expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 2 })).toBe(false);
+      }
+      expect(deliver).not.toHaveBeenCalled();
+      expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3 })).toBe(true);
+      const replaceDuringInput = vi.fn(async () => {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, policy: { ...policy, version: 4 } }) };
+        return true;
+      });
+      await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3, beforeInput: replaceDuringInput });
+      const options = deliver.mock.calls[1][2];
+      await expect(options!.beforeInput!()).resolves.toBe(false);
+      expect(replaceDuringInput).toHaveBeenCalledOnce();
+      (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, legacy: true, policy: null }) };
+      expect(await (fm as any).deliverHubQuestion(input)).toBe(true);
+      expect(deliver.mock.calls[2][1].content).toBe(input.text);
+      expect(deliver.mock.calls[2][1].meta).not.toHaveProperty("hub_sharing_policy");
+    } finally { fm.stormWindow.shutdown(); }
+  });
+
   it("#3147 review: during an IPC reconnect wait no lease is taken; the hook runs once the client is connected", async () => {
     const { fm, order } = manager();
     (fm as any).sendWhenConnected = (FleetManager.prototype as any).sendWhenConnected;
@@ -117,6 +148,25 @@ describe("beforeInput in the delivery facade", () => {
     await expect((fm as any).deliverHubQuestion({ agent: "win", correlationId: "hub-2", text: "Q", beforeInput, stillCurrent })).resolves.toBe(false);
     expect(deliver).toHaveBeenCalledTimes(1);
     fm.stormWindow.shutdown();
+  });
+
+  it("snapshots the local sharing policy separately for each Hub question", async () => {
+    const { fm } = manager();
+    try {
+      (fm as any).fleetConfig = { instances: { worker: { backend: "claude-code" } } };
+      const deliver = vi.spyOn(fm, "deliverToInstance").mockResolvedValue(true);
+      const sharingConsent = { exposureId: "exposure", consentId: "local-consent" };
+      const input = { sharingConsent, agent: "worker", text: "Question", stillCurrent: () => true, beforeInput: async () => true };
+      for (const [version, text] of [[1, "只談進度。"], [2, "Share the release date."]] as const) {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...sharingConsent, legacy: false, policy: { level: 2, version, text } }) };
+        await (fm as any).deliverHubQuestion({ ...input, correlationId: "hub-" + version });
+      }
+      expect(deliver.mock.calls.map(call => call[1].content)).toEqual([
+        "[Sharing policy · level 2 · v1]\n只談進度。\n[End sharing policy]\n\nQuestion",
+        "[Sharing policy · level 2 · v2]\nShare the release date.\n[End sharing policy]\n\nQuestion",
+      ]);
+      expect(deliver.mock.calls[1][1].meta).toMatchObject({hub_sharing_policy: "answer-only"});
+    } finally { fm.stormWindow.shutdown(); }
   });
 
   it("#3147 review: the lifecycle token is durable across restarts and never revives after replacement or A→B→A", () => {

@@ -62,6 +62,13 @@ export interface NeedsYouItem {
   kiroChoice?: true;
   /** Member-local display only; never an approval capability or a public-link projection. */
   hubProposal?: { action: string; arguments: string; argumentsDigest: string; consequences: string };
+  /**
+   * M-4097 P3: a shared agent's Hub questions wait for its first sharing policy. `choices` (P2's generic levels, bound to
+   * `choiceId`) appear only when the owner should choose here — a ClassicBot room, an agent that cannot converse, or
+   * P2's fallback; otherwise the item opens the agent's chat, where it asks. Never the question or the asker. Each choice's
+   * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
+   */
+  hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
   /** M-3632: held Hub work the owner may send back through the Hub's checks (Needs you → "Try again"). */
   hubRetry?: true;
   hubClose?: true;
@@ -83,11 +90,11 @@ export type NeedsYouReason =
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "terminal_input"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
+  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_share_lapsed"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
   | "tmux_hold";                                                    // M-2457: the bundled tmux's server/window held
 
 /** S-51: the Hub (or this fleet's Hub membership) is held: why, as the composition's reason code and localized text. */
@@ -104,6 +111,11 @@ export interface TmuxHoldInput { instance: string | null; key: string; detail: s
  * agent's incarnation: one item per change; it goes once the person shares the agent again.
  */
 export interface HubShareLapseInput { agent: string; key: string; since: number }
+/** M-4097 P3: one open hold for a first sharing policy (hub-sharing-policy-attention.ts). */
+export interface HubPolicyHoldInput {
+  agent: string; holdId: string; since: number; expiresAt: number; count: number;
+  fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
+}
 export interface HubExecutionAttentionInput {
   id: string; kind: "proposal" | "hold"; agent: string; messageId: string; exposureId: string; since: number;
   /** Bounded server-owned diagnostic for an authenticated room-proof clock hold. */
@@ -141,6 +153,7 @@ export interface InstanceInput {
   /** The pause marker's reason, for a paused instance; and when it was paused. */
   pauseReason?: string | null;
   /** Process-local login hold, including General/busy agents before a pause completes. */
+  claudeSessionRefused?: { since: number; detail: string } | null;
   staleAuth?: { since: number } | null;
   pausedAt?: number | null;
   /** "crashed" with the time the fleet first saw it so (§3.3). */
@@ -221,6 +234,7 @@ export interface NeedsYouInputs {
   hubExecution?: HubExecutionAttentionInput[];
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
+  hubPolicyHolds?: HubPolicyHoldInput[];
   runtimeUpdates?: RuntimeUpdateAttentionInput[];
   tmuxHolds?: TmuxHoldInput[];
   missedOffline?: MissedOfflineInput[];
@@ -295,6 +309,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
         reason: "dialog", kiroChoice: true, detail: inst.kiroCompatibility.message, since: inst.kiroCompatibility.since });
     }
     // §3.3 instance: paused for sign-in, or crashed.
+    if (inst.claudeSessionRefused) {
+      const { since } = inst.claudeSessionRefused;
+      items.push({ id: `claude-session-refused:${inst.name}:${since}`, type: "instance", instance: inst.name,
+        reason: "claude_session_refused", detail: inst.claudeSessionRefused.detail, since });
+    }
     if (inst.staleAuth || inst.pauseReason === "stale_auth") {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,
         reason: "stale_auth", detail: "", since: inst.staleAuth?.since ?? inst.pausedAt ?? 0 });
@@ -396,6 +415,14 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // M-3543: a shared agent's Hub share lapsed with its backend/folder change; under that agent, until it is shared again.
   for (const lapse of inputs.hubShareLapses ?? []) items.push({
     id: `hub-share-lapsed:${lapse.agent}:${lapse.key}`, type: "hub", instance: lapse.agent, reason: "hub_share_lapsed", detail: "", since: lapse.since,
+  });
+
+  // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved
+  // or the hold ends.
+  for (const hold of inputs.hubPolicyHolds ?? []) items.push({
+    id: `hub-policy:${hold.agent}:${hold.holdId}`, type: "hub", instance: hold.agent, reason: "hub_policy_setup", detail: "", since: hold.since,
+    hubPolicy: { holdId: hold.holdId, count: hold.count, expiresAt: hold.expiresAt,
+      ...(hold.fallback?.choices.length ? { choiceId: hold.fallback.id, choices: hold.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } : {}) },
   });
 
   // Task board cards waiting for the person (#2246 step 3), under their assignee.
