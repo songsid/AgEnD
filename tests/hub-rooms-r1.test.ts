@@ -174,42 +174,109 @@ it("rechecks a viewer's room membership after a held eligibility read during a b
   } finally { release(); clearTimeout(deadline); stop.abort(); }
 });
 
+it("keeps queued posts below a rejoined viewer's floor off both stream formats", async () => {
+  const w = await world(), rig = r!;
+  const detail = (await rig.call(w.b, "GET", `/hub/v1/rooms/${w.id}`)).json;
+  const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 5000);
+  const eligibility = rig.directory.checkEligibility.bind(rig.directory);
+  let entered!: () => void, release!: () => void;
+  const checking = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const post = (text: string) => rig.call(w.a, "POST", `/hub/v1/rooms/${w.id}/messages`, { text, idempotencyKey: randomUUID() });
+  try {
+    const combined = await openRoomStream(w.b.cookie, stop.signal);
+    const legacy = await openRoomStream(w.b.cookie, stop.signal, "");
+    let pending = 2;
+    rig.directory.checkEligibility = async key => {
+      if (key.objectId === w.bob.objectId && pending > 0) {
+        if (--pending === 0) entered();
+        await held;
+      }
+      return eligibility(key);
+    };
+    const old = await post("queued before rejoin");
+    expect(old.status).toBe(200);
+    await Promise.race([checking, new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(Error("eligibility never started")), { once: true }))]);
+    rig.directory.checkEligibility = eligibility;
+    expect((await rig.call(w.admin, "DELETE", `/hub/v1/rooms/${w.id}/members/${detail.me.id}`)).status).toBe(200);
+    expect((await rig.call(w.admin, "POST", `/hub/v1/rooms/${w.id}/members`, { kind: "person", id: personKeyString(w.bob) })).status).toBe(200);
+    release();
+    expect((await post("visible after rejoin")).status).toBe(200);
+    const wires = await Promise.all([combined("visible after rejoin"), legacy("visible after rejoin")]);
+    for (const wire of wires) {
+      expect(wire).not.toContain(old.json.id);
+      expect(wire).not.toContain("queued before rejoin");
+    }
+    const unread = `event: unread.changed\ndata: ${JSON.stringify({ roomId: w.id, unread: 0 })}\n\n`;
+    expect(wires[0]).toContain(unread);
+  } finally { release(); clearTimeout(deadline); stop.abort(); }
+});
+
 it("paces simultaneous group projections while every viewer still gets the post", async () => {
   const rig = r = await s3bRig();
   const admin = await rig.signIn("admin"), viewers = Array.from({ length: 18 }, (_, i) => rig.addPerson(`guest${i}`, `Guest ${i}`));
   const room = await rig.call(admin, "POST", "/hub/v1/rooms", { name: "Projection budget", people: viewers.map(personKeyString) });
   expect(room.status).toBe(200);
-  const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 7000);
   const eligibility = rig.directory.checkEligibility.bind(rig.directory);
   const subjects = new Set(viewers.map(viewer => viewer.objectId));
-  let release!: () => void, admitted!: () => void, active = 0, peak = 0, checked = 0;
-  const holding = new Promise<void>(resolve => { release = resolve; });
-  const atCapacity = new Promise<void>(resolve => { admitted = resolve; });
+  const controllers = viewers.map(() => new AbortController());
+  const stop = () => controllers.forEach(controller => controller.abort());
+  const deadline = setTimeout(stop, 9000);
+  const closed = new Map<string, Promise<void>>();
+  const streams = [];
+  let release = () => {};
+  const post = (text: string) => rig.call(admin, "POST", `/hub/v1/rooms/${room.json.room.id}/messages`, { text, idempotencyKey: randomUUID() });
   try {
-    const streams = [];
-    for (const [index] of viewers.entries()) {
+    rig.server.prependListener("request", (req, res) => {
+      if (req.url?.startsWith("/hub/v1/rooms/events") && req.headers.cookie) {
+        closed.set(req.headers.cookie, new Promise(resolve => res.once("close", resolve)));
+      }
+    });
+    for (const [index, person] of viewers.entries()) {
       const viewer = await rig.signIn(`guest${index}`);
-      streams.push(await openRoomStream(viewer.cookie, stop.signal));
+      const controller = controllers[index]!;
+      streams.push({ person, viewer, controller, read: await openRoomStream(viewer.cookie, controller.signal) });
     }
-    rig.directory.checkEligibility = async key => {
-      if (!subjects.has(key.objectId)) return eligibility(key);
-      checked++;
-      peak = Math.max(peak, ++active);
-      if (peak >= 16) admitted();
-      await holding;
-      try { return await eligibility(key); } finally { active--; }
+    const holdWave = () => {
+      const checked = new Set<string>();
+      const held = new Promise<void>(resolve => { release = resolve; });
+      rig.directory.checkEligibility = async key => {
+        if (subjects.has(key.objectId)) { checked.add(key.objectId); await held; }
+        return eligibility(key);
+      };
+      return checked;
     };
-    expect((await rig.call(admin, "POST", `/hub/v1/rooms/${room.json.room.id}/messages`, { text: "every stream", idempotencyKey: randomUUID() })).status).toBe(200);
-    await Promise.race([atCapacity, new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(Error("projection capacity never filled")), { once: true }))]);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(checked).toBe(16);
+    const first = holdWave();
+    expect((await post("every stream")).status).toBe(200);
+    await expect.poll(() => first.size).toBe(16);
     release();
-    const frames = await Promise.all(streams.map(read => read("every stream")));
+    const frames = await Promise.all(streams.map(stream => stream.read("every stream")));
     expect(frames.every(wire => wire.includes('"unread":1'))).toBe(true);
-    expect(checked).toBe(18);
-    expect(peak).toBe(16);
-  } finally { release(); clearTimeout(deadline); stop.abort(); }
-}, 10_000);
+    expect(first.size).toBe(18);
+
+    const second = holdWave();
+    expect((await post("while two listeners close")).status).toBe(200);
+    await expect.poll(() => second.size).toBe(16);
+    const waiting = streams.filter(stream => !second.has(stream.person.objectId));
+    const remaining = streams.filter(stream => second.has(stream.person.objectId));
+    expect(waiting).toHaveLength(2);
+    await Promise.all(waiting.map(async stream => {
+      const ended = closed.get(stream.viewer.cookie);
+      expect(ended).toBeDefined();
+      stream.controller.abort();
+      await ended;
+    }));
+    release();
+    await Promise.all(remaining.map(stream => stream.read("while two listeners close")));
+    expect(second.size).toBe(16);
+
+    const third = holdWave();
+    expect((await post("full capacity again")).status).toBe(200);
+    await expect.poll(() => third.size).toBe(16);
+    release();
+    await Promise.all(remaining.map(stream => stream.read("full capacity again")));
+  } finally { release(); clearTimeout(deadline); stop(); }
+}, 12_000);
 
 it("retains room membership, history and unread across an HTTP remount", async () => {
   const w = await world();
