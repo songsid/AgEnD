@@ -581,7 +581,9 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.read().revocationVersion});
         effectiveGroupControl=shortcut;teardown.add("role allowed-list shortcut",()=>shortcut.close());
         const expiry=createHubRoleExpirySettlement({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleExpiryEffects({...shared,directory,reads:directoryReads}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
-        expirySchedule=scheduleHubRoleExpiry({expiry,current:live,now,held:code=>options.log("warn","Hub role expiry is held",{code})});
+        expirySchedule=scheduleHubRoleExpiry({expiry,current:live,now,
+          held:code=>options.log("warn","Hub role expiry is held",{code}),
+          recovered:()=>options.log("info","Hub role expiry hold cleared")});
         teardown.add("role expiry",()=>expirySchedule!.close());
       }
 
