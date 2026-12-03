@@ -309,9 +309,9 @@
 }
 /* Personal Agent: the search box, 搜尋 and 貼上名單 on one row (the list opens under them); the buttons are the field's height. */
 .hub-admin-col .hub-personal-find { align-items: flex-end; }
-.hub-admin-col .hub-personal-find > .btn { min-height: 42px; padding: 0 var(--s-4); }
+.hub-admin-col .hub-personal-find > .btn { padding: 0 var(--s-4); }
+@media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .hub-personal-find > .btn { min-height: 36px; margin-bottom: 3px; } }   /* 36 px, centred on the 42 px box */
 .hub-admin-col .hub-personal-find > .hub-paste { flex: 1 1 100%; margin-top: 0; }
-@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); } }
 /* One switch row on every card: the words, then the switch at the row's end (Personal Agent's row). Room assistant had it
    beside the words and People search before them. */
 .hub-admin-col .card label.s-row:has(> .s-ui-toggle) { min-height: 0; padding: 0; background: none; flex-wrap: nowrap; }
@@ -332,11 +332,16 @@
    ones (複製這段說明 by 建立加入碼, Personal Agent's 儲存); disabled or not, only the dashed edge differs. */
 .hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }
 @media (min-width: 900px) and (not (pointer: coarse)) { .hub-admin-col .btn-sm { min-height: 36px; } }
-/* A phone's Personal Agent: 貼上名單 has its own row under the search box, its words at the box's edge. */
+/* A phone's Personal Agent: the search box takes its own row and 搜尋 and 貼上名單 share the row under it, at their own
+   width (as 誰可以開房間's 貼上名單 is). */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  .hub-admin-col .hub-personal-find > .hub-paste-open { flex: 1 1 100%; justify-content: flex-start; padding-inline: 0; }
+  .hub-admin-col .hub-personal-find > .field { flex: 1 1 100%; }
 }
 /* Teams: the lead sits the same gap above the first card as Manage's lead does (the column's gap). */
 .hub-admin-col .hub-teams > .hub-page-lead { margin-bottom: var(--s-3); }
 /* A switch's words read in the text colour on every card (a join step's grey had carried into its switch). */
-.hub-admin-col .card :is(label.check:has(> .s-ui-toggle), label.s-row:has(> .s-ui-toggle)) > span { color: var(--text); }
+.hub-admin-col .card :is(label.check:has(> .s-ui-toggle), label.s-row:has(> .s-ui-toggle)) > span { color: var(--text); font-size: var(--fs-sm); }   /* and one size */
+/* Manage → rooms: each card's title, note and content keep the cards' gap (All rooms' note sat tight under its title). */
+.hub-admin-col .hub-admin-rooms > section { display: flex; flex-direction: column; gap: var(--s-3); }
+/* An empty state inside a step (尚無加入碼) starts at the step's edge like the step's own words, not centred in the step. */
+.hub-admin-col .hub-step-body > .empty { align-items: flex-start; text-align: start; padding: var(--s-2) 0; }
