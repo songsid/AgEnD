@@ -393,7 +393,7 @@ function visibilityWidening(before: unknown, after: unknown): SettingsSummaryLin
   return out;
 }
 const DASHBOARD = "dashboard";
-/** #2601/#2692: the features kept beside `dashboard` under their own key (office_access, office_pack_access). */
+/** #2601/#2692: the features kept beside `dashboard` under their own key (office_access, office_pack_access, scene_access). */
 const SEPARATE_KEYS: readonly string[] = Object.values(SEPARATE_FEATURE_KEYS);
 /** The defaults' or an agent's dashboard switches, whole or one feature: judged by dashboardWidening, not key by key. */
 const dashboardPath = (path: readonly string[]): boolean =>

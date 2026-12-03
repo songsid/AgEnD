@@ -10,20 +10,22 @@
  * - `office` (#2578), stored separately as `office_access`: its own character in Fleet → Org chart → Office — walking, a speech bubble, a pose
  *   (`office_view`, `office_set`);
  * - `office_packs` (#2692), stored separately as `office_pack_access`: the Office view's skin packs, which everyone on the
- *   fleet sees — check, upload, replace, delete and restore them, and point a stored office at one (web-office-pack-tools.ts).
+ *   fleet sees — check, upload, replace, delete and restore them, and point a stored office at one (web-office-pack-tools.ts);
+ * - `scene` (#4657), stored separately as `scene_access`: act in a person's own Test Room scene (`scene_actions`,
+ *   `scene_act`), and only in a turn that person started there (test-room.ts).
  *
  * Unset is allowed: a fleet that switches nothing off works as before, and the profile still decides what an agent
- * has — except for a feature in OFF_UNLESS_ON (`appearance`, `office`, `office_packs`), which is off until a person sets it true. `false` takes the feature's tools away whatever the profile carries: refused at the fleet's checks
+ * has — except for a feature in OFF_UNLESS_ON (`appearance`, `office`, `office_packs`, `scene`), which is off until a person sets it true. `false` takes the feature's tools away whatever the profile carries: refused at the fleet's checks
  * (tool-permissions.ts's sinks, read at each call — no restart) and left out of the agent's tool menu from its next
  * start (AGEND_DASHBOARD_OFF, read by mcp-server). Like a profile, policy protection for the resolved identity, not
  * isolation between same-uid agents with a shell.
  */
-export const DASHBOARD_FEATURES = ["appearance", "task_board", "web_settings", "office", "office_packs"] as const;
+export const DASHBOARD_FEATURES = ["appearance", "task_board", "web_settings", "office", "office_packs", "scene"] as const;
 export type DashboardFeature = typeof DASHBOARD_FEATURES[number];
 /** The features a person switches on (#2578): absent (or null) is off for these, never allowed. */
 // M-2133 (the user's go-ahead of 2026-11-23, inventory rec 1): `appearance` too — almost no agent uses its tools, and
 // they were the largest share of every agent's tool list. A person switches it on per agent (dashboard.appearance: true).
-export const OFF_UNLESS_ON: ReadonlySet<DashboardFeature> = new Set<DashboardFeature>(["appearance", "office", "office_packs"]);
+export const OFF_UNLESS_ON: ReadonlySet<DashboardFeature> = new Set<DashboardFeature>(["appearance", "office", "office_packs", "scene"]);
 /** What a feature is when nothing (not the instance, not the defaults) says: allowed, or off for OFF_UNLESS_ON. */
 export const dashboardFeatureDefault = (feature: string): boolean => !OFF_UNLESS_ON.has(feature as DashboardFeature);
 /** As written in fleet.yaml: each feature true (allowed), false (switched off) or absent (allowed; off for OFF_UNLESS_ON). */
@@ -47,12 +49,14 @@ export const DASHBOARD_FEATURE_TOOLS: Readonly<Record<DashboardFeature, readonly
   office: ["office_view", "office_set"],
   // #2692: the skin packs (everyone's), and which pack a stored office is drawn in.
   office_packs: ["office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style"],
+  // #4657: the person's own Test Room scene, its own switch beside `office` (one may stay on while the other is off).
+  scene: ["scene_actions", "scene_act"],
 };
 /**
  * The features kept beside `dashboard:`, under their own key on the defaults and on each instance (#2601): published
  * rollback validators check `dashboard` as a closed map, so a feature added after them never goes inside it.
  */
-export const SEPARATE_FEATURE_KEYS: Readonly<Partial<Record<DashboardFeature, string>>> = { office: "office_access", office_packs: "office_pack_access" };
+export const SEPARATE_FEATURE_KEYS: Readonly<Partial<Record<DashboardFeature, string>>> = { office: "office_access", office_packs: "office_pack_access", scene: "scene_access" };
 const SEPARATE: ReadonlyArray<[DashboardFeature, string]> = Object.entries(SEPARATE_FEATURE_KEYS) as Array<[DashboardFeature, string]>;
 /** The key a feature is written under: its own (SEPARATE_FEATURE_KEYS), else `dashboard.<feature>`. */
 export const featureConfigKey = (feature: string): string => SEPARATE_FEATURE_KEYS[feature as DashboardFeature] ?? `dashboard.${feature}`;
