@@ -400,4 +400,20 @@ describe("the block and the reads behind it", () => {
     expect(board.suggest("   ", 1)).toHaveLength(1);
     expect(board.suggest("zzz")).toEqual([]);
   });
+  it("M-4020: 200 hidden matches ranked first do not hide a visible one (blank, number prefix, title)", () => {
+    const board = db.board;
+    const visible = board.createCards(ANN, { cards: [{ title: "Needle visible", assignee: "dev-v" }] }).cards[0]!;
+    for (let i = 0; i < 205; i++) board.createCards(ANN, { cards: [{ title: `Needle hidden ${i}`, assignee: "dev-h" }] });
+    // The hidden cards are the latest changes, so every part ranks them before the visible card.
+    (board as any).db.prepare("UPDATE tasks SET updated_at = ? WHERE assignee = 'dev-h'").run("2999-01-01T00:00:00.000Z");
+    (board as any).db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", visible.uuid);
+    const keep = (c: any) => c.assignee !== "dev-h";
+    expect(board.suggest("", 50).filter((c) => !keep(c)).length).toBeGreaterThan(0);                 // without keep, hidden come first
+    for (const q of ["", "M", "Needle"]) {
+      const got = board.suggest(q, 50, keep).map((c) => c.code);
+      expect(got, q || "(blank)").toContain(visible.code);
+    }
+    expect(board.suggest("Needle", 8, keep).map((c) => c.code)).toEqual([visible.code]);
+    expect(board.suggest("Needle", 8).every((c) => c.assignee === "dev-h")).toBe(true);               // the plain list is unchanged
+  });
 });

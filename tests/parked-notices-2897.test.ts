@@ -21,9 +21,14 @@ import {
  */
 
 let dir: string;
+const disposals: Array<() => Promise<void>> = [];
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger } as any;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "agend-parked-notices-")); });
-afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); setLocale("en"); });
+afterEach(async () => {
+  vi.useRealTimers();
+  await Promise.all(disposals.splice(0).map(dispose => dispose()));
+  rmSync(dir, { recursive: true, force: true }); setLocale("en");
+});
 
 /** A mock chat platform: numbered messages, with delete unless `canDelete` is false. */
 function mockAdapter(kind: "discord" | "telegram", canDelete = true) {
@@ -72,6 +77,7 @@ function store(adapters: Record<string, any>) {
     render: (_row, text) => text,
   });
   const ledger = (): ParkedNoticeRow[] => existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : [];
+  disposals.push(() => notices.dispose());
   return { notices, file, ledger };
 }
 
@@ -107,7 +113,7 @@ describe("#2897: one live notice per place", () => {
     const newId = [...discord.messages.keys()][0]!;
     // The new one is live; the old id stays in the ledger as a retire to retry (it may only have been un-editable).
     await vi.waitFor(() => expect(ledger().map(r => [r.messageId, r.attempts])).toEqual([[newId, undefined], [oldId, 1]]));
-    notices.dispose();
+    await notices.dispose();
   });
 });
 
@@ -189,7 +195,7 @@ describe("#2897: the ledger survives a restart", () => {
     discord.fail.edit = true;
     await first.notices.resolve("w");
     expect(first.ledger()).toEqual([expect.objectContaining({ instanceName: "w", attempts: 1 })]);
-    first.notices.dispose();   // the fleet stops before the retry timer fires
+    await first.notices.dispose();   // the fleet stops before the retry timer fires
 
     discord.fail.delete = false;
     discord.fail.edit = false;
@@ -219,8 +225,8 @@ describe("#2897: the ledger survives a restart", () => {
     discord.fail.edit = true;
     await notices.resolve("w");
     await vi.advanceTimersByTimeAsync(PARKED_NOTICE_RETRY_INTERVAL_MS);
+    await notices.dispose();
     expect(ledger()[0]?.attempts).toBe(2);
-    notices.dispose();
     // One attempt short of the ceiling, the next process tries once more and stops there.
     const rows = ledger();
     rows[0]!.attempts = PARKED_NOTICE_MAX_ATTEMPTS - 1;
@@ -246,7 +252,7 @@ describe("#2897: startup ordering — a notice posted before the sweep is this p
     const discord = mockAdapter("discord");
     const first = store({ discord });
     await first.notices.show("w", "topic", "old warning");
-    first.notices.dispose();
+    await first.notices.dispose();
     const [oldId] = [...discord.messages.keys()];
 
     const second = store({ discord });             // the new process: an instance reports before finishStartup's sweep
@@ -335,7 +341,7 @@ describe("#2897: the production Discord delete reports a refusal", () => {
     });
     await notices.show("w", "topic", "⚠️ held");
     await notices.resolve("w");
-    notices.dispose();
+    await notices.dispose();
     expect(text).toBe("⚠️ held");
     expect(JSON.parse(readFileSync(join(dir, PARKED_NOTICE_LEDGER_FILE), "utf-8"))).toEqual([expect.objectContaining({ messageId: "m1", attempts: 1 })]);
   });
@@ -520,9 +526,9 @@ describe("#2897: the fleet posts, edits and deletes through the real routing", (
     fm.worlds.set("discord", { id: "discord", type: "discord", adapter: discord.adapter, groupId: "111111111111111111", channelConfig: fm.fleetConfig.channels[0] });
     fm.worlds.set("telegram", { id: "telegram", type: "telegram", adapter: telegram.adapter, groupId: "-100777", channelConfig: fm.fleetConfig.channels[1] });
     fm.adapter = discord.adapter;
+    disposals.push(async () => { await fm.parkedNoticesStore?.dispose(); });
     return { fm, discord, telegram };
   }
-  const settle = () => new Promise(r => setTimeout(r, 0));
 
   it("Discord: one post in the topic and one in General; a re-report edits; resolve deletes both", async () => {
     const { fm, discord } = fleet();
@@ -535,8 +541,7 @@ describe("#2897: the fleet posts, edits and deletes through the real routing", (
     fm.resolveParkedNotice("w");
     await vi.waitFor(() => expect(discord.deletes).toHaveLength(2));
     expect(discord.messages.size).toBe(0);
-    await settle();
-    expect(JSON.parse(readFileSync(join(dir, PARKED_NOTICE_LEDGER_FILE), "utf-8"))).toEqual([]);
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(join(dir, PARKED_NOTICE_LEDGER_FILE), "utf-8"))).toEqual([]));
   });
 
   it("Telegram: the instance's own world posts and deletes its topic notice; General stays on its world", async () => {
@@ -570,7 +575,7 @@ describe("#2897: the fleet posts, edits and deletes through the real routing", (
     discord.fail.edit = true;
     fm.resolveParkedNotice("w");
     await vi.waitFor(() => expect(JSON.parse(readFileSync(join(dir, PARKED_NOTICE_LEDGER_FILE), "utf-8"))[0]?.attempts).toBe(1));
-    fm.parkedNoticesStore.dispose();
+    await fm.parkedNoticesStore.dispose();
 
     discord.fail.delete = false;
     const next = fleet();

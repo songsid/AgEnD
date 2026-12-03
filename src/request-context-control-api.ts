@@ -1,25 +1,50 @@
+import {REQUEST_CONTEXT_BLOCKER_FAMILIES} from "./request-context-drain-projection.js";
 /** Host-owner UI boundary. Kept independent from the installer so Off still works after a failed install. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { t } from "./locale.js";
+
 import { readBoundedWebBody } from "./web-body.js";
 import { isSettingsReplay, settingsRequestExecution } from "./settings-request-capability.js";
 import type { SettingsExecution } from "./settings-transaction.js";
 
+export const REQUEST_CONTEXT_ENABLE_UNAVAILABLE = "request-context-enable-unavailable";
 const label = z.string().min(1).max(256);
+/** M-3963: what a busy agent is still doing before the first On (display only; the busy test itself is unchanged). */
+export const REQUEST_CONTEXT_BUSY_REASONS = ["not-running", "starting", "stopping", "turn", "unconfirmed-end", "tool-calls", "queued-input", "connected-computer"] as const;
+export type RequestContextBusyReason = typeof REQUEST_CONTEXT_BUSY_REASONS[number];
+/** M-3965 (Fable's call (A)): the way out of a busy row that will not clear by itself, through the existing lifecycle actions only. */
+export const REQUEST_CONTEXT_AGENT_ACTIONS = ["wake", "start", "restart", "stop"] as const;
+export type RequestContextAgentAction = typeof REQUEST_CONTEXT_AGENT_ACTIONS[number];
+/** M-3965: an idle agent whose transcript turn stays open is offered Restart only once the turn has been quiet for the
+ * turn-end settle (5 s) plus a two-minute grace, so a turn that is just finishing never shows one. */
+export const REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS = 5_000 + 120_000;
+/** M-3963: earlier unconfirmed results list at most this many pairs; the rest are one "more pairs" row (all + 32 + more ≤ 34 blockers). */
+export const REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS = 32;
 export const RequestContextControlViewSchema = z.strictObject({
   revision: z.number().int().nonnegative(), enabled: z.boolean(), everActivated: z.boolean(), attempted: z.boolean(),
   restartCount: z.number().int().positive().max(1000).optional(),
   goBack: z.strictObject({ attemptIds: z.array(z.string().regex(/^\d{8}T\d{6}Z-[a-f0-9]{8}$/)).min(1).max(1024), availableUntil: z.iso.datetime(), timeZone: label }).optional(),
   phase: z.enum(["on", "off", "draining", "blocked"]), canChange: z.boolean(),
+  /** A failed confirmed On remains explanatory after rollback, SSE refresh or page reload. Never raw diagnostics. */
+  enableFailed: z.boolean().optional(),
+  /** Release guard: enabling is unavailable; disabling remains supported. */
+  enableUnavailable: z.boolean().optional(),
   blockers: z.array(z.strictObject({ id: label, kind: z.enum(["legacy", "peers", "owners", "recovery", "update", "returns", "tickets", "work"]),
+    families:z.array(z.enum(REQUEST_CONTEXT_BLOCKER_FAMILIES)).max(11).optional(), unknownEnd:z.boolean().optional(),
     labels: z.array(label).max(64), ownerCause: z.enum(["work", "update"]).optional(),
-    agents: z.array(z.strictObject({ id: label, label })).max(64).optional(), action: z.enum(["inspect", "stop-waiting", "decline", "withdraw", "stop-work"]).optional() })).max(128),
+    /** M-3963: a grouped earlier result: how many messages it covers, and when the newest of them ended. */
+    count: z.number().int().positive().max(100_000).optional(), latestAt: z.iso.datetime().optional(),
+    /** M-3963: how many pairs an "all" or "more pairs" group covers. */
+    pairs: z.number().int().positive().max(100_000).optional(),
+    agents: z.array(z.strictObject({ id: label, label, reasons: z.array(z.enum(REQUEST_CONTEXT_BUSY_REASONS)).max(8).optional(),
+      actions: z.array(z.enum(REQUEST_CONTEXT_AGENT_ACTIONS)).min(1).max(2).optional() })).max(64).optional(), action: z.enum(["inspect", "stop-waiting", "decline", "withdraw", "stop-work", "acknowledge", "retire"]).optional() })).max(128),
 });
 export type RequestContextControlView = z.infer<typeof RequestContextControlViewSchema>;
 export const RequestContextControlDecisionSchema = z.discriminatedUnion("action", [
   z.strictObject({ revision: z.number().int().nonnegative(), action: z.enum(["enable", "disable", "check"]) }),
   z.strictObject({ revision: z.number().int().nonnegative(), action: z.literal("resolve"), blockerId: label,
-    resolution: z.enum(["stop-waiting", "decline", "withdraw", "stop-work"]) }),
+    resolution: z.enum(["stop-waiting", "decline", "withdraw", "stop-work", "acknowledge", "retire"]) }),
 ]);
 export type RequestContextControlDecision = z.infer<typeof RequestContextControlDecisionSchema>;
 export interface RequestContextControlPrincipal {
@@ -124,6 +149,7 @@ export function handleRequestContextControlApi(req: IncomingMessage, res: Server
         // Revision/host role/installation epoch and the offered blocker/action must also match inside the owning transaction.
         mutated = input.action !== "check";
         admitted.execution?.assert();
+        if (input.action === "enable" && (await host.read(admitted)).enableUnavailable) throw Error(REQUEST_CONTEXT_ENABLE_UNAVAILABLE);
         value = input.action === "check" ? await host.recheck(admitted) : await host.change(input, admitted);
         if (admitted.execution && !admitted.execution.completed) admitted.execution.complete();
       } else value = await host.read(first);
@@ -133,6 +159,9 @@ export function handleRequestContextControlApi(req: IncomingMessage, res: Server
       answer(res, 200, { ...view, canChange: view.canChange && after.verified });
     } catch (error) {
       const code = error instanceof Error ? error.message : "unavailable";
+      if (code === REQUEST_CONTEXT_ENABLE_UNAVAILABLE) {
+        answer(res, 409, { error: code, message: t("request_context_control.enableUnavailable") }); return;
+      }
       const known = ["owner-required", "verification-required", "stale", "unavailable", "invalid-request"].includes(code);
       answer(res, code === "stale" ? 409 : ["owner-required", "verification-required"].includes(code) ? 403 : code === "invalid-request" ? 400 : 503,
         { error: known ? code : "unavailable" });

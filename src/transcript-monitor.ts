@@ -1,3 +1,4 @@
+import { ClaudeTurnBoundaries, type ClaudeTurnBinding } from "./claude-turn-boundaries.js";
 import { parseClaudeRequestObservation } from "./claude-request-observation.js";
 import { claudeTranscriptRecord, claudeTranscriptLongHead } from "./transcript-records.js";
 import { readStartupTailRecords } from "./log-steps.js";
@@ -39,6 +40,7 @@ export class TranscriptMonitor extends EventEmitter {
   private polling = false; // reentry guard for pollIncrement
   private generation = 0;
   private modelResetAt = 0;
+  private readonly claudeTurns = new ClaudeTurnBoundaries();
 
   /**
    * #2834: since when a transcript counts as this run's own (read from its start): when this monitor began, moved to each
@@ -55,11 +57,18 @@ export class TranscriptMonitor extends EventEmitter {
   /** The newest record timestamp read from any transcript (what a replacement's copy of it already was). */
   private seenThrough = 0;
 
+  /**
+   * M-4083: the launch a credential request is proven against, read live (the daemon's current backend launch). Model
+   * observation keeps its own launch; credentials must follow every wake and respawn. Unset: the model launch.
+   */
+  credentialLaunch?: () => ClaudeModelLaunch | undefined;
+
   constructor(
     private instanceDir: string,
     private logger: Logger,
     private source: TranscriptSource | null = null,
     private modelLaunch?: () => ClaudeModelLaunch | undefined,
+    private requestContextTurnEvents = false,
   ) {
     super();
     this.attachBoundary = Date.now();
@@ -98,6 +107,19 @@ export class TranscriptMonitor extends EventEmitter {
 
   /** #1218: the transcript followed now — the source's, or claude-code's own — for the Log tab's on-demand read. */
   currentPath(): string | null { return this.source ? this.source.currentPath?.() ?? null : this.transcriptPath; }
+
+  pinnedCodexThread(): string | null { return this.source?.pinnedCodexThread?.() ?? null; }
+
+  observeCodexPaneThread(id: string): void {
+    const previous = this.pinnedCodexThread();
+    if (!previous || previous === id || !this.source?.forCodexPaneThread) return;
+    // An old read can still be awaiting I/O. Its source and cursor stay isolated,
+    // and both poll and checkpoint discard its result on the generation check.
+    this.generation++;
+    this.source = this.source.forCodexPaneThread(id);
+    this.emit("reset");
+    this.emit("workspace_reset");
+  }
 
   async resolveTranscriptPath(): Promise<string | null> {
     const statusFile = join(this.instanceDir, "statusline.json");
@@ -226,6 +248,7 @@ export class TranscriptMonitor extends EventEmitter {
     const current = await this.resolveTranscriptPath();
     if (generation !== this.generation) return;
     if (current && current !== this.transcriptPath) {
+      this.resetClaudeTurns();
       const replacedKnownTranscript = this.transcriptPath !== null;
       const fromStart = !replacedKnownTranscript && this.createdThisRun(current);
       let initialOffset = 0;
@@ -264,7 +287,7 @@ export class TranscriptMonitor extends EventEmitter {
               let line = typeof item.record === "string" ? item.record : null;
               if (line === null && typeof item.record !== "string") line = await readWholeLine(current, item.at, item.record.bytes);
               if (generation !== this.generation || this.transcriptPath !== current) return;
-              if (line !== null) { try { this.processModelEntry(JSON.parse(line)); } catch { /* Malformed record. */ } }
+              if (line !== null) { try { const entry = JSON.parse(line); this.processModelEntry(entry); this.processClaudeTurnEntry(entry); } catch { /* Malformed record. */ } }
             }
           }
 
@@ -294,7 +317,11 @@ export class TranscriptMonitor extends EventEmitter {
         this.byteOffset = read.newOffset;
         // An assistant line over the line limit (a long reply, a Write of a big file) is read whole (bounded):
         // its text and tool calls matter. A long tool result is known by its head.
-        const resolved = await resolveLongLines(this.transcriptPath, read, this.pendingLong, isClaudeAssistantHead);
+        // C also needs the complete admitted user image to join its native terminal record. Keep the
+        // existing whole-line byte bound, and leave legacy launches' long-tool-result behaviour alone.
+        const resolved = await resolveLongLines(this.transcriptPath, read, this.pendingLong, head =>
+          isClaudeAssistantHead(head) || this.requestContextTurnEvents &&
+          (head.includes('"type":"user"') || /"message":\{[^{}]{0,400}?"role":"user"/.test(head)));
         if (generation !== this.generation) return;
         this.pendingLong = resolved.pending;
         for (const record of resolved.records) {
@@ -342,21 +369,54 @@ export class TranscriptMonitor extends EventEmitter {
     // M-3791: private same-turn draft evidence; history is never a new answer.
     if (!history && Number.isFinite(at)) this.emit("reply_draft_record", entry);
     this.processModelEntry(entry);
-    if(!history)this.processCredentialEntry(entry);
+    if(!history) { this.processCredentialEntry(entry); this.processClaudeTurnEntry(entry); }
     claudeTranscriptRecord(entry, (...event) => {
       // A copied record with no timestamp cannot prove that its file activity belongs to this launch.
       if (event[0] === "workspace_follow" && this.historyBefore > 0 && !Number.isFinite(at)) return;
       // Claude's alarm records (its status notes, its failed API calls) read from a start: history is not told again.
-      if (history && (event[0] === "system_informational" || event[0] === "api_error" || event[0] === "workspace_follow")) {
+      if (history && (event[0] === "system_informational" || event[0] === "api_error" || event[0] === "claude_session_refused" || event[0] === "workspace_follow")) {
         this.logger.debug({ at: entry.timestamp, event: event[0] }, "Transcript history: an old alarm record is not told again");
         return;
+      }
+      if (event[0] === "claude_session_refused") {
+        const binding = this.claudeTurnBinding();
+        if (!binding || binding.sessionId !== event[1] || event[2] < binding.startedAt ||
+            event[2] <= this.modelResetAt || event[2] > Date.now() + HISTORY_SKEW_MS) return;
       }
       this.emit(event[0], ...event.slice(1));
     });
   }
 
+  private resetClaudeTurns(): void {
+    if (!this.requestContextTurnEvents) return;
+    const events = this.claudeTurns.reset();
+    if (events.length) this.emit("turns", events);
+  }
+  private claudeTurnBinding(): ClaudeTurnBinding | null {
+    const launch = this.modelLaunch?.();
+    if (!launch || !this.transcriptPath) return null;
+    try {
+      const path = join(this.instanceDir, "statusline.json");
+      if (statSync(path).size > 65536) return null;
+      const hook = JSON.parse(readFileSync(path, "utf8"));
+      if (hook._agendLaunchId !== launch.id || typeof hook.session_id !== "string"
+        || typeof hook.transcript_path !== "string" || hook.transcript_path !== this.transcriptPath
+        || basename(hook.transcript_path) !== `${hook.session_id}.jsonl` || /[\\/]subagents[\\/]/.test(hook.transcript_path)) return null;
+      return { launchId: launch.id, startedAt: launch.startedAt, sessionId: hook.session_id, transcriptPath: hook.transcript_path };
+    } catch { return null; }
+  }
+  private processClaudeTurnEntry(entry: unknown): void {
+    if (!this.requestContextTurnEvents) return;
+    const binding = this.claudeTurnBinding();
+    if (!binding) { this.resetClaudeTurns(); return; }
+    const at = typeof (entry as { timestamp?: unknown })?.timestamp === "string" ? Date.parse((entry as { timestamp: string }).timestamp) : NaN;
+    if (Number.isFinite(at) && at <= this.modelResetAt) return;
+    const events = this.claudeTurns.observe(entry, binding, Date.now());
+    if (events.length) this.emit("turns", events);
+  }
+
   private processCredentialEntry(entry:any):void {
-    const record=parseClaudeRequestObservation(entry),launch=this.modelLaunch?.();
+    const record=parseClaudeRequestObservation(entry),launch=(this.credentialLaunch??this.modelLaunch)?.();
     if(!record||!launch||record.at<launch.startedAt||record.at<=this.modelResetAt||record.at>Date.now())return;
     try{
       const path=join(this.instanceDir,"statusline.json");if(statSync(path).size>65536)return;
@@ -391,6 +451,7 @@ export class TranscriptMonitor extends EventEmitter {
   async initialize(): Promise<void> { await this.source?.initialize?.(); }
 
   stop(): void {
+    this.resetClaudeTurns();
     this.generation++;
     this.emit("workspace_reset");
     if (this.pollTimer) {
@@ -426,6 +487,7 @@ export class TranscriptMonitor extends EventEmitter {
   }
 
   resetOffset(): void {
+    this.resetClaudeTurns();
     this.generation++;
     this.modelResetAt = Date.now();
     this.attachBoundary = Date.now();

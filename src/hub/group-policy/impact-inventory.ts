@@ -50,7 +50,7 @@ export function createHubGroupImpactInventory(options: {
       const { resource } = parseStoredHubGroupResource(parseStrictJson(row.body), row.source);
       if (resource.kind === "asker") addResource(resource);
     }
-    const grants: unknown[] = [], teamObservations: unknown[] = [], groupSubjects = new Map<string, PersonKey>(), at = now();
+    const grants: unknown[] = [], teamObservations: unknown[] = [], groupSubjects = new Map<string, PersonKey & { includeNested?: boolean }>(), at = now();
     const allowedTeams = new Map<string, ReturnType<typeof hubTeamReader.read>>(), teamMembers = new Set<string>();
     for (const policy of policies) for (const row of readAllowedListTeams(db, policy).snapshots) allowedTeams.set(row.id, row.team);
     for (const [id, team] of [...allowedTeams].sort(([a], [b]) => a.localeCompare(b))) {
@@ -77,7 +77,9 @@ export function createHubGroupImpactInventory(options: {
           || !inventory.current({ kind: "exposure", id: exposure.id, revision: exposure.revision })) continue;
         const group = validated(person, grant.subject.group);
         if (group.realm !== administrator.realm) throw new HubGroupPolicyError("unavailable");
-        groupSubjects.set(personKeyString(group), group); grants.push(grant); continue;
+        groupSubjects.set(JSON.stringify([personKeyString(group), !!grant.subject.includeNested]),
+          { ...group, ...(grant.subject.includeNested ? { includeNested: true } : {}) });
+        grants.push(grant); continue;
       }
       const subject = validated(person, grant.subject.person);
       if (!["published", "paused"].includes(currentExposure.state) || !inventory.current({ kind: "exposure", id: exposure.id, revision: exposure.revision })
@@ -97,6 +99,7 @@ export function createHubGroupImpactInventory(options: {
       const id = personKeyString(p.key); return [id, [...allowedTeams].filter(([, team]) => team?.members.includes(id)).map(([teamId]) => teamId)];
     }));
     return { people: persons, resources: entries, ordinaryFingerprint, teamMemberships,
+      nestedAskGroupIds: groups.filter(group => group.includeNested).map(group => group.objectId),
       ...(allowedTeams.size ? { teamMembers: teamMembers.size } : {}),
       fingerprint: digest({ ordinaryFingerprint, lifecycle: entries.map(e => [e.resource, e.lifecycle]) }) };
   } };

@@ -88,7 +88,7 @@ describe("compact fire-and-queue acks", () => {
   });
   it("broadcast exposes actual delivery ids and partial failures, never an operation id disguised as a delivery", async () => {
     const ctx = context(); ctx.admitDurableDelivery.mockImplementation((input: any) => { if (input.targetInstance === "target2") throw Error("owned admission failure"); return { deliveryId: "delivery-target", state: "queued", duplicate: false }; });
-    expect((await call("broadcast", ctx, { targets: ["target", "target2"], message: "body" })).result).toEqual({ sent: 1, queued: true, delivery_ids: ["delivery-target"], failed: ["target2"] });
+    expect((await call("broadcast", ctx, { targets: ["target", "target2"], message: "body" })).result).toEqual({ sent: 1, queued: true, to: "targets", recipients: 2, delivery_ids: ["delivery-target"], failed: ["target2"] });
     const full = (await call("broadcast", ctx, { targets: ["target"], message: "body", detail: true })).result;
     expect(full).toMatchObject({ sent_to: ["target"], failed: [], count: 1, queued: true, operation_id: "op-1", durable: true, delivery_state: "queued" });
   });

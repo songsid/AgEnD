@@ -1,5 +1,8 @@
+import {cacheRetainedUnavailable} from "./update-retained.js";
+import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
 import {RequestContextController,type RequestContextBlocker} from "./request-context-controller.js";
+import {REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS,REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS,type RequestContextAgentAction,type RequestContextBusyReason} from "./request-context-control-api.js";
 import {captureRequestContextEnableOffer} from "./request-context-enable-offer.js";
 import {acquireRequestContextActivationLease,requestContextUpdateSettled} from "./request-context-update-guard.js";
 import {installPrefixOf} from "./home-update-lock.js";
@@ -19,6 +22,7 @@ import type { RequestContextV1 } from "./request-context-protocol.js";
 import { markRetainedHumanControl, retainedHumanControl } from "./retained-human-control.js";
 import type { RequestContextLaunchIdle, RequestContextLaunchRetirement } from "./request-context-retirement.js";
 import { requestContextDigest } from "./request-context-store.js";
+import { RETIRABLE_LEGACY_DISPOSITIONS } from "./request-context-migration.js";
 import { RequestContextBoot, readRequestContextBootState } from "./request-context-boot.js";
 import type {RequestContextControlHost,RequestContextControlPrincipal} from "./request-context-control-api.js";
 import {RequestContextPreparedWork} from "./request-context-work.js";
@@ -140,6 +144,7 @@ import type { CpuProfile } from "./cpu-profile.js";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync, statSync, accessSync, realpathSync, lstatSync, constants as fsConstants, type Dirent, openSync, closeSync, fsyncSync } from "node:fs";
 import { HubContactWindows } from "./hub-contact-windows.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { POLICY_NOTICE_PREFIX, SharingPolicyAttention, type PolicyOffer } from "./hub-sharing-policy-attention.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
@@ -214,6 +219,7 @@ import { OutboxOpenError } from "./outbox-open-error.js";
 import { AdapterWorld } from "./adapter-world.js";
 import { CostGuard, formatCents } from "./cost-guard.js";
 import { startEventLoopWatch, type EventLoopWatch } from "./event-loop-watch.js";
+import { installSqliteSyncTrace, SQLITE_SYNC_TRACE_ENV } from "./sqlite-sync-trace.js";
 import { TmuxManager } from "./tmux-manager.js";
 import { AccessManager } from "./channel/access-manager.js";
 import { IpcClient, type InstanceClient } from "./channel/ipc-bridge.js";
@@ -236,10 +242,10 @@ import { createLogger, rotateLogIfNeeded, type Logger } from "./logger.js";
 import { processAttachments } from "./channel/attachment-handler.js";
 import { routeToolCall } from "./channel/tool-router.js";
 import { Scheduler } from "./scheduler/index.js";
-import { boardActivity, boardCardLimit, boardCommentWakesOn, boardLeader, boardProgressWakesOn, boardToolAction } from "./task-board-tool.js";
-import { TaskBoardWaker } from "./task-board-waker.js";
+import { boardActivity, boardCardLimit, boardCommentWakesOn, boardLeader, boardPersonConfirmsMain, boardPersonNewsOn, boardProgressWakesOn, boardToolAction } from "./task-board-tool.js";
+import { TaskBoardWaker, cardsOfKey } from "./task-board-waker.js";
 import { DispatcherLiveness, LIVENESS_STARTUP_GRACE_MS, livenessSettings, questionNotices, turnQuestion, type AssigneeFacts, type LivenessCard } from "./dispatcher-liveness.js";
-import { TaskBoardError, waitsForPerson, wrapUpGap, type Actor, type Wake } from "./scheduler/task-board.js";
+import { TaskBoardError, waitsForPerson, wrapUpGap, type Actor, type PersonNews, type Wake } from "./scheduler/task-board.js";
 import type { SchedulerDb } from "./scheduler/db.js";
 import type { Schedule, ScheduleRetry, ScheduleRetryDrop, SchedulerConfig } from "./scheduler/index.js";
 import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./scheduler/retry-label.js";
@@ -267,9 +273,10 @@ import {
 import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
 import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from "./outbound-handlers.js";
+import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
-import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem } from "./delivery-outbox.js";
+import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
 
 // The target Daemon can legitimately wait 30 minutes for a busy pane before
 // deciding to defer before submission. This is an alert threshold only: the
@@ -347,7 +354,7 @@ import { windowsCliEnabled, closeWindowsBridge, retireWindowsBridgeForRequestCon
 import { nativeCliVersionState } from "./runtime-pane-native.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled, setConfiguredRuntimeSwitches, maxAgentsPerMachine } from "./runtime-switches.js";
 import { RuntimeInstallService } from "./runtime-install.js";
-import { RUNTIME_CREDENTIAL_CAPABILITY, validCredentialProfileName } from "./runtime-credential-profiles.js";
+import { RUNTIME_CREDENTIAL_CAPABILITY, isCredentialProfileCli, validCredentialProfileName } from "./runtime-credential-profiles.js";
 import { RuntimeCoordinator } from "./runtime-coordinator.js";
 import { runtimeUpdateAttention } from "./runtime-update-attention.js";
 import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
@@ -424,7 +431,7 @@ import { QuiescenceBarrier, stripHumanReceipt, UPDATE_HANDBACK_COPY_KIND, UPDATE
 import { readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord } from "./update-journal.js";
 import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
-import { preflightAllows } from "./update-readiness.js";
+import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -564,6 +571,10 @@ interface ReconcileOutcome {
 
 /** A self-restart is a whole service restart; 120s is the apply budget, not this. */
 const SELF_RESTART_DEADLINE_MS = 300_000;
+/** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
+const FRESH_UPDATE_OFFER_WAIT_MS = 10_000;
+/** M-4041: how long a run's re-check holds new update-card posts if the run never starts. */
+const UPDATE_RUN_CARD_HOLD_MS = 30_000;
 
 import {
   APPLY_FLEET_TARGET,
@@ -948,6 +959,8 @@ export interface ModelCatalog {
  * a bounded per-prompt timeout, consumed exactly once.
  */
 interface NonceButtonEntry {
+  policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
+  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<void>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
   /** M-3680: the held contact request a General card decides (CONTACT_TICKET_PREFIX). */
   contactTicketId?: string;
@@ -1179,11 +1192,50 @@ const KIRO_MIGRATE_CALLBACK_PREFIX = "kiro-migrate:";
 const HUB_UPDATE_CALLBACK_PREFIX = "hub-update:";
 /** M-3770 1.5: the update card in General's chat ("update-card:" + 32 hex + ":" + its answer). */
 const UPDATE_CARD_CALLBACK_PREFIX = "update-card:";
+/** M-3967: 立即更新's one question on the chat card ("update-now:" + 32 hex + ":go" / ":keep" = 48 bytes). */
+const UPDATE_NOW_CALLBACK_PREFIX = "update-now:";
 /** M-3770 1.5: where the chat card's message is (one per fleet), so later states edit it in place across a restart. */
 const UPDATE_CHAT_CARD_FILE = "update-chat-card.json";
 /** The chat card's buttons live a week (Not now's own length); a newer card replaces them sooner. */
 const UPDATE_CHAT_CARD_MS = 7 * 24 * 60 * 60_000;
-interface UpdateChatCardRecord { version: string; state: string; nonce: string | null; messageId: string; chatId: string; threadId?: string; adapterId: string; at: number }
+/**
+ * M-3864 R2: the chat card's Tonight: 22:00 in the fleet's zone (`defaults.scheduler.default_timezone`, else the machine's),
+ * the next one when today's is under 30 min away. Before, 22:00 on the machine's clock: on a UTC server for a Taipei fleet
+ * that was 06:00 the next morning.
+ */
+export function updateTonightAt(now: number, tz: string): number {
+  let day: string;
+  try { day = new Date(now).toLocaleString("sv-SE", { timeZone: tz, hour12: false }).slice(0, 10); }
+  catch { tz = "UTC"; day = new Date(now).toISOString().slice(0, 10); }
+  // Prism #4585: the zone's offset AT the candidate instant (twice, so it settles across a DST change that day), never
+  // the offset at the wall clock read as UTC, which can sit on the other side of the change.
+  const offsetAt = (ms: number) => Date.parse(new Date(ms).toLocaleString("sv-SE", { timeZone: tz, hour12: false }).replace(" ", "T") + "Z") - Math.floor(ms / 1000) * 1000;
+  const at = (date: string) => { const wall = Date.parse(`${date}T22:00:00Z`); const first = wall - offsetAt(wall); return wall - offsetAt(first); };
+  const today = at(day);
+  return today - now >= 30 * 60_000 ? today : at(new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10));
+}
+/** `actions`: the buttons it was posted with (M-3864 R1; absent on an older record: all three). `refused`: its last press was refused, and its text says why. */
+interface UpdateChatCardRecord { version: string; state: string; nonce: string | null; messageId: string; chatId: string; threadId?: string; adapterId: string; at: number; actions?: string; refused?: boolean;
+  /** Prism #4584 (2): the reason it named for not updating here, if any: a different reason posts it again. */
+  blocking?: string;
+  /** M-4120 (Prism #4769 2): the text it was posted with: a typed /update keeps the card only while this is still its text. */
+  text?: string }
+type UpdateChatCardAction = "now" | "when-idle" | "tonight" | "not-now" | "cancel";
+/** M-3967: an offer's buttons, as on the web's card (立即更新 first). */
+const UPDATE_CHAT_CARD_ALL: readonly UpdateChatCardAction[] = ["now", "when-idle", "tonight", "not-now"];
+/** A record from before M-3864 R1 names no buttons: it was posted with these three. */
+const UPDATE_CHAT_CARD_LEGACY_ACTIONS = "when-idle,tonight,not-now";
+const UPDATE_CHAT_CARD_LABEL: Readonly<Record<UpdateChatCardAction, string>> = {
+  now: "update.chatcard.now", "when-idle": "update.chatcard.when_idle", tonight: "update.chatcard.tonight", "not-now": "update.chatcard.not_now", cancel: "update.chatcard.cancel",
+};
+/** M-3967: where a typed `/update` posts the card (the chat it was typed in); a Discord slash answers through its own reply. */
+interface UpdateChatCardHere { adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string; respondButtons?: (text: string, choices: Choice[]) => Promise<string | undefined>;
+  /**
+   * M-4120 (Prism #4769 1): the platform said this message (the card here) is gone: post the card again even if its record
+   * is current. Bound to that message: checked under the sync lock against the record, so a proof about an older card
+   * never replaces a newer live one (Prism #4769 r2).
+   */
+  replaceGone?: string }
 const HUB_SHARING_CALLBACK_PREFIX = "hub-share:";
 /** M-3680: a held contact request's card in General ("contact-ticket:" + 32 hex + ":approve" = 55 bytes, under Telegram's 64). */
 const CONTACT_TICKET_PREFIX = "contact-ticket:";
@@ -1208,7 +1260,7 @@ const KIRO_MIGRATE_TIMEOUT_MS = 10 * 60_000;
  */
 const WEB_MIRRORED_PROMPT_PREFIXES: ReadonlySet<string> = new Set([
   HANG_CALLBACK_PREFIX, EXIT_RESTART_CALLBACK_PREFIX, OOM_RETRY_CALLBACK_PREFIX, INTERACTIVE_ASSIST_CALLBACK_PREFIX,
-  REMOTE_CARD_CALLBACK_PREFIX,
+  REMOTE_CARD_CALLBACK_PREFIX, "hub-policy:",
 ]);
 /**
  * Where a reply goes on a fleet with no chat platform (web track C4): it is "sent" by being shown in the
@@ -1738,8 +1790,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for(const row of rows){
         if(!current()||!fence.current()||!durableDrained()||!row.idle.current())throw failed(row.name);
         execution?.assert();row.stopped=true;
-        let stopped=false;const stop=async()=>{stopped=await this.lifecycle.stopIfCurrent(row.name,row.daemon);};
-        if(execution)await execution.stopTarget(row.name,stop);else await stop();
+        let stopped=false;
+        if(execution)await execution.stopTarget(row.name,async advance=>{stopped=await this.lifecycle.stopIfCurrent(row.name,row.daemon,advance);});
+        else stopped=await this.lifecycle.stopIfCurrent(row.name,row.daemon);
         if(!stopped)throw failed(row.name);
         if(!current()||!await row.retirement.retired()||!current())throw failed(row.name);
       }
@@ -2640,7 +2693,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           if (!isWindowsInstance(this.fleetConfig?.instances[target])) return { result: null, error: "Native panes can only read Windows runtime model inventories" };
           return { result: await this.listModelCatalog({ instanceName: target }) };
         }
-        const ops: Record<string, string> = { hub_set_intro:"hub-set-intro",hub_room_list:"hub-room-list",hub_room_post:"hub-room-post",hub_room_history:"hub-room-history",hub_room_members:"hub-room-members",hub_people_search:"hub-people-search",list_instances: "list", describe_instance: "describe", task: "task", send_to_instance: "send",
+        const ops: Record<string, string> = { hub_policy:"hub-policy",hub_offer_policy:"hub-offer-policy",hub_set_intro:"hub-set-intro",hub_room_list:"hub-room-list",hub_room_post:"hub-room-post",hub_room_history:"hub-room-history",hub_room_members:"hub-room-members",hub_people_search:"hub-people-search",list_instances: "list", describe_instance: "describe", task: "task", send_to_instance: "send",
           delegate_task: "delegate", request_information: "ask", report_result: "report", delivery_status: "delivery-status" };
         const { nativeAgentAdmissionContext } = await import("./native-agent-admission.js");
         const { dispatchAgentOperation } = await import("./agent-endpoint.js");
@@ -2677,7 +2730,109 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** S3c (S-55): the member's exposure API, attached by S5's member composition (null: no Hub member here). */
   private hubMemberExposureApi: import("./hub/member/exposure-api.js").HubMemberExposureApi | null = null;
   hubMemberExposures(): import("./hub/member/exposure-api.js").HubMemberExposureApi | null { return this.hubMemberExposureApi; }
-  attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void { this.hubMemberExposureApi = api; }
+  attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void {
+    this.hubMemberExposureApi = api;
+    this.hubPolicyAttentionOf()?.reconcile();
+  }
+
+  /**
+   * M-4097 P3 (S-284): while a shared agent's first Hub questions wait for a sharing policy — one notice to the agent per
+   * hold (never the question or the asker), a reminder under an offer that waited 30 minutes, and a Needs-you item per
+   * hold. Reconciled when the exposure API mounts and on every Hub attention poke (P1 pokes after a committed hold change).
+   */
+  private hubPolicyAttention: SharingPolicyAttention | null = null;
+  private hubPolicyReminded: Set<string> | null = null;
+  private hubPolicyRemindedFile(): string { return join(this.dataDir, "hub-policy-reminded.json"); }
+  private hubPolicyAttentionOf(): SharingPolicyAttention | null {
+    if (this.shuttingDown) return null;
+    if (this.hubPolicyAttention) return this.hubPolicyAttention;
+    const reminded = (): Set<string> => {
+      if (this.hubPolicyReminded) return this.hubPolicyReminded;
+      let list: unknown = [];
+      try { list = JSON.parse(readFileSync(this.hubPolicyRemindedFile(), "utf8")); } catch { list = []; }
+      return (this.hubPolicyReminded = new Set(Array.isArray(list) ? list.filter((n): n is string => typeof n === "string").slice(-256) : []));
+    };
+    this.hubPolicyAttention = new SharingPolicyAttention({
+      // No mounted Hub runtime (or one without holds) cannot say that no question is held: nothing ends then.
+      holds: () => { const api = this.hubMemberExposureApi; return api?.sharingPolicyHolds ? api.sharingPolicyHolds() : null; },
+      isRoom: agent => !this.fleetConfig?.instances[agent] && this.classicChannels?.getChannelIdByInstance(agent) !== undefined,
+      cannotOffer: agent => { const cfg = this.fleetConfig?.instances[agent]; return !!cfg && !mayUseTool(resolveToolSet(cfg, agent), "hub_offer_policy"); },
+      unavailable: agent => {
+        const status = this.getInstanceStatus(agent);
+        if (status === "crashed" || status === "stopped") return true;
+        if (status !== "paused") return false;
+        // An idle pause wakes for the notice; a sign-in pause does not (wake-coordinator), so the owner chooses here.
+        const reason = readPauseReason(this.getInstanceDir(agent));
+        return reason === "auth" || reason === "stale_auth";
+      },
+      offerFor: agent => this.hubPolicyOfferFor(agent),
+      fallbackFor: agent => this.hubPolicyFallbackFor(agent),
+      admitNotice: (agent, key, text) => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.admitSystemNotice(agent, key, text);
+      },
+      withdrawStale: open => {
+        this.ensureDeliveryOutbox();
+        const outbox = this.deliveryOutbox;
+        if (!outbox?.isOpen) throw Error("The delivery outbox is not open");
+        outbox.withdrawWaitingNotices(POLICY_NOTICE_PREFIX, sourceKey => !open.has(sourceKey), "The Hub question is no longer held");
+      },
+      remind: (agent, offer, count) => this.postHubPolicyReminder(agent, offer, count),
+      now: () => Date.now(),
+      wasReminded: nonce => reminded().has(nonce),
+      markReminded: nonce => {
+        const set = reminded();
+        set.add(nonce);
+        while (set.size > 256) set.delete(set.values().next().value as string);
+        try { atomicWriteFileSync(this.hubPolicyRemindedFile(), JSON.stringify([...set]), { mode: 0o600 }); }
+        catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not record a Hub policy reminder"); }
+      },
+      setTimer: (fn, ms) => { const timer = setTimeout(fn, ms); timer.unref?.(); return timer; },
+      clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      poke: () => this.needsYou?.poke(),
+      log: (message, err) => this.logger.warn({ err: (err as Error | undefined)?.message }, message),
+    });
+    return this.hubPolicyAttention;
+  }
+
+  /** The Needs-you input: one per open hold, with P2's choices when the owner chooses there. */
+  hubPolicyHolds(): import("./needs-you.js").HubPolicyHoldInput[] {
+    return (this.hubPolicyAttention?.items() ?? []).map(item => ({
+      agent: item.agent, holdId: item.holdId, since: item.since, expiresAt: item.expiresAt, count: item.count,
+      ...(item.fallback ? { fallback: { id: item.fallback.id, choices: item.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } } : {}),
+    }));
+  }
+
+  /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string }> {
+    try { this.saveHubPolicyFallback(agent, id, level, actor); }
+    catch (err) {
+      const code = (err as Error)?.message;
+      if (code === "verification-required" || code === "forbidden") return { status: 403, code };
+      if (code === "not-found") return { status: 404, code };
+      if (code === "conflict") return { status: 409, code };
+      this.logger.warn({ err: code, agent }, "Saving a Hub sharing policy from Needs you failed");
+      return { status: 503, code: "unavailable" };
+    }
+    this.hubPolicyAttention?.reconcile();
+    return { status: 200, code: "saved" };
+  }
+
+  /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
+  private async postHubPolicyReminder(agent: string, offer: PolicyOffer, count: number): Promise<"sent" | "unavailable"> {
+    const text = count === 1 ? t("hubPolicy.reminder_one") : t("hubPolicy.reminder", count);
+    // The reminder goes where the offer is: the web chat only for an offer posted there (a web-only Fleet).
+    if (offer.adapterId === "web") {
+      this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
+      return "sent";
+    }
+    const adapter = this.adapters.get(offer.adapterId);
+    if (!adapter) return "unavailable";
+    await adapter.sendText(offer.chatId, text, { ...(offer.threadId ? { threadId: offer.threadId } : {}), replyTo: offer.messageId });
+    return "sent";
+  }
   /** M-2687: local host-session setup; controller creation stays lazy while the Hub is off. */
   private hubSetupController: import("./hub/init/web.js").HubWebInitializer | null = null;
   private hubSetupInit: Promise<import("./hub/init/web.js").HubWebInitializer> | null = null;
@@ -2909,6 +3064,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private updateChatCardVersion = new Map<string, string>();
   /** #4485 review 2: an answer that came while its card was still being posted (the post records it when it returns). */
   private updateChatCardAnswered = new Map<string, string>();
+  /** Prism #4584 (1): a press refused while its card was still being posted (the post records it, so it isn't relabelled expired). */
+  private updateChatCardRefused = new Set<string>();
+  /** M-3967: 立即更新's question is open (its nonce): the card is not posted again until it is answered. */
+  private updateChatCardConfirming: string | null = null;
   private updateChatCardTimer: ReturnType<typeof setInterval> | null = null;
   private readUpdateChatCard(): UpdateChatCardRecord | null {
     try { const r = JSON.parse(readFileSync(join(this.dataDir, UPDATE_CHAT_CARD_FILE), "utf8")); return r && typeof r.messageId === "string" ? r as UpdateChatCardRecord : null; }
@@ -2922,22 +3081,53 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private updateChatCardText(view: UpdateCardView | null, current: string | null): string {
     if (view && view.state === "offered") {
       // M-3770 1.2's cached pre-flight, when this build has it (#4483): the second sentence only where it is true.
-      const pre = (this as unknown as { updatePreflight?: { checks: Array<{ id: string; ok: boolean }> } | null }).updatePreflight;
+      const pre = this.updatePreflight;
+      // M-3864 R1: a machine where even an admin's press can't start it says why, as the web does (its card offers Not now only).
+      const blocking = pre ? preflightBlocking(pre) : null;
+      if (blocking) return `${t("update.chatcard.offer", view.version)}\n${t("update.chatcard.cant", preflightWords(blocking, (key, ...args) => t(key, ...args)))}`;
       const p3 = pre?.checks.find(c => c.id === "P3");
       // The leader's copy pass (S-237): a title and one line, as on the web.
       const line = !p3 ? t("update.chatcard.continues") : p3.ok ? t("update.chatcard.back", current ?? "?") : t("update.chatcard.noWayBack");
       return `${t("update.chatcard.offer", view.version)}\n${line}`;
     }
     // The card's own short lines, as on the web (the leader's copy pass); anything else in /update's words.
-    const at = (ms?: number) => { if (!ms) return ""; const d = new Date(ms), p2 = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
-    if (view?.state === "waiting-idle") return t("update.chatcard.state_waiting", view.version);
+    // M-3864 R2: the fleet's zone with its offset, as schedules say times (the web shows the person's own zone).
+    const at = (ms?: number) => (ms ? formatFleetTime(ms, this.usageZone()) : "");
+    if (view?.state === "waiting-idle") {
+      // M-3967: who it waits for, as the web's card names them.
+      const waiting = t("update.chatcard.state_waiting", view.version);
+      return view.waitingFor?.length ? `${waiting}\n${t("update.chatcard.waiting_for", this.updateChatCardNames(view.waitingFor))}` : waiting;
+    }
     if (view?.state === "scheduled") return t("update.chatcard.state_scheduled", view.version, at(view.scheduledAt));
     if (view?.state === "not-now") return t("update.chatcard.state_not_now", view.version, at(view.notNowUntil));
     if (view?.state === "updating") return t("update.chatcard.state_updating", view.version);
     if (view?.state === "done") return t("update.chatcard.state_done", view.version);
     if (view?.state === "failed") return t("update.chatcard.state_failed", view.version, current ?? "?");
-    const reply = updateOfferReply(view, current, !!resolveUpdates(this.fleetConfig?.updates).pin);
+    const reply = updateOfferReply(view, current, !!resolveUpdates(this.fleetConfig?.updates).pin, this.usageZone());
     return t(reply.key, ...reply.args);
+  }
+  /**
+   * M-3864 R1: the buttons General's card offers on this machine, by the same rule the web's card and the server use: an
+   * admin's press (Update when idle) needs pressHere, a picked time (Tonight) a machine that updates itself. No pre-flight
+   * result yet: all three (the launch decides, as on the web).
+   */
+  private updateChatCardActions(state = "offered", pre: UpdatePreflight | null = this.updatePreflight): UpdateChatCardAction[] {
+    // M-3967: a wait or a picked time keeps 立即更新 (an admin's press) and 取消, as the web's card does.
+    if (state === "waiting-idle" || state === "scheduled") return !pre || preflightAllows(pre, "press") ? ["now", "cancel"] : ["cancel"];
+    if (state !== "offered") return [];
+    if (!pre) return [...UPDATE_CHAT_CARD_ALL];
+    return UPDATE_CHAT_CARD_ALL.filter(a => a === "not-now" || preflightAllows(pre, a === "tonight" ? "unattended" : "press"));
+  }
+  /** Two names, then how many more (the web's namesShown). */
+  private updateChatCardNames(names: string[]): string {
+    const list = names.filter(Boolean), sep = t("update.chatcard.names_sep");
+    return list.length <= 2 ? list.join(sep) : `${list.slice(0, 2).join(sep)}${t("update.chatcard.names_more", list.length - 2)}`;
+  }
+  /** M-3967: where a posted card is, as a place to post its next one; null when its adapter is gone. */
+  private updateChatCardPlaceOf(posted: UpdateChatCardRecord): UpdateChatCardHere | null {
+    const general = this.updateChatCardPlace();
+    const adapter = this.adapters.get(posted.adapterId) ?? this.worlds.get(posted.adapterId)?.adapter ?? (general && general.adapterId === posted.adapterId ? general.adapter : undefined);
+    return adapter && posted.chatId ? { adapter, adapterId: posted.adapterId, chatId: posted.chatId, ...(posted.threadId ? { threadId: posted.threadId } : {}) } : null;
   }
   /** General's chat place for the card, or null (no General, no chat: a web-only fleet's banner says it). */
   private updateChatCardPlace(): { general: string; adapter: ChannelAdapter; adapterId: string; chatId: string; threadId?: string } | null {
@@ -2955,10 +3145,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * newly qualifies (a new version, or back after Not now) is posted with its buttons; every later state edits that same
    * message (its buttons retired: the adapters cannot swap them). Never throws; one at a time.
    */
-  async syncUpdateChatCard(): Promise<void> {
-    // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2).
-    if (this.shuttingDown) return;
-    if (this.updateChatCardBusy) { this.updateChatCardAgain = true; return; }
+  async syncUpdateChatCard(here?: UpdateChatCardHere): Promise<boolean | "kept"> {
+    // A call while one runs is not dropped: the running one syncs again when it is done (#4485 review 2). A typed /update
+    // (`here`) is not queued: its caller answers in words instead.
+    if (this.shuttingDown) return false;
+    // M-4041: a run is being launched; its re-check's offer is not posted (beginUpdateRun syncs when it starts).
+    if (!here && performance.now() < this.updateCardHoldUntil) return false;
+    if (this.updateChatCardBusy) { if (!here) this.updateChatCardAgain = true; return false; }
     this.updateChatCardBusy = true;
     try {
       const view = this.updateOfferView();
@@ -2969,20 +3162,53 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #4485 review 1: an offered card whose buttons are gone (a restart empties the nonce map; they also expire) is not
       // a usable card: it is marked expired and one with live buttons is posted.
       const live = !!posted?.nonce && this.pendingNonceButtons.get(posted.nonce)?.prefix === UPDATE_CARD_CALLBACK_PREFIX;
-      if (view && state === "offered" && view.installable && (!posted || posted.version !== view.version || posted.state !== "offered" || !live)) {
-        const place = this.updateChatCardPlace();
-        if (!place) return;
+      // M-3864 R1: a card whose buttons the machine no longer allows (or newly allows) is posted again with the right ones.
+      // M-3967: a wait and a picked time have buttons too (立即更新 / 取消).
+      const actions = this.updateChatCardActions(state), actionsKey = actions.join(",");
+      // Prism #4584 (2): and the reason it gives for not updating here (another stop keeps Not now only but must say so).
+      const blockingCheck = state === "offered" && this.updatePreflight ? preflightBlocking(this.updatePreflight) : null;
+      const blockingKey = blockingCheck ? preflightWords(blockingCheck, (key, ...args) => t(key, ...args)) : "";
+      const sameActions = (posted?.actions ?? UPDATE_CHAT_CARD_LEGACY_ACTIONS) === actionsKey && (posted?.blocking ?? "") === blockingKey;
+      const confirming = !!this.updateChatCardConfirming && this.pendingNonceButtons.get(this.updateChatCardConfirming)?.prefix === UPDATE_NOW_CALLBACK_PREFIX;
+      // M-4120: a typed /update where the current card already is (General, usually) keeps that card: the same version and
+      // state, its buttons live and the same ones. Posting again there left two cards (the old one saying it moved).
+      // Prism #4769: and the same text (a picked time or the waiting names change it), and not one deleted on the platform:
+      // the gone message must be this record's own card, here (a proof about an older card replaces nothing).
+      const samePlace = !!here && !!posted && posted.adapterId === here.adapterId && posted.chatId === here.chatId && (posted.threadId ?? "") === (here.threadId ?? "");
+      const replacing = samePlace && !!here?.replaceGone && posted!.messageId === here.replaceGone;
+      if (here && !replacing && posted && view && live && sameActions && !confirming && posted.version === view.version && posted.state === state
+        && posted.text === this.updateChatCardText(view, current)
+        && samePlace) return "kept";
+      if (view && view.installable && actions.length > 0 && (here || !confirming)
+        && (here || !posted || posted.version !== view.version || posted.state !== state || !live || !sameActions)) {
+        // M-3967: the same version's next card (a wait's, or the card back after 立即更新's Cancel) goes where the card is
+        // (a typed /update may have moved it); a new version, or one with no known place, goes to General.
+        const place = here ?? (posted && posted.version === view.version ? this.updateChatCardPlaceOf(posted) : null) ?? this.updateChatCardPlace();
+        if (!place) return false;
+        const general = ("general" in place ? place.general : undefined) ?? this.findGeneralInstance() ?? "general";
         if (posted) {
-          const old = posted.state === "offered" && posted.version === view.version && !live ? t("update.chatcard.expired")
-            : posted.version === view.version ? t("update.chatcard.cancelled", posted.version) : t("update.chatcard.replaced", view.version);
-          await this.editUpdateChatCard(posted, old);
+          // What the old message says now. Left alone: a press already edited it to its answer, or a refusal's words.
+          const pressed = posted.nonce === null && posted.state === state && posted.version === view.version;
+          const keepRefusal = posted.refused && posted.version === view.version && !live;
+          const old = here ? t("update.chatcard.moved")
+            : posted.version !== view.version ? t("update.chatcard.replaced", view.version)
+            : posted.state === state ? (!live ? t("update.chatcard.expired") : t("update.chatcard.replaced", view.version))
+            // The same version in another state: a wait cancelled (offered again), or an answer from the web (its words).
+            : state === "offered" ? t("update.chatcard.cancelled", posted.version) : this.updateChatCardText(view, current);
+          if (replacing && posted.nonce) {
+            // Prism #4769 (1): the card was deleted on the platform: nothing to edit (a failed edit posts its words as a
+            // new message); its buttons are retired.
+            const entry = this.pendingNonceButtons.get(posted.nonce);
+            if (entry?.prefix === UPDATE_CARD_CALLBACK_PREFIX) { this.pendingNonceButtons.delete(posted.nonce); this.webPromptGone(entry, old); }
+          } else if (here ? posted.nonce !== null : !pressed && !keepRefusal) await this.editUpdateChatCard(posted, old);
         }
         const version = view.version;
+        const message = this.updateChatCardText(view, current);
         const nonce = await this.postNonceButtonPromptOrThrow({
-          prefix: UPDATE_CARD_CALLBACK_PREFIX, alertType: "tip", instanceName: place.general, adapter: place.adapter, adapterId: place.adapterId,
+          prefix: UPDATE_CARD_CALLBACK_PREFIX, alertType: "tip", instanceName: general, adapter: place.adapter, adapterId: place.adapterId,
           chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}),
-          message: this.updateChatCardText(view, current),
-          choices: [{ action: "when-idle", label: t("update.chatcard.when_idle") }, { action: "tonight", label: t("update.chatcard.tonight") }, { action: "not-now", label: t("update.chatcard.not_now") }],
+          message,
+          choices: actions.map(action => ({ action, label: t(UPDATE_CHAT_CARD_LABEL[action]) })),
           expiredText: t("update.chatcard.expired"),
           timeoutMs: UPDATE_CHAT_CARD_MS,
           // #4485 review 2: the provider's own delivery address, kept per nonce as it is sent — a click may consume the
@@ -2991,10 +3217,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             // #4485 r2: the buttons' version is bound before anything is sent — a click can come before the platform answers.
             const nonceOf = (choices[0]?.id ?? "").slice(UPDATE_CARD_CALLBACK_PREFIX.length, UPDATE_CARD_CALLBACK_PREFIX.length + 32);
             this.updateChatCardVersion.set(nonceOf, version);
-            const shown = this.renderPlaces(place.adapterId, this.updateChatCardText(view, current), place.threadId ? { threadId: place.threadId } : undefined);
-            const sent = await place.adapter.notifyAlert(place.chatId, { type: "tip", instanceName: place.general, message: shown.text, choices }, shown.opts);
-            const id = choices[0]?.id ?? "";
-            this.updateChatCardSent.set(id.slice(UPDATE_CARD_CALLBACK_PREFIX.length, UPDATE_CARD_CALLBACK_PREFIX.length + 32),
+            const shown = this.renderPlaces(place.adapterId, message, place.threadId ? { threadId: place.threadId } : undefined);
+            // M-3967: a Discord slash /update is answered by its own (public) reply, which then carries the card.
+            const respondButtons = "respondButtons" in place ? place.respondButtons : undefined;
+            const sent: PrivateSentMessage = respondButtons
+              ? { chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), messageId: (await respondButtons(shown.text, choices)) ?? "" }
+              : await place.adapter.notifyAlert(place.chatId, { type: "tip", instanceName: general, message: shown.text, choices }, shown.opts);
+            this.updateChatCardSent.set(nonceOf,
               { version, chatId: sent.chatId, ...(sent.threadId !== undefined ? { threadId: sent.threadId } : {}), messageId: String(sent.messageId ?? "") });
             return sent;
           },
@@ -3002,25 +3231,45 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const sent = this.updateChatCardSent.get(nonce);
         const answered = this.updateChatCardAnswered.get(nonce);
         this.updateChatCardAnswered.delete(nonce);
-        this.writeUpdateChatCard({ version, state: answered ?? "offered", nonce: answered ? null : nonce, messageId: sent?.messageId ?? "",
+        const refused = this.updateChatCardRefused.delete(nonce);
+        this.writeUpdateChatCard({ version, state: answered ?? state, nonce: answered || refused ? null : nonce, messageId: sent?.messageId ?? "",
           chatId: sent?.chatId ?? place.chatId, ...((sent?.threadId ?? place.threadId) ? { threadId: sent?.threadId ?? place.threadId } : {}),
-          adapterId: place.adapterId, at: Date.now() });
-        // The card may have moved on while this was being posted (a newer version, an answer on the web): sync again.
+          adapterId: place.adapterId, at: Date.now(), actions: actionsKey, ...(blockingKey ? { blocking: blockingKey } : {}), ...(refused ? { refused: true } : {}), text: message });
+        // The card may have moved on while this was being posted (a newer version, an answer on the web), or a press on it
+        // was refused (the machine changed): sync again.
         const after = this.updateOfferView();
-        if (!answered && (after?.version !== version || (after?.state ?? "none") !== "offered")) this.updateChatCardAgain = true;
-        return;
+        if (refused || !answered && (after?.version !== version || (after?.state ?? "none") !== state)) this.updateChatCardAgain = true;
+        return true;
       }
+      if (here) return false;
       if (posted && posted.state !== state) {
         const text = state === "none" && posted.state !== "done" ? t("update.chatcard.cancelled", posted.version) : this.updateChatCardText(view, current);
         await this.editUpdateChatCard(posted, text);
         this.writeUpdateChatCard(state === "none" ? null : { ...posted, state, nonce: null });
       }
+      return false;
     } catch (err) {
       this.logger.warn({ err: (err as Error).message }, "Update chat card not posted");
+      return false;
     } finally {
       this.updateChatCardBusy = false;
       if (this.updateChatCardAgain && !this.shuttingDown) { this.updateChatCardAgain = false; void this.syncUpdateChatCard(); }
     }
+  }
+  /**
+   * M-3967: a fleet admin's bare `/update` in a chat: a fresh check, then the one update card with its buttons, posted
+   * where it was typed (General's earlier card says so). Null when the card was posted; otherwise the words to reply
+   * with (a state with no buttons — updating, done, pinned, nothing to offer — or a card that could not be posted).
+   */
+  async showUpdateCard(here: UpdateChatCardHere): Promise<string | null | { kept: string }> {
+    await this.refreshUpdateOffer();
+    // A sync in progress (the check above just started one) finishes first: it is short.
+    for (let i = 0; this.updateChatCardBusy && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    const synced = await this.syncUpdateChatCard(here);
+    // M-4120: the card already here is current: no second card; the caller points at it (its message id).
+    if (synced === "kept") return { kept: this.readUpdateChatCard()?.messageId ?? "" };
+    if (synced) return null;
+    return this.describeUpdateOffer();
   }
   /** Edit the posted card: retire its buttons if they are still live (with `text`), else edit its text without buttons. */
   private async editUpdateChatCard(posted: UpdateChatCardRecord, text: string): Promise<void> {
@@ -3042,7 +3291,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * same gate as the Hub's Update now). The answer is the web's (the one card); the message is edited to its new state.
    */
   private async handleUpdateCardCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
-    const claimed = this.consumeNonceCallback(UPDATE_CARD_CALLBACK_PREFIX, /^update-card:([0-9a-f]{32}):(when-idle|tonight|not-now)$/, data, adapterId, adapter,
+    const claimed = this.consumeNonceCallback(UPDATE_CARD_CALLBACK_PREFIX, /^update-card:([0-9a-f]{32}):(now|when-idle|tonight|not-now|cancel)$/, data, adapterId, adapter,
       undefined, userId => this.fleetAdminGate(userId, adapterId) === "ok");
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
@@ -3058,9 +3307,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await this.retireNonceButtons(entry, messageId, shownVersion && before && before.version !== shownVersion ? t("update.chatcard.replaced", before.version) : t("update.chatcard.expired"));
       return true;
     }
-    const tonight = (() => { const d = new Date(); d.setHours(22, 0, 0, 0); if (d.getTime() - Date.now() < 30 * 60_000) d.setDate(d.getDate() + 1); return d.getTime(); })();
-    const body = action === "tonight" ? { action: "pick-time" as const, at: tonight } : { action: action as "when-idle" | "not-now" };
     const by = updateAnswerLabel(data.username ?? "");
+    // M-3967: 立即更新 asks once first (naming who works now), in a message of its own; the card waits for that answer.
+    if (action === "now") return await this.askUpdateNow(entry, nonce, messageId, shownVersion, by);
+    const tonight = updateTonightAt(Date.now(), this.usageZone());
+    const body = action === "tonight" ? { action: "pick-time" as const, at: tonight } : { action: action as "when-idle" | "not-now" | "cancel" };
     let text: string;
     try {
       const r = await this.ensureUpdateCard().answer(`chat-${nonce}`, by, body);
@@ -3068,20 +3319,101 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       let current: string | null = null;
       try { current = this.runningAgendVersion(); } catch { /* unknown */ }
       const why = r.ok ? "" : ("key" in r.body && r.body.key !== "preflight" ? r.body.key : "error" in r.body ? r.body.error : r.body.key);
-      text = r.ok ? t("update.chatcard.by", this.updateChatCardText(view, current), by) : t("update.chatcard.refused", why || String(r.status));
+      // M-3864 R1: the machine's pre-flight refused it: the reason in words (as the web and /update say it), never the key.
+      const preflight = !r.ok && "key" in r.body && r.body.key === "preflight" ? r.body.preflight as UpdatePreflight : null;
+      const refusal = preflight ? preflightRefusal(preflight, action === "tonight" ? "unattended" : "press", (key, ...args) => t(key, ...args)) : null;
+      text = r.ok ? t("update.chatcard.by", this.updateChatCardText(view, current), by) : refusal ?? t("update.chatcard.refused", why || String(r.status));
       const posted = this.readUpdateChatCard();
       const nextState = view?.state ?? "none";
       if (posted && posted.nonce === nonce) {
         // The press carries the message's own id where the post's record has none yet.
-        this.writeUpdateChatCard({ ...posted, state: nextState, nonce: null, messageId: posted.messageId || sent?.messageId || String(messageId ?? "") });
+        this.writeUpdateChatCard({ ...posted, state: nextState, nonce: null, messageId: posted.messageId || sent?.messageId || String(messageId ?? ""), ...(r.ok ? {} : { refused: true }) });
       } else if (r.ok) {
         // The card is still being posted (its record is written when the post returns): it records this answer then.
         this.updateChatCardAnswered.set(nonce, nextState);
+      } else {
+        // Prism #4584 (1): a refusal too, so that post records its text as what the message says (not expired).
+        this.updateChatCardRefused.add(nonce);
       }
     } catch (err) {
       text = t("update.chatcard.refused", (err as Error).message);
     }
     await this.retireNonceButtons(entry, messageId, text);
+    // M-3967: a wait or a picked time is a card of its own (立即更新 / 取消): posted now, not at the next minute's sync.
+    void this.syncUpdateChatCard();
+    return true;
+  }
+  /**
+   * M-3967: 立即更新 on the chat card: the card's buttons go (its words stay, with who asked), and one question is posted
+   * under it, naming the agents at work (the web's Update now question). Its answer is the card's Update now.
+   */
+  private async askUpdateNow(entry: NonceButtonEntry, cardNonce: string, messageId: string | undefined, version: string, by: string): Promise<boolean> {
+    const view = this.updateOfferView();
+    let current: string | null = null;
+    try { current = this.runningAgendVersion(); } catch { /* unknown */ }
+    await this.retireNonceButtons(entry, messageId ?? "", `${this.updateChatCardText(view, current)}\n${t("update.chatcard.now_asked", by)}`);
+    const posted = this.readUpdateChatCard();
+    if (posted && posted.nonce === cardNonce) this.writeUpdateChatCard({ ...posted, nonce: null, messageId: posted.messageId || String(messageId ?? "") });
+    const busy = this.updateBusyNames();
+    const body = busy.length ? t(busy.length === 1 ? "update.chatcard.now_body_one" : "update.chatcard.now_body", busy.length, this.updateChatCardNames(busy)) : t("update.chatcard.now_body_idle");
+    try {
+      const nonce = await this.postNonceButtonPromptOrThrow({
+        prefix: UPDATE_NOW_CALLBACK_PREFIX, alertType: "tip", instanceName: entry.instanceName, adapter: entry.adapter, adapterId: entry.adapterId,
+        chatId: entry.chatId, ...(entry.threadId ? { threadId: entry.threadId } : {}),
+        message: `${t("update.chatcard.now_title", version)}\n${body}`,
+        choices: [{ action: "go", label: t("update.chatcard.now") }, { action: "keep", label: t("update.chatcard.cancel") }],
+        expiredText: t("update.chatcard.expired"),
+        // Bound before it is sent: a press answers for the version it named, never a newer one that came since.
+        deliver: async choices => {
+          this.updateChatCardVersion.set((choices[0]?.id ?? "").slice(UPDATE_NOW_CALLBACK_PREFIX.length, UPDATE_NOW_CALLBACK_PREFIX.length + 32), version);
+          const shown = this.renderPlaces(entry.adapterId, `${t("update.chatcard.now_title", version)}\n${body}`, entry.threadId ? { threadId: entry.threadId } : undefined);
+          return await entry.adapter.notifyAlert(entry.chatId, { type: "tip", instanceName: entry.instanceName, message: shown.text, choices }, shown.opts);
+        },
+      });
+      this.updateChatCardConfirming = nonce;
+    } catch (err) {
+      this.logger.warn({ err: (err as Error).message }, "Update now question not posted");
+      void this.syncUpdateChatCard();
+    }
+    return true;
+  }
+  /** M-3967: the answer to 立即更新's question: the card's Update now (the web's), or the card back as it was. */
+  private async handleUpdateNowCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    const claimed = this.consumeNonceCallback(UPDATE_NOW_CALLBACK_PREFIX, /^update-now:([0-9a-f]{32}):(go|keep)$/, data, adapterId, adapter,
+      undefined, userId => this.fleetAdminGate(userId, adapterId) === "ok");
+    if (claimed === null) return false;
+    if (claimed === "consumed") return true;
+    const { entry, action } = claimed;
+    const nonce = data.callbackData.slice(UPDATE_NOW_CALLBACK_PREFIX.length, UPDATE_NOW_CALLBACK_PREFIX.length + 32);
+    const messageId = entry.messageId ?? data.messageId;
+    if (this.updateChatCardConfirming === nonce) this.updateChatCardConfirming = null;
+    const by = updateAnswerLabel(data.username ?? "");
+    const before = this.updateOfferView();
+    const shownVersion = this.updateChatCardVersion.get(nonce);
+    let text: string;
+    if (action === "keep") text = t("update.chatcard.now_kept");
+    else if (!shownVersion || !before || before.version !== shownVersion) {
+      text = shownVersion && before && before.version !== shownVersion ? t("update.chatcard.replaced", before.version) : t("update.chatcard.expired");
+    } else {
+      try {
+        const r = await this.ensureUpdateCard().answer(`chat-now-${nonce}`, by, { action: "now", confirm: "update-agend" });
+        const view = this.updateOfferView();
+        let current: string | null = null;
+        try { current = this.runningAgendVersion(); } catch { /* unknown */ }
+        const why = r.ok ? "" : ("key" in r.body && r.body.key !== "preflight" ? r.body.key : "error" in r.body ? r.body.error : r.body.key);
+        const preflight = !r.ok && "key" in r.body && r.body.key === "preflight" ? r.body.preflight as UpdatePreflight : null;
+        const refusal = preflight ? preflightRefusal(preflight, "press", (key, ...args) => t(key, ...args)) : null;
+        text = r.ok ? t("update.chatcard.by", this.updateChatCardText(view, current), by) : refusal ?? t("update.chatcard.refused", why || String(r.status));
+        // The card's later states (updating, updated) are told on this message: it is the card now.
+        const posted = this.readUpdateChatCard();
+        if (r.ok && posted) this.writeUpdateChatCard({ ...posted, state: view?.state ?? "none", nonce: null, messageId: String(messageId ?? ""), chatId: entry.chatId,
+          ...(entry.threadId ? { threadId: entry.threadId } : {}), adapterId: entry.adapterId });
+      } catch (err) {
+        text = t("update.chatcard.refused", (err as Error).message);
+      }
+    }
+    await this.retireNonceButtons(entry, String(messageId ?? ""), text);
+    void this.syncUpdateChatCard();
     return true;
   }
 
@@ -3105,14 +3437,33 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         || this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name) || this.hasPendingIdleGatedDelivery(name)
         || this.webChannelEchoTails.has(name)) return false;
       const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
+      // M-3960 (Prism #4634): a wake on its way is busy whatever the status reads; a cold wake clears the pause marker
+      // before its daemon exists, so the status reads stopped for that window.
+      if (this.wakeOnItsWay(name)) return false;
       const process = this.getInstanceStatus(name);
       if (process === "stopped" || process === "crashed") continue;
-      if (process === "paused" && ["stopped", "crashed"].includes(this.daemons.get(name)?.getProcessStatus?.() ?? "unknown")) continue;
+      if (process === "paused" && this.pausedAndAsleep(name)) continue;
       if (process !== "running" || this.getInstanceExecutionState(name) !== "idle") return false;
       if (this.getInstanceInteraction(name)?.phase === "waiting") return false;
     }
     return true;
   }
+  /**
+   * M-3960: a paused instance that is doing no work, for both idle checks (the Hub-requested update and Update when idle).
+   * A pause persisted across a restart starts no daemon at all ("Persisted paused instance — skipping startup"): before,
+   * that read as an unknown process, counted as busy and held every idle update until it expired. A live daemon is
+   * asleep only once its process has stopped. A wake on its way is checked first, by wakeOnItsWay().
+   */
+  private pausedAndAsleep(name: string): boolean {
+    const daemon = this.daemons.get(name);
+    if (!daemon) return true;
+    return ["stopped", "crashed"].includes(daemon.getProcessStatus?.() ?? "unknown");
+  }
+  /** M-3960: a wake of `name` is under way: its lifecycle flight, or the wake coordinator's admission. Busy for both idle checks. */
+  private wakeOnItsWay(name: string): boolean {
+    return this.lifecycle.wakeInFlight(name) || this.wakeCoordinator?.isWaking(name) === true;
+  }
+
   private async hubUpdateCanInstall(): Promise<boolean> {
     const found = await npmForRunningInstall(); if ("reason" in found) return false;
     const { access } = await import("node:fs/promises"), { constants } = await import("node:fs");
@@ -3702,6 +4053,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               scratchDir: agent => isSafeInstanceDirName(agent) ? join(this.dataDir, "workspaces", agent, "hub-files") : null },
             attachReports: (handler, failed) => { this.hubReports = handler; this.hubDeliveryFailed = failed; },
             attachPrivateQuestions: read => { this.hubPrivateQuestions = read; },
+            attachQuestionEnded: ended => { this.hubQuestionEnded = ended; },
+            attachQuestionDelivered: delivered => { this.hubQuestionDelivered = delivered; },
             attachQuestionSettled: read => { this.hubQuestionSettled = read; },
             attachReacts: handler => { this.hubReacts = handler; },
           },
@@ -3727,6 +4080,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
           }, caller.agent, receiptId),
           attachExposures: api => this.attachHubMemberExposures(api),
+          attachOwnerQuestions: inbox => { this.ownerQuestionInbox = inbox; },
+          ownerQuestionsChanged: () => this.emitSseEvent("needs", { items: this.needsYouItems() }),
+          ownerQuestionPing: agent => {
+            this.postFleetSecurityNotice(t("hub_owner.waiting", agent));
+          },
           attachAttention: (read, retry, close) => this.attachHubExecutionAttention(read, retry, close),
           updates: { idle: () => this.hubUpdateIdle(), busy: () => !!this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !!this.updateCard?.blocksAdmission(),
             canInstall: () => this.hubUpdateCanInstall(), launch: (row, control, pressed) => this.launchHubUpdate(row, control, pressed),
@@ -3736,7 +4094,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           attachRecommendations: read => { this.hubRecommendationRead = read; },
           recommendationChanged: () => this.hubRecommendationChanged(),
           attachPairingNotices: read => { this.hubPairingNotices = read; },
-          pokeAttention: () => this.needsYou?.poke(),
+          // M-4097 P3: a committed hold change re-reads the holds (which pokes Needs you); else Needs you alone.
+          pokeAttention: () => { const attention = this.hubPolicyAttentionOf(); if (attention) attention.reconcile(); else this.needsYou?.poke(); },
           linkState: (state, digest) => { this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null; },
         },
       });
@@ -4137,6 +4496,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it. */
   private hubQuestionTurnEnded(agent: string, correlationId: string): void {
     if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
+    this.notifyHubQuestionEnded(agent, correlationId);
     try { this.contactWindows().answered(agent, correlationId); }
     catch (err) { this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire"); }
   }
@@ -4149,12 +4509,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try { this.contactWindows().closeAgent(agent, correlationId ?? undefined); }
     catch (err) { this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire"); }
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
-    else this.hubAnswerTurns.set(agent, null);
+    else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent,null); }
   }
   /** M-3660: a daemon's Hub turn signal (from its current connection). "unknown" (an unreadable turn record) changes nothing. */
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
     if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false); }
+    else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
     else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid);
   }
@@ -4168,6 +4529,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return settled ? (agent, correlationId) => this.hubAnswerTurnKnownNone(agent, correlationId) && settled(agent, correlationId) : undefined;
   }
   /** M-3660: the member side's "this question is no longer being answered" reader (null: no member service attached). */
+  private notifyHubQuestionEnded(agent: string, correlationId: string | null): void {
+    try { this.hubQuestionEnded?.(agent,correlationId); }
+    catch (err) { this.logger?.warn({err}, "Hub unanswered completion receipt held"); }
+  }
+  private hubQuestionDelivered: ((agent:string,correlationId:string)=>void)|null=null;
+  private hubQuestionEnded: ((agent: string, correlationId: string | null) => void) | null = null;
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
   hubContactQuestion(agent: string): string | null { return this.contactWindows().restrictingQuestion(agent, this.hubSettledOutsideTurn()); }
@@ -4217,6 +4584,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (this.shuttingDown || !config) return false;
     // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
     if (isNativeExecInstance(config)) return false;
+    const consent = input.sharingConsent;
+    const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
+    const view = readView();
+    if (consent && (!view || view.exposureId !== consent.exposureId || view.consentId !== consent.consentId || (!view.legacy && !view.policy))) return false;
+    const policy = view?.policy;
+    const policyCurrent = () => {
+      if (!consent) return true;
+      const latest = readView();
+      return !!latest && latest.exposureId === consent.exposureId && latest.consentId === consent.consentId
+        && (latest.policy ? latest.policy.version === policy?.version : latest.legacy && !policy);
+    };
+    // Relay-only questions must never reach a model as ordinary Hub questions.
+    if (policy?.level === 3 && input.ownerDecisionVersion !== policy.version) return false;
     const scoped=requestContextPolicyInstalled(this.requestContextPolicy)?this.requestContextHubAdmission?.(input):undefined;
     if(requestContextPolicyInstalled(this.requestContextPolicy)&&!scoped)throw Error("Hub request input admission is unavailable");
     const ipcMeta: Record<string, string> = {
@@ -4233,10 +4613,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       requires_reply: "true",
       task_summary: "A question from the Hub",
     };
+    if (policy) ipcMeta.hub_sharing_policy = "answer-only";
     if (input.roomContextGeneration) ipcMeta.hub_room_context_generation = input.roomContextGeneration;
     // M-3660: the share's opt-out travels with the question; its daemon's hub_question_input then opens no window.
     if (input.contactLimit === false) ipcMeta.hub_contact_limit = "off";
-    const result = await this.deliverToInstance(input.agent, { type: "fleet_inbound", targetSession: input.agent, content: this.screenHubText(input.text), meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
+    const replyInputId=input.acceptedHubRequest?randomUUID():undefined;
+    let registeredDaemon:Daemon|undefined;
+    const question = this.screenHubText(input.text);
+    const screenedText = policy
+      ? `[Sharing policy · level ${policy.level} · v${policy.version}]\n${policy.text}\n[End sharing policy]\n\n${question}`
+      : question;
+    const result = await this.deliverToInstance(input.agent, { ...(replyInputId?{hub_reply_input_id:replyInputId}:{}), type: "fleet_inbound", targetSession: input.agent, content: screenedText, meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
       { isCrossInstance: true, stillCurrent: input.stillCurrent, beforeInput: async () => {
         const classic=this.isClassicInstance(input.agent);
         // A busy Classic room must finish its public turn first; never force a private question into that turn's queue.
@@ -4244,13 +4631,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if(classic&&!await idle())return false;
         if(!ipcMeta.hub_room_context_generation&&/^hub-room-[a-f0-9-]{36}$/.test(input.correlationId)){const generation=this.daemons.get(input.agent)?.roomConversationGeneration();if(generation)ipcMeta.hub_room_context_generation=generation;}
         if(scoped&&!await scoped.waitBeforeInput())return false;
-        if (!(await input.beforeInput())) return false;
+        if (!policyCurrent() || !(await input.beforeInput()) || !policyCurrent()) return false;
         if(classic){if(!await idle())return false;this.classicPrivacy().begin(input.agent,input.correlationId);}
         // M-3660: the window covers only the turn that answers the question. The agent's daemon (Classic rooms' too)
         // writes it only into an idle pane, as a turn of its own, and says so just before the write (hub_question_input),
         // so a question waiting behind another turn — or never written — opens nothing.
+        if(!input.stillCurrent())return false;
+        if(replyInputId&&input.acceptedHubRequest){
+          const daemon=this.daemons.get(input.agent);if(typeof daemon?.registerHubReplyInput!=="function")return false;
+          registeredDaemon=daemon;daemon.registerHubReplyInput(replyInputId,input.acceptedHubRequest,input.correlationId,screenedText,this.screenHubText(input.replyQuestionBeginning??""));
+        }
         return input.stillCurrent();
-      } });
+      } }).catch(error=>{if(replyInputId)registeredDaemon?.releaseHubReplyInput(replyInputId);throw error;});
+    if(result===false&&replyInputId)registeredDaemon?.releaseHubReplyInput(replyInputId);
     return result !== false;
   }
   private async deliverHubRoomNotification(input: import("./hub/member/room-post-answers.js").RoomPostNotification): Promise<boolean> {
@@ -4355,18 +4748,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   hubReport(input: { correlationId: string; caller: string; text: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope; extras?: import("./hub-report-target.js").HubReportExtras }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
     const result = this.hubReports?.(input) ?? null;
     if (!result) return null;
+    const daemon=this.daemons.get(input.caller);
+    const callerCurrent=()=>typeof input.callerCurrent==="function"&&input.callerCurrent();
+    const settle=callerCurrent()?daemon?.captureHubReplyCompletion?.(input.correlationId):null;
     return result.then(outcome => {
+      if(this.daemons.get(input.caller)===daemon&&callerCurrent())settle?.(outcome);
       // M-3660: an accepted answer inside its own running answer turn does not lift it: the turn's end does.
       if (outcome.ok && this.hubAnswerTurnKnownNone(input.caller, input.correlationId)) {
         try { this.contactWindows().answered(input.caller, input.correlationId); }
         catch (err) { this.logger.warn({ err }, "Hub contact window could not be closed; it will expire"); }
       }
       return outcome;
-    });
+    },error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub outcome unconfirmed"});throw error;});
   }
   /** M-3127 OutboundContext: an agent's `react` on a Hub room question (its correlation id as message_id); null: not one. */
   hubReact(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
-    return this.hubReacts?.(input) ?? null;
+    const result=this.hubReacts?.(input)??null;if(!result)return null;
+    const daemon=this.daemons.get(input.caller),callerCurrent=()=>typeof input.callerCurrent==="function"&&input.callerCurrent(),settle=callerCurrent()?daemon?.captureHubReplyCompletion?.(input.correlationId,false):null;
+    return result.then(outcome=>{if(this.daemons.get(input.caller)===daemon&&callerCurrent())settle?.(outcome);return outcome;},error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub acknowledgement unconfirmed"});throw error;});
   }
   private hubReacts: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope }) => Promise<import("./hub-report-target.js").HubReportOutcome> | null) | null = null;
   /** The member side's pane-failure hook for a Hub-issued correlation id (else null). */
@@ -6674,10 +7073,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     outbox.on("state", (event: { deliveryId?: string }) => {
       const row = event.deliveryId ? outbox.get(event.deliveryId) : undefined;
       if (row) this.publishTraffic(row);
+      this.noteTaskWakeDelivery(event.deliveryId);
     });
     outbox.on("consumed", (event: { deliveryId?: string }) => {
       const row = event.deliveryId ? outbox.get(event.deliveryId) : undefined;
       if (row) this.publishTraffic(row, "consumed");
+      this.noteTaskWakeDelivery(event.deliveryId);
     });
     outbox.on("generation_recovered", () => this.scheduleDeliveryOutboxPump());
     this.sweepContactAuthorizationOutcomes();
@@ -6963,6 +7364,62 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return box.requestContextMigrationShadow({owner:()=>this.requestContextBoot?.owner.owner??lease?.id??null,
       policyEpoch:()=>requestContextDigest([this.fleetConfig,this.settingsRuntimeRevision]),generation:name=>{try{return this.contactGeneration(name);}catch{return null;}},canManage:(name,actor)=>this.contactAdminOf(name,actor)}).inspect();
   }
+  /**
+   * M-3963: earlier unscoped uncertain deliveries grouped by source → target, newest first. Each group's id binds every
+   * member's exact row image, so the resolve only acknowledges the rows the owner saw; with two or more groups, a first
+   * "all" group binds every member. Ticket-bound ones are settled by their Retire instead.
+   */
+  private requestContextUncertainGroups(box:DeliveryOutbox,shadow:ReturnType<FleetManager["requestContextShadow"]>,deliveries=box.requestContextControlInventory().deliveries){
+    const settledByRetire=new Set(shadow.tickets.filter(row=>["legacy-unconfirmed","missing-receipt","malformed"].includes(row.disposition)).map(row=>`contact:${row.id}`));
+    const pairs=new Map<string,{pair:[string,string];latest:number;members:Array<[string,string]>}>();
+    for(const row of deliveries.filter(row=>!row.root&&row.state==="uncertain")){
+      const delivery=box.get(row.id);if(!delivery||settledByRetire.has(delivery.sourceKey))continue;
+      const key=JSON.stringify([row.source,row.target]),group=pairs.get(key)??{pair:[row.source,row.target],latest:0,members:[]};
+      group.members.push([row.id,box.requestContextLegacyAcknowledgementImage(row.id)]);
+      const at=Date.parse(row.finished??"");if(Number.isFinite(at)&&at>group.latest)group.latest=at;
+      pairs.set(key,group);
+    }
+    const groups=[...pairs.values()].sort((a,b)=>b.latest-a.latest||a.pair.join("\0").localeCompare(b.pair.join("\0"))).map(group=>({
+      id:`legacy-uncertain:${requestContextDigest(group.pair).slice(0,16)}:${requestContextDigest(group.members)}`,pair:group.pair as [string,string]|null,
+      members:group.members,latestAt:group.latest?new Date(group.latest).toISOString():null,pairs:1}));
+    // Prism #4638: at most 32 pairs are listed; the older rest is one "more pairs" group (its own Acknowledge, its scope
+    // shown), so Acknowledge all never covers pairs the owner can't see counted. Each acknowledgement lists the next ones.
+    const listed=groups.slice(0,REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS),rest=groups.slice(REQUEST_CONTEXT_UNCERTAIN_LISTED_PAIRS);
+    const more=rest.length?[{id:`legacy-uncertain-more:${requestContextDigest(rest.map(group=>group.id))}`,pair:null,members:rest.flatMap(group=>group.members),
+      latestAt:rest[0].latestAt,pairs:rest.length}]:[];
+    if(groups.length<2)return groups;
+    return [{id:`legacy-uncertain-all:${requestContextDigest(groups.map(group=>group.id))}`,pair:null as [string,string]|null,members:groups.flatMap(group=>group.members),latestAt:null as string|null,pairs:groups.length},...listed,...more];
+  }
+  /**
+   * M-3965 (Fable's call (A)): the busy test and the first-On roster are unchanged; a row that will not clear by itself names
+   * its way out, through the existing lifecycle actions under their existing permissions. Paused (asleep): Wake or Stop.
+   * Stopped unexpectedly: Start or Stop. Stop removes the daemon, so the agent leaves the On like a deliberately stopped one.
+   * An idle agent whose only hold is an open transcript turn, quiet past the settle plus a grace: Restart (never automatic).
+   * Nothing is offered while a start, stop, restart or wake is already on its way.
+   */
+  private requestContextAgentActions(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
+    // Display only: a read it cannot make offers nothing rather than failing the card's inspection.
+    try{return this.requestContextAgentWayOut(name,daemon,why,pending);}catch{return [];}
+  }
+  private requestContextAgentWayOut(name:string,daemon:Daemon,why:readonly RequestContextBusyReason[],pending:number):RequestContextAgentAction[]{
+    if(why.includes("starting")||why.includes("stopping")||this.wakeOnItsWay(name)||this.restartsInFlight.has(name)||this.stopsInFlight.has(name))return [];
+    // Work on a connected computer isn't ended by a lifecycle action here: the row keeps that reason and offers nothing.
+    if(why.includes("connected-computer"))return [];
+    // Prism on #4642: /ui/wake, /ui/start and /ui/stop serve fleet.yaml instances only. A room that exists only in
+    // classicBot.yaml has one dashboard lifecycle route, /ui/restart (restartInstance's classic path; restarting a
+    // paused instance wakes it), so a ClassicBot room is offered Restart and nothing else.
+    const fleet=!!this.fleetConfig?.instances[name],room=!fleet&&!!this.classicChannels?.getChannelIdByInstance(name);
+    if(!fleet&&!room)return [];
+    if(why.includes("not-running")){
+      if(this.getInstanceStatus(name)==="paused")return this.pausedAndAsleep(name)?room?["restart"]:["wake","stop"]:[];
+      // Still supervised (a deliberate Stop removes the daemon) but its process is gone: it stopped unexpectedly.
+      const process=daemon.getProcessStatus?.();
+      return process==="crashed"||process==="stopped"?room?["restart"]:["start","stop"]:[];
+    }
+    if(why.length!==1||why[0]!=="unconfirmed-end"||pending)return [];
+    const quiet=daemon.requestContextUnconfirmedEndQuietMs?.();
+    return quiet!=null&&quiet>=REQUEST_CONTEXT_UNCONFIRMED_END_RESTART_MS?["restart"]:[];
+  }
   private requestContextBlockers():RequestContextBlocker[]{
     const box=this.deliveryOutbox;if(!box||!this.fleetConfig)return [{id:"owners",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];
     const label=(name:string)=>this.fleetConfig?.instances[name]?.display_name??this.classicChannels?.getAll().find(row=>row.instanceName===name)?.displayName??name;
@@ -6970,17 +7427,54 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if(!requestContextUpdateSettled(this.dataDir))out.push({id:"update",kind:"update",labels:[],action:"inspect"});
     if(state&&(!this.requestContextModes?.current()||!this.requestContextBoot?.publication.installed())&&state.mode!=="draining")out.push({id:"installation",kind:"owners",labels:[],ownerCause:"update",action:"inspect"});
     if(!state){
-      const shadow=this.requestContextShadow();if(!shadow.complete||shadow.blockers.length)out.push({id:"legacy",kind:"legacy",labels:shadow.blockers.map(row=>row.id).slice(0,64),action:"inspect"});
+      const shadow=this.requestContextShadow();
+      // S-272 (Sentinel's settlement split): each earlier ticket by what settles it. Pending: decided on Authorizations.
+      // Approved and still being delivered (queued … retry_wait): waits for that delivery's own outcome. Approved with a delivery
+      // that ended unconfirmed (e.g. uncertain: terminal, never changes again, Fable #4593), with no or a mismatched record, or
+      // unreadable: nothing here can settle it (absence is never a proof of delivery), so it is named as such.
+      const ids=(...dispositions:string[])=>shadow.tickets.filter(row=>dispositions.includes(row.disposition)).map(row=>row.id);
+      const pending=ids("preserve-legacy-pending"),inflight=ids("legacy-inflight"),unsettled=ids("legacy-unconfirmed","missing-receipt","malformed"),named=new Set([...pending,...inflight,...unsettled]);
+      if(pending.length)out.push({id:"legacy-pending",kind:"legacy",labels:pending.slice(0,64),action:"inspect"});
+      if(inflight.length)out.push({id:"legacy-inflight",kind:"legacy",labels:inflight.slice(0,64)});
+      // M-3897: each one an owner can retire (its exact image is readable) gets its own blocker and Retire; an oversized one
+      // that cannot be bound to an image stays named, with no action.
+      const retirable=new Set(shadow.tickets.filter(row=>unsettled.includes(row.id)&&row.sha256).map(row=>row.id));
+      for(const id of unsettled.filter(id=>retirable.has(id)).slice(0,32))out.push({id:`legacy-retire:${id}`,kind:"legacy",labels:[id],action:"retire"});
+      const unbound=unsettled.filter(id=>!retirable.has(id));
+      if(unbound.length)out.push({id:"legacy-unsettled",kind:"legacy",labels:unbound.slice(0,64)});
+      const rest=shadow.blockers.map(row=>row.id).filter(id=>!named.has(id));
+      if(rest.length||!shadow.complete&&!named.size)out.push({id:"legacy",kind:"legacy",labels:rest.slice(0,64),action:"inspect"});
       const inventory=box.requestContextControlInventory(),legacy=inventory.deliveries.filter(row=>!row.root);
-      if(legacy.length)out.push({id:"legacy-deliveries",kind:"legacy",labels:legacy.map(row=>`${label(row.source)} → ${label(row.target)}`).slice(0,64),action:"inspect"});
-      const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation();return row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||this.requestContextPendingWork.count(name);}).map(([name])=>name);
+      // M-3897: an earlier delivery still queued (or waiting to retry) can be withdrawn by its exact image; one being sent
+      // waits for its own outcome; an uncertain one never changes by itself and is named as such (no guess, no relabel).
+      const pair=(row:{source:string;target:string})=>`${label(row.source)} → ${label(row.target)}`;
+      for(const row of legacy.filter(row=>["queued","retry_wait"].includes(row.state)).slice(0,32))out.push({id:`legacy-withdraw:${row.id}`,kind:"legacy",labels:[pair(row)],action:"withdraw"});
+      const sending=legacy.filter(row=>["delivering","submission_started"].includes(row.state));
+      if(sending.length)out.push({id:"legacy-deliveries",kind:"legacy",labels:sending.map(pair).slice(0,64)});
+      // M-3963: one Acknowledge per pair (newest first) and one for all of them, instead of a line per delivery.
+      for(const group of this.requestContextUncertainGroups(box,shadow,inventory.deliveries))
+        out.push({id:group.id,kind:"legacy",labels:group.pair?[`${label(group.pair[0])} → ${label(group.pair[1])}`]:[],count:group.members.length,...(group.pair?{}:{pairs:group.pairs}),...(group.latestAt?{latestAt:group.latestAt}:{}),action:"acknowledge"});
+      // M-3963: the same busy test as before, now also naming what each agent is still doing (display only).
+      const reasons=new Map<string,RequestContextBusyReason[]>(),actions=new Map<string,RequestContextAgentAction[]>(),held=new Map<string,{daemon:Daemon;pending:number}>();
+      const busy=[...this.daemons].filter(([name,daemon])=>{const row=daemon.requestContextLaunchObservation(),pending=this.requestContextPendingWork.count(name);
+        const why:RequestContextBusyReason[]=[];
+        if(row.observation.processStatus!=="running")why.push("not-running");
+        if(row.starting)why.push("starting");if(row.stopping)why.push("stopping");
+        if(row.observation.executionState!=="idle")why.push("turn");else if(row.transcriptOpen)why.push("unconfirmed-end");
+        if(row.pendingCalls||row.responseWaiters)why.push("tool-calls");
+        if(row.queuedInputs||pending)why.push("queued-input");
+        const holds=row.observation.processStatus!=="running"||row.observation.executionState!=="idle"||row.pendingCalls||row.responseWaiters||row.queuedInputs||row.transcriptOpen||row.starting||row.stopping||pending;
+        if(holds){reasons.set(name,why);held.set(name,{daemon,pending});}return holds;}).map(([name])=>name);
       for(const row of WindowsAgents.requestContextOwnersOnDisk(this.dataDir)){
         const daemon=row.instance?this.daemons.get(row.instance):undefined;
         // An owned idle persistent pane participates in the controlled relaunch. An exec or cold orphan does not.
         if(row.kind==="pane"&&row.instance&&daemon?.usesNativePane()&&nativeAgentId(this.hubAgentConfig(row.instance))===row.agentId)continue;
         const name=row.instance??row.agentId;if(!busy.includes(name))busy.push(name);
+        const why=reasons.get(name)??[];if(!why.includes("connected-computer"))reasons.set(name,[...why,"connected-computer"]);
       }
-      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id)})).slice(0,64),ownerCause:"work",action:"inspect"});
+      // Prism on #4642: the way out is chosen from the complete reasons, connected-computer included.
+      for(const [name,{daemon,pending}] of held){const way=this.requestContextAgentActions(name,daemon,reasons.get(name)??[],pending);if(way.length)actions.set(name,way);}
+      if(busy.length)out.push({id:"busy",kind:"owners",labels:busy.map(label).slice(0,64),agents:busy.map(id=>({id,label:label(id),...(reasons.get(id)?.length?{reasons:reasons.get(id)}:{}),...(actions.get(id)?.length?{actions:actions.get(id)}:{})})).slice(0,64),ownerCause:"work",action:"inspect"});
       const peers=this.captureRequestContextRuntimeSet(),old=peers.advertised();if(old.length)out.push({id:"peers",kind:"peers",labels:peers.labels().filter(row=>old.includes(row.id)).map(row=>row.label).slice(0,64),action:"inspect"});
     }else if(state.mode==="draining"){
       const inventory=box.requestContextControlInventory(box.requestContextInstallation().drainRoots());
@@ -6988,7 +7482,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for(const row of inventory.returns)out.push({id:`return:${row.requestDeliveryId}`,kind:"returns",labels:[`${label(row.requester.instance)} → ${label(row.responder.instance)}`],action:"stop-waiting"});
       for(const row of inventory.tickets)out.push({id:`ticket:${row.id}`,kind:"tickets",labels:[`${label(row.source)} → ${label(row.target)}`],action:"decline"});
       for(const row of inventory.deliveries)out.push({id:`delivery:${row.id}`,kind:"work",labels:[`${label(row.source)} → ${label(row.target)}`],action:["queued","retry_wait"].includes(row.state)?"withdraw":"inspect"});
-      if(!out.length&&this.requestContextModes)for(const root of box.requestContextInstallation().drainRoots())if(this.requestContextModes.drain.inspectWork(root).blockers.length){out.push({id:`work:${root}`,kind:"work",labels:[],action:"inspect"});break;}
+      if(this.requestContextModes)for(const root of box.requestContextInstallation().drainRoots()){
+        const view=this.requestContextModes.drain.inspectWork(root),projected=projectRequestContextWork(view.blockers);
+        const recoveryIds=new Set(inventory.recoveries.filter(row=>row.root===root).map(row=>`recovery:${requestContextDigest(row.pointer)}`));
+        if(!projected.families.length){
+          if(view.blockers.some(value=>value!=="recovery-pointer"))for(const row of out)if(recoveryIds.has(row.id))row.action="inspect";
+          continue;
+        }
+        // One root action names the whole stop. Do not show a second pointer-only
+        // action that could stop the owner and then fail on its human receipt.
+        for(let index=out.length-1;index>=0;index--)if(recoveryIds.has(out[index].id))out.splice(index,1);
+        const context=box.requestContext(root),names=new Set<string>(context?[context.source.instance]:[]);
+        for(const row of inventory.recoveries)if(row.root===root)names.add(row.instance);
+        for(const [name,daemon]of this.daemons)if(daemon.requestContextTurnSnapshot()?.context.ref.rootContextId===root)names.add(name);
+        const receipts=box.requestContextUncertainHumanImages(root),pointers=inventory.recoveries.filter(row=>row.root===root).map(row=>row.pointer);
+        const sha=requestContextDigest({root,blockers:view.blockers,revisions:[...view.revisions],receipts,pointers});
+        out.push({id:`work:${root}:${sha}`,kind:"work",labels:[...names].map(label).slice(0,64),agents:[...names].map(id=>({id,label:label(id)})).slice(0,64),
+          families:projected.families,unknownEnd:projected.unknownEnd,action:projected.stoppable?"stop-work":"inspect"});
+      }
     }
     return [...out,...this.requestContextCutoverErrors].slice(0,128);
   }
@@ -7001,7 +7512,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const box=this.deliveryOutbox,lease=captureProcessFleetLease(this.dataDir),manager=this.managerBootId;
     if(!box||!lease?.current()||this.requestContextControlBox===box)return;
     const current=()=>!this.shuttingDown&&lease.current()&&this.managerBootId===manager&&this.deliveryOutbox===box;
-    const controller=new RequestContextController({current,principal:(req,url)=>this.requestContextControlPrincipal(req,url),
+    const controller=new RequestContextController({current,enableUnavailable:()=>true,principal:(req,url)=>this.requestContextControlPrincipal(req,url),
       permitContinuation:(req,res)=>permitWebContinuation(req,res,{webToken:this.webToken,webSessions:this.webSessions}),
       base:()=>({state:box.requestContextInstallation().read(),offer:captureRequestContextEnableOffer(this.dataDir),restartCount:box.requestContextInstallation().read()?0:this.daemons.size,timeZone:this.usageZone()}),
       inspect:()=>this.requestContextBlockers(),
@@ -7025,6 +7536,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           }
           this.postFleetSecurityNotice(requestContextEnabledNotice(getLocale()),`request-context:${box.requestContextInstallation().read()!.epoch}`);
         }catch(error){
+          this.logger?.warn?.({err:error},"Request-context enable did not finish");
           if(stage&&box.requestContextInstallation().read()===null)await stage.rollback();
           const detail=error as {code?:string;agent?:string};if(box.requestContextInstallation().read()===null&&detail.code?.startsWith("request-context-")){
             this.requestContextCutoverErrors=[{id:"preparation",kind:detail.code.includes("transport")?"peers":"owners",labels:detail.agent?[detail.agent]:detail.code.includes("transport")?preparingPeerLabels:[],...(detail.agent?{agents:[{id:detail.agent,label:detail.agent}]}:{}),ownerCause:"update",action:"inspect"}];return;
@@ -7082,8 +7594,43 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(this.deliveryOutbox?.requestContextInstallation().read()?.mode==="draining")this.scheduleRequestContextDrain();
     },500);this.requestContextDrainTimer.unref?.();
   }
+  /**
+   * M-3897 (Sentinel's settlement split): before the first On, an owner settles an earlier ticket or delivery nothing else
+   * can. Retire: a ticket the shadow names retirable (no readable delivery record), bound to the exact image it shows;
+   * the retirement is appended and nothing is relabelled. Withdraw: an earlier delivery still queued or waiting to retry,
+   * by its exact image (withdrawRequestContextDelivery's own CAS). Never after activation: those blockers are the drain's.
+   */
+  private resolveLegacyBlocker(blocker:Readonly<RequestContextBlocker>,actor:RequestContextControlPrincipal,current:()=>boolean):void{
+    const box=this.deliveryOutbox;
+    if(!box||box.requestContextInstallation().read()!==null||!current())throw Error("stale");
+    // Sentinel's Go back contract: the same home-update exclusion the first On and Stop hold, so a retirement or a
+    // withdrawal can never land between Go back's check and its restore.
+    const update=this.requestContextActivationLease();if(!update)throw Error("update-lock");
+    try{this.resolveLegacyBlockerHeld(blocker,actor,()=>current()&&update.current());}finally{update.release();}
+  }
+  private resolveLegacyBlockerHeld(blocker:Readonly<RequestContextBlocker>,actor:RequestContextControlPrincipal,current:()=>boolean):void{
+    const box=this.deliveryOutbox!;
+    if(blocker.id.startsWith("legacy-retire:")){
+      if(!actor.person)throw Error("owner-required");
+      const id=blocker.id.slice("legacy-retire:".length),entry=this.requestContextShadow().tickets.find(row=>row.id===id);
+      if(!entry?.sha256||!RETIRABLE_LEGACY_DISPOSITIONS.includes(entry.disposition))throw Error("stale");
+      const person=actor.person,image=entry.sha256,disposition=entry.disposition;
+      actor.execution!.mutate(()=>box.contactAuthorizations.retireLegacy(id,image,disposition,person,current,(deliveryId,by)=>box.acknowledge(deliveryId,by)));
+      return;
+    }
+    const id=blocker.id.slice("legacy-withdraw:".length),row=box.get(id);
+    if(!row||!box.requestContextControlInventory().deliveries.some(value=>value.id===id&&!value.root&&["queued","retry_wait"].includes(value.state)))throw Error("stale");
+    actor.execution!.mutate(()=>box.withdrawRequestContextDelivery(id,requestContextDigest(row),current));
+  }
   private async resolveRequestContextBlocker(blocker:Readonly<RequestContextBlocker>,actor:RequestContextControlPrincipal,current:()=>boolean):Promise<void>{
-    const box=this.deliveryOutbox,modes=this.requestContextModes,state=box?.requestContextInstallation().read();if(!box||!modes?.current()||state?.mode!=="draining"||!current())throw Error("stale");
+    if(blocker.id.startsWith("legacy-retire:")||blocker.id.startsWith("legacy-withdraw:")){this.resolveLegacyBlocker(blocker,actor,current);return;}
+    const box=this.deliveryOutbox,modes=this.requestContextModes,state=box?.requestContextInstallation().read();
+    if(box&&!state&&/^legacy-uncertain(?:-all|-more)?:/.test(blocker.id)&&blocker.action==="acknowledge"){
+      if(!actor.verified||!actor.execution||!current())throw Error("stale");
+      const group=this.requestContextUncertainGroups(box,this.requestContextShadow()).find(row=>row.id===blocker.id);if(!group)throw Error("stale");
+      actor.execution.mutate(()=>box.acknowledgeRequestContextLegacyDeliveries(group.members,actor.binding,current));return;
+    }
+    if(!box||!modes?.current()||state?.mode!=="draining"||!current())throw Error("stale");
     const inventory=box.requestContextControlInventory(box.requestContextInstallation().drainRoots());
     if(blocker.id.startsWith("ticket:")){
       if(!actor.person||!this.requestContactCardsPort)throw Error("owner-required");const id=blocker.id.slice(7),principal={person:actor.person,binding:actor.binding,verified:true,current};
@@ -7094,26 +7641,67 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const id=blocker.id.slice(7),row=inventory.returns.find(value=>value.requestDeliveryId===id);if(!row)throw Error("stale");
       actor.execution!.mutate(()=>box.closeRequestContextReturn(id,requestContextDigest(row),getLocale()==="zh-TW"?"擁有者已結束這次等候；不再等候這則回覆。":"The owner stopped waiting for this reply.",()=>current()&&this.contactGeneration(row.requester.instance)===row.requester.incarnation));
       this.scheduleDeliveryOutboxPump();
+    }else if(blocker.id.startsWith("work:")){
+      const match=/^work:([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(blocker.id);if(!match||blocker.action!=="stop-work")throw Error("stale");
+      const update=this.requestContextActivationLease();if(!update)throw Error("unavailable");
+      try{
+      const decisionCurrent=()=>current()&&update.current();if(!decisionCurrent())throw Error("stale");
+      const stopOffer=captureRequestContextEnableOffer(this.dataDir);
+      const root=match[1],view=modes.drain.inspectWork(root),receipts=box.requestContextUncertainHumanImages(root),pointers=inventory.recoveries.filter(row=>row.root===root).map(row=>row.pointer);
+      if(!projectRequestContextWork(view.blockers).stoppable||requestContextDigest({root,blockers:view.blockers,revisions:[...view.revisions],receipts,pointers})!==match[2])throw Error("stale");
+      const saved=modes.drain.retainedEpoch(root);
+      // A prior crash can leave the root fence durable. Rotate its epoch under
+      // this owned coordinator before re-running the positive stop proof.
+      let epoch:string;actor.execution!.mutate(()=>{epoch=saved?modes.drain.resume(root,saved):modes.drain.fence(root);});
+      const retired=await this.stopRequestContextWork(root,actor,decisionCurrent);
+      actor.execution!.mutate(()=>box.resolveRequestContextStoppedWork(root,epoch!,{ownerBinding:actor.binding,blockerSha256:match[2],receipts,pointers},modes.drain,retired,decisionCurrent));
+      this.cacheStoppedWorkGoBack(stopOffer.invalidates);
+      }finally{update.release();}
     }else if(blocker.id.startsWith("recovery:")){
       const row=inventory.recoveries.find(value=>`recovery:${requestContextDigest(value.pointer)}`===blocker.id);if(!row)throw Error("stale");
-      await this.stopRequestContextWork(row.root,actor,current);
-      actor.execution!.mutate(()=>box.requestContextRecovery.clear(row.pointer,()=>current()&&modes.drain.inspectWork(row.root).blockers.every(value=>value==="recovery-pointer")));
+      const update=this.requestContextActivationLease();if(!update)throw Error("unavailable");
+      try{
+        const decisionCurrent=()=>current()&&update.current();if(!decisionCurrent())throw Error("stale");
+        const stopOffer=captureRequestContextEnableOffer(this.dataDir);
+        const saved=modes.drain.retainedEpoch(row.root);let epoch:string;
+        actor.execution!.mutate(()=>{epoch=saved?modes.drain.resume(row.root,saved):modes.drain.fence(row.root);});
+        const retired=await this.stopRequestContextWork(row.root,actor,decisionCurrent);
+        actor.execution!.mutate(()=>box.resolveRequestContextStoppedWork(row.root,epoch!,{ownerBinding:actor.binding,blockerSha256:requestContextDigest(blocker),receipts:[],pointers:[row.pointer]},modes.drain,retired,decisionCurrent));
+        this.cacheStoppedWorkGoBack(stopOffer.invalidates);
+      }finally{update.release();}
     }else throw Error("invalid-request");
     this.scheduleRequestContextDrain();
   }
-  private async stopRequestContextWork(root:string,actor:RequestContextControlPrincipal,current:()=>boolean):Promise<void>{
+  /** Projection only, after the authoritative root COMMIT. A crash here cannot permit a restore. */
+  private cacheStoppedWorkGoBack(attempts:readonly string[]):void {
+    for(const id of attempts)try{
+      const cached=cacheRetainedUnavailable(this.dataDir,id,t("request_context_control.goBackStopped"));
+      if(!cached.ok)this.logger.warn({reason:cached.reason},"Could not refresh stopped-work Go back availability");
+    }catch(err){this.logger.warn({err},"Could not refresh stopped-work Go back availability");}
+  }
+  private async stopRequestContextWork(root:string,actor:RequestContextControlPrincipal,current:()=>boolean):Promise<()=>boolean>{
     const modes=this.requestContextModes;if(!modes?.current()||!current())throw Error("stale");
-    const nativeStops=this.fleetWindowsRuntime?.requestContextStops(root)??[];
+    const nativeStops=this.fleetWindowsRuntime?.requestContextStops(root)??[],owners:Array<()=>boolean>=[];
     for(const stop of nativeStops){if(!current())throw Error("stale");actor.execution!.mutate(()=>stop.stop(current));}
-    for(const [name,daemon]of [...this.daemons]){if(daemon.requestContextTurnSnapshot()?.context.ref.rootContextId!==root)continue;
+    for(const [name,daemon]of [...this.daemons]){const snapshot=daemon.requestContextTurnSnapshot();if(snapshot?.context.ref.rootContextId!==root)continue;
+      const owner=daemon.captureRequestContextOwner();if(!owner||requestContextDigest(owner)!==requestContextDigest(snapshot.owner))throw Error("Request root owner changed");
       const retirement=await daemon.captureRequestContextRetirement();if(!current()||this.daemons.get(name)!==daemon)throw Error("stale");
-      await actor.execution!.stopTarget(name,()=>this.lifecycle.stopIfCurrent(name,daemon));if(!current()||!await retirement.retired())throw Error("unavailable");
+      if(retirement.daemonBootId!==owner.daemonBootId||retirement.spawnGeneration!==owner.spawnGeneration||retirement.launchFenceEpoch!==owner.launchFenceEpoch)throw Error("Request launch owner changed");
+      const sameTurn=()=>daemon.requestContextTurnSnapshot()?.token===snapshot.token;
+      if(!sameTurn())throw Error("Request root turn changed");
+      await actor.execution!.stopTarget(name,advance=>this.lifecycle.stopIfCurrent(name,daemon,(before,after)=>{
+        advance?.(before,after);if(!current()||!sameTurn())throw Error("Request root turn changed");
+      }));if(!current()||!await retirement.retired())throw Error("unavailable");
       // The future-start factory keeps the stored work/context; it removes only this positively retired live owner.
       if(!this.requestContextRetireOwner)throw Error("unavailable");await this.requestContextRetireOwner(name,daemon,retirement.retired);
+      // C's identity has been disposed. Only the pre-stop physical receipt can
+      // keep its own positive retirement current; a replacement is never adopted.
+      owners.push(()=>!this.daemons.has(name)&&retirement.retiredCurrent());
     }
     // The wait bounds the HTTP action; only the owned run's positive completion can clear its pointer.
     const until=performance.now()+30_000;
     while(nativeStops.some(stop=>!stop.retired())){if(!current())throw Error("stale");if(performance.now()>=until)throw Error("unavailable");await new Promise(resolve=>setTimeout(resolve,25));}
+    return ()=>{try{return current()&&nativeStops.every(stop=>stop.retired())&&owners.every(check=>check());}catch{return false;}};
   }
   async requestContextOwnerStopped(name:string,daemon:Daemon,retired:()=>Promise<boolean>):Promise<void>{
     if(!this.requestContextRetireOwner)return;
@@ -7143,7 +7731,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(verdict.kind!=="allow"||verdict.via!=="session"||verdict.session.tier!=="admin")return null;
       const identity=this.webSessionIdentity(verdict.session);if(!identity)return null;
       const authority=this.webAuthority({session:verdict.session,gateway:!!gatewayRequestContext(req),peer:gatewayRequestContext(req)?gatewayRequestContext(req)!.named?"named_link":"quick_link":classifyWebPeer(req)}).authority;
-      const action=this.contactActor(req,url),person:ContactPerson={platform:identity.platform,adapterId:identity.adapter_id,userId:identity.user_id,label:identity.user_id};
+      const action=this.contactActor(req,url),person:ContactPerson={platform:identity.platform,adapterId:identity.adapter_id,userId:identity.user_id,label:this.contactPersonLabel(identity.adapter_id,identity.user_id)};
       const verified=!!action&&sameContactPerson(action,person);
       const binding=JSON.stringify([identity.session_handle,authority.authority_epoch,authority.kind==="web-verified"?authority.session?.authorized_at:null]);
       return {person,binding,verified};
@@ -7372,7 +7960,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (actor.adapter_id === "host" && actor.user_id === "operator") return { platform: "host", adapterId: "host", userId: "operator", label: "Operator" };
     const adapter = this.adapters.get(actor.adapter_id);
     if (!adapter || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
-    return { platform: adapter.type, adapterId: actor.adapter_id, userId: actor.user_id, label: actor.user_id };
+    return { platform: adapter.type, adapterId: actor.adapter_id, userId: actor.user_id, label: this.contactPersonLabel(actor.adapter_id, actor.user_id) };
+  }
+  /**
+   * M-3864 R7: what Permissions and the history call a web-verified admin. That is their name as the rest of the dashboard
+   * says it (their own, else their chat account's), never the bare account id. Display only: a person is matched by
+   * platform and id (sameContactPerson).
+   */
+  private contactPersonLabel(adapterId: string, userId: string): string {
+    try { const name = this.webPerson({ adapterId, userId }).name; return name && name !== WEB_NAME_FALLBACK ? name : userId; }
+    catch { return userId; }
   }
 
   writeContactPermissions(name: string, raw: ContactPermissionsWrite, actor: ContactPerson): ContactPermissions {
@@ -7486,6 +8083,200 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!current()) { retire(nonce); throw Error("conflict"); }
       return { status: "awaiting_platform_admin_confirmation" };
     } catch (error) { retired = true; throw error; }
+  }
+
+  // One negotiation per agent. A new consent/version starts its own retry budget.
+  private readonly hubPolicyAttempts = new Map<string, { key: string; failures: number; posting: boolean }>();
+  private readonly hubPolicyCards = new Map<string, string>();
+
+  hubPolicyOfferFor(agent: string) {
+    const nonce = this.hubPolicyCards.get(agent);
+    const entry = nonce && this.pendingNonceButtons.get(nonce);
+    if (!entry || !entry.policyOffer || !entry.web || !entry.messageId || entry.web.expiresAt <= Date.now()) return null;
+    const api = this.hubMemberExposures();
+    const view = api?.sharingPolicy?.(agent);
+    if (!view || view.exposureId !== entry.policyOffer.exposureId || view.consentId !== entry.policyOffer.consentId
+      || (view.policy?.version ?? 0) !== entry.policyOffer.version
+      || (entry.policyOffer.holdId && api?.sharingPolicyHold?.(agent)?.holdId !== entry.policyOffer.holdId)) return null;
+    return { nonce, postedAt: entry.createdAt, messageId: entry.messageId, adapterId: entry.adapterId, chatId: entry.chatId,
+      threadId: entry.threadId, ...entry.policyOffer };
+  }
+
+  hubPolicyFallbackFor(agent: string) {
+    const api = this.hubMemberExposures();
+    const hold = api?.sharingPolicyHold?.(agent);
+    const view = api?.sharingPolicy?.(agent);
+    if (!hold || !view || view.policy || hold.consentId !== view.consentId || hold.exposureId !== view.exposureId
+      || hold.expiresAt <= Date.now()) return null;
+    const choices = api?.policyFallbackChoices?.(getLocale());
+    if (!choices) return null;
+    const id = createHash("sha256").update(JSON.stringify([agent, hold.exposureId, hold.consentId, hold.holdId, choices])).digest("hex");
+    return {id, choices, holdId: hold.holdId, expiresAt: hold.expiresAt, exposureId: view.exposureId, consentId: view.consentId};
+  }
+
+  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): void {
+    const person = verifiedActor();
+    if (!person) throw Error("verification-required");
+    if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
+    const api = this.hubMemberExposures();
+    if (!api) throw Error("not-found");
+    if (!api.saveSharingPolicy || !api.sharingPolicy || !api.sharingPolicyHold) throw Error("unavailable");
+    if (!api.sharingPolicy(agent)) throw Error("not-found");
+    const shown = this.hubPolicyFallbackFor(agent);
+    const choice = shown?.choices.find(item => item.level === level);
+    if (!shown || shown.id !== id || !choice) throw Error("conflict");
+    const assertCurrent = () => {
+      const latest = verifiedActor();
+      if (!latest) throw Error("verification-required");
+      if (latest.platform !== person.platform || latest.adapterId !== person.adapterId
+        || latest.userId !== person.userId || !this.isHubPolicyAdmin(latest)) throw Error("forbidden");
+      if (this.shuttingDown || api !== this.hubMemberExposures()) throw Error("unavailable");
+      if (Date.now() >= shown.expiresAt) throw Error("conflict");
+    };
+    assertCurrent();
+    api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
+      level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+    const nonce = this.hubPolicyCards.get(agent);
+    if (nonce) this.retireHubPolicyOffer(nonce, getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.");
+    this.hubPolicyCards.delete(agent);
+    this.hubPolicyAttempts.delete(agent);
+    this.needsYou?.poke();
+  }
+
+  async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
+    const { hubPolicyFallback, prepareHubPolicyOffer } = await import("./hub/member/policy-offer.js");
+    const api = this.hubMemberExposures();
+    const view = api?.sharingPolicy?.(agent);
+    if (!api?.sharingPolicy || !api.sharingPolicyHold || !api.saveSharingPolicy || !view || !current() || this.shuttingDown) throw Error("No current Hub share for this agent");
+    if (operation === "read") return { policy: view.policy };
+    if (this.hubAnswerTurns.get(agent) || this.hubContactRestricted(agent)) throw Error("Offer a sharing policy in the agent's own conversation");
+    const place = this.remoteCardPlace(agent);
+    if (!place) throw Error("The agent's chat is unavailable");
+    const version = view.policy?.version ?? 0;
+    const hold = api.sharingPolicyHold(agent);
+    const expiresAt = Math.min(Date.now() + 24 * 60 * 60_000, hold?.expiresAt ?? Infinity);
+    const key = JSON.stringify([view.exposureId, view.consentId, version, hold?.holdId]);
+    let attempt = this.hubPolicyAttempts.get(agent);
+    if (attempt?.key !== key) {
+      attempt = { key, failures: 0, posting: false };
+      this.hubPolicyAttempts.set(agent, attempt);
+    }
+    if (attempt.posting) throw Error("A sharing policy offer is being posted");
+    const locale = getLocale();
+    let offer, fallback = false;
+    try { offer = prepareHubPolicyOffer(args, locale); }
+    catch (error) {
+      if (++attempt.failures <= 2) throw error;
+      fallback = true;
+      const posted = this.hubPolicyOfferFor(agent);
+      if (posted?.fallback && posted.consentId === view.consentId && posted.version === version && posted.holdId === hold?.holdId)
+        return { status: "fallback_posted", messageId: posted.messageId };
+      offer = { choices: hubPolicyFallback(locale), recommended: 2, message: "" };
+    }
+    const { choices, recommended, message } = offer;
+    const expire = locale === "zh-TW" ? "這份分享原則提議已失效。" : "This sharing policy offer has expired.";
+    const recommendation = locale === "zh-TW" ? "（建議）" : " (recommended)";
+    const previous = this.hubPolicyCards.get(agent);
+    const assertShare = () => {
+      const live = this.hubMemberExposures() === api && api.sharingPolicy?.(agent);
+      if (!live || this.shuttingDown || Date.now() >= expiresAt || (hold && api.sharingPolicyHold?.(agent)?.holdId !== hold.holdId) || live.exposureId !== view.exposureId || live.consentId !== view.consentId
+        || (live.policy?.version ?? 0) !== version) throw Error("The Hub share or its policy changed");
+    };
+    attempt.posting = true;
+    let nonce: string | undefined;
+    try {
+      assertShare();
+      nonce = await this.postNonceButtonPromptOrThrow({
+        instanceName: agent, ...place, prefix:"hub-policy:", alertType:"tip",
+        message: [message, ...choices.map(c => c.text)].filter(Boolean).join("\n\n"),
+        choices: choices.map(c => ({ action: "level-" + c.level, label: c.title + (c.level === recommended ? recommendation : "") })),
+        timeoutMs: Math.max(1, expiresAt - Date.now()), expiredText: expire,
+        extra: { policyOffer: { holdId: hold?.holdId, fallback, exposureId: view.exposureId, consentId: view.consentId, version },
+          policySave: async (action, person, pressCurrent, web) => {
+            const choice = choices.find(c => action === "level-" + c.level);
+            assertShare();
+            const assertCurrent = () => {
+              if (this.shuttingDown || api !== this.hubMemberExposures() || Date.now() >= expiresAt) throw Error("Sharing policy offer expired");
+              if (!nonce || this.hubPolicyCards.get(agent) !== nonce || !pressCurrent() || !this.isHubPolicyAdmin(person)) throw Error("Sharing policy offer expired");
+            };
+            assertCurrent();
+            if (!choice) throw Error("Unknown policy choice");
+            if (!api.saveSharingPolicy) throw Error("Sharing policy unavailable");
+            api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
+              expectedVersion: version, text: choice.text, level: choice.level }, {
+              platform: web ? "web" : person.platform === "telegram" ? "telegram" : "discord",
+              id: web ? JSON.stringify([person.platform, person.adapterId, person.userId]) : person.userId,
+            }, assertCurrent);
+            this.hubPolicyCards.delete(agent);
+            this.hubPolicyAttempts.delete(agent);
+            this.needsYou?.poke();
+          } },
+      });
+      if (!current()) throw Error("The invoking agent is no longer current");
+      assertShare();
+      this.hubPolicyCards.set(agent, nonce);
+      if (previous) this.retireHubPolicyOffer(previous, expire);
+      if (!fallback) attempt.failures = 0;
+      // P3 (S-284) times the 30-minute reminder from this offer, and Needs you shows its choices if it fell back.
+      if (this.hubPolicyAttention) this.hubPolicyAttention.reconcile(); else this.needsYou?.poke();
+      return { status: fallback ? "fallback_posted" : "posted", messageId: this.pendingNonceButtons.get(nonce)?.messageId };
+    } catch (error) {
+      if (nonce) this.retireHubPolicyOffer(nonce, expire);
+      throw error;
+    } finally { attempt.posting = false; }
+  }
+
+  private retireHubPolicyOffer(nonce: string, text: string): void {
+    const entry = this.pendingNonceButtons.get(nonce);
+    if (!entry?.policySave) return;
+    this.pendingNonceButtons.delete(nonce);
+    if (entry.timer) clearTimeout(entry.timer);
+    void this.retireNonceButtons(entry, entry.messageId ?? "", text);
+  }
+
+  /** Resolve the current signed-in, verified Fleet administrator from the HTTP request on each call. */
+  hubPolicyAdminActor(req: import("node:http").IncomingMessage, url: URL): ContactPerson | null {
+    const actor = this.contactActor(req, url);
+    return actor && this.isHubPolicyAdmin(actor) ? actor : null;
+  }
+
+  private isHubPolicyAdmin(actor: ContactPerson): boolean {
+    if (actor.platform === "host") return actor.adapterId === "host" && actor.userId === "operator";
+    const adapter = this.adapters.get(actor.adapterId);
+    return !!adapter && adapter.type === actor.platform && actor.userId !== adapter.getBotUserId?.()
+      && this.fleetAdminGate(actor.userId, actor.adapterId) === "ok";
+  }
+
+  private async handleHubPolicyCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    if (!data.callbackData.startsWith("hub-policy:")) return false;
+    const actor = (): ContactPerson | null => {
+      if (this.webPromptClicks.has(data)) return this.policyWebActors.get(data)?.() ?? null;
+      if (!adapter || adapter !== this.adapters.get(adapterId) || !data.userId
+        || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
+      const origin = data.humanOrigin;
+      if (!origin || origin.ingress !== "action" || origin.platform !== adapter.type || origin.adapter_id !== adapterId
+        || origin.user_id !== data.userId || origin.anchor_message_id !== data.messageId || !origin.event_id) return null;
+      return { platform: adapter.type, adapterId, userId: data.userId, label: data.username || data.userId };
+    };
+    const person = actor();
+    const current = () => {
+      const latest = actor();
+      return !!person && !!latest && latest.platform === person.platform && latest.adapterId === person.adapterId
+        && latest.userId === person.userId && this.isHubPolicyAdmin(latest);
+    };
+    if (!current()) { data.ack?.(t("buttons.admin_only")); return true; }
+    const claim = this.consumeNonceCallback("hub-policy:", /^hub-policy:([0-9a-f]{32}):(level-[123])$/, data, adapterId, adapter,
+      undefined, (_user, entry) => !!entry.messageId && !!entry.policySave && current());
+    if (!claim || claim === "consumed") return true;
+    const { entry, action } = claim;
+    let text = getLocale() === "zh-TW" ? "無法儲存這份分享原則，請重新提出。" : "This sharing policy could not be saved. Ask for a new offer.";
+    try {
+      if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
+      await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
+      text = getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.";
+    } catch { this.webPromptClaims.delete(data); }
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    return true;
   }
 
   private async handleContactChangeCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
@@ -8854,7 +9645,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.clearSettledUpdateMarker(bootUpdateMarker);
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
-    void this.parkedNotices.sweep();
+    void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
   }
 
   /**
@@ -9237,6 +10028,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       });
   }
 
+  /**
+   * M-4000 / M-4001: where a slash /update's message is, as Discord reports a press or an edit on it: in a guild, the
+   * configured guild (or, with no `group_id`, the command's own guild) as chatId and the channel or thread as threadId —
+   * the place a text /update and General's own card use. Outside a guild, the bare channel.
+   */
+  private updateSlashPlace(data: ClassicStartSlashData, adapterId: string): { chatId: string; threadId?: string } {
+    return data.guildId
+      ? { chatId: String(this.getChannelConfig(adapterId)?.group_id ?? data.guildId), threadId: data.channelId }
+      : { chatId: data.channelId };
+  }
+
   private async handleUpdateSlash(data: ClassicStartSlashData, adapterId: string): Promise<void> {
     const gate = this.fleetAdminGate(data.userId, adapterId);
     if (gate !== "ok") {
@@ -9245,16 +10047,38 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     // Bare slash /update is the card. `/update now` (options.now) keeps today's immediate path.
     if (data.options?.now !== true) {
-      await data.respond(this.describeUpdateOffer());
+      // M-3967: the card with its buttons, as the slash's own public reply; anything else in words.
+      const adapter = this.adapters.get(adapterId) ?? this.adapter;
+      if (adapter && data.respondButtons) {
+        // M-4000: where the card is, as a press on it reports it (updateSlashPlace).
+        const place = this.updateSlashPlace(data, adapterId);
+        const here = { adapter, adapterId, chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), respondButtons: data.respondButtons };
+        let words = await this.showUpdateCard(here);
+        // Prism #4769 (1): a slash reply cannot reference the card, so it is looked up first: one deleted on the platform
+        // (a definite Unknown Message) is posted again; an uncertain lookup keeps it.
+        if (words !== null && typeof words === "object" && words.kept
+          && await adapter.messageGone?.(place.chatId, words.kept, place.threadId).catch(() => null) === true) {
+          words = await this.showUpdateCard({ ...here, replaceGone: words.kept });
+        }
+        // M-4120: the card is already in this channel: the slash's reply points at it (a jump link), with no second card.
+        if (words !== null && typeof words === "object") {
+          const link = data.guildId && words.kept ? `https://discord.com/channels/${data.guildId}/${data.channelId}/${words.kept}` : "";
+          await data.respond(link ? t("update.chatcard.here_link", link) : t("update.chatcard.here"));
+        } else if (words !== null) await data.respond(words);
+        return;
+      }
+      await data.respond(await this.describeFreshUpdateOffer());
       return;
     }
     const refused = this.refuseImmediateUpdate();
     if (refused) { await data.respond(refused); return; }
     const messageId = await data.respond(t("update.progress.preparing", 0));
+    await this.refreshUpdateOffer({ forRun: true });   // M-3964: the run's label is what it installs (M-4041: no card)
     const adapter = this.adapters.get(adapterId) ?? this.adapter;
     if (messageId && adapter) {
-      const chatId = String(this.getChannelConfig(adapterId)?.group_id ?? data.channelId);
-      this.beginUpdateProgress(adapter, chatId, data.channelId, messageId);
+      // M-4001 (Fable on #4658): the same address as the card's, so a Fleet without `group_id` records the guild too.
+      const place = this.updateSlashPlace(data, adapterId);
+      this.beginUpdateProgress(adapter, place.chatId, place.threadId ?? data.channelId, messageId);
     }
     this.beginUpdateRun();
     // Plain `agend update`: the CLI picks the channel from the version it is about to replace (a beta install
@@ -9989,6 +10813,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (status !== "crashed" && status !== "stopped") return;
     this.cancelIdleButtonRetirement(name);
     this.instanceProcessStatus.set(name, status);
+    this.notifyHubQuestionEnded(name, null);
     // Never display the last ready prompt as current execution state after its
     // owning CLI process has exited.
     if (this.instanceStateCache.delete(name)) this.emitSseEvent("activity", { instance: name, state: null });
@@ -10141,7 +10966,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if (this.lifecycle.isPaused(instanceName)) {
       const wakeStartedAt = Date.now();
-      await this.explicitWake(instanceName, 30_000);
+      await this.explicitWake(instanceName, 30_000, false, payload.type === "fleet_schedule_trigger" ? "schedule" : "message");
       if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
       // Waking added one to the warm count — make room by evicting a different
       // LRU idle instance (never this one; it's about to work).
@@ -10882,7 +11707,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(!owned())throw Error("Request work identity is no longer current");
       const before=identity();work.fresh();const after=identity();
       if(!owned()||after.incarnation!==before.incarnation||after.workGeneration===before.workGeneration)throw Error("Fresh request work identity did not rotate");
-    },snapshot=>requestHumanReplyTarget(box,snapshot,()=>owned()&&daemon.requestContextTurnCurrent(snapshot),root=>this.requestContextNativeAdmissionCurrent(root)),(id,recovery)=>{
+    },snapshot=>requestHumanReplyTarget(box,snapshot,()=>owned()&&daemon.requestContextTurnCurrent(snapshot),root=>this.requestContextNativeAdmissionCurrent(root))??(owned()&&daemon.requestContextTurnCurrent(snapshot)?daemon.hubReplyTarget?.(snapshot)??null:null),(id,recovery)=>{
       const publication=this.requestContextBoot?.publication;if(!publication)return;
       if(recovery){
         const parent=recovery.parent,owner=daemon.captureRequestContextOwner(),stored=box.requestContext(parent.context.ref.contextId);
@@ -11021,6 +11846,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const meta = payload.meta as Record<string, string> | undefined;
     if (!meta?.human_receipt_id || !this.deliveryOutbox) return payload;
     const daemon = this.daemons.get(instanceName);
+    // M-4119: the daemon takes the epoch this delivery carries before its owner is captured, not at the pane.
+    daemon?.adoptFleetDeliveryEpoch?.(this.getDeliveryEpoch(instanceName));
     const owner = this.humanReceiptOwner(instanceName, daemon);
     const retained = retainedHumanControl(payload);
     const bind = (wire: string) => retained
@@ -11151,7 +11978,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!waitForIdle) {
       if (this.lifecycle.isPaused(instanceName)) {
         if (options.noInlineWake) { this.wakeCoordinator?.kick(); return false; }
-        await this.explicitWake(instanceName, 30_000);
+        await this.explicitWake(instanceName, 30_000, false, payload.type === "fleet_schedule_trigger" ? "schedule" : "message");
         if (!this.deliveryCurrent(instanceName, deliveryEpoch, options.stillCurrent)) return false;
         this.enforceWarmCap(instanceName); // woke one → evict a different LRU idle if over cap
       }
@@ -11657,7 +12484,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * is exactly the old lifecycle wake; otherwise it goes through the shared
    * slot admission and joins any wake already in flight for the target.
    */
-  async explicitWake(name: string, timeoutMs = 30_000, retryStoppedSession = false): Promise<void> {
+  async explicitWake(name: string, timeoutMs = 30_000, retryStoppedSession = false, reason?: "message" | "schedule"): Promise<void> {
     if (isNativeExecInstance(this.fleetConfig?.instances[name])) { this.nativeInstanceRuntime().setPaused(name,false); return; }
     if (this.sessionOomStopped(name)) {
       if (!retryStoppedSession) throw new SessionOomStoppedError(false, readSessionOomStop(this.getInstanceDir(name)));
@@ -11665,7 +12492,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const token = await this.acquireWakeSlot(name);
     try {
-      await this.lifecycle.wake(name, timeoutMs);
+      if (reason) await this.lifecycle.wake(name, timeoutMs, undefined, { reason });
+      else await this.lifecycle.wake(name, timeoutMs);
     } finally {
       this.releaseWakeSlot(name, token);
     }
@@ -11853,7 +12681,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       for (const ch of this.classicChannels.getAll()) {
         const pending = this.pendingRuntimeIdentity(ch.instanceName);
         oldBackends.set(ch.instanceName, pending ? pending.backend || "claude-code" : this.classicChannels.getBackendByInstance(ch.instanceName, fleetBackend));
-        oldModels.set(ch.instanceName, pending ? pending.model : this.classicChannels.getModel(ch.channelId, ch.adapterId, fleetModel, fleetBackend));
+        const daemon = this.daemons.get(ch.instanceName);
+        oldModels.set(ch.instanceName, daemon?.launchedModel ? daemon.launchedModel()
+          : pending ? pending.model : this.classicChannels.getModel(ch.channelId, ch.adapterId, fleetModel, fleetBackend));
         oldAutoPause.set(ch.instanceName, this.classicChannels.getAutoPauseAfter(ch.channelId, ch.adapterId, this.fleetConfig?.defaults?.auto_pause_after));
         oldToolProgress.set(ch.instanceName, this.classicChannels.getToolProgress(ch.channelId, ch.adapterId, this.fleetConfig?.defaults?.tool_progress));
         oldReplyGuard.set(ch.instanceName, this.classicChannels.getReplyCompletionGuard(ch.channelId, ch.adapterId, this.fleetConfig?.defaults?.reply_completion_guard));
@@ -14583,6 +15413,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // #3009: the event-loop watch runs on the main thread; this one does not, so a stall that never ends is still named.
     this.stallReporter?.stop();
     this.stallReporter = startStallReporter({ logFile: join(this.dataDir, "daemon.log") });
+    // M-3916: opt-in (AGEND_SQLITE_SYNC_TRACE=1): label synchronous SQLite writes in the stall log's slow sync work.
+    try { if (installSqliteSyncTrace()) this.logger.info({ env: SQLITE_SYNC_TRACE_ENV }, "SQLite write attribution is on for the stall log"); }
+    catch (err) { this.logger.warn({ err: (err as Error).message }, "SQLite write attribution could not be installed"); }
     try {
       await this.startAllWithinDeadline(configPath, deadline);
     } finally {
@@ -16271,14 +17104,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           }
           else this.refuseTypedIpc(name, msg, typed.message);
         } else if (msg.type === "instance_process_state") {
-          this.cacheInstanceProcessStatus(name, msg.status);
+          if(this.instanceIpcClients.get(name)===ipc)this.cacheInstanceProcessStatus(name, msg.status);
         } else if (msg.type === "instance_activity") {
           this.cacheInstanceActivity(name, msg.activity as string | null);
         } else if (msg.type === "instance_progress") {
           this.cacheInstanceProgress(name, (msg.progress as string) || null);
         } else if(msg.type==="hub_room_turn_ended"){
           if(this.instanceIpcClients.get(name)===ipc&&typeof msg.generation==="string"&&typeof msg.turn==="string")void this.hubRoomOwed?.turnEnded(name,msg.generation,msg.turn).catch(err=>this.logger.warn({err},"Hub room completion notice held"));
-        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state") {
+        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered") {
           // M-3660: only the instance's current daemon speaks for its pane's turns.
           if (this.instanceIpcClients.get(name) === ipc) this.hubTurnSignal(name, msg);
         } else if (msg.type === "hub_room_input") {
@@ -18649,7 +19482,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         chatId: meta.chat_id ?? "",
         threadId: meta.thread_id || null,
         adapterId: meta.adapter_id || null,
-        silent: !!(payload.silent),
       });
       ipc.send({ type: "fleet_schedule_response", fleetRequestId, result });
     } catch (err) {
@@ -18835,7 +19667,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     caller: string,
     op: "create" | "list" | "update" | "delete",
     args: Record<string, unknown>,
-    reply: { chatId: string; threadId: string | null; adapterId?: string | null; silent?: boolean; requestContextAdmission?:import("./request-context-call.js").RequestContextCallAdmission },
+    reply: { chatId: string; threadId: string | null; adapterId?: string | null; requestContextAdmission?:import("./request-context-call.js").RequestContextCallAdmission },
   ): unknown {
     if(this.requestContextPolicy)requireRequestContextPolicy(this,caller,op==="list"?"list_schedules":`${op}_schedule`,args,reply.requestContextAdmission);
     const scheduler = this.scheduler!;
@@ -18855,6 +19687,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if ((op === "update" || op === "delete") && typeof args.id !== "string") {
       throw new Error(`${op}_schedule: "id" must be a schedule id (a string) — get one from list_schedules.`);
+    }
+    // M-4098 (Prism R1): this path never ran the tool schema, so a misspelt key (`silnet` for `silent`) was dropped and
+    // a silent schedule posted to the channel. Unknown keys are refused; `source` stays accepted and ignored (above).
+    if (op === "create" || op === "update") {
+      const known = new Set([...Object.keys((op === "create" ? CreateScheduleArgs : UpdateScheduleArgs).shape), "source"]);
+      const unknown = Object.keys(args).filter(k => !known.has(k));
+      if (op === "create" && args.silent !== undefined && typeof args.silent !== "boolean") throw new Error(`${op}_schedule: "silent" must be true or false. Nothing was changed.`);
+      if (unknown.length) throw new Error(`${op}_schedule: unknown key${unknown.length > 1 ? "s" : ""} ${unknown.map(k => `"${k}"`).join(", ")}. Valid keys: ${[...known].filter(k => k !== "source").join(", ")}. Nothing was changed.`);
     }
     const requestedTarget = args.target as string | undefined;
     if (op !== "list") {
@@ -18884,7 +19724,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           ...(reply.adapterId !== undefined ? { reply_adapter_id: reply.adapterId } : {}),
           label: args.label as string | undefined,
           timezone: args.timezone as string | undefined,
-          ...(reply.silent !== undefined ? { silent: reply.silent } : {}),
+          // Both adapters (IPC and the agent endpoint) read `silent` here, so neither can drop it (Prism R2 on #4749).
+          ...(args.silent !== undefined ? { silent: args.silent as boolean } : {}),
         });
       case "list":
         return scheduleListAnswer(scheduler.list(requestedTarget), args);
@@ -19057,14 +19898,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         case "create": {
           const title = asStr(args.title);
           if (!title) return { error: "title is required" };
-          return ack(db.createTask({
+          // #4625 review: a main task the person confirms says so in the answer that opened it (the board's note).
+          return noted(ack(db.createTask({
             title,
             description: asStr(args.description),
             priority: asPriority(args.priority),
             assignee: asStr(args.assignee),
             depends_on: asStrArr(args.depends_on),
             created_by: instance,
-          }));
+          })));
         }
         case "list": {
           const filterAssignee = asStr(args.filter_assignee) || undefined;
@@ -19162,7 +20004,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private summarizeToolCall(tool: string, args: Record<string, unknown>): string {
     switch (tool) {
       case "send_to_instance": return `send_to_instance(${args.instance_name})`;
-      case "broadcast": return `broadcast(${(args.targets as string[])?.join(", ") ?? "all"})`;
+      case "broadcast": {
+        // Runs before validateArgs: read only well-formed values, never .join() a raw one.
+        const list = (v: unknown) => Array.isArray(v) && v.length && v.every(x => typeof x === "string") ? (v as string[]).join(", ") : "";
+        const scope = typeof args.team === "string" && args.team ? `team ${args.team}` : list(args.targets) || (list(args.tags) ? `tags ${list(args.tags)}` : args.all === true ? "all" : "no recipients");
+        return `broadcast(${scope})`;
+      }
 
       case "request_information": return `request_information(${args.target_instance}, "${(args.question as string ?? "").slice(0, 60)}")`;
       case "delegate_task": return `delegate_task(${args.target_instance}, "${(args.task as string ?? "").slice(0, 60)}")`;
@@ -19226,7 +20073,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             depends_on: payload.depends_on as string[] | undefined,
             created_by: meta.instance_name || instanceName,
           });
-          result = ack(logTask);
+          result = noted(ack(logTask));
           break;
         case "list": {
           // P3: normalize empty strings to undefined — SchedulerDb.listTasks
@@ -21603,9 +22450,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * Returns whether the notice was dispatched. `throttle: false` is for a
    * caller that does its own de-duplication (one notice per failure streak):
    * the shared 10-minute text throttle would otherwise swallow the next
-   * streak's notice, and it is neither consulted nor recorded.
+   * streak's notice, and it is neither consulted nor recorded. `sendOpts` reaches the chat send (General's topic, or the primary
+   * channel's notice target): e.g. `allowedMentions` for words an agent wrote.
    */
-  notifyFleetError(text: string, opts: { throttle?: boolean; ack?: (delivered: boolean) => void } = {}): boolean {
+  notifyFleetError(text: string, opts: { throttle?: boolean; ack?: (delivered: boolean) => void; sendOpts?: import("./channel/types.js").SendOpts } = {}): boolean {
     const throttled = opts.throttle !== false;
     const now = Date.now();
     const key = text.slice(0, 200);
@@ -21638,14 +22486,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.emitSseEvent("message", { instance: general, role: "status", sender: "AgEnD", text: body, ts: new Date().toISOString() });
     }
     if (general && !(opts.ack && generalIsNative)) {
-      dispatched = this.notifyInstanceTopic(general, body, undefined, opts.ack);
+      dispatched = this.notifyInstanceTopic(general, body, opts.sendOpts, opts.ack);
     } else {
       // No General instance — fall back to the primary channel's own notice
       // target. Posting to the bare group id looked right but is a guild id on
       // Discord, so every such fallback failed inside the catch handler.
       const target = this.fleetNoticeTarget();
       if (this.adapter && target) {
-        const out = this.renderPlaces(this.getPrimaryAdapterId(), body, target.opts);
+        const out = this.renderPlaces(this.getPrimaryAdapterId(), body, opts.sendOpts ? { ...target.opts, ...opts.sendOpts } : target.opts);
         this.adapter.sendText(target.chatId, out.text, out.opts)
           .then(() => { this.logger.info({ notice: noticePreview(body) }, "Fleet notice delivered"); opts.ack?.(true); },
             err => { this.logger.warn({ err }, "Failed to send fleet error notification"); opts.ack?.(false); });
@@ -21700,12 +22548,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * #2910 D2: on a web-only fleet (no chat connection at all), keep what General or an agent's topic would have been
    * told as a Notice, and push it to the dashboard. False on any other fleet (its chat says it; nothing is kept).
    */
-  private recordWebNotice(kind: NoticeKind, text: string, instance?: string): boolean {
+  private recordWebNotice(kind: NoticeKind, text: string, instance?: string, card?: string): boolean {
     if (!this.webOnlyPromptPlace()) return false;
     const store = this.webNoticeStore();
     if (!store) return false;
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
-    const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}) });
+    const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}) });
     this.emitSseEvent("notice", { notice, unread: store.unread() });
     return true;
   }
@@ -21797,6 +22645,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private parkedNoticesStore: ParkedNotices | null = null;
   private get parkedNotices(): ParkedNotices {
+    if (!this.shuttingDown && this.parkedNoticesStore?.retired()) this.parkedNoticesStore = null;
     this.parkedNoticesStore ??= new ParkedNotices({
       file: join(this.dataDir, PARKED_NOTICE_LEDGER_FILE),
       logger: this.logger,
@@ -21816,13 +22665,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * dialog stays (one live message per place, never a pile), and taken back by resolveParkedNotice.
    */
   showParkedNotice(instanceName: string, topicText: string | null, generalText: string | null): void {
-    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText);
-    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText);
+    if (this.shuttingDown) return;
+    if (topicText !== null) void this.parkedNotices.show(instanceName, "topic", topicText).catch(err => this.logger.warn({ err }, "Parked-dialog topic notice failed"));
+    if (generalText !== null) void this.parkedNotices.show(instanceName, "general", generalText).catch(err => this.logger.warn({ err }, "Parked-dialog General notice failed"));
   }
 
   /** The held dialog is resolved, or the instance stopped or restarted: delete its notices (no-op when none). */
   resolveParkedNotice(instanceName: string): void {
-    void this.parkedNotices.resolve(instanceName);
+    // Owned daemons still retire their last notices while stopping; never construct a new writer during teardown.
+    const notices = this.shuttingDown ? this.parkedNoticesStore : this.parkedNotices;
+    void notices?.resolve(instanceName).catch(err => this.logger.warn({ err }, "Parked-dialog notice resolution failed"));
   }
 
   private async postParkedNotice(instanceName: string, place: "topic" | "general", text: string): Promise<{ adapterId: string; chatId: string; threadId?: string; messageId: string } | null> {
@@ -21892,7 +22744,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     view?: import("./backend/types.js").RemoteCardView;
     expiredText: string;
     deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
-    extra?: Pick<NonceButtonEntry, "contactChange" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+    extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
     timeoutMs?: number;
     /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
     webInput?: { action: string; label: string } | null;
@@ -21934,11 +22786,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try {
       const choices = opts.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
-      const posted = this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
+      const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
       const sent: PrivateSentMessage = opts.deliver ? await opts.deliver(choices) : await opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
         message: posted.text,
+        ...(opts.extra?.policySave ? { literalText: true as const } : {}),
         choices,
       }, posted.opts);
       // Bind the nonce to the provider's canonical delivery address, not the
@@ -21958,7 +22811,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // and only if nothing claimed or expired it meanwhile.
       if (WEB_MIRRORED_PROMPT_PREFIXES.has(opts.prefix) && this.pendingNonceButtons.get(nonce) === entry) {
         // #1990: on the dashboard an instance's name opens its terminal View (where the prompt is answered by hand).
-        const web = renderPlaceRefs(opts.message, "web", target => {
+        const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.message, "web", target => {
           const route = target.kind === "instance" && Object.hasOwn(this.fleetConfig?.instances ?? {}, target.name) ? webRoute("view", target.name) : undefined;
           return route ? { url: route } : undefined;
         });
@@ -22154,6 +23007,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (await this.handleTipDismiss(data, adapterId, adapter)) return true;
     if (await this.handleTipUnlock(data, adapterId, adapter)) return true;
     if (await this.handleLoginBackendSelect(data, adapterId, adapter)) return true;
+    if (await this.handleHubPolicyCallback(data, adapterId, adapter)) return true;
     if (await this.handleContactChangeCallback(data, adapterId, adapter)) return true;
     if (await this.handleContactTicketCallback(data, adapterId, adapter)) return true;
     if (await this.handleSettingsChangeCallback(data, adapterId, adapter)) return true;
@@ -22162,6 +23016,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (await this.handleHubFleetUpdateCallback(data, adapterId, adapter)) return true;
     if (await this.handleHubUpdateCallback(data, adapterId, adapter)) return true;
     if (await this.handleUpdateCardCallback(data, adapterId, adapter)) return true;   // M-3770 1.5
+    if (await this.handleUpdateNowCallback(data, adapterId, adapter)) return true;    // M-3967
     if (await this.handleKiroReconcileCallback(data, adapterId, adapter)) return true;
     if (await this.handleOfficePackCallback(data, adapterId, adapter)) return true;
     if (await this.handleDashboardCallback(data, adapterId, adapter)) return true;
@@ -22247,7 +23102,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   needsYouItems(): WebNeedsItem[] {
     const items = this.needsYou?.webItems?.() ?? [];
     const cutover = this.requestContextControl?.snapshot();
-    if (cutover && (cutover.attempted || cutover.everActivated) && (cutover.phase === "draining" || cutover.blockers.length > 0)) {
+    if (cutover && (cutover.attempted || cutover.everActivated) && (cutover.phase === "draining" || cutover.enableFailed === true || cutover.blockers.length > 0)) {
       this.requestContextAttentionSince ??= Date.now();
       return [...items, { id: "request-context-cutover", type: "config", instance: "", reason: "request_context_cutover",
         detail: "", since: this.requestContextAttentionSince, requestContextCutover: cutover }];
@@ -22264,6 +23119,27 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * M-3632: Needs you → "Try again" on held Hub work (`hub:hold:<row>`). The question goes back through the member's whole
    * hand-off, including the Hub's begin lease; nothing is delivered without it.
    */
+  private ownerQuestionInbox: import("./hub/member/owner-question-decision.js").OwnerQuestionInbox | null = null;
+  ownerQuestionNeeds() {
+    return (this.ownerQuestionInbox?.list() ?? []).map(item => ({
+      id: "hub-owner:" + item.id, type: "hub", reason: "hub_owner_question", instance: item.agent, since: item.since,
+      detail: "", ownerQuestion: { asker: item.asker, text: this.screenHubText(item.text) },
+    }));
+  }
+  decideOwnerQuestion(id: string, decision: "allow" | "decline", currentActor: () => ContactPerson | null): boolean {
+    if (!id.startsWith("hub-owner:")) return false;
+    const inbox = this.ownerQuestionInbox, item = inbox?.list().find(row => "hub-owner:" + row.id === id);
+    if (!inbox || !item) return false;
+    const actor = currentActor();
+    if (!actor) return false;
+    const ok = inbox.decide(item.id, decision, () => {
+      const latest = currentActor();
+      if (this.ownerQuestionInbox !== inbox || !latest || latest.platform !== actor.platform ||
+          latest.adapterId !== actor.adapterId || latest.userId !== actor.userId) throw Error("Owner authority changed");
+    });
+    if (ok) this.emitSseEvent("needs", { items: this.needsYouItems() });
+    return ok;
+  }
   async closeHubHeld(itemId: string, actor: ContactPerson): Promise<{ status: number; code: string }> {
     const item = this.hubExecutionAttention?.().find(i => `hub:${i.id}` === itemId && i.kind === "hold");
     if (!item || !this.hubHeldClose) return { status: 404, code: "not-found" };
@@ -22331,6 +23207,35 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (launched) return (launched.backend ?? "claude-code") === backend ? profileName(profileOf(launched.backend_options, backend)) : null;
     if (!this.classicChannels || this.classicChannels.getBackendByInstance(name, this.fleetConfig?.defaults?.backend) !== backend) return null;
     return profileName(this.classicChannels.getCredentialProfileByInstance(name, this.fleetConfig?.defaults));
+  }
+
+  /**
+   * M-3943: the account an agent signs in with, as /status, the web status table and list_instances show it — a profile
+   * name, "default" for the backend's shared login, "invalid" for a ClassicBot room whose setting cannot launch, or
+   * null when the backend has no profiles. A Windows agent's profile is the one kept on its paired Runtime computer.
+   */
+  credentialProfileLabel(name: string, backend: string = this.backendNameOf(name)): string | null {
+    const cfg = this.fleetConfig?.instances?.[name];
+    if (isWindowsInstance(cfg)) {
+      if (!isCredentialProfileCli(cfg?.backend ?? backend)) return null;
+      try { return nativeCredentialProfile(cfg) ?? "default"; } catch { return "invalid"; }
+    }
+    if (!credentialHomeSpec(backend)) return null;
+    const profile = this.credentialProfileOf(name, backend);
+    if (profile) return profile;
+    if (!cfg && !this.daemons.get(name)?.getConfigSnapshot?.()
+      && this.classicChannels?.getBackendByInstance(name, this.fleetConfig?.defaults?.backend) === backend
+      && this.classicChannels.getCredentialProfileByInstance(name, this.fleetConfig?.defaults).state === "invalid") return "invalid";
+    return "default";
+  }
+
+  /**
+   * M-4002: the status frame's `credential_profile` for one instance — never a failed frame. An account that cannot be
+   * worked out says so (`credential_profile_unknown`), unlike a Windows agent's (left out: its login is on its own
+   * computer): the page then lists nobody for any login of that CLI rather than a partial list (Prism on #4659).
+   */
+  statusCredentialProfile(name: string, backend: string): { credential_profile?: string | null; credential_profile_unknown?: true } {
+    try { return { credential_profile: this.credentialProfileLabel(name, backend) }; } catch { return { credential_profile_unknown: true }; }
   }
 
   /**
@@ -22505,6 +23410,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       } else {
         this.needsPauseCache.delete(name);
       }
+      const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -22512,10 +23418,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         kiroCompatibility: this.kiroCompatibilityHolds?.get(name),
         backendMissing: this.missingBinaryHold(name),
         pauseReason, pausedAt,
+        claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
         staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
         signIn: pauseReason === "auth" ? this.signInFor(name) : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
+        modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: this.daemons.get(name)?.usageHold?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
@@ -22607,6 +23515,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       signInKeepAlive: () => this.keepAliveAttention(),
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
+      hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
       hubHolds: () => this.hubHolds.map(h => {
         // A provider hold carries a bounded setup reason; its guidance (S4b's copy) when present, else the code's text.
@@ -22778,11 +23687,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return buttons ? buttons.clickWeb(instance, id, index, voter) : Promise.resolve({ status: 409, error: t("reply_buttons.closed") });
   }
 
+  private readonly policyWebActors = new WeakMap<AdapterCallbackData, () => ContactPerson | null>();
+  webPromptNeedsPolicyActor(nonce: string): boolean { return !!this.pendingNonceButtons.get(nonce)?.policySave; }
+
   webPromptNeedsHuman(nonce: string): boolean {
-    return this.pendingNonceButtons.get(nonce)?.remoteCard?.humanOnly === true;
+    const entry = this.pendingNonceButtons.get(nonce);
+    return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
-  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false): Promise<{ status: 200 | 400 | 403 | 409; error?: string; outcome?: string }> {
+  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null): Promise<{ status: 200 | 400 | 403 | 409; error?: string; outcome?: string }> {
     if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: "Malformed prompt answer" };
     // #2675: only an action the page shows a text box for takes text, and it must say something.
     const input = this.pendingNonceButtons.get(nonce)?.web?.actions.find(a => a.id === action)?.input === true;
@@ -22803,6 +23716,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       userId: "web-user",
       ack: n => { if (notice === undefined && n) notice = n; },
     };
+    if (entry.policySave) {
+      const actor = verifiedActor?.();
+      if (!actor || !this.isHubPolicyAdmin(actor)) return {status:403, error:"This decision needs a verified Fleet administrator"};
+      this.policyWebActors.set(data, verifiedActor!);
+    }
     this.webPromptClicks.add(data);
     if (text !== undefined) this.webPromptTexts.set(data, text);
     await this.dispatchAdapterCallback(data, entry.adapterId, entry.adapter);
@@ -25609,6 +26527,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const daemon = this.daemons.get(instanceName);
     if (!daemon) return false;
     const deliveryEpoch = this.cancelPendingDeliveries(instanceName);
+    this.notifyHubQuestionEnded(instanceName, null);
     daemon.clearPendingDeliveries?.(deliveryEpoch);
     daemon.sendEscape().catch(e => this.logger.warn({ err: e, instanceName }, "sendEscape failed"));
     this.lastInboundMsg.delete(instanceName);
@@ -26294,9 +27213,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   async changeClaudeCredential(profile:string|null,revision:number,change:{kind:ClaudeCredentialKind;value:string}|"subscription"|null,actor:CredentialActor,confirmation:{restart?:boolean;consumersRevision?:string},authorized:()=>boolean,ownClaim?:import("./login-window-lock.js").LoginWindowClaim){
     if(profile!==null&&!accountFolderExists(this.dataDir,"claude-code",profile))throw new ClaudeCredentialError("profile-unknown");
     const before=this.claudeCredentialConsumers(profile);
-    if(before.users.length&&!confirmation.restart)throw new ClaudeCredentialError("in-use");
-    if(before.users.length&&confirmation.consumersRevision!==before.revision)throw new ClaudeCredentialError("conflict");
-    const targets=[...this.daemons].filter(([,d])=>{const snap=d.getConfigSnapshot();return !isWindowsInstance(snap)&&(snap.backend??this.fleetConfig?.defaults?.backend??"claude-code")==="claude-code"&&resolveCredentialProfile(snap.backend_options?.["claude-code"])===profile;}).sort(([a],[b])=>a.localeCompare(b));
+    // M-4058: choosing the subscription sign-in for an account already on it, whose stored login the CLI has ended
+    // (`expiresAt` 0 and empty tokens, e.g. `loginEnded: "time_limit"`; claudeStoreEnded), changes nothing its agents
+    // hold: they run on that dead login either way. So no agent is quiesced, stopped or restarted here, and a paused or
+    // idle one cannot refuse it as "in use". The sign-in that follows brings them back on the new login (its "done"
+    // runs recoverBackendInstances for this account). A managed token in use, or a live login, keeps the full gate.
+    const endedSubscription=change==="subscription"&&(this.claudeCredentialMetadata(profile)?.source??"subscription")==="subscription"&&this.claudeSignInEnded("claude-code",profile);
+    if(!endedSubscription&&before.users.length&&!confirmation.restart)throw new ClaudeCredentialError("in-use");
+    if(!endedSubscription&&before.users.length&&confirmation.consumersRevision!==before.revision)throw new ClaudeCredentialError("conflict");
+    const targets=endedSubscription?[]:[...this.daemons].filter(([,d])=>{const snap=d.getConfigSnapshot();return !isWindowsInstance(snap)&&(snap.backend??this.fleetConfig?.defaults?.backend??"claude-code")==="claude-code"&&resolveCredentialProfile(snap.backend_options?.["claude-code"])===profile;}).sort(([a],[b])=>a.localeCompare(b));
     const records=targets.map(([name,daemon])=>({name,daemon,epoch:this.lifecycle.epochOf(name),stopped:false,retired:false}));
     const claim=ownClaim??this.loginWindow.tryClaim("account","claude-code");if(!claim||!this.loginWindow.isCurrent(claim)||claim.backend!=="claude-code"||(ownClaim&&claim.kind!=="web"))throw new ClaudeCredentialError("in-use");
     let writerFinished!:()=>void;const writerLife=new Promise<void>(resolve=>{writerFinished=resolve;});this.accountWriters.add(writerLife);
@@ -27100,8 +28025,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (status !== "paused" && status !== "running") continue;
       const result = await runBeforeDeadline(async () => {
         if (status === "paused") {
-          if (this.daemons.has(name)) await this.lifecycle.wake(name, 30_000);
-          else await this.startPersistedPausedInstance(name);
+          if (this.daemons.has(name)) await this.lifecycle.wake(name, 30_000, undefined, { reason: "sign_in" });
+          else {
+            const startedAt = performance.now();
+            await this.startPersistedPausedInstance(name);
+            const durationMs = Math.round(performance.now() - startedAt);
+            this.logger.info({ name, reason: "sign_in", durationMs }, "Instance ready after wake");
+            this.eventLog?.insert(name, "instance_resumed", { reason: "sign_in", duration_ms: durationMs });
+          }
         } else {
           await this.restartSingleInstance(name);
         }
@@ -27798,6 +28729,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     db.board.setCardLimit((name) => boardCardLimit(this.fleetConfig, name));
     // An instance with the task board switched off is handed no cards and sent no notices (read at each write and wake).
     db.board.setBoardOff((name) => taskBoardOffIn(this.fleetConfig, name));
+    // The person confirms the main tasks an agent opens, when the fleet says so (read as each main task is opened).
+    db.board.setPersonConfirmsMain(() => boardPersonConfirmsMain(this.fleetConfig));
     // Comments and @mentions wake (docs/design/task-board.md): the fleet's instance names, and its switch, read at each comment.
     db.board.setCommentRouting({
       instances: () => Object.keys(this.fleetConfig?.instances ?? {}),
@@ -27811,6 +28744,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // An agent's words reach another instance by the board (a comment, an @mention, a follower's progress) only as its
     // contact rules allow, as a peer message does (M-3160 / M-3384): asked as it writes and again as the notice goes out.
     db.board.setContactGate((source, target) => this.taskBoardMayReach(source, target));
+    // A card's `handedAt` counts a hand-over only while its notice reached the instance (or the outbox has no word of it).
+    db.board.setNoticeProgress((keys) => this.taskWakeProgress(keys));
     const waker = this.taskBoardWaker = new TaskBoardWaker({
       deliver: (instance, message, key, origins) => this.admitTaskBoardNotice(instance, message, key, origins),
       mayReach: (source, target) => this.taskBoardMayReach(source, target),
@@ -27821,7 +28756,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const outbox = this.deliveryOutbox;
         return outbox?.isOpen ? outbox.withdrawWaitingNotices(prefix, stale, reason).length : 0;
       },
+      noticeState: (key) => (this.deliveryOutbox?.isOpen ? this.deliveryOutbox.noticeStateByKey(key) : null),
       changedAt: (uuid) => db.board.lastChangeAt(uuid),
+      // The comment status: what became of a card's news for an instance — handed to delivery (its key), or not sent — is kept with
+      // the comments it carried, and the open card pages read it again (the card numbers only: never who or why).
+      // A card's news that handed it to the instance to start is kept the same way (the handoffs under its main task's activity, "Handoffs").
+      settled: ({ uuid, instance, kind, key, skip, replaces }) => {
+        const board = db.board;
+        const touched = kind === "handoff"
+          ? (key ? board.handoffHanded(uuid, instance, key, replaces) : skip ? board.handoffDropped(uuid, instance, skip, replaces) : [])
+          : (key ? board.wakeHanded(uuid, instance, key, replaces) : skip ? board.wakeDropped(uuid, instance, skip, replaces) : []);
+        this.emitTaskWakes(touched);
+      },
       holds: (wake) => db.board.wakeHolds(wake),
       card: (uuid) => db.board.findCard(uuid),
       // #2352: the card's Needs you buttons are in this instance's own channel (it is the card's lane).
@@ -27836,15 +28782,95 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       },
       log: (level, message, extra) => this.logger[level](extra ?? {}, message),
     });
-    db.board.onChange(({ rev, ids, projects, wakes, changed }) => {
+    db.board.onChange(({ rev, ids, projects, wakes, changed, recalled, news }) => {
       // Refresh both old and new owners on reassignment; wakes are not an ownership index.
       if (ids.length) for (const name of this.daemons.keys()) this.observeWorkingState(name, "tasks");
       this.emitSseEvent("tasks", { rev, ids, projects });
       waker.changed(changed);
+      // A comment edited or deleted: a notice still waiting that quotes it is withdrawn and told anew with what stands (the waker).
+      if (recalled?.length) waker.recalled(recalled);
       waker.note(this.withWriterOrigins(wakes));
+      // A main task that finished by itself, or waits for the person: they are told (Notices, or General on a chat fleet).
+      if (news.length) this.tellPersonTaskNews(news);
       // step 3: cards waiting for the person are Needs you items; #2355 review: a project's lead routes them too.
       if (ids.length || projects) this.needsYou?.poke();
     });
+  }
+
+  /**
+   * What the person is told of a main task (docs/design/task-board.md, "The person is told"): it finished by itself because nobody had to
+   * confirm it, or it went to review for them. On a web-only fleet that is a Notice (`task`, with the card to open); on a chat fleet it
+   * is said in General, as the daily summary is. A card that waits for them is left to Needs you wherever the fleet asked for it there
+   * (needs_you.task_board, web-only or chat: the web Needs you page lists it as well), which lists it with its buttons: it is not said
+   * twice. Not throttled (postFleetNews): each notice is its own card's, and a main task is one per many sub tasks, so many finishing
+   * at once is not a flood. `defaults.task_board.person_news: false` turns it all off (boardPersonNewsOn, read at each write).
+   */
+  private tellPersonTaskNews(news: readonly PersonNews[]): void {
+    if (!boardPersonNewsOn(this.fleetConfig)) return;
+    const web = !!this.webOnlyPromptPlace();
+    for (const n of news) {
+      try {
+        if (n.kind === "review" && this.fleetConfig?.needs_you?.task_board === true) continue;
+        const text = this.taskNewsText(n);
+        if (web) this.recordWebNotice("task", text, n.assignee ?? undefined, n.code);
+        else this.postFleetNews(`${text}${t("tasks.news_sep")}${t("tasks.news_open")}`);
+      } catch (err) {
+        this.logger.warn({ err: (err as Error)?.message, card: n.code }, "A main task's news for the person was not delivered");
+      }
+    }
+  }
+
+  /**
+   * News for the person in General (or the primary channel's notice target): not an alert, though it goes the way fleet alerts do
+   * (notifyFleetError: General's topic, else the notice target, else a Notice). Never throttled (each line is its own card's), and
+   * it pings nobody: its words carry a card title an agent wrote, so `@everyone`, `@here` or a role in it stays text
+   * (`allowedMentions: { parse: [] }`).
+   */
+  private postFleetNews(text: string): boolean {
+    return this.notifyFleetError(text, { throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+  }
+
+  /** One notice's words: the card, what happened, and what is still missing and who is asked to fill it in. */
+  private taskNewsText(n: PersonNews): string {
+    const title = n.title.length > 80 ? `${n.title.slice(0, 79)}…` : n.title;
+    // Only the board's own move says why (its sub tasks are done); a main task its owner sent to review by hand may have none.
+    const head = t(n.kind === "done" ? "tasks.news_done" : n.auto ? "tasks.news_review" : "tasks.news_review_sent", n.code, title);
+    if (!n.gap) return head;
+    const missing = [n.gap.unchecked ? t("tasks.news_checked", n.checked, n.total) : "", n.gap.noResult ? t("tasks.news_no_result") : ""].filter(Boolean).join(t("tasks.news_join"));
+    const sep = t("tasks.news_sep");
+    const owner = n.assignee && Object.hasOwn(this.fleetConfig?.instances ?? {}, n.assignee) ? `${sep}${t("tasks.news_owner", n.assignee)}` : "";
+    return `${head}${sep}${t("tasks.news_gap", missing)}${owner}`;
+  }
+
+  /** A card page showing a comment's status reads it again: the card numbers whose comments moved (the page asks for the rest). */
+  private emitTaskWakes(ids: readonly string[]): void {
+    if (ids.length) this.emitSseEvent("task_wakes", { ids: [...ids] });
+  }
+
+  /** A delivery changed (state or consumed): when it is a task board notice, the cards it names have comments whose status moved. */
+  private noteTaskWakeDelivery(deliveryId: string | undefined): void {
+    const outbox = this.deliveryOutbox;
+    const board = this.scheduler?.db.board;
+    if (!deliveryId || !outbox || !board) return;
+    const key = outbox.get(deliveryId)?.sourceKey ?? "";
+    const uuids = cardsOfKey(key);
+    if (!uuids.length) return;
+    // The cards the notice names, and their main tasks: a main task's page lists the handoffs of its sub tasks.
+    const codes = new Set<string>();
+    for (const u of uuids) {
+      const card = board.findCard(u);
+      if (!card) continue;
+      codes.add(card.code);
+      const main = card.parent ? board.findCard(card.parent) : undefined;
+      if (main) codes.add(main.code);
+    }
+    this.emitTaskWakes([...codes]);
+  }
+
+  /** How far the notices carrying comments (the task board's) got in the delivery outbox, by their keys (the card page's comment status). */
+  taskWakeProgress(keys: readonly string[]): Map<string, NoticeProgress> {
+    const outbox = this.deliveryOutbox;
+    return outbox?.isOpen ? outbox.noticeProgress(keys) : new Map();
   }
 
   /**
@@ -29166,7 +30192,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
     const classic = this.classicChannels?.getAll().find(ch => ch.instanceName === instanceName);
     if (classic) {
-      const classicModel = this.classicChannels?.getModel(
+      const daemon = this.daemons.get(instanceName);
+      const classicModel = daemon?.launchedModel ? daemon.launchedModel() : this.classicChannels?.getModel(
         classic.channelId,
         classic.adapterId,
         this.fleetConfig?.defaults?.model,
@@ -31230,7 +32257,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await origin.complete(t("classic.mode_menu_failed"));
       return;
     }
-    const nonce = randomBytes(6).toString("hex");
+    // M-4008: 32 hex, the nonce prompt button shape (`<prefix>:<32 hex>:<action>`). The Discord adapter lets a button from
+    // outside the primary guild — a new channel of a secondary guild, where /start runs — through only in that shape; a
+    // 12-hex id was dropped at ingress, so neither choice created the room. The pending menu's own checks are unchanged.
+    const nonce = randomBytes(16).toString("hex");
     const restrictedChoice: Choice = {
       id: `${CLASSIC_MODE_CALLBACK_PREFIX}${nonce}:restricted`,
       label: t("classic.mode_restricted"),
@@ -31269,7 +32299,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** Consume a mode click. A Free click from anyone else is ignored and the menu stays up. */
   private async handleClassicModeSelection(data: AdapterCallbackData): Promise<boolean> {
     if (!data.callbackData.startsWith(CLASSIC_MODE_CALLBACK_PREFIX)) return false;
-    const match = data.callbackData.match(/^classic-mode:([0-9a-f]+):(restricted|free)$/);
+    const match = data.callbackData.match(/^classic-mode:([0-9a-f]{32}):(restricted|free)$/);
     if (!match) return true;
     const pending = this.pendingClassicStarts.get(match[1]);
     if (!pending || pending.phase !== "mode") return true;
@@ -31346,7 +32376,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       tool_progress: toolProgress ?? "off",
       reply_completion_guard: replyCompletionGuard ?? true,
       ...(backend ? { backend } : {}),
-      ...(model ? { model } : {}),
+      // getModel already scoped both default layers to this backend; undefined selects the CLI default.
+      model,
       ...(classicIdentity?.effort ? { effort: classicIdentity.effort } : {}),
       ...(classicIdentity?.displayName ? { display_name: classicIdentity.displayName } : {}),
       ...(classicIdentity?.description ? { description: classicIdentity.description } : {}),
@@ -31666,8 +32697,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.cancelButtonPublications.clear();
     for (const timer of this.cancelButtonIdleRetireTimers.values()) clearTimeout(timer);
     this.cancelButtonIdleRetireTimers.clear();
-    // #2897: notices still being retired stay in the ledger; the next fleet's sweep finishes them.
-    this.parkedNoticesStore?.dispose();
 
     if (this.topicCleanupTimer) {
       clearInterval(this.topicCleanupTimer);
@@ -31715,6 +32744,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.logger.warn({ name, err }, "Stop failed");
       }
       this.daemons.delete(name);
+    });
+
+    // Let stopped daemons retire their final notices before closing the writer and then the adapters.
+    // An unconfirmed ledger never prevents the rest of the Fleet's teardown.
+    await this.parkedNoticesStore?.dispose().catch(err => {
+      this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");
     });
 
     // Close IPC clients in parallel — serial close over a large fleet adds
@@ -33820,6 +34855,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const now = this.updateCheckState?.offer?.version ?? null;
         if (now !== target) continue;                                     // the offer changed: judge the new one
         this.updatePreflight = mergePreflight(this.updatePreflight, fresh, now);
+        void this.syncUpdateChatCard();                                  // M-3864 R1: the chat card's buttons follow it
         return;
       }
     })().finally(() => { if (this.updatePreflightRunning === running) this.updatePreflightRunning = null; });
@@ -33985,9 +35021,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if (this.restartsInFlight.has(name) || this.stopsInFlight.has(name) || this.handOffsInFlight.has(name)
           || this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name) || this.hasPendingIdleGatedDelivery(name)
           || this.webChannelEchoTails.has(name)) { out.push(this.shownInstanceName(name)); continue; }
+        if (this.wakeOnItsWay(name)) { out.push(this.shownInstanceName(name)); continue; }   // M-3960: before any status skip
         const process = this.getInstanceStatus(name);
         if (process === "stopped" || process === "crashed") continue;
-        if (process === "paused" && ["stopped", "crashed"].includes(this.daemons.get(name)?.getProcessStatus?.() ?? "unknown")) continue;
+        if (process === "paused" && this.pausedAndAsleep(name)) continue;
         if (process !== "running" || this.getInstanceExecutionState(name) !== "idle" || this.getInstanceInteraction(name)?.phase === "waiting") {
           out.push(this.shownInstanceName(name));
         }
@@ -34028,8 +35065,50 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     let current: string | null = null;
     try { current = this.runningAgendVersion(); } catch { /* unknown */ }
     const pinned = !!resolveUpdates(this.fleetConfig?.updates).pin;
-    const reply = updateOfferReply(this.updateOfferView(), current, pinned);
+    const reply = updateOfferReply(this.updateOfferView(), current, pinned, this.usageZone());
     return t(reply.key, ...reply.args);
+  }
+
+  /**
+   * M-3964: bare `/update` answers from a fresh check, not one up to a day old (a fleet that last checked before a new
+   * beta offered the older one). One a minute (checkUpdateNow); a slow npm is cut off at 10 s and the stored check answers.
+   */
+  async describeFreshUpdateOffer(): Promise<string> {
+    await this.refreshUpdateOffer();
+    return this.describeUpdateOffer();
+  }
+
+  /**
+   * M-3964: look again before an unpinned run too, so the card names what `agend update` is about to install (the newest
+   * on the line), not an offer from hours ago. At most 10 s; then the stored check stands.
+   */
+  /**
+   * M-4041: a run's own re-check (`/update now`, the web's Update now) must not post the update card: the check may
+   * find a newer version, and its sync would post that offer right under the run's progress line. New posts wait while a
+   * run is being launched; beginUpdateRun lets them go (the card then says the run). A run that never starts lets them go
+   * by itself after UPDATE_RUN_CARD_HOLD_MS. A typed /update's own card (`here`) is never held.
+   */
+  private updateCardHoldUntil = 0;
+  private updateCardHoldTimer: NodeJS.Timeout | undefined;
+  private holdUpdateChatCard(): void {
+    this.updateCardHoldUntil = performance.now() + UPDATE_RUN_CARD_HOLD_MS;
+    clearTimeout(this.updateCardHoldTimer);
+    this.updateCardHoldTimer = setTimeout(() => this.releaseUpdateChatCard(), UPDATE_RUN_CARD_HOLD_MS);
+    this.updateCardHoldTimer.unref?.();
+  }
+  private releaseUpdateChatCard(): void {
+    clearTimeout(this.updateCardHoldTimer); this.updateCardHoldTimer = undefined;
+    if (!this.updateCardHoldUntil) return;
+    this.updateCardHoldUntil = 0;
+    void this.syncUpdateChatCard();
+  }
+
+  async refreshUpdateOffer(opts: { forRun?: boolean } = {}): Promise<void> {
+    if (opts.forRun) this.holdUpdateChatCard();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>(resolve => { timer = setTimeout(resolve, FRESH_UPDATE_OFFER_WAIT_MS); timer.unref?.(); });
+    try { await Promise.race([this.checkUpdateNow().catch(() => undefined), late]); }
+    finally { clearTimeout(timer); }
   }
 
   refuseImmediateUpdate(): string | null {
@@ -34039,6 +35118,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   beginUpdateRun(): void {
     try { this.ensureUpdateCard().beginRun(this.updateCheckState?.offer?.version ?? ""); }
     catch (err) { this.logger.warn({ err }, "Update card could not record the run"); }
+    this.releaseUpdateChatCard();   // M-4041: the card now says the run
   }
 
   /** M-2738: record a look's answer for the web — the same offer the card keeps. */
@@ -34129,6 +35209,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * targets no chat message (WEB_UPDATE_ADAPTER); the page reads the stages the updater writes into it.
    */
   private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    // M-3964: an unpinned run installs the newest on the line; look again first so the card names that version.
+    if (!pin && !hubRequestId) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
     if (resolveUpdates(this.fleetConfig?.updates).pin) return { ok: false, status: 409, error: "pinned" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
@@ -35171,6 +36253,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         model_source,
         ...(backend === "claude-code" ? { model_observation: this.modelObservationForInstance(name) } : {}),
         backend,
+        // M-4002: the account it signs in with, as list_instances says it (a profile, "default", "invalid", or null where the
+        // backend has none): the usage panel lists each login's agents from this. A Windows agent's login is on its own
+        // computer, never a row of this host's usage, so it has none here. A guest's frame never carries it.
+        ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an

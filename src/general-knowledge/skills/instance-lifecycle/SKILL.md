@@ -27,6 +27,7 @@ Give each instance a dedicated directory, such as `~/projects/my-project`, or le
 - `wake_instance("<name>")` — bring a paused instance back.
 - Instances also pause automatically: `auto_pause_after` (idle minutes) and `warm_cap`
   (fleet-wide cap — the least-recently-active idle instance is paused when over the cap).
+  New Fleets start with a 120-minute idle timer. Existing Fleets retain their configured value.
   The **general** instance is never auto-paused.
 - You don't need to wake before sending work: delivery wakes a paused instance first.
 

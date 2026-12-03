@@ -461,8 +461,11 @@ function Sidebar({ route, onNewInstance, viewOnly }) {
   // one Fleet entry ("Fleet" / "Fleet 概覽"), on the tab this device used last (the Org chart the first time); an agent's
   // View, Log and Details are its header's tabs, so the sidebar has no "Fleet" (Details) or "View" row of its own.
   const onFleet = !!route && route.panel === "fleet";
+  // The cards someone answered, named this person on or handed them (docs/design/task-board.md, "Unread"; task-unread.js): a number on
+  // the Fleet row, hidden at 0 and for a session that cannot write. A phone's drawer shows no counts (M-3166): the Tasks page says it there.
+  const taskUnread = app.taskUnread && app.taskUnread.enabled ? app.taskUnread.total | 0 : 0;
   const overview = html`<a class=${`side-row side-overview${onFleet ? " active" : ""}`} href=${fleetEntryPath(route)}
-    aria-current=${onFleet ? "page" : undefined} onClick=${closeDrawer}><${Icon} name="org" /><span class="grow">${t("app.fleetOverview")}</span></a>`;
+    aria-current=${onFleet ? "page" : undefined} aria-label=${taskUnread ? `${t("app.fleetOverview")} (${taskUnread === 1 ? t("app.taskUnreadOne") : t("app.taskUnreadCount", taskUnread)})` : undefined} onClick=${closeDrawer}><${Icon} name="org" /><span class="grow">${t("app.fleetOverview")}</span>${taskUnread ? html`<span class="nav-count task-unread-count" aria-hidden="true" title=${taskUnread === 1 ? t("app.taskUnreadOne") : t("app.taskUnreadCount", taskUnread)}>${taskUnread}</span>` : null}</a>`;
   return html`<aside id="sidebar" class=${`sidebar fleet-side${narrowDrawer ? " drawer-narrow" : ""}`} aria-label=${t("app.menu")}>
     <div class="side-head" data-trust="navigation">
       <a class="brand" href="/ui" onClick=${closeDrawer}>${t("app.brand")}</a>
@@ -696,8 +699,8 @@ const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Ma
 // #3511: the immutable diff stays in the Fleet's locale; this known line is display-only in the page's locale.
 // Own dictionary also works when app-i18n.js was cached before the Hub connection flow shipped.
 register("pendingHub", {
-  en: { connect: "Connect this Fleet to Hub {0} using your company account. Agent sharing stays separate." },
-  "zh-TW": { connect: "以公司帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。" },
+  en: { connect: "Connect this Fleet to Hub {0} using your organization account. Agent sharing stays separate." },
+  "zh-TW": { connect: "以組織帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。" },
 });
 // Optional presentation only. Own namespace works with a retained app-i18n.js; no new import is required.
 register("pendingSummary", {
@@ -724,8 +727,8 @@ register("pendingSummary", {
     "hub.pageSharing.disable": "Turn off sharing from the Hub page and stop sending its agent list. Existing shares are unchanged.",
     "hub.membership.enable": "Enable this fleet's Hub membership. Connecting and sharing an agent are separate choices.",
     "hub.membership.disable": "Disable this fleet's Hub membership. New Hub work and answer disclosure stop; existing agent conversations remain.",
-    "hub.companyJoin.confirm": "Connect this Fleet to Hub {0} using your company account. Agent sharing stays separate.",
-    "hub.companyJoin.repair": "Replace the saved identity of Hub {0} using the new company link. This does not connect a Fleet.",
+    "hub.companyJoin.confirm": "Connect this Fleet to Hub {0} using your organization account. Agent sharing stays separate.",
+    "hub.companyJoin.repair": "Replace the saved identity of Hub {0} using the new organization link. This does not connect a Fleet.",
     "general_location.confirm_host": "Run General on this host again? The Windows process must stop first. Its conversation is kept. General resumes this host’s saved conversation, or starts one if this host has none.",
     "general_location.confirm_windows": "Run General on {0}? Its current process must stop first. The chat stays here. The host conversation is kept; Windows uses its own conversation. Pending or uncertain input will not be sent to the other conversation.",
     "general_location.history": "Host and Windows conversations stay separate. Switching does not copy or merge their history.",
@@ -772,8 +775,8 @@ register("pendingSummary", {
     "hub.pageSharing.disable": "關閉從 Hub 頁面分享並停止傳送 Agent 清單，既有分享不變。",
     "hub.membership.enable": "啟用這個 Fleet 的 Hub 成員功能。連接與分享 Agent 需另外選擇。",
     "hub.membership.disable": "停用這個 Fleet 的 Hub 成員功能。停止新的 Hub 工作與回答傳送；既有 Agent 對話會保留。",
-    "hub.companyJoin.confirm": "以公司帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
-    "hub.companyJoin.repair": "使用新的公司連結，更換 Hub {0} 已儲存的身分。這項操作不會連接 Fleet。",
+    "hub.companyJoin.confirm": "以組織帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
+    "hub.companyJoin.repair": "使用新的組織連結，更換 Hub {0} 已儲存的身分。這項操作不會連接 Fleet。",
     "general_location.confirm_host": "要讓 General 回到這台主機執行嗎？必須先停止 Windows 程序，其對話會保留。General 會繼續這台主機儲存的對話；若主機沒有既有對話，才開啟新對話。",
     "general_location.confirm_windows": "要讓 General 在 {0} 執行嗎？必須先停止目前的程序。聊天位置不變。主機上的對話會保留，Windows 使用自己的對話。待處理或結果不明的輸入不會送到另一段對話。",
     "general_location.history": "主機與 Windows 各自保留對話，切換時不會複製或合併對話紀錄。",
@@ -842,7 +845,7 @@ const pendingSummaryArguments = Object.fromEntries([
   ["settings_confirm.summary.in_effect", "s"], ["settings_confirm.summary.inherit", "ns"], ["settings_confirm.summary.more", "n"],
 ]);
 function legacyPendingSummaryLine(line) {
-  const known = /^(?:Connect this Fleet to Hub (.+) using your company account\. Agent sharing stays separate\.|以公司帳號將這個 Fleet 連接到 Hub (.+)。分享 Agent 需另外選擇。)$/.exec(line);
+  const known = /^(?:Connect this Fleet to Hub (.+) using your (?:organization|company) account\. Agent sharing stays separate\.|以(?:組織|公司)帳號將這個 Fleet 連接到 Hub (.+)。分享 Agent 需另外選擇。)$/.exec(line);   // M-4040: the old wording too (an older server)
   return known ? t("pendingHub.connect", known[1] ?? known[2]) : line;
 }
 function pendingSummaryLine(line, descriptor) {
@@ -1194,7 +1197,7 @@ export function retryable(load) {
 }
 
 /** Shows the panel for the route, loading its module the first time; Retry is a real new attempt. */
-export function Outlet({ route, seq, panels }) {
+export function Outlet({ route, seq, panels, loading = null }) {
   const [attempt, setAttempt] = useState(0);
   const [, force] = useState(0);
   const entry = route ? panels.get(route.panel) : null;
@@ -1214,7 +1217,7 @@ export function Outlet({ route, seq, panels }) {
   // #3822: a panel that would not link (this tab is older than AgEnD) needs a reload, not a Retry that loads the same old copy.
   if (entry && entry.error && !entry.loading) return html`<div class="panel">${isStaleModuleError(entry.error) ? html`<${StaleTabPrompt} />`
     : html`<${ErrorState} onRetry=${() => setAttempt(n => n + 1)} />`}</div>`;
-  if (!entry || !entry.Component) return html`<div class="panel"><${Skeleton} lines=${4} /></div>`;
+  if (!entry || !entry.Component) return loading ?? html`<div class="panel"><${Skeleton} lines=${4} /></div>`;
   const C = entry.Component;
   return html`<${C} route=${route} navKey=${`${routeKey(route)}|${seq}|${lang()}`} />`;
 }
@@ -1330,6 +1333,64 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // new reading has held for DOWN_HOLD_MS; one that comes and goes with a keystroke moves nothing. The keyboard coming up
     // (the view a keyboard shorter) and a turn (a new width) are followed at once.
     let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
+    // M-4054 (the user's iPhone recording, home-screen app, 注音): turned to landscape and back, the next keyboard covered the
+    // composer for as long as it was up — while the header stayed put. iOS neither panned the page nor shrank the visual
+    // viewport: in a home-screen app WebKit's view goes stale after a turn (WebKit bugs 218983 and 259902), and the shell,
+    // which is the view's height while typing, stayed the whole screen. Safari tabs are not affected. So in a home-screen
+    // app, after a turn, a text field focused for STALE_MS on a touch screen with the view still at its tallest is taken as
+    // the keyboard iOS did not report: the shell is the tallest view less the keyboard this phone last showed in this
+    // orientation (kept on this device), or an estimate before one was seen. The first real keyboard reading ends it.
+    // Prism #4689: only where it is seen (an iOS home-screen app), only after a real turn between portrait and landscape at
+    // normal zoom (not a window resized in the same orientation, not a zoom), and only for the first time a field is typed in
+    // after it: leaving that field ends it, whatever came of it (WebKit 218983: one keyboard after the turn heals the view).
+    // Never while a keyboard is held through the turn (its view is real) or before the new width has a tallest view.
+    const STALE_MS = 700, KB_SEEN = "agend_kb_px";
+    let turned = false, focusedAt = 0, staleTimer = 0, facing = "", learned = null, settledKb = null, pendingKb = null;
+    const ios = () => typeof navigator !== "undefined" && (/iP(hone|ad|od)/.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+    const standalone = () => (typeof navigator !== "undefined" && navigator.standalone === true)
+      || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+    const affected = () => ios() && standalone();
+    const unzoomed = () => Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
+    const orientation = () => (vv.width > tallest ? "landscape" : "portrait");
+    // The keyboards this device reported, per orientation: read from storage once, kept in memory; the latest settled reading
+    // of an episode is written once, when its field is left (never on the typing path, never the largest ever seen).
+    const kbLearned = () => {
+      if (learned) return learned;
+      try { const v = JSON.parse(localStorage.getItem(KB_SEEN) || "{}"); learned = v && typeof v === "object" ? { ...v } : {}; } catch { learned = {}; }
+      return learned;
+    };
+    // Prism #4689: a keyboard is learned only once its reading has held DOWN_HOLD_MS at normal zoom — a closing keyboard's
+    // reading just before the field is left (the view half grown) is never kept.
+    const noteKb = (key, px) => {
+      const t = now();
+      if (pendingKb && t - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      if (!pendingKb || pendingKb.key !== key || Math.abs(pendingKb.px - px) > NUDGE_PX) pendingKb = { key, px, since: t };
+    };
+    // A pending reading that stops being a keyboard (the view grew back, or a zoom) is retired: kept only if it had already
+    // held, never left to age into a settled one after it is gone (Prism #4689, third review).
+    const retireKb = () => {
+      if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      pendingKb = null;
+    };
+    const keepKb = () => {
+      if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      const last = settledKb; settledKb = null; pendingKb = null;
+      if (!last || Number(kbLearned()[last.key]) === last.px) return;
+      learned[last.key] = last.px;
+      try { localStorage.setItem(KB_SEEN, JSON.stringify(learned)); } catch { /* storage refused: kept in memory */ }
+    };
+    // Still typing, for the stand-in: a field has the focus, or the focus is passing from one text field to another (its
+    // focusout came, its focusin not yet) — the keyboard stays up then (Prism #4689).
+    const typingOn = (typing) => typing || (focusedAt > 0 && !leaving);
+    const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
+      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX;
+    /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
+    const viewHeight = (typing) => {
+      if (!unreported(typing)) return vv.height;
+      const seen = Number(kbLearned()[orientation()]);
+      const kb = seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
+      return Math.max(tallest - kb, Math.round(tallest / 4));
+    };
     // M-3265 (the user, iPhone, beta.9: typing flickers again): with M-3244 the shell follows an IME's candidate bar (the view
     // a bar shorter) mid-composition, and once the composition ended the bar went and the shell grew back after the 300 ms
     // hold — so with 注音 every character moved the box twice: up for its bar, down after it was chosen. After a composition,
@@ -1359,7 +1420,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const CLOSE_MS = 320;
     let leaving = false, closingUntil = 0;
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); } closing(el, false); closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
     const fit = () => {
       const el = root.current;
       if (!el?.style) return;
@@ -1373,7 +1434,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // shell kept the height it had (the whole screen, or the view before the bar), and the box sat under the keyboard for
       // the whole composition. Composing, the shell follows a view that got shorter; it grows back only once the IME is done.
       const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
-      const seen = Math.round(vv.height), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
+      const seen = Math.round(viewHeight(typingNow)), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
       if (settled && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }   // a nudge
@@ -1406,6 +1467,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
       el.style.setProperty("height", `${fitH}px`);
+      el.style.setProperty("--view-h", `${fitH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
       unpan(top);
     };
@@ -1419,19 +1481,28 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const check = () => {
       if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
       composing = null;
-      const w = Math.round(vv.width), h = vv.height;
       const typing = coarse() && isTextEntry(document.activeElement);
+      const w = Math.round(vv.width), h = vv.height;
       if (w !== width) {                                              // turned, or a new width: measured again
         held = width !== -1 && typing && shellStore.get().keyboard;
-        width = w; tallest = 0; lowest = h;
+        // M-4054: a turn is a change between portrait and landscape at normal zoom (not the first measure, not a resize).
+        const face = vv.width > vv.height ? "landscape" : "portrait";
+        if (facing && face !== facing && unzoomed() && !typing) turned = true;
+        facing = face; width = w; tallest = 0; lowest = h;
       }
+      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);   // the view itself only when not typing
+      // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
+      const reading = typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX;
+      if (reading) turned = false;
+      if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
+      const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
         lowest = Math.min(lowest, h);
         if (!typing || h - lowest > KEYBOARD_MIN_PX) held = false;    // left the field, or the keyboard was put away
       }
-      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);   // the view itself only when not typing
       const was = shellStore.get().keyboard;
-      let up = held || keyboardUp(h, tallest, typing);
+      // The stand-in stays up while the focus passes from one text field to another (typingOn: Prism #4689).
+      let up = held || keyboardUp(shown, tallest, typing || unreported(typing));
       if (!up && was && typing && h - upLowest <= KEYBOARD_MIN_PX) up = true;          // a bar's height, not the keyboard
       if (!up && was && typing) {                                                      // still in the field: "down" must hold
         if (!downSince) downSince = now();
@@ -1445,7 +1516,17 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fit();
     };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
-    const focusChanged = (e) => { leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget); check(); follow(); };
+    const focusChanged = (e) => {
+      leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
+      if (e?.type === "focusin" && isTextEntry(e.target)) {
+        // From one text field to another with the stand-in already up: it stays (the keyboard never went down).
+        if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
+        if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+        if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
+      } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
+      check(); follow();
+    };
     const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
     const end = () => { composing = null; composedAt = now(); check(); };
     check();
@@ -1460,6 +1541,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
+      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       unfit(root.current);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
     };

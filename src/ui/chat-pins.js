@@ -5,13 +5,19 @@
 // Here: the store, Pin / Unpin (the message menu, the list), the header's 📌 with its count (only when something is
 // pinned), the list (click: the message, flashed; one no longer in the chat: the copy the pin kept) and that copy.
 import { html, useEffect } from "/assets/app-html.js";
-import { lang, t } from "/assets/app-i18n.js";
+import { lang, register, t } from "/assets/app-i18n.js";
 import { appStore, createStore, guestPage, useStore } from "/assets/app-store.js";
 import { useCanCreate } from "/assets/app-shell.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { dateTimeText } from "/assets/clock-text.js";
+
+// Keep this notice with its consumer so it is available even with a cached chat dictionary.
+register("chatPins", {
+  en: { unconfirmed: "Couldn't confirm the change. Checking pins again." },
+  "zh-TW": { unconfirmed: "無法確認變更，正在重新讀取釘選訊息。" },
+});
 
 /** Pins per agent (web-pin-store.ts PINS_MAX): the host says pins_full past it. */
 export const PINS_MAX = 50;
@@ -21,16 +27,41 @@ export const pinsStore = createStore({});
 /** Whether this page asks at all: never a guest's page or the public link (the host refuses them too). */
 export const pinsAsked = () => !guestPage();   // M-3278: the public link's admin too
 const put = (name, v) => { const all = pinsStore.get(); pinsStore.set({ ...all, [name]: { offered: false, pins: [], ...(all[name] || {}), ...v } }); };
-const listOf = (j) => (Array.isArray(j?.pins) ? j.pins.filter((p) => p && typeof p.key === "string") : []);
+let nextRequest = 0;
+const validPin = p => typeof p?.key === "string" && (p.role === "user" || p.role === "agent")
+  && typeof p.sender === "string" && typeof p.text === "string" && typeof p.ts === "string" && typeof p.pinnedAt === "string"
+  && (p.files === undefined || (Array.isArray(p.files) && p.files.every(f => typeof f?.name === "string" && (f.kind === "photo" || f.kind === "document"))));
+const validSnapshot = j => Number.isSafeInteger(j?.rev) && j.rev >= 0 && Array.isArray(j.pins) && j.pins.every(validPin)
+  && (j.readable === undefined || j.readable === true);
 
-/** Read `name`'s pins. A refusal (not an admin) means none, and no Pin in the menu. */
+// Even a later authorized read must not let a request from before a refusal restore the old pin list.
+function clearPins(name, request) {
+  const current = pinsStore.get()[name];
+  if (request <= (current?.clearedThrough || 0)) return;
+  if (request < (current?.confirmedAt || 0)) put(name, { clearedThrough: request });
+  else put(name, { clearedThrough: request, confirmedAt: 0, offered: false, pins: [], rev: undefined });
+}
+
+function applyPins(name, snapshot, request) {
+  const current = pinsStore.get()[name];
+  if (request <= (current?.clearedThrough || 0)) return;
+  if (snapshot.rev < current?.rev) return;
+  put(name, { confirmedAt: Math.max(current?.confirmedAt || 0, request), offered: true, pins: snapshot.pins, rev: snapshot.rev });
+}
+
+/** Read the current authorized view. A broken response leaves the last confirmed snapshot in place. */
 export async function readPins(name, fetcher = (u, o) => fetch(u, o)) {
   if (!name || !pinsAsked()) return;
+  const request = ++nextRequest;
   try {
     const r = await fetcher(`/ui/pins?instance=${encodeURIComponent(name)}`, { credentials: "same-origin" });
-    if (!r.ok) { put(name, { offered: false, pins: [] }); return; }
+    if (!r.ok) {
+      if ([401, 403, 404].includes(r.status)) clearPins(name, request);
+      return;
+    }
     const j = await r.json();
-    put(name, { offered: true, pins: listOf(j), rev: j.rev });
+    if (j?.readable === false) clearPins(name, request);
+    else if (validSnapshot(j)) applyPins(name, j, request);
   } catch { /* offline: the next frame or visit reads again */ }
 }
 export const pinsOf = (name) => pinsStore.get()[name]?.pins || [];
@@ -39,15 +70,25 @@ export const isPinned = (name, key) => pinsOf(name).some((p) => p.key === key);
 
 /** Pin (on) or unpin `key`; the host answers with the list. Said in a toast either way. */
 export async function setPin(name, key, on, fetcher = (u, o) => fetch(u, o)) {
+  const request = ++nextRequest;
   try {
     const r = await fetcher(`/ui/pins/${encodeURIComponent(name)}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(on ? { pin: key } : { unpin: key }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast(j?.error === "pins_full" ? t("chat.pinsFull", String(PINS_MAX)) : t("chat.pinFailed"), false); return false; }
-    put(name, { offered: true, pins: listOf(j), rev: j.rev });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) {
+      if (r.status === 401 || r.status === 403 || j?.error === "pins_person_changed") clearPins(name, request);
+      toast(j?.error === "pins_full" ? t("chat.pinsFull", String(PINS_MAX)) : t("chat.pinFailed"), false); return false;
+    }
+    if (!validSnapshot(j)) throw new Error("Invalid pin snapshot");
+    if (request <= (pinsStore.get()[name]?.clearedThrough || 0)) return false;
+    applyPins(name, j, request);
     toast(t(on ? "chat.pinned" : "chat.unpinned"));
     return true;
-  } catch { toast(t("chat.pinFailed"), false); return false; }
+  } catch {
+    toast(t("chatPins.unconfirmed"), false);
+    if (request > (pinsStore.get()[name]?.clearedThrough || 0)) await readPins(name, fetcher);
+    return false;
+  }
 }
 
 /**

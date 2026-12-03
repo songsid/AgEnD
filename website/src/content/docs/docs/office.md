@@ -5,7 +5,7 @@ description: The fleet as a small pixel office on the web dashboard — styles a
 
 **Fleet → Org chart → Office** on the [web dashboard](/AgEnD/docs/web-guide/) draws your fleet as a small pixel office. Each agent is a little person whose pose is its state, and the messages, delegations and reports between agents travel across the room. This page is the short version; the full guide, with the skin-pack format and every limit, is [The Office view](https://github.com/songsid/AgEnD/blob/main/docs/office.md) in the repository.
 
-The Office came in 2.3.0 with the Desks and Studio styles. Skin packs, Cozy, Edit layout, All offices, share links and levels came in 2.3.2.
+The Office came in 2.3.0 with the Desks and Studio styles. Skin packs, Cozy, Edit layout, All offices, share links and levels came in 2.3.2; Guild and School, and the legend, in 2.3.4.
 
 ## Look around
 
@@ -26,6 +26,7 @@ The Office came in 2.3.0 with the Desks and Studio styles. Skin packs, Cozy, Edi
 - **Desks:** a room per team, a desk per agent.
 - **Studio:** one scene with four areas (Work, Lounge, Help desk, Nap corner); each agent walks to the area for its state.
 - **Cozy:** the same kind of scene in a warm pixel-art room that ships with AgEnD. It's the default for a new office and a browser that hasn't picked a style.
+- **Guild** and **School** (2.3.4): two more pictures on Cozy's arrangement — an adventurers' guild hall and a classroom, each with work, lounge, nap and alert areas.
 - **A skin pack** is an artist's pictures: a `manifest.json` and PNG files. A fleet admin uploads one in **Edit offices → Skin packs**; the host checks it and keeps it unchanged. Kept packs appear in every Style picker. Making one is described in [Make a skin pack](https://github.com/songsid/AgEnD/blob/main/docs/office.md#make-a-skin-pack).
 
 A fleet admin's style for **Whole fleet** is what every device and share link shows. Anyone else may pick a style for their own browser.
@@ -57,6 +58,18 @@ Each agent has a level from its lifetime work (uncached input, cache writes and 
 
 With the **Office** dashboard feature on for an agent (`office_access: true`, off unless a person sets it), it can see the offices it's in and walk, say a short line or hold a pose for a moment (`office_view`, `office_set`). A separate switch, **Office skin packs** (`office_pack_access: true`), lets an agent check, upload, replace, delete and restore packs; by default each change waits for a fleet admin's yes. See [Agents in the office](https://github.com/songsid/AgEnD/blob/main/docs/office.md#agents-in-the-office).
 
+## New in 2.4
+
+- **Drag and pat.** Drag a person to a new seat and they walk back to their seat when you let go (on a phone, press and hold to drag). Each person's card has **Pat** and **Feed**.
+- **Talk from the office.** Under **Display options → Talk**, choose a pop-up, a side panel, a visual-novel dialog box or a bubble over the agent's head. Clicking a bubble opens that agent's chat.
+- **TV carousel.** With two or more offices, **Carousel…** rotates through them every 15 seconds to 10 minutes. The office switcher can also show **All offices** as the home view.
+- **Vehicles and the Help desk.** On a track drawn by a skin pack, agents can ride a vehicle. An agent that needs you gets off at once and walks to the Help desk.
+- **Skin packs.** Packs can use WebP pictures up to 5120 px on a side, many characters on one sheet with pat, walk and stand poses, their own canvas size and custom snacks. Name cards can use the `default`, `rpg`, `compact` or `dossier` style.
+- **Viewer options.** In **Display options**, hide names, levels or the minimap, or give an agent a name only you can see.
+- **Phone.** Office tools sit in one ⋯ sheet, zone buttons jump to a zone at full size, and offline members are dimmed with a power-off mark.
+
+For an office with zones, enable bedtime in **Display options** to let idle characters use available beds from midnight to 06:00 in the viewer’s local time. This preference affects the scene on this device; the agents keep their normal work schedules.
+
 ## Rolling back
 
-Offices, layouts and packs carry over an upgrade. On a rollback to 2.3.1 every office still shows, without its Edit layout changes; keep a copy of `web-offices.json` first if the layouts matter. See [Upgrading and rolling back](https://github.com/songsid/AgEnD/blob/main/docs/office.md#upgrading-and-rolling-back).
+Offices, layouts and packs carry over an upgrade. On a rollback to 2.3.5, WebP packs go dormant until you update again. On a rollback to 2.3.1 every office still shows, without its Edit layout changes; keep a copy of `web-offices.json` first if the layouts matter. See [Upgrading and rolling back](https://github.com/songsid/AgEnD/blob/main/docs/office.md#upgrading-and-rolling-back).

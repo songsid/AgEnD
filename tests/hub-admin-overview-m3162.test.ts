@@ -66,9 +66,9 @@ describe("the Overview", () => {
     expect([(client.adminDashboard.mock.calls.at(-1) as any)[0].range, sessionStorage.getItem("agend_hub_overview_range")]).toEqual(["today", "today"]);
   });
 
-  it("a Hub nobody has joined: one line and Let colleagues join (Manage at that card); the Fleets still shown", async () => {
+  it("a Hub nobody has joined: one line and Let members join (Manage at that card); the Fleets still shown", async () => {
     const { p, onOpen, text } = await overview({ data: sample({ people: { total: 0, activeToday: 0, active7d: 0, joined7d: 0, signedInNow: 0 } }) });
-    expect(text()).toContain("Nobody has joined yet. Let colleagues join to see activity here.");
+    expect(text()).toContain("Nobody has joined yet. Let members join to see activity here.");
     expect([text().includes("Questions per day"), text().includes("Connected now")]).toEqual([false, true]);
     fire(p.root.querySelector(".hub-ov-empty button"), "click");
     expect(onOpen).toHaveBeenCalledWith("manage", "join");

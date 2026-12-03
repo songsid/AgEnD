@@ -39,6 +39,22 @@ describe("durable Hub group-policy foundation", () => {
     expect(f.audit.verifyChain()).toMatchObject({ ok: true, checked: 2 });
     expect(f.db.prepare("SELECT reason_code FROM hub_audit WHERE id=?").get(rows[1]!.id)).toMatchObject({ reason_code: createHash("sha256").update(rows[1]!.body).digest("hex") });
   });
+  it("checks only opted-in groups transitively and keeps incomplete evidence unknown", async () => {
+    const f = fixture(), base = f.enable(), plain = base.groups[0]!;
+    const indirect = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const facts = { kind: "complete" as const, person: user, groups: [], nestedGroups: [indirect], observedAt: 100 };
+    f.read.mockResolvedValue(facts);
+    f.store.replace({ ...base, groups: [plain, { ...plain, group: { ...plain.group, objectId: indirect },
+      includeNested: true, allow: ["ask_agents"] }] }, user, f.ctx);
+    expect(await f.store.check(user, "ask_agents", f.ctx)).toMatchObject({outcome:"allow",groups:[indirect]});
+    expect(f.read).toHaveBeenLastCalledWith(user,[indirect]);
+    expect(await f.store.check(user, "pair_fleet", f.ctx)).toMatchObject({outcome:"deny"});
+    expect(f.read).toHaveBeenLastCalledWith(user);
+    f.read.mockResolvedValueOnce({ kind:"complete", person:user, groups:[], observedAt:100 });
+    expect(await f.store.check(user, "ask_agents", f.ctx)).toMatchObject({outcome:"unknown",authoritative:false});
+    const loaded = createHubGroupPolicyStore(f.options).read();
+    expect(loaded.groups.map(r => r.includeNested)).toEqual([undefined,true]);
+  });
   it("requires AD support both to enable and to save groups; never breaks legacy sign-in", () => {
     const f = fixture(false); expect(() => f.enable()).toThrow("group_policy_unsupported");
     expect(() => f.store.replace({ ...f.store.read(), groups: [{ group: user, dn: "CN=Group,DC=example,DC=test", allow: [], maxFleets: 1 }] }, user, f.ctx)).toThrow("group_policy_unsupported");

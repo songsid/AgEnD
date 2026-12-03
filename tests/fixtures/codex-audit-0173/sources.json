@@ -1,0 +1,704 @@
+{
+  "files": [
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/idle.pane.txt",
+      "sha256": "d97e60c48007756c99ca6b037703db32fdc4b2b34ff8b6c6a604fd691e0f4612",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/01-launch/00004-6130ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/turn-idle.pane.txt",
+      "sha256": "6039c82c9d807ca09e409d7edd90c5c3d19f7e03cdf57ae4b2fd21fe9f31c2b9",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/02-turn-ok/00003-219ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/busy.pane.txt",
+      "sha256": "70ef4670511e19482df490d54c7808fdebff12e46edf22c67ce97567735bf505",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/03-turn-slow/00002-45ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/near-suppressed.pane.txt",
+      "sha256": "ac6ab8862e18b37344f25349b83fb92ec37d8056cb05ed004fd0347a0f353f53",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/04-near-limit/00003-75ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/usage.pane.txt",
+      "sha256": "ade67550fbaa55ddb9521b79b2be87e8e1274cf3a4a5dc52ddfd359ce74fa9cb",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/05-usage-limit/00002-47ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/ws-credits.pane.txt",
+      "sha256": "c94d9831674ec597602a1da5fedae54e9f69472eee3b8320e8c7392750ff568e",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/05b-ws-credits/00003-71ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/ws-credits-dismissed.pane.txt",
+      "sha256": "b95e4cc356482bb4353a0fa0aa304a9e31f52c424409235098b7f5ba1a11575d",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/05b2-ws-credits-esc/00001-22ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/ws-spend.pane.txt",
+      "sha256": "6e1282def2ca0b6c0418d6a778b97921ebd8f5e1aca48ddb1c4bb04a9dcd6014",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/05c-ws-spend/00002-61ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/ws-spend-dismissed.pane.txt",
+      "sha256": "3489e413e8cb750a8bc9ad5a61711173b1c7c7298dc055dde5b7f11b4f55750e",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/05c2-ws-spend-esc/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/e401.pane.txt",
+      "sha256": "575a4956959ba91cd340875ec7ef49234dacd6b5e4b623aca37e20b067ca2048",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/06-e401/00014-6509ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/e500.pane.txt",
+      "sha256": "e5d0965dac4c6c3ff2dca968052802995978ccd9d7740182db8257e6a503c039",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/07-e500/00032-24728ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/capacity.pane.txt",
+      "sha256": "3a10753d88a505b975827e36d7e7801047f65b12c9f03c1ad0830ad09201f1a3",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/08-capacity/00002-44ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-not-found.pane.txt",
+      "sha256": "675564440b1b14c680fe484d2c9271282164f071a2f29f77554149a12b660031",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/08b-model-not-found/00002-37ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/compact.pane.txt",
+      "sha256": "796881c21dbe873bba53aea9563711cb781a2994a47b9dd662ca0b047b46766b",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/09-compact-args/00004-185ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/resume-loading.pane.txt",
+      "sha256": "ba765ad74b278cb7496fa4bf53b25b6660f36199ec749d824837c884b658ccc9",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/11-resume/00001-415ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/resumed.pane.txt",
+      "sha256": "0745ef1019196520154fedb5bed20a971450646856de119223dc1adbba4df569",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/11-resume/00002-674ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/resumed-turn.pane.txt",
+      "sha256": "1efafaae2a41f01beb6b1c0f77046e731b07f7f700173441be75366cff54f4a0",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/12-turn-after-resume/00003-82ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/app-server-killed.pane.txt",
+      "sha256": "1efafaae2a41f01beb6b1c0f77046e731b07f7f700173441be75366cff54f4a0",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/13-app-server-killed/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/trust.pane.txt",
+      "sha256": "ec8506dfd62e2277e3773e75d1244bfcf4c787246dc3247227f450d041463c2b",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/30-trust-git/00004-792ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/plain-dir.pane.txt",
+      "sha256": "d9513f693d297a907ad05b7f1c8868fd3c35f4897bd759475f5482c2ffa59f7a",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/31-trust-plain/00004-816ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/rate-picker.pane.txt",
+      "sha256": "c7d8dead51a55e4b1e236c063e4a9ede16dbe8c386059316ab7c229ea6b50ff8",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/33-picker/00003-76ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/rate-dismissed.pane.txt",
+      "sha256": "f63a5c91d8b31cc34e96671980418b036114673683efdad375699208d86913fa",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/34-picker-escaped/00002-39ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/rate-picker-80.pane.txt",
+      "sha256": "ac4774ad453fd17e6bcabf47898599191c882ee1011f09ecfae984199214bf10",
+      "version": "0.172.0",
+      "kind": "baseline",
+      "source": "run-01720/cap/36-picker80/00003-82ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/signin-menu.pane.txt",
+      "sha256": "1b892d6bdeff692b9b30c375767108d494e585d19f1e64125bea63d0905e8e73",
+      "version": "0.172.0",
+      "kind": "signin",
+      "source": "signin/run-01720/signin-menu.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/signin-other-selected.pane.txt",
+      "sha256": "9a992bbaebbd4dd0c9273a4089f7eab2a21da5c1d32caacf1695202ffc368525",
+      "version": "0.172.0",
+      "kind": "signin",
+      "source": "signin/run-01720/signin-selected.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/signin-another-way.pane.txt",
+      "sha256": "e1a62ad95e09b2378ada556fc97500551ad7bb1a9dd92ee96298b54ca3cf6f24",
+      "version": "0.172.0",
+      "kind": "signin",
+      "source": "signin/run-01720/signin-another-way.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-main-110.pane.txt",
+      "sha256": "7117e1327aa549fcf7570c12740c4e8ed495efce01ae260b21669f74bc93c010",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-main-110/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-main-150.pane.txt",
+      "sha256": "d6cc0e408b5d2ee008a486989af12621131499fe035edd8a1d4b082863e700d1",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-main-150/00005-734ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-main-95.pane.txt",
+      "sha256": "af0d7fe33854a0a3ecf7c996597f717be50c232322d5f4552637ca07f73edcdb",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-main-95/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-refocused-150.pane.txt",
+      "sha256": "469094bd14283e8e1eb132877ddd15beadaedafe8212a3c86964f39a079f2c0f",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-refocused-150/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-refocused-95.pane.txt",
+      "sha256": "af0d7fe33854a0a3ecf7c996597f717be50c232322d5f4552637ca07f73edcdb",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-refocused-95/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-sidebar-only-95.pane.txt",
+      "sha256": "12fcfab9fa5f7e5f88cdbf0d797b6d1a1be507620076e42f225e58a1d6335250",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-sidebar-only-95/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-unfocused-110.pane.txt",
+      "sha256": "c76ba6449e2a1fd1c07d7c987633ecd949562e62d34981caa9990219e2939c97",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-unfocused-110/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-owned-unfocused-150.pane.txt",
+      "sha256": "13043422be5541e7b5e78f4d0c6c32be48676e19bc10cb638455bce380ad4768",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-owned-unfocused-150/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-production-150.pane.txt",
+      "sha256": "ded8072068a212f37731e4d3869449c88042c9ff3edf58a61503e90d7517f303",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-production-150/00005-864ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-production-50.pane.txt",
+      "sha256": "ba7d8eacf258b800e69dbaaff6d9a5a9853e1b42a542ceca1ceab65198a02080",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-production-50/00002-69ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-production-80.pane.txt",
+      "sha256": "9243ba470e33780b0582bfeac80572dacf9e53fa78c0f3eb5a5c3c9ec002da5f",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-production-80/00002-71ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/context-first-workspace-production-flag.pane.txt",
+      "sha256": "a48869f33074da8d2d22b2fa278f11d3a47e76dcbd64ad1002687eb27acccc0d",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/context-first-workspace-production-flag/00003-601ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-main-110.pane.txt",
+      "sha256": "92ac9cb548aaf8df3705ad900d65e7a063a8a3bfcfd14ca68f1934ad656eedba",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-main-110/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-main-150.pane.txt",
+      "sha256": "1def1a77bc4ede515ac221a37c7d3b4add3323f876f4ddd2a6103f74a0b3fe7f",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-main-150/00003-680ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-main-95.pane.txt",
+      "sha256": "e2b1158ad4883b94478745ca8a820ed6a3b52358826c226c2d6fd09719f008ae",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-main-95/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-refocused-150.pane.txt",
+      "sha256": "e0dc0db4d4523df320c5970ae9101df2f22ec1b7ffd186bc693c1689bd37cb7f",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-refocused-150/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-refocused-95.pane.txt",
+      "sha256": "e2b1158ad4883b94478745ca8a820ed6a3b52358826c226c2d6fd09719f008ae",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-refocused-95/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-sidebar-only-95.pane.txt",
+      "sha256": "12fcfab9fa5f7e5f88cdbf0d797b6d1a1be507620076e42f225e58a1d6335250",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-sidebar-only-95/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-unfocused-110.pane.txt",
+      "sha256": "524698bbf6071edc1e698cac61090aa773003d73ef72606eb2c40fc14e0a601a",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-unfocused-110/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-owned-unfocused-150.pane.txt",
+      "sha256": "6d08100bce40e7789094b824989b41dd01b3240b22243ad30172216fdfb94923",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-owned-unfocused-150/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-production-150.pane.txt",
+      "sha256": "3f99a2a43ecbcc77d13a3bb42cd934550a28e250f2a6f6474f54acc59dab4069",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-production-150/00003-604ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-production-50.pane.txt",
+      "sha256": "9a154ac86a7e875ea7098dff429bbf0885237e648cf08d9c9d2a8dec2c47d9f9",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-production-50/00002-75ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-production-80.pane.txt",
+      "sha256": "ba5a98a7ce53a264bc21f50fd88aa42f53369394a6ea2a95fbd05909755c9470",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-production-80/00002-70ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01720/model-first-workspace-production-flag.pane.txt",
+      "sha256": "049183b4a948f8389122e3572525890c8a952f70fbd1fa1449aba59694a864d6",
+      "version": "0.172.0",
+      "kind": "status",
+      "source": "layout/run-01720/cap/model-first-workspace-production-flag/00004-649ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/idle.pane.txt",
+      "sha256": "9915d8a16672a7b5b647eb6dff3b1bfff6cfff5ab53b71069695e54418e8ff21",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/01-launch/00004-1064ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/turn-idle.pane.txt",
+      "sha256": "8726d17ac14fccc42a1ad0361179fa0f314d61b8c6c8d8d72aecdbd71ccdeee4",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/02-turn-ok/00003-103ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/busy.pane.txt",
+      "sha256": "20f7a51af514cabe6ca4b378eba67cca81a3a82b3afa08a974ed608aa3283bae",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/03-turn-slow/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/near-suppressed.pane.txt",
+      "sha256": "aa6b84085a5919a1a18b56a94111ca7bf01f258f6304ead89d79143cd8a69d5d",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/04-near-limit/00003-74ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/usage.pane.txt",
+      "sha256": "9986b62e20abe1013e26596b0b5d59bcb136b9b7a5f40e103c8b0284527cf1bd",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/05-usage-limit/00003-80ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/ws-credits.pane.txt",
+      "sha256": "fd590ee87a9ad7975f3603ea893a81c69eb183053f0a50d8e7cfe5dc4ca7d247",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/05b-ws-credits/00002-42ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/ws-credits-dismissed.pane.txt",
+      "sha256": "585aef86150f0fed9a6619a7a96536eb597a38faa750be40bfc410112f69c995",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/05b2-ws-credits-esc/00001-10ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/ws-spend.pane.txt",
+      "sha256": "6ae0dd15e1cc0fb83ebd4a04c4fec03dd2486269d40dfb61b21d2cd368647395",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/05c-ws-spend/00002-41ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/ws-spend-dismissed.pane.txt",
+      "sha256": "82857686bf461f554fed4b94e94261fccd47adccfc8672080120c9c8cd9b11d2",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/05c2-ws-spend-esc/00002-38ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/e401.pane.txt",
+      "sha256": "cf734b567ebd916c43a53d91d9dfe53be71303cd986017f6c1fa51694195446e",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/06-e401/00012-5924ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/e500.pane.txt",
+      "sha256": "4e1becbaad34c3e772e61d0c3dcabdbac7e09b2e196663e40b9a2863aff84baf",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/07-e500/00032-24664ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/capacity.pane.txt",
+      "sha256": "a7332683ff333435b9f47cb3b3e23ab87d79f75b83eadcc6ddd079c626e7f958",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/08-capacity/00003-92ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-not-found.pane.txt",
+      "sha256": "01a4179c9b6afe36bfbc2701873eff3443b7832ed6be23488ebb3717326880e1",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/08b-model-not-found/00003-176ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/compact.pane.txt",
+      "sha256": "0423cde918cb87425986077878073c0b99484899cb9309da6ea9f45bf0f1fb3f",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/09-compact-args/00003-78ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/resume-loading.pane.txt",
+      "sha256": "8e9eb3c1c97b7076dec22c24dd28f1d9af31c8b9f5af289d335207e82ba21b21",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/11-resume/00001-430ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/resumed.pane.txt",
+      "sha256": "dd682118f779f7737a03c54c1f47a0f78fa05ea1f30df37ec46af7493474d556",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/11-resume/00002-730ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/resumed-turn.pane.txt",
+      "sha256": "bec6cc649e2ae8bfcba9c1f51beebf4451ca919e9c452e4fceb6204a0db2fc0d",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/12-turn-after-resume/00003-138ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/app-server-killed.pane.txt",
+      "sha256": "bec6cc649e2ae8bfcba9c1f51beebf4451ca919e9c452e4fceb6204a0db2fc0d",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/13-app-server-killed/00001-8ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/trust.pane.txt",
+      "sha256": "1a37f4ff9819ea7f309c7ba299d0968444df9ea68a0ff1b128e35a904742ebdf",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/30-trust-git/00002-742ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/plain-dir.pane.txt",
+      "sha256": "51cc95fa4f9ede9e09cefe9221d1f072d28f3d0cf2d168041d6b2d652670c4c5",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/31-trust-plain/00003-792ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/rate-picker.pane.txt",
+      "sha256": "0dcebd1c35d857b5826553f62f49c8eb8628042fa85b681b8fa2dfe32e76c673",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/33-picker/00003-85ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/rate-dismissed.pane.txt",
+      "sha256": "d8a7e1b9016ca62a2b556fdf7eca7d4827be8d036b27ba660a9116221fbfd440",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/34-picker-escaped/00002-39ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/rate-picker-80.pane.txt",
+      "sha256": "cd27d7f0f7069bff17d221b2807fe7647383ca2528649c835bd7e11109f668ab",
+      "version": "0.173.0",
+      "kind": "baseline",
+      "source": "run-01730/cap/36-picker80/00003-82ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/signin-menu.pane.txt",
+      "sha256": "1b892d6bdeff692b9b30c375767108d494e585d19f1e64125bea63d0905e8e73",
+      "version": "0.173.0",
+      "kind": "signin",
+      "source": "signin/run-01730/signin-menu.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/signin-other-selected.pane.txt",
+      "sha256": "9a992bbaebbd4dd0c9273a4089f7eab2a21da5c1d32caacf1695202ffc368525",
+      "version": "0.173.0",
+      "kind": "signin",
+      "source": "signin/run-01730/signin-selected.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/signin-another-way.pane.txt",
+      "sha256": "e1a62ad95e09b2378ada556fc97500551ad7bb1a9dd92ee96298b54ca3cf6f24",
+      "version": "0.173.0",
+      "kind": "signin",
+      "source": "signin/run-01730/signin-another-way.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-main-110.pane.txt",
+      "sha256": "3bec6d6fa73e1372c22692d9d2d73eb5dc9dd445d29ce906ec669fe2251498ac",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-main-110/00001-15ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-main-150.pane.txt",
+      "sha256": "fd96630b47fefa835d523a254f4df7ca4f9631b55724d00297d58675745958ee",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-main-150/00005-692ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-main-95.pane.txt",
+      "sha256": "5e5207b8e7f4a85bf63f013da0b724523168eba19d58567a31ff8dea5986ecc0",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-main-95/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-refocused-150.pane.txt",
+      "sha256": "3c2b71de8e507a29388f3f11b6d70e4164917bcda5abd753fedb9fe5d1cfc7f7",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-refocused-150/00001-8ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-refocused-95.pane.txt",
+      "sha256": "5e5207b8e7f4a85bf63f013da0b724523168eba19d58567a31ff8dea5986ecc0",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-refocused-95/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-sidebar-only-95.pane.txt",
+      "sha256": "12fcfab9fa5f7e5f88cdbf0d797b6d1a1be507620076e42f225e58a1d6335250",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-sidebar-only-95/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-unfocused-110.pane.txt",
+      "sha256": "f67f86e577bf7bd1ff567d1105bea53c9ae1f7719300cd51ef9a28ce19b59679",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-unfocused-110/00001-8ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-owned-unfocused-150.pane.txt",
+      "sha256": "05efe421423775dde410606dbf2a7c9623f927be54417cf1e9168fe4edce1f16",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-owned-unfocused-150/00001-9ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-production-150.pane.txt",
+      "sha256": "b161a50b962db5e313c8c560c3de659bfe466a55468e376fc53ae643b21ab40a",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-production-150/00003-911ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-production-50.pane.txt",
+      "sha256": "30d25e476d70a5f5d514c111d5a0479b0fe9006fedbe9e1df073abef4c88fb5d",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-production-50/00002-75ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-production-80.pane.txt",
+      "sha256": "722412482b572f9770ae4b47d313b91cdedfc2028b276f7cb4a49ce7c02e53ff",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-production-80/00002-71ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/context-first-workspace-production-flag.pane.txt",
+      "sha256": "5d204af5780ba4b40c6c143fbdb431583c5de69c7b6b1839970c87c5e3ebdb4e",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/context-first-workspace-production-flag/00004-721ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-main-110.pane.txt",
+      "sha256": "457403b6a33c40e48c820ceca50cf6ae649865b40ee68c0c841f06254d6faf65",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-main-110/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-main-150.pane.txt",
+      "sha256": "eb74a468de60055a2ad33ae4e75d9a032e7e927d85ac2957e327e3b525877046",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-main-150/00003-774ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-main-95.pane.txt",
+      "sha256": "391d7a0b9434d376f593739f03bd6c3ac55138b0ec2fead0a709b7d9129068ec",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-main-95/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-refocused-150.pane.txt",
+      "sha256": "8f4afb19869c5d4784bdd41c725ab2a456c3b71425db5d8b592f14d587f3b3ac",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-refocused-150/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-refocused-95.pane.txt",
+      "sha256": "391d7a0b9434d376f593739f03bd6c3ac55138b0ec2fead0a709b7d9129068ec",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-refocused-95/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-sidebar-only-95.pane.txt",
+      "sha256": "12fcfab9fa5f7e5f88cdbf0d797b6d1a1be507620076e42f225e58a1d6335250",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-sidebar-only-95/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-unfocused-110.pane.txt",
+      "sha256": "6a4d7b899284f3582af262e5260ebaa48f2398ba72561cae647adc2b4cd1177c",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-unfocused-110/00001-12ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-owned-unfocused-150.pane.txt",
+      "sha256": "6adbafb6d05b48de57a69b31537ce79b40001c2f4a8841f5f46c237bbd35d3a0",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-owned-unfocused-150/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-production-150.pane.txt",
+      "sha256": "1e154ff66c94566a83075c6668a93a34c0467ea65bc8a591ebfc1440d3d4f91e",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-production-150/00004-701ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-production-50.pane.txt",
+      "sha256": "538e59786b082fcb86f77ef3fd2e0d1c294d5fbfb66c9d47aadb12bbfe7acfe8",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-production-50/00002-98ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-production-80.pane.txt",
+      "sha256": "20a8ca9edef50f274716718b915ae227abe4e96ed2a7703d4f2e9d3554f6333c",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-production-80/00002-74ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0173/01730/model-first-workspace-production-flag.pane.txt",
+      "sha256": "8534de5b6723231b600f8b1b53ca11e00d82e4e0eb19d704cef5e4c918615c59",
+      "version": "0.173.0",
+      "kind": "status",
+      "source": "layout/run-01730/cap/model-first-workspace-production-flag/00003-742ms.txt"
+    }
+  ]
+}

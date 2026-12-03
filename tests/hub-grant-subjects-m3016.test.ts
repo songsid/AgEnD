@@ -5,12 +5,12 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { HubCore } from "../src/hub/http/core.js";
-import { HubPolicyService, readMessage } from "../src/hub/policy.js";
+import { HubPolicyService, messageFacts, readMessage } from "../src/hub/policy.js";
 import { buildHubGroupImpact } from "../src/hub/group-policy/admin-impact.js";
 import { initialGroupPolicy } from "../src/hub/group-policy/model.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { buttonsDigest } from "../src/hub/buttons-model.js";
-import { messageContentDigest } from "../src/hub/identity.js";
+import { messageContentDigest, personKeyString } from "../src/hub/identity.js";
 import { grantOf, grantApplies, exposureOf } from "../src/hub/catalog.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
@@ -50,6 +50,54 @@ async function world() {
 }
 
 describe("M-3016 owner person/group grants", () => {
+  it("previews the effective change, rechecks it on save, and keeps nested proof separate from a direct grant", async () => {
+    const w = await world(), { r, group, dn, recipient, stranger } = w;
+    let members = [recipient, stranger];
+    Object.assign(r.directory, {
+      roomGroupMembers: async (_key: PersonKey, nested: boolean) => ({ ok: true, group: { key: group, name: "Engineering" },
+        people: (nested ? members : []).map(key => ({ key, login: key.objectId === recipient.objectId ? "Alex" : "Sam" })) }),
+      readPolicyGroups: async (key: PersonKey, requested: string[] = []) => ({ kind: "complete", person: key, groups: [],
+        nestedGroups: members.some(member => member.objectId === key.objectId) ? requested : [], observedAt: w.now() }),
+    });
+    const original = await w.grant(); expect(original.status).toBe(200);
+    expect((await r.call(w.asker, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
+    expect((await w.grant({ login: "alex", subject: { kind: "person", person: recipient } })).status).toBe(200);
+    const input = { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn, includeNested: true } };
+    const preview = (body = input) => r.call(w.browser, "POST", "/hub/v1/grants/preview", body);
+    const first = await preview();
+    expect(first.status).toBe(200);
+    expect((await r.call(w.other, "POST", "/hub/v1/grants/preview", input)).status).toBe(404);
+    expect((await w.grant(input)).status).toBe(409);
+    expect(first.json.gained).toEqual([{ id: personKeyString(stranger), name: "Sam" }]);
+    expect(first.json.lost).toEqual([]);
+    members = [recipient];
+    expect((await w.grant({ ...input, previewDigest: first.json.digest })).status).toBe(409);
+    expect(r.db.prepare("SELECT state FROM hub_grants WHERE id=?").get(original.json.grant.id)).toEqual({ state: "active" });
+    members = [stranger, recipient];
+    const saved = await w.grant({ ...input, previewDigest: (await preview()).json.digest });
+    expect(saved.json.grant.subject).toEqual({ kind: "group", group, includeNested: true });
+    expect((await r.call(w.other, "GET", "/hub/v1/exposures")).json.askable[0].grant.id).toBe(saved.json.grant.id);
+    members = [recipient];
+    expect((await r.call(w.other, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
+    members = [stranger, recipient];
+    const direct = { ...input, subject: { ...input.subject, includeNested: false } };
+    expect((await w.grant(direct)).status).toBe(409);
+    expect((await preview(direct)).json.lost).toEqual([{ id: personKeyString(stranger), name: "Sam" }]);
+    r.directory.roomGroupMembers = async () => ({ ok: false, reason: "unknown" });
+    expect((await preview()).status).toBe(503);
+  });
+  it("isolates grants to the same GUID in the same live membership proof", async () => {
+    const w = await world(), direct = (await w.grant()).json.grant, nestedId = randomUUID();
+    w.r.db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,include_nested)
+      SELECT ?,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,1 FROM hub_grants WHERE id=?`).run(nestedId, direct.id);
+    const nested = grantOf(w.r.db.prepare("SELECT * FROM hub_grants WHERE id=?").get(nestedId) as Parameters<typeof grantOf>[0]);
+    w.r.directory.readPolicyGroups = async (key, requested) => ({ kind: "complete", person: key, groups: [], nestedGroups: requested, observedAt: w.now() });
+    const core = new HubCore(w.r.httpDeps, w.r.sql), ctx = { requestId: randomUUID(), current: () => true };
+    const access = () => core.grantAccess([nestedId, direct.id], w.recipient, ctx);
+    const proof = await access(); expect(proof.allows(direct, w.recipient)).toBe(false); expect(proof.allows(nested, w.recipient)).toBe(true);
+    w.r.directory.readPolicyGroups = async key => ({ kind: "complete", person: key, groups: [w.group.objectId], observedAt: w.now() });
+    await expect(access()).rejects.toMatchObject({ code: "unavailable" });
+  });
   it("creates a GUID-bound group grant, without materializing its members as personal grants", async () => {
     const w = await world(), out = await w.grant();
     expect(out.status).toBe(200);
@@ -206,6 +254,17 @@ describe("M-3016 owner person/group grants", () => {
     if (complete) expect(out.impact.losingActions.find(p => p.personId === id)?.capabilities).toContain("ask_agents");
     else { expect(out.impact.losingActions.some(p => p.personId === id)).toBe(false); expect(out.impact.held.find(p => p.personId === id)?.capabilities).toContain("ask_agents"); }
   });
+  it("uses each owner's selected mode in the administrative impact preview", async () => {
+    const w = await world(), before = initialGroupPolicy("corp", "directory-v1"), id = personKeyString(w.recipient);
+    const impact = (includeNested: boolean, nestedGroups?: readonly string[]) => buildHubGroupImpact({
+      before, next: { ...before, state: "enabled", denies: [{ person: w.recipient, deny: ["ask_agents"] }] }, administrator: w.r.admin,
+      people: [{ key: w.recipient, name: "Alex", login: "alex", hasAskGrant: false, askGroups: [{ ...w.group, includeNested }] }], resources: [],
+      facts: new Map([[id, { kind: "complete", person: w.recipient, groups: [], nestedGroups, observedAt: w.now() }]]),
+    }).impact;
+    expect(impact(true, [w.group.objectId]).losingActions.find(p => p.personId === id)?.capabilities).toContain("ask_agents");
+    expect(impact(false, [w.group.objectId]).losingActions.some(p => p.personId === id)).toBe(false);
+    expect(impact(true).held.find(p => p.personId === id)?.capabilities).toContain("ask_agents");
+  });
   it("shows one askable agent for overlapping grants, retaining its still-authorized conversation", async () => {
     const w = await world(), first = await w.grant(); expect(first.status).toBe(200);
     const room = await w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: first.json.grant.id }); expect(room.status).toBe(200);
@@ -325,4 +384,98 @@ describe("M-3016 owner person/group grants", () => {
     const out=await w.r.call(w.asker,"GET","/hub/v1/exposures");expect(out.status).toBe(503);expect(w.r.db.prepare("SELECT state FROM hub_grants WHERE id=?").get(g.json.grant.id)).toEqual({state:"active"});
   });
 
+});
+
+it.each([false, true])("M-3915 direct message SSE refuses removed or unknown group membership: unknown=%s", async unknown => {
+  const w = await world(), granted = await w.grant(); expect(granted.status).toBe(200);
+  const opened = await w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: granted.json.grant.id }); expect(opened.status).toBe(200);
+  const text = "protected group-granted direct event", asked = await w.r.call(w.asker, "POST", `/hub/v1/rooms/${opened.json.room.id}/messages`, { text, idempotencyKey: randomUUID() }); expect(asked.status).toBe(200);
+  const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 3000);
+  try {
+    const response = await fetch(`${w.r.base}/hub/v1/rooms/events`, { headers: { Cookie: w.asker.cookie }, signal: stop.signal }); expect(response.status).toBe(200);
+    const reader = response.body!.getReader(); expect((await reader.read()).done).toBe(false);
+    w.setMembership(unknown ? null : []);
+    await w.r.http.receive(w.r.frame("receipt", { messageId: asked.json.id, contentDigest: messageContentDigest("question", text), stage: "delivered", sequence: 1, at: w.now() }, w.link) as never, w.link);
+    let output = "", ended = false;
+    while (true) { const chunk = await reader.read(); if (chunk.done) { ended = true; break; } output += new TextDecoder().decode(chunk.value); }
+    expect(ended).toBe(true); expect(output).not.toContain(text); expect(output).not.toMatch(/event: message\.(?:added|updated)/);
+  } finally { clearTimeout(deadline); stop.abort(); }
+});
+
+it("reuses the asker's closed direct room only when they open with a current group grant", async () => {
+  const w = await world();
+  const initial = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, days: 7, login: "alex" });
+  const open = (who: typeof w.asker, grantId: string) => w.r.call(who, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
+  const room = (await open(w.asker, initial.json.grant.id)).json.room.id;
+  const key = randomUUID();
+  const ask = (idempotencyKey: string) => w.r.call(w.asker, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey, text: "Hello" });
+  expect((await ask(key)).status).toBe(200);
+  expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${initial.json.grant.id}?revision=1`)).status).toBe(200);
+  const fresh = (await w.grant()).json.grant.id;
+  expect((await open(w.other, fresh)).status).not.toBe(200);
+  expect(w.r.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room)).toEqual({ state: "closed" });
+  expect((await open(w.asker, fresh)).json.room).toMatchObject({ id: room, grantId: fresh, state: "active" });
+  expect((await ask(key)).status).toBe(409);
+  expect((await ask(randomUUID())).status).toBe(200);
+  const markerCount = () => w.r.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(room);
+  expect(markerCount()).toEqual({n:1});
+  expect((await open(w.asker, fresh)).json.room.id).toBe(room);
+  expect(markerCount()).toEqual({n:1});
+  const renewed = (await w.grant()).json.grant.id;
+  expect((await open(w.other, renewed)).status).not.toBe(200);
+  expect((await open(w.asker, renewed)).json.room).toMatchObject({ id: room, grantId: renewed, state: "active" });
+});
+
+describe("M-4077 direct chat grant and owner bindings", () => {
+  async function personalChat() {
+    const w = await world();
+    const allowPerson = () => w.r.call(w.browser, "POST", "/hub/v1/grants", {
+      exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7,
+    });
+    const open = (grantId: string) => w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
+    const grant = (await allowPerson()).json.grant;
+    const room = (await open(grant.id)).json.room.id;
+    const question = await w.r.call(w.asker, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Question", idempotencyKey: randomUUID() });
+    expect(question.status).toBe(200);
+    const message = readMessage(w.r.db, question.json.id)!;
+    return { ...w, room, message, personalGrant: grant.id, open, allowPerson };
+  }
+
+  it("refuses message facts when only the active room's grant has changed", async () => {
+    const w = await personalChat();
+    const group = (await w.grant()).json.grant.id;
+    expect(messageFacts(w.r.db, w.message, w.now()).ok).toBe(true);
+    w.r.db.prepare("UPDATE hub_rooms SET grant_id=? WHERE id=?").run(group, w.room);
+    expect(messageFacts(w.r.db, w.message, w.now())).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("rechecks the room grant when committing a direct post after directory lookup", async () => {
+    const w = await personalChat();
+    const group = (await w.grant()).json.grant.id;
+    const link = w.r.link(w.link.fleetId, w.owner, 1, ["direct-posts-v1", "welcome-caps-v1", "room-ask-v1", "room-post-v1"]);
+    const check = w.r.directory.checkEligibility.bind(w.r.directory);
+    vi.spyOn(w.r.directory, "checkEligibility").mockImplementationOnce(async person => {
+      // Both grants remain valid. Only the room binding changes while the post waits.
+      w.r.db.prepare("UPDATE hub_rooms SET grant_id=? WHERE id=?").run(group, w.room);
+      return check(person);
+    });
+    const result = await w.r.http.receive(w.r.frame("room.post", {
+      room: w.room, exposureId: w.exposureId, direct: true, text: "Follow-up", idempotencyKey: randomUUID(),
+    }, link) as never, link);
+    expect(result).toMatchObject({ payload: { ok: false, code: "revoked" } });
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_direct_posts").get()).toEqual({ n: 0 });
+  });
+
+  it.each(["person", "group"])("keeps a different original owner's chat closed on a fresh %s grant", async kind => {
+    const w = await personalChat();
+    expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${w.personalGrant}?revision=1`)).status).toBe(200);
+    w.r.db.prepare("UPDATE hub_rooms SET owner_at_creation=? WHERE id=?").run(personKeyString(w.stranger), w.room);
+    const fresh = (await (kind === "person" ? w.allowPerson() : w.grant())).json.grant;
+    const opened = await w.open(fresh.id);
+    expect(opened.status).toBe(200);
+    expect(opened.json.room.id).not.toBe(w.room);
+    expect(w.r.db.prepare("SELECT state,grant_id FROM hub_rooms WHERE id=?").get(w.room))
+      .toEqual({ state: "closed", grant_id: w.personalGrant });
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(w.room)).toEqual({ n: 0 });
+  });
 });

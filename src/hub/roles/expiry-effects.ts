@@ -21,6 +21,10 @@ export function createHubRoleExpiryEffects(options:RoleResourceOptions & {direct
  return{snapshot,async prepare(input,assertCurrent){
   assertCurrent();live();const before=observations.snapshot([input.policy]);
   const observed=await readHubGroupImpactFacts({directory,people:before.people,now,deadline:input.at+20000,assertCurrent,
+   nestedGroupIds:[...new Set([
+    ...input.policy.assignments.flatMap(a => a.subject.kind === "group" && a.subject.includeNested ? [a.subject.group.objectId] : []),
+    ...before.nestedAskGroupIds,
+   ])],
    preferEligibility:!input.policy.assignments.some(a=>a.subject.kind==="group"&&input.policy.roles.find(r=>r.id===a.roleId)!.permissions.some(c=>["ask_agents","publish_agents","pair_fleet"].includes(c)))&&before.people.every(p=>!p.askGroups?.length),
    withDirectoryRead:work=>reads.withDirectoryRead(root,work),
   });assertCurrent();
