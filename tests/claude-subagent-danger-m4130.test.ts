@@ -66,6 +66,7 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
     " Bash command · from the general-purpose agent and more",
     " Bash command · sent by someone",
     " Bash command (sandboxed)",
+    " Read Bash command",
     " Tool use",
     " Read rooms section markup and email card styles",
   ])("anything else as the first row stays unproven and held for a person, no keys: %s", title => {
