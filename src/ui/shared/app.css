@@ -1014,7 +1014,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .msg-resend { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 /* M-4127: a note on my own message (a Hub 1:1's "still answering your previous message"): right under the bubble, at the
    time line's size in the secondary colour — read at a glance, never a banner. */
-.msg-note { margin-top: var(--s-1); font-size: var(--fs-xs); color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
+.msg-note { margin-top: var(--s-1); font-size: var(--fs-xs); line-height: 1.4; color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
 @media (pointer: coarse), (max-width: 899px) { .msg-resend .btn { min-height: var(--tap); min-width: var(--tap); } }
 .msg-tools { display: flex; gap: var(--s-1); margin-top: var(--s-1); opacity: 0; transition: opacity var(--t-fast); }
 /* #2147: bounded stock toolbar paint, including fixed descendants. Padding preserves focus outlines. */

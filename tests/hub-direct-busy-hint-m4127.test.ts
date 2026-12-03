@@ -109,6 +109,7 @@ describe("M-4127: drawn under my own bubble (the Fleet chat's resend-line spot)"
     expect(rule).toContain("font-size: var(--fs-xs)");
     expect(rule).toContain("color: var(--text-2)");
     expect(rule).toContain("text-align: right");
+    expect(rule).toContain("line-height: 1.4");                                   // two lines on a phone stay one note
     expect(rule).not.toMatch(/border/);
   });
 });
