@@ -94,8 +94,14 @@ try {
    # Test the actual subprocess protocol the CLI parses.
    $result = & {
     $ErrorActionPreference = 'Continue'
-    $output = & powershell.exe -NoProfile -NonInteractive -File $script -Directory $fixtureProfile -RuntimeProfile 2>$null
-    @{output=$output; exitCode=$LASTEXITCODE}
+    $priorNativeExitCode = $global:LASTEXITCODE
+    try {
+     $output = & powershell.exe -NoProfile -NonInteractive -File $script -Directory $fixtureProfile -RuntimeProfile 2>$null
+     @{output=$output; exitCode=$LASTEXITCODE}
+    } finally {
+     # Actions exits with the shell's last native status. Keep the expected failure local to this assertion.
+     $global:LASTEXITCODE = $priorNativeExitCode
+    }
    }
    Assert ($result.exitCode -eq 1) "Fixture $($fixture.name) unexpectedly passed"
    Assert (($result.output -join "`n") -ceq "AGEND_RUNTIME_ANCESTOR_ACL 1 $($fixture.mask)") "Fixture $($fixture.name) reported the wrong ancestor or rights"
