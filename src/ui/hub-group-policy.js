@@ -42,6 +42,13 @@ register("hubGroupDirectoryFix", {
     failServiceSignIn: "目錄拒絕了 Hub 的服務帳號。可能是密碼已變更，或帳號被鎖定或停用：請到「這個 Hub」分頁按「編輯 AD 連線」檢查。",
   },
 });
+// S-299 (leader): saving the first time turns the list on, which limits everyone, not only who the preview names. Said
+// once in the preview, only for never-on → on. When on, a person is allowed by a list entry or a current role assignment
+// with that permission (src/hub/roles/evaluate.ts), hence the role clause.
+register("hubGroupTurnOn", {
+  en: { everyone: "After you save, people who match no entry, and have no role that allows it, can no longer chat with agents, share agents or connect a Fleet." },
+  "zh-TW": { everyone: "儲存後，不符合任何項目、也沒有角色允許的人，將不能再和 Agent 聊天、分享 Agent 或連接 Fleet。" },
+});
 const failureText = (key, directory) => directory && (key === "failCertificate" || key === "failServiceSignIn") ? t(`hubGroupDirectoryFix.${key}`) : hg(key);
 const RESOLVE_REASON = { "not-found": "notFound", "not-security-group": "notSecurity", invalid: "invalidDn", unsupported: "unsupported", unknown: "unknownGroup" };
 
@@ -211,7 +218,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
           : !preview.ok && preview.code !== "conflict" && (draft.groups.some(row => row.includeNested) || policy.groups.some(row => row.includeNested))
             ? html`<${NestedPreviewUnavailable} retry=${() => setAgain(n => n + 1)} />`
           : !preview.ok ? html`<p class="note" role="status">${preview.code === "unavailable" || preview.code === "not-found" ? hg("enableLater") : preview.code === "conflict" ? hg("conflict") : hg("failed")}</p>`
-          : html`${gatesEveryone ? html`<p class="err" role="alert" data-reason="no-groups">${hg("noGroupsOn")}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${hg("adminLosesChat")}</p>` : null}
+          : html`${state === "enabled" && policy.state === "never-enabled" ? html`<p class="note" data-reason="turns-on">${t("hubGroupTurnOn.everyone")}</p>` : null}${gatesEveryone ? html`<p class="err" role="alert" data-reason="no-groups">${hg("noGroupsOn")}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${hg("adminLosesChat")}</p>` : null}
             <${NestedMembershipImpact} value=${pv.nestedMembership} />
             ${pv.teamMembers !== undefined ? html`<p class="note">${subjectText("teamChecked", pv.teamMembers)}</p>` : null}
             ${list(pv.losingActions, hg("losingActions"))}${pv.held && pv.held.length ? html`<div class="hub-groups-impact hub-groups-held" data-held=${pv.held.length}><b>${hg("held", pv.held.length)}</b><p class="note">${hg("heldHint")}</p>

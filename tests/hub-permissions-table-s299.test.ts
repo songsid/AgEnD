@@ -159,6 +159,10 @@ describe("S-299 the words (pinned)", () => {
     expect([T("zh-TW", "hubJoinSteps.step2CountNone"), T("zh-TW", "hubJoinSteps.step2CountOne"), T("zh-TW", "hubJoinSteps.step2Count", 4)]).toEqual(["允許清單還沒有項目", "允許清單有 1 個項目", "允許清單有 4 個項目"]);
     expect([T("en", "hubJoinSteps.step2Hint"), T("zh-TW", "hubJoinSteps.step2Hint")]).toEqual(["Who may connect a Fleet is set in the allowed list.", "誰可以連接 Fleet 由允許清單決定。"]);
   });
+  it("the turn-on line (zh), registered with the editor", () => {
+    expect(T("zh-TW", "hubGroupTurnOn.everyone")).toBe("儲存後，不符合任何項目、也沒有角色允許的人，將不能再和 Agent 聊天、分享 Agent 或連接 Fleet。");
+    expect(src("hub-group-policy.js")).toContain('register("hubGroupTurnOn"');
+  });
   it("a one-member team row says 1 member (en), and the sub-tab page clears the sub-tab underline", () => {
     expect(T("en", "hubSubjectPicker.teamRowOne", "Design", 1, "Ada")).toBe("Design · Team · 1 member · Lead: Ada");
     expect(T("zh-TW", "hubSubjectPicker.teamRowOne", "Design", 1, "Ada")).toBe("Design · 團隊 · 1 位成員 · 負責人：Ada");
@@ -198,6 +202,9 @@ describe("S-299 one allowed-list editor", () => {
     expect(p.root.querySelector("[data-pending]").getAttribute("data-pending")).toBe("on");
     await until(() => c.previewGroupPolicy.mock.calls.length);
     expect((c.previewGroupPolicy.mock.calls.at(-1) as any[])[0]).toMatchObject({ state: "enabled", groups: [{ group: { objectId: ID }, allow: ["ask_agents", "pair_fleet"], maxFleets: 1 }] });
+    // Turning it on limits everyone, not only who the preview names (leader): said once, only for never-on → on.
+    await until(() => p.root.querySelector('.hub-groups-preview [data-reason="turns-on"]'));
+    expect(p.root.querySelector('.hub-groups-preview [data-reason="turns-on"]').textContent).toBe("After you save, people who match no entry, and have no role that allows it, can no longer chat with agents, share agents or connect a Fleet.");
     // Removing it again before Save leaves the list off (nothing pending).
     fire([...row.querySelectorAll("button")].find((b: any) => b.textContent === "Remove"), "click"); await settle(10);
     expect(p.root.querySelector("[data-pending]")).toBeNull();
@@ -207,6 +214,8 @@ describe("S-299 one allowed-list editor", () => {
     expect(p.root.querySelector("[data-pending]")).toBeNull();
     await until(() => c.previewGroupPolicy.mock.calls.length);
     expect((c.previewGroupPolicy.mock.calls.at(-1) as any[])[0].state).toBe(state);
+    await until(() => p.root.querySelector(".hub-groups-preview .btn-primary"));
+    expect(p.root.querySelector('[data-reason="turns-on"]')).toBeNull();
   });
   it("the AD-group line is on the allowed list, a role assignment for a group, a join code's group and AI apps' named list", async () => {
     const p = await editorPage(fake());
