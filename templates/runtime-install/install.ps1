@@ -77,7 +77,11 @@
         try { & ([ScriptBlock]::Create($payload.script)) -Directory $Root -RuntimeProfile -Installer }
         catch {
             $principal = $_.Exception.Data['AgEnDAclPrincipal']
-            if ($principal) { throw ($payload.refused -f $principal) }
+            if ($principal) {
+                $refusal = [InvalidOperationException]::new(($payload.refused -f $principal))
+                $refusal.Data['AgEnDAclPrincipal'] = $principal
+                throw $refusal
+            }
             throw $payload.unverified
         }
     }
@@ -90,15 +94,28 @@
         return $full
     }
 
-    function Select-PersonalInstall([string]$Override, [string]$LocalAppData, [string]$UserProfile) {
+    function Get-PersonalVolumeInstallPath {
+        # This location deliberately sits outside a user-home workspace. No shared parent needs to be created.
+        try {
+            $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([Environment]::SystemDirectory))
+            if ($drive.DriveType -eq [IO.DriveType]::Fixed -and $drive.DriveFormat -eq 'NTFS') {
+                $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                return [IO.Path]::Combine($drive.RootDirectory.FullName,('AgEnD-Runtime-' + $sid))
+            }
+        } catch { }
+        return ''
+    }
+
+    function Select-PersonalInstall([string]$Override, [string]$LocalAppData, [string]$UserProfile, [string]$VolumeInstallPath) {
         if (-not $LocalAppData -or -not $UserProfile) { throw 'LOCALAPPDATA and USERPROFILE are required for a personal Runtime.' }
+        $primaryRefusal = $null
         if ($Override) {
             $candidate = Get-PersonalInstallPath $Override $LocalAppData $UserProfile
         } else {
-            $alternate = Get-PersonalInstallPath (Join-Path $UserProfile 'agend-personal-runtime') $LocalAppData $UserProfile
+            $alternate = if ($VolumeInstallPath) { Get-PersonalInstallPath $VolumeInstallPath $LocalAppData $UserProfile }
             # The reserved alternate directory is the selection on later runs. Its existence is only a hint:
             # even a previously installed alternate must pass the same proof again, or setup stops.
-            if (Test-Path -LiteralPath $alternate) { $candidate = $alternate }
+            if ($alternate -and (Test-Path -LiteralPath $alternate)) { $candidate = $alternate }
             else {
                 $primary = Get-PersonalInstallPath (Join-Path $LocalAppData 'agend-personal-runtime') $LocalAppData $UserProfile
                 $missing = -not (Test-Path -LiteralPath $primary)
@@ -106,12 +123,18 @@
                     Initialize-PersonalInstall $primary
                     return @{ root = $primary; created = $missing }
                 } catch {
+                    if (-not $alternate) { throw }
+                    if ($_.Exception.Data['AgEnDAclPrincipal']) { $primaryRefusal = $_ }
                     $candidate = $alternate
                 }
             }
         }
         $missing = -not (Test-Path -LiteralPath $candidate)
-        Initialize-PersonalInstall $candidate
+        try { Initialize-PersonalInstall $candidate }
+        catch {
+            if ($primaryRefusal -and -not $_.Exception.Data['AgEnDAclPrincipal']) { throw $primaryRefusal }
+            throw
+        }
         return @{ root = $candidate; created = $missing }
     }
 
@@ -481,7 +504,7 @@
         }
 
         if ($personalMode) {
-            $selection = Select-PersonalInstall $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR $env:LOCALAPPDATA $env:USERPROFILE
+            $selection = Select-PersonalInstall $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR $env:LOCALAPPDATA $env:USERPROFILE (Get-PersonalVolumeInstallPath)
             $root = $selection.root
             $createdRoot = $selection.created
             $personalFolder = Join-Path $env:USERPROFILE 'Hub agent'

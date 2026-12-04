@@ -121,6 +121,21 @@ try {
  $aliasCreated = $true
  Assert-ProfileRefused "${substLetter}:\Protected\RefusedAlias" '*ancestor can be replaced*'
  $cases++
+ # Model the observed system-drive grant on this VHD. No direct user or Administrators
+ # ACE supplies add-subdirectory. Authenticated Users has only that creation right on the root.
+ $systemStyle = [Security.AccessControl.DirectorySecurity]::new()
+ $systemStyle.SetSecurityDescriptorSddlForm(('O:' + $admin.Value +
+     'D:P(A;OICI;FA;;;SY)(A;;0x1600a9;;;BA)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;AU)(A;OICIIO;0xe0010000;;;AU)'))
+ ([IO.DirectoryInfo]::new($root)).SetAccessControl($systemStyle)
+ $systemBefore = Sddl-RootFixture $root
+ $volumeFallback = Join-Path $root ('AgEnD-Runtime-' + $user.Value)
+ & $PrivacyScript -Directory $volumeFallback -RuntimeProfile -Installer
+ $created = ([IO.DirectoryInfo]::new($volumeFallback)).GetAccessControl()
+ Assert-RootFixture ($created.AreAccessRulesProtected) 'The system-style direct child inherited permissions'
+ Assert-RootFixture ($created.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $user.Value) 'The system-style direct child is not owned by the installer user'
+ Assert-RootFixture ((Sddl-RootFixture $root) -ceq $systemBefore) 'The system-style root ACL changed'
+ Write-Host 'System-style root allowed protected per-user folder creation via Authenticated Users add-subdirectory'
+ $cases++
  @{volumeRootCases=$cases;result='pass';scope='disposable NTFS VHD'} | ConvertTo-Json -Compress
 } finally {
  if ($aliasCreated) { & subst.exe "${substLetter}:" /D }

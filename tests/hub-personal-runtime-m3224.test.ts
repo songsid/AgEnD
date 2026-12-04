@@ -32,7 +32,9 @@ it("keeps personal installer profiles, PATH and restart scope separate from an o
  expect(privacy.script).toBe(readFileSync("templates/runtime-assets/runtime-pane-private.ps1","utf8"));
  expect(privacy.refused).toContain("Windows 帳號「{0}」");
  expect(privacy.refused).toContain("AGEND_PERSONAL_RUNTIME_INSTALL_DIR");
- expect(personal).toContain("Select-PersonalInstall $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR $env:LOCALAPPDATA $env:USERPROFILE");
+ expect(personal).toContain("Select-PersonalInstall $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR $env:LOCALAPPDATA $env:USERPROFILE (Get-PersonalVolumeInstallPath)");
+ expect(personal).toContain("[IO.Path]::GetPathRoot([Environment]::SystemDirectory)");
+ expect(personal).toContain("AgEnD-Runtime-");
  expect(ordinary).not.toContain(payload);
  expect(personal.indexOf("$selection = Select-PersonalInstall")).toBeLessThan(personal.indexOf("$installLock = Enter-AgendInstallLock $root"));
  expect(personal).not.toMatch(/@@AGEND_RUNTIME_/);

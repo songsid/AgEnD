@@ -174,23 +174,27 @@ try {
  foreach ($fn in $selector) { . ([ScriptBlock]::Create($fn.Extent.Text)) }
  function Initialize-PersonalInstall([string]$Root) { & $script -Directory $Root -RuntimeProfile -Installer }
  function Model-SetupGrant([string]$path) {
-  $acl = (Get-Item -LiteralPath $path).GetAccessControl()
-  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-      [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
+  $acl = [Security.AccessControl.DirectorySecurity]::new()
+  $acl.SetSecurityDescriptorSddlForm(('O:' + $user.Value + 'D:P(A;OICI;FA;;;' + $user.Value + ')(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;BU)'))
   ([IO.DirectoryInfo]::new($path)).SetAccessControl($acl)
+  $rules = @((Get-Item -LiteralPath $path).GetAccessControl().GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+  Assert (@($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-545' -and
+     ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Delete) }).Count -gt 0) 'Fixture group grant was not applied'
  }
  $fixtureHome = Join-Path $work 'test-user'
  $fixtureLocal = Join-Path $fixtureHome 'AppData\Local'
  $fixtureDefault = Join-Path $fixtureLocal 'agend-personal-runtime'
- $fixtureAlternate = Join-Path $fixtureHome 'agend-personal-runtime'
+ $fixtureAlternate = Join-Path $work 'AgEnD-Runtime-synthetic-user'
  [IO.Directory]::CreateDirectory($fixtureDefault) | Out-Null
  [IO.File]::WriteAllText((Join-Path $fixtureDefault 'old-state.txt'),'old fixture')
  $localSafe = Sddl $fixtureLocal
  Model-SetupGrant $fixtureLocal
  $localBefore = Sddl $fixtureLocal
  $defaultBefore = Sddl $fixtureDefault
- $first = Select-PersonalInstall '' $fixtureLocal $fixtureHome
- Assert ($first.root -ceq $fixtureAlternate -and $first.created) 'A refused default did not fall back to the profile child'
+ Refused $fixtureDefault
+ $first = Select-PersonalInstall '' $fixtureLocal $fixtureHome $fixtureAlternate
+ Write-Host ('Path selection fixture: alternate=' + ($first.root -ieq $fixtureAlternate) + ', created=' + $first.created)
+ Assert ($first.root -ieq $fixtureAlternate -and $first.created) 'A refused default did not fall back outside the profile'
  Assert ((Get-Item -LiteralPath $fixtureAlternate).GetAccessControl().AreAccessRulesProtected) 'Fallback install inherited parent ACLs'
  Assert ((Sddl $fixtureLocal) -ceq $localBefore -and (Sddl $fixtureDefault) -ceq $defaultBefore) 'Fallback edited a refused ACL'
  Assert (-not (Test-Path -LiteralPath (Join-Path $fixtureAlternate 'old-state.txt'))) 'Fallback copied refused state'
@@ -200,13 +204,13 @@ try {
  $restore.SetSecurityDescriptorSddlForm($localSafe)
  ([IO.DirectoryInfo]::new($fixtureLocal)).SetAccessControl($restore)
  Assert ((Sddl $fixtureLocal) -ceq $localSafe) 'Could not restore the primary fixture ACL'
- $again = Select-PersonalInstall '' $fixtureLocal $fixtureHome
- Assert ($again.root -ceq $fixtureAlternate -and -not $again.created) 'Renewal forgot the alternate after the primary became safe'
+ $again = Select-PersonalInstall '' $fixtureLocal $fixtureHome $fixtureAlternate
+ Assert ($again.root -ieq $fixtureAlternate -and -not $again.created) 'Renewal forgot the alternate after the primary became safe'
  $cases++
  Model-SetupGrant $fixtureAlternate
  $afterRefresh = Sddl $fixtureAlternate
  $principal = $null
- try { $null = Select-PersonalInstall '' $fixtureLocal $fixtureHome } catch { $principal = $_.Exception.Data['AgEnDAclPrincipal'] }
+ try { $null = Select-PersonalInstall '' $fixtureLocal $fixtureHome $fixtureAlternate } catch { $principal = $_.Exception.Data['AgEnDAclPrincipal'] }
  Assert ($principal -ceq [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value) 'Later setup grant was not reported at the remembered alternate'
  Refused (Join-Path $fixtureAlternate 'connect\fixture\profile')
  Assert ((Sddl $fixtureAlternate) -ceq $afterRefresh) 'Renewal or reconnect changed a new grant'
@@ -215,18 +219,24 @@ try {
  $bothLocal = Join-Path $bothHome 'AppData\Local'
  [IO.Directory]::CreateDirectory($bothLocal) | Out-Null
  Model-SetupGrant $bothHome
+ $alternateParent = Join-Path $work 'refused-alternate-parent'
+ [IO.Directory]::CreateDirectory($alternateParent) | Out-Null
+ Model-SetupGrant $alternateParent
+ $bothAlternate = Join-Path $alternateParent 'AgEnD-Runtime-synthetic-user'
+ $alternateBefore = Sddl $alternateParent
  $bothBefore = Sddl $bothHome
  $denied = $false
- try { $null = Select-PersonalInstall '' $bothLocal $bothHome } catch { $denied = [bool]$_.Exception.Data['AgEnDAclPrincipal'] }
+ try { $null = Select-PersonalInstall '' $bothLocal $bothHome $bothAlternate } catch { $denied = [bool]$_.Exception.Data['AgEnDAclPrincipal'] }
  Assert ($denied -and -not (Test-Path -LiteralPath (Join-Path $bothLocal 'agend-personal-runtime')) -and
-     -not (Test-Path -LiteralPath (Join-Path $bothHome 'agend-personal-runtime'))) 'Two unsafe paths did not fail closed'
- Assert ((Sddl $bothHome) -ceq $bothBefore) 'Failed selection changed the profile root ACL'
+     -not (Test-Path -LiteralPath $bothAlternate)) 'Two unsafe paths did not fail closed'
+ Assert ((Sddl $bothHome) -ceq $bothBefore -and (Sddl $alternateParent) -ceq $alternateBefore) 'Failed selection changed a parent ACL'
  $cases++
  $cleanHome = Join-Path $work 'clean-user'
  $cleanLocal = Join-Path $cleanHome 'AppData\Local'
  [IO.Directory]::CreateDirectory($cleanLocal) | Out-Null
- $clean = Select-PersonalInstall '' $cleanLocal $cleanHome
- Assert ($clean.root -ceq (Join-Path $cleanLocal 'agend-personal-runtime') -and $clean.created) 'A safe default should win on first install'
+ $unusedAlternate = Join-Path $work 'AgEnD-Runtime-unused'
+ $clean = Select-PersonalInstall '' $cleanLocal $cleanHome $unusedAlternate
+ Assert ($clean.root -ieq (Join-Path $cleanLocal 'agend-personal-runtime') -and $clean.created) 'A safe default should win on first install'
  Write-Host 'Personal install selection, alternate reuse and later grant refusal passed'
  $cases++
  if ($SharedScratchParent) {
