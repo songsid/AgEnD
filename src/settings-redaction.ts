@@ -1,4 +1,6 @@
 import { SETTINGS_SECRET_KEY } from "./settings-change.js";
+import { KNOWN_BACKENDS } from "./config-validator.js";
+import { validCredentialProfileName } from "./runtime-credential-profiles.js";
 
 /**
  * #1490 (row 18): what Settings shows in place of a credential written inline in fleet.yaml (a hand-written
@@ -61,12 +63,16 @@ const AGENT_SECRET_WORD = /token|secret|password|passwd|api_?key|signing_?key|pr
 /** Keys whose value is an endpoint: a value there that does not parse as a URL is withheld whole (fail closed). */
 const ENDPOINT_KEY = /^(?:url|uri|endpoint|webhook|webhook_url|dsn|href|base_url|api_root)$|_url$|_uri$|_endpoint$/i;
 /**
- * Prism #4561: known non-secret values at typed paths that the credential word would otherwise hide. The account
- * profile label an agent runs under (`backend_options.<backend>.credential_profile`) is one the credential-profiles
- * skill tells agents to read with this tool; it is a name, never the credential.
+ * Prism #4561 (R1, R2): the one non-secret value at a typed path that the credential word would otherwise hide — the
+ * account profile label an agent runs under, which the credential-profiles skill tells agents to read with this tool.
+ * Only at `backend_options.<backend>.credential_profile` of an agent or of the defaults (`defaults.` in the settings
+ * view), for a known backend, and only a valid profile name (validCredentialProfileName); anything else is redacted.
  */
-const KEEP = (path: readonly string[]): boolean =>
-  path.length >= 3 && path[path.length - 3] === "backend_options" && path[path.length - 1] === "credential_profile";
+const KEEP = (path: readonly string[], value: unknown): boolean => {
+  const at = path.length === 4 && path[0] === "defaults" ? path.slice(1) : path;
+  return at.length === 3 && at[0] === "backend_options" && KNOWN_BACKENDS.includes(at[1]!) && at[2] === "credential_profile"
+    && validCredentialProfileName(value);
+};
 /** A URL's secret parts gone: its userinfo and query, and — for a webhook, whose path is its secret — everything after the host. */
 function redactUrl(text: string, wholePath: boolean): string {
   let url: URL;
@@ -90,7 +96,7 @@ function redactUrl(text: string, wholePath: boolean): string {
 export function redactForAgent<T>(value: T): T {
   const walk = (v: unknown, path: string[], inWebhook: boolean): unknown => {
     const key = path.at(-1);
-    if (KEEP(path) && typeof v === "string") return v;
+    if (KEEP(path, v)) return v;
     if (key !== undefined && AGENT_SECRET_WORD.test(key) && v !== null && v !== undefined && v !== "" && typeof v !== "boolean" && v !== REDACTED_SECRET) return REDACTED;
     if (typeof v === "string") {
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return redactUrl(v, inWebhook && key === "url");

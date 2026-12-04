@@ -1,7 +1,9 @@
 // #4561 Prism R1:
-// - scope 'settings' is what Settings reads: the resolved fleet view plus raw-only blocks (hub_member), loaded from YAML;
+// - scope 'settings' is what Settings reads: the resolved fleet view plus the named raw-only Settings fields
+//   (RAW_SETTINGS_FIELDS: hub_member.enabled…), loaded from YAML; never a whole raw block (Prism R2);
 // - redaction fails closed: a credential-named map or list goes whole; an endpoint that doesn't parse goes whole;
-// - the account profile label (backend_options.<backend>.credential_profile) stays readable; credential values don't.
+// - the account profile label (backend_options.<backend>.credential_profile, an agent's or the defaults') stays readable
+//   when it is a valid profile name for a known backend (Prism R2); credential values and labels elsewhere don't.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,15 +19,18 @@ const call = (ctx: unknown, args: Record<string, unknown>, caller = "general") =
 });
 
 describe("scope 'settings' reads what Settings reads, from a loaded fleet.yaml", () => {
-  it("a raw-only block the loader omits (hub_member) is there; agents are not", async () => {
+  it("the Settings controls the loader omits (hub_member.enabled, share_from_hub) are there; unmapped raw data and agents are not", async () => {
     const root = mkdtempSync(join(tmpdir(), "settings-read-r1-")); roots.push(root);
     const path = join(root, "fleet.yaml");
-    writeFileSync(path, "defaults:\n  backend: claude-code\nhub_member:\n  enabled: true\n  address: hub.example:443\ninstances:\n  general: { working_directory: /tmp/g, general_topic: true }\n");
+    writeFileSync(path, "defaults:\n  backend: claude-code\nhub_member:\n  enabled: true\n  share_from_hub: false\n  address: hub.example:443\n  execution: { provider: { vendor_blob: fake-vendor-data } }\nstartup:\n  concurrency: 3\n  vendor_opaque: fake-startup-extra\nfuture_block:\n  anything: fake-future-data\ninstances:\n  general: { working_directory: /tmp/g, general_topic: true }\n");
     const fm = new FleetManager(root); fm.loadConfig(path);
     expect((fm as any).fleetConfig.hub_member).toBeUndefined();                          // the loader's view omits it
     const { result, error } = await call(fm, { scope: "settings" });
     expect(error).toBeUndefined();
-    expect(result.settings.hub_member).toEqual({ enabled: true, address: "hub.example:443" });
+    expect(result.settings.hub_member).toEqual({ enabled: true, share_from_hub: false });
+    expect(result.settings.startup).toEqual({ concurrency: 3 });
+    expect(result.settings).not.toHaveProperty("future_block");
+    expect(JSON.stringify(result.settings)).not.toMatch(/hub\.example|fake-vendor-data|fake-startup-extra|fake-future-data/);
     expect(result.settings).not.toHaveProperty("instances");
     expect(result.settings.defaults.backend).toBe("claude-code");
   });
@@ -64,5 +69,21 @@ describe("the account profile label stays readable", () => {
   });
   it("only at its typed path: a credential_profile elsewhere is still hidden", () => {
     expect(redactForAgent({ misc: { credential_profile: "fake-elsewhere" } })).toEqual({ misc: { credential_profile: "[redacted]" } });
+  });
+  it("settings view: defaults.backend_options.<backend>.credential_profile kept", () => {
+    expect(redactForAgent({ defaults: { backend_options: { codex: { credential_profile: "team-2" } } } })).toEqual({ defaults: { backend_options: { codex: { credential_profile: "team-2" } } } });
+  });
+  it("Prism R2: unrelated nested data ending in backend_options.<b>.credential_profile is hidden", () => {
+    const out = redactForAgent({ vendor: { backend_options: { "claude-code": { credential_profile: "fake-nested-a" } } },
+      defaults: { extra: { backend_options: { codex: { credential_profile: "fake-nested-b" } } } },
+      backend_options: { "not-a-backend": { credential_profile: "fake-unknown-backend" } } });
+    expect(JSON.stringify(out)).not.toMatch(/fake-nested-a|fake-nested-b|fake-unknown-backend/);
+  });
+  it("Prism R2: an invalid profile label at the typed path is hidden", () => {
+    for (const label of ["sk-ant-fake/with/slashes", "../escape", "", "x".repeat(65), "CON", "trailing.", { id: "fake-obj" }, ["fake-arr"]]) {
+      const out = redactForAgent({ backend_options: { "claude-code": { credential_profile: label } } }) as any;
+      if (label === "") expect(out.backend_options["claude-code"].credential_profile).toBe("");
+      else expect(out.backend_options["claude-code"].credential_profile).toBe("[redacted]");
+    }
   });
 });
