@@ -19,7 +19,7 @@ async function world(r: Rig, names = ["Sales"]) {
     grants.push(g.json.grant.id);
     rooms.push((await r.call(a, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: g.json.grant.id })).json.room.id);
   }
-  const upload = async (roomId: string, name: string, body: string | Uint8Array) => {
+  const upload = async (roomId: string, name: string, body: string | Blob) => {
     const res = await fetch(`${r.base}/hub/v1/rooms/${roomId}/files`, { method: "POST", body, headers: { Origin: "https://hub.example.test", Cookie: a.cookie, "X-AgEnD-Hub-CSRF": a.csrf, "X-File-Name": name } });
     return { status: res.status, json: await res.json() as any };
   };
@@ -60,7 +60,7 @@ it("M-4144: an image with no words is a one-to-one question; no words and no fil
   const empty = await rig.call(w.a, "POST", `/hub/v1/rooms/${w.rooms[0]}/messages`, { idempotencyKey: randomUUID(), text: "   " });
   expect([empty.status, empty.json.code]).toEqual([400, "invalid"]);
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("image body")]);
-  const f = await w.upload(w.rooms[0]!, "chart.png", png);
+  const f = await w.upload(w.rooms[0]!, "chart.png", new Blob([png]));
   expect(f.status).toBe(200);
   const asked = await rig.call(w.a, "POST", `/hub/v1/rooms/${w.rooms[0]}/messages`, { idempotencyKey: randomUUID(), text: "", files: [f.json.file.id] });
   expect(asked.status).toBe(200);
