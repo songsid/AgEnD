@@ -112,6 +112,16 @@ export function mentionMenuHeight({ cssCap, menuBottom, viewTop = 0, rows, inset
   return cut != null ? cut : cap;
 }
 
+/**
+ * Can the list, at this height (mentionMenuHeight's; null: the stylesheet's `cssCap`), show any row's text (MENTION_CUT of it)?
+ * No: the menu steps aside until the room comes back (Prism #4810: a list with no visible row still took Enter and Tab).
+ */
+export function mentionMenuShowsRow({ height, cssCap, rows, inset = 0 }) {
+  const room = height != null ? Number(height) : Number(cssCap);
+  if (!Number.isFinite(room)) return true;               // no layout to judge by: as the stylesheet draws it
+  return rows.some(({ top, height: h }) => h > 0 && Math.round(inset + top + h * MENTION_CUT) <= room);
+}
+
 /** Scroll the list (only the list, never the page) so the row is in view — clear of the fade when more rows follow it. */
 export function keepMentionInView(list, row, fade = 12) {   // app.css: .men-more::after's height
   const top = Number(row.offsetTop), bottom = top + Number(row.offsetHeight), view = Number(list.clientHeight);

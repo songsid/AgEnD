@@ -3350,6 +3350,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .mention-menu .cmd-name .dot { flex-shrink: 0; }
 .mention-menu .dot.hollow { box-sizing: border-box; background: transparent; border: 1.5px solid var(--text-3); }
 .mention-menu .men-nodot { visibility: hidden; }
+/* No room for a row (panel-chat.js): laid out, so it is measured again as the room changes, but neither seen nor reachable. */
+.cmd-palette.mention-menu.men-roomless { visibility: hidden; }
 .cmd-palette.mention-menu .cmd-desc { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 .cmd-palette.mention-menu li.men-head { min-height: 0; margin: 0 calc(-1 * var(--s-1)); padding: var(--s-1) calc(var(--s-3) + var(--s-1)) 0;
   border-radius: 0; cursor: default; background: none; color: var(--text-3); font-size: var(--fs-3xs); font-weight: var(--fw-semibold); letter-spacing: .02em; }

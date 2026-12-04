@@ -301,6 +301,39 @@ describe("the page: the composer's @ menu", () => {
     fire(p.options()[1], "mousedown"); await settle();
     expect(p.box().value).toBe("找 @dev-claude ");
   });
+  it("no room above the box for a row: the menu steps aside and the box is a plain box; it comes back with the room (Prism #4810)", async () => {
+    const p = await open();
+    await p.type("找 @");
+    const list = p.menu();
+    // The layout the browser would give: options 44 high under a 24px heading, the list's bottom edge at `bottom`.
+    let bottom = 4;
+    const g = globalThis as any, hadCs = "getComputedStyle" in g, cs = g.getComputedStyle;
+    let measured = 0;
+    g.getComputedStyle = () => { measured++; return { borderTopWidth: "1px", borderBottomWidth: "1px" }; };
+    try {
+      p.options().forEach((o: any, i: number) => Object.defineProperties(o, { offsetTop: { configurable: true, value: 4 + 24 + i * 44 }, offsetHeight: { configurable: true, value: 44 } }));
+      Object.defineProperties(list, { offsetHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 300 } });
+      list.getBoundingClientRect = () => ({ top: bottom - 300, bottom, left: 0, right: 0, width: 0, height: 300 });
+      // Judged a frame after the resize (this test window has no requestAnimationFrame: the 16ms fallback).
+      const relayout = async () => { fire(window as any, "resize"); await new Promise((r) => setTimeout(r, 40)); await settle(); };
+      await relayout();
+      expect([list.classList.contains("men-roomless"), list.getAttribute("aria-hidden")]).toEqual([true, "true"]);
+      expect([p.box().getAttribute("aria-expanded"), p.box().getAttribute("aria-controls"), p.box().getAttribute("aria-activedescendant")]).toEqual(["false", null, null]);
+      const tab = await p.key("Tab"), down = await p.key("ArrowDown");
+      expect([tab.defaultPrevented, down.defaultPrevented, p.box().value]).toEqual([false, false, "找 @"]);
+      fire(p.options()[1], "mousedown"); await settle();
+      expect(p.box().value).toBe("找 @");
+      // The room comes back (the keyboard went down, the draft got shorter): the same menu, live again.
+      bottom = 400;
+      const before = measured;
+      await relayout();
+      expect(measured).toBeGreaterThan(before);
+      expect([list.classList.contains("men-roomless"), list.getAttribute("aria-hidden"), p.box().getAttribute("aria-expanded"), p.box().getAttribute("aria-controls")])
+        .toEqual([false, null, "true", list.id]);
+      const pick = await p.key("Tab");
+      expect([pick.defaultPrevented, p.box().value]).toEqual([true, "找 @general "]);
+    } finally { if (hadCs) g.getComputedStyle = cs; else delete g.getComputedStyle; }
+  });
   it("no menu in an address, in code, or on a command line", async () => {
     const p = await open();
     for (const [text, caret] of [["mail han@gen", 12], ["see `@gen` ok", 9], ["/model @gen", 11]] as const) { await p.type(text, caret); expect(p.menu(), text).toBeNull(); }

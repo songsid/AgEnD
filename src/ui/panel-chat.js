@@ -222,7 +222,7 @@ import { createTaskRefIndex, insertTaskRef, taskRefAt } from "./chat-task-refs.j
 import { setPanelFeedback } from "./preview-panel-actions.js";
 import { PreviewPanel, claimPanel, openMarkdown, openPanel, openWorkspace, panelClaims, panelStore, panelVersion, shownKey } from "./preview-panel.js";
 import { isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
-import { chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionMenuHeight, mentionRows } from "./chat-mention-menu.js";
+import { chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionMenuHeight, mentionMenuShowsRow, mentionRows } from "./chat-mention-menu.js";
 import { installTour, refreshTourSpot } from "./chat-tour.js";
 import { LightboxHost, openLightbox } from "./image-lightbox.js";
 import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient.js";
@@ -1469,6 +1469,9 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // fades while more rows are below (a row cut by a few px read as the end of the list).
   const menList = useRef(null);
   const [menMore, setMenMore] = useState(false);
+  const [menRoomless, setMenRoomless] = useState(false);
+  const menLive = menOpen && !menRoomless;             // the menu the box drives (shown, with room for a row)
+  useEffect(() => { if (!menOpen) setMenRoomless(false); }, [menOpen]);
   const syncMenMore = () => { const el = menList.current; const more = !!el && mentionListHasMore(el); setMenMore((was) => (was === more ? was : more)); };
   // The list's height: never more than the room between the top of what is visible (the panel's header, or the visible
   // view's top) and the menu's bottom edge, which sits over the composer however tall the draft, a reply bar or the files make
@@ -1485,6 +1488,10 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     const h = mentionMenuHeight({ cssCap: el.offsetHeight, menuBottom: el.getBoundingClientRect().bottom,
       viewTop: Math.max(vv ? vv.offsetTop || 0 : 0, head ? head.bottom : 0), rows, inset, full: el.scrollHeight + inset + bottom });
     if (h != null) el.style.setProperty("--men-snap", `${h}px`);
+    // Prism #4810: no room for even one row's text — the menu steps aside (laid out but hidden, so it can be measured again)
+    // and the box is a plain box: not a combobox, and Enter/Tab/the arrows are its own. It comes back when the room does.
+    const roomless = !mentionMenuShowsRow({ height: h, cssCap: el.offsetHeight, rows, inset });
+    setMenRoomless((was) => (was === roomless ? was : roomless));
   };
   useLayoutEffect(() => {
     snapMenu();
@@ -1547,7 +1554,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const chooseMention = (row) => {
     // Never mid-composition, whatever picked it (a key, a tap, a click): the draft and caret this render has are from before
     // the IME started, and its text would be lost (Prism #4810). compositionstart does not render, so this is the only gate.
-    if (!row || !menAt || bindings.composing) return;
+    if (!row || !menAt || bindings.composing || !menLive) return;
     recordEdit(input.current);                         // #2342: a step Ctrl+Z goes back from
     const r = insertChatMention(value, menAt, caret, row, menRows.map((x) => x.insert));
     refCaret.current = r.caret;
@@ -1586,7 +1593,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const onKeyDown = (e) => {
     // M-4159: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates and Enter
     // commits one; some engines report that Enter as keyCode 229 with isComposing already false (the Hub menu's M-4037 rule).
-    if (menOpen && !(e.isComposing || e.keyCode === 229 || bindings.composing)) {
+    if (menLive && !(e.isComposing || e.keyCode === 229 || bindings.composing)) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMenSel((n) => (Math.min(n, menRows.length - 1) + (e.key === "ArrowDown" ? 1 : menRows.length - 1)) % menRows.length); return; }
       // On a touch screen Enter is a new line (the row is tapped); anywhere else it, and Tab, put the highlighted row in.
       if (((e.key === "Enter" && !touchScreen()) || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); chooseMention(menRows[menPick]); return; }
@@ -1634,7 +1641,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
           <span class="cmd-name mono">${v.code}</span><span class="cmd-desc">${v.title}</span>
           <span class=${`tb-pill st-${v.status}`}>${t(`taskref.s.${v.status}`)}</span></li>`)}
     </ul>` : null}
-    ${menOpen ? html`<ul data-trust="palette" ref=${menList} class=${`cmd-palette mention-menu${menMore ? " men-more" : ""}`} id=${menListId} role="listbox"
+    ${menOpen ? html`<ul data-trust="palette" ref=${menList} class=${`cmd-palette mention-menu${menMore ? " men-more" : ""}${menRoomless ? " men-roomless" : ""}`} aria-hidden=${menRoomless ? "true" : undefined} id=${menListId} role="listbox"
       aria-label=${t("mention.list")} onScroll=${syncMenMore}>
       ${menRows.map((row, i) => html`${i === 0 || menRows[i - 1].kind !== row.kind
           ? html`<li key=${`h:${row.kind}`} class="men-head" role="presentation" aria-hidden="true">${t(row.kind === "agent" ? "mention.agents" : "mention.people")}</li>` : null}
@@ -1652,8 +1659,8 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     </div>` : null}
     ${files.length ? html`<div class="pending-files">${files.map((f, i) => html`<${FileChip} bindings=${bindings} key=${`${f.name}-${i}`} f=${f} i=${i} name=${name} />`)}</div>` : null}
     <${ComposerInput} inputRef=${input} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
-      onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menOpen ? menListId : undefined} expanded=${!!palette || refOpen || menOpen}
-      activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menOpen ? menOptId(menRows[menPick]) : undefined}
+      onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menLive ? menListId : undefined} expanded=${!!palette || refOpen || menLive}
+      activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menLive ? menOptId(menRows[menPick]) : undefined}
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), onFiles: (list) => store.addFiles(name, list) } : null}
       stop=${HIDDEN_STOP}
       tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} />` : null}
