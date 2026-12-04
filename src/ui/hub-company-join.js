@@ -23,7 +23,7 @@ const hj1 = key => t(`hubJoinOne.${key}`);
 // S-294: the 「讓成員加入」 card's refusal, in its own namespace with its consumer (a tab can keep an older company-join
 // dictionary from a join flow it loaded first; that one has no such key).
 register("hubJoinManage", {
-  en: { denied: "Changing how members join needs the Hub administrator or a role with “Manage joining”.", reload: "Reload this page to make join codes." },
+  en: { denied: "Changing how members join needs the Hub administrator or a role with “Manage joining”.", reload: "Reload this page to create join codes." },
   "zh-TW": { denied: "變更成員加入方式需要 Hub 管理員，或有「管理加入方式」權限的角色。", reload: "重新整理這個頁面後才能建立加入碼。" },
 });
 const manageDenied = () => t("hubJoinManage.denied");

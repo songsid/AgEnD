@@ -101,7 +101,7 @@ describe("S-294 with the release join-steps module retained", () => {
     mode.oldCodes = true;
     const f = await mount("join.manage", lang);
     await until(() => f.p.root.querySelector("[data-join-reload]"));
-    expect(f.p.root.querySelector("[data-join-reload]").textContent).toBe(lang === "en" ? "Reload this page to make join codes." : "重新整理這個頁面後才能建立加入碼。");
+    expect(f.p.root.querySelector("[data-join-reload]").textContent).toBe(lang === "en" ? "Reload this page to create join codes." : "重新整理這個頁面後才能建立加入碼。");
     expect(createButton(f.p.root)).toBeUndefined();
     expect(f.c.enrolmentCodes).not.toHaveBeenCalled();
   });
