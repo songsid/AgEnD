@@ -22,7 +22,7 @@ describe("scope 'settings' reads what Settings reads, from a loaded fleet.yaml",
   it("the Settings controls the loader omits (hub_member.enabled, share_from_hub) are there; unmapped raw data and agents are not", async () => {
     const root = mkdtempSync(join(tmpdir(), "settings-read-r1-")); roots.push(root);
     const path = join(root, "fleet.yaml");
-    writeFileSync(path, "defaults:\n  backend: claude-code\nhub_member:\n  enabled: true\n  share_from_hub: false\n  address: hub.example:443\n  execution: { provider: { vendor_blob: fake-vendor-data } }\nstartup:\n  concurrency: 3\n  vendor_opaque: fake-startup-extra\nfuture_block:\n  anything: fake-future-data\ninstances:\n  general: { working_directory: /tmp/g, general_topic: true }\n");
+    writeFileSync(path, "defaults:\n  backend: claude-code\nhub_member:\n  enabled: true\n  share_from_hub: false\n  address: hub.example:443\n  execution: { provider: { vendor_blob: fake-vendor-data } }\nstartup:\n  concurrency: 3\n  vendor_opaque: fake-startup-extra\nfuture_block:\n  anything: fake-future-data\ncard:\n  size: large\nfx:\n  show: true\ncolor:\n  show: false\nwidget:\n  sidebar: fake-stray-widget\ninstances:\n  general: { working_directory: /tmp/g, general_topic: true }\n");
     const fm = new FleetManager(root); fm.loadConfig(path);
     expect((fm as any).fleetConfig.hub_member).toBeUndefined();                          // the loader's view omits it
     const { result, error } = await call(fm, { scope: "settings" });
@@ -30,6 +30,7 @@ describe("scope 'settings' reads what Settings reads, from a loaded fleet.yaml",
     expect(result.settings.hub_member).toEqual({ enabled: true, share_from_hub: false });
     expect(result.settings.startup).toEqual({ concurrency: 3 });
     expect(result.settings).not.toHaveProperty("future_block");
+    for (const look of ["card", "fx", "color", "widget"]) expect(result.settings).not.toHaveProperty(look);   // Prism R3: Look is get_web_settings
     expect(JSON.stringify(result.settings)).not.toMatch(/hub\.example|fake-vendor-data|fake-startup-extra|fake-future-data/);
     expect(result.settings).not.toHaveProperty("instances");
     expect(result.settings.defaults.backend).toBe("claude-code");

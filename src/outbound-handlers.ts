@@ -1534,8 +1534,7 @@ export const RAW_SETTINGS_FIELDS: readonly string[] = [
   "startup.concurrency", "startup.stagger_delay_ms",
   "classic.admin_users", "classic.allowed_guilds",
   "classic_defaults.backend", "classic_defaults.reply_completion_guard", "classic_defaults.reply_triggers", "classic_defaults.tool_progress",
-  "card.size", "color.show", "fx.show", "widget.sidebar",
-];
+];   // Prism R3: Look (card.size, color/fx.show, widget.sidebar) is a web preference, not fleet.yaml — get_web_settings reads it
 const scalar = (v: unknown): boolean => v === null || ["string", "number", "boolean"].includes(typeof v);
 function rawSettingsFields(raw: Record<string, unknown>): Array<[string[], unknown]> {
   const out: Array<[string[], unknown]> = [];
