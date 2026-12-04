@@ -26,7 +26,7 @@
  */
 import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { hostFacts, hostIds } from "../cli-registry.js";
 import { managedClaudeUsable } from "../claude-credential-launch.js";
 import { antigravityStoreHasLogin } from "../antigravity-store.js";
@@ -36,6 +36,9 @@ import { kiroStoreHasLogin } from "./kiro-auth-store.js";
 const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Whether `name` is a profile name a profile directory can have (#2236: listing the profiles on the host). */
 export const isCredentialProfileName = (name: string): boolean => PROFILE_NAME.test(name);
+/** The shared-login selector is reserved even on case-insensitive filesystems. */
+export const isSharedCredentialProfile = (value: unknown): boolean =>
+  typeof value === "string" && value.trim().toLowerCase() === "default";
 
 /**
  * The two shapes a credential home comes in.
@@ -347,7 +350,7 @@ export function credentialHomeSpec(backendName: string): CredentialHomeSpec | nu
  */
 export function resolveCredentialProfile(backendOptions: Record<string, unknown> | undefined): string | null {
   const raw = backendOptions?.credential_profile;
-  if (raw === undefined || raw === null || raw === "") return null;
+  if (raw === undefined || raw === null || raw === "" || isSharedCredentialProfile(raw)) return null;
   const name = String(raw).trim();
   if (!PROFILE_NAME.test(name)) {
     throw new Error(`credential_profile must match ${PROFILE_NAME} (got ${JSON.stringify(name)})`);
@@ -399,6 +402,7 @@ export function credentialStoreHomeForInstance(
  * someone's data, and this is not the code that decides to delete it.
  */
 export function prepareCredentialProfileHome(spec: CredentialHomeSpec, profileHome: string): void {
+  if (isSharedCredentialProfile(basename(profileHome))) throw new Error("The default credential profile uses the shared login");
   if (spec.kind === "redirect-files" || spec.kind === "launch-argument") {
     prepareRedirectedFiles(spec, profileHome);
     return;
@@ -569,7 +573,7 @@ export type CredentialProfileLogin =
  */
 export function credentialProfileLaunch(dataDir: string, backendName: string, profile: string): { env: Record<string, string>; args: string[] } | null {
   const spec = credentialHomeSpec(backendName);
-  if (!spec) return null;
+  if (!spec || isSharedCredentialProfile(profile)) return null;
   return credentialProfileLaunchAt(backendName, credentialProfileHome(dataDir, backendName, profile));
 }
 
@@ -613,6 +617,7 @@ export function credentialProfileLogin(
   backendName: string,
   profile: string,
 ): CredentialProfileLogin {
+  if (isSharedCredentialProfile(profile)) return { state: "unknown" };
   const spec = credentialHomeSpec(backendName);
   if (!spec?.hasLogin) return { state: "unknown" };
   const storeHome = credentialProfileStoreHome(dataDir, backendName, profile);
@@ -673,8 +678,10 @@ export function instanceCredentialProfile(
   backendName: string,
 ): string | null {
   for (const options of [instance?.backend_options, defaults?.backend_options]) {
+    const selected = options?.[backendName];
+    if (isSharedCredentialProfile(selected?.credential_profile)) return null;
     try {
-      const profile = resolveCredentialProfile(options?.[backendName]);
+      const profile = resolveCredentialProfile(selected);
       if (profile) return profile;
     } catch { /* reported by the validator, not here */ }
   }

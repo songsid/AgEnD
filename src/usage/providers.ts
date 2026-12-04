@@ -35,6 +35,7 @@ import {
   credentialProfileStoreHome,
   instanceCredentialProfile,
   isCredentialProfileName,
+  isSharedCredentialProfile,
   listConfiguredProfiles,
 } from "../backend/credential-profile.js";
 import { claudeKeychainService } from "../backend/claude-code.js";
@@ -1863,7 +1864,7 @@ export function usageRowBackend(id: string): string | null {
 function profilesOnHost(backendName: string): string[] {
   try {
     return readdirSync(dirname(credentialProfileHome(getAgendHome(), backendName, "x")), { withFileTypes: true })
-      .filter(e => e.isDirectory() && isCredentialProfileName(e.name))
+      .filter(e => e.isDirectory() && isCredentialProfileName(e.name) && !isSharedCredentialProfile(e.name))
       .map(e => e.name);
   } catch {
     return [];
