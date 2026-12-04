@@ -71,93 +71,53 @@ describe("step 2: who can join", () => {
       ...(o.codes ? { enrolmentCodes: vi.fn(async () => ({ ok: true, codes: o.codes })) } : {}),
     };
   }
-  const typeSearch = async (p: AppPage, v: string) => { const i = p.root.querySelector("#hubGroupSearch"); i.value = v; fire(i, "input"); await settle(4); await new Promise(r => setTimeout(r, 330)); await settle(10); };
-  it("a group found by search is resolved by the server and added letting its members join (chat + connect, 1 Fleet each)", async () => {
-    const c = client(); const p = await mount(js.JoinStep2, { client: c });
-    await typeSearch(p, "own");
-    fire(p.root.querySelector(".hub-group-hits button"), "click"); await settle(10);
-    expect(c.resolveGroup).toHaveBeenCalledWith(owners.dn);
-    const row = p.root.querySelector(`li[data-group="${owners.objectId}"]`);
-    expect(row.querySelector("input[type=number]").value).toBe("1");
-    expect([...row.querySelectorAll("input[type=checkbox]")].map((x: any) => x.checked)).toEqual([true, false, false]);   // chat on, share and nested membership off
-  });
-  it("checks nested membership for the chosen group, retries an unavailable preview and saves the checked draft", async () => {
-    const selected = { group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 };
-    const c = client({ policy: { state: "enabled", groups: [selected], people: [{ person: { realm: "example", objectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }, name: "Lee", allow: ["ask_agents"], maxFleets: 0 }] } });
-    c.previewGroupPolicy.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
-      ok: true, previewDigest: "a".repeat(64), impact: { nestedMembership: { gained: [{ personId: "101", name: "Alex" }], lost: [] } },
-    } as any);
-    const p = await mount(js.JoinStep2, { client: c });
-    const row = p.root.querySelector(`li[data-group="${owners.objectId}"]`);
-    const toggle = [...row.querySelectorAll("input[type=checkbox]")].at(-1);
-    expect(p.root.querySelector('li[data-subject="person/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]').querySelectorAll("input[type=checkbox]")).toHaveLength(2);
-    expect(toggle.checked).toBeFalsy();
-    toggle.checked = true; fire(toggle, "change"); await settle(8);
-    const check = async () => { await new Promise(r => setTimeout(r, 450)); await settle(10); };
-    const button = (label: string) => [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === label);
-    await check();
-    expect(button("Save")).toBeUndefined();
-    fire(button("Check again"), "click"); await settle(4); await check();
-    expect(p.root.textContent).toContain("Alex");
-    const proposed = (c.previewGroupPolicy.mock.calls as any[]).at(-1)[0];
-    expect(proposed.groups).toEqual([{ ...selected, includeNested: true }]);
-    expect(proposed.people[0]).not.toHaveProperty("includeNested");
-    fire(button("Save"), "click"); await settle(8);
-    expect(c.saveGroupPolicy).toHaveBeenCalledWith(proposed, "a".repeat(64));
-    expect([...row.querySelectorAll("input[type=checkbox]")].at(-1).checked).toBe(true);
-  });
-  it("one 儲存: the check runs on the proposed policy (switched on, the group connects); Save applies exactly that check's digest", async () => {
-    const c = client(), onSaved = vi.fn(); const p = await mount(js.JoinStep2, { client: c, onSaved });
-    await typeSearch(p, "own"); fire(p.root.querySelector(".hub-group-hits button"), "click"); await settle(8);
-    await new Promise(r => setTimeout(r, 450)); await settle(10);
-    const proposed = (c.previewGroupPolicy.mock.calls as any[]).at(-1)[0];
-    expect(proposed).toMatchObject({ state: "enabled", revision: 3, groups: [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["ask_agents", "pair_fleet"], maxFleets: 1 }] });
-    fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Save"), "click"); await settle(12);
-    expect(c.saveGroupPolicy).toHaveBeenCalledWith(proposed, "d".repeat(64));
-    expect(onSaved).toHaveBeenCalledTimes(1);
-    expect(js.step2Done(c.saved(), null)).toBe(true);
-  });
-  it.each(["stale-preview", "expired"])("#3698 r1: a save refused as %s says so, runs the server's check again, and the next 儲存 carries the new digest", async (code) => {
-    const c = client(); let n = 0;
-    c.previewGroupPolicy.mockImplementation(async () => ({ ok: true, previewDigest: String(++n).repeat(64).slice(0, 64), expiresAt: Date.now() + 60000, policyRevision: 3, authorizationVersion: 1,
-      impact: { losingActions: [], losingPublication: [], grandfathered: [], suspendedOnSave: [], adminLosesChat: false, held: [] } }));
-    const saved = c.saveGroupPolicy.getMockImplementation()!;
-    c.saveGroupPolicy.mockImplementationOnce((async () => ({ ok: false, code })) as any).mockImplementation(saved as any);
-    const p = await mount(js.JoinStep2, { client: c });
-    await typeSearch(p, "own"); fire(p.root.querySelector(".hub-group-hits button"), "click"); await settle(8);
-    await new Promise(r => setTimeout(r, 450)); await settle(10);
-    const save = () => [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Save");
-    fire(save(), "click"); await settle(10);
-    expect(p.root.textContent).toContain("The check is out of date.");
-    await new Promise(r => setTimeout(r, 450)); await settle(10);
-    expect(c.previewGroupPolicy).toHaveBeenCalledTimes(2);                                   // checked again
-    fire(save(), "click"); await settle(10);
-    expect((c.saveGroupPolicy.mock.calls as any[]).map((a) => a[1])).toEqual(["1".repeat(64), "2".repeat(64)]);
-  });
-  it("each person's Fleet limit set to 0 drops connect for that group; above 0 brings it back", async () => {
-    const c = client({ policy: { state: "enabled", groups: [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["ask_agents", "pair_fleet"], maxFleets: 2 }] } });
-    const p = await mount(js.JoinStep2, { client: c });
-    const n = p.root.querySelector("input[type=number]"); n.value = "0"; fire(n, "input"); await settle(4); await new Promise(r => setTimeout(r, 450)); await settle(8);
-    expect((c.previewGroupPolicy.mock.calls as any[]).at(-1)[0].groups[0]).toMatchObject({ allow: ["ask_agents"], maxFleets: 0 });
-    n.value = "3"; fire(n, "input"); await settle(4); await new Promise(r => setTimeout(r, 450)); await settle(8);
-    expect((c.previewGroupPolicy.mock.calls as any[]).at(-1)[0].groups[0]).toMatchObject({ allow: ["ask_agents", "pair_fleet"], maxFleets: 3 });
-  });
-  it("A-L13: the directory cannot search — the box goes, the distinguished-name form opens and still adds the group", async () => {
-    const c = client({ search: { ok: false, reason: "unsupported" } }); const p = await mount(js.JoinStep2, { client: c });
-    await typeSearch(p, "own");
-    expect(p.root.querySelector("#hubGroupSearch")).toBeNull();
-    const d = p.root.querySelector("details.hub-join-bydn"); expect(d.open).toBe(true);
-    const i = d.querySelector("input"); i.value = owners.dn; fire(i, "input"); await settle(4); fire(d.querySelector("form"), "submit"); await settle(10);
-    expect(c.resolveGroup).toHaveBeenCalledWith(owners.dn); expect(p.root.querySelector(`li[data-group="${owners.objectId}"]`)).toBeTruthy();
+  // S-299 (leader Q4): one editor. Step 2 shows the allowed list's saved entry count and opens the list; it edits nothing.
+  const card = (c: any, lang?: string) => mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: [], client: c, webOrigin: "https://hub.example.com" }, lang);
+  // Leader: the count is the entries that let people connect (step2Done's groupLetsJoin), the total only as context. Entry 1 connects.
+  const row = (n: number, join = n === 1) => ({ group: { realm: "example", objectId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}` }, dn: `CN=G${n},DC=example,DC=test`, allow: join ? ["ask_agents", "pair_fleet"] : ["ask_agents"], maxFleets: join ? 1 : 0 });
+  it.each([
+    ["en", 0, "No entries in the allowed list yet"], ["en", 1, "1 allowed-list entry lets people connect a Fleet."], ["en", 3, "1 of 3 allowed-list entries lets people connect a Fleet."],
+    ["zh-TW", 0, "允許清單還沒有項目"], ["zh-TW", 1, "允許清單有 1 個項目可以連接 Fleet。"], ["zh-TW", 3, "允許清單有 3 個項目，其中 1 個可以連接 Fleet。"],
+  ])("S-299: step 2 counts the saved entries that let people connect (%s, %i) and opens the one editor", async (lang, n, said) => {
+    const c = client({ policy: { state: n ? "enabled" : "never-enabled", groups: Array.from({ length: n }, (_, i) => row(i + 1)) } });
+    const p = await card(c, lang); await settle(10);
+    const step = p.root.querySelector("li[data-step='2']");
+    expect(step.querySelector("[data-step2-count]").textContent).toBe(said);
+    expect(step.querySelector("[data-step2-count]").getAttribute("data-step2-count")).toBe(String(n));
+    expect(step.querySelector(".hub-join-groups-link a").getAttribute("href")).toBe("/ui/hub/admin?view=allowed-list");
+    expect(step.querySelector(".hub-join-groups-link a").textContent).toBe(lang === "en" ? "Edit the allowed list" : "編輯允許清單");
+    // No second editor: no picker, no rows, no distinguished-name form, no Save; nothing is previewed or written here.
+    expect(step.querySelector("#hubGroupSearch, .hub-join-groups, .hub-join-bydn, input[type=number], .btn-primary")).toBeNull();
+    expect(c.previewGroupPolicy).not.toHaveBeenCalled(); expect(c.saveGroupPolicy).not.toHaveBeenCalled();
+    expect(js.JoinStep2).toBeUndefined();
   });
   it.each([
-    ["offered", ["directory-editor-v1"], true, /Edit AD connection.*individual invitations/],
-    ["not on this Hub", [], true, /^(?!.*Edit AD connection).*individual invitations/],
-    ["not in this tab", ["directory-editor-v1"], false, /^(?!.*Edit AD connection).*individual invitations/],
-  ])("S-296: a directory that cannot list groups names This Hub → Edit AD connection only where the editor is %s", async (_why, features, tab, want) => {
-    const c = { ...client({ supported: false }), ...(tab ? { directoryEditorV1: true } : {}) };
-    const p = await mount(js.JoinStep2, { client: c, features }); await settle(10);
-    expect(p.root.querySelector("p.note[role=status]").textContent).toMatch(want);
+    ["en", [true, true, true], "3 allowed-list entries let people connect a Fleet."], ["zh-TW", [true, true, true], "允許清單有 3 個項目可以連接 Fleet。"],
+    ["en", [false, true, true], "2 of 3 allowed-list entries let people connect a Fleet."], ["zh-TW", [false, true, true], "允許清單有 3 個項目，其中 2 個可以連接 Fleet。"],
+    ["en", [false], "0 of 1 allowed-list entries let people connect a Fleet."],
+  ])("Leader: all connecting says the short form; otherwise n of total (%s, %j)", async (lang, joins, said) => {
+    const c = client({ policy: { state: "enabled", groups: (joins as boolean[]).map((j, i) => row(i + 1, j)) } });
+    const p = await card(c, lang as string); await settle(10);
+    expect(p.root.querySelector("[data-step2-count]").textContent).toBe(said);
+  });
+  it.each([["en", "The allowed list is paused: its entries let no one connect a Fleet until it is turned back on."], ["zh-TW", "允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。"]])("Prism: a paused list that keeps connecting entries says they connect no one, and step 2 isn't done by them (%s)", async (lang, said) => {
+    const c = client({ policy: { state: "suspended", groups: [row(1), row(2, true)] } });
+    const p = await card(c, lang); await settle(10);
+    const step = p.root.querySelector("li[data-step='2']");
+    expect(step.querySelector("[data-step2-count]").textContent).toBe(said);
+    expect(step.querySelector(".tag.ok")).toBeNull();
+    expect(js.step2Done({ state: "suspended", groups: [row(1)] }, null)).toBe(false);
+    expect(js.step2Done({ state: "suspended", groups: [row(1)] }, [{ state: "live" }])).toBe(true);
+  });
+  it("S-299: teams and people count as entries too", async () => {
+    const c = client({ policy: { state: "enabled", groups: [row(1, false)], teams: [{ teamId: "11111111-1111-4111-8111-111111111111", allow: ["ask_agents"], maxFleets: 0 }],
+      people: [{ person: { realm: "example", objectId: "22222222-2222-4222-8222-222222222222" }, allow: ["pair_fleet"], maxFleets: 1 }] } });
+    const p = await card(c); await settle(10);
+    expect(p.root.querySelector("[data-step2-count]").textContent).toBe("1 of 3 allowed-list entries lets people connect a Fleet.");
+  });
+  it.each([["en", "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too."], ["zh-TW", "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。"]])("S-299: step 2's hint names the allowed list, and roles (Lumen) (%s)", async (lang, hint) => {
+    const p = await card(client(), lang); await settle(10);
+    expect(p.root.querySelector("li[data-step='2'] small.note").textContent).toBe(hint);
   });
   it("A-L11: step 2 is done only from saved state — on with a connecting group, or a live join code; off (suspended) un-ticks it", () => {
     const joining = [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }];
@@ -169,8 +129,8 @@ describe("step 2: who can join", () => {
     expect(js.step2Done(null, [{ state: "live" }])).toBe(true);
   });
   it.each([
-    ["en", "Done because a join code is live: anyone it covers can connect.", "No group, team or person yet."],
-    ["zh-TW", "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", "還沒有群組、團隊或人員。"],
+    ["en", "Done because a join code is live: anyone it covers can connect.", "No entries in the allowed list yet"],
+    ["zh-TW", "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", "允許清單還沒有項目"],
   ])("S-296 (Prism #4819 P3): an empty list with a live AD-group join code — the reason stands where the empty line was (%s)", async (lang, reason, empty) => {
     const c = client({ codes: [{ id: "c1", state: "live", scope: { kind: "group", dn: owners.dn }, perPersonFleets: 1 }] });
     const p = await mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" }, lang);
@@ -185,7 +145,7 @@ describe("step 2: who can join", () => {
     const p = await mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" });
     await settle(10);
     expect(p.root.querySelector("[data-step2-by-code]")).toBeNull();
-    expect(p.root.querySelector("li[data-step='2']").textContent).toContain("No group, team or person yet.");
+    expect(p.root.querySelector("li[data-step='2'] [data-step2-count]").textContent).toBe("No entries in the allowed list yet");
   });
   it("the card: step 3 unlocks once step 1 is on and a saved group lets members join", async () => {
     const c = client({ policy: { state: "enabled", groups: [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }] } });

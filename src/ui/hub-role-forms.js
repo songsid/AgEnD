@@ -6,6 +6,7 @@ import {hr} from "./hub-roles-strings.js";
 import {personKey,personName,roleName,roleDescription,permissionGroups,management,changeLines,reviewImpact,scopeName,valueLines} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import { pasteText } from "./hub-people-paste.js";
+import { AdGroupsNote } from "./hub-ad-groups-note.js";
 const copy=value=>structuredClone(value);
 const dateValue=at=>at?new Date(at-new Date(at).getTimezoneOffset()*60000).toISOString().slice(0,16):"";
 export function RoleSearch({client,kind,onPick,disabled,id,multiple=false,already,room=50}){
@@ -98,7 +99,7 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
   ${checked?html`<${Review} view=${view} checked=${checked}/>`:html`<div class="hub-role-assignment">
    <label class="field"><span>${hr("role")}</span><select value=${roleId} disabled=${busy} onChange=${e=>{setRoleId(e.target.value);setSelected([]);setKind("person");}}>${view.policy.roles.map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>
    <label class="field"><span>${hr("subject")}</span><select value=${kind} disabled=${busy} onChange=${e=>setKind(e.target.value)}><option value="person">${hr("people")}</option><option value="group" disabled=${adminRole}>${hr("groups")}</option></select></label>
-   ${adminRole?html`<p class="s-info">${hr("personOnly")}</p>`:kind==="group"?html`<p class="s-info">${hr("groupCost")}</p>`:null}
+   ${adminRole?html`<p class="s-info">${hr("personOnly")}</p>`:kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`:null}
    ${selected.length?html`<div class="chips hub-role-selected">${selected.map(s=>html`<span class="tag" key=${s.kind+personKey(s.key)}>${s.name}<button type="button" class="icon-btn" disabled=${busy} aria-label=${hr("removeSelection",s.name)} onClick=${()=>setSelected(old=>old.filter(row=>row!==s))}>×</button></span>`)}</div>`:null}
    <${RoleSearch} key=${kind} client=${client} kind=${kind} disabled=${busy||selected.length>=50} id="hubRoleSubject" onPick=${pick} multiple=${!assignment} room=${50-selected.length}
     already=${row=>selected.some(s=>s.kind==="person"&&personKey(s.key)===personKey(row.person))}/>

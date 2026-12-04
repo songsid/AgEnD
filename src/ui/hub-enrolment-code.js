@@ -13,6 +13,7 @@ register("hubCodeScopeLine", {
 });
 import { jf } from "./hub-joincode-flow-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { AdGroupsNote } from "./hub-ad-groups-note.js";
 export const enrolmentCodeV1 = true;
 // S-294: this copy takes `groupScope` (no AD-group scope unless true). A tab's older copy does not: a caller that must not
 // offer the group (a join.manage holder) mounts the slot only with this flag.
@@ -64,6 +65,7 @@ function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = tru
           without it the code is for the whole directory, and the dialog does not offer the group. */ ""}
       ${groupScope ? html`<label class="field" for="hubCodeScope"><span>${he("scope")}</span><select id="hubCodeScope" value=${scope} disabled=${busy || resolving} onChange=${e => chooseScope(e.target.value)}>
         <option value="directory">${he("directory")}</option><option value="group">${he("group")}</option></select></label>` : null}
+      ${scope === "group" ? html`<${AdGroupsNote} />` : null}
       ${scope === "group" ? group ? html`<p class="note hub-fp-full">${he("resolved", group.dn)}</p><div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setGroup(null)}>${he("remove")}</button></div>`
         : html`${picker ? html`<${picker.component} id="hubEnrolmentScopeSearch" client=${client} disabled=${busy || resolving || !enabled} label=${he("groupLabel")} onPick=${resolve} onUnsupported=${() => setPicker(null)} />
           <div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy || resolving || !enabled} onClick=${() => setPicker(null)}>${he("useDn")}</button></div>`

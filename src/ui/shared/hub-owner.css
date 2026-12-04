@@ -363,4 +363,28 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
   .hub-admin-col .chip-btn { position: relative; }
   .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
+  /* S-299: each source in "Who can do what" is a full tap target. */
+  .hub-perm-sources { gap: 0; }
+  .hub-perm-sources a { display: inline-flex; align-items: center; min-height: var(--tap); }
+}
+
+/* S-299: Permissions → "Who can do what": each ability's sources, one link per source (where it is edited). Two columns on a
+   desk; on a phone the ability sits above its sources, so nothing scrolls sideways. Then the Roles / Allowed list sub-tabs. */
+.hub-perm-table { width: 100%; border-collapse: collapse; margin-top: var(--s-3); }
+.hub-perm-table :is(th, td) { padding: var(--s-3) 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); }
+.hub-perm-table thead th { padding-top: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.hub-perm-table tbody th { width: 11rem; padding-inline-end: var(--s-4); font-weight: var(--fw-semibold); }
+.hub-perm-table tbody tr:last-child > * { border-bottom: 0; }
+.hub-perm-sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.hub-perm-sources a { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong, var(--border)); text-underline-offset: 3px; }
+.hub-perm-sources a:hover { text-decoration-color: currentColor; }
+.hub-perm-summary > .note + .note { margin-top: var(--s-2); }
+.hub-perm-subtabs { margin-top: var(--s-2); }
+.hub-perm-top + .hub-admin-col { padding-top: 0; }
+.hub-perm-top + .hub-groups { padding-top: var(--s-4); }   /* the Allowed list heading clears the sub-tab underline */
+@media (max-width: 599px) {
+  .hub-perm-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hub-perm-table, .hub-perm-table tbody, .hub-perm-table tr, .hub-perm-table :is(th, td) { display: block; width: auto; }
+  .hub-perm-table tbody th { padding: var(--s-3) 0 var(--s-1); border-bottom: 0; }
+  .hub-perm-table tbody td { padding-top: 0; }
 }
