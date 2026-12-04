@@ -93,6 +93,17 @@ describe("mounted room stream authority", () => {
     expect(retired).toHaveBeenCalledExactlyOnceWith("clock");
   });
 
+  it("retires an enrolled stream when the owner lease goes away", () => {
+    const { authority, held, retired } = rig();
+    const stream = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    expect(stream.current()).toBe(true);
+    held.mockReturnValue(false);
+    expect(stream.current()).toBe(false);
+    expect(retired).toHaveBeenCalledExactlyOnceWith("owner");
+    held.mockReturnValue(true);
+    expect(authority.beginProof()).toBeNull();
+  });
+
   it("retires queued work after a bad sample and leaves reconnect on the fresh path", () => {
     const { authority, version, retired } = rig();
     const queued = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
@@ -229,8 +240,11 @@ it("fences session, directory and content changes with the production table matr
     db.prepare("UPDATE hub_people SET last_checked_at=last_checked_at+1 WHERE person=?").run(person);
     db.prepare("UPDATE hub_sessions SET seen_at=seen_at+1 WHERE id=?").run(session);
     expect(current.current()).toBe(true);
-    db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(person);
+    db.prepare("UPDATE hub_sessions SET seen_at=seen_at-1 WHERE id=?").run(session);
     expect(current.current()).toBe(false);
+    const observed = open();
+    db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(person);
+    expect(observed.current()).toBe(false);
     const activeAgain = open();
     db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(session);
     expect(activeAgain.current()).toBe(false);
@@ -408,5 +422,34 @@ it("projects the same posted and read frames as the fresh path for an admitted v
     expect((await hub.call(viewer, "POST", path + "/read", {})).status).toBe(200);
     const [fastRead, freshRead] = await Promise.all([fast.until('"unread":0'), fresh.until('"unread":0')]);
     expect(fastRead).toBe(freshRead);
+  } finally { await hub.close(); }
+});
+
+it("fences the affected room's proof when a queued post changes content or is deleted", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    const authority = await mountAuthority(hub);
+    const admin = await hub.signIn("admin");
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Affected room" })).json.room.id as string;
+    const otherRoom = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Other room" })).json.room.id as string;
+    const post = await hub.call(admin, "POST", `/hub/v1/rooms/${room}/messages`,
+      { text: "Pending announcement", idempotencyKey: randomUUID() });
+    expect(post.status).toBe(200);
+    const open = (id: string) => authority.enroll(authority.beginProof()!,
+      { ...proof, rooms: new Set([id]), deadline: Date.now() + 5000 }, vi.fn())!;
+    const queued = open(room), unrelated = open(otherRoom);
+    expect(queued.current()).toBe(true);
+    expect(hub.db.prepare("UPDATE hub_room_posts SET content_ref=? WHERE id=?")
+      .run("other-content-reference", post.json.id).changes).toBe(1);
+    expect(queued.current()).toBe(false);
+    expect(unrelated.current()).toBe(true);
+    const pendingRemoval = open(room);
+    expect(pendingRemoval.current()).toBe(true);
+    hub.db.transaction(() => {
+      hub.db.prepare("DELETE FROM hub_room_post_lineage WHERE post_id=?").run(post.json.id);
+      expect(hub.db.prepare("DELETE FROM hub_room_posts WHERE id=?").run(post.json.id).changes).toBe(1);
+    })();
+    expect(pendingRemoval.current()).toBe(false);
+    expect(unrelated.current()).toBe(true);
   } finally { await hub.close(); }
 });
