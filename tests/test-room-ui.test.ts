@@ -155,6 +155,34 @@ describe("helpers", () => {
     const rows = R.transcriptRows("atlas", msgs, log).map((r: any) => (r.kind === "msg" ? r.m.key : `${r.it.kind}:${r.it.text}`));
     expect(rows).toEqual(["m1", "read:state", "m2", "line:Pat", "line:later"]);
   });
+  it("an interaction's row is the person's localized line, never the message written for the agent", () => {
+    const agentLine = '(In the Test Room, the person did "摸頭" to you.)';
+    const msgs = [
+      { key: "m1", role: "user", text: "hi", messageId: "w-1" },
+      { key: "m2", role: "user", text: agentLine, messageId: "w-2" },
+      { key: "m3", role: "agent", text: "嗯？", messageId: "w-3" },
+    ];
+    const line = { agent: "mina", kind: "line", text: "（你對米娜做了「摸頭」）", of: "w-2", anchor: "m1" };
+    const rows = R.transcriptRows("mina", msgs, [line]);
+    const shown = rows.map((r: any) => (r.kind === "msg" ? r.m.text : r.it.text));
+    expect(shown).toEqual(["hi", "（你對米娜做了「摸頭」）", "嗯？"]);
+    expect(shown).not.toContain(agentLine);
+    // Before the message's own copy arrives, the line waits at its anchor; nothing of the agent's sentence shows.
+    expect(R.transcriptRows("mina", msgs.slice(0, 1), [line]).map((r: any) => (r.kind === "msg" ? r.m.text : r.it.text))).toEqual(["hi", "（你對米娜做了「摸頭」）"]);
+  });
+  it("after a reload, a gesture's message from the history is still drawn as the narration", () => {
+    const agentLine = '(In the Test Room, the person did "摸頭" to you.)';
+    const msgs = [
+      { key: "m1", role: "user", text: agentLine, messageId: "w-1" },
+      { key: "m2", role: "agent", text: "嗯？", messageId: "w-2" },
+    ];
+    const narrate = (g: string) => `（你對米娜做了「${g}」）`;
+    const shown = R.transcriptRows("mina", msgs, [], narrate).map((r: any) => (r.kind === "msg" ? r.m.text : r.it.text));
+    expect(shown).toEqual(["（你對米娜做了「摸頭」）", "嗯？"]);
+    // The agent's own words are never taken for a gesture, and the same sentence typed in a longer message stays as typed.
+    const other = [{ key: "a", role: "agent", text: agentLine }, { key: "b", role: "user", text: `${agentLine} ok` }];
+    expect(R.transcriptRows("mina", other, [], narrate).map((r: any) => r.kind)).toEqual(["msg", "msg"]);
+  });
   it("is offered only on the dashboard: not with a share path, and it is a function either way", () => {
     expect(typeof R.testRoomShown()).toBe("boolean");
     const had = (globalThis as any).location;

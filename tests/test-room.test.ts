@@ -286,9 +286,9 @@ describe("an in-game interaction", () => {
     if (!admitted.ok) throw new Error(admitted.error);
     expect(f.room.interaction(admitted.scene, "pat")).toEqual({ id: "pat", label: "Pat on the head" });
     expect(f.room.interaction(admitted.scene, "slap")).toBeNull();
-    f.room.line(f.alice, a, "mina", "Pat on the head");
-    f.room.line(f.bob, a, "mina", "forged");   // another person's call never reaches Alice's session
-    expect((await f.room.poll(f.alice, a, 0, 0))!.events).toEqual([{ type: "line", agent: "mina", gesture: "Pat on the head", n: 1 }]);
+    f.room.line(f.alice, a, "mina", "Pat on the head", "w-1");
+    f.room.line(f.bob, a, "mina", "forged", "w-2");   // another person's call never reaches Alice's session
+    expect((await f.room.poll(f.alice, a, 0, 0))!.events).toEqual([{ type: "line", agent: "mina", gesture: "Pat on the head", messageId: "w-1", n: 1 }]);
     expect((await f.room.poll(f.bob, b, 0, 0))!.events).toEqual([]);
   });
   it("typed messages and interactions share the person's limit of 12 a minute", () => {

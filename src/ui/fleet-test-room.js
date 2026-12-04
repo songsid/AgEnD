@@ -29,7 +29,7 @@ register("testroom", {
     setsTitle: "Pack sets", setsHint: "A set is one shared pack plus per-student packs, each pinned to its current version.",
     setName: "Set name", sharedPack: "Shared pack", studentPacks: "Per-student packs", createSet: "Create set", noSets: "No pack sets yet.",
     noPacks: "No skin packs yet.", delSet: "Delete set", setOk: "OK", setBroken: "Problem: {0}", needShared: "Choose a shared pack.", needSetName: "Give the set a name.",
-    acts: "Running now", dialogue: "Dialogue", pickAgent: "Choose who to talk to", you: "You", hostTag: "Scene", gestureLine: "You: {0} → {1}", readChip: "Read the scene’s state",
+    acts: "Running now", dialogue: "Dialogue", pickAgent: "Choose who to talk to", you: "You", gestureLine: "(You did “{0}” to {1}.)", readChip: "Read the scene’s state",
     activityChip: "{0}: {1} · {2} left", cancel: "Cancel", resetSaved: "Reset saved state",
     resetConfirm: "Reset the saved state of this scene for everyone? Open scenes start again from the beginning.", resetDone: "The saved state was reset.",
     composer: "Say something to {0}…", send: "Send", notes: "Notes", dismiss: "Dismiss",
@@ -55,7 +55,7 @@ register("testroom", {
     setsTitle: "外觀包組合", setsHint: "組合是一個共用外觀包，加上每位學生的外觀包，每個都固定在目前的版本。",
     setName: "組合名稱", sharedPack: "共用外觀包", studentPacks: "每位學生的外觀包", createSet: "建立組合", noSets: "還沒有組合。",
     noPacks: "還沒有外觀包。", delSet: "刪除組合", setOk: "正常", setBroken: "有問題：{0}", needShared: "請選擇共用外觀包。", needSetName: "請替組合取個名字。",
-    acts: "進行中", dialogue: "對話", pickAgent: "選擇要對話的 Agent", you: "你", hostTag: "場景", gestureLine: "你：{0} → {1}", readChip: "讀取場景的狀態",
+    acts: "進行中", dialogue: "對話", pickAgent: "選擇要對話的 Agent", you: "你", gestureLine: "（你對{1}做了「{0}」）", readChip: "讀取場景的狀態",
     activityChip: "{0}：{1} · 剩 {2}", cancel: "取消", resetSaved: "重設已儲存的狀態",
     resetConfirm: "要重設這個場景大家已儲存的狀態嗎？開著的場景會從頭開始。", resetDone: "已重設儲存的狀態。",
     composer: "對 {0} 說…", send: "送出", notes: "註記", dismiss: "關閉",
@@ -367,7 +367,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
         if (inRoom) emit({ type: "read", agent, text: safe(ev.text, 20000) });
         return;
       case "line":   // the host's own line for an interaction: the declared label, worded here in the page's language
-        if (inRoom && typeof ev.gesture === "string") emit({ type: "line", agent, gesture: safe(ev.gesture, 80) });
+        if (inRoom && typeof ev.gesture === "string") emit({ type: "line", agent, gesture: safe(ev.gesture, 80), messageId: typeof ev.messageId === "string" ? safe(ev.messageId, 80) : "" });
         return;
       case "state.reset":
         post({ type: "state.reset" });
@@ -460,18 +460,32 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
 
 const NAME_OF = (members, id) => { const m = members.find((x) => x.id === id); return m ? m.name : id; };
 
-/** One dialogue row list for an agent: its messages, with the host's lines and chips after the message they follow. */
-export function transcriptRows(agent, msgs, log) {
-  const after = new Map(), tail = [];
+/**
+ * One dialogue row list for an agent: its messages, with the host's lines and chips after the message they follow. An
+ * interaction's line (`of`: the web message id the agent was given) takes that message's place: the person sees the
+ * narration in their language, never the sentence written for the agent.
+ */
+// The sentence web-api.ts writes for the agent when the person makes a gesture. A copy that comes back from the chat's
+// history (after a reload) has no "line" event of this page to stand in for it, so it is drawn as the same narration.
+const AGENT_GESTURE = /^\(In the Test Room, the person did "([^"\n]{1,80})" to you\.\)$/;
+
+export function transcriptRows(agent, msgs, log, narrate) {
+  const after = new Map(), tail = [], instead = new Map();
   const keys = new Set(msgs.map((m) => m.key));
+  const sent = new Set(msgs.filter((m) => m.role === "user" && m.messageId).map((m) => m.messageId));
   for (const it of log) {
     if (it.agent !== agent) continue;
-    if (it.anchor && keys.has(it.anchor)) after.set(it.anchor, [...(after.get(it.anchor) || []), it]);
+    if (it.of && sent.has(it.of)) instead.set(it.of, [...(instead.get(it.of) || []), it]);
+    else if (it.anchor && keys.has(it.anchor)) after.set(it.anchor, [...(after.get(it.anchor) || []), it]);
     else tail.push(it);
   }
   const rows = [];
   for (const m of msgs) {
-    rows.push({ kind: "msg", m });
+    const own = m.role === "user" && m.messageId ? instead.get(m.messageId) : undefined;
+    const told = !own && narrate && m.role === "user" && typeof m.text === "string" ? AGENT_GESTURE.exec(m.text) : null;
+    if (own) for (const it of own) rows.push({ kind: "log", it });
+    else if (told) rows.push({ kind: "log", it: { kind: "line", agent, text: narrate(told[1]) } });
+    else rows.push({ kind: "msg", m });
     for (const it of after.get(m.key) || []) rows.push({ kind: "log", it });
   }
   for (const it of tail) rows.push({ kind: "log", it });
@@ -572,7 +586,7 @@ function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onS
 
 function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend }) {
   const msgs = focus ? talk.thread(focus).msgs : [];
-  const rows = focus ? transcriptRows(focus, msgs, log) : [];
+  const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, NAME_OF(members, focus))) : [];
   const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); onSend(); } };
   return html`<section class="card tr-dialogue" aria-label=${tr("dialogue")}>
     <div class="s-group-head"><h3>${tr("dialogue")}</h3></div>
@@ -582,7 +596,7 @@ function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDra
     <div class="tr-log" role="log" aria-live="polite">${rows.map((r, i) => (r.kind === "msg"
       ? html`<div key=${`m${i}`} class=${`tr-msg ${r.m.role === "user" ? "me" : "them"}${r.m.failed ? " failed" : ""}`}>
           <span class="tr-who">${r.m.role === "user" ? tr("you") : NAME_OF(members, focus)}</span> <span class="tr-text">${r.m.text}</span></div>`
-      : r.it.kind === "line" ? html`<div key=${`l${i}`} class="tr-host" role="note"><span class="tr-host-tag">${tr("hostTag")}</span> ${r.it.text}</div>`
+      : r.it.kind === "line" ? html`<div key=${`l${i}`} class="tr-host" role="note">${r.it.text}</div>`
       : r.it.kind === "read" ? html`<details key=${`r${i}`} class="tr-read"><summary>${tr("readChip")}</summary><pre>${r.it.text}</pre></details>`
       : null))}</div>
     <form class="tr-compose" onSubmit=${(e) => { e.preventDefault(); onSend(); }}>
@@ -664,7 +678,7 @@ export function TestRoomView({ org, app }) {
         if (ev.note && ev.status !== "running" && ev.status !== "starting") note(ev.note);
         return;
       case "session": sessionRef.current = ev.session; return;
-      case "line": addLog({ kind: "line", agent: ev.agent, text: tr("gestureLine", ev.gesture, NAME_OF(members, ev.agent)) }); return;
+      case "line": addLog({ kind: "line", agent: ev.agent, text: tr("gestureLine", ev.gesture, NAME_OF(members, ev.agent)), ...(ev.messageId ? { of: ev.messageId } : {}) }); return;
       case "read": addLog({ kind: "read", agent: ev.agent, text: ev.text }); return;
       case "notice": note(ev.text); return;
       case "reset": note(tr("resetDone")); return;

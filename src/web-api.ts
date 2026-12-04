@@ -5384,7 +5384,9 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           const gesture = ctx.testRoom.interaction(admitted.scene, fromScene.interaction);
           if (!gesture) { json(res, 400, { error: "interaction" }); return; }
           sent = `(In the Test Room, the person did "${gesture.label}" to you.)`;
-          // The host's own line for the dialogue ("You: Pat on the head → Mina"), drawn by the page in the person's language.
+          // What the agent is told; the dialogue never shows it. In its place the page draws the host's own line, a narration
+          // in the person's language ("（你對米娜做了「摸頭」）"), from the session's "line" event (test-room.ts), and a copy from
+          // the history after a reload is matched by this exact sentence (AGENT_GESTURE in ui/fleet-test-room.js): keep them in step.
           room = { caller, sid: fromScene.session, gesture: gesture.label, origin: testRoomOriginLine(admitted.scene.name, gesture.label) };
         } else room = { caller, sid: fromScene.session, origin: testRoomOriginLine(admitted.scene.name) };
       }
@@ -5602,7 +5604,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // stream's copy) — a Retry then gets this messageId, never a second delivery.
       acceptedId = messageId;
       // #4657: the single-turn lease waits under this message id for the turn it starts (test-room.ts).
-      if (room) { ctx.testRoom?.delivered(room.caller, room.sid, instance, messageId); if (room.gesture) ctx.testRoom?.line(room.caller, room.sid, instance, room.gesture); }
+      if (room) { ctx.testRoom?.delivered(room.caller, room.sid, instance, messageId); if (room.gesture) ctx.testRoom?.line(room.caller, room.sid, instance, room.gesture, messageId); }
       reactions.consume();
       settleEcho?.(true);
       settleClassicEcho?.(true);

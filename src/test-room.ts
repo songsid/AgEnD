@@ -52,7 +52,7 @@ export type RoomEvent =
   | { type: "activity.end"; agent: string; action: string; reason: "done" | "cancel" | "timeout" | "agent" | "replaced" | "closed" }
   | { type: "read"; agent: string; text: string }
   | { type: "state.reset" }
-  | { type: "line"; agent: string; gesture: string };
+  | { type: "line"; agent: string; gesture: string; messageId: string };
 
 interface Session {
   id: string; person: string; handle: string; scene: string; sha256: string; boot: string;
@@ -252,10 +252,13 @@ export class TestRoom {
   interaction(scene: SceneMeta, id: unknown): { id: string; label: string } | null {
     return typeof id === "string" ? scene.manifest.interactions.find(i => i.id === id) ?? null : null;
   }
-  /** The host-drawn line for an interaction, before the reply: the gesture's declared label (the page words it). */
-  line(caller: RoomCaller, sid: string, agent: string, gesture: string): void {
+  /**
+   * The host-drawn line for an interaction: the gesture's declared label (the page words it), and the web message id the
+   * agent was given — the page shows the line in that message's place, never the message itself.
+   */
+  line(caller: RoomCaller, sid: string, agent: string, gesture: string, messageId: string): void {
     const s = this.mine(caller, sid);
-    if (s) this.push(s.id, { type: "line", agent, gesture });
+    if (s) this.push(s.id, { type: "line", agent, gesture, messageId });
   }
 
   /**
