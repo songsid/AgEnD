@@ -79,3 +79,41 @@ it("a kept answer takes no directory slot: with this person's four directory slo
     await expect(store.check(w.admin, "ask_agents", { requestId: randomUUID(), current: () => true })).resolves.toBeTruthy();
   } finally { release(); await Promise.all(busy); }
 });
+
+// Prism (#4802): a kept answer is read-only at its consumers. HubCore recorded every directory answer it read; a consumer
+// that reported the kept refusal again could re-disable someone a newer refresh had just restored.
+it("a kept refusal is reported by nobody: a refresh that restores the person meanwhile stands", async () => {
+  const w = await world(), id = personKeyString(w.admin);
+  // The kept row says disabled (the session is left as it is, so the request reaches the kept answer).
+  w.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(id);
+  const reported: string[] = [];
+  const authority = createHubManagementAuthority({ ...w.options, onIneligible: (p) => { reported.push(personKeyString(p)); w.core.recordIneligible(p); },
+    keptEligibility: async (p) => {
+      const kept = await w.core.keptEligibility(p);                                    // 'disabled', from the row
+      await w.core.readEligibility(w.admin, true, "eligibility-refresh");              // meanwhile a newer refresh restores them
+      return kept;
+    } });
+  await expect(authority.require(w.ctx.ctx, "hub.admin")).rejects.toThrow();          // this request used the older answer
+  expect(reported).toEqual([]);
+  expect(w.db.prepare("SELECT status FROM hub_people WHERE person=?").get(id)).toEqual({ status: "active" });
+});
+
+it("an answer HubCore could not trust is not 'disabled': refused as unavailable, and the row stays unknown", async () => {
+  const w = await world(), id = personKeyString(w.admin);
+  w.db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(id);
+  const other = { realm: w.admin.realm, objectId: randomUUID() };
+  w.eligible.mockResolvedValueOnce({ eligible: true, person: { key: other, login: "someone.else", dn: "", groups: [] } });
+  expect(await w.core.keptEligibility(w.admin)).toEqual({ eligible: false, reason: "unavailable" });
+  expect(w.db.prepare("SELECT status FROM hub_people WHERE person=?").get(id)).toEqual({ status: "unknown" });
+});
+
+it("group policy reading a kept refusal reports nobody", async () => {
+  const w = await world(), reported: string[] = [];
+  const store = createHubGroupPolicyStore({ db: w.db, hubId: w.hubId, realm: "corp", generation: "g1", directory: w.directory, audit: w.audit,
+    current: () => true, now: () => 100, roles: { root: w.root, assertAuthorizationTime() {} }, reads: w.pool,
+    keptEligibility: (p) => w.core.keptEligibility(p), onIneligible: (p) => { reported.push(personKeyString(p)); } });
+  w.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(personKeyString(w.admin));
+  w.eligible.mockClear();
+  await store.check(w.admin, "ask_agents", { requestId: randomUUID(), current: () => true });
+  expect([reported, w.eligible.mock.calls.length]).toEqual([[], 0]);
+});

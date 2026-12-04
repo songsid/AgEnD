@@ -154,7 +154,9 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         throw new HubProtocolError("unavailable");
       }
       const observed = common(); await identity(); common();
-      if (result.eligible !== true && (result.reason === "gone" || result.reason === "disabled")) ineligible(who);
+      // Prism (#4802): a kept answer is read-only here. HubCore recorded every directory answer it read; reporting the kept
+      // one again could re-disable a person a newer refresh has just restored.
+      if (!options.keptEligibility && result.eligible !== true && (result.reason === "gone" || result.reason === "disabled")) ineligible(who);
       if (result.eligible !== true) throw new HubProtocolError(result.reason === "gone" || result.reason === "disabled" ? "denied" : "unavailable");
       if (personKeyString(result.person) !== personKeyString(who)) throw new HubProtocolError("unavailable");
       let facts: RolePersonFacts = Object.freeze({ kind: "eligible" as const, person: who, observedAt: observed.wall });

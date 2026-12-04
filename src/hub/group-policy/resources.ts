@@ -115,7 +115,8 @@ export function createHubGroupResources(options: {
         eligibility = options.keptEligibility ? await options.keptEligibility(Object.freeze({ ...r.owner }))
           : await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
       } catch { eligibility = { eligible: false, reason: "unavailable" }; }
-      if (!eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
+      // Prism (#4802): a kept answer is read-only here (HubCore recorded every directory answer it read).
+      if (!options.keptEligibility && !eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
     }
     if ((before.source === "manual" || before.source === "code")) return db.transaction((): HubGroupResourceDecision => {
       assert(ctx);
