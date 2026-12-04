@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { validateFleetConfig } from "../src/config-validator.js";
-import { credentialHomeSpec, prepareCredentialProfileHome } from "../src/backend/credential-profile.js";
+import { credentialHomeSpec, instanceCredentialProfile, prepareCredentialProfileHome } from "../src/backend/credential-profile.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import type { OutboundContext } from "../src/outbound-handlers.js";
 
@@ -180,6 +180,28 @@ async function call(ctx: OutboundContext, tool: string, args: unknown): Promise<
 }
 
 describe("moving an agent to another subscription", () => {
+  it.each(["claude-code", "codex"])("lets %s explicitly use the shared login over a named fleet default", async backend => {
+    const { ctx, instance, saveFleetConfig, dataDir } = outboundContext({
+      working_directory: "/tmp/w", backend, backend_options: { [backend]: { credential_profile: "work" } },
+    }, "stopped");
+    const defaults = ctx.fleetConfig!.defaults;
+    defaults.backend_options = { [backend]: { credential_profile: "fleet-account" } };
+    const inheritedHome = join(dataDir, "credential-profiles", backend, "fleet-account");
+    mkdirSync(inheritedHome, { recursive: true });
+    if (backend === "codex") writeFileSync(join(inheritedHome, "auth.json"), JSON.stringify({ tokens: { access_token: "fixture" } }));
+    else writeFileSync(join(inheritedHome, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "fixture" } }));
+    await call(ctx, "update_instance_config", {
+      name: "worker", config: { backend_options: { [backend]: { credential_profile: "default" } } },
+    });
+    expect(saveFleetConfig).toHaveBeenCalledOnce();
+    expect(instanceCredentialProfile(instance, defaults, backend)).toBeNull();
+    expect(instanceCredentialProfile(undefined, defaults, backend)).toBe("fleet-account");
+    await call(ctx, "update_instance_config", {
+      name: "worker", config: { backend_options: { [backend]: { credential_profile: null } } },
+    });
+    expect(instanceCredentialProfile(instance, defaults, backend)).toBe("fleet-account");
+  });
+
   it("writes the profile and restarts, because the CLI reads it at launch", async () => {
     const { ctx, restartSingleInstance, saveFleetConfig, instance } = outboundContext({
       working_directory: "/tmp/w", backend: "kiro-cli",
@@ -470,7 +492,8 @@ describe("the General skill", () => {
   });
 
   it("says how to go back to the default login", () => {
-    expect(skill).toContain("credential_profile\": null");
+    expect(skill).toContain("credential_profile\": \"default\"");
+    expect(skill).toContain("`null` removes the override");
   });
 
   it("says moving a Codex agent copies no files, and not to copy its state by hand", () => {
