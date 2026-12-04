@@ -149,7 +149,7 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
   roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
   shown in results), so a surname alone works
-  (one Chinese character is enough; Latin text needs two). The Hub keeps a list of the people who can join: the direct
+  (one Chinese character is enough; Latin text needs two). The Hub keeps a list of the people who can connect a Fleet: the direct
   members of the AD groups the Hub allows, or, while it names no group and was never turned on, everyone in the
   directory's user filter, plus people the Hub already lists. Only names, accounts, emails and departments are kept,
   at most 20,000 people; a larger set fails the refresh and the card says so. It refreshes every night and when the

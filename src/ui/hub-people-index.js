@@ -10,7 +10,7 @@ import { dateTimeText, zhClock } from "/assets/clock-text.js";
 register("hubPeopleIndex", {
   en: {
     title: "People search",
-    lead: "When this is on, people are found by any part of their name, account or email everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can join: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
+    lead: "When this is on, people are found by any part of their name, account or email everywhere people are added in the Hub. For this, the Hub keeps a list of the people who can connect a Fleet: the members of the AD groups allowed here. It keeps only names, accounts, emails and departments, and uses the list only to find people. Adding someone still checks the directory.",
     toggle: "Keep a people list for search",
     ready: "Last refreshed {0} · {1} people", refreshing: "Refreshing…", empty: "Not refreshed yet.",
     failedKept: "The last refresh failed: {0}. Searches still use the list from {1}.", failed: "The refresh failed: {0}.",
@@ -22,7 +22,7 @@ register("hubPeopleIndex", {
   },
   "zh-TW": {
     title: "人員搜尋",
-    lead: "開啟後，在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以加入的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
+    lead: "開啟後，在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份可以連接 Fleet 的人員名單，也就是這裡允許的 AD 群組成員。名單只保存姓名、帳號、Email 和部門，只用來找人；實際新增時仍會向目錄確認。",
     toggle: "儲存人員名單以便搜尋",
     ready: "上次更新：{0} · {1} 人", refreshing: "更新中…", empty: "尚未更新。",
     failedKept: "上次更新失敗：{0}。搜尋仍使用 {1} 的名單。", failed: "更新失敗：{0}。",
