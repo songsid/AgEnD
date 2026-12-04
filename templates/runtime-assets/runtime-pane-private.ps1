@@ -34,14 +34,24 @@ if ($RuntimeProfile) {
  $ancestorAllowed = @($allowed)
  try { $ancestorAllowed += ([Security.Principal.NTAccount]::new('NT SERVICE','TrustedInstaller')).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
  $namespaceWrite = [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor 0x50000000 # Unmapped GENERIC_ALL / GENERIC_WRITE are mutable too.
- function Stable-Ancestor($entry) {
+ # WriteData and WriteAttributes also gate reparse-point changes. Keep the
+ # conservative mask, including on the volume root; AppendData alone is not masked.
+ function Stable-Ancestor($entry,[int]$distance) {
   Real-Entry $entry
   $security = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner)
   if ($security.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $ancestorAllowed) { throw 'Runtime profile ancestor has an untrusted owner' }
   $raw = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(),0)
   if (-not ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $raw.DiscretionaryAcl) { throw 'Runtime profile ancestor has no private namespace ACL' }
   foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-   if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and $rule.IdentityReference.Value -notin $ancestorAllowed -and ($rule.FileSystemRights -band $namespaceWrite)) { throw 'Runtime profile ancestor can be replaced by another principal' }
+   if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+       ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -or
+       $rule.IdentityReference.Value -in $ancestorAllowed) { continue }
+   $matched = $rule.FileSystemRights -band $namespaceWrite
+   if ($matched) {
+    # Only numeric diagnostic data crosses the child boundary. The caller derives the path.
+    [Console]::Out.WriteLine(('AGEND_RUNTIME_ANCESTOR_ACL {0} {1}' -f $distance, [int]$matched))
+    throw 'Runtime profile ancestor can be replaced by another principal'
+   }
   }
  }
  $full = [IO.Path]::GetFullPath($Directory)
@@ -50,7 +60,12 @@ if ($RuntimeProfile) {
   if (-not $path) { throw 'Runtime profile has no real parent' }
   $missing.Push($path)
  }
- for ($walk = Get-Item -LiteralPath $path -Force; $walk; $walk = $walk.Parent) { if ($walk -isnot [IO.DirectoryInfo]) { throw 'Runtime profile parent is not a directory' }; Stable-Ancestor $walk }
+ $distance = $missing.Count
+ for ($walk = Get-Item -LiteralPath $path -Force; $walk; $walk = $walk.Parent) {
+  if ($walk -isnot [IO.DirectoryInfo]) { throw 'Runtime profile parent is not a directory' }
+  Stable-Ancestor $walk $distance
+  $distance++
+ }
  while ($missing.Count -gt 0) {
   $created = [IO.DirectoryInfo]::new($missing.Pop())
   $created.Create((New-PrivateAcl))
