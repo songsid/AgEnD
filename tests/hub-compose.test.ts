@@ -8,7 +8,7 @@ import { request, Server as HttpsServer } from "node:https";
 import { connect as tlsConnect } from "node:tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { verify, createPublicKey, randomUUID, createHash, randomBytes } from "node:crypto";
 import yaml from "js-yaml";
@@ -33,6 +33,8 @@ import { atomicWriteFileSync } from "../src/atomic-write.js";
 import { hubSetCookie } from "../src/hub/sessions.js";
 import { SERVER_SET } from "../src/hub/compose/storage.js";
 import { createHubDirectorySettingsProof } from "../src/hub/settings-directory-proof.js";
+import { createHubDirectoryHostNotices } from "../src/hub/settings-directory-host-notices.js";
+import { takeHubOwnerLease } from "../src/hub/owner-lease.js";
 import { createHubDirectorySaveCoordinator } from "../src/hub/settings-directory-save.js";
 import { withHubDirectoryRecovery } from "../src/hub/settings-directory-recovery.js";
 import type { HubDirectorySettingsDecision } from "../src/hub/settings-directory-decision.js";
@@ -986,6 +988,22 @@ async function directoryRuntimeRig(wrap: (http: HubHttp, deps: HubHttpDeps) => H
     }, holdSignIn(gate?: () => Promise<void>) { signInGate = gate; }, entry, build, commit, candidate, actor };
 }
 
+describe.skipIf(process.platform === "win32")("Hub owner lease serving lifecycle", () => {
+  it("holds the owner lease while serving and releases it after Stop", async () => {
+    const r = await directoryRuntimeRig();
+    try {
+      expect((await get(r.hub.webPort, "/hub/v1/session", r.hub.caPem)).status).toBe(200);
+      expect(() => {
+        const unexpected = takeHubOwnerLease(r.hub.home);
+        unexpected.release();
+      }).toThrow(/Hub state is already in use/);
+    } finally { await r.runtime.close(); }
+    const owner = takeHubOwnerLease(r.hub.home);
+    try { expect(owner.held()).toBe(true); }
+    finally { owner.release(); }
+  });
+});
+
 describe.skipIf(process.platform === "win32")("initial directory fixture port allocation", () => {
   it.each(["memberPort", "webPort"] as const)("keeps the first reserved %s through directory runtime startup", async side => {
     const blocker = createNetServer(), attempts: string[] = [];
@@ -1072,6 +1090,23 @@ describe.skipIf(process.platform === "win32")("directory decision joins the moun
       expect((await get(r.hub.webPort, "/hub/v1/session", r.hub.caPem)).status).toBe(200);
     } finally { await r.runtime.close(); }
     expect(r.runtime.directoryDecision()).toBeNull();
+  });
+  it("finishes an interrupted directory decision while the old server still owns the lease", async () => {
+    const r = await directoryRuntimeRig();
+    try {
+      const decision = r.runtime.directoryDecision();
+      const creates = r.creates;
+      expect(() => r.commit("directory-decision")).toThrow("stop:directory-decision");
+      expect(r.runtime.directoryDecision()).toBe(decision);
+      expect(r.writer.pendingDirectory()).toBe(true);
+      expect(await r.runtime.recoverSettings(r.hub.config)).toBe(true);
+      expect(r.runtime.directoryDecision()).toBe(decision);
+      expect(r.creates).toBe(creates);
+      expect(r.writer.pending()).toBe(false);
+      await r.runtime.apply(r.hub.config);
+      expect(r.runtime.serverHealth(r.hub.config.hub)).toBe("ready");
+      expect(r.runtime.directorySettings()!.source().epoch).toBe(1);
+    } finally { await r.runtime.close(); }
   });
   it.each(["staged", "directory-decision", "directory-secret", "manifest", "config"])("cold-recovers %s before any new listener or directory client", async point => {
     const r = await directoryRuntimeRig();
@@ -1394,6 +1429,21 @@ const noticeSignIn = (r: Awaited<ReturnType<typeof directoryRuntimeRig>>, who = 
   directoryBrowser(r.hub, undefined, { login: who.login, password: "Dummy-browser-only" });
 
 describe.skipIf(process.platform === "win32")("directory security notices on real HTTPS", () => {
+  it("reads and acknowledges host notices through the serving Hub's owner connection", async () => {
+    const r = await directoryRuntimeRig();
+    try {
+      const owner = { kind: "host-session" as const, ownerKey: {}, sessionId: "owned-host-session",
+        authorityEpoch: 1, requestId: randomUUID(), current: () => true };
+      const notices = createHubDirectoryHostNotices({ home: r.hub.home, readHub: () => r.hub.config.hub,
+        current: () => true, mounted: () => r.runtime.directorySettings() });
+      expect(notices.read(owner).items).toEqual([]);
+      const id = await directoryNoticeCommit(r, 1);
+      expect(notices.read(owner).items).toEqual([expect.objectContaining({ id, acknowledged: false })]);
+      notices.acknowledge(owner, id);
+      expect(notices.read(owner).items).toEqual([expect.objectContaining({ id, acknowledged: true })]);
+    } finally { await r.runtime.close(); }
+  });
+
   it("allows only original eligible recipients with groups absent; ACK is CSRF protected, independent and durable", async () => {
     const r = await directoryRuntimeRig(undefined, { people: [NOTICE_READER, NOTICE_OTHER], noGroupHttp: true });
     try {
@@ -2410,7 +2460,12 @@ describe.skipIf(process.platform === "win32")("local directory settings while of
       await Promise.race([entered, result.then(() => undefined)]); await new Promise<void>(resolve => setImmediate(resolve));
       expect(completed).toBe(false); expect(createDirectory).toHaveBeenCalledOnce(); expect(closeDb).not.toHaveBeenCalled();
       release(); await result;
-      expect(closeDb).toHaveBeenCalledOnce(); expect(createDirectory).toHaveBeenCalledTimes(mode === "Stop" ? 1 : 2);
+      // The state DB closes before the separate lease DB, even after a failed drain.
+      expect(closeDb.mock.contexts.map(db => (db as Database.Database).name)).toEqual([
+        join(r.hub.home, "hub", "hub.sqlite"),
+        join(realpathSync(r.hub.home), ".hub-owner.sqlite"),
+      ]);
+      expect(createDirectory).toHaveBeenCalledTimes(mode === "Stop" ? 1 : 2);
     } finally { release(); writeFileSync(secretPath, secret); await continuation?.catch(() => {}); await runtime.close(); closeDb.mockRestore(); probe.close(); }
   });
   it.each(["unchanged", "ABA", "Refresh", "Stop"])("a held cold selection has the expected lifetime after %s", async mode => {

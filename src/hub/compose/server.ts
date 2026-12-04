@@ -82,6 +82,8 @@ import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../store.js";
 import { readHubMemberTls, readHubIdentity } from "../tls.js";
 import type { HubMemberFrame, HubMode, HubPerson, HubServerFrame, HubServerTransport, HubUnitOfWork, PersonKey } from "../types.js";
 import { HubFileVersionFloor } from "../version-floor.js";
+import { takeHubServingOwnerLease } from "../owner-lease.js";
+import { hubMigrationsWithOwner } from "../owner-protocol.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
@@ -358,6 +360,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const { settings, resolvedDirectory, groupGeneration, migrations } = hubServerDatabasePlan(cfg, httpEntry.migrations);
       const previewBoot = randomBytes(16).toString("hex");
 
+      // Register first: release only after listeners, background writers and the database close.
+      const ownerLease = takeHubServingOwnerLease(options.home);
+      if (ownerLease) teardown.add("the Hub ownership lease", ownerLease.release);
+
       // 1. The private state set: new (create all), complete (open), anything else refused.
       const state = inspectStateSet(options.home, SERVER_SET);
       const db: Database.Database = openHubDatabase(options.home, SERVER_SET.database, { create: state === "new" });
@@ -367,7 +373,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         floor.initialize();
         createKeyFile(options.home, SERVER_SET.keys[0]!);
       }
-      applyHubMigrations(db, hubRoleMigrationsForState(db,migrations));
+      applyHubMigrations(db, hubMigrationsWithOwner(db, hubRoleMigrationsForState(db, migrations), ownerLease));
       bindHubInstance(db, settings.hubId, state, now());
 
       // 2. Audit + unit of work + S1's transport store (its audit goes through the bridge, same transaction).
@@ -472,6 +478,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       teardown.add("directory security notices", () => directoryNotices.close());
       const mountedDirectory: HubMountedDirectory = Object.freeze({
         decision: directoryDecision,
+        hostNotices: Object.freeze({ forHost: directoryNotices.forHost, acknowledgeHost: directoryNotices.acknowledgeHost }),
         current: live,
         source: () => db.transaction(() => {
           const stamp = directoryBarrier.capture();

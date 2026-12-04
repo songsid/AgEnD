@@ -28,6 +28,7 @@
  * - Directory-v2 preserves rename v1. Its ONLY decision is settings-directory-decision.ts's root SQL COMMIT (including
  *   floor/version, binding, sessions, audit and complete security notices). Its file phase is recovery progress only.
  */
+import { HubOwnerLeaseError, withHubSettingsWrite } from "./owner-lease.js";
 import { assertHubManagementAttestation, type HubManagementPermit } from "./roles/authority.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, rmSync } from "node:fs";
@@ -176,6 +177,15 @@ export function readHubDirectorySettingsImage(home: string, hub: unknown): HubDi
 }
 
 export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSettingsWriter {
+  const owned = <Args extends unknown[], Result>(write: (...args: Args) => Result) => (...args: Args): Result => {
+    try { return withHubSettingsWrite(deps.home, () => write(...args)); }
+    catch (error) {
+      if (error instanceof HubOwnerLeaseError) {
+        throw new HubSettingsError(error.reason === "busy" ? "busy" : "unavailable", error.message);
+      }
+      throw error;
+    }
+  };
   const now = deps.now ?? Date.now;
   const prepared = new Map<string, Prepared>();
   const preparedDirectory = new Map<string, PreparedDirectory>();
@@ -406,14 +416,15 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
   const memberAddressOperation = createHubMemberAddressSettingsOperation({ home: deps.home,
     journalPath: SETTINGS_JOURNAL, stagedPath: SETTINGS_STAGED, receiptsPath: SETTINGS_RECEIPTS,
     readHub: deps.readHub, saveHub: deps.saveHub, decision: () => deps.memberAddressDecision?.() ?? null, pending, now, step });
-  return {
+  const writer: HubSettingsWriter = {
     pending,
     pendingDirectory: () => readJournal()?.v === 2,
     pendingWebAddress: () => readJournal()?.v === 3,
     pendingMemberAddress: () => readJournal()?.v === 4,
-    ...(deps.directoryDecision ? { directory: directoryWriter } : {}),
-    ...(deps.webAddressDecision ? { webAddress: webAddressOperation.api } : {}),
-    ...(deps.memberAddressDecision ? { memberAddress: memberAddressOperation.api } : {}),
+    ...(deps.directoryDecision ? { directory: { ...directoryWriter,
+      commit: owned(directoryWriter.commit), compensate: owned(directoryWriter.compensate) } } : {}),
+    ...(deps.webAddressDecision ? { webAddress: { ...webAddressOperation.api, commit: owned(webAddressOperation.api.commit) } } : {}),
+    ...(deps.memberAddressDecision ? { memberAddress: { ...memberAddressOperation.api, commit: owned(memberAddressOperation.api.commit) } } : {}),
 
     prepare(op, actor) {
       if (op.kind !== "rename") throw new HubSettingsError("invalid");
@@ -507,4 +518,6 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       finish(j);
     },
   };
+  const recover = owned(writer.recover);
+  return { ...writer, commit: owned(writer.commit), recover: () => { if (pending()) recover(); } };
 }
