@@ -206,7 +206,7 @@ describe("B2 code management: explicit configured-admin actions", () => {
     const p = page({ storage: { agend_lang: "en" } }); mounted.push(p); i18n.setLang("en", { store: false });
     clients.setHubClient({});
     await p.mount(h(notices.PairingNotices, { memberNotices: [{ id: ID, fleetId: GROUP, generation: 1, label: "Fleet", source: "code", codeId: ID, at: 1000, revoked: true }] }));
-    await settle(5); expect(text(p)).toContain("Approved with a join code by your Hub administrator"); expect(text(p)).not.toContain("Approved by your Hub's group policy.");
+    await settle(5); expect(text(p)).toContain("Approved with a join code."); expect(text(p)).not.toContain("Approved by your Hub's group policy.");
     clients.setHubClient(null);
   });
 });

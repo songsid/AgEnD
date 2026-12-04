@@ -19,6 +19,9 @@ import { hubClient } from "./hub-client.js";
 import { navigate } from "/assets/app-nav.js";
 import { pasteText } from "./hub-people-paste.js";
 export const joinStepsV1 = true;
+// S-294: this copy takes `admitted` (no read before admission) and `groupScope`. A tab's older copy ignores both, so
+// hub-company-join.js mounts it only for the Hub administrator and gives anyone else its own card.
+export const joinAdmissionV1 = true;
 register("hubJoinSteps", {
   en: {
     step3: "Tell members how to join", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
@@ -29,7 +32,7 @@ register("hubJoinSteps", {
     title: "Let members join", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
     step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
     step2: "Who can join", step2Hint: "Add an AD group, team or person who may connect a Fleet, then save.",
-    step2Code: "A live join code counts too.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
+    step2Code: "A live join code counts too.", step2Admin: "The Hub administrator sets who may join. A live join code you make in step 3 counts for this step.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
     perPerson: "Each person up to", fleetsUnit: "Fleets", capAsk: "Chat with agents", capPublish: "Share agents", remove: "Remove",
     noGroups: "No group, team or person yet.", previewing: "Checking what this changes…", noImpact: "Nobody loses anything.",
     losing: "These people lose an action", suspended: "These are paused when you save", adminLosesChat: "You would no longer be able to chat with agents.",
@@ -48,7 +51,7 @@ register("hubJoinSteps", {
     title: "讓成員加入", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
     step2: "誰可以加入", step2Hint: "加入可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
-    step2Code: "有效的加入碼也算完成。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
+    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以加入由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
     perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 對話", capPublish: "分享 Agent", remove: "移除",
     noGroups: "還沒有群組、團隊或人員。", previewing: "正在檢查這次變更的影響…", noImpact: "沒有人會失去任何權限。",
     losing: "這些人會失去權限", suspended: "儲存後會暫停這些項目", adminLosesChat: "你將無法再和 Agent 對話。",
@@ -73,25 +76,25 @@ export const pasteLeadLabel = () => sw("pasteLead");
 // B2 ships the module; until then (and on a Hub that does not serve it) the import fails and the slot stays empty.
 const CODE_MODULE = "./hub-enrolment-code.js";
 const loadCode = () => import(/* @vite-ignore */ CODE_MODULE);
-export function EnrolmentCodeSlot({ features = [], client = hubClient(), enabled = false, host = "", onChanged, load = loadCode } = {}) {
+export function EnrolmentCodeSlot({ features = [], client = hubClient(), enabled = false, host = "", onChanged, load = loadCode, groupScope = true } = {}) {
   const offered = Array.isArray(features) && features.includes("enrolment-code-v1");
   const [Code, setCode] = useState(null);
   useEffect(() => {
-    let live = true;
-    if (offered) Promise.resolve().then(load).then(m => { if (live && m && m.enrolmentCodeV1 === true && typeof m.HubEnrolmentCode === "function") setCode(() => m.HubEnrolmentCode); }, () => {});
+    let live = true; setCode(null);
+    if (offered) Promise.resolve().then(load).then(m => { if (live && m && m.enrolmentCodeV1 === true && typeof m.HubEnrolmentCode === "function" && (groupScope === true || m.enrolmentScopeGateV1 === true)) setCode(() => m.HubEnrolmentCode); }, () => {});
     return () => { live = false; };
-  }, [offered]);
-  return html`<div id="hubEnrolmentCodeSlot">${offered && Code ? html`<${Code} client=${client} enabled=${enabled} host=${host} onChanged=${onChanged} />` : null}</div>`;
+  }, [offered, groupScope]);
+  return html`<div id="hubEnrolmentCodeSlot">${offered && Code ? html`<${Code} client=${client} enabled=${enabled} host=${host} onChanged=${onChanged} groupScope=${groupScope} />` : null}</div>`;
 }
 /** Step 3: the one sentence colleagues need, its copy button (only once steps 1 and 2 are done), and the join-code slot. */
-export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = [], client = hubClient(), onChanged, load, pending = false } = {}) {
+export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = [], client = hubClient(), onChanged, load, pending = false, groupScope = true } = {}) {
   const host = displayHost(webOrigin), ready = step1 && step2 && !!host, [copied, setCopied] = useState(null);
   const copy = async () => { try { await navigator.clipboard.writeText(sw("sentence", host)); setCopied("copied"); } catch { setCopied("copyFailed"); } };
   return html`<li class=${ready ? "now" : ""} data-step="3"><div class="hub-step-body"><span><b>${sw("step3")}</b>
       ${ready ? html`<small class="note hub-join-sentence">${sw("sentence", host)}</small>` : html`<small class="note" id="hubJoinStep3Off">${sw(pending ? "reading" : "step3Off")}</small>`}</span>
     <button type="button" class="btn btn-sm" disabled=${!ready} aria-describedby=${ready ? undefined : "hubJoinStep3Off"} onClick=${copy}>${copied === "copied" ? sw("copied") : sw("copy")}</button>
     ${copied === "copyFailed" ? html`<p class="note" role="alert">${sw("copyFailed")}</p>` : null}
-    <${EnrolmentCodeSlot} features=${features} client=${client} enabled=${step1} host=${host} onChanged=${onChanged} ...${load ? { load } : {}} />
+    <${EnrolmentCodeSlot} features=${features} client=${client} enabled=${step1} host=${host} onChanged=${onChanged} groupScope=${groupScope} ...${load ? { load } : {}} />
   </div></li>`;
 }
 
@@ -204,13 +207,20 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
  * step 2 is done from the saved policy or a live join code, read here again whenever step 2 or B2's slot changes something;
  * step 3 waits for both. `groups`: the session offers group permissions (else step 2 cannot be edited here).
  */
-export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetry, groups = false, features = [], client = hubClient(), webOrigin, children } = {}) {
+/**
+ * S-294: `admitted` — the caller may use this card (null: not known yet; false: refused): nothing of the Hub's is read before
+ * true. `listElsewhere` — the caller manages joining but not the allowed list (step 2 is the administrator's; "pending" while
+ * unknown). `groupScope` — a join code may be limited to an AD group (its picker reads the allowed list's group search: the
+ * administrator's). The defaults are the card as it was.
+ */
+export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetry, groups = false, listElsewhere = false, admitted = true, groupScope = true, features = [], client = hubClient(), webOrigin, children } = {}) {
   const [policy, setPolicy] = useState(null), [codes, setCodes] = useState(null), [tick, setTick] = useState(0);
   const [reading, setReading] = useState(true), [readError, setReadError] = useState(false);
   useEffect(() => {
     let live = true;
     const off = client.onSignedOut?.(() => { live = false; setPolicy(null); setCodes(null); setReading(false); setReadError(true); });
-    setReading(true); setReadError(false);
+    setReading(admitted !== false); setReadError(false);
+    if (admitted !== true) return () => { live = false; off?.(); };
     const read = async () => {
       let failed = false;
       // These also work with a retained client that has no shared read queue.
@@ -226,7 +236,7 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
     };
     void read();
     return () => { live = false; off?.(); };
-  }, [client, groups, tick]);
+  }, [client, groups, tick, admitted]);
   const changed = () => setTick((n) => n + 1);
   const s1 = !!view && view.enabled === true, s2 = step2Done(policy, codes);
   const origin = webOrigin || (typeof location !== "undefined" ? location.origin : "");
@@ -239,11 +249,12 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
     <ol class="hub-steps hub-join-steps">
       <li class=${s1 ? "done" : "now"} data-step="1"><div class="hub-step-body"><span><b>${sw("step1")}${mark(s1)}</b></span>
         ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled} disabled=${busy || !!error} onChange=${(e) => onToggle?.(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}</div></li>
-      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${sw("step2Hint")} ${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}</small></span>
+      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")} ${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small></span>
         ${groups ? html`<${JoinStep2} client=${client} onSaved=${changed} />
           <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=groups"
-            onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=groups"); }}>${sw("groupsPage")}</a></div>` : html`<p class="note" role="status">${sw("unsupported")}</p>`}</div></li>
-      <${JoinStep3} webOrigin=${origin} step1=${s1} step2=${s2} features=${features} client=${client} onChanged=${changed} pending=${!view || reading || readError} />
+            onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=groups"); }}>${sw("groupsPage")}</a></div>`
+          : listElsewhere === true ? null : html`<p class="note" role="status">${sw(listElsewhere === "pending" ? "reading" : "unsupported")}</p>`}</div></li>
+      <${JoinStep3} webOrigin=${origin} step1=${s1} step2=${s2} features=${admitted === true ? features : []} client=${client} onChanged=${changed} pending=${!view || reading || readError} groupScope=${groupScope} />
     </ol>
     ${view && view.enabled && view.companyLink ? html`<details class="s-ui-disclosure hub-join-advanced"><summary>${sw("advanced")}</summary><div class="s-disclosure-body"><p class="note">${sw("advancedHint")}</p>
       <label class="field"><span>${sw("advanced")}</span><textarea rows="4" readonly value=${view.companyLink} /></label></div></details>` : null}
