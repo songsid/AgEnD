@@ -3984,6 +3984,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubRuntimeCreated(): Promise<import("./hub/runtime.js").HubRuntime> {
     this.hubRuntimeInit ??= (async () => {
       const { HubRuntime } = await import("./hub/runtime.js");
+      // M-4142: read with the holds (Needs you), so imported with the runtime that raises them.
+      const { companyJoinConnecting } = await import("./hub/join/local-journal.js");
+      this.hubJoinConnecting = () => companyJoinConnecting(this.dataDir, Date.now());
       const { verifyRoomReceipt } = await import("./hub/member/room-post-receipt.js");
       // M-2682: the one writer for sealed Hub settings (a rename from Hub Administration). It saves hub.* through this
       // fleet's own synchronous writer, so nothing else here runs between its commit point and the new pair in force.
@@ -4852,6 +4855,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubEffectsReady = false;
   private hubEffectsScheduled = false;
   private hubHolds: readonly import("./hub/runtime.js").HubHold[] = [];
+  /** M-4142: whether a company join is between its enable and its "active" stage (set with the Hub runtime). */
+  private hubJoinConnecting: (() => boolean) | null = null;
   /** M-2457 §6 rule 2: the fleet is held — an old tmux server is still on the socket and AgEnD can't prove it its own. */
   private tmuxHold: { key: string; detail: string; since: number } | null = null;
   /** M-2457 §6 rule 3: instances held by an old 2.3 window AgEnD could not prove its own. */
@@ -23620,7 +23625,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       hubShareLapses: () => this.hubShareLapses(),
       hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
-      hubHolds: () => this.hubHolds.map(h => {
+      // M-4142: a company join's member side holds "pairing" until the Hub's ack makes its journal active (one round trip);
+      // that is the join connecting, not a failure: no item (no desktop notification). A held/expired join shows it again.
+      hubHolds: () => this.hubHolds.filter(h => !(h.side === "member" && h.code === "hub-member-pairing" && this.hubJoinConnecting?.() === true)).map(h => {
         // A provider hold carries a bounded setup reason; its guidance (S4b's copy) when present, else the code's text.
         const guidance = h.reason ? t(`hub.provider.${h.reason}`) : "";
         return { side: h.side, code: h.code, since: h.since, detail: guidance && guidance !== `hub.provider.${h.reason}` ? guidance : t(`hub.hold.${h.code}`) };
