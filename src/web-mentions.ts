@@ -18,6 +18,8 @@ export type MentionNames = { u: Record<string, string>; r: Record<string, string
 export const MAX_MENTION_IDS = 100;
 /** People remembered from inbound messages. */
 export const MAX_SEEN_USERS = 1000;
+/** M-4159: at most this many names in GET /ui/people (the composer's @ menu filters them as the person types). */
+export const WEB_PEOPLE_MAX = 200;
 const SNOWFLAKE = /^\d{15,25}$/;
 
 /** `?u=1,2&r=3&c=4` → the ids, or why not: digits only (a Discord id), at most MAX_MENTION_IDS, no other parameter. */
@@ -88,6 +90,8 @@ export class SeenUsers {
     this.changed();
   }
   get(id: string): string | undefined { return this.names.get(id); }
+  /** M-4159: the names, the most recently seen first (the composer's @ menu; never the ids). */
+  namesNewestFirst(): string[] { return [...this.names.values()].reverse(); }
   get size(): number { return this.names.size; }
 
   /**

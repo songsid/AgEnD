@@ -3340,6 +3340,30 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-palette li.on, .cmd-palette li:hover { background: var(--surface-2); }
 .cmd-palette .cmd-name { flex-shrink: 0; white-space: nowrap; }
 .cmd-palette .cmd-desc { color: var(--text-3); font-size: var(--fs-xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* M-4159: the @ menu. One line per row on every screen: the name keeps up to 65% of the row, then the @name gives way
+   (ellipsis); a person's row is the name alone (its heading says what it is). The dot column is kept on a person's row too,
+   so every name starts at the same place. A small heading starts each group, the second under a straight full-width line. */
+.cmd-palette.mention-menu li { align-items: center; flex-wrap: nowrap; }
+.cmd-palette.mention-menu .cmd-name { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; max-width: 65%; min-width: 0; }
+.cmd-palette.mention-menu li.men-person .cmd-name { max-width: 100%; }
+.mention-menu .men-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-menu .cmd-name .dot { flex-shrink: 0; }
+.mention-menu .dot.hollow { box-sizing: border-box; background: transparent; border: 1.5px solid var(--text-3); }
+.mention-menu .men-nodot { visibility: hidden; }
+/* No room for a row (panel-chat.js): laid out, so it is measured again as the room changes, but neither seen nor reachable. */
+.cmd-palette.mention-menu.men-roomless { visibility: hidden; }
+.cmd-palette.mention-menu .cmd-desc { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+.cmd-palette.mention-menu li.men-head { min-height: 0; margin: 0 calc(-1 * var(--s-1)); padding: var(--s-1) calc(var(--s-3) + var(--s-1)) 0;
+  border-radius: 0; cursor: default; background: none; color: var(--text-3); font-size: var(--fs-3xs); font-weight: var(--fw-semibold); letter-spacing: .02em; }
+.cmd-palette.mention-menu li:not(.men-head) + li.men-head { margin-top: var(--s-1); border-top: 1px solid var(--border); padding-top: var(--s-2); }
+/* Taller than the other lists, up to what the view leaves above the box (the keyboard up included), so 8 rows and both headings
+   show without scrolling where there is room. When more rows are below, the bottom fades (.men-more, panel-chat.js): a row cut
+   by a few px read as the end of the list. The fade sits at the bottom of the visible list and takes no room. And then the list's
+   height is snapped (--men-snap, panel-chat.js) so its bottom cuts the last row it shows through its text (68% down): a whole row under
+   the fade read as a disabled one; a cut row says "more below". */
+.cmd-palette.mention-menu { max-height: min(var(--men-snap, 420px), 420px, calc(var(--view-h, 100dvh) - 130px)); }
+.cmd-palette.mention-menu.men-more::after { content: ""; display: block; position: sticky; bottom: calc(-1 * var(--s-1)); height: 12px;
+  margin-top: -12px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg)); }
 .cmd-palette .cmd-arg { color: var(--text-3); }
 .cmd-palette .cmd-none { color: var(--text-3); cursor: default; }
 .cmd-card { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface); font-size: var(--fs-sm); }
@@ -3414,6 +3438,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .hd-chip { max-width: 9em; }
   .cmd-palette li { min-height: var(--tap); align-items: center; flex-wrap: wrap; row-gap: 0; }
   .cmd-palette .cmd-desc { white-space: normal; flex-basis: 100%; }
+  .cmd-palette.mention-menu { bottom: calc(100% + var(--s-2)); }   /* M-4159: a clear gap, never a double line over the box */
   .cmd-choices .btn, .quick-actions .btn { min-height: var(--tap); }
 }
 /* #1630: a Discord server emoji in a chat message, the size of the text around it. */
