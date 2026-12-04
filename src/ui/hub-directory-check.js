@@ -38,7 +38,8 @@ const nameOf = (p) => p?.displayName || p?.login || "";
 const refusal = (r) => r?.status === 401 || r?.status === 403 ? td("denied") : r?.status === 429 ? td("busy")
   : r?.status === 503 ? td("unavailable") : td("failed");
 
-/** The card. `client.checkPersonWithDirectory(person)` takes "realm/objectId"; people come from the admin people search. */
+/** The card. `client.checkPersonWithDirectory(person)` takes "realm/objectId". People come from `client.searchKnownPeople(q)`:
+ * the Hub's own people (anyone who has signed in), not the directory search, which leaves out people it has disabled or removed. */
 export function HubDirectoryCheckCard({ client }) {
   const [picked, setPicked] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
   const [searchKey, setSearchKey] = useState(0);   // a pick clears the search: the person is shown once, below
@@ -57,7 +58,7 @@ export function HubDirectoryCheckCard({ client }) {
   };
   return html`<section class="card hub-directory-check" id="hub-admin-directory-check"><h3>${td("title")}</h3>
     <p class="note">${td("lead")}</p>
-    <${PeopleSearch} key=${searchKey} id="hubDirectoryCheckPerson" search=${(_kind, q) => client.searchAllowedPeople(q)} disabled=${busy} onPick=${pick} />
+    <${PeopleSearch} key=${searchKey} id="hubDirectoryCheckPerson" search=${(_kind, q) => client.searchKnownPeople(q)} disabled=${busy} onPick=${pick} />
     ${/* Name above, button below: a long button never squeezes the name on a phone. */ ""}
     ${picked ? html`<div class="hub-directory-check-person" data-picked="1"><p><strong>${nameOf(picked)}</strong>
         ${picked.login && picked.login !== nameOf(picked) ? html` <small class="note"><code>${picked.login}</code></small>` : null}</p>

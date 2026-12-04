@@ -7,8 +7,10 @@
  *   fleet never reads this one.
  * - Mutations need the page's own origin (`Origin` = the configured webOrigin) and a CSRF token derived from the
  *   session token, which only a same-origin read of /hub/v1/session can learn.
- * - Every check is fresh: the session row and the server's switch on each call, the directory's eligibility on
- *   `requirePerson`/`requireAdmin` (hub.md §5: no eligibility allow-cache). An ineligible person's sessions end.
+ * - The session row and the server's switch are read on each call. The directory's eligibility on
+ *   `requirePerson`/`requireAdmin` is the person's kept answer (hub.md §5 "Kept eligibility", M-4143): sign-in reads it,
+ *   a 12-hour background refresh and the administrator's check read it again, and an older answer is read on use.
+ *   An ineligible person's sessions end.
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */

@@ -286,14 +286,22 @@ export class HubCore {
    * 12-04): a person's eligibility is not read from the directory on ordinary requests (group-policy, role and other
    * directory facts are read where they were). Sign-in checks it and keeps the answer on the person's row; the
    * background refresh (eligibility-refresh.ts) reads it again every HUB_ELIGIBILITY_REFRESH_MS, and an administrator can
-   * read one person now. Only a person the Hub holds no answer for (no row, or the old 'unknown') is read here, once.
+   * read one person now. Read here, once: a person the Hub holds no answer for (no row, or 'unknown', as after a
+   * directory-settings save), and a kept answer older than HUB_ELIGIBILITY_STALE_MS (an outage keeps that one).
    * Everything the Hub itself decides (membership, grants, revocation, sign-out, role expiry) is read fresh as before.
    */
   async current(person: PersonKey, unavailableThrows = false): Promise<{ login: string; displayName?: string } | null> {
     const selected = Object.freeze(validated(personSchema, person)), id = personKeyString(selected);
-    const row = this.atomic((db) => db.prepare("SELECT status, login_label, display_name FROM hub_people WHERE person=?").get(id) as
-      { status: "active" | "disabled" | "unknown"; login_label: string; display_name: string } | undefined);
-    if (row?.status === "active") return { login: row.login_label, ...(row.display_name ? { displayName: row.display_name } : {}) };
+    const row = this.atomic((db) => db.prepare("SELECT status, login_label, display_name, last_checked_at FROM hub_people WHERE person=?").get(id) as
+      { status: "active" | "disabled" | "unknown"; login_label: string; display_name: string; last_checked_at: number } | undefined);
+    if (row?.status === "active") {
+      const kept = { login: row.login_label, ...(row.display_name ? { displayName: row.display_name } : {}) };
+      if (row.last_checked_at > this.now() - HUB_ELIGIBILITY_STALE_MS) return kept;
+      // Older than the refresh should ever leave it (Fable R2): read it now. A directory that cannot answer, or is busy,
+      // changes nothing: the kept answer stands, as it does for the refresh.
+      try { return await this.readEligibility(selected, true); }
+      catch (error) { if (error instanceof HubProtocolError && (error.code === "unavailable" || error.code === "backpressure")) return kept; throw error; }
+    }
     if (row?.status === "disabled") return null;
     return this.readEligibility(selected, unavailableThrows);
   }
@@ -351,6 +359,13 @@ export class HubCore {
   }
 }
 
+/** How long a person's directory answer is kept before the background refresh reads it again (the user: 12 hours). */
+export const HUB_ELIGIBILITY_REFRESH_MS = 12 * 60 * 60_000;
+/**
+ * Fable R2: the refresh is a pace, not a bound (a few people per tick). A kept 'active' answer older than this is read
+ * again on its next use (HubCore.current), so no answer outlives the refresh by more than an hour, however many people.
+ */
+export const HUB_ELIGIBILITY_STALE_MS = HUB_ELIGIBILITY_REFRESH_MS + 60 * 60_000;
 export const personFromRow = (row: { realm: string; object_id: string }): PersonKey => ({ realm: row.realm, objectId: row.object_id });
 export function personFromString(id: string): PersonKey {
   const at = id.indexOf("/");

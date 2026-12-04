@@ -5,20 +5,22 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+import { s3bRig } from "./helpers/hub-s3b-rig.js";
 let ui: any, words: any;
 const pages: AppPage[] = [];
 beforeAll(async () => { const p = page(); ui = await import("/ui/js/hub-directory-check.js"); words = await import("/assets/app-i18n.js"); p.restore(); });
-afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } vi.restoreAllMocks(); });
+let rig: Awaited<ReturnType<typeof s3bRig>> | undefined;
+afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } vi.restoreAllMocks(); await rig?.close(); rig = undefined; });
 const DANA = { person: { realm: "corp", objectId: "0d7a7c1e-1111-4111-8111-111111111111" }, login: "dana", displayName: "Dana Example" };
 async function mount(language = "en", answer: any = { ok: true, eligible: true, sessionsEnded: 0 }) {
   const p = page({ url: "http://127.0.0.1/ui/hub/admin", storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
-  const c = { searchAllowedPeople: vi.fn(async () => ({ ok: true, people: [DANA] })), checkPersonWithDirectory: vi.fn(async () => answer) };
+  const c = { searchKnownPeople: vi.fn(async () => ({ ok: true, people: [DANA] })), checkPersonWithDirectory: vi.fn(async () => answer) };
   await p.mount(h(ui.HubDirectoryCheckCard, { client: c })); await settle(10);
   return { p, c };
 }
-async function pickDana(p: AppPage) {
+async function pickDana(p: AppPage, q = "dana") {
   const input = p.root.querySelector("#hubDirectoryCheckPerson") as any;
-  input.value = "dana"; fire(input, "input");
+  input.value = q; fire(input, "input");
   await new Promise((r) => setTimeout(r, 350)); await settle(10);
   fire(p.root.querySelector(".hub-group-hits button"), "click"); await settle(5);
 }
@@ -33,7 +35,7 @@ it.each([
   expect(p.root.querySelector(".hub-directory-check > p.note")?.textContent).toBe(lead);
   expect(go(p)).toBeNull();                                         // nobody picked yet
   await pickDana(p);
-  expect(c.searchAllowedPeople).toHaveBeenCalledWith("dana");
+  expect(c.searchKnownPeople).toHaveBeenCalledWith("dana");
   expect(go(p)?.textContent).toBe(button);
   expect(p.root.querySelector(".hub-directory-check-person strong")?.textContent).toBe("Dana Example");
   // Shown once: the pick clears the search (its field and its hits).
@@ -71,4 +73,48 @@ it("one check at a time: the button waits while the directory is asked", async (
   expect(c.checkPersonWithDirectory).toHaveBeenCalledTimes(1);
   release({ ok: true, eligible: true, sessionsEnded: 0 }); await settle(10);
   expect([go(p).disabled, go(p).textContent]).toEqual([false, "Check with directory now"]);
+});
+
+// Prism (#4797): the card must find someone the directory has already disabled or removed. The directory's people search
+// leaves both out, so the card searches the people the Hub knows. A real Hub (HTTP + SQLite), the real routes, the card mounted.
+it.each([
+  ["disabled in the directory", (r: any) => r.setEligible("dana.lee", false)],
+  ["removed from the directory", (r: any) => r.people.delete("dana.lee")],
+] as const)("real Hub: a person %s is still found, picked and checked; the search reads no directory", async (_what, change) => {
+  rig = await s3bRig();
+  rig.addPerson("dana.lee", "Dana Lee"); rig.addPerson("alex.chen", "Alex Chen");
+  const dana = await rig.signIn("dana.lee"); await rig.signIn("alex.chen"); const admin = await rig.signIn("admin");
+  change(rig);
+  const r = rig;
+  const client = {
+    searchKnownPeople: vi.fn(async (q: string) => (await r.call(admin, "POST", "/hub/v1/admin/people/known", { q })).json),
+    checkPersonWithDirectory: vi.fn(async (person: string) => { const a = await r.call(admin, "POST", "/hub/v1/admin/people/check", { person }); return a.status === 200 ? a.json : { ok: false, status: a.status, ...a.json }; }),
+  };
+  const p = page({ url: "http://127.0.0.1/ui/hub/admin", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+  await p.mount(h(ui.HubDirectoryCheckCard, { client })); await settle(10);
+  const before = r.directoryCalls;
+  await pickDana(p, "dana");
+  await new Promise((y) => setTimeout(y, 100)); await settle(10);
+  expect(r.directoryCalls).toBe(before);                                      // found from the Hub's own rows
+  expect(p.root.querySelector(".hub-directory-check-person strong")?.textContent).toBe("Dana Lee");
+  fire(go(p), "click");
+  for (let k = 0; k < 50 && !p.root.querySelector("[data-result]"); k++) { await new Promise((y) => setTimeout(y, 20)); await settle(5); }
+  const out = p.root.querySelector("[data-result]") as any;
+  expect([out?.getAttribute("data-result"), out?.textContent]).toEqual(["not-eligible", "Dana Lee can no longer use the Hub and has been signed out."]);
+  expect((await r.call(dana, "GET", "/hub/v1/rooms?v=2")).status).toBe(401);  // their session ended
+  // Already marked disabled (the check above, or the 12-hour refresh): still found, so it can be checked again.
+  expect((await client.searchKnownPeople("dana")).people.map((x: any) => [x.login, x.status])).toEqual([["dana.lee", "disabled"]]);
+});
+
+it("real Hub: the known-people search is for administrators, needs a query, and never names someone who never signed in", async () => {
+  rig = await s3bRig();
+  rig.addPerson("dana.lee", "Dana Lee"); rig.addPerson("never.here", "Never Here");
+  const dana = await rig.signIn("dana.lee"); const admin = await rig.signIn("admin");
+  expect((await rig.call(dana, "POST", "/hub/v1/admin/people/known", { q: "dana" })).status).toBe(403);
+  expect((await rig.call(admin, "POST", "/hub/v1/admin/people/known", { q: "" })).status).toBe(400);
+  expect((await rig.call(admin, "POST", "/hub/v1/admin/people/known", { q: "x".repeat(65) })).status).toBe(400);
+  expect((await rig.call(admin, "POST", "/hub/v1/admin/people/known", { q: "dana", more: 1 })).status).toBe(400);
+  const found = (await rig.call(admin, "POST", "/hub/v1/admin/people/known", { q: "LEE" })).json;
+  expect(found.people.map((x: any) => [x.login, x.displayName, x.status])).toEqual([["dana.lee", "Dana Lee", "active"]]);
+  expect((await rig.call(admin, "POST", "/hub/v1/admin/people/known", { q: "never" })).json.people).toEqual([]);
 });

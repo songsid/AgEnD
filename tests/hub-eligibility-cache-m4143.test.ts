@@ -9,7 +9,7 @@ import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
-import { HUB_ELIGIBILITY_PER_TICK, HUB_ELIGIBILITY_REFRESH_MS } from "../src/hub/eligibility-refresh.js";
+import { HUB_ELIGIBILITY_PER_TICK, HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS } from "../src/hub/eligibility-refresh.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
 let r: Rig | undefined;
@@ -227,4 +227,70 @@ it("choosing who a grant goes to by login still asks the directory now, not the 
   expect(g.status).toBe(404);
   expect(r!.directoryCalls - before).toBe(1);                         // the live recheck of that person
   expect(r!.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
+});
+
+// Fable R1 (#4797): a kept answer counts only for the directory settings it was recorded under. After an administrator
+// saves narrower directory settings (the epoch advances; the Hub remounts), an agent owner now outside them is refused at
+// the asker's next ask, with no refresh tick: owner-side checks are not tied to the owner's own session.
+it("a directory-settings save drops every kept answer: an owner outside the new scope is refused at the next ask", async () => {
+  r = await s3bRig(); const owner = r.addPerson("owner", "Owner"); r.addPerson("asker", "Asker");
+  const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
+  await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Synthetic", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
+  const o = await r.signIn("owner"), a = await r.signIn("asker");
+  const granted = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 });
+  const roomId = (await r.call(a, "POST", `/hub/v1/rooms`, { exposureId, grantId: granted.json.grant.id })).json.room.id;
+  const ask = (who: { cookie: string; csrf: string }) => r!.call(who, "POST", `/hub/v1/rooms/${roomId}/messages`, { text: "Example question", idempotencyKey: randomUUID() });
+  expect((await ask(a)).status).toBe(200);
+  // The administrator narrows the directory settings: the owner is outside them now. The save advances the epoch.
+  r.setEligible("owner", false);
+  const { advanceHubSessionEpoch, readHubSessionEpoch } = await import("../src/hub/session-epoch.js");
+  r.db.transaction(() => advanceHubSessionEpoch(r!.db, readHubSessionEpoch(r!.db))).immediate();
+  await r.restartHttp();
+  expect((r.db.prepare("SELECT status FROM hub_people WHERE person=?").get(personKeyString(owner)) as { status: string }).status).toBe("unknown");
+  const again = await r.signIn("asker");
+  const refused = await ask(again);
+  expect(refused.status).not.toBe(200);
+  expect((r.db.prepare("SELECT status FROM hub_people WHERE person=?").get(personKeyString(owner)) as { status: string }).status).toBe("disabled");
+});
+
+// Fable R2 (#4797): the refresh is a pace, not a bound. A kept answer older than HUB_ELIGIBILITY_STALE_MS (the refresh
+// interval plus an hour: after an upgrade, or with more people than the pace covers) is read on its next use.
+const stale = () => r!.db.prepare("UPDATE hub_people SET last_checked_at=?").run(Date.now() - HUB_ELIGIBILITY_STALE_MS - 1);
+it("an answer the refresh has not reached in time is read on its next use: no longer eligible → refused at once", async () => {
+  const w = await world(); stale();
+  r!.setEligible("bob", false);
+  const before = r!.directoryCalls;
+  expect((await r!.call(w.b, "GET", "/hub/v1/rooms?v=2")).status).toBe(401);
+  expect(await w.ordinary(w.a)).toEqual([200, 200, 200, 200]);
+  expect(r!.directoryCalls - before).toBe(2);                       // bob once, alex once; then alex's answer is fresh
+  const row = r!.db.prepare("SELECT status, last_checked_at FROM hub_people WHERE person=?").get(personKeyString(w.alex)) as { status: string; last_checked_at: number };
+  expect(row.status).toBe("active"); expect(row.last_checked_at).toBeGreaterThan(Date.now() - 60_000);
+});
+
+it("an old answer read while the directory cannot answer stands: nobody is refused or signed out", async () => {
+  const w = await world(); stale();
+  r!.directory.checkEligibility = async () => ({ eligible: false, reason: "unavailable" }) as never;
+  expect(await w.ordinary(w.a)).toEqual([200, 200, 200, 200]);
+  expect(await w.ordinary(w.b)).toEqual([200, 200, 200, 200]);
+  expect((r!.db.prepare("SELECT COUNT(*) n FROM hub_people WHERE status<>'active'").get() as { n: number }).n).toBe(0);
+  expect((r!.db.prepare("SELECT COUNT(*) n FROM hub_sessions WHERE state<>'active'").get() as { n: number }).n).toBe(0);
+});
+
+it("a refresh that has fallen behind says so, with a count and no names", async () => {
+  const logs: { level: string; message: string; meta?: Record<string, unknown> }[] = [];
+  const w = await world({ log: (level, message, meta) => logs.push({ level, message, meta }) }); stale();
+  await r!.http.refreshEligibility!();
+  const behind = logs.filter((l) => l.message === "Hub eligibility refresh is behind");
+  expect(behind).toEqual([{ level: "warn", message: "Hub eligibility refresh is behind", meta: { overdue: 3 } }]);
+  const text = JSON.stringify(logs);
+  for (const x of ["alex", "Alex", "bob", "Bob", personKeyString(w.alex), personKeyString(w.bob)]) expect(text).not.toContain(x);
+});
+
+it("an answer just past the refresh interval is still kept on use: the refresh's own pace has an hour to reach it", async () => {
+  const w = await world();
+  r!.db.prepare("UPDATE hub_people SET last_checked_at=?").run(Date.now() - HUB_ELIGIBILITY_REFRESH_MS - 30 * 60_000);
+  r!.setEligible("bob", false);
+  const before = r!.directoryCalls;
+  expect(await w.ordinary(w.b)).toEqual([200, 200, 200, 200]);
+  expect(r!.directoryCalls - before).toBe(0);
 });

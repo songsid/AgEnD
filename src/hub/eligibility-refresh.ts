@@ -8,11 +8,10 @@
  * answer stands, nobody is signed out, that person is tried again later, and a warning says so (never who).
  */
 import { HubProtocolError } from "./validation.js";
-import { personFromRow, type HubCore } from "./http/core.js";
+import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS, personFromRow, type HubCore } from "./http/core.js";
 import { createLogLimiter } from "./log-lines.js";
 
-/** How long a person's directory answer is kept before the background refresh reads it again (the user: 12 hours). */
-export const HUB_ELIGIBILITY_REFRESH_MS = 12 * 60 * 60_000;
+export { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS };
 /** The refresh's pace: at most this many people per tick, one at a time. */
 export const HUB_ELIGIBILITY_TICK_MS = 15_000;
 export const HUB_ELIGIBILITY_PER_TICK = 4;
@@ -36,6 +35,10 @@ export function createHubEligibilityRefresh(core: HubCore, log?: Log) {
         const due = core.atomic((db) => db.prepare(`SELECT person, realm, object_id FROM hub_people WHERE status IN ('active','disabled') AND last_checked_at<=?
           ORDER BY last_checked_at, person LIMIT ?`).all(now - HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_PER_TICK + later.size) as
           { person: string; realm: string; object_id: string }[]);
+        // Fable R2: behind (more people than the pace covers, or a long outage)? Say so, never who. Their next use reads
+        // them live (HubCore.current), so the warning is about load, not about safety.
+        const overdue = core.atomic((db) => (db.prepare("SELECT COUNT(*) AS n FROM hub_people WHERE status='active' AND last_checked_at<=?").get(now - HUB_ELIGIBILITY_STALE_MS) as { n: number }).n);
+        if (overdue > 0) warn("warn", "Hub eligibility refresh is behind", { overdue }, "behind");
         let read = 0;
         for (const row of due) {
           if (read >= HUB_ELIGIBILITY_PER_TICK) break;

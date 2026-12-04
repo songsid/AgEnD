@@ -67,7 +67,7 @@ import { HubDirectPosts, HUB_DIRECT_POST_CAPABILITY } from "../direct-posts.js";
 import { directMessages, directRoomView, directUnread, markDirectRead } from "../rooms/direct-view.js";
 import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
-import { HubCore, pairingOwnerByLogin, personFromString } from "./core.js";
+import { HubCore, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
 import { createHubEligibilityRefresh } from "../eligibility-refresh.js";
 import { HubSharingPaused, HubSharingService } from "../sharing.js";
 import { HUB_HTTP_MIGRATIONS } from "./schema.js";
@@ -880,6 +880,22 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (changed) audited(permit, on ? "people-index.enabled" : "people-index.disabled", on ? "on" : "off");
       if (on) void index.refresh();
       return send(res, 200, on ? index.status() : status);
+    }
+    // M-4143: the people the Hub knows (signed in at least once), found by name or login for the check below. Read from the
+    // Hub's own rows, never the directory: someone the directory has disabled or removed must still be found here.
+    if (path === "/hub/v1/admin/people/known") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      csrf(); const input = await body(); await guard(() => core.management(ctx, "hub.admin"));
+      const q = input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).join() === "q" ? (input as { q: unknown }).q : undefined;
+      if (typeof q !== "string" || !q.trim() || q.length > 64) throw new HubProtocolError("invalid");
+      const needle = q.trim().toLowerCase(), LIMIT = 20;
+      const rows = core.atomic((db) => db.prepare(`SELECT realm, object_id, display_name, login_label, status FROM hub_people
+        WHERE instr(lower(display_name), ?) > 0 OR instr(lower(login_label), ?) > 0
+        ORDER BY (lower(login_label) = ?) DESC, display_name COLLATE NOCASE, login_label LIMIT ?`).all(needle, needle, needle, LIMIT + 1) as
+        { realm: string; object_id: string; display_name: string; login_label: string; status: string }[]);
+      const people = rows.slice(0, LIMIT).map((row) => ({ person: personFromRow(row), login: row.login_label, displayName: row.display_name, status: row.status }));
+      return send(res, 200, { ok: true, people, truncated: rows.length > LIMIT });
     }
     // M-4143: an administrator checks one person with the directory now (the Hub otherwise keeps each person's answer and
     // reads it again in the background, eligibility-refresh.ts). Not eligible → their sessions end at once. Audited.
