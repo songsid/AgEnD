@@ -181,7 +181,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
           if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
           throw new HubProtocolError("unavailable");
         }
-        if (groups.kind === "ineligible") ineligible(who);
+        if (groups.kind === "ineligible" && !options.keptGroups) ineligible(who);   // kept: HubCore recorded it (Prism, #4802)
         const snapshot = snapshotRolePersonFacts(groups, who, common().wall);
         // M-4150 B (deliberate, called out for review): kept facts were read up to 13 h ago; a live read still after the start.
         if (!snapshot || snapshot.observedAt < (options.keptGroups ? startedGroups - HUB_ELIGIBILITY_STALE_MS : startedGroups)) throw new HubProtocolError("unavailable");
