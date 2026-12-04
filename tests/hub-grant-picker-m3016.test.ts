@@ -3,6 +3,7 @@ import { afterEach, beforeAll, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { isServedAsset } from "../src/auth-api.js";
+import { readFileSync } from "node:fs";
 let clients: any, panels: any, words: any;
 const mounted: AppPage[] = [], id = "aaaaaaaa-1111-4222-8333-444444444444";
 const person = { realm: "corp", objectId: "bbbbbbbb-1111-4222-8333-444444444444" }, group = "cccccccc-1111-4222-8333-444444444444", dn = "CN=Engineering,DC=example,DC=test";
@@ -73,6 +74,8 @@ it("loads the picker's own served stylesheet once, without depending on the shel
   const selector = 'link[data-hub-grant-picker-css="1"]';
   expect(p.document.querySelector(selector)?.getAttribute("href")).toBe("/assets/hub-grant-picker.css");
   expect(isServedAsset("hub-grant-picker.css")).toBe(true);
+  // M-4147 (leader, #4796 captures): the kind select keeps the usual 16px gap above the search under it.
+  expect(readFileSync(new URL("../src/ui/shared/hub-grant-picker.css", import.meta.url), "utf8")).toMatch(/\.hub-grant\[data-grant-picker\] \.hub-subject-picker > \.field \+ \* \{ margin-top: var\(--s-4\); \}/);
   const kind = p.root.querySelector("[data-grant-kind]") as any;
   kind.value = "group"; fire(kind, "change"); await settle(5);
   const picker = await import("/ui/js/hub-grant-picker.js"); picker.linkHubGrantPickerCss(p.document);

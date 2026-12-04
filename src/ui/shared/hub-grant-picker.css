@@ -2,3 +2,5 @@
 @media (max-width: 899px), (pointer: coarse) {
   .hub-grant[data-grant-picker] :is(input, select) { min-width: var(--tap); min-height: var(--tap); font-size: var(--fs-md); }
 }
+/* M-4147: the kind select keeps the usual gap above the search under it. */
+.hub-grant[data-grant-picker] .hub-subject-picker > .field + * { margin-top: var(--s-4); }
