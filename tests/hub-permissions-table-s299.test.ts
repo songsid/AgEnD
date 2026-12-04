@@ -70,7 +70,7 @@ describe("S-299 who can do what: each ability's sources, as the server decides",
     expect(rows.flatMap((r: any) => r.sources.map((s: any) => s.to))).toEqual(["allowed-list", "allowed-list", "allowed-list", "people"]);
   });
   it.each([
-    ["en", "Nobody: the allowed list is paused", "Only a join code, an invitation or a Hub administrator’s approval: the allowed list is paused", "Excluded: 1 person", "Join codes: 2 live"],
+    ["en", "Nobody: the allowed list is paused", "Only with a join code, an invitation or a Hub administrator’s approval: the allowed list is paused", "Excluded: 1 person", "Join codes: 2 live"],
     ["zh-TW", "沒有人：允許清單已暫停", "只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停", "已排除：1 人", "加入碼：2 組有效"],
   ])("paused (%s): chat and share denied to everyone; connect only by a code or an approval (Prism), retained connecting entries and roles offer nothing", (lang, nobody, connect, excluded, codes) => {
     // The list keeps entries that connect (P(50), P(3)) and a role with connect; paused, none of them is a source.
@@ -150,7 +150,7 @@ describe("S-299 the words (pinned)", () => {
       title: "Who can do what", lead: "Each ability lists every place that grants it. Any one of them is enough.", ability: "Ability", sources: "Granted by",
       chat: "Chat with agents", share: "Share agents", connect: "Connect a Fleet", rooms: "Create rooms", apps: "Use their own AI app", personal: "Personal agents",
       legacyNote: "No limits yet: everyone who can sign in can chat with agents whose owners allowed them, and share agents from their own Fleet. Connecting a Fleet still needs a join code, an invitation or a Hub administrator’s approval. The limits start when you add the first entry.",
-      pausedNote: "The allowed list is paused: until it is turned back on, nobody can chat with agents or share agents, and a Fleet connects only with a join code, an invitation or a Hub administrator’s approval (not for excluded people).",
+      pausedNote: "The allowed list is paused: until it is turned back on, nobody can chat with agents or share agents, and a Fleet connects only with a join code, an invitation or a Hub administrator’s approval (except for excluded people).",
       sub: "Permission settings", subRoles: "Roles and assignments", subAllowed: "Allowed list",
     }],
     ["zh-TW", {
