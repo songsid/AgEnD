@@ -361,7 +361,7 @@ describe("the service", () => {
     await s.kick();
     expect(s.scanning().caughtUp).toBe(true);
     const r = await s.report("24h");
-    s.stop();
+    await s.stop();
     const by = Object.fromEntries(r.instances.map((i) => [i.name, i]));
     expect(by.dev!.status).toBe("ok");
     expect(by.dev!.analysis!.requests).toBe(4);
@@ -375,27 +375,27 @@ describe("the service", () => {
   });
 
   it("a restart resumes from the persisted cursor: nothing counted twice, an appended request counted once", async () => {
-    const a = make(); await a.kick(); a.stop();
+    const a = make(); await a.kick(); await a.stop();
     const b = make(); await b.kick();
     expect((await b.report("24h")).instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(4);
-    b.stop();
+    await b.stop();
     const proj = join(dir, "projects", insts[0]!.workingDirectory.replace(/[^a-zA-Z0-9]/g, "-"));
     const last = readFileSync(join(proj, "s1.jsonl"), "utf8").trim().split("\n").at(-1)!;
     appendFileSync(join(proj, "s1.jsonl"), last.replace("msg_05", "msg_06").replace("11:06:00", "11:07:00") + "\n");
     const c = make(); await c.kick();
     expect((await c.report("24h")).instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(5);
-    c.stop();
+    await c.stop();
   });
 
   it("a replaced file (another inode) is followed from its end, not read again", async () => {
-    const a = make(); await a.kick(); a.stop();
+    const a = make(); await a.kick(); await a.stop();
     const proj = join(dir, "projects", insts[0]!.workingDirectory.replace(/[^a-zA-Z0-9]/g, "-"));
     const copy = join(dir, "copy.jsonl");
     copyFileSync(join(proj, "s1.jsonl"), copy);
     renameSync(copy, join(proj, "s1.jsonl"));
     const b = make(); await b.kick();
     expect((await b.report("24h")).instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(4);
-    b.stop();
+    await b.stop();
   });
 
   it("a 100+ MB transcript: bounded passes, the event loop keeps running, memory stays flat", async () => {
@@ -424,10 +424,10 @@ describe("the service", () => {
     const s = make({ passBytes: 16 * 1024 * 1024 });
     try {
       await s.kick();
-    } finally { clearInterval(beat); s.stop(); }
+    } finally { clearInterval(beat); await s.stop(); }
     const took = performance.now() - started;
     if (process.env.CACHE_BENCH) console.log(JSON.stringify({ took: Math.round(took), maxGap: Math.round(maxGap), peakMB: Math.round(peak / 1048576) }));
-    const r = await make().report("24h");
+    const after = make(); const r = await after.report("24h"); await after.stop();   // M-4140: its report starts a pass that saves
     expect(r.instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(4 + requests);
     expect(took).toBeLessThan(30_000);
     expect(maxGap).toBeLessThan(150);                    // a 5 ms heartbeat never waited 150 ms
@@ -539,7 +539,7 @@ describe("#1470 review — the service", () => {
         claudeProjectsDir: () => join(d, "projects"), claudeKey: (x) => x.replace(/[^a-zA-Z0-9]/g, "-"), codexSessionsDir: () => d, listRollouts: () => [],
         metaPath: join(d, "m.json"), now: () => Date.parse("2026-10-08T21:00:00.000Z") });
       await Promise.all([s.pass(), s.pass(), s.kick()]);
-      const r = await s.report("24h"); s.stop();
+      const r = await s.report("24h"); await s.stop();
       expect(r.instances[0]!.analysis!.requests).toBe(4);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
@@ -583,7 +583,7 @@ describe("#1470 review — the service", () => {
     expect(await countOf(s, "b")).toBe(4);
     appendFileSync(p, readFileSync(p, "utf8").trim().split("\n").at(-1)!.replace("20:12:12", "20:30:00").replace("195223", "300000") + "\n");
     await s.pass();
-    s.stop();
+    await s.stop();
     expect(await countOf(s, "b")).toBe(5);
     expect(await countOf(s, "a")).toBe(4);
   });
@@ -595,7 +595,7 @@ describe("#1470 review — the service", () => {
       const s = svc(order.map((n) => codexInst(n, wd)));
       await s.pass();
       const r = await s.report("24h");
-      s.stop();
+      await s.stop();
       expect(r.instances.map((i) => [i.name, i.status, i.with])).toEqual(order.map((n) => [n, "shared", order.filter((m) => m !== n)]));
       expect(existsSync(join(dir, "state", "x.json")) || existsSync(join(dir, "state", "y.json"))).toBe(false);
     }
@@ -611,7 +611,7 @@ describe("#1470 review — the service", () => {
     expect(statSync(inst.ledgerPath).isDirectory()).toBe(true);
     rmSync(inst.ledgerPath, { recursive: true });
     await s.pass();
-    s.stop();
+    await s.stop();
     expect(existsSync(inst.ledgerPath) && statSync(inst.ledgerPath).isFile()).toBe(true);
   });
 
@@ -632,7 +632,7 @@ describe("#1470 review — the service", () => {
     for (const f of ["a.jsonl", "b.jsonl"]) chmodSync(join(proj, f), 0o000);   // a read now would fail and log
     await s.pass();
     for (const f of ["a.jsonl", "b.jsonl"]) chmodSync(join(proj, f), 0o644);
-    s.stop();
+    await s.stop();
     expect(logs).toEqual([]);
   });
 });
