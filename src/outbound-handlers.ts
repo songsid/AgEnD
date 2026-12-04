@@ -1531,8 +1531,14 @@ const getFleetConfig: Handler = (ctx, rawArgs, respond, meta) => {
   // credentials redacted for an agent (redactForAgent: by name and by shape). General's only: it reads what an administrator sees. Read-only.
   if (v.data.scope === "settings") {
     if (!isGeneralInstance(ctx.fleetConfig, meta?.instanceName ?? "")) { respond(null, "scope='settings' is General's; the person sees these in Settings."); return; }
+    // Prism #4561: what Settings reads — the resolved fleet view (/api/settings/fleet), plus the blocks the loader does
+    // not carry that Settings reads from the raw fleet.yaml (/api/settings/fleet/raw), e.g. hub_member.
     const { instances: _agents, ...rest } = (ctx.fleetConfig ?? {}) as Record<string, unknown>;
-    respond({ settings: redactForAgent(rest), note: "Read-only. Credentials are redacted. A change: a tool that sets it, or the person in Settings (search with /)." });
+    let raw: Record<string, unknown> = {};
+    try { raw = ((ctx as unknown as { getRawFleetConfig?(): Record<string, unknown> }).getRawFleetConfig?.() ?? {}) as Record<string, unknown>; } catch { raw = {}; }
+    const view: Record<string, unknown> = { ...rest };
+    for (const [key, value] of Object.entries(raw)) if (key !== "instances" && !Object.hasOwn(view, key)) Object.defineProperty(view, key, { value, writable: true, enumerable: true, configurable: true });
+    respond({ settings: redactForAgent(view), note: "Read-only. Credentials are redacted. A change: a tool that sets it, or the person in Settings (search with /)." });
     return;
   }
   if (v.data.scope === "instance") {
