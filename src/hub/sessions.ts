@@ -21,7 +21,7 @@ import { personKeyString } from "./identity.js";
 import type { HubActor, HubRequestContext, PersonKey } from "./types.js";
 import { recentHubDirectoryAuthentication, prepareHubDirectorySessionRotation, completeHubDirectorySessionRotation, type HubDirectorySessionRotation } from "./session-directory-transition.js";
 import type { HubDirectoryDecisionRequest } from "./settings-directory-decision.js";
-import type { HubCore } from "./http/core.js";
+import { HUB_ELIGIBILITY_STALE_MS, type HubCore } from "./http/core.js";
 import { HUB_SESSION_DEFAULT_LIMITS, hubSessionLimits, withinHubSessionLimits } from "./session-limits.js";
 
 /** Absolute and idle lifetimes of a Hub session by default; the administrator's own are in hub_session_limits (M-3592). */
@@ -190,11 +190,15 @@ export class HubSessions {
   /** Call after the session's current check in the same synchronous turn. */
   streamDeadline(sessionId: string): number | null {
     return this.core.atomic(db => {
-      const row = db.prepare("SELECT created_at,seen_at,expires_at FROM hub_sessions WHERE id=? AND state='active'")
-        .get(sessionId) as Pick<SessionRow, "created_at" | "seen_at" | "expires_at"> | undefined;
-      if (!row) return null;
+      const row = db.prepare(`SELECT s.created_at, s.seen_at, s.expires_at, p.last_checked_at
+        FROM hub_sessions s JOIN hub_people p ON p.person=s.person
+        WHERE s.id=? AND s.state='active' AND p.status='active'`).get(sessionId) as
+        (Pick<SessionRow, "created_at" | "seen_at" | "expires_at"> & { last_checked_at: number }) | undefined;
+      if (!row || !Number.isSafeInteger(row.last_checked_at)) return null;
       const limits = hubSessionLimits(db);
-      return Math.min(row.expires_at, row.created_at + limits.absoluteMs, row.seen_at + limits.idleMs);
+      // Passive streams skip the request-time directory refresh, so reconnect by the same eligibility deadline.
+      return Math.min(row.expires_at, row.created_at + limits.absoluteMs, row.seen_at + limits.idleMs,
+        row.last_checked_at + HUB_ELIGIBILITY_STALE_MS);
     });
   }
 

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/http/core.js";
 import { createRoomStreamAuthority, installRoomStreamTriggers, sqliteRoomStreamVersion } from "../src/hub/http/stream-authority.js";
 import { HUB_DIRECTORY_SETTINGS_MIGRATION } from "../src/hub/settings-directory-decision.js";
 import { HUB_WEB_ADDRESS_MIGRATION } from "../src/hub/settings-web-address-decision.js";
@@ -44,10 +45,10 @@ async function openStream(base: string, cookie: string, signal: AbortSignal) {
   };
 }
 
-async function mountAuthority(hub: Awaited<ReturnType<typeof s3bRig>>) {
+async function mountAuthority(hub: Awaited<ReturnType<typeof s3bRig>>, now = Date.now) {
   migrateMountHeads(hub.db);
   const authority = createRoomStreamAuthority({ dataVersion: sqliteRoomStreamVersion(hub.db),
-    now: Date.now, held: () => true, retired: vi.fn() });
+    now, held: () => true, retired: vi.fn() });
   expect(installRoomStreamTriggers(hub.db, authority)).toBe(true);
   hub.httpDeps.roomStreamAuthority = () => authority;
   await hub.restartHttp();
@@ -452,4 +453,33 @@ it("fences the affected room's proof when a queued post changes content or is de
     expect(pendingRemoval.current()).toBe(false);
     expect(unrelated.current()).toBe(true);
   } finally { await hub.close(); }
+});
+
+it("closes a passive stream exactly when its kept directory answer becomes stale", async () => {
+  let now = Date.now();
+  const clock = () => now;
+  const hub = await s3bRig({ realAudit: true, now: clock });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+  try {
+    const authority = await mountAuthority(hub, clock);
+    const enrolled = vi.spyOn(authority, "enroll");
+    hub.db.exec("INSERT INTO hub_session_limits VALUES (1,1440,60,1,1)");
+    const person = personKeyString(hub.addPerson("viewer"));
+    const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Eligibility deadline", people: [person] })).json.room.id;
+    const cutoff = now + 1000;
+    hub.db.prepare("UPDATE hub_people SET last_checked_at=? WHERE person=?").run(cutoff - HUB_ELIGIBILITY_STALE_MS, person);
+    const stream = await openStream(hub.base, viewer.cookie, signal);
+    await stream.until(": connected");
+    expect(enrolled).toHaveBeenCalledWith(expect.any(Symbol), expect.objectContaining({ person, deadline: cutoff }), expect.any(Function));
+    const post = (text: string) => hub.call(admin, "POST", `/hub/v1/rooms/${room}/messages`,
+      { text, idempotencyKey: randomUUID() });
+    now = cutoff - 1;
+    expect((await post("Still eligible")).status).toBe(200);
+    expect(await stream.until("Still eligible")).toContain("event: message.added");
+    now = cutoff;
+    expect((await post("Needs a fresh eligibility answer")).status).toBe(200);
+    expect(await stream.remaining()).not.toContain("Needs a fresh eligibility answer");
+  } finally { stop.abort(); await hub.close(); }
 });
