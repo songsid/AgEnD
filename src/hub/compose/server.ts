@@ -457,9 +457,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       let recordOnHttp: ((person: PersonKey) => void) | undefined;
       const recordIneligible = (person: PersonKey) => { try { recordOnHttp?.(person); } catch { /* the check's refusal stands */ } };
       // M-4150: management, group-policy and owner checks read the person's kept directory answer (HubCore, M-4143 rules),
-      // not the directory each time. Before the HTTP mount exists there is no kept answer to read: the directory answers.
+      // not the directory each time. Before the HTTP mount exists there is no kept answer to read: the directory answers,
+      // through the same admission a live read takes (Fable R2, #4802: callers given keptEligibility take no slot themselves).
       let keptOnHttp: ((person: PersonKey) => Promise<Eligibility>) | undefined;
-      const keptEligibility = (person: PersonKey): Promise<Eligibility> => keptOnHttp ? keptOnHttp(person) : directory.checkEligibility(person);
+      const keptEligibility = (person: PersonKey): Promise<Eligibility> => keptOnHttp ? keptOnHttp(person)
+        : directoryReads.withDirectoryRead(person, () => directory.checkEligibility(person));
       teardown.add("physical directory reads", () => directoryReads.drain());
 
       // 4. S1 identity, pairing and the member listener; S3's HTTP entry in between (it supplies receive).

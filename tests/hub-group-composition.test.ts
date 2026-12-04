@@ -19,6 +19,7 @@ import { hubComposePorts } from "./helpers/hub-compose-ports.js";
 import { ADMIN, makeTestCerts } from "./support/hub-init-fixtures.js";
 import type { DirectoryPerson, HubDirectory } from "../src/hub/directory/types.js";
 import type { PolicyGroupFacts } from "../src/hub/directory/groups.js";
+import { HUB_ELIGIBILITY_REFRESH_MS } from "../src/hub/eligibility-refresh.js";
 import type { HubGroupPolicy } from "../src/hub/group-policy/model.js";
 import type { HubLinkContext } from "../src/hub/server.js";
 import { HubServer } from "../src/hub/server.js";
@@ -327,6 +328,19 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
     expect(calls).toBe(1);
+    // Fable R1 (#4802): asking a kept-disabled owner's agents again and again is no new directory answer. The row keeps its
+    // check time, so the 12-hour refresh still reads the owner, and once the directory re-enables them their agents work
+    // again with no sign-in and no administrator step.
+    const id = `${r.colleague.key.realm}/${r.colleague.key.objectId}`, due = Date.now() - HUB_ELIGIBILITY_REFRESH_MS - 1_000;
+    const row = () => r.db!.prepare("SELECT status, last_checked_at AS at FROM hub_people WHERE person=?").get(id) as { status: string; at: number };
+    r.db!.prepare("UPDATE hub_people SET last_checked_at=? WHERE person=?").run(due, id);
+    for (let i = 0; i < 3; i++) await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
+    expect([row(), calls]).toEqual([{ status: "disabled", at: due }, 1]);
+    r.setEligibility(async key => { calls++; return original(key); });
+    expect(await r.http.refreshEligibility!()).toBe(1);
+    expect([row().status, calls]).toEqual(["active", 2]);
+    await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).resolves.toMatchObject({ source: "manual" });
+    expect(calls).toBe(2);
   });
   it.each(["resolve", "reject"])("shares four physical manual eligibility slots across factory checks until %s settlement", async mode => {
     const r = await rig(); await r.save(await r.proposal()); const attempt = await manualAttempt(r);
