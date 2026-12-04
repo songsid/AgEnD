@@ -116,7 +116,7 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ ok: false, code: "denied" }) })));
     await p.mount(h(company.CompanyJoinAdminCard, { entry: true, groups: false })); await settle(30);
     await until(() => p.root.querySelector(".hub-join-card .err"));
-    expect(p.root.querySelector(".hub-join-card .err").textContent).toContain("needs the Hub administrator or a role with “Manage joining”");
+    expect(p.root.querySelector(".hub-join-card .err").textContent).toContain("needs a Hub administrator or a role with “Manage joining”");
     expect(p.root.textContent).not.toContain("permission to connect this Fleet");
   });
 });

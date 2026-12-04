@@ -79,7 +79,7 @@ describe("S-294 with the release join-steps module retained", () => {
     await settle(40);
     expect(f.c.enrolmentCodes).not.toHaveBeenCalled(); expect(f.c.groupPolicy).not.toHaveBeenCalled();
     expect(f.calls.filter((x) => x.path === "/hub/v1/admin/company-join")).toEqual([]);
-    expect(f.p.root.textContent).toContain(lang === "en" ? "needs the Hub administrator or a role with “Manage joining”" : "需要 Hub 管理員，或有「管理加入方式」權限的角色");
+    expect(f.p.root.textContent).toContain(lang === "en" ? "needs a Hub administrator or a role with “Manage joining”" : "需要 Hub 管理員，或有「管理加入方式」權限的角色");
     expect(f.p.root.querySelector(".hub-join-card")).toBeNull();
     expect(f.p.root.querySelector("#hubEnrolmentCodeSlot")).toBeNull();
   });

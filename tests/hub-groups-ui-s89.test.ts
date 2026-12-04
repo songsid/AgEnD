@@ -389,6 +389,16 @@ describe("discovery and gating", () => {
     expect(pg.root.querySelector(".hub-groups-state")).toBeTruthy();
     expect(f.calls.some(x => x[0] === "groupPolicy")).toBe(true);
   });
+  it.each([[true, true], [false, false]] as const)("S-296: the Administration page tells the allowed list whether This Hub offers Edit AD connection (offered=%s)", async (offered, named) => {
+    const base = fake({ resolveGroup: async () => ({ ok: true, reason: "unknown", failure: "certificate" }) });
+    const c = { ...base.c, ...(offered ? { directoryEditorV1: true, directorySettings: async () => ({ ok: false }) } : {}),
+      session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x", features: offered ? ["group-policy-v1", "directory-editor-v1"] : ["group-policy-v1"] }) };
+    const pg = await mountWith(c, h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } }), "http://127.0.0.1:19290/ui/hub/admin?view=allowed-list");
+    await until(() => pg.root.querySelector(".hub-step-form input"), 200);
+    const input = pg.root.querySelector(".hub-step-form input"); input.value = DN2; fire(input, "input"); await settle(4);
+    fire(pg.root.querySelector(".hub-step-form"), "submit"); await settle(20);
+    expect(text(pg.root.querySelector(".hub-groups-list [role=alert]")).includes("Edit AD connection")).toBe(named);
+  });
   it("the editor's address on a Hub without group permissions says so (the fleet's Settings link may arrive before the Hub is updated)", async () => {
     const base = fake();
     const c = { ...base.c, session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) };
