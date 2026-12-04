@@ -22,6 +22,7 @@ import { companyIdentityDigest } from "../src/hub/join/protocol.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
 import { setLocale, t } from "../src/locale.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { writeJoinPrivate } from "../src/hub/join/private.js";
 
 const homes: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); setLocale("en"); for (const p of homes.splice(0)) rmSync(p, { force: true, recursive: true }); });
@@ -143,6 +144,60 @@ describe("M-4142: a company join that is still connecting is not a failure", () 
       await fm.hubRuntime?.stop?.();
       w.controller.close();
     }
+  });
+});
+
+/** The hub items the real FleetManager's Needs you shows for these holds, in this home (S-288). */
+async function hubItems(dir: string, holds: unknown[]) {
+  setLocale("en");
+  const fm = new FleetManager(dir) as any;
+  fm.fleetConfig = { defaults: {}, instances: {} };
+  try {
+    await fm.hubRuntimeCreated();
+    fm.hubHolds = holds;
+    fm.startNeedsYou();
+    return fm.needsYouItems().filter((i: { type: string }) => i.type === "hub");
+  } finally {
+    await fm.stopNeedsYou();
+    await fm.hubRuntime?.stop?.();
+  }
+}
+const STATE = "hub-member/state.json";
+const rewriteState = (dir: string, edit: (s: Record<string, any>) => Record<string, any>) =>
+  writeJoinPrivate(dir, STATE, JSON.stringify(edit(JSON.parse(readFileSync(join(dir, STATE), "utf8")))), () => true);
+
+/** S-288 (Fable's #4790 review): each of these, while a join's journal is still durable, must show the item. */
+describe("M-4142: only the join's own marker makes it 'connecting'", () => {
+  it("a state.json with no companyJoin marker (a Fleet paired by code) is not connecting: its pairing hold shows", async () => {
+    const w = await world(), first = await w.start(); w.ready();
+    void w.toAck(first.operationId);
+    await w.reached;
+    expect(readLocalJoin(w.directory, first.operationId).stage).toBe("durable");   // a live journal is still on disk
+    rewriteState(w.directory, ({ companyJoin: _gone, ...rest }) => rest);
+    expect(companyJoinConnecting(w.directory, w.now())).toBe(false);
+    expect(await hubItems(w.directory, [PAIRING])).toMatchObject([{ reason: "hub_member_unavailable", id: "hub-hold:member:hub-member-pairing:20" }]);
+    w.controller.close();
+  });
+
+  it.each(["profileDigest", "journalCommitId"])("a marker whose %s is not the journal's is not connecting", async (field) => {
+    const w = await world(), first = await w.start(); w.ready();
+    void w.toAck(first.operationId);
+    await w.reached;
+    expect(companyJoinConnecting(w.directory, w.now())).toBe(true);
+    rewriteState(w.directory, (st) => ({ ...st, companyJoin: { ...st.companyJoin, [field]: field === "profileDigest" ? "f".repeat(64) : randomUUID() } }));
+    expect(companyJoinConnecting(w.directory, w.now())).toBe(false);
+    expect(await hubItems(w.directory, [PAIRING])).toHaveLength(1);
+    w.controller.close();
+  });
+
+  it.each(["service-unavailable", "hub-provider-unavailable", "hub-incomplete"])("while a join connects, another member hold (%s) still shows", async (code) => {
+    const w = await world(), first = await w.start(); w.ready();
+    void w.toAck(first.operationId);
+    await w.reached;
+    expect(companyJoinConnecting(w.directory, w.now())).toBe(true);
+    expect(await hubItems(w.directory, [{ side: "member", code, detail: "raw", since: 30 }])).toMatchObject([{ id: `hub-hold:member:${code}:30`, reason: "hub_member_unavailable" }]);
+    expect(await hubItems(w.directory, [PAIRING])).toEqual([]);                    // the pairing hold alone is the join's
+    w.controller.close();
   });
 });
 
