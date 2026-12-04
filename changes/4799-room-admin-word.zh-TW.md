@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- Hub (zh-TW): the room manager role is called 「房間管理員」 everywhere — in room settings, member lists, messages and the Hub rooms guide — instead of a mix of 「房間管理」 and 「房間管理員」.
+- Hub：房間的管理角色現在一律稱為「房間管理員」，房間設定、成員清單、訊息和 Hub 房間說明都一致，不再出現兩種叫法。
