@@ -36,6 +36,9 @@ it.each([
   expect(c.searchAllowedPeople).toHaveBeenCalledWith("dana");
   expect(go(p)?.textContent).toBe(button);
   expect(p.root.querySelector(".hub-directory-check-person strong")?.textContent).toBe("Dana Example");
+  // Shown once: the pick clears the search (its field and its hits).
+  expect(p.root.querySelectorAll(".hub-group-hits li")).toHaveLength(0);
+  expect((p.root.querySelector("#hubDirectoryCheckPerson") as any).value).toBe("");
 });
 
 it.each([

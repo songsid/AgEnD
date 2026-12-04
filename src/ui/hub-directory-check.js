@@ -41,8 +41,9 @@ const refusal = (r) => r?.status === 401 || r?.status === 403 ? td("denied") : r
 /** The card. `client.checkPersonWithDirectory(person)` takes "realm/objectId"; people come from the admin people search. */
 export function HubDirectoryCheckCard({ client }) {
   const [picked, setPicked] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const [searchKey, setSearchKey] = useState(0);   // a pick clears the search: the person is shown once, below
   const epoch = useRef(0);
-  const pick = (row) => { if (!row?.person) return; epoch.current++; setBusy(false); setPicked(row); setMsg(null); };
+  const pick = (row) => { if (!row?.person) return; epoch.current++; setBusy(false); setPicked(row); setMsg(null); setSearchKey((n) => n + 1); };
   const check = async () => {
     if (!picked || busy) return;
     const mine = ++epoch.current, who = nameOf(picked);
@@ -56,9 +57,10 @@ export function HubDirectoryCheckCard({ client }) {
   };
   return html`<section class="card hub-directory-check" id="hub-admin-directory-check"><h3>${td("title")}</h3>
     <p class="note">${td("lead")}</p>
-    <${PeopleSearch} id="hubDirectoryCheckPerson" search=${(_kind, q) => client.searchAllowedPeople(q)} disabled=${busy} onPick=${pick} />
-    ${picked ? html`<div class="s-row hub-directory-check-person" data-picked="1"><span class="hub-row-text"><strong>${nameOf(picked)}</strong>
-        ${picked.login && picked.login !== nameOf(picked) ? html`<small class="note"><code>${picked.login}</code></small>` : null}</span>
+    <${PeopleSearch} key=${searchKey} id="hubDirectoryCheckPerson" search=${(_kind, q) => client.searchAllowedPeople(q)} disabled=${busy} onPick=${pick} />
+    ${/* Name above, button below: a long button never squeezes the name on a phone. */ ""}
+    ${picked ? html`<div class="hub-directory-check-person" data-picked="1"><p><strong>${nameOf(picked)}</strong>
+        ${picked.login && picked.login !== nameOf(picked) ? html` <small class="note"><code>${picked.login}</code></small>` : null}</p>
       <button type="button" class="btn btn-sm btn-primary hub-directory-check-go" disabled=${busy} onClick=${check}>${td(busy ? "checking" : "check")}</button></div>` : null}
     ${msg ? html`<p class=${msg.ok ? "note" : "err"} role=${msg.ok ? "status" : "alert"} data-result=${msg.ok ? (msg.eligible ? "eligible" : "not-eligible") : "error"}>${msg.text}</p>` : null}
   </section>`;
