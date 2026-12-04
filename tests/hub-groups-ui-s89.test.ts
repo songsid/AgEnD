@@ -187,7 +187,7 @@ describe("the welcome's projection: 我的 Fleet and the launcher's frame, shape
     const fresh = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: true, features }));
     await settle(10);
     const line = fresh.root.querySelector('[data-welcome="ready"]');
-    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a join code to invite members, or set up the room assistant → Open Administration", "/ui/hub/admin?view=manage"]);
+    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a join code to invite members → Open Administration", "/ui/hub/admin?view=people"]);
     fire(line.querySelector("button"), "click"); await settle(5);
     expect([fresh.root.querySelector('[data-welcome="ready"]'), g.localStorage.getItem("agend_hub_ready_dismissed")]).toEqual([null, "1"]);
     const person = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: false, features }));
@@ -355,7 +355,8 @@ describe("discovery and gating", () => {
     } finally { release(); await settle(10); }
   });
 
-  it("Administration shows the Group permissions entry only with the session's mark and a client that has the calls", async () => {
+  // S-297: the entry card is gone; Group permissions is Administration's Permissions tab, drawn on the same conditions.
+  it("Administration shows the Permissions tab only with the session's mark and a client that has the calls", async () => {
     for (const [mark, clientHas, shown] of [[true, true, true], [false, true, false], [true, false, false]] as const) {
       const base = fake();
       const c = { ...base.c, ...(clientHas ? {} : { groupPolicyV1: undefined }),
@@ -363,7 +364,8 @@ describe("discovery and gating", () => {
       const pg = await mountWith(c, h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } }), "http://127.0.0.1:19290/ui/hub/admin");
       await until(() => pg.root.querySelector(".hub-admin"), 200);
       await settle(40);
-      expect(!!pg.root.querySelector('[data-entry="group-permissions"]'), `${mark}/${clientHas}`).toBe(shown);
+      expect(!!pg.root.querySelector('[data-entry="group-permissions"]'), `${mark}/${clientHas} no entry card`).toBe(false);
+      expect(!!pg.root.querySelector('.hub-admin-tab[href="/ui/hub/admin?view=permissions"]'), `${mark}/${clientHas}`).toBe(shown);
       await pg.unmount(); mounted.splice(mounted.indexOf(pg), 1); pg.restore(); client.setHubClient(null); panel.resetHubSession();
     }
   });

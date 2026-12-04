@@ -154,7 +154,7 @@ it("lets the owner turn off a saved Answer only choice if the one-folder check l
 it.each(["en","zh-TW"])("gives a disabled Hub administrator a direct card link (%s)",async language=>{
  const data:any={...view(),enabled:false,computer:null};
  const admin=await fixture(language,data,{}, {isAdmin:true});
- const link=admin.p.root.querySelector("a");expect(link?.getAttribute("href")).toBe("/ui/hub/admin?view=manage&section=personal-agents");
+ const link=admin.p.root.querySelector("a");expect(link?.getAttribute("href")).toBe("/ui/hub/admin?view=features&section=personal-agents");   // S-297: the card lives on Features (and is brought into view)
  expect(link?.textContent).toBe(language==="en"?"Open the setting":"前往設定");
  expect(admin.client.personalEnrollment).not.toHaveBeenCalled();
  });

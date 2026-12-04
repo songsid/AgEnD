@@ -1,5 +1,5 @@
 /**
- * M-3975: Administration → People search (hub-people-index.js): the switch, the status line (off, refreshing, ready,
+ * M-3975: Administration → People and Fleets → People search (hub-people-index.js): the switch, the status line (off, refreshing, ready,
  * failed with the list kept), Refresh now, and nothing drawn when the Hub can't say (en and zh-TW); and the pickers'
  * shared search rule (hub-people-query.js).
  */

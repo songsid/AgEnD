@@ -38,7 +38,7 @@ async function mount(c: any, props: any, part = "MyFleetsCard") {
 describe("the welcome after U2", () => {
   it("A-L9: an administrator with no Fleet on the Hub — the launcher's 'Hub ready' line to Administration, never the pairing-code line", async () => {
     const frame = await mount(fake(), { admin: true, features: ["group-policy-v1", "company-join-v1"] }, "ChatLauncherFrame");
-    expect(frame.root.querySelector("[data-welcome='ready'] a").getAttribute("href")).toBe("/ui/hub/admin?view=manage");
+    expect(frame.root.querySelector("[data-welcome='ready'] a").getAttribute("href")).toBe("/ui/hub/admin?view=people");
     const card = await mount(fake(), { admin: true, features: ["group-policy-v1", "company-join-v1"] });
     expect(card.root.textContent).not.toMatch(MANUAL);
   });

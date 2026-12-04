@@ -55,11 +55,14 @@ export function GroupPermissionsCard() {
     <div class="hub-groups-actions"><a class="btn btn-primary" href="/ui/hub/admin?view=groups" onClick=${go}>${hg("entryOpen")}</a></div></section>`;
 }
 
-export function HubGroupPolicyPage({roleShortcut=false,directory=false}={}) {
-  const title=hg(roleShortcut?"allowedListTitle":"title");
+export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=true}={}) {
+  // S-297 (Lumen): under Administration's Permissions tab (ownTitle false) the page is "Allowed list" in both role modes,
+  // and the tab bar is the way back, so it draws no crumb of its own.
+  const title=hg(roleShortcut||!ownTitle?"allowedListTitle":"title");
   const c = hubClient();
   const teamSummaries = useAllowedTeams(c);
-  useEffect(() => { setTitle(title); }, [title]);           // the tab names this page (Argon #17)
+  // The tab names this page (Argon #17); under Administration's tabs (S-297) the page title stays "Administration".
+  useEffect(() => { if (ownTitle) setTitle(title); }, [title, ownTitle]);
   const [view, setView] = useState(null), [error, setError] = useState(""), [msg, setMsg] = useState(null);
   const [state, setState] = useState("never-enabled"), [groups, setGroups] = useState([]);
   const [dn, setDn] = useState(""), [adding, setAdding] = useState(false), [addError, setAddError] = useState("");
@@ -151,7 +154,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false}={}) {
   };
   // Back to Administration first, as a sub-page's crumb (My shared agents → an agent draws it the same way), then the page's
   // head (Argon #14: the link sat below the head, a raw "←").
-  const head = html`<a class="hub-crumb" href="/ui/hub/admin" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin"); }}><${Icon} name="back" size=${14} />${hg("back")}</a>
+  const head = html`${ownTitle ? html`<a class="hub-crumb" href="/ui/hub/admin" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin"); }}><${Icon} name="back" size=${14} />${hg("back")}</a>` : null}
     <${PageHead} title=${title} scope=${hg("experimental")} lead=${hg("lead")} />`;
   if (error) return html`<div class="col hub-owner hub-groups">${head}<div class="s-section-layout">${error === READ_BUSY
     ? html`<p class="note" role="status" data-groups="busy">${hr("busy")}</p>`

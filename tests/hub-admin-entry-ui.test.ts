@@ -26,7 +26,9 @@ describe("Administration leads with existing group and individual connection con
 // copied by a button; individual invitations stay, folded. Opening the page still writes nothing.
  it.each(["en","zh-TW"])("one leading card with three steps, individual invitations folded; manual pairing under Advanced (%s)",async lang=>{
   const f=await fixture({lang});await until(()=>f.p.root.querySelector(".hub-join-card"));
-  const first=f.p.root.querySelector(".hub-admin .s-section-layout").firstElementChild;expect(first.getAttribute("data-entry")).toBe("let-colleagues-join");
+  // S-297: People and Fleets opens with who can sign in (read-only), then this card.
+  const layout=f.p.root.querySelector(".hub-admin .s-section-layout");expect(layout.firstElementChild.getAttribute("data-who-signs-in")).toBe("1");
+  const first=layout.children[1];expect(first.getAttribute("data-entry")).toBe("let-colleagues-join");
   expect(first.querySelector("h3").textContent).toBe(lang==="en"?"Let members connect Fleets":"讓成員連接 Fleet");
   expect([...first.querySelectorAll("li[data-step]")].map((li:any)=>li.getAttribute("data-step"))).toEqual(["1","2","3"]);
   expect(first.querySelector("details.hub-admin-individual")).toBeTruthy();expect(first.querySelector("details.hub-admin-individual").open).toBeFalsy();
@@ -65,8 +67,8 @@ describe("Administration leads with existing group and individual connection con
   expect(f.p.root.querySelector(".hub-join-advanced")).toBeNull();
   await f.p.unmount();resolve({ok:true,status:200,json:async()=>({ok:true,enabled:true,revision:4,companyLink:link})});await settle(15);expect(f.copy).not.toHaveBeenCalled();
  });
- it("missing company feature retains the earlier group/manual entry and performs no company read",async()=>{
-  const f=await fixture({marked:false});await until(()=>f.p.root.querySelector(".hub-groups-entry"));expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();expect(f.p.root.querySelector("details.hub-admin-manual")).toBeNull();expect(f.calls).toEqual([]);
+ it("missing company feature: the manual entry, no company read; Group permissions is its own tab now, not a card here (S-297)",async()=>{
+  const f=await fixture({marked:false});await until(()=>f.p.root.querySelector(".hub-admin .s-section-layout"));expect(f.p.root.querySelector(".hub-groups-entry")).toBeNull();expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();expect(f.p.root.querySelector("details.hub-admin-manual")).toBeNull();expect(f.calls).toEqual([]);
  });
  it.each(["en","zh-TW"])("A-L12: the fleet list — each row titled by its label, the owner below; active first; revoked folded with their count (%s)",async lang=>{
   const own=(name:string,login:string)=>({realm:"example",objectId:login,name,login});
@@ -74,11 +76,11 @@ describe("Administration leads with existing group and individual connection con
     {id:"s1",status:"suspended",label:null,owner:own("Dave","dave")},{id:"r2",status:"revoked",label:"older-box",owner:own("Bob","bob")}];
   const f=await fixture({lang,fleets});await until(()=>f.p.root.querySelector(".hub-fleet-list"));
   const list=f.p.root.querySelector(".hub-fleet-list");
-  expect(list.querySelector("h3").textContent).toBe(lang==="en"?"Connected fleets · 2":"已連接的 Fleet · 2");
+  expect(list.querySelector("h3").textContent).toBe(lang==="en"?"Connected Fleets · 2":"已連接的 Fleet · 2");
   const folded0=list.querySelector("details.hub-fleets-revoked"),inFold=new Set([...folded0.querySelectorAll("[data-fleet]")]);
   const shown=[...list.querySelectorAll("[data-fleet]")].filter((r:any)=>!inFold.has(r)).map((r:any)=>r.getAttribute("data-fleet"));expect(shown).toEqual(["a1","s1"]);
   const first=list.querySelector('[data-fleet="a1"]');expect(first.querySelector("strong").textContent).toBe("build-box");expect(first.querySelector("small").textContent).toBe("Carol · carol");
-  expect(list.querySelector('[data-fleet="s1"] strong').textContent).toBe(lang==="en"?"Dave's fleet":"Dave 的 Fleet");   // no label (older row): the owner's
+  expect(list.querySelector('[data-fleet="s1"] strong').textContent).toBe(lang==="en"?"Dave's Fleet":"Dave 的 Fleet");   // no label (older row): the owner's
   const folded=list.querySelector("details.hub-fleets-revoked");expect(folded.open).toBeFalsy();expect(folded.querySelector("summary").textContent).toBe(lang==="en"?"Revoked (2)":"已撤銷（2）");
   expect([...folded.querySelectorAll("[data-fleet]")].map((r:any)=>r.getAttribute("data-fleet"))).toEqual(["r1","r2"]);
  });

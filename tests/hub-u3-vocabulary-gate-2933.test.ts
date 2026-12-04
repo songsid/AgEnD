@@ -99,7 +99,7 @@ describe("U3: one vocabulary across the Hub and Fleet Hub strings (A-L14)", () =
     expect(offences(s("en", "My exposures"))).toEqual(["exposures"]);
     expect(offences(s("en", "Use your organisation account."))).toEqual(["organisation"]);
     expect(offences(s("en", "Contact your Hub admin."))).toEqual(["Hub admin"]);
-    expect(offences(s("en", "Pair a fleet"))).toEqual(["pair"]);
+    expect(offences(s("en", "Pair a Fleet"))).toEqual(["pair"]);
     expect(offences(s("en", "One-time pairing code"))).toEqual(["One-time pairing code"]);
     // …and lets through what the table keeps
     expect(offences(s("zh-TW", "請輸入配對碼。暫時離線會自動重新連線。目錄連線失敗。公開連結上沒有。"))).toEqual([]);

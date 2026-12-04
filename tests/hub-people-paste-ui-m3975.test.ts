@@ -68,7 +68,7 @@ it("picking the partial and one of several counts them; Add sends only the picke
 it("says People search is off", async () => {
   const off = await mount("en", { resolve: vi.fn(async () => ({ resolved: null, reason: "people-search-off" })) });
   await click(off.p, "button.hub-paste-open"); await type(off.p, "xming"); await click(off.p, "button.hub-paste-find");
-  expect(off.p.root.querySelector(".hub-paste-off")?.textContent).toBe("Pasting a list needs People search. An administrator can turn it on in Administration → People search.");
+  expect(off.p.root.querySelector(".hub-paste-off")?.textContent).toBe("Pasting a list needs People search. An administrator can turn it on in Administration → People and Fleets → People search.");
   expect(off.p.root.querySelector("textarea.hub-paste-text")).toBeNull();                       // no dead-end box
   expect((off.p.root.querySelector("button.hub-paste-open") as any).disabled).toBe(true);
 });

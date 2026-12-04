@@ -24,7 +24,7 @@ it.each(["en","zh-TW"])("opens built-in role details, keeps all13 permissions re
  const permissionTab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith(lang==="en"?"Permissions":"權限"));fire(permissionTab!,"click");await settle(10);
  expect(p.root.querySelectorAll(".hub-role-permission-mark")).toHaveLength(11);expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
  expect(p.root.textContent).toContain(lang==="en"?"Not available yet (2)":"尚未開放（2）");expect(button(p.root,lang==="en"?"Edit permissions":"編輯權限")).toBeUndefined();
- expect(p.root.textContent).toContain(lang==="en"?"Creating rooms is granted separately":"開房間權限另外授予");
+ expect(p.root.textContent).toContain(lang==="en"?"Creating rooms is set under Features → Rooms.":"開房間另外在「功能 → 房間」設定。");
 });
 it("keeps the three-step custom edit local and saves only its checked policy/digest",async()=>{
  const {p,client}=await mount(),form=await newRole(p);const description=form.querySelector('input[maxlength="500"]')!;description.value="Help colleagues";fire(description,"input");

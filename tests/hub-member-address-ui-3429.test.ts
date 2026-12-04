@@ -45,7 +45,7 @@ async function fixture(opts: { language?: string; read?: Answer; prepare?: (b: a
 describe("#3429 Settings → Hub → Fleet connection address", () => {
   it.each([
     ["en", "Fleet connection address", "Change connection address", "Confirm change", "Fleets that move (2)", "Fleets online now follow on their own", "Done. All 2 Fleets followed to the new address."],
-    ["zh-TW", "Fleet 連接位址", "變更連接位址", "確認變更", "會移動的 Fleet（2）", "目前在線上的 Fleet 會自動跟著移動", "完成。全部 2 個 Fleet 都已跟著移動到新位址。"],
+    ["zh-TW", "Fleet 連接位址", "變更連接位址", "確認變更", "會移動的 Fleet（2）", "目前在線上的 Fleet 會自動跟著移動", "完成。全部 2 台 Fleet 都已跟著移動到新位址。"],
   ])("%s: shows the address and how many Fleets; Check lists those that move; Confirm says who followed", async (language, title, change, confirm, moving, effect, done) => {
     const f = await fixture({ language });
     expect(f.q("summary").textContent).toContain(title);
@@ -72,7 +72,7 @@ describe("#3429 Settings → Hub → Fleet connection address", () => {
   });
   it.each([
     ["en", "Connected Fleets (2)", "The address Fleets use doesn't change", "Done. The address Fleets use didn't change; all 2 keep their connection."],
-    ["zh-TW", "已連接的 Fleet（2）", "Fleet 使用的位址不變", "完成。Fleet 使用的位址沒有變更，全部 2 個 Fleet 都保留連接。"],
+    ["zh-TW", "已連接的 Fleet（2）", "Fleet 使用的位址不變", "完成。Fleet 使用的位址沒有變更，全部 2 台 Fleet 都保留連接。"],
   ])("%s: a listener-only edit says the Fleets keep their connection (not that they move)", async (language, list, effect, done) => {
     const f = await fixture({ language,
       prepare: b => ({ body: { ok: true, ref: "r".repeat(32), expiresAt: Date.now() + 300_000, summary: { field: "member-address", from: NOW.origin, to: NOW.origin, listen: b.listen, fleetsRejoin: false, fleets: FLEETS } } }),

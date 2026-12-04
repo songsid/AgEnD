@@ -35,7 +35,7 @@ For signing in to a person's *own* dashboard (`/web`, codes, the authenticator a
 | room creators, room administration, Hub assistant | [Rooms and the Hub assistant](#rooms-and-the-hub-assistant) |
 | Chat with agents / Share agents / Connect a Fleet by AD group / team / person, Paused | [Group permissions](#group-permissions) |
 | Room assistant, backend/account, cap, idle stop, answer counts | [Room assistant administration](#room-assistant-administration) |
-| Connected fleets, Revoke, Individual invitations, pairing code, Notices | [Administration](#administration) |
+| Connected Fleets, Revoke, Individual invitations, pairing code, Notices | [Administration](#administration) |
 | AgEnD version of a Fleet, Needs update (需要更新), Too old for rooms, Version unknown, "Your Fleet runs an older AgEnD" | [Fleet versions](#fleet-versions) |
 | `hub`, `hub_member` in fleet.yaml | [Config keys](#config-keys) |
 | how many, how long | [Limits](#limits) |
@@ -134,7 +134,7 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   again later." → the Hub cannot reach the organization directory; nothing the user typed is wrong.
 - When the page was opened from a Fleet that is connecting, the button reads **Sign in and connect Fleet**: that one
   press signs in and approves the connection.
-- **How long a sign-in lasts** is the administrator's choice (Administration → **How long a sign-in lasts** / 登入多久有效). By default a
+- **How long a sign-in lasts** is the administrator's choice (Administration → **This Hub** → **How long a sign-in lasts** / 管理 → 這個 Hub → 登入多久有效). By default a
   sign-in ends 8 hours after signing in, or after 1 hour with no Hub page open. An open Hub page, even in a
   background tab, counts as using the Hub, so only closing every Hub page starts the idle clock. When it ends, the page
   asks the person to sign in again.
@@ -145,11 +145,11 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   (group permissions, group roles, sharing with an AD group, AI-app group rules) is kept the same way: someone removed
   from a group keeps that group's access for up to 12 hours (13 at most), unless an administrator uses **Check with
   directory now**, which applies at once; someone added gets it at the next check.
-- **People search** (人員搜尋) is the administrator's switch in Administration, off by default. When it is on
+- **People search** (人員搜尋) is the administrator's switch in Administration → **People and Fleets** (成員與 Fleet), off by default. When it is on
   (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
   roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
   shown in results), so a surname alone works
-  (one Chinese character is enough; Latin text needs two). The Hub keeps a search index, a snapshot of eligible people: the direct
+  (one Chinese character is enough; Latin text needs two). The Hub keeps a search list, a snapshot of eligible people: the direct
   members of the AD groups the Hub allows, or, while it names no group and was never turned on, everyone in the
   directory's user filter, plus people the Hub already lists. Only names, accounts, emails, departments and directory IDs
   are kept,
@@ -182,7 +182,7 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
 
 ### Email notifications
 
-A Hub administrator can turn on **Administration → Email** (管理 → 電子郵件). It starts off.
+A Hub administrator can turn on email under **Administration → This Hub** (管理 → 這個 Hub), card **Email** (電子郵件). It starts off.
 Enter the SMTP server, port, connection security, sender address, and a username and password if the relay
 requires them. **STARTTLS if offered** (支援時使用 STARTTLS（預設）) is the default. Sending a username and password
 requires a secure connection. Save the settings and use **Send test email** (寄送測試郵件) to check delivery
@@ -402,7 +402,7 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   During a private Hub turn, channel replies, reactions, edits and progress/notices stay out of the room. Answer with
   `report_result` to `agend-hub`, using that question's correlation. Normal room replies resume only with a new room
   person's input after the private turn has ended and the agent is idle. A Fleet with nothing to share reads
-  "This fleet has no agents to share yet."
+  "This Fleet has no agents to share yet."
 - "Shared under the older restricted mode. Hub questions are refused until you share this agent again." → **Share
   again**.
 - On the Hub, under **My agents**, an owner can **Pause sharing** (暫停分享) and **Resume sharing** (繼續分享). Pause hides the agent from new-chat choices and refuses new questions; existing authorized chats say **Sharing paused** and stay readable. Person and AD group grants, IDs and original expiry dates are kept. Expiry time keeps running: resume does not extend or resurrect an expired/revoked grant, and live AD membership and Hub group permissions still apply. Reconnecting the Fleet or restarting the Hub never resumes sharing.
@@ -478,7 +478,7 @@ last chat under **Agents**: your own chat with the Hub's AI, which can't read yo
 header menu (⋯) has **Room settings** (room managers) and **Leave room** (everyone; the last room manager is asked to make
 someone else a manager first). Once an **@All agents** question has answers, **Ask the room assistant to summarise**
 (請房間助理整理) under them sends "@Room assistant summarise the answers above". **New room**, **Invitations** and
-**Administration → Rooms** are in the sidebar, the list (on a phone, beside **New chat**) and Administration; on a
+**Administration → Features → Rooms** are in the sidebar, the list (on a phone, beside **New chat**) and Administration; on a
 phone, the back arrow in a room's header returns to the list.
 
 On a Hub with room purposes, a room manager can add an optional **Purpose** (200 characters) when creating the room or in **Room settings**. It appears below the room name, in the members panel and in room lists/search. Tap the header line to read the full text. Changing or clearing it adds a named room system message. Older Hubs keep the previous form. Compatible Fleets also receive the purpose, member counts and handoff guidance with an agent’s first full conversation window in a room. Later questions add only a short join/leave line when membership changed; unchanged rooms add nothing. The marker advances when the agent actually receives the question, and resets with its conversation. An @name in an accepted answer uses the same handoff limits as a room post.
@@ -486,7 +486,7 @@ On a Hub with room purposes, a room manager can add an optional **Purpose** (200
 - "You're asking as yourself: the owner sees that you asked. The agent answers within what its owner allows."
 - Everyone who asks one agent shares its one conversation, so it may remember what others asked. Don't send what other
   askers shouldn't see.
-- The marks on a question: **Waiting for the owner's fleet**, **At the owner's fleet**, **Answered**; or **Not
+- The marks on a question: **Waiting for the owner's Fleet**, **At the owner's fleet**, **Answered**; or **Not
   answered** / **Outcome unknown**. "An answer can take a few minutes."
 - "No agents have been shared with you yet. An agent's owner has to give you access." → ask the owner to allow you.
 
@@ -623,7 +623,7 @@ after an upgrade. Do not offer an assistant when the Hub has no enabled assistan
 ## Teams
 
 These controls appear only when the Hub offers Teams. The Hub administrator opens **Administration → Teams**
-(管理 → 團隊), between Let members connect Fleets and Rooms. **Who can create teams** defaults to **Hub administrators only**.
+(管理 → 團隊), the tab after People and Fleets. **Who can create teams** defaults to **Hub administrators only**.
 Administrators may also select named organization members and AD groups; they retain their own creation permission.
 **New team** needs a name; the creator becomes its first lead. **Department (optional)** is a label, never an implicit roster.
 
@@ -678,7 +678,7 @@ approval or a join code.
 
 ## Roles and permissions
 
-On a Hub that offers **Administration → Roles and permissions** (角色與權限), use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
+On a Hub that offers roles, open **Administration → Permissions** (管理 → 權限) and use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
 
 - **Roles** lists built-in Administrator, Manager and Member (Fleet defaults 8, 2 and 1), role purposes and assigned counts. Open a role for its **People / Permissions** pages. Manager/Member names and purposes can be customized; the Administrator definition is fixed.
 - **Create new role** has three steps: **Role info → Permissions → Review**. You can start from Member, Manager or an existing custom role. Nine permissions can be chosen. `hub.admin` is read-only on Administrator; the two approval permissions are not available. Team roster/usage choices are saved but take effect only when team views open.
@@ -696,8 +696,8 @@ The first question carries the recent room window; later questions carry only me
 
 ## Room assistant administration
 
-On a Hub that offers the room-assistant pilot, a Hub administrator opens **Administration → Room assistant**
-(房間助理). An older Hub or cached client without this capability leaves these cards out.
+On a Hub that offers the room-assistant pilot, a Hub administrator opens **Administration → Features → Room assistant**
+(管理 → 功能 → 房間助理). An older Hub or cached client without this capability leaves these cards out.
 
 - **Enable the room assistant** (啟用房間助理), **Backend**, **Account**: the pilot offers only a qualified tools-off
   Claude backend and existing accounts on the Hub computer. Sign in there under AgEnD Settings first; a member
@@ -760,7 +760,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
   or seven calendar days in the viewer’s time zone. Each agent asked counts once (including each @All target). It shows
   counts only, never questions, answers, room names or per-person activity. Answer times need five measured answers;
   older answers with no recorded time are excluded. Hub-assistant activity stays in the room message split.
-- **Connected fleets** lists each Fleet by its name with its owner under it. A row's menu has **Revoke…**: "It
+- **Connected Fleets** lists each Fleet by its name with its owner under it. A row's menu has **Revoke…**: "It
   disconnects and everything it shares is withdrawn." Revoked Fleets fold under **Revoked (*n*)**.
   A revoked Fleet's old publications stay hidden even if it reconnects as a new Fleet. Reconnecting does not restore those shares; other active agents and their chats remain available.
 - **Individual invitations** (個別邀請): **Organization sign-in name** → **Create invitation** → **Copy invitation**. It lets
@@ -782,23 +782,27 @@ are separate UI work; do not claim those screens or a remote-update switch from 
     than it, counted from when they signed in. The time without use applies to everyone at once.
   - An open Hub page counts as using it, so the second limit applies only when no Hub page is open.
   - Saving is recorded in the audit log.
-- **Check a person with the directory** (向組織目錄確認人員, Manage): for someone who left or was disabled in the
+- **Check a person with the directory** (向組織目錄確認人員, People and Fleets): for someone who left or was disabled in the
   directory today. Find them by name or account among the people who have used the Hub (including someone already
   disabled or removed), then **Check with directory now** (立即向組織目錄確認). The answer shows on the card: "*name* can
   still use the Hub." (「*name* 仍可使用 Hub。」) or "*name* can no longer use the Hub and has been signed out."
   (「*name* 已不能使用 Hub，已將其登出。」). Administrators only; each check is in the audit log.
-- **Tabs** (M-3162): Administration opens on **Overview** (總覽) where the Hub serves it. The tabs are **Overview**,
-  **Manage** (管理項目, everything above on one page), **Teams**, **Groups** and **This Hub** (這個 Hub); a tab whose
-  feature is off isn't shown. Overview has **Today** / **7 days**, refreshes every minute, and its line under the
+- **Tabs**: Administration opens on **Overview** (總覽) where the Hub serves it. The six tabs are **Overview**,
+  **People and Fleets** (成員與 Fleet: who can sign in, Let members connect Fleets with join codes and invitations, checking a
+  person, People search, the recommended version, Connected Fleets and manual pairing), **Teams** (團隊), **Permissions**
+  (權限: roles where they are on, otherwise the allowed list), **Features** (功能: Rooms, Room assistant, Personal agents,
+  AI apps) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
+  to show isn't shown. Older addresses (`?view=manage`, `groups`, `roles`, `allowed-list`, `email`) open the tab that now
+  holds that card. The page title is **Administration** (管理) on every tab. Overview has **Today** / **7 days**, refreshes every minute, and its line under the
   range says it shows counts only. On a Hub nobody has signed in to yet it shows **Let members connect Fleets** instead of numbers.
-  **See Connected Fleets** opens Manage at that card.
+  **See Connected Fleets** opens People and Fleets at that card.
 
 ## Fleet versions
 
 Newer Hub features (rooms, agent posts) need a Fleet that is new enough. The Hub shows who is behind; it does not update
 a Fleet itself (yet).
 
-- **Administration → Connected fleets** shows, per Fleet, its **AgEnD version** (AgEnD 版本; "Unknown" / 不明 for a
+- **Administration → Connected Fleets** shows, per Fleet, its **AgEnD version** (AgEnD 版本; "Unknown" / 不明 for a
   Fleet too old to report it), **Last connected** (上次連接: "Now" / 目前已連接 with a green dot, a relative time, or
   "Never" / 從未連接) and one state tag. A line above the list counts them — "*n* of *m* Fleets need an update." — and
   the **Needs update** (需要更新) chip shows only those.
@@ -818,7 +822,7 @@ a Fleet itself (yet).
   it comes back next time while still true.
 - **In a room**, an agent whose Fleet is too old reads "Needs an AgEnD update · ask *owner*" (「需要更新 AgEnD · 請通知
   *owner*」), so people know whom to tell.
-- **Recommended AgEnD version** (建議的 AgEnD 版本), the card above Connected fleets: **Same as this Hub** (it follows
+- **Recommended AgEnD version** (建議的 AgEnD 版本), the card above Connected Fleets: **Same as this Hub** (it follows
   the Hub as the Hub is updated), **A specific version** (checked on npm first: "Version *x* was not found on npm."),
   or **No recommendation** (the state before anyone sets it). Before **Save** applies it, the card says what it does:
   "*n* Fleets will be asked to update." A Fleet that is behind is told; its row then reads "Owner notified · *when*",
@@ -876,10 +880,10 @@ Say plainly that these are not in the product yet:
 
 ## Personal-agent questions (preview)
 
-- On a Hub that offers it, an administrator opens **Administration → Manage → Personal agents**, turns it on, and
+- On a Hub that offers it, an administrator opens **Administration → Features → Personal agents**, turns it on, and
   selects the people or teams allowed to add one. It starts off. All Hub administrators can add one while it is on.
-- If personal agents are off, an administrator uses **Open the setting** / **前往設定** to open the exact
-  **Administration → Manage → Personal agents** card. Other members ask their Hub administrator.
+- If personal agents are off, an administrator uses **Open the setting** / **前往設定** to open
+  **Administration → Features**, where the Personal agents card is. Other members ask their Hub administrator.
   If enabled but the person is not allowed to add one, the administrator must allow that person or team.
 - Open **My agents → Personal agent** / **我的 Agent → 個人 Agent**. The setup stepper expands only the
   current step; earlier steps become a ticked title and later ones stay as titles:
@@ -952,7 +956,7 @@ Say plainly that these are not in the product yet:
   permissions on, no group gives you **Share agents**. This is expected after joining by code alone; ask the Hub
   administrator.
 - **Nothing to ask in New chat.** If a team already has an agent shared with it, a newly added member can see it on the next refresh of the open New chat list (within about 30 seconds). If the page says your group permissions lack **Chat with agents**, ask your Hub administrator about that permission. Otherwise ask the agent owner to check who they shared it with.
-- **A question stays at "Waiting for the owner's fleet".** It has not reached the owner's Fleet yet; ask the owner
+- **A question stays at "Waiting for the owner's Fleet".** It has not reached the owner's Fleet yet; ask the owner
   whether their AgEnD is running and connected.
 - **The Set up a Hub card has no button.** Only this computer's own sign-in can set up a Hub: run `agend web` on the
   computer running AgEnD.

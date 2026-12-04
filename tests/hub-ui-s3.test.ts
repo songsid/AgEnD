@@ -3,7 +3,7 @@
  * - the stub client's projections: connect checks (UX only), pending with both confirmations, paired with separate
  *   member/web origins, key changed (both fingerprints, labelled), held (a code), at least 128 comparison bits, exposures
  *   against a revision (a stale tab conflicts), withdraw/disconnect saying whether the Hub confirmed;
- * - the shell: no mark — nothing new drawn or loaded; a member page — "My fleet ↔ Hub" only once paired, opening the
+ * - the shell: no mark — nothing new drawn or loaded; a member page — "My Fleet ↔ Hub" only once paired, opening the
  *   approved web origin in a new tab (no opener); a Hub workspace — "AgEnD Hub · <name>", Ask / My exposures /
  *   Administration and no fleet list;
  * - Settings → Connect to a Hub through each state; the Hub's placeholder pages; en and zh-TW.
@@ -116,7 +116,7 @@ describe("the shell", () => {
     await until(() => pg.root.querySelector(".hub-switch"));
     const link = pg.root.querySelector(".hub-switch a") as any;
     expect([pg.root.querySelector(".hub-switch .is-current")!.textContent, link.textContent, link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")])
-      .toEqual(["My fleet", "Team Hub", "https://hub.example.test", "_blank", "noopener noreferrer"]);
+      .toEqual(["My Fleet", "Team Hub", "https://hub.example.test", "_blank", "noopener noreferrer"]);
     c.control.keyChanged();
     await until(() => !pg.root.querySelector(".hub-switch"));
     expect(pg.root.querySelector(".hub-switch")).toBeNull();
@@ -238,7 +238,7 @@ describe("Settings → Connect to a Hub", () => {
     expect([...pg.root.querySelectorAll(".hub-fp-label")].map((l: any) => l.textContent)).toEqual(["Approved key", "Key the Hub presents now"]);
     expect(pg.root.querySelector(".hub-key-changed a")).toBeNull();
     c.control.hold("unsaved"); await until(() => pg.root.querySelector(".hub-held"));
-    expect(pg.root.querySelector(".hub-held p")!.textContent).toBe("This fleet couldn't save its Hub settings. Nothing connects until they can be saved.");
+    expect(pg.root.querySelector(".hub-held p")!.textContent).toBe("This Fleet couldn't save its Hub settings. Nothing connects until they can be saved.");
   });
   it("zh-TW", async () => {
     stub();

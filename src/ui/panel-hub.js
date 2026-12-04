@@ -72,10 +72,15 @@ register("hubAccess", {
 });
 const ha = key => t(`hubAccess.${key}`);
 // Kept with the fresh renderer: retained owner dictionaries do not know this label.
-// M-3162: Administration's tabs (Lumen's names: "Manage" holds today's long page; "This Hub" its name already).
+// M-3162: Administration's tabs. S-297 (S-293 §3): six tabs, each answering one question — Overview, People and Fleets,
+// Teams, Permissions, Features, This Hub; "Manage" is gone (its cards went to the tab that owns them).
 register("hubAdminTabs", {
-  en: { label: "Administration", overview: "Overview", manage: "Manage", teams: "Teams", groups: "Groups", roles: "Roles and permissions",allowedList:"Allowed list", thisHub: "This Hub" },
-  "zh-TW": { label: "管理", overview: "總覽", manage: "管理項目", teams: "團隊", groups: "群組", roles: "角色與權限",allowedList:"允許清單", thisHub: "這個 Hub" },
+  en: { label: "Administration", overview: "Overview", manage: "Manage", people: "People and Fleets", permissions: "Permissions", features: "Features", teams: "Teams", groups: "Groups", roles: "Roles and permissions",allowedList:"Allowed list", thisHub: "This Hub",
+    featuresLead: "Each feature’s switch, and who can use it. You cannot read anyone’s chats here.",
+    signInTitle: "Who can sign in", signInBody: "Everyone in the directory connection’s range can sign in with their organization account. Connecting a Fleet is set separately below.", signInEdit: "Edit AD connection" },
+  "zh-TW": { label: "管理", overview: "總覽", manage: "管理項目", people: "成員與 Fleet", permissions: "權限", features: "功能", teams: "團隊", groups: "群組", roles: "角色與權限",allowedList:"允許清單", thisHub: "這個 Hub",
+    featuresLead: "每個功能的開關，以及誰可以用。這裡看不到任何人的對話。",
+    signInTitle: "誰可以登入", signInBody: "目錄連線範圍內的組織帳號都可以登入。連接 Fleet 另外在下面設定。", signInEdit: "編輯 AD 連線" },
 });
 const hat = (key) => t(`hubAdminTabs.${key}`);
 register("hubGrantStatus", {
@@ -229,9 +234,9 @@ export function HubPanel({ route }) {
     return stop;
   }, [s && s.login]);
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
-  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? view === "teams" ? ht("title") : view==="allowed-list"?hat("allowedList") : (view==="roles"||view==="groups"&&rolesOn(s,hubClient()))?hat("roles"):hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
+  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
     : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
-  useEffect(() => { if (companyPage || !(tab === "ask" && roomParam()) && !(tab === "admin" && (view === "groups"&&!rolesOn(s,hubClient())||view==="allowed-list"))) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
+  useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
     : html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><${Skeleton} variant="rows" lines=${4} /></div>`
     : html`<${Skeleton} variant="rows" lines=${4} />`;
@@ -1451,12 +1456,16 @@ function LegacyAllowDialog({ x, act, onClose }) {
 
 // ── Administration ──
 /**
- * M-3162 (Lumen): Administration's tabs — Overview (the counts dashboard, the default where this Hub serves it), Manage
- * (today's long page, unchanged), Teams, Groups and This Hub (with its directory page); a tab whose feature is off is not
- * drawn. The tab is the address's ?view=, so a reload or a shared link lands on it. On a phone the row scrolls sideways.
+ * M-3162 (Lumen): Administration's tabs; S-297 (S-293 §3, §6): Overview (the counts dashboard, the default where this Hub
+ * serves it), People and Fleets (who gets in and who connected), Teams, Permissions (roles, or the allowed list), Features
+ * (rooms, room assistant, personal agents, AI apps) and This Hub (name, AD connection, sign-in length, email); a tab with
+ * nothing to show is not drawn. The tab is the address's ?view=, so a reload or a shared link lands on it; the older
+ * views (manage, groups, roles, allowed-list, email) still land on the tab that now holds their card. On a phone the row
+ * scrolls sideways.
  */
 // S-296: "allowed-list" opens the allowed list in both modes (roles mode maps it to its own route below).
-const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", "allowed-list": "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub", email: "email" };
+const ADMIN_TAB_VIEWS = { overview: "overview", people: "people", manage: "people", teams: "teams", permissions: "permissions", groups: "permissions", "allowed-list": "permissions",
+  roles: "permissions", features: "features", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
@@ -1473,7 +1482,7 @@ function AdminTabs({ tabs, current }) {
     link.addEventListener("load", show, { once: true });
     return () => link.removeEventListener("load", show);
   }, [current]);
-  const label = { overview: hat("overview"), manage: hat("manage"), teams: hat("teams"), groups: hat("groups"), roles: hat("roles"), "this-hub": hat("thisHub"), email: he("title") };
+  const label = { overview: hat("overview"), people: hat("people"), teams: hat("teams"), permissions: hat("permissions"), features: hat("features"), "this-hub": hat("thisHub") };
   return html`<div class="hub-admin-tabs-wrap"><nav class="hub-admin-tabs" aria-label=${hat("label")} ref=${row}>
     ${tabs.map((k) => html`<a key=${k} href=${`/ui/hub/admin?view=${k}`} class=${`hub-admin-tab${k === current ? " active" : ""}`} aria-current=${k === current ? "page" : undefined}
       onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openAdminTab(k); }}>${label[k]}</a>`)}
@@ -1490,24 +1499,63 @@ function HubAdmin({ admin }) {
   const canRole = admin || s?.management?.some(p => ["roles.assign","audit.view"].includes(p));
   const canManage = admin || s?.management?.some(p => ["fleets.manage","join.manage"].includes(p));
   const overview = !overviewGone && s?.features?.includes("admin-dashboard-v1") && typeof hubClient()?.adminDashboard === "function";
-  const tabs = [admin && overview ? "overview" : null, canManage ? "manage" : null, admin && teams ? "teams" : null, roles && canRole ? "roles" : admin && groups ? "groups" : null, admin ? "this-hub" : null, admin && emailOffered(s) ? "email" : null].filter(Boolean);
+  const features = admin && (roomsLive() || assistantLive(s) || s?.features?.includes("personal-agents-v1") || s?.features?.includes("mcp-apps-v1"));
+  const tabs = [admin && overview ? "overview" : null, canManage ? "people" : null, admin && teams ? "teams" : null, (roles && canRole) || (admin && groups) ? "permissions" : null,
+    features ? "features" : null, admin ? "this-hub" : null].filter(Boolean);
   const view = adminView();
-  const selected = roles && ["groups","allowed-list"].includes(view) ? "roles" : ADMIN_TAB_VIEWS[view];
+  // Prism P2: the shipped Personal agents link (?view=manage&section=personal-agents, from older copies and bookmarks)
+  // opens Features, where that card now lives; a plain ?view=manage stays on People and Fleets.
+  const selected = view === "manage" && sectionParam() === "personal-agents" && features ? "features" : ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
   const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
   if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
-    props=${{ client: hubClient(), onOpen: openAdminTab, onGone: () => { setOverviewGone(true); openAdminTab("manage"); } }} /></div>`;
-  if (current === "email") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} key=${s.csrf}
-    load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} /></div></div>`;
-  if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyThisHub} directory=${directory} />${s?.features?.includes("mcp-apps-v1")?html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>`:null}</div></div>`}`;
-  if(current==="roles"&&view==="allowed-list"&&admin&&groups)return html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true,directory}} />`;
-  if (current === "roles") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
-  if (current === "groups") return html`${bar}<${LazyGroups} pick=${(m) => m.HubGroupPolicyPage} props=${{directory}} />`;
+    props=${{ client: hubClient(), onOpen: openAdminTab, onGone: () => { setOverviewGone(true); openAdminTab("people"); } }} /></div>`;
+  // This Hub: what the Hub is (with its AD connection page), how long a sign-in lasts, and email. ?view=email lands on its card.
+  if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout">
+    <${LazyThisHub} directory=${directory} />
+    ${/* M-3592: how long a sign-in lasts; nothing from a Hub without the setting (the card's read fails). */ ""}
+    <${LazyRoomPart} load=${() => import("./hub-session-limits.js")} name="HubSessionLimitsCard" props=${{ client: hubClient() }} />
+    ${emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} />` : null}
+    ${view === "email" ? html`<${ScrollToCard} selector="#hub-admin-email" />` : null}</div></div>`}`;
+  if (current === "features") return html`${bar}<${HubAdminFeatures} session=${s} />`;
+  // Permissions: the roles page where roles are on (its allowed list at ?view=allowed-list), else the allowed list.
+  if (current === "permissions") {
+    if (roles && canRole) return view === "allowed-list" && admin && groups ? html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true,directory,ownTitle:false}} />`
+      : html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
+    return html`${bar}<${LazyGroups} pick=${(m) => m.HubGroupPolicyPage} props=${{directory,ownTitle:false}} />`;
+  }
   if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
   // Reached from a fleet's Settings link on a Hub (or a tab) without group permissions: say so instead of a silent admin page.
   const unavailable = view === "groups" && !groups;
   return html`${bar}${unavailable ? html`<p class="note" role="status" data-groups="unavailable">${t("hubGroupsNote.unavailable")}</p>` : null}
     <${HubAdminPage} groups=${groups} companyJoin=${s?.features?.includes("company-join-v1")} directory=${directory} />`;
+}
+const assistantLive = (s) => s?.features?.includes("room-assistant-v1") && hubClient().assistantAdminV1 === true;
+/** S-297: an older address's card on its new tab (?view=email → This Hub's Email card): brought into view once drawn. */
+function ScrollToCard({ selector }) {
+  useEffect(() => {
+    let tries = 0, timer = null;
+    const go = () => { const el = typeof document !== "undefined" ? document.querySelector?.(selector) : null;
+      if (el) { el.scrollIntoView?.({ block: "start" }); return; }
+      if (++tries < 40) timer = setTimeout(go, 50); };
+    go(); return () => clearTimeout(timer);
+  }, [selector]);
+  return null;
+}
+/** S-297 (S-293 §3): Features — each feature's switch and who can use it (Hub administrators only). */
+function HubAdminFeatures({ session: s }) {
+  return html`<div class="col hub-owner hub-admin hub-admin-col"><p class="s-page-lead hub-page-lead">${hat("featuresLead")}</p>
+    <div class="s-section-layout">
+      ${roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-admin-rooms.js")} name="AdminRooms" props=${{ client: hubClient() }} />` : null}
+      ${assistantLive(s) ? html`<${LazyAssistantAdmin} />` : null}
+      ${s?.features?.includes("personal-agents-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-personal-agent.js")} name="HubPersonalAgentAdmin" props=${{client:hubClient(),scope:s.csrf}} />` : null}
+      ${s?.features?.includes("mcp-apps-v1") ? html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>` : null}
+    </div></div>`;
+}
+/** S-297 (S-293 §3): People and Fleets opens with who can sign in — read-only; the AD connection is edited under This Hub. */
+function WhoCanSignInCard({ directory }) {
+  return html`<section class="card" data-who-signs-in="1"><h3>${hat("signInTitle")}</h3><p class="note">${hat("signInBody")}</p>
+    ${directory ? html`<div class="field-row"><a class="btn btn-sm" href="/ui/hub/admin?view=directory" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openAdminTab("directory"); }}>${hat("signInEdit")}</a></div>` : null}</section>`;
 }
 function LazyDirectory({ session }) {
   const [Page, setPage] = useState(null);
@@ -1543,10 +1591,7 @@ function LazyAssistantAdmin() {
 }
 /** #3298 S-89: Administration's sub-page (?view=groups: Group permissions), from the page's own address. */
 function adminView() { try { return new URLSearchParams(location.search).get("view") || ""; } catch { return ""; } }
-/** #3298 S-89: the prominent entry to Group permissions at the top of Administration (discovery without docs). */
-function GroupPermissionsEntry() {
-  return html`<${LazyGroups} pick=${(m) => m.GroupPermissionsCard} props=${{}} />`;
-}
+function sectionParam() { try { return new URLSearchParams(location.search).get("section") || ""; } catch { return ""; } }
 function HubAdminPage({ groups = false, companyJoin = false, directory = false } = {}) {
   const assistantSession = useSession();
   const fullAdmin=assistantSession?.admin===true;
@@ -1616,15 +1661,12 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
   const ManualFrame = accessEntry ? "details" : "div";
   return html`<div class="col hub-owner hub-admin hub-admin-col">${lead}
     <div class="s-section-layout">
-      ${fullAdmin && groups && !accessEntry ? html`<${GroupPermissionsEntry} />` : null}
+      ${/* S-297 (S-293 §3): People and Fleets — who can sign in, letting members connect Fleets (join codes, invitations),
+          checking a person, people search, the recommended version, connected Fleets and manual pairing. The cards that
+          were here and belong elsewhere moved: rooms, room assistant and personal agents to Features; sign-in length to
+          This Hub; the Teams and Group permissions entries and the second This Hub card are gone (they are tabs now). */ ""}
+      ${fullAdmin ? html`<${WhoCanSignInCard} directory=${directory} />` : null}
       ${canJoin && companyJoin ? html`<${CompanyJoinAdminCard} entry=${accessEntry} groups=${groups} />` : null}
-      ${/* Lumen's order: Let colleagues join → Teams → Rooms → Room assistant → Connected fleets → pairing. */ ""}
-      ${fullAdmin && session?.features?.includes("personal-agents-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-personal-agent.js")} name="HubPersonalAgentAdmin" props=${{client:hubClient(),scope:session.csrf}} />` : null}
-      ${fullAdmin && teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsEntry" props=${{ client: hubClient() }} />` : null}
-      ${fullAdmin && roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-admin-rooms.js")} name="AdminRooms" props=${{ client: hubClient() }} />` : null}
-      ${fullAdmin && assistantSession?.features?.includes("room-assistant-v1") && hubClient().assistantAdminV1 === true ? html`<${LazyAssistantAdmin} />` : null}
-      ${/* M-3592: how long a sign-in lasts; nothing from a Hub without the setting (the card's read fails). */ ""}
-      ${fullAdmin ? html`<${LazyRoomPart} load=${() => import("./hub-session-limits.js")} name="HubSessionLimitsCard" props=${{ client: hubClient() }} />` : null}
       ${/* M-4143: ask the directory about one person now (found by the admin people search). */ ""}
       ${fullAdmin && groups && session?.features?.includes("person-directory-check-v1") && typeof hubClient().checkPersonWithDirectory === "function" && typeof hubClient().searchKnownPeople === "function" ? html`<${LazyRoomPart} load=${() => import("./hub-directory-check.js")} name="HubDirectoryCheckCard" props=${{ client: hubClient() }} />` : null}
       ${/* M-3975: the people list for search, on a Hub that offers it. */ ""}
@@ -1675,7 +1717,6 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
             : html`<span class="tag warn">${ho("waitingOwner")}</span>`}
         </div>`)}</div>` : null}
       </section></${ManualFrame}>`:null}
-      ${fullAdmin?html`<${LazyThisHub} directory=${directory} />`:null}
     </div></div>`;
 }
 
