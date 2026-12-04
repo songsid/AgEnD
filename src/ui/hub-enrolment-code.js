@@ -139,8 +139,8 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
     ${loading ? html`<${Skeleton} variant="rows" lines=${2} />` : !rows.length && !error ? html`<${Empty} title=${he("empty")} hint=${he("emptyHint")} />` : null}
     ${rows.map(row => html`<section key=${row.id} data-enrolment-code=${row.id}>
       <p><span class="tag">${he(["live", "expired", "exhausted", "revoked"].includes(row.state) ? row.state : "expired")}</span> <span>${he("used", row.uses, row.maxUses)}</span></p>
-      ${row.state === "live" && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note hub-fp-full">${he("handoff", host)}</p>` : null}
-      <p class="note hub-fp-full">${he("scope")}: ${row.scope?.kind === "group" ? row.scope.dn : he("directory")} · ${he("perPerson")} ${row.perPersonFleets}</p>
+      ${row.state === "live" && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note">${he("handoff", host)}</p>` : null}
+      <p class="note">${he(row.perPersonFleets === 1 ? "scopeLineOne" : "scopeLine", he("scope"), row.scope?.kind === "group" ? row.scope.dn : he("directory"), row.perPersonFleets)}</p>
       <p class="note">${he("until", time(row.expiresAt))}${row.inFlight ? html` · ${he("pending", row.inFlight)}` : null}</p>
       <div class="n-actions">${row.state === "live" && row.code ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => copy(row)}>${he(copied === row.id ? "copied" : "copy")}</button>
         <button type="button" class="btn btn-sm btn-danger" disabled=${busy || !!endingRow} onClick=${() => setEnding({ client, id: row.id })}>${he("end")}</button>` : null}</div>

@@ -21,47 +21,49 @@ import { pasteText } from "./hub-people-paste.js";
 export const joinStepsV1 = true;
 register("hubJoinSteps", {
   en: {
-    step3: "Tell members how to join", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
+    step3: "Tell members how to connect", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
     // M-3190: 我分享的 Agent → My fleets — the same step, its address in a copyable chip under this line.
     pasteLead: "In AgEnD, open Settings → Hub, paste this address, then sign in with the organization account:",
     copy: "Copy these instructions", copied: "Copied", copyFailed: "Copy failed. Select the sentence and copy it.",
     step3Off: "Finish steps 1 and 2 first.", reading: "Checking the saved Hub settings…", readFailed: "Could not refresh the Hub settings. Try again.", retry: "Try again",
-    title: "Let members join", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
+    title: "Let members connect Fleets", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
     step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
-    step2: "Who can join", step2Hint: "Add an AD group, team or person who may connect a Fleet, then save.",
-    step2Code: "A live join code counts too.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
+    step2: "Who can connect a Fleet", step2Hint: "Add an AD group, team or person who may connect a Fleet, then save.",
+    step2Code: " A live join code counts too.", step2ByCode: "Done because a join code is live: anyone it covers can connect.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
     perPerson: "Each person up to", fleetsUnit: "Fleets", capAsk: "Chat with agents", capPublish: "Share agents", remove: "Remove",
     noGroups: "No group, team or person yet.", previewing: "Checking what this changes…", noImpact: "Nobody loses anything.",
     losing: "These people lose an action", suspended: "These are paused when you save", adminLosesChat: "You would no longer be able to chat with agents.",
     save: "Save", saving: "Saving…", saved: "Saved.", conflict: "Someone else changed this. The page now shows the saved version.",
     stale: "The check is out of date. It has been run again; look at it and save again.", failed: "Could not save. Try again.",
-    unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it with “Edit AD connection” on the Administration page, or send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
+    unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it under This Hub → Edit AD connection, or send individual invitations instead.", unsupportedNoEditor: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
     duplicate: "That group is already on the list.", notFound: "No such group.", notSecurity: "That is not a security group.", invalidDn: "That is not a distinguished name.", unknownGroup: "The group could not be checked. Try again.",
-    groupsPage: "All group permissions", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
+    groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
   },
   "zh-TW": {
-    step3: "告訴成員怎麼加入", sentence: "在 AgEnD 的「設定 → Hub」輸入 {0}，再用組織帳號登入。",
+    step3: "告訴成員怎麼連接", sentence: "在 AgEnD 的「設定 → Hub」輸入 {0}，再用組織帳號登入。",
     pasteLead: "在 AgEnD 的「設定 → Hub」貼上這個位址，再用組織帳號登入：",
     copy: "複製這段說明", copied: "已複製", copyFailed: "複製失敗。請選取這段說明再複製。",
     step3Off: "請先完成步驟 1 和 2。", reading: "正在確認 Hub 已儲存的設定…", readFailed: "目前無法更新 Hub 設定，請再試一次。", retry: "再試一次",
-    title: "讓成員加入", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
+    title: "讓成員連接 Fleet", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
-    step2: "誰可以加入", step2Hint: "加入可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
-    step2Code: "有效的加入碼也算完成。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
-    perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 對話", capPublish: "分享 Agent", remove: "移除",
+    step2: "誰可以連接 Fleet", step2Hint: "新增可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
+    step2Code: "有效的加入碼也算完成。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：拿到加入碼的人可以連接。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
+    perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 聊天", capPublish: "分享 Agent", remove: "移除",
     noGroups: "還沒有群組、團隊或人員。", previewing: "正在檢查這次變更的影響…", noImpact: "沒有人會失去任何權限。",
-    losing: "這些人會失去權限", suspended: "儲存後會暫停這些項目", adminLosesChat: "你將無法再和 Agent 對話。",
+    losing: "這些人會失去權限", suspended: "儲存後會暫停這些項目", adminLosesChat: "你將無法再和 Agent 聊天。",
     save: "儲存", saving: "儲存中…", saved: "已儲存。", conflict: "有人剛改過這裡。頁面已顯示目前儲存的版本。",
     stale: "檢查結果已過期，已重新檢查。請看過後再儲存一次。", failed: "無法儲存，請再試一次。",
-    unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請在「管理」按「編輯 AD 連線」檢查，或改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
+    unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     duplicate: "這個群組已經在清單裡。", notFound: "找不到這個群組。", notSecurity: "這不是安全性群組。", invalidDn: "這不是辨別名稱。", unknownGroup: "目前無法確認這個群組，請再試一次。",
-    groupsPage: "所有群組權限", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
+    groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
   },
 });
 const sw = (key, ...args) => t(`hubJoinSteps.${key}`, ...args);
 /** The web origin as people see it (spec 1.2): no https://, no :443. */
+/** S-296: This Hub → Edit AD connection exists only when the Hub offers the directory editor and this tab's client has it. */
+export const directoryEditorOffered = (features, client) => Array.isArray(features) && features.includes("directory-editor-v1") && client?.directoryEditorV1 === true;
 export function displayHost(webOrigin) {
   try { const u = new URL(String(webOrigin || "")); return u.protocol === "https:" ? u.host.replace(/:443$/, "") : ""; } catch { return ""; }
 }
@@ -110,7 +112,9 @@ export function proposedPolicy(saved, groups) {
 }
 
 /** Step 2: who can join — search, chips, each person's Fleet limit and the two other permissions; the server's check; one 儲存. */
-export function JoinStep2({ client = hubClient(), onSaved } = {}) {
+export function JoinStep2({ client = hubClient(), features = [], onSaved } = {}) {
+  // S-296: "Edit AD connection" is named only where This Hub offers it.
+  const unsupported = directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor";
   const teamSummaries = useAllowedTeams(client);
   const [view, setView] = useState(null), [groups, setGroups] = useState([]), [preview, setPreview] = useState(null);
   const [msg, setMsg] = useState(null), [saving, setSaving] = useState(false), [dn, setDn] = useState(""), [dnOpen, setDnOpen] = useState(false), [again, setAgain] = useState(0);
@@ -140,7 +144,7 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
     setMsg(null);
     const r = await client.resolveGroup(text);
     if (!live.current) return false;
-    if (!r.ok || r.reason) { setMsg({ err: true, text: sw(r.ok ? RESOLVE[r.reason] || "unknownGroup" : r.code === "unsupported" ? "unsupported" : "unknownGroup") }); return false; }
+    if (!r.ok || r.reason) { setMsg({ err: true, text: sw(r.ok ? (r.reason === "unsupported" ? unsupported : RESOLVE[r.reason] || "unknownGroup") : r.code === "unsupported" ? unsupported : "unknownGroup") }); return false; }
     if (groups.some((g) => subjectKind(g) === "group" && subjectId(g) === r.objectId)) { setMsg({ err: true, text: sw("duplicate") }); return false; }
     // In this card a group is added to let its members join: chat and connect, one Fleet each (the admin can change both).
     setGroups((gs) => [...gs, { group: { realm: r.realm, objectId: r.objectId }, dn: r.dn, allow: ["ask_agents", "pair_fleet"], maxFleets: 1 }]);
@@ -170,7 +174,7 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
   if (view.failed) return html`<div class="hub-join-read-status"><p class="note" role="status">${sw("readFailed")}</p><button type="button" class="btn" onClick=${load}>${sw("retry")}</button></div>`;
   const pv = preview && preview.ok ? preview.impact || {} : null;
   return html`<div class="hub-join-step2">
-    ${view.supported !== true ? html`<p class="note" role="status">${sw("unsupported")}</p>` : null}
+    ${view.supported !== true ? html`<p class="note" role="status">${sw(unsupported)}</p>` : null}
     ${view.binding === "repair-required" ? html`<p class="err" role="alert">${sw("repair")}</p>` : null}
     ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)}
       already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}
@@ -239,10 +243,10 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
     <ol class="hub-steps hub-join-steps">
       <li class=${s1 ? "done" : "now"} data-step="1"><div class="hub-step-body"><span><b>${sw("step1")}${mark(s1)}</b></span>
         ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled} disabled=${busy || !!error} onChange=${(e) => onToggle?.(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}</div></li>
-      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${sw("step2Hint")} ${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}</small></span>
-        ${groups ? html`<${JoinStep2} client=${client} onSaved=${changed} />
-          <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=groups"
-            onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=groups"); }}>${sw("groupsPage")}</a></div>` : html`<p class="note" role="status">${sw("unsupported")}</p>`}</div></li>
+      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}</small>${s2 && !(policy && policy.state === "enabled" && policyRows(policy).some(groupLetsJoin)) ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
+        ${groups ? html`<${JoinStep2} client=${client} features=${features} onSaved=${changed} />
+          <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=allowed-list"
+            onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=allowed-list"); }}>${sw("groupsPage")}</a></div>` : html`<p class="note" role="status">${sw(directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor")}</p>`}</div></li>
       <${JoinStep3} webOrigin=${origin} step1=${s1} step2=${s2} features=${features} client=${client} onChanged=${changed} pending=${!view || reading || readError} />
     </ol>
     ${view && view.enabled && view.companyLink ? html`<details class="s-ui-disclosure hub-join-advanced"><summary>${sw("advanced")}</summary><div class="s-disclosure-body"><p class="note">${sw("advancedHint")}</p>

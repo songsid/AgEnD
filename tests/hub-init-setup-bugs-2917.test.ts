@@ -144,7 +144,7 @@ it.each(["en", "zh-TW"] as const)("leads the completed handoff with the organiza
   const company = locale === "en" ? "Sign in with organization account" : "以組織帳號登入";
   const manual = locale === "en" ? "pairing code" : "配對碼";
   expect(text).toContain(company);
-  expect(text).toContain(locale === "en" ? "Administration → Let members join" : "管理 → 讓成員加入");
+  expect(text).toContain(locale === "en" ? "Administration → Let members connect Fleets" : "管理 → 讓成員連接 Fleet");
   expect(text).toContain(locale === "en" ? "Administration → Advanced: connect with a pairing code" : "管理 → 進階：使用配對碼連接");
   expect(text.indexOf(company)).toBeLessThan(text.indexOf(manual));
   expect(text).not.toContain(bindPassword);

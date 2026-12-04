@@ -24,6 +24,8 @@ const PREVIEW_DELAY_MS = 400;
 const READ_BUSY = "busy";
 // M-2724: the step that failed, when the Hub says which (an older Hub doesn't: the plain "didn't answer").
 const FAILURE = { unreachable: "failUnreachable", certificate: "failCertificate", "service-sign-in": "failServiceSignIn", lookup: "failLookup" };
+// S-296: the certificate and service-account failures name This Hub → Edit AD connection only where it is offered.
+const failureKey = (key, directory) => directory || !["failCertificate", "failServiceSignIn"].includes(key) ? key : `${key}NoEditor`;
 const RESOLVE_REASON = { "not-found": "notFound", "not-security-group": "notSecurity", invalid: "invalidDn", unsupported: "unsupported", unknown: "unknownGroup" };
 
 /** The draft as the server receives it: the saved policy with this page's state and groups, its revision as the compare-and-set. */
@@ -40,7 +42,7 @@ export function GroupPermissionsCard() {
     <div class="hub-groups-actions"><a class="btn btn-primary" href="/ui/hub/admin?view=groups" onClick=${go}>${hg("entryOpen")}</a></div></section>`;
 }
 
-export function HubGroupPolicyPage({roleShortcut=false}={}) {
+export function HubGroupPolicyPage({roleShortcut=false,directory=false}={}) {
   const title=hg(roleShortcut?"allowedListTitle":"title");
   const c = hubClient();
   const teamSummaries = useAllowedTeams(c);
@@ -95,7 +97,7 @@ export function HubGroupPolicyPage({roleShortcut=false}={}) {
     if (!live.current) return;
     setAdding(false);
     if (!r.ok) { setAddError(hg(r.code === "unsupported" ? "unsupported" : "unknownGroup")); return; }
-    if (r.ok && r.reason) { setAddError(hg((r.reason === "unknown" && Object.hasOwn(FAILURE, r.failure ?? "") && FAILURE[r.failure]) || RESOLVE_REASON[r.reason] || "unknownGroup")); return; }
+    if (r.ok && r.reason) { setAddError(hg((r.reason === "unknown" && Object.hasOwn(FAILURE, r.failure ?? "") && failureKey(FAILURE[r.failure], directory)) || RESOLVE_REASON[r.reason] || "unknownGroup")); return; }
     const key = { realm: r.realm, objectId: r.objectId };
     if (groups.some((g) => subjectKind(g) === "group" && subjectId(g) === key.objectId)) { setAddError(hg("duplicate")); return; }
     // A newly allowed group starts with chat only and one fleet (#3298 decision 2); more is the admin's explicit choice.

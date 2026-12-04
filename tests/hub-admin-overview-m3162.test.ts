@@ -41,7 +41,7 @@ describe("the Overview", () => {
     expect(client.adminDashboard.mock.calls[0][0]).toEqual({ range: "7d", timeZone: expect.any(String) });
     const t = text();
     for (const s of ["Counts only. This page never shows what anyone asked or what an agent answered, and never counts by person.",
-      "Active today", "23", "of 41 people who have joined", "7 have not signed in this week", "Questions per day", "412", "Each agent asked counts once.",
+      "Active today", "23", "of 41 people who have signed in", "7 have not signed in this week", "Questions per day", "412", "Each agent asked counts once.",
       "Typical (median)", "42 s", "Slowest 1 in 10", "Not enough answers yet", "Longest wait now", "1.6 min", "2.2% of questions", "The agent's Fleet was offline",
       "build-agent", "Lin", "docs-bot", "23 shared agents in all.", "of 18 Fleets", "below the recommended v2.4.0-beta.2", "See Connected Fleets",
       "1,204", "of 14 rooms · 2 created this week", "hit the depth or rate limit"]) expect(t).toContain(s);
@@ -56,7 +56,7 @@ describe("the Overview", () => {
 
   it("zh-TW: the words, and Not enough answers in Chinese", async () => {
     const { text } = await overview({ lang: "zh-TW" });
-    for (const s of ["這裡只有數字。", "每問一個 Agent 算一次。", "回答數還不夠", "今天使用", "已加入的 41 人當中", "查看已連接的 Fleet"]) expect(text()).toContain(s);
+    for (const s of ["這裡只有數字。", "每問一個 Agent 算一次。", "回答數還不夠", "今天使用", "登入過的 41 人當中", "查看已連接的 Fleet"]) expect(text()).toContain(s);
     expect(text()).not.toMatch(/連線|配對|公開/);   // the Hub vocabulary (U3)
   });
 
@@ -66,12 +66,19 @@ describe("the Overview", () => {
     expect([(client.adminDashboard.mock.calls.at(-1) as any)[0].range, sessionStorage.getItem("agend_hub_overview_range")]).toEqual(["today", "today"]);
   });
 
-  it("a Hub nobody has joined: one line and Let members join (Manage at that card); the Fleets still shown", async () => {
+  it("a Hub nobody has signed in to: one line and Let members connect Fleets (Manage at that card); the Fleets still shown", async () => {
     const { p, onOpen, text } = await overview({ data: sample({ people: { total: 0, activeToday: 0, active7d: 0, joined7d: 0, signedInNow: 0 } }) });
-    expect(text()).toContain("Nobody has joined yet. Let members join to see activity here.");
+    expect(text()).toContain("Nobody has signed in yet. Let members connect Fleets to see activity here.");
     expect([text().includes("Questions per day"), text().includes("Connected now")]).toEqual([false, true]);
     fire(p.root.querySelector(".hub-ov-empty button"), "click");
     expect(onOpen).toHaveBeenCalledWith("manage", "join");
+  });
+
+  // S-296: the people count is everyone who has signed in (a person row is made at the first sign-in), one person singular.
+  it.each([["en", "of 1 person who has signed in"], ["zh-TW", "登入過的 1 人當中"]])("S-296 (%s): one person who has signed in", async (lang, line) => {
+    const { text } = await overview({ lang, data: sample({ people: { total: 1, activeToday: 1, active7d: 1, joined7d: 1, signedInNow: 1 } }) });
+    expect(text()).toContain(line);
+    expect(text()).not.toContain("1 people");
   });
 
   it("the route not there (404): onGone, nothing drawn but the range", async () => {

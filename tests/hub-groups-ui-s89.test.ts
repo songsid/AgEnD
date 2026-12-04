@@ -187,7 +187,7 @@ describe("the welcome's projection: 我的 Fleet and the launcher's frame, shape
     const fresh = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: true, features }));
     await settle(10);
     const line = fresh.root.querySelector('[data-welcome="ready"]');
-    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a pairing code to invite members, or set up the room assistant → Open Administration", "/ui/hub/admin?view=manage"]);
+    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a join code to invite members, or set up the room assistant → Open Administration", "/ui/hub/admin?view=manage"]);
     fire(line.querySelector("button"), "click"); await settle(5);
     expect([fresh.root.querySelector('[data-welcome="ready"]'), g.localStorage.getItem("agend_hub_ready_dismissed")]).toEqual([null, "1"]);
     const person = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: false, features }));
@@ -380,6 +380,15 @@ describe("discovery and gating", () => {
     }
     expect(checked).toBe(3);
   });
+  // S-296 (S-292 #25): the join card's "Edit the allowed list" opens ?view=allowed-list. With roles off (group mode) that
+  // address opens the allowed list too, as ?view=groups does, not the first tab.
+  it.each(["groups", "allowed-list"])("S-296: ?view=%s opens the allowed list in group mode", async (view) => {
+    const f = fake();
+    const pg = await mountWith(f.c, h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } }), `http://127.0.0.1:19290/ui/hub/admin?view=${view}`);
+    await until(() => pg.root.querySelector(".hub-groups-state"), 200);
+    expect(pg.root.querySelector(".hub-groups-state")).toBeTruthy();
+    expect(f.calls.some(x => x[0] === "groupPolicy")).toBe(true);
+  });
   it("the editor's address on a Hub without group permissions says so (the fleet's Settings link may arrive before the Hub is updated)", async () => {
     const base = fake();
     const c = { ...base.c, session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) };
@@ -457,6 +466,19 @@ describe("M-2724: the group add says what failed; on with no group asks first", 
   ])("failure %s: its own sentence, nothing added", async (failure, words) => {
     const r = await addWith({ ok: true, reason: "unknown", failure });
     expect(r.text).toContain(words); expect(r.text).not.toMatch(/agend |\$ |sudo|terminal/i); expect(r.rows).toBe(1);
+  });
+  it.each([
+    ["certificate", true, "update it under This Hub → Edit AD connection."], ["certificate", false, "the Hub's directory settings need the new one: ask whoever set up this Hub."],
+    ["service-sign-in", true, "check it under This Hub → Edit AD connection."], ["service-sign-in", false, "ask whoever set up this Hub to check it."],
+  ])("S-296: failure %s names This Hub → Edit AD connection only where it is offered (directory=%s)", async (failure, directory, end) => {
+    const f = fake({ resolveGroup: async () => ({ ok: true, reason: "unknown", failure }) });
+    const pg = await mountWith(f.c, h(editor.HubGroupPolicyPage, { directory }));
+    await until(() => pg.root.querySelector(".hub-step-form input"));
+    const input = pg.root.querySelector(".hub-step-form input"); input.value = DN2; fire(input, "input"); await settle(4);
+    fire(pg.root.querySelector(".hub-step-form"), "submit"); await settle(20);
+    const said = text(pg.root.querySelector(".hub-groups-list [role=alert]"));
+    expect(said.endsWith(end)).toBe(true);
+    if (!directory) expect(said).not.toContain("Edit AD connection");
   });
   it("an older Hub (no failure) or an unknown failure name: the plain sentence", async () => {
     for (const answer of [{ ok: true, reason: "unknown" }, { ok: true, reason: "unknown", failure: "__proto__" }, { ok: true, reason: "unknown", failure: "toString" }]) {

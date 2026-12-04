@@ -22,7 +22,7 @@ const select = (p: AppPage, cls: string) => p.root.querySelector(`select.${cls}`
 const options = (p: AppPage, cls: string) => [...select(p, cls).querySelectorAll("option")].map((o: any) => ({ value: Number(o.value), text: o.textContent, disabled: !!o.disabled }));
 const pick = (el: any, value: number) => { el.value = String(value); fire(el, "change"); };
 
-it.each([["en", "Sign-in", "8 hours (default)", "1 hour (default)", "7 days", "15 minutes"], ["zh-TW", "登入時間", "8 小時（預設）", "1 小時（預設）", "7 天", "15 分鐘"]])(
+it.each([["en", "How long a sign-in lasts", "8 hours (default)", "1 hour (default)", "7 days", "15 minutes"], ["zh-TW", "登入多久有效", "8 小時（預設）", "1 小時（預設）", "7 天", "15 分鐘"]])(
   "%s: the card, its two lists within the bounds, the defaults marked, and what changes when", async (language, title, absDefault, idleDefault, week, quarter) => {
     const { p } = await mount(language);
     expect(p.root.querySelector("h3")?.textContent).toBe(title);

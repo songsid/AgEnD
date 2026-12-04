@@ -22,7 +22,7 @@ register("hubConnection", {
     failed: "The connection settings could not be verified. Check again before making another change.", unavailable: "Connection settings could not be read. Check again.",
   },
   "zh-TW": {
-    rights: "連接後能不能分享 Agent、和 Agent 對話，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
+    rights: "連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。",
     title: "Hub 連接", unconnected: "尚未連接", connected: "已連接", paused: "已暫停", connecting: "正在連接…", attention: "連接需要處理",
     hub: "Hub", fleet: "Fleet", thisFleet: "這個 Fleet", open: "開啟 Hub", pause: "暫停連接", resume: "恢復連接",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",

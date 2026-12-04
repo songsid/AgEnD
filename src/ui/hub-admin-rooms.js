@@ -8,6 +8,7 @@ import { register, t } from "/assets/app-i18n.js";
 import { Menu } from "/assets/ui-menu.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { chatTime } from "/assets/chat-time.js";
+import { navigate } from "/assets/app-nav.js";
 import { hubClient } from "./hub-client.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha } from "./hub-admin-rooms-strings.js";
@@ -16,8 +17,8 @@ import { pasteText } from "./hub-people-paste.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 
 register("hubRoomCreation", {
-  en: { everyone: "Everyone who can chat on this Hub" },
-  "zh-TW": { everyone: "所有能在 Hub 上對話的人" },
+  en: { everyone: "Everyone who can chat with agents" },
+  "zh-TW": { everyone: "所有可以和 Agent 聊天的人" },
 });
 linkRoomsU2Css();
 
@@ -92,7 +93,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
           <td><${Menu} cls="hub-admin-row-menu" fit=${true} topLayer=${true} label=${ha("rowMenu", room.name)} disabled=${busy} items=${[
             { key: "join", label: hroom("joinAsManager"), onSelect: () => { void act(() => client.joinRoomAsAdmin(room.id), () => setNote(ha("joined", room.name))); } },
             room.archived ? null : { key: "archive", label: hroom("archive"), danger: true, onSelect: () => { void archive(room); } },
-          ]} /></td></tr>`)}</tbody></table>` : html`<p class="note">${ha("none")}</p>`}
+          ]} /></td></tr>`)}</tbody></table>` : html`<p class="note" data-rooms-none="1">${ha("none")}${ha("noneGap")}<a class="link" href="/ui/hub" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub"); }}>${ha("noneGo", hroom("newRoomTitle"))}</a></p>`}
     </section>
   </section>`;
 }

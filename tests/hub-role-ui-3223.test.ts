@@ -118,7 +118,7 @@ it.each(["en","zh-TW"])("shows cached person names and localized change/audit co
  const current={...view(),personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}]};
  const {p}=await mount(lang,{roles:vi.fn(async()=>({ok:true,view:current})),roleAudit:vi.fn(async()=>({ok:true,rows:[{id:"created",at:100,actor:{id:"root",name:"Avery Chen"},action:"role.created",result:"completed",summary:[],details:{kind:"role",before:null,after:{roleName:"Helpers",roleKind:"custom",permissions:["ask_agents"]}}}],nextCursor:null}))});
  await click(p.root,lang==="en"?"Audit log":"稽核紀錄");
- expect(p.root.textContent).toContain("Avery Chen");expect(p.root.textContent).toContain(lang==="en"?"Created the role “Helpers”":"建立角色「Helpers」");expect(p.root.querySelector(".hub-role-audit-values").textContent).toContain(lang==="en"?"HelpersChat with agents":"Helpers和 Agent 對話");
+ expect(p.root.textContent).toContain("Avery Chen");expect(p.root.textContent).toContain(lang==="en"?"Created the role “Helpers”":"建立角色「Helpers」");expect(p.root.querySelector(".hub-role-audit-values").textContent).toContain(lang==="en"?"HelpersChat with agents":"Helpers和 Agent 聊天");
  await click(p.root,lang==="en"?"Roles settings":"角色設定");
  fire(button(p.root,lang==="en"?"Turn roles off":"關閉角色功能"),"click");await settle(10);
  expect(p.root.querySelector("[data-role-review]").textContent).toContain(lang==="en"?"Turn roles off":"關閉角色功能");

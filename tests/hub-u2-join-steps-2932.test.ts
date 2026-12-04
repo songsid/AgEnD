@@ -150,6 +150,15 @@ describe("step 2: who can join", () => {
     const i = d.querySelector("input"); i.value = owners.dn; fire(i, "input"); await settle(4); fire(d.querySelector("form"), "submit"); await settle(10);
     expect(c.resolveGroup).toHaveBeenCalledWith(owners.dn); expect(p.root.querySelector(`li[data-group="${owners.objectId}"]`)).toBeTruthy();
   });
+  it.each([
+    ["offered", ["directory-editor-v1"], true, /Edit AD connection.*individual invitations/],
+    ["not on this Hub", [], true, /^(?!.*Edit AD connection).*individual invitations/],
+    ["not in this tab", ["directory-editor-v1"], false, /^(?!.*Edit AD connection).*individual invitations/],
+  ])("S-296: a directory that cannot list groups names This Hub → Edit AD connection only where the editor is %s", async (_why, features, tab, want) => {
+    const c = { ...client({ supported: false }), ...(tab ? { directoryEditorV1: true } : {}) };
+    const p = await mount(js.JoinStep2, { client: c, features }); await settle(10);
+    expect(p.root.querySelector("p.note[role=status]").textContent).toMatch(want);
+  });
   it("A-L11: step 2 is done only from saved state — on with a connecting group, or a live join code; off (suspended) un-ticks it", () => {
     const joining = [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }];
     expect(js.step2Done(policy({ state: "enabled", groups: joining }), null)).toBe(true);

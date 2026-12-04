@@ -93,10 +93,10 @@ describe("the hub skill", () => {
 
   it("every label it quotes is a string the UI has", () => {
     const labels = ["Sign in to the Hub", "Account", "Password", "Sign in", "Sign in and connect Fleet", "That account and password didn't work.",
-      "Let members join", "Allow organization-account Fleet connections", "Who can join", "Each person up to", "Chat with agents", "Share agents",
-      "Add by distinguished name", "Tell members how to join", "Copy these instructions", "Finish steps 1 and 2 first.", "Individual invitations",
+      "Let members connect Fleets", "Allow organization-account Fleet connections", "Who can connect a Fleet", "Each person up to", "Chat with agents", "Share agents",
+      "Add by distinguished name", "Tell members how to connect", "Copy these instructions", "Finish steps 1 and 2 first.", "Individual invitations",
       "Link with key fingerprint (Advanced)", "Edit AD connection", "Create join code", "Valid until", "Maximum Fleets", "Who can use it",
-      "Anyone in the organization directory", "One organization group", "Use the group's distinguished name", "Find group", "Fleets per person",
+      "Anyone in the organization directory", "One AD group", "Use the group's distinguished name", "Find group", "Fleets per person",
       "Recent connections", "End this code now", "End this join code?", "This code cannot be used again.", "Fleets already connected are unchanged.",
       "Expired", "Used up", "Hub address", "Join code included.", "Looking up the Hub…", "Rename", "Sign in with organization account", "Go to the confirm card",
       "Connected. You can close this tab.", "Reconnect", "Remove this connection", "Other ways", "Allow this fleet to connect to a Hub", "Hub membership",
@@ -109,11 +109,11 @@ describe("the hub skill", () => {
       "Chat with an agent", "Connect your fleet", "Connected fleets", "Organization sign-in name", "Create invitation", "Copy invitation",
       "Advanced: connect with a pairing code", "Notices", "Acknowledge", "This Hub", "Hub name", "Set up a Hub", "Set up on this computer",
       "Test connection and review", "Create Hub", "Open Hub sign-in", "Checking whether the Hub is ready…", "Only the Hub administrator can see this",
-      "已帶入加入碼。", "讓成員加入", "以組織帳號登入", "恢復這次連接", "個別邀請", "還沒登入過 Hub", "停止分享", "分享的 Agent", "登入 Hub", "Hub 位址", "加入碼",
+      "已帶入加入碼。", "讓成員連接 Fleet", "以組織帳號登入", "恢復這次連接", "個別邀請", "還沒登入過 Hub", "停止分享", "分享的 Agent", "登入 Hub", "Hub 位址", "加入碼",
       "This Hub uses a self-signed test certificate", "Certificate fingerprint", "Show the full fingerprint", "Trust this Hub and continue", "Trust again and continue",
       "Allow trusting a Hub with a self-signed certificate (for testing)", "信任這個 Hub 並繼續", "重新信任並繼續", "允許信任自簽憑證的 Hub（測試用）",
       // #3776: the colleague-join card's link to the full group editor, and the uncertain card's Check again (zh).
-      "All group permissions", "所有群組權限", "再次檢查", "My AI apps", "Connect your app", "Hub MCP address", "Copy setup prompt", "Disconnect", "Let people connect their own AI apps", "Allow AI apps to read and post"];
+      "Edit the allowed list", "編輯允許清單", "再次檢查", "My AI apps", "Connect your app", "Hub MCP address", "Copy setup prompt", "Disconnect", "Let people connect their own AI apps", "Allow AI apps to read and post"];
     const notQuoted = labels.filter(l => !FLAT.includes(l)), notInUi = labels.filter(l => !SOURCES.includes(l));
     expect(notQuoted, "listed here but not in the skill").toEqual([]);
     expect(notInUi, "quoted by the skill but not a UI string").toEqual([]);

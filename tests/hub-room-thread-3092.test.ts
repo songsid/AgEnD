@@ -66,7 +66,7 @@ async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolea
 }
 const msgs = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")] as any[];
 
-it.each([["en", "This conversation is closed."], ["zh-TW", "這段對話已關閉。"]])("an archived direct chat settles a revoked history read (%s)", async (lang, copy) => {
+it.each([["en", "This conversation is closed."], ["zh-TW", "這段聊天已關閉。"]])("an archived direct chat settles a revoked history read (%s)", async (lang, copy) => {
   const { pg, restore } = await roomPage("room-helper", lang, undefined, { closedHistory: 403 });
   try {
     expect(pg.root.textContent).toContain(copy);

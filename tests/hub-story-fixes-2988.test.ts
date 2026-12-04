@@ -212,6 +212,10 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
       expect(s).not.toMatch(/Ask your Hub administrator|請找 Hub 管理員/);
       expect(s).toContain("LDAPS");
       expect(s).toMatch(lang === "en" ? /Edit AD connection.*individual invitations/ : /編輯 AD 連線.*個別邀請/);
+      // S-296: where This Hub has no directory editor, the same sentence without the place it would name.
+      const bare = T(lang, "hubJoinSteps.unsupportedNoEditor");
+      expect(bare).not.toMatch(/Edit AD connection|編輯 AD 連線|Ask your Hub administrator|請找 Hub 管理員/);
+      expect(bare).toContain("LDAPS"); expect(bare).toMatch(lang === "en" ? /individual invitations/ : /個別邀請/);
     }
   });
   it("#13: a setup the server refuses to a session that is not the host's says how to get to the host's own page", async () => {
@@ -262,7 +266,7 @@ describe("round 2 #2 (interim, the leader's option A): the connected card says w
   it("one neutral line for every connection; the hint no longer sends anyone to pick agents", async () => {
     const pg = page(); await import("/ui/js/settings-hub-connection.js"); pg.restore();
     expect(T("en", "hubConnection.rights")).toBe("Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.");
-    expect(T("zh-TW", "hubConnection.rights")).toBe("連接後能不能分享 Agent、和 Agent 對話，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。");
+    expect(T("zh-TW", "hubConnection.rights")).toBe("連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。");
     expect(T("en", "hubConnection.connectedHint")).not.toMatch(/Choose the Agents to share/);
     expect(T("zh-TW", "hubConnection.connectedHint")).not.toMatch(/請在下方選擇要分享/);
   });
