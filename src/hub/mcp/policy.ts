@@ -5,6 +5,7 @@ import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { personKeyString } from "../identity.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "../http/core.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 import { HubProtocolError, person, plain, uuid, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 import type { HubMcpAppPolicy } from "./auth.js";
@@ -93,8 +94,10 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
     if(before.enabled!==1 || !current())throw new HubProtocolError("denied");
     const teams=this.core.deps.roomTeams, directory=this.core.deps.directory;
     const observations=this.core.atomic(db=>rules.filter(s=>s.kind==="team").map(s=>({id:s.id,value:teams?.isMember(db,s.id,key)??null})));
+    // Prism (#4805): allowed by AD group facts → this answer ends when those facts reach the 13-hour bound.
+    let factsUntil=Number.POSITIVE_INFINITY;
     const assertCurrent=()=>{
-      this.core.check();if(!current() || image(this.row())!==image(before) || this.core.deps.roomTeams!==teams || this.core.deps.directory!==directory)throw new HubProtocolError("stale");
+      this.core.check();if(!current() || this.core.now()>=factsUntil || image(this.row())!==image(before) || this.core.deps.roomTeams!==teams || this.core.deps.directory!==directory)throw new HubProtocolError("stale");
       const now=this.core.atomic(db=>observations.map(t=>({id:t.id,value:teams?.isMember(db,t.id,key)??null})));
       if(image(now)!==image(observations))throw new HubProtocolError("stale");
     };
@@ -109,6 +112,7 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
       if(facts.kind==="unknown")throw new HubProtocolError("unavailable");
       if(personKeyString(facts.person)!==key)throw new HubProtocolError("unavailable");
       allowed=facts.kind==="complete" && rules.some(s=>s.kind==="group"&&facts.groups.includes(s.id));
+      if(allowed && facts.kind==="complete")factsUntil=facts.observedAt+HUB_ELIGIBILITY_STALE_MS;
     }
     assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent};
   }

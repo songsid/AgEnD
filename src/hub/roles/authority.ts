@@ -164,6 +164,8 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       if (result.eligible !== true) throw new HubProtocolError(result.reason === "gone" || result.reason === "disabled" ? "denied" : "unavailable");
       if (personKeyString(result.person) !== personKeyString(who)) throw new HubProtocolError("unavailable");
       let facts: RolePersonFacts = Object.freeze({ kind: "eligible" as const, person: who, observedAt: observed.wall });
+      // Prism (#4805): a permit resting on AD group facts ends when those facts reach the 13-hour bound, as a grant proof does.
+      let factsUntil = Number.POSITIVE_INFINITY;
       // Creating a room is member-level: group assignments require fresh complete AD membership,
       // through the same physical admission pool as eligibility and all other role operations.
       const needsGroups = cap === "rooms.create" && before.kind === "roles" && before.policy.assignments.some(a =>
@@ -188,6 +190,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         if (snapshot.kind === "ineligible") throw new HubProtocolError("denied");
         if (snapshot.kind !== "complete") throw new HubProtocolError("unavailable");
         facts = Object.freeze({ ...snapshot, groups: Object.freeze([...snapshot.groups]) });
+        factsUntil = snapshot.observedAt + HUB_ELIGIBILITY_STALE_MS;
         await identity(); common();
       }
       const allowed = (at: number) => before.kind === "group" ? personKeyString(who) === personKeyString(root)
@@ -199,13 +202,13 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       };
       issued = true;
       const permit: HubRoleOperationPermit<P> = Object.freeze({ actor: actor!, permission: cap, source: before.kind === "group" ? "legacy" : "roles",
-        expiresAt: observed.wall + HUB_MANAGEMENT_PROOF_TTL,
+        expiresAt: Math.min(observed.wall + HUB_MANAGEMENT_PROOF_TTL, factsUntil),
         assertAuthority() { authority(); },
         assertCurrent() {
           try {
             const at = authority();
             if (at.wall >= observed.wall + HUB_MANAGEMENT_PROOF_TTL || at.elapsed >= observed.elapsed + HUB_MANAGEMENT_PROOF_TTL
-              || !allowed(at.wall)) throw new HubProtocolError("unavailable");
+              || at.wall >= factsUntil || !allowed(at.wall)) throw new HubProtocolError("unavailable");
           } catch (error) { retired = true; throw error; }
         },
       });

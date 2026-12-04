@@ -362,6 +362,9 @@ export class HubCore {
   async readGroups(who: PersonKey, nested: readonly string[], use: boolean): Promise<PolicyGroupFacts> {
     const directory = this.deps.directory, read = directory.readPolicyGroups, id = personKeyString(who);
     if (!read || directory.groupPolicy !== "ad-direct-guid" || directory.realm !== who.realm) return { kind: "unknown" };
+    // Fable R1 (#4805): the drop generation when this read starts. A drop since (an administrator's check, a sign-in,
+    // 'disabled') means this answer may predate a change the drop applied: it is still this read's answer, never kept.
+    const generation = this.atomic((db) => (db.prepare("SELECT groups_generation AS g FROM hub_people WHERE person=?").get(id) as { g: number } | undefined)?.g ?? -1);
     let facts: PolicyGroupFacts;
     try { facts = await this.directoryReads.withDirectoryRead(who, () => nested.length ? read.call(directory, who, nested) : read.call(directory, who)); }
     catch (error) {
@@ -378,11 +381,16 @@ export class HubCore {
     if (!complete || personKeyString(facts.kind === "complete" ? facts.person : who) !== id || complete.observedAt > this.now()) return { kind: "unknown" };
     const body = JSON.stringify({ groups: complete.groups, ...(nested.length ? { nestedGroups: complete.nestedGroups } : {}) }), at = this.now();
     try {
-      this.atomic((db) => db.prepare(`INSERT INTO hub_people_groups(person, nested, facts, observed_at, last_used_at)
-        SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active')
-        ON CONFLICT(person, nested) DO UPDATE SET facts=excluded.facts, observed_at=excluded.observed_at,
-          last_used_at=CASE WHEN ? THEN excluded.last_used_at ELSE hub_people_groups.last_used_at END`)
-        .run(id, nested.join(","), body, complete.observedAt, at, id, use ? 1 : 0));
+      // Prism (#4805): the background refresh (not a use) updates a row that still exists, and never inserts one: a row
+      // dropped meanwhile (7 days unused, an administrator's check) stays dropped and starts no new idle lifetime.
+      if (!use) this.atomic((db) => db.prepare(`UPDATE hub_people_groups SET facts=?, observed_at=? WHERE person=? AND nested=? AND observed_at<?
+        AND EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active' AND groups_generation=?)`)
+        .run(body, complete.observedAt, id, nested.join(","), complete.observedAt, id, generation));
+      else this.atomic((db) => db.prepare(`INSERT INTO hub_people_groups(person, nested, facts, observed_at, last_used_at)
+        SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active' AND groups_generation=?)
+        ON CONFLICT(person, nested) DO UPDATE SET facts=excluded.facts, observed_at=excluded.observed_at, last_used_at=excluded.last_used_at
+        WHERE excluded.observed_at > hub_people_groups.observed_at`)   // Fable R1: an older answer never replaces a newer one
+        .run(id, nested.join(","), body, complete.observedAt, at, id, generation));
     } catch { /* not kept (the Hub is closing, or the directory settings changed): the answer is still this read's */ }
     return complete;
   }
@@ -394,7 +402,7 @@ export class HubCore {
     const who = Object.freeze(validated(personSchema, person)), id = personKeyString(who);
     const sets = this.atomic((db) => {
       const rows = db.prepare("SELECT nested FROM hub_people_groups WHERE person=? ORDER BY last_used_at DESC, nested LIMIT ?").all(id, HUB_GROUPS_RECHECK_MAX) as { nested: string }[];
-      db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
+      this.dropKeptGroups(db, id);
       return rows.map((r) => (r.nested ? r.nested.split(",") : []));
     });
     let read = 0;
@@ -405,6 +413,14 @@ export class HubCore {
       try { await this.readGroups(who, nested, true); } catch { break; }
     }
     return read;
+  }
+  /**
+   * M-4150 B: drop a person's kept group facts, in the caller's transaction, and advance their drop generation so a read
+   * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
+   */
+  dropKeptGroups(db: Database.Database, id: string): void {
+    db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
+    db.prepare("UPDATE hub_people SET groups_generation=groups_generation+1 WHERE person=?").run(id);
   }
   private keptGroupRow(id: string, who: PersonKey, nested: readonly string[]): (PolicyGroupFacts & { kind: "complete" }) | null {
     const row = this.atomic((db) => db.prepare(`SELECT g.facts, g.observed_at FROM hub_people_groups g JOIN hub_people p ON p.person=g.person
@@ -469,7 +485,7 @@ export class HubCore {
       db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);
       if (login) db.prepare("UPDATE hub_people SET login_label=? WHERE person=?").run(login.slice(0, 256), id);
       if (to !== "active") db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=? AND state='active'").run(id);
-      if (to !== "active") db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);   // M-4150 B
+      if (to !== "active") this.dropKeptGroups(db, id);   // M-4150 B
       if (audit !== false && before.status !== to && (before.status === "active" || before.status === "disabled") && to !== "unknown")
         this.audit(tx, { requestId: audit, actor: { kind: "local-host" }, action: "person.eligibility-changed", result: "completed",
           reasonCode: `${before.status}-to-${to}:${id}` });

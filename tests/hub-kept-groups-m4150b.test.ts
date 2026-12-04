@@ -13,6 +13,8 @@ import { createHubEligibilityRefresh, HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILIT
 import { HUB_GROUPS_TOUCH_MS, HUB_GROUPS_UNUSED_MS } from "../src/hub/http/core.js";
 import { advanceHubSessionEpoch, readHubSessionEpoch } from "../src/hub/session-epoch.js";
 import { HubGroupReadOverload } from "../src/hub/group-policy/errors.js";
+import { assertHubSelfUseDecisionCurrent } from "../src/hub/group-policy/store.js";
+import { HubMcpPolicy } from "../src/hub/mcp/policy.js";
 import { personKeyString } from "../src/hub/identity.js";
 import type { PersonKey } from "../src/hub/types.js";
 import type { PolicyGroupFacts } from "../src/hub/directory/groups.js";
@@ -194,13 +196,16 @@ it("group roles: a kept answer up to 13 hours old is accepted (the deliberate fe
   await w.check(); await w.authority.requireRoomCreation(w.ctx.ctx);
   expect(w.reads).toHaveBeenCalledTimes(2);
   w.time(HUB_ELIGIBILITY_STALE_MS - 1);
-  const again = await w.browser();                                                   // the earlier session has run out by now
-  expect((await w.check()).outcome).toBe("allow");
-  await expect(w.authority.requireRoomCreation(again.ctx)).resolves.toBeTruthy();
+  expect((await w.check()).outcome).toBe("allow");                                   // 12 h 59 m old: kept, no read
   expect(w.reads).toHaveBeenCalledTimes(2);
-  w.time(1); w.setGroups([]);
-  expect((await w.check()).outcome).not.toBe("allow");
+  // Fable R2 (#4805): a sign-in drops the person's kept group facts (the earlier session has run out by now), so the
+  // room-creation check after it reads once again.
+  const again = await w.browser();
+  await expect(w.authority.requireRoomCreation(again.ctx)).resolves.toBeTruthy();
   expect(w.reads).toHaveBeenCalledTimes(3);
+  w.time(HUB_ELIGIBILITY_STALE_MS); w.setGroups([]);
+  expect((await w.check()).outcome).not.toBe("allow");                               // 13 h old: read first
+  expect(w.reads).toHaveBeenCalledTimes(4);
 });
 
 it("a check marked fresh (credential delivery, registration) reads the directory every time and takes a slot", async () => {
@@ -223,4 +228,99 @@ it("a kept refusal is reported by nobody: the group check reads HubCore's answer
   w.disable();
   expect((await store.check(w.admin, "ask_agents", { requestId: randomUUID(), current: () => true })).outcome).not.toBe("allow");
   expect([reported, w.status()]).toEqual([[], "disabled"]);
+});
+
+// Fable R1 / Prism P2 (#4805): a read that started before a drop, or answered earlier than what is kept, never lands.
+/** The next directory read answers [G1] as of now, but is held: an answer the directory gave before a change in AD. */
+function heldOldAnswer(w: Awaited<ReturnType<typeof world>>) {
+  let release!: () => void; const gate = new Promise<void>((y) => { release = y; });
+  w.reads.mockImplementationOnce(async (who: PersonKey) => {
+    const facts: PolicyGroupFacts = { kind: "complete", person: { ...who }, groups: [G1], observedAt: w.core.now() };
+    await gate; return facts;
+  });
+  return release;
+}
+it("an answer read before an administrator's check, landing after it, does not bring the group back (Fable R1)", async () => {
+  const w = await world();
+  await w.core.keptGroups(w.admin);
+  w.time(1_000); const release = heldOldAnswer(w);
+  const old = w.core.readGroups(w.admin, [], true);                    // in flight with [G1]
+  w.time(1_000); w.setGroups([G2]);                                     // removed from G1 in AD
+  expect(await w.core.recheckGroups(w.admin)).toBe(1);
+  release(); expect(complete(await old).groups).toEqual([G1]);          // still that read's own answer
+  w.reads.mockClear();
+  expect(complete(await w.core.keptGroups(w.admin)).groups).toEqual([G2]);
+  expect(w.reads).not.toHaveBeenCalled();
+});
+it("with the check's own re-read failing, the older answer still does not fill the emptied slot (Fable R1)", async () => {
+  const w = await world();
+  await w.core.keptGroups(w.admin);
+  w.time(1_000); const release = heldOldAnswer(w);
+  const old = w.core.readGroups(w.admin, [], true);
+  w.time(1_000); w.setGroups(null);                                     // the directory cannot answer the check
+  await w.core.recheckGroups(w.admin);
+  release(); await old;
+  expect(w.rows()).toEqual([]);
+  expect(await w.core.keptGroups(w.admin)).toEqual({ kind: "unknown" });
+});
+it("two reads with no drop between: the older answer landing last never replaces the newer one (Prism P2)", async () => {
+  const w = await world();
+  const release = heldOldAnswer(w);
+  const old = w.core.readGroups(w.admin, [], true);                    // answered [G1] at t0, held
+  w.time(1_000); w.setGroups([G2]);
+  expect(complete(await w.core.readGroups(w.admin, [], true)).groups).toEqual([G2]);
+  release(); await old;
+  expect(w.rows()).toEqual([expect.objectContaining({ nested: "", observed: w.core.now() })]);
+  expect(complete(await w.core.keptGroups(w.admin)).groups).toEqual([G2]);
+});
+it("the background refresh updates a row that still exists, and never brings back one dropped while it read (Prism P2)", async () => {
+  const w = await world();
+  await w.core.keptGroups(w.admin);
+  const release = w.hold();
+  const refresh = w.core.readGroups(w.admin, [], false);
+  w.db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(w.id);   // as the 7-day drop does
+  w.time(1_000); release(); await refresh;
+  expect(w.rows()).toEqual([]);
+});
+it("a sign-in drops the person's kept group facts; the next check reads them again (Fable R2)", async () => {
+  const w = await world();
+  await w.core.keptGroups(w.admin); await w.core.keptGroups(w.admin, [G2]);
+  expect(w.rows()).toHaveLength(2);
+  const release = heldOldAnswer(w);
+  const old = w.core.readGroups(w.admin, [], true);
+  await w.browser();
+  release(); await old;
+  expect(w.rows()).toEqual([]);
+  w.reads.mockClear(); await w.core.keptGroups(w.admin);
+  expect(w.reads).toHaveBeenCalledTimes(1);
+});
+
+// Prism P2 (#4805): every decision or permit resting on AD group facts ends when those facts reach the 13-hour bound.
+const age = (w: Awaited<ReturnType<typeof world>>, who: PersonKey, left: number) =>
+  w.db.prepare("UPDATE hub_people_groups SET observed_at=? WHERE person=?").run(w.core.now() - HUB_ELIGIBILITY_STALE_MS + left, personKeyString(who));
+it("a group-policy decision from kept group facts carries their 13-hour end", async () => {
+  const w = await groupRoles(); w.time(HUB_ELIGIBILITY_STALE_MS);        // a clock far enough from 0 to age facts on
+  await w.check(); age(w, w.other, 2_000);
+  const decision = await w.check();
+  expect(decision).toMatchObject({ outcome: "allow", nextExpiry: w.core.now() + 2_000 });
+  expect(() => assertHubSelfUseDecisionCurrent(decision, w.core.now() + 1_999)).not.toThrow();
+  expect(() => assertHubSelfUseDecisionCurrent(decision, w.core.now() + 2_000)).toThrow();
+});
+it("a room-creation permit from kept group facts ends with them, before its own 5-second proof", async () => {
+  const w = await groupRoles(); w.time(HUB_ELIGIBILITY_STALE_MS);
+  const signed = await w.browser();
+  await w.authority.requireRoomCreation(signed.ctx); age(w, w.admin, 2_000);
+  const permit = await w.authority.requireRoomCreation(signed.ctx);
+  expect(permit.expiresAt).toBe(w.core.now() + 2_000);
+  w.time(1_999); expect(() => permit.assertCurrent()).not.toThrow();
+  w.time(1); expect(() => permit.assertCurrent()).toThrow();
+});
+it("an AI-app permit allowed by an AD group rule ends when the kept group facts do", async () => {
+  const w = await world();
+  w.db.prepare("UPDATE hub_mcp_settings SET enabled=1, everyone=0, subjects=? WHERE singleton=1").run(JSON.stringify([{ kind: "group", id: G1, name: "Engineering" }]));
+  const policy = new HubMcpPolicy(w.core, () => {}); w.time(HUB_ELIGIBILITY_STALE_MS);
+  await w.core.keptGroups(w.admin); age(w, w.admin, 2_000);
+  const permit = await policy.authorize(w.admin, () => true);
+  w.time(1_999); expect(() => permit.assertCurrent()).not.toThrow();
+  w.time(1); expect(() => permit.assertCurrent()).toThrow();
 });

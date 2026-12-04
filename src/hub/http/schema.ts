@@ -204,11 +204,14 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   // M-4150 B: a person's AD group facts, kept per (person, the nested-group ids a check asks about), as their eligibility
   // is kept on hub_people (HubCore.keptGroups). Only a complete answer for an active person; refreshed every 12 hours
   // while used in the last 7 days, dropped after 7 days unused, on 'disabled'/'unknown', and on a directory-settings save.
+  // Fable R1 (#4805): hub_people.groups_generation counts the drops of a person's rows; a read stores its answer only
+  // if no drop happened since it started, so an older in-flight read cannot bring back what a drop removed.
   Object.freeze({ component: "s3-people-groups", version: 1, up(db: Database.Database) {
     db.exec(`CREATE TABLE hub_people_groups (
       person TEXT NOT NULL, nested TEXT NOT NULL, facts TEXT NOT NULL,
       observed_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL,
       PRIMARY KEY (person, nested));
-      CREATE INDEX hub_people_groups_due ON hub_people_groups(observed_at);`);
+      CREATE INDEX hub_people_groups_due ON hub_people_groups(observed_at);
+      ALTER TABLE hub_people ADD COLUMN groups_generation INTEGER NOT NULL DEFAULT 0;`);
   } }),
 ]);

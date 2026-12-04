@@ -149,8 +149,14 @@ export function createHubGroupPolicyStore(options: {
   const operational = () => authorizationPolicy().policy;
   const evaluate = (p: HubOperationalPolicy, who: PersonKey, cap: GroupCapability, facts: RolePersonFacts): HubSelfUseDecision => {
     const teams = readAllowedListTeams(db, p), memberships = teams.memberships(who);
-    const result = "rolesActive" in p ? evaluateRolePolicy(p,who,cap,null,{subject:facts,teams:memberships},now(),root!)
+    const evaluated = "rolesActive" in p ? evaluateRolePolicy(p,who,cap,null,{subject:facts,teams:memberships},now(),root!)
       : evaluateGroupPolicy(p,who,cap,facts,memberships);
+    // Prism (#4805): a decision made from AD group facts ends when those facts reach the 13-hour bound; every later use
+    // (assertHubSelfUseDecisionCurrent) refuses it after that, as a grant proof and a room-creation permit do.
+    const until = facts.kind === "complete" ? facts.observedAt + HUB_ELIGIBILITY_STALE_MS : null;
+    const prior = "nextExpiry" in evaluated ? evaluated.nextExpiry : null;
+    const result = until === null || (prior !== null && prior <= until) ? evaluated
+      : Object.freeze({ ...evaluated, nextExpiry: until }) as HubSelfUseDecision;
     if (p.teams?.length) teamDecisionFences.set(result, () => {
       assert(); if (readAllowedListTeams(db, p).image !== teams.image) throw new HubGroupPolicyError("conflict");
     });
