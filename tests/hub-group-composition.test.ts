@@ -310,6 +310,16 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).resolves.toBeTruthy();
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
   });
+  it("M-4150 B: on the real factory, group checks read the kept AD group facts: one directory read, then none until the admin check", async () => {
+    const r = await rig(); await r.save(await r.proposal());
+    r.read.mockClear();
+    for (let i = 0; i < 3; i++) expect((await r.call(r.admin, "GET", "/hub/v1/me/welcome")).json).toMatchObject({ mode: "enabled", chat: { state: "allow" } });
+    expect(r.read).toHaveBeenCalledTimes(1);
+    expect((await r.call(r.admin, "POST", "/hub/v1/admin/people/check", { person: `${ADMIN.key.realm}/${ADMIN.key.objectId}` })).json).toEqual({ eligible: true, sessionsEnded: 0 });
+    expect(r.read).toHaveBeenCalledTimes(2);
+    expect((await r.call(r.admin, "GET", "/hub/v1/me/welcome")).json).toMatchObject({ chat: { state: "allow" } });
+    expect(r.read).toHaveBeenCalledTimes(2);
+  });
   it("M-4150: management requests and a manual Fleet owner's checks read kept answers: no directory eligibility read", async () => {
     const r = await rig(); await r.save(await r.proposal()); const attempt = await manualAttempt(r);
     expect((await attempt.approve()).status).toBe(200); await attempt.claim();
