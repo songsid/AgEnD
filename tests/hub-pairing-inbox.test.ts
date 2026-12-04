@@ -68,3 +68,22 @@ describe("member security notice retention before acknowledgement", () => {
     expect(b.db.prepare("SELECT * FROM hub_pairing_notice_inbox").all()).toEqual([]); expect(b.send).not.toHaveBeenCalled();
   });
 });
+
+it("retains local and Hub reviews across reloads and independent notice retries", async () => {
+  const w = setup();
+  w.db.pragma("foreign_keys = ON");
+  const reviewLink = { ...w.link, features: new Set([...w.link.features, "pairing-notice-review-v1"]) };
+  await expect(w.inbox.receiveReview(w.notice.id, reviewLink)).rejects.toThrow("not-found");
+  await w.inbox.receive(w.notice, w.link);
+  await expect(w.inbox.receiveReview(w.notice.id, w.link)).rejects.toThrow("incompatible");
+  expect(() => w.inbox.markReviewed(w.notice.id, () => false)).toThrow("stale");
+  expect(w.inbox.list()).toEqual([w.notice]);
+  w.inbox.markReviewed(w.notice.id, () => true);
+  await w.inbox.receiveReview(w.notice.id, reviewLink);
+  await w.inbox.receiveReview(w.notice.id, reviewLink);
+  await w.inbox.receive({ ...w.notice, revoked: true }, w.link);
+  const opened = createHubPairingNoticeInbox({ db: w.db, current: () => true, now: Date.now, audit: { appendInTransaction: w.audit } });
+  expect(opened.list()).toEqual([{ ...w.notice, revoked: true, reviewed: true }]);
+  expect(w.send).toHaveBeenCalledTimes(4);
+  expect(w.send).toHaveBeenCalledWith({ v: 1, type: "pairing.notice-review-ack", requestId: w.notice.id, linkEpoch: 1, payload: { id: w.notice.id } });
+});

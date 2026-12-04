@@ -68,7 +68,7 @@ import { readHubDisplayName } from "../display-name.js";
 import { refreshHubDisplayName } from "../member/display-name.js";
 import { HubMemberFiles } from "../member/attachments.js";
 import { createHubPairingNoticeInbox, HUB_PAIRING_INBOX_MIGRATION } from "../member/pairing-notices.js";
-import { HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY } from "../protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY } from "../protocol.js";
 import { createRoomStatePublisher, HubRoomAskAdapter, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, verifyRoomAskJournal,
   type AgentStateInput, type RoomAskLink, type RoomStateLink } from "../member/room-ask.js";
 import { HubRoomPostAdapter, isShareLapsed, verifyRoomPostJournal } from "../member/room-post.js";
@@ -148,7 +148,7 @@ export interface HubMemberFactoryOptions {
   ownerQuestionPing?(agent: string): void;
   attachAttention(read: (() => import("../../needs-you.js").HubExecutionAttentionInput[]) | null, retry?: (id: string) => "queued" | "not-found" | "not-retryable", close?: (id: string) => Promise<HubHeldCloseOutcome>): void;
   /** Security inbox is available to the current binding's local Settings page, on chat and web-only fleets. */
-  attachPairingNotices?(read: (() => import("../types.js").HubPairingNotice[]) | null): void;
+  attachPairingNotices?(controller: import("../member/pairing-notices.js").HubPairingNoticeController | null): void;
   pokeAttention(): void;
   /** The member link as S3c's pairing view shows it: online after reconciliation; refused/invalid saved links remain visible for their exact profile. */
   linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null): void;
@@ -338,7 +338,7 @@ export function createMemberReceive(deps: {
   journal: Pick<HubMemberJournal, "acknowledge">;
   live(): boolean;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
-  notices?: { receive: ReturnType<typeof createHubPairingNoticeInbox>["receive"] };
+  notices?: Pick<ReturnType<typeof createHubPairingNoticeInbox>, "receive" | "receiveReview">;
   /** M-3007: the snapshot sender's record of a policy refusal (what the owner's Settings shows). */
   publicationRefused?(requestId: string, code: string): void;
   /** #3429 B: a `relocate` statement on this link (member-relocation-v1): kept durably, then acked on the same link. */
@@ -388,6 +388,7 @@ export function createMemberReceive(deps: {
       deps.publicationRefused?.(frame.requestId, frame.payload.code);
       return;
     }
+    if (frame.type === "pairing.notice-reviewed" && deps.notices) return deps.notices.receiveReview(frame.payload.id, l);
     if ((frame.type === "pairing.notice" || frame.type === "pairing.notice-v2" || frame.type === "pairing.notice-v3") && deps.notices) return deps.notices.receive(frame.payload, l);
     if (frame.type === "relocate" && deps.relocate) return deps.relocate(frame.payload, frame.requestId, l);
     deps.log("warn", "Hub frame not expected on the member", { type: frame.type });
@@ -891,7 +892,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       teardown.add("version advice", () => { recommendations?.close(); options.attachRecommendations?.(null); options.recommendationChanged?.(); });
       const notices = createHubPairingNoticeInbox({ db, audit, current: live, now,
         changed: () => options.pokeAttention() });
-      options.attachPairingNotices?.(() => notices.list());
+      options.attachPairingNotices?.(notices);
       teardown.add("security notices", () => options.attachPairingNotices?.(null));
       // #3429 B: the member-address relocation (member-origin.ts). The audit is this member's own; the web address the
       // Hub's pages are at now is #3797's, bound to every member address this Fleet trusts.
@@ -1191,7 +1192,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
  * welcome-caps-v2: this member reads a welcome longer than 32 names.
  */
 export function memberLinkCapabilities(f: { updates: boolean; askerIdentity: boolean; roomAsk: boolean; roomPost: boolean }): string[] {
-  return [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY,
+  return [...HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY,
     ...(f.updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...(f.askerIdentity ? [HUB_ROOM_ASKER_IDENTITY_CAPABILITY] : []), ...(f.roomAsk && f.roomPost ? [HUB_DIRECT_POST_CAPABILITY] : [])] : []),
     ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
 }

@@ -1435,6 +1435,19 @@ export function handleSettingsRequest(
   // S3c PR B: the member's pairing — GET the projection; POST connect / confirm / disconnect only as a confirmed
   // local-admin Settings replay (its continuation is the S1 call); POST cancel at once (local only). Never over the
   // public link; no member composed: 404 "unavailable".
+  const reviewPairingNotice = path.match(/^\/api\/hub\/member\/pairing\/notices\/([0-9a-f-]{36})\/review$/);
+  if (reviewPairingNotice && method === "POST") {
+    const caller = guestSettingsCaller(req, url, ctx), api = ctx.hubMemberPairing?.();
+    if (!caller) { json(res, 403, { error: "admin_required" }); return true; }
+    if (!api?.noticeReviewAvailable?.()) { json(res, 404, { error: "unavailable" }); return true; }
+    const current = () => guestSettingsCaller(req, url, ctx) === caller && ctx.hubMemberPairing?.() === api;
+    readBody(req, 4096).then(bytes => {
+      const { binding, hubId } = JSON.parse(bytes.toString("utf8"));
+      api.reviewNotice({ id: reviewPairingNotice[1]!, binding, hubId }, current);
+      json(res, 200, { ok: true });
+    }).catch(() => json(res, 409, { ok: false, error: "unsaved" }));
+    return true;
+  }
   const pairingRoute = path.match(/^\/api\/hub\/member\/pairing(?:\/(connect|confirm|disconnect|cancel))?$/);
   if (pairingRoute) {
     if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "hub_member_not_over_public_link" }); return true; }   // M-3278: its admin may
@@ -1446,7 +1459,7 @@ export function handleSettingsRequest(
       // Keep v=2 on the wire for an older host; only a current code-aware renderer asks for the additive v3 notice DTO.
       const version = url.searchParams.get("v") === "3" || url.searchParams.get("v") === "2" && url.searchParams.get("notices") === "3" ? 3 : url.searchParams.get("v") === "2" ? 2 : 1;
       const notices = (api.notices?.() ?? []).filter(n => n.source === "group" || n.source === "manual" && version >= 2 || n.source === "code" && version >= 3);
-      json(res, 200, { ok: true, pairing: api.view(), notices }); return true;
+      json(res, 200, { ok: true, pairing: api.view(), notices, ...(api.noticeReviewAvailable?.() ? { noticeReview: true } : {}) }); return true;
     }
     if (step === "cancel" && method === "POST") { if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; } ctx.invalidateHubCompanyJoin?.(); json(res, 200, { ok: true, pairing: api.cancel() }); return true; }
     if (step && method === "POST") {

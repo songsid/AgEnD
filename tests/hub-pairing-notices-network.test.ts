@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { hubRig } from "./helpers/hub-rig.js";
 import { HubSocket } from "../src/hub/socket.js";
 import { createHubPairingNoticeInbox, HUB_PAIRING_INBOX_MIGRATION } from "../src/hub/member/pairing-notices.js";
+import { HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../src/hub/protocol.js";
 import type { HubPairingNotice } from "../src/hub/types.js";
 
 const rigs: Awaited<ReturnType<typeof hubRig>>[] = [];
@@ -44,4 +45,29 @@ describe("pairing notices negotiate before any new wire frame", () => {
     await expect(c.value.authorize({ messageId: randomUUID(), operationId, exposureRevision: 1, phase: "begin" })).resolves.toMatchObject({ operationId });
     expect(sent.filter((f: any) => f.type === "pairing.notice" || f.type === "pairing.notice-ack")).toEqual([]);
   });
+});
+
+it("delivers a review over a negotiated TLS link and acks it only after inbox persistence", async () => {
+  const caps = [...HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY];
+  const r = await hubRig({ serverCapabilities: caps }); rigs.push(r);
+  const profile = await r.pair();
+  HUB_PAIRING_INBOX_MIGRATION.up(r.db);
+  const inbox = createHubPairingNoticeInbox({ db: r.db, current: () => true, now: Date.now, audit: { appendInTransaction: () => {} } });
+  const old = r.client(undefined, undefined, HUB_OPTIONAL_CAPABILITIES);
+  await old.value.start();
+  const n = notice();
+  const reviewFrame = (epoch: number) => ({ v: 1 as const, type: "pairing.notice-reviewed" as const, requestId: n.id, linkEpoch: epoch, payload: { id: n.id } });
+  await expect(r.server.send(profile.fleetId, reviewFrame(old.state.link!.linkEpoch))).rejects.toThrow("incompatible");
+  await old.value.close();
+  const fresh = r.client(async (frame, link) => {
+    if (frame.type === "pairing.notice") await inbox.receive(frame.payload, link);
+    if (frame.type === "pairing.notice-reviewed") await inbox.receiveReview(frame.payload.id, link);
+  }, undefined, caps);
+  await fresh.value.start();
+  const link = fresh.state.link!;
+  await r.server.send(profile.fleetId, { v: 1, type: "pairing.notice", requestId: n.id, linkEpoch: link.linkEpoch, payload: n });
+  await vi.waitFor(() => expect(inbox.list()).toEqual([n]));
+  await r.server.send(profile.fleetId, reviewFrame(link.linkEpoch));
+  await vi.waitFor(() => expect(r.received).toContainEqual(expect.objectContaining({ type: "pairing.notice-review-ack", payload: { id: n.id } })));
+  expect(inbox.list()).toEqual([{ ...n, reviewed: true }]);
 });

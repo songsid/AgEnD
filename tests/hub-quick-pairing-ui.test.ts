@@ -205,6 +205,11 @@ describe("security notices and exact owner narrowing", () => {
     expect(c.revokeOwnFleet).toHaveBeenCalledExactlyOnceWith(FLEET, 3); expect(c.revokeFleet).not.toHaveBeenCalled();
     expect(p.root.querySelector("[role=dialog]")).toBe(null);
   });
+  it("opens the matching notice on the Hub notices page", async () => {
+    const p = await mount(fake(), ui.PairingNotices, { memberNotices: [notice], memberOrigin: "https://hub.example.test" });
+    expect(p.root.querySelector("a.btn-primary")?.getAttribute("href"))
+      .toBe(`https://hub.example.test/ui/hub?view=notices&securityNotice=${ID}`);
+  });
   it("uses the existing admin revoke route only for the admin notice", async () => {
     const c = fake(), p = await mount(c, ui.PairingNotices, { admin: true });
     fire(button(p, "Revoke this fleet"), "click"); await settle(20);
@@ -227,4 +232,23 @@ describe("security notices and exact owner narrowing", () => {
     fire(button(p, "Revoke this fleet"), "click"); await settle(20);
     expect([asked.length, c.revokeOwnFleet.mock.calls, done.mock.calls.length]).toEqual([2, [[FLEET, 7]], 1]);
   });
+});
+
+it("marks a Fleet notice reviewed only on confirmation and leaves it in history across remount", async () => {
+  const mark = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true });
+  const props = { memberOrigin: "https://hub.example.test", memberNotices: [notice], reviewMember: mark };
+  const p = await mount(fake(), ui.PairingNotices, props);
+  expect(p.root.querySelector(".hub-security-notices > [data-pairing-notice]")).not.toBeNull();
+  fire(button(p, "Mark as reviewed"), "click"); await settle(20);
+  expect(txt(p)).toContain("Couldn’t mark this notice");
+  expect(p.root.querySelector(".hub-security-notices > [data-pairing-notice]")).not.toBeNull();
+  fire(button(p, "Mark as reviewed"), "click"); await settle(20);
+  expect(mark.mock.calls).toEqual([[notice.id], [notice.id]]);
+  expect(p.root.querySelector(".hub-security-notices > [data-pairing-notice]")).toBeNull();
+  expect(p.root.querySelector("details [data-pairing-notice]")?.getAttribute("data-pairing-notice")).toBe(notice.id);
+  expect(p.root.querySelector("details")?.hasAttribute("open")).toBe(false);
+  await p.unmount();
+  await p.mount(h(ui.PairingNotices, { ...props, memberNotices: [{ ...notice, reviewed: true }] })); await settle(20);
+  expect(p.root.querySelector(".hub-security-notices > [data-pairing-notice]")).toBeNull();
+  expect(p.root.querySelector("details [data-pairing-notice]")?.textContent).toContain("Reviewed");
 });

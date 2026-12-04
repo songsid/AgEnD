@@ -9,17 +9,19 @@ import type { HubTransportState, HubTransportStore } from "./store.js";
 import type { HubLinkContext } from "./server.js";
 import { personKeyString } from "./identity.js";
 import { HubProtocolError, identifier, uuid, validated, parseStrictJson } from "./validation.js";
-import { pairingNoticeV3Schema } from "./protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, pairingNoticeV3Schema } from "./protocol.js";
 
-export const HUB_PAIRING_NOTICES_MIGRATION: HubMigration = Object.freeze({ component: "s90-pairing-notices", version: 1, up(db: Database.Database) {
-  db.exec(`CREATE TABLE hub_pairing_notices(id TEXT PRIMARY KEY, fleet_id TEXT NOT NULL, generation INTEGER NOT NULL,
+export const HUB_PAIRING_NOTICES_MIGRATION: HubMigration = Object.freeze({ component: "s90-pairing-notices", version: 2, up(db: Database.Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS hub_pairing_notices(id TEXT PRIMARY KEY, fleet_id TEXT NOT NULL, generation INTEGER NOT NULL,
     owner TEXT NOT NULL, initiating_session TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(fleet_id,generation));
-    CREATE TABLE hub_pairing_notice_targets(notice_id TEXT NOT NULL REFERENCES hub_pairing_notices(id),
+    CREATE TABLE IF NOT EXISTS hub_pairing_notice_targets(notice_id TEXT NOT NULL REFERENCES hub_pairing_notices(id),
     kind TEXT NOT NULL CHECK(kind IN ('person','fleet','session')), target TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('queued','delivered','failed')), PRIMARY KEY(notice_id,kind,target));`);
+    state TEXT NOT NULL CHECK(state IN ('queued','delivered','failed')), PRIMARY KEY(notice_id,kind,target));
+    CREATE TABLE IF NOT EXISTS hub_pairing_notice_reviews(notice_id TEXT NOT NULL REFERENCES hub_pairing_notices(id),
+      kind TEXT NOT NULL CHECK(kind IN ('person','fleet')), target TEXT NOT NULL, PRIMARY KEY(notice_id,kind,target));`);
 } });
-export type PairingNoticeView = import("zod").infer<typeof pairingNoticeV3Schema>;
-interface NoticeRow { id: string; fleet_id: string; generation: number; owner: string; initiating_session: string; body: string }
+export type PairingNoticeView = import("zod").infer<typeof pairingNoticeV3Schema> & { reviewed?: true };
+interface NoticeRow { reviewed?: number; id: string; fleet_id: string; generation: number; owner: string; initiating_session: string; body: string }
 export class HubPairingNotices {
   private closed = false;
   private readonly listeners = new Set<() => void>();
@@ -52,7 +54,7 @@ export class HubPairingNotices {
     const notice = validated(pairingNoticeV3Schema, parseStrictJson(row.body));
     if (notice.id !== row.id || notice.fleetId !== row.fleet_id || notice.generation !== row.generation) throw new HubProtocolError("uncertain");
     const fleet = this.options.store.read().fleets.find(f => f.id === notice.fleetId);
-    return { ...notice, revoked: !fleet || fleet.status !== "active" || fleet.generation !== notice.generation };
+    return { ...notice, ...(row.reviewed === 1 ? { reviewed: true as const } : {}), revoked: !fleet || fleet.status !== "active" || fleet.generation !== notice.generation };
   }
   /** Must fail the outer credential transaction if any recipient or required queued audit cannot be retained. */
   enqueue = (db: Database.Database, input: HubQuickPairingNotice, state: HubTransportState): void => {
@@ -93,7 +95,9 @@ export class HubPairingNotices {
     const person = personKeyString(who);
     return this.options.db.transaction(() => {
       this.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-      const rows = this.options.db.prepare(`SELECT n.* FROM hub_pairing_notices n JOIN hub_pairing_notice_targets t ON t.notice_id=n.id
+      const rows = this.options.db.prepare(`SELECT n.*, EXISTS(SELECT 1 FROM hub_pairing_notice_reviews r
+        WHERE r.notice_id=n.id AND r.kind='person' AND r.target=t.target) reviewed
+        FROM hub_pairing_notices n JOIN hub_pairing_notice_targets t ON t.notice_id=n.id
         WHERE t.kind='person' AND t.target=? AND n.initiating_session<>? ORDER BY n.rowid DESC LIMIT 1024`).all(person, actor.sessionId) as NoticeRow[];
       const notices = rows.map(row => this.view(row)).filter(notice => notice.source === "group" || notice.source === "manual" && version >= 2 || notice.source === "code" && version >= 3);
       for (const notice of notices) this.audit(this.options.db, "pairing.notice-disclosed", notice.fleetId, who, ctx.requestId, "allowed");
@@ -120,6 +124,51 @@ export class HubPairingNotices {
       if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
     }).immediate();
   }
+  /** Explicit review is person-scoped. Only the notice owner can mark their Fleet copies reviewed. */
+  async reviewSession(ctx: HubRequestContext, noticeId: string): Promise<void> {
+    validated(uuid, noticeId);
+    const who = await ctx.requirePerson(), actor = await ctx.current();
+    const person = personKeyString(who), db = this.options.db;
+    this.check();
+    if (actor.kind !== "directory" || personKeyString(actor.person) !== person || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
+    const changed = db.transaction(() => {
+      const row = db.prepare(`SELECT n.* FROM hub_pairing_notice_targets t JOIN hub_pairing_notices n ON n.id=t.notice_id
+        WHERE n.id=? AND t.kind='person' AND t.target=? AND n.initiating_session<>?`).get(noticeId, person, actor.sessionId) as NoticeRow | undefined;
+      if (!row) throw new HubProtocolError("not-found");
+      this.view(row);
+      const inserted = db.prepare("INSERT OR IGNORE INTO hub_pairing_notice_reviews VALUES(?,'person',?)").run(noticeId, person).changes;
+      if (inserted) this.audit(db, "pairing.notice-reviewed", row.fleet_id, who, ctx.requestId);
+      if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
+      return inserted !== 0;
+    }).immediate();
+    if (changed) this.committed();
+  }
+  private reviewEnabled(link: HubLinkContext): boolean {
+    return link.features.has("welcome-caps-v1") && link.features.has("pairing-notices-v1") && link.features.has(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY);
+  }
+  acknowledgeReviewFleet(link: HubLinkContext, noticeId: string): void {
+    validated(uuid, noticeId); this.check();
+    if (!link.current() || !this.reviewEnabled(link)) throw new HubProtocolError("denied");
+    const db = this.options.db;
+    db.transaction(() => {
+      const row = db.prepare(`SELECT n.* FROM hub_pairing_notices n JOIN hub_pairing_notice_targets t ON n.id=t.notice_id
+        JOIN hub_pairing_notice_reviews r ON r.notice_id=n.id AND r.kind='person' AND r.target=n.owner
+        WHERE n.id=? AND n.owner=? AND t.kind='fleet' AND t.target=? AND t.state='delivered'`)
+        .get(noticeId, personKeyString(link.owner), link.fleetId) as NoticeRow | undefined;
+      if (!row) throw new HubProtocolError("not-found");
+      const written = db.prepare("INSERT OR IGNORE INTO hub_pairing_notice_reviews VALUES(?,'fleet',?)").run(noticeId, link.fleetId).changes;
+      if (written) this.audit(db, "pairing.notice-review-delivered", row.fleet_id, link.owner, noticeId);
+      if (!link.current()) throw new HubProtocolError("revoked");
+    }).immediate();
+    this.sentAt.delete(`${link.fleetId}/${noticeId}/review/${link.linkEpoch}`);
+  }
+  private pendingReviews(fleetId: string): NoticeRow[] {
+    return this.options.db.prepare(`SELECT n.* FROM hub_pairing_notice_targets t JOIN hub_pairing_notices n ON n.id=t.notice_id
+      JOIN hub_pairing_notice_reviews r ON r.notice_id=n.id AND r.kind='person' AND r.target=n.owner
+      WHERE t.kind='fleet' AND t.state='delivered' AND t.target=? AND NOT EXISTS
+        (SELECT 1 FROM hub_pairing_notice_reviews a WHERE a.notice_id=n.id AND a.kind='fleet' AND a.target=t.target)
+      ORDER BY n.rowid LIMIT 100`).all(fleetId) as NoticeRow[];
+  }
   noteLink(link: HubLinkContext): void {
     if (link.current()) {
       if (this.links.get(link.fleetId) !== link) for (const key of this.sentAt.keys()) if (key.startsWith(`${link.fleetId}/`)) this.sentAt.delete(key);
@@ -134,7 +183,12 @@ export class HubPairingNotices {
       const rows = this.options.db.prepare(`SELECT n.* FROM hub_pairing_notices n JOIN hub_pairing_notice_targets t ON t.notice_id=n.id
         WHERE t.kind='fleet' AND t.target=? AND t.state<>'delivered' AND (json_extract(n.body,'$.source')='group' OR (?=1 AND json_extract(n.body,'$.source')='manual') OR (?=1 AND json_extract(n.body,'$.source')='code')) ORDER BY n.rowid LIMIT 100`).all(link.fleetId, Number(link.features.has("pairing-notices-v2")), Number(link.features.has("pairing-notices-v3"))) as NoticeRow[];
       const due = rows.filter(row => { const at = this.sentAt.get(`${link.fleetId}/${row.id}/${link.linkEpoch}`); return at === undefined || this.now() - at >= 5000; });
-      if (!due.length) return; // No directory polling for an empty or not-yet-due queue.
+      const reviewKey = (id: string) => `${link.fleetId}/${id}/review/${link.linkEpoch}`;
+      const reviews = this.reviewEnabled(link) ? this.pendingReviews(link.fleetId).filter(row => {
+        const sent = this.sentAt.get(reviewKey(row.id));
+        return sent === undefined || this.now() - sent >= 5000;
+      }) : [];
+      if (!due.length && !reviews.length) return; // No directory polling for an empty or not-yet-due queue.
       const read = () => this.options.directory.checkEligibility(link.owner);
       const eligible = await (this.options.directoryReads ? this.options.directoryReads.withDirectoryRead(link.owner, read) : read());
       this.check(); if (!link.current() || !eligible.eligible || personKeyString(eligible.person.key) !== personKeyString(link.owner)) return;
@@ -160,6 +214,15 @@ export class HubPairingNotices {
             this.options.db.prepare("UPDATE hub_pairing_notice_targets SET state='failed' WHERE notice_id=? AND kind='fleet' AND target=? AND state<>'delivered'").run(row.id, link.fleetId);
           }).immediate();
         }
+      }
+      for (const row of reviews) {
+        if (!link.current() || row.owner !== personKeyString(link.owner)) return;
+        const transport = this.options.transport();
+        if (!transport) return;
+        this.sentAt.set(reviewKey(row.id), this.now());
+        try {
+          await transport.send(link.fleetId, { v: 1, type: "pairing.notice-reviewed", requestId: row.id, linkEpoch: link.linkEpoch, payload: { id: row.id } });
+        } catch { /* A reviewed notice is retained until the Fleet durably acknowledges it. */ }
       }
     } finally { this.sending.delete(link.fleetId); }
   }
@@ -189,6 +252,14 @@ export class HubPairingNotices {
       for (const { target } of targets) {
         const link = this.links.get(target);
         if (link) void this.flushFleet(link).catch(() => undefined);
+      }
+      const reviews = this.options.db.prepare(`SELECT DISTINCT t.target FROM hub_pairing_notice_targets t
+        JOIN hub_pairing_notices n ON n.id=t.notice_id JOIN hub_pairing_notice_reviews r ON r.notice_id=n.id AND r.kind='person' AND r.target=n.owner
+        WHERE t.kind='fleet' AND t.state='delivered' AND NOT EXISTS
+          (SELECT 1 FROM hub_pairing_notice_reviews a WHERE a.notice_id=t.notice_id AND a.kind='fleet' AND a.target=t.target)`).all() as { target: string }[];
+      for (const { target } of reviews) {
+        const link = this.links.get(target);
+        if (link && this.reviewEnabled(link)) void this.flushFleet(link).catch(() => undefined);
       }
     } catch { /* Delivery is post-commit; the retained queue retries on the next tick. */ }
   }

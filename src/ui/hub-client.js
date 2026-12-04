@@ -655,6 +655,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     acknowledgeDirectorySecurityNotice(noticeId) { return call("POST", `/hub/v1/security-notices/directory/${id(noticeId)}/ack`); },
     /** The Hub's stream begins with the complete current snapshot; no bootstrap GET is needed. */
     pairingNoticeSnapshotV1: typeof EventSource !== "undefined",
+    reviewPairingNotice(noticeId) { return call("POST", `/hub/v1/notices/${id(noticeId)}/review`); },
     acknowledgePairingNotice(noticeId) { return call("POST", `/hub/v1/notices/${id(noticeId)}/ack`); },
     subscribePairingNotices(fn, onClosed = () => {}, version = 2) {
       return listen(streamUrl(version), { notices: (value) => { if (value && Array.isArray(value.notices)) fn(value.notices); } }, onClosed);
@@ -748,7 +749,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
  * `confirm` is settings-confirm.js (loaded with the card): { api, isPendingResponse, track, newKey }.
  */
 export function createMemberClient({ confirm, pollMs = 5000, doc = typeof document !== "undefined" ? document : null, timers = globalThis }) {
-  let pairingNotices = [], noticeEpoch = 0;
+  let pairingNotices = [], noticeEpoch = 0, noticeReview = false;
   const noticeReaders = new Set();
   const listed = async () => {
     const r = await confirm.api("/api/hub/member/exposures");
@@ -761,11 +762,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     const mine = noticeEpoch, version = noticeReaders.size ? 3 : 2;
     const r = await confirm.api(`/api/hub/member/pairing?v=2${version === 3 ? "&notices=3" : ""}`);
     if (r.ok && r.body && r.body.pairing) {
-      if (mine === noticeEpoch) pairingNotices = Array.isArray(r.body.notices) ? r.body.notices.filter(n => n && typeof n === "object"
-        && (n.source === undefined || n.source === "group" || n.source === "manual" || n.source === "code" && version === 3)) : [];
+      if (mine === noticeEpoch) {
+        noticeReview = r.body.noticeReview === true;
+        pairingNotices = Array.isArray(r.body.notices) ? r.body.notices.filter(n => n && typeof n === "object"
+          && (n.source === undefined || n.source === "group" || n.source === "manual" || n.source === "code" && version === 3)) : [];
+      }
       return r.body.pairing;
     }
-    if (mine === noticeEpoch) pairingNotices = [];
+    if (mine === noticeEpoch) { pairingNotices = []; noticeReview = false; }
     return { state: "held", hold: r.status === 404 ? "unavailable" : "unsaved" };
   };
   const step = async (name, body) => {
@@ -794,6 +798,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     stub: false, member: true,
     pairing: pairingNow,
     pairingNotices: () => pairingNotices,
+    noticeReviewAvailable: () => noticeReview,
+    async reviewPairingNotice(noticeId, shown) {
+      if (!noticeReview || shown?.state !== "paired" || !shown.binding || !shown.hub?.hubId) return { ok: false };
+      const result = await confirm.api(`/api/hub/member/pairing/notices/${encodeURIComponent(noticeId)}/review`, {
+        method: "POST", body: JSON.stringify({ binding: shown.binding, hubId: shown.hub.hubId }),
+      });
+      return { ok: result.ok && result.body?.ok === true };
+    },
     /** Presentation lease only. Cached renderers never call this and continue to receive v2. */
     usePairingNoticeVersion(version) {
       if (version !== 3) return () => {};

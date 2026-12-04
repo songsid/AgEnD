@@ -70,6 +70,7 @@ export const roomFilesNegotiated = (features: ReadonlySet<string> | undefined): 
  * M-3144 permits 32 sends for fleet-update-v1, with one bounded retry dropping only that offer when an
  * older 16-cap Hub closes before welcome. Do not silently truncate other features. */
 export const HUB_OPTIONAL_CAPABILITIES: readonly string[] = ["welcome-caps-v1", "attachments-v1", "buttons-v1", "quota-band-v1", "pairing-notices-v1", "pairing-notices-v2", "pairing-notices-v3", "member-leave-v1", "web-origin-v1", "member-relocation-v1", "room-answer-buttons-v1"];
+export const HUB_PAIRING_NOTICE_REVIEW_CAPABILITY = "pairing-notice-review-v1";
 export const HUB_ATTACHMENT_FILE_MAX = 20 * 1024 * 1024;
 export const HUB_ATTACHMENTS_PER_MESSAGE = 10;
 /** Raw bytes per attachment chunk: base64 (4/3) plus the frame envelope stays under HUB_LIMITS.frame (256 KiB). */
@@ -218,6 +219,7 @@ export const memberFrameSchema = z.union([
   frame("attachment.get", z.strictObject({ id: uuid, offset: epoch })), frame("attachment.put", attachmentChunk),
   frame("exposure.quota", exposureQuotaSchema),
   frame("pairing.notice-ack", z.strictObject({ id: uuid })),
+  frame("pairing.notice-review-ack", z.strictObject({ id: uuid })),
   // member-relocation-v1 only: the member stored this exact relocation durably.
   frame("relocate.ack", z.strictObject({ revision: epoch.min(1), digest: hash })),
 ]);
@@ -237,6 +239,7 @@ export const serverFrameSchema = z.union([
   frame("pairing.notice", pairingNoticeSchema),
   frame("pairing.notice-v2", pairingNoticeV2Schema),
   frame("pairing.notice-v3", pairingNoticeV3Schema),
+  frame("pairing.notice-reviewed", z.strictObject({ id: uuid })),
   frame("relocate", relocationStatementSchema),
 ]);
 export const parseMemberFrame = (input: string | Buffer): HubMemberFrame => validated(memberFrameSchema, parseStrictJson(input));
