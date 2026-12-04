@@ -23,7 +23,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.332: no detector change; the MCP approval footer now says Esc to reject (M-3753, tests/claude-2.1.332-screens.test.ts).
   // 2.1.333: no detector change; the new session-owner send refusal was not reached by a cross-organization carry, file login or CLAUDE_CODE_OAUTH_TOKEN, flag on (rig, M-4043, tests/claude-2.1.333-screens.test.ts).
   // 2.1.334: the trust dialog for a whole git repository is held for a person, at every width (M-4089, #4735, #4738); no other detector change (tests/claude-2.1.334-screens.test.ts).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334"]),
+  // 2.1.335: December 3 watch, audited on the maintainer ledger (M-4125). The watch's one hard hit was its bundled release notes ("- [VSCode] Fixed the usage limit banner …"), which are not screen text; precheck now skips them.
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -45,9 +46,11 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.5.20: audited on the maintainer ledger (2026-11-29 watch; static precheck against 1.5.19 MINOR, hard=0); its new error-retry prompt is held
   // for a person, never answered (M-3933, #4618). Same evidence folder.
   // 1.5.21: December 1 watch, precheck MINOR. 1.5.22: December 2 watch, audited on the maintainer ledger (M-4091). Windows x64 installs pin the newest one's download.
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22"]),
+  // 1.5.23: December 3 watch, precheck MINOR; audited on the maintainer ledger (M-4125). Windows x64 installs pin this one's download.
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
-  grok: Object.freeze(["1.0.52", "1.0.60", "1.0.67", "1.0.70", "1.0.77", "1.0.88", "1.0.89", "1.0.92", "1.0.97", "1.0.98"]),
+  // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
+  grok: Object.freeze(["1.0.52", "1.0.60", "1.0.67", "1.0.70", "1.0.77", "1.0.88", "1.0.89", "1.0.92", "1.0.97", "1.0.98", "1.0.100"]),
   // tests/muse-1.4.*-audit.test.ts. Keep builds for the audited 1.4.23-R8977.1 (M-3290), 1.4.24-R9131.1 (M-3396) and 1.4.25-R9361.1 (M-3550, maintainer's ledger);
   // another build of the same x.y.z is not that audited release. Older entries keep their numbers (1.4.14 was R7309.1,
   // 1.4.15 was R8339.1, 1.4.20 was R8619.1; fixtures retain the exact provenance).

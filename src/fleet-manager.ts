@@ -1,4 +1,5 @@
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
+import { persistenceWithin } from "./atomic-write-async.js";
 import {cacheRetainedUnavailable} from "./update-retained.js";
 import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
@@ -4491,15 +4492,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubQuestionInput(agent: string, correlationId: string, contactLimit = true): void {
     this.hubAnswerTurns.set(agent, correlationId);
     if (!contactLimit) return;
-    try { this.contactWindows().begin(agent, correlationId); }
-    catch (err) { this.logger.warn({ err, agent }, "Hub contact window could not be saved; it holds until this fleet restarts or it expires"); }
+    void this.contactWindows().begin(agent, correlationId).catch(err => {
+      this.logger.warn({ err, agent }, "Hub contact window could not be saved; it holds until this fleet restarts or it expires");
+    });
   }
   /** M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it. */
   private hubQuestionTurnEnded(agent: string, correlationId: string): void {
     if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
     this.notifyHubQuestionEnded(agent, correlationId);
-    try { this.contactWindows().answered(agent, correlationId); }
-    catch (err) { this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire"); }
+    void this.contactWindows().answered(agent, correlationId).catch(err => {
+      this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire");
+    });
   }
   /**
    * M-3660: what the daemon says on (re)connect — the turn it is answering now, or none. A lost hub_question_input or
@@ -4507,8 +4510,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * window of the agent ends; with one, that one holds and the rest end.
    */
   private hubQuestionTurnState(agent: string, correlationId: string | null, contactLimit = true): void {
-    try { this.contactWindows().closeAgent(agent, correlationId ?? undefined); }
-    catch (err) { this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire"); }
+    void this.contactWindows().closeAgent(agent, correlationId ?? undefined).catch(err => {
+      this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire");
+    });
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
     else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent,null); }
   }
@@ -4619,12 +4623,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // M-3660: the share's opt-out travels with the question; its daemon's hub_question_input then opens no window.
     if (input.contactLimit === false) ipcMeta.hub_contact_limit = "off";
     const replyInputId=input.acceptedHubRequest?randomUUID():undefined;
+    const contactInput=input.contactLimit!==false;
     let registeredDaemon:Daemon|undefined;
+    const abandon = () => {
+      if (replyInputId) registeredDaemon?.releaseHubReplyInput(replyInputId);
+      if (contactInput) registeredDaemon?.releaseHubContactAdmission(input.correlationId);
+    };
     const question = this.screenHubText(input.text);
     const screenedText = policy
       ? `[Sharing policy · level ${policy.level} · v${policy.version}]\n${policy.text}\n[End sharing policy]\n\n${question}`
       : question;
-    const result = await this.deliverToInstance(input.agent, { ...(replyInputId?{hub_reply_input_id:replyInputId}:{}), type: "fleet_inbound", targetSession: input.agent, content: screenedText, meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
+    const result = await this.deliverToInstance(input.agent, { ...(replyInputId?{hub_reply_input_id:replyInputId}:{}), ...(contactInput?{hub_contact_input:true}:{}), type: "fleet_inbound", targetSession: input.agent, content: screenedText, meta: ipcMeta,...(scoped?{request_context_input_id:scoped.inputId}:{}) },
       { isCrossInstance: true, stillCurrent: input.stillCurrent, beforeInput: async () => {
         const classic=this.isClassicInstance(input.agent);
         // A busy Classic room must finish its public turn first; never force a private question into that turn's queue.
@@ -4638,13 +4647,25 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         // writes it only into an idle pane, as a turn of its own, and says so just before the write (hub_question_input),
         // so a question waiting behind another turn — or never written — opens nothing.
         if(!input.stillCurrent())return false;
+        const daemon = this.daemons.get(input.agent);
+        if (contactInput) {
+          if (!daemon || !input.inputCurrent) return false;
+          const inputCurrent = input.inputCurrent;
+          registeredDaemon = daemon;
+          const current = () => !this.shuttingDown && this.daemons.get(input.agent) === daemon && policyCurrent() && inputCurrent();
+          daemon.registerHubContactAdmission(input.correlationId, screenedText, async () => {
+            if (!current()) throw Error("Hub contact input is stale");
+            const durable = await persistenceWithin(this.contactWindows().begin(input.agent, input.correlationId), "Hub contact window");
+            return () => current() && durable();
+          });
+        }
         if(replyInputId&&input.acceptedHubRequest){
-          const daemon=this.daemons.get(input.agent);if(typeof daemon?.registerHubReplyInput!=="function")return false;
+          if(typeof daemon?.registerHubReplyInput!=="function")return false;
           registeredDaemon=daemon;daemon.registerHubReplyInput(replyInputId,input.acceptedHubRequest,input.correlationId,screenedText,this.screenHubText(input.replyQuestionBeginning??""));
         }
         return input.stillCurrent();
-      } }).catch(error=>{if(replyInputId)registeredDaemon?.releaseHubReplyInput(replyInputId);throw error;});
-    if(result===false&&replyInputId)registeredDaemon?.releaseHubReplyInput(replyInputId);
+      } }).catch(error=>{abandon();throw error;});
+    if(result===false)abandon();
     return result !== false;
   }
   private async deliverHubRoomNotification(input: import("./hub/member/room-post-answers.js").RoomPostNotification): Promise<boolean> {
@@ -4756,8 +4777,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(this.daemons.get(input.caller)===daemon&&callerCurrent())settle?.(outcome);
       // M-3660: an accepted answer inside its own running answer turn does not lift it: the turn's end does.
       if (outcome.ok && this.hubAnswerTurnKnownNone(input.caller, input.correlationId)) {
-        try { this.contactWindows().answered(input.caller, input.correlationId); }
-        catch (err) { this.logger.warn({ err }, "Hub contact window could not be closed; it will expire"); }
+        void this.contactWindows().answered(input.caller, input.correlationId).catch(err => {
+          this.logger.warn({ err }, "Hub contact window could not be closed; it will expire");
+        });
       }
       return outcome;
     },error=>{if(this.daemons.get(input.caller)===daemon)settle?.({ok:false,message:"Hub outcome unconfirmed"});throw error;});
@@ -32797,6 +32819,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     await Promise.all([...this.instanceIpcClients.values()].map(ipc =>
       Promise.resolve(ipc.close()).catch(() => { /* best effort */ })));
     this.instanceIpcClients.clear();
+    if (this.hubContactWindows) await persistenceWithin(this.hubContactWindows.drain(), "Hub contact windows").catch(err => {
+      this.logger.warn({ err }, "Hub contact window shutdown is unconfirmed");
+    });
     this.requestContextFleetCalls?.clear();
     this.ipcStoppingInstances.clear();
 

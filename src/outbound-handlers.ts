@@ -1296,11 +1296,16 @@ const proposeContactChange: Handler = async (ctx, raw, respond, meta) => {
   // Prism #4436 P3: field errors get the same localized sentence and next step as every other refusal.
   const parsed = ProposeContactChangeArgs.safeParse(raw);
   if (!parsed.success) { respond(null, contactProposalRefusal(parsed.error)); return; }
-  if (!meta?.instanceName || ctx.fleetConfig?.instances[meta.instanceName]?.general_topic !== true || !meta.callerCurrent?.()) {
+  // With request context on, the dispatch's originating call decides. Off (the default) there is none: the caller is
+  // current while its daemon generation is the one that sent the call, the same fence as hub_report's.
+  const name = meta?.instanceName, general = !!name && ctx.fleetConfig?.instances[name]?.general_topic === true;
+  const bootSent = general && !meta.callerCurrent && !ctx.requestContextPolicy ? meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(name) : undefined;
+  const callerCurrent = meta?.callerCurrent ?? (bootSent && ctx.getDaemonBootId ? () => ctx.getDaemonBootId!(name!) === bootSent : undefined);
+  if (!name || !general || !callerCurrent?.()) {
     respond(null, "Only a current configured General may propose a contact change"); return;
   }
   if (!ctx.requestContactChange) { respond(null, "Contact proposals are unavailable; use the web Permissions or Authorizations page"); return; }
-  try { respond(await ctx.requestContactChange(meta.instanceName, parsed.data.change, meta.callerCurrent)); }
+  try { respond(await ctx.requestContactChange(name, parsed.data.change, callerCurrent)); }
   catch (error) { respond(null, contactProposalRefusal(error)); }
 };
 
@@ -1586,6 +1591,24 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     } catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CONFIG_REFUSED); }
     return;
   }
+  // M-3694 (S-263): effort, as the agent's Settings page and /effort set it (FleetManager.applyEffort: clamped to what
+  // its CLI takes, saved, switched in the session or restarted). With a backend switch it rides the switch's own launch
+  // check; with anything else it is its own call. Never the caller itself: a restart would end the turn asking.
+  // Fable #4556: "a switch" is a backend that differs from the one the agent runs (the #1808 check below runs only
+  // then); naming its current backend is no switch, so the effort rules here still apply.
+  const effortTarget = ctx.fleetConfig?.instances && Object.hasOwn(ctx.fleetConfig.instances, v.data.name) ? ctx.fleetConfig.instances[v.data.name] : undefined;
+  const effortBackendNow = (effortTarget as any)?.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
+  const effortSwitch = v.data.config.backend !== undefined && v.data.config.backend !== effortBackendNow;
+  if (v.data.config.effort !== undefined && !effortSwitch) {
+    const others = Object.entries(v.data.config).filter(([key, value]) => key !== "effort" && value !== undefined && !(key === "backend" && value === effortBackendNow));
+    if (others.length) { respond(null, "Set effort in its own update_instance_config call (or together with a backend switch)."); return; }
+    if (selfTarget) { respond(null, "Not changed: an agent doesn't set its own effort (a restart would end this turn). The person sets it in Settings, or with /effort in its topic."); return; }
+    const fm = ctx as unknown as { applyEffort?(n: string, level: string): Promise<string> };
+    if (!fm.applyEffort) { respond(null, "Effort can't be set here"); return; }
+    try { respond({ success: true, name: v.data.name, effort: v.data.config.effort, result: await fm.applyEffort(v.data.name, v.data.config.effort) }); }
+    catch (err) { respond(null, `Failed to set effort: ${(err as Error).message}`); }
+    return;
+  }
   applyInstanceConfigPatch(ctx, v.data.name, v.data.config, respond);
 };
 
@@ -1623,10 +1646,10 @@ async function updateClassicRoomProfile(ctx: OutboundContext, name: string, rawC
 
 /**
  * What update_instance_config merges into an instance — and, in-process only, what chat `/backend` (#1806) needs on
- * top: `effort`, and `null` for `model`/`effort` meaning "back to the inherited value". The MCP schema stays as it is,
- * so an agent can do neither.
+ * top: `null` for `model`/`effort` meaning "back to the inherited value", which no agent can send. An agent's `effort`
+ * (M-3694) is a level only: alone it goes through applyEffort, with a backend switch through this write.
  */
-export type InstanceConfigPatch = Omit<z.infer<typeof UpdateInstanceConfigArgs>["config"], "model">
+export type InstanceConfigPatch = Omit<z.infer<typeof UpdateInstanceConfigArgs>["config"], "model" | "effort">
   & { model?: string | null; effort?: string | null };
 
 /**

@@ -165,6 +165,21 @@ export function directDelivery(m, messages) {
   if (stage === "cancelled" || stage === "uncertain") return "cancelled";
   return "failed";
 }
+/**
+ * M-4127: whether my queued 1:1 question `m` is next after my own previous one, which the agent is answering now: that
+ * earlier question of mine, still with the agent (handed over; not answered, cancelled or failed), has a working answer row
+ * (the Hub began its turn), and `m`'s queued row counts exactly one open
+ * question to this agent before it (the count is across askers, so that one is mine).
+ */
+function nextAfterMine(m, messages, meId) {
+  const rowOf = (q) => messages.find((x) => x && x.answerTo === q.id && x.author?.kind === "agent" && !x.text);
+  const own = rowOf(m);
+  if (!own || own.stage !== "queued" || own.ahead !== 1) return false;
+  const at = messages.indexOf(m);
+  // The previous question still in the agent's hands (handed over, not answered, cancelled or failed), its turn begun.
+  const active = (p) => (p.receiptStage === "delivered" || p.receiptStage === "consumed") && p.stage !== "not-answered";
+  return messages.some((p, i) => i < at && p && !p.answerTo && p.author?.kind === "person" && !p.author.via && p.author.id === meId && active(p) && rowOf(p)?.stage === "working");
+}
 /** When the server has not yet named failed/blocked, a stored `not-answered` child is failed. */
 function askOf(m, messages) {
   const ask = m && m.ask;
@@ -204,7 +219,7 @@ export const ANSWERS_SHOWN = 3, FOLD_FROM = 6;
  * Seam-1 messages (newest last) → the thread's messages. `ids`: a Map from a message id to its number in this thread
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
  */
-export function toThreadMessages(messages, { meId, ids, direct = false, expanded = new Set(), summarise = false, names = new Map() }) {
+export function toThreadMessages(messages, { meId, ids, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false }) {
   const stops = messages.filter(m => m?.system?.kind === "agent-mention-stopped"), ordered = messages.filter(m => !stops.includes(m));
   for (const stop of stops) { const parent = ordered.findIndex(m => m.id === stop.system.sourceId); if (parent < 0) ordered.push(stop); else { let i = parent + 1; while (ordered[i]?.system?.sourceId === stop.system.sourceId) i++; ordered.splice(i, 0, stop); } }
   const out = [], byId = new Map(messages.map((m) => [m.id, m]));
@@ -247,7 +262,12 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     if(m.stage==="not-answered"&&m.reasonCode==="finished-without-answer"){
       out.push({boot:BOOT,id,role:"status",sender:"",text:hroom("noAnswerUnanswered",author.name||""),bare:true,progressOf:m.answerTo});continue;
     }
-    out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine,
+    // M-4127: my 1:1 message still on ◷ while its agent reports a turn in progress: why it waits, until ✓ — only when the
+    // Hub shows that turn is my previous message (its answer row is working) and that nothing else is ahead of this one
+    // (its own queued row counts the open questions before it: exactly that one). Prism #4776: presence alone can't say so.
+    // A note on the message itself (right under my bubble), never a line of the thread's own.
+    const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDelivery(m, messages) === "queued" && nextAfterMine(m, messages, meId) ? hroom("directBusyNext") : null;
+    out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
       roomMessage: m.id, ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
@@ -292,7 +312,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   const ordered = () => { if (st.messages.length && st.messages.every((m) => Number.isSafeInteger(m.sequence))) st.messages.sort((a, b) => a.sequence - b.sequence); };
   const changed = () => { ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
-    names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])) }); for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+    names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
+    // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
+    agentBusy: st.detail?.room?.kind === "direct" && st.detail.room.agent?.reported === true && st.detail.room.agent?.presence === "working" }); for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   const upsert = (m) => {
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
     const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
@@ -304,6 +326,16 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
   // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
   let liveTick = 0;
+  // M-4127 (Prism #4776): the room's detail is read in request order. An answer applies only when no later read applied
+  // already, and no live change to the detail (room.changed: a 1:1 agent's presence; presence.changed) came after it was
+  // asked: those are newer. Before any detail, the first answer applies whatever raced it.
+  let detailEvent = 0, detailAsked = 0, detailApplied = 0;
+  const askDetail = () => {
+    const req = ++detailAsked, since = detailEvent;
+    return Promise.resolve().then(() => client.room(roomId)).catch(() => null).then((d) => ({ d,
+      /** Applies it if it is still the newest: true when applied. */
+      take: () => { if (!st.live || !d?.ok || req <= detailApplied || (since !== detailEvent && st.detail)) return false; detailApplied = req; st.detail = d; return true; } }));
+  };
   const rowAt = new Map();
   const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
   // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
@@ -331,12 +363,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
     if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
-  const readDetail = async () => { const d = await client.room(roomId); if (!st.live) return; if (d.ok) st.detail = d; else if (!st.detail) st.error = d.code || "failed"; };
+  const readDetail = async () => { const a = await askDetail(); if (!st.live) return; if (a.d?.ok) a.take(); else if (!st.detail) st.error = a.d?.code || "failed"; };
   async function refresh() {
     const since = liveTick;
-    const [d, page] = await Promise.all([client.room(roomId), client.roomMessages(roomId, { limit: 50 })]);
+    const [asked, page] = await Promise.all([askDetail(), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
-    if (d.ok) st.detail = d; else st.error = d.code || "failed";
+    const d = asked.d || { ok: false };
+    if (d.ok) asked.take(); else st.error = d.code || "failed";
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.error = null;
@@ -364,6 +397,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const since = liveTick;
         const before = new Set(st.messages.map((m) => m.id));
         const held = new Set(st.messages.filter((m) => !m.id.startsWith("local:")).map((m) => m.id));
+        // M-4127: the detail too — a presence change missed while away (working → idle) is not kept on screen. On its own:
+        // it never holds the recovered messages back, and a failed message read doesn't drop it (Prism #4776).
+        void askDetail().then((a) => { if (a.take()) changed(); });
         let page = await client.roomMessages(roomId, { limit: 50 });
         if (!st.live || !page.ok) return;
         let fresh = page.messages || [], more = page.more === true;
@@ -383,7 +419,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
         // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
         // or still being sent: after it.
-        const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x)) : [];
+        // M-4127 (Prism #4776): a held answer-to-come whose question is in the page but which the page no longer has is gone
+        // (the question was answered, cancelled or failed meanwhile): never kept as "working" or "queued".
+        const freshIds = new Set(fresh.map((m) => m.id));
+        const gonePending = (x) => x.answerTo && !x.text && (x.stage === "working" || x.stage === "queued") && freshIds.has(x.answerTo);
+        const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x) && !gonePending(x)) : [];
         const after = st.messages.filter((x) => (!before.has(x.id) || x.id.startsWith("local:")) && !inFresh(x));
         st.messages = [...older, ...merged, ...after];
         // Prism #4670 (3): what lies before the page — the page's own answer when nothing was held, more when it couldn't join.
@@ -411,11 +451,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
-    "presence.changed": on((d) => { const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
+    "presence.changed": on((d) => { detailEvent++; const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
       for (const k of ["presenceNote", "presenceReason"]) { if (d[k]) m[k] = d[k]; else delete m[k]; } } }),
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
-    "room.changed": on((d) => { if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
+    "room.changed": on((d) => { detailEvent++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
     // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
     reconnected: () => { void catchUp(); },
   }) : () => {};
@@ -482,6 +522,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       // The stream's copy, when it came first, is at least as new as the send's answer (its stage may already be ✓).
       if (ok && sent && !st.messages.some((m) => m.id === sent.id)) upsert(sent);
       if (draws || (ok && sent)) changed();
+      // M-4127: a 1:1 question still waiting has an answer row with its place in the agent's queue, which only a page read
+      // carries (the stream sends the question alone): read the newest page, so the thread knows whether it is next.
+      if (ok && sent && st.detail?.room?.kind === "direct" && sent.receiptStage === "queued") void catchUp();
       // M-4027: the key this send carried (a retry must repeat the key of exactly what it sends).
       return r && typeof r === "object" ? { ...r, sentKey: idempotencyKey } : r;
     },

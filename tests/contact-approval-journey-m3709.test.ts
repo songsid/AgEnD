@@ -183,7 +183,7 @@ describe("1. scenarios: a send is held (or not), and who may decide it", () => {
   it("during a Hub answer turn the agent's contacts are refused before any request is made (nothing to decide)", async () => {
     const w = world();
     w.setOrigin("lead", { kind: "unknown", people: [], receiptIds: [], chain: ["lead"] });
-    w.any.contactWindows().begin("lead", "hub-turn-1");
+    await w.any.contactWindows().begin("lead", "hub-turn-1");
     const result = await w.call("lead", "send_to_instance", { instance_name: "m365", message: "From the Hub question." });
     expect(JSON.stringify(result)).toMatch(/hub-contact-restricted|Hub/);
     expect(w.store.pending()).toEqual([]);
