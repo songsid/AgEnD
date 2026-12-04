@@ -162,12 +162,12 @@ export class HubPairingNotices {
     }).immediate();
     this.sentAt.delete(`${link.fleetId}/${noticeId}/review/${link.linkEpoch}`);
   }
-  private pendingReviews(fleetId: string): NoticeRow[] {
+  private pendingReviews(fleetId: string, owner: PersonKey): NoticeRow[] {
     return this.options.db.prepare(`SELECT n.* FROM hub_pairing_notice_targets t JOIN hub_pairing_notices n ON n.id=t.notice_id
       JOIN hub_pairing_notice_reviews r ON r.notice_id=n.id AND r.kind='person' AND r.target=n.owner
-      WHERE t.kind='fleet' AND t.state='delivered' AND t.target=? AND NOT EXISTS
+      WHERE t.kind='fleet' AND t.state='delivered' AND t.target=? AND n.owner=? AND NOT EXISTS
         (SELECT 1 FROM hub_pairing_notice_reviews a WHERE a.notice_id=n.id AND a.kind='fleet' AND a.target=t.target)
-      ORDER BY n.rowid LIMIT 100`).all(fleetId) as NoticeRow[];
+      ORDER BY n.rowid LIMIT 100`).all(fleetId, personKeyString(owner)) as NoticeRow[];
   }
   noteLink(link: HubLinkContext): void {
     if (link.current()) {
@@ -184,7 +184,7 @@ export class HubPairingNotices {
         WHERE t.kind='fleet' AND t.target=? AND t.state<>'delivered' AND (json_extract(n.body,'$.source')='group' OR (?=1 AND json_extract(n.body,'$.source')='manual') OR (?=1 AND json_extract(n.body,'$.source')='code')) ORDER BY n.rowid LIMIT 100`).all(link.fleetId, Number(link.features.has("pairing-notices-v2")), Number(link.features.has("pairing-notices-v3"))) as NoticeRow[];
       const due = rows.filter(row => { const at = this.sentAt.get(`${link.fleetId}/${row.id}/${link.linkEpoch}`); return at === undefined || this.now() - at >= 5000; });
       const reviewKey = (id: string) => `${link.fleetId}/${id}/review/${link.linkEpoch}`;
-      const reviews = this.reviewEnabled(link) ? this.pendingReviews(link.fleetId).filter(row => {
+      const reviews = this.reviewEnabled(link) ? this.pendingReviews(link.fleetId, link.owner).filter(row => {
         const sent = this.sentAt.get(reviewKey(row.id));
         return sent === undefined || this.now() - sent >= 5000;
       }) : [];
@@ -216,7 +216,7 @@ export class HubPairingNotices {
         }
       }
       for (const row of reviews) {
-        if (!link.current() || row.owner !== personKeyString(link.owner)) return;
+        if (!link.current()) return;
         const transport = this.options.transport();
         if (!transport) return;
         this.sentAt.set(reviewKey(row.id), this.now());

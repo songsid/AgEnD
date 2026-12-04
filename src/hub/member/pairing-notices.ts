@@ -18,13 +18,16 @@ export function createHubPairingNoticeInbox(options: {
   changed?(): void;
 }) {
   const check = () => { if (!options.current()) throw new HubProtocolError("unavailable"); };
-  const markReviewed = (id: string, current: () => boolean, policyVersion = 0) => {
+  const markReviewed = (id: string, current: () => boolean, policyVersion: number, allowMissing: boolean) => {
     validated(uuid, id);
     const assertCurrent = () => { check(); if (!current()) throw new HubProtocolError("stale"); };
     const changed = options.db.transaction(() => {
       assertCurrent();
       const row = options.db.prepare("SELECT body FROM hub_pairing_notice_inbox WHERE id=?").get(id) as { body: string } | undefined;
-      if (!row) throw new HubProtocolError("not-found");
+      if (!row) {
+        if (allowMissing) return false;
+        throw new HubProtocolError("not-found");
+      }
       const notice = validated(pairingNoticeV3Schema, parseStrictJson(row.body));
       if (notice.id !== id) throw new HubProtocolError("uncertain");
       const inserted = options.db.prepare("INSERT OR IGNORE INTO hub_pairing_notice_reviewed VALUES(?)").run(id).changes;
@@ -48,11 +51,13 @@ export function createHubPairingNoticeInbox(options: {
         LEFT JOIN hub_pairing_notice_reviewed r ON r.id=i.id ORDER BY i.rowid DESC LIMIT 1024`).all() as { body: string; reviewed: string | null }[])
         .map(row => ({ ...validated(pairingNoticeV3Schema, parseStrictJson(row.body)), ...(row.reviewed ? { reviewed: true as const } : {}) }));
     },
-    markReviewed,
+    markReviewed: (id: string, current: () => boolean) => markReviewed(id, current, 0, false),
     async receiveReview(id: string, link: HubMemberLink): Promise<void> {
       if (!link.features.has(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) || !link.features.has("welcome-caps-v1") ||
         !link.features.has("pairing-notices-v1")) throw new HubProtocolError("incompatible");
-      markReviewed(id, () => link.current(), link.revocationVersion);
+      // A restored inbox may predate the Hub's delivery record. An absent notice is already
+      // absent from the pending list, so retire the review retry without recording a local review.
+      markReviewed(id, () => link.current(), link.revocationVersion, true);
       check(); if (!link.current()) return;
       await link.send({ v: 1, type: "pairing.notice-review-ack", requestId: id, linkEpoch: link.linkEpoch, payload: { id } });
     },

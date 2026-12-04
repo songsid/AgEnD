@@ -75,6 +75,19 @@ it("delivers a review over a negotiated TLS link and acks it only after inbox pe
   }, undefined, caps);
   await fresh.value.start();
   const link = fresh.state.link!;
+  const missing = randomUUID();
+  await r.server.send(profile.fleetId, {
+    ...reviewFrame(link.linkEpoch), requestId: missing, payload: { id: missing },
+  });
+  await vi.waitFor(() => expect(r.received).toContainEqual(expect.objectContaining({
+    type: "pairing.notice-review-ack", linkEpoch: link.linkEpoch, payload: { id: missing },
+  })));
+  expect(inbox.list()).toEqual([]);
+  const operationId = randomUUID();
+  await expect(fresh.value.authorize({ messageId: randomUUID(), operationId, exposureRevision: 1, phase: "begin" }))
+    .resolves.toMatchObject({ operationId });
+  expect(fresh.state.link).toBe(link);
+  expect(link.current()).toBe(true);
   await r.server.send(profile.fleetId, { v: 1, type: "pairing.notice", requestId: n.id, linkEpoch: link.linkEpoch, payload: n });
   await vi.waitFor(() => expect(inbox.list()).toEqual([n]));
   await r.server.send(profile.fleetId, reviewFrame(link.linkEpoch));
