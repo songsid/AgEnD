@@ -70,7 +70,7 @@ describe("S-297 each card on the tab that owns it", () => {
     await until(() => a.p.root.querySelector("#hub-admin-fleets"));
     const layout = a.p.root.querySelector(".hub-admin .s-section-layout");
     expect(layout.firstElementChild.getAttribute("data-who-signs-in")).toBe("1");
-    expect(layout.firstElementChild.textContent).toContain("Everyone in the AD connection’s range can sign in with their organization account.");
+    expect(layout.firstElementChild.textContent).toContain("Everyone in the directory connection’s range can sign in with their organization account.");
     expect(layout.firstElementChild.querySelector('a[href="/ui/hub/admin?view=directory"]').textContent).toBe("Edit AD connection");
     await settle(40);
     // groupPolicy is the join card's own step 2 (hub-join-steps), not the Permissions page.
@@ -106,6 +106,17 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     ["permissions", "Permissions"], ["features", "Features"], ["this-hub", "This Hub"], ["directory", "This Hub"], ["email", "This Hub"], ["teams", "Teams"], ["overview", "Overview"], ["nonsense", "Overview"]])("?view=%s → %s", async (view, tab) => {
     const a = await admin({ view });
     expect(a.tabs().find(([, on]) => on)).toEqual([tab, true]);
+  });
+  it("the shipped Personal agents link (?view=manage&section=personal-agents) opens Features and mounts the Personal agents card", async () => {
+    const a = await admin({ view: "manage&section=personal-agents" });
+    expect(a.tabs().find(([, on]) => on)).toEqual(["Features", true]);
+    await until(() => a.c.personalAgentSettings.mock.calls.length);
+    expect(a.p.root.querySelector("#hub-admin-fleets")).toBeNull();
+  });
+  it("without Features (no feature offered), that link stays on People and Fleets", async () => {
+    const a = await admin({ view: "manage&section=personal-agents", features: ["admin-dashboard-v1", "company-join-v1"], rooms: false });
+    expect(a.tabs().find(([, on]) => on)).toEqual(["People and Fleets", true]);
+    expect(a.c.personalAgentSettings).not.toHaveBeenCalled();
   });
   it("roles off: Permissions is the allowed list; roles on: the roles page, with its allowed list at ?view=allowed-list", async () => {
     const off = await admin({ view: "permissions" });

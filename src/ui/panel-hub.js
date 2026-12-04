@@ -77,10 +77,10 @@ const ha = key => t(`hubAccess.${key}`);
 register("hubAdminTabs", {
   en: { label: "Administration", overview: "Overview", manage: "Manage", people: "People and Fleets", permissions: "Permissions", features: "Features", teams: "Teams", groups: "Groups", roles: "Roles and permissions",allowedList:"Allowed list", thisHub: "This Hub",
     featuresLead: "Each feature’s switch, and who can use it. You cannot read anyone’s chats here.",
-    signInTitle: "Who can sign in", signInBody: "Everyone in the AD connection’s range can sign in with their organization account. Connecting a Fleet is set separately below.", signInEdit: "Edit AD connection" },
+    signInTitle: "Who can sign in", signInBody: "Everyone in the directory connection’s range can sign in with their organization account. Connecting a Fleet is set separately below.", signInEdit: "Edit AD connection" },
   "zh-TW": { label: "管理", overview: "總覽", manage: "管理項目", people: "成員與 Fleet", permissions: "權限", features: "功能", teams: "團隊", groups: "群組", roles: "角色與權限",allowedList:"允許清單", thisHub: "這個 Hub",
     featuresLead: "每個功能的開關，以及誰可以用。這裡看不到任何人的對話。",
-    signInTitle: "誰可以登入", signInBody: "AD 連線範圍內的組織帳號都可以登入。連接 Fleet 另外在下面設定。", signInEdit: "編輯 AD 連線" },
+    signInTitle: "誰可以登入", signInBody: "目錄連線範圍內的組織帳號都可以登入。連接 Fleet 另外在下面設定。", signInEdit: "編輯 AD 連線" },
 });
 const hat = (key) => t(`hubAdminTabs.${key}`);
 register("hubGrantStatus", {
@@ -1503,7 +1503,9 @@ function HubAdmin({ admin }) {
   const tabs = [admin && overview ? "overview" : null, canManage ? "people" : null, admin && teams ? "teams" : null, (roles && canRole) || (admin && groups) ? "permissions" : null,
     features ? "features" : null, admin ? "this-hub" : null].filter(Boolean);
   const view = adminView();
-  const selected = ADMIN_TAB_VIEWS[view];
+  // Prism P2: the shipped Personal agents link (?view=manage&section=personal-agents, from older copies and bookmarks)
+  // opens Features, where that card now lives; a plain ?view=manage stays on People and Fleets.
+  const selected = view === "manage" && sectionParam() === "personal-agents" && features ? "features" : ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
   const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
   if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
@@ -1589,6 +1591,7 @@ function LazyAssistantAdmin() {
 }
 /** #3298 S-89: Administration's sub-page (?view=groups: Group permissions), from the page's own address. */
 function adminView() { try { return new URLSearchParams(location.search).get("view") || ""; } catch { return ""; } }
+function sectionParam() { try { return new URLSearchParams(location.search).get("section") || ""; } catch { return ""; } }
 function HubAdminPage({ groups = false, companyJoin = false, directory = false } = {}) {
   const assistantSession = useSession();
   const fullAdmin=assistantSession?.admin===true;
