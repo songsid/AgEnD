@@ -6,7 +6,7 @@ import { join } from "node:path";
 import yaml from "js-yaml";
 import { createHubInitializer } from "../../src/hub/init/initializer.js";
 import { hubIdentityProvider } from "../../src/hub/init/identity.js";
-import { createHubServerFactory, type HubHttp } from "../../src/hub/compose/server.js";
+import { createHubServerFactory } from "../../src/hub/compose/server.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { hubTxDatabase } from "../../src/hub/db.js";
 import type { HubBrowserCertificateControl } from "../../src/hub/browser-certificate.js";
@@ -62,7 +62,7 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
         return p?.eligible ? { eligible: true, person: p.person } : { eligible: false, reason: "disabled" };
       }, close: async () => {},
     };
-    let http!: HubHttp, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
+    let http!: ReturnType<typeof createHubHttp>, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
     const webRequests: string[] = [];
     const factory = createHubServerFactory({ home, components: { http: async () => ({ migrations: HUB_HTTP_MIGRATIONS,
       createHubHttp: deps => { pairing = deps.pairing; const entry = http = createHubHttp(deps, hubTxDatabase); return { ...entry,
