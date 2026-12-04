@@ -8,7 +8,7 @@ export class HubOwnerLeaseError extends Error {
   constructor(readonly reason: "busy" | "unavailable", options?: ErrorOptions) {
     super(reason === "busy"
       ? "The Hub state is already in use. Stop the Hub and wait for other Hub maintenance to finish."
-      : "The Hub ownership lock could not be verified.", options);
+      : "AgEnD couldn't confirm that the Hub is stopped. Stop the Hub and try again.", options);
   }
 }
 

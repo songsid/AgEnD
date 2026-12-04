@@ -89,7 +89,7 @@ describe.skipIf(process.platform === "win32")("Hub owner lease", () => {
     } finally { lease.release(); }
     rmSync(join(home, HUB_OWNER_LEASE_FILE));
     symlinkSync("target", join(home, HUB_OWNER_LEASE_FILE));
-    expect(() => takeHubOwnerLease(home)).toThrow(/could not be verified/);
+    expect(() => takeHubOwnerLease(home)).toThrow("AgEnD couldn't confirm that the Hub is stopped. Stop the Hub and try again.");
   });
 
   it("refuses to restore retained Hub data while the owner holds the lease", () => {
