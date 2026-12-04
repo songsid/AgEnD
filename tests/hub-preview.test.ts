@@ -131,8 +131,9 @@ describe.skipIf(process.platform === "win32")("real Hub HTTPS preview lifecycle"
     expect((await r.call(w.other, "GET", w.file.url)).status).toBe(404);
     expect((await r.call(null, "GET", w.file.url)).status).toBe(401);
     r.people.get("owner")!.eligible = false;
+    // M-4150: the owner's answer is kept for the group-policy check too; the Hub's re-check is what sees "disabled".
+    await r.refreshPerson("owner");
     expect((await r.call(w.asker, "GET", w.file.url)).status).toBe(403);
-    // M-4143: the owner's answer is kept, so the group-policy check is what saw "disabled": it is recorded as theirs.
     expect((await r.call(w.owner, "GET", "/hub/v1/session")).json.signedIn).not.toBe(true);
     r.people.get("owner")!.eligible = true;
     w.owner = await r.signIn("owner"); // Eligibility failure also revokes the owner's old session.

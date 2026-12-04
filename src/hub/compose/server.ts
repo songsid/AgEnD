@@ -56,6 +56,7 @@ import {
   type HubMigration,
 } from "../db.js";
 import { resolveDirectoryConfig, type HubDirectory, type HubDirectoryConfig } from "../directory/index.js";
+import type { Eligibility } from "../directory/types.js";
 import { groupPolicyMigration, createHubGroupPolicyStore, inspectHubGroupPolicyBinding, type HubGroupPolicyStore } from "../group-policy/store.js";
 import { HUB_GROUP_RESOURCES_MIGRATION } from "../group-policy/resources.js";
 import { createHubGroupAuthorization, type HubGroupAuthorization } from "../group-policy/authorization.js";
@@ -181,6 +182,7 @@ export interface HubHttp {
   refreshEligibility?(): Promise<number>;
   /** M-4143: a definitive "not eligible" a management or group check got from the directory. Never throws. */
   recordIneligible?(person: PersonKey): void;
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
 }
 
 export interface HubHttpEntry {
@@ -448,6 +450,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       // owns the row; it is composed below). Never throws into the check, which refuses on its own either way.
       let recordOnHttp: ((person: PersonKey) => void) | undefined;
       const recordIneligible = (person: PersonKey) => { try { recordOnHttp?.(person); } catch { /* the check's refusal stands */ } };
+      // M-4150: management, group-policy and owner checks read the person's kept directory answer (HubCore, M-4143 rules),
+      // not the directory each time. Before the HTTP mount exists there is no kept answer to read: the directory answers.
+      let keptOnHttp: ((person: PersonKey) => Promise<Eligibility>) | undefined;
+      const keptEligibility = (person: PersonKey): Promise<Eligibility> => keptOnHttp ? keptOnHttp(person) : directory.checkEligibility(person);
       teardown.add("physical directory reads", () => directoryReads.drain());
 
       // 4. S1 identity, pairing and the member listener; S3's HTTP entry in between (it supplies receive).
@@ -472,12 +478,12 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
       teardown.add("role authorization clock", () => roleClock.close());
       const management = createHubManagementAuthority({ root: settings.administrator, directory, reads: directoryReads,
-        policy: managementPolicy, onIneligible: recordIneligible,
+        policy: managementPolicy, onIneligible: recordIneligible, keptEligibility,
         current: live, version: managementVersion, assertAuthorizationTime: roleClock.assertAuthorizationTime, now });
       teardown.add("management authorization", () => management.close());
       let groupPolicy: HubGroupPolicyStore | undefined;
       const policy = () => groupPolicy ??= createHubGroupPolicyStore({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
-        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible,
+        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible, keptEligibility,
         roles: { root: settings.administrator, assertAuthorizationTime: roleClock.assertAuthorizationTime } });
       const directoryNotices = createHubDirectoryNotices({ db, transport: store, hubId: settings.hubId,
         hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, audit, current: live, now });
@@ -515,7 +521,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         if (groups.length) return { groups };
         return "state" in current && current.state === "never-enabled" ? { all: true } : { groups: [] };
       };
-      const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory, onIneligible: recordIneligible,roleAdministrators:rolesMounted,
+      const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory, onIneligible: recordIneligible, keptEligibility, roleAdministrators:rolesMounted,
         policy, binding, management,
         audit, current: live, now, version: () => store.readVersion().revocationVersion,
         advanceAuthorization: (database, resource) => {
@@ -657,6 +663,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         transport: () => (live() && memberServer ? (memberServer as unknown as Pick<HubServerTransport, "send">) : null),
       });
       recordOnHttp = (person) => http.recordIneligible?.(person);
+      keptOnHttp = http.keptEligibility ? (person) => http.keptEligibility!(person) : undefined;
       // M-4143: the background directory refresh (each person's answer re-read every HUB_ELIGIBILITY_REFRESH_MS, a few per tick).
       const eligibilityTick = () => { void http.refreshEligibility?.().catch(() => { /* the next tick tries again */ }); };
       const eligibilityTimer = setInterval(eligibilityTick, HUB_ELIGIBILITY_TICK_MS); eligibilityTimer.unref();

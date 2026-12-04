@@ -121,6 +121,8 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
     };
     return { home, config, factory, service, webOrigin, previewOrigin, webPort, previewPort, memberPort, certs, call, signIn, htmlWorld, people, webRequests,
       certificate: () => certificate, fence: () => { alive = false; service?.fence(); },
+      /** M-4143/M-4150: the Hub's background re-check (or an admin's check) reaches `login` now. */
+      refreshPerson: async (login: string) => { await http.checkPerson!(people.get(login)!.person.key); },
       // Explicit occupied-port negatives must abandon only their unclaimed reservations.
       releasePort: ports.release, close };
   } catch (error) { await close(); throw error; }

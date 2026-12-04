@@ -54,6 +54,7 @@ import { HubEnrolmentCodeLimit } from "../enrolment-code.js";
 import type { HubMemberFrame, HubServerFrame, PersonKey } from "../types.js";
 import type { HubLinkContext } from "../server.js";
 import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.js";
+import type { Eligibility } from "../directory/types.js";
 import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
 import { HubCatalogService } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
@@ -144,6 +145,8 @@ export interface HubHttp {
   checkPerson?(person: PersonKey): Promise<boolean>;
   /** M-4143: a definitive "not eligible" another Hub path got from the directory (marks the person; ends their sessions). Never throws. */
   recordIneligible?(person: PersonKey): void;
+  /** M-4150: the person's kept directory answer (HubCore.keptEligibility), for checks outside this mount. */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
   memberClosed?(fleetId: string): void;
   memberConnected?(link: HubLinkContext): void;
   memberReady?(link: HubLinkContext): void;
@@ -1692,6 +1695,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
+    keptEligibility: (person) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptEligibility(person); },
     directorySessions: Object.freeze({
       recentAuthentication: (actor, permit) => sessions.recentAuthentication(actor, permit),
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),

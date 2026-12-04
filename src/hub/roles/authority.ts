@@ -1,7 +1,7 @@
 /** Operation-owned role proofs. Management and member room-creation entry points use separate catalogues. */
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
-import type { HubDirectory } from "../directory/types.js";
+import type { Eligibility, HubDirectory } from "../directory/types.js";
 import { HubGroupReadOverload, type GroupCheckContext, type HubGroupPolicyStore } from "../group-policy/store.js";
 import { personKeyString } from "../identity.js";
 import type { HubActor, HubRequestContext, PersonKey } from "../types.js";
@@ -70,6 +70,11 @@ export interface HubManagementAuthorityOptions {
   elapsedNow?: () => number;
   /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
   onIneligible?(person: PersonKey): void;
+  /**
+   * M-4150: the person's kept directory answer (HubCore.keptEligibility: sign-in, the 12-hour refresh, an older answer read
+   * on use). When given, management and member operations read it instead of asking the directory each time.
+   */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
 }
 function sync(result: unknown): void {
   if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -82,6 +87,16 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
   const clock = options.now ?? Date.now, elapsedClock = options.elapsedNow ?? (() => performance.now());
   /** M-4143: a definitive "not eligible" is the person's answer for the whole Hub, not only this check. */
   const ineligible = (who: PersonKey) => { try { options.onIneligible?.(who); } catch { /* refused either way */ } };
+  // M-4150: the kept answer needs no directory slot (HubCore reads the directory itself when the answer is missing or old).
+  const eligibilityOf = async (who: PersonKey, fresh = false) => {
+    const kept = fresh ? undefined : options.keptEligibility;
+    const ask = async () => {
+      const value = kept ? await kept(Object.freeze({ ...who })) : await method.call(directory, Object.freeze({ ...who }));
+      return value.eligible === true ? { eligible: true as const, person: validated(person, value.person.key) }
+        : { eligible: false as const, reason: value.eligible === false ? value.reason : "unavailable" as const };
+    };
+    return kept ? ask() : reads.withDirectoryRead(who, ask);
+  };
   let closed = false, clockRetired = false, latestWall = 0, latestElapsed = 0;
   const time = () => {
     const wall = validated(epoch, clock()), elapsed = elapsedClock();
@@ -133,11 +148,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       // Management assignments are persons-only and Hub-wide in the strict graph. Fresh eligibility is
       // sufficient; never invent an empty membership set or create a second directory-admission pool.
       let result;
-      try { result = await reads.withDirectoryRead(who, async () => {
-        const value = await method.call(directory, Object.freeze({ ...who }));
-        return value.eligible === true ? { eligible: true as const, person: validated(person, value.person.key) }
-          : { eligible: false as const, reason: value.eligible === false ? value.reason : "unavailable" };
-      }); }
+      try { result = await eligibilityOf(who); }
       catch (error) {
         if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
         throw new HubProtocolError("unavailable");
@@ -208,11 +219,8 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       };
       common();
       let result;
-      try { result = await reads.withDirectoryRead(who, async () => {
-        const value = await method.call(directory, Object.freeze({ ...who }));
-        return value.eligible === true ? { eligible: true as const, person: validated(person, value.person.key) }
-          : { eligible: false as const, reason: value.eligible === false ? value.reason : "unavailable" };
-      }); } catch (error) {
+      // M-4150: issuing a join code stays a fresh directory read (not the kept answer): it creates a credential, rarely.
+      try { result = await eligibilityOf(who, true); } catch (error) {
         if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
         throw new HubProtocolError("unavailable");
       }

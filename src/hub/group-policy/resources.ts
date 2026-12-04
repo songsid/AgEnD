@@ -53,6 +53,8 @@ export function createHubGroupResources(options: {
   directory?: Pick<HubDirectory, "checkEligibility">;
   /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") for a resource's owner. Must not throw. */
   onIneligible?(person: PersonKey): void;
+  /** M-4150: the owner's kept directory answer (HubCore.keptEligibility); read instead of the directory, with no directory slot. */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
   /** Synchronous same-DB authorization-version advance inside the lifecycle transaction, never socket I/O. */
   invalidate?(db: Database.Database, resource: HubGroupResource): void;
 }) {
@@ -110,7 +112,8 @@ export function createHubGroupResources(options: {
     let eligibility: Eligibility | undefined;
     if ((before.source === "manual" || before.source === "code") && !explicitlyDenied && r.kind === "fleet" && options.directory) {
       try {
-        eligibility = await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
+        eligibility = options.keptEligibility ? await options.keptEligibility(Object.freeze({ ...r.owner }))
+          : await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
       } catch { eligibility = { eligible: false, reason: "unavailable" }; }
       if (!eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
     }

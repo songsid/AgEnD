@@ -89,6 +89,8 @@ async function rig(supported = true, roles = false) {
   const auditCount = () => (db!.prepare("SELECT COUNT(*) n FROM hub_audit").get() as { n: number }).n;
   return { home, cfg, db, directory, read, group, outsider, colleague, deps, http, service, marks, admin, path, call, signIn, readPolicy, proposal, save, auditCount,
     eligible, setEligibility: (answer: typeof eligibilityAnswer) => { eligibilityAnswer = answer; },
+    /** M-4150: the Hub holds no directory answer for this person (as after a settings save): their next check reads it. */
+    forget: (key: DirectoryPerson["key"]) => { db!.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(`${key.realm}/${key.objectId}`); },
     unknown: () => { known = false; }, known: () => { known = true; }, disableAdmin: () => { adminEligible = false; }, fence: () => { live = false; } };
 }
 
@@ -287,21 +289,44 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     const original = r.eligible;
     r.setEligibility(key => key.objectId === r.colleague.key.objectId
       ? Promise.resolve({ eligible: true, person: { ...r.colleague, key: ADMIN.key } }) : original(key));
+    r.forget(r.colleague.key); // M-4150: the owner check reads the kept answer; each step here is a fresh directory answer
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
     let reason: "unavailable" | "disabled" = "unavailable";
     r.setEligibility(key => key.objectId === r.colleague.key.objectId
       ? Promise.resolve({ eligible: false as const, reason }) : original(key));
+    r.forget(r.colleague.key); // M-4150: the owner check reads the kept answer; each step here is a fresh directory answer
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
     reason = "disabled";
+    r.forget(r.colleague.key); // M-4150: the owner check reads the kept answer; each step here is a fresh directory answer
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
     // M-4143 (the user, 12-04; a deliberate change to the #3298 rule): the directory is the authority on the person, so
     // a disabled owner is refused while disabled but leaves no standing suspension for an administrator to clear.
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
     r.setEligibility(original);
+    r.forget(r.colleague.key); // M-4150: the owner check reads the kept answer; each step here is a fresh directory answer
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).resolves.toBeTruthy();
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
+  });
+  it("M-4150: management requests and a manual Fleet owner's checks read kept answers: no directory eligibility read", async () => {
+    const r = await rig(); await r.save(await r.proposal()); const attempt = await manualAttempt(r);
+    expect((await attempt.approve()).status).toBe(200); await attempt.claim();
+    const original = r.eligible; let calls = 0;
+    r.setEligibility(async key => { calls++; return original(key); });
+    for (const path of ["/hub/v1/admin/group-policy", "/hub/v1/admin/overview", "/hub/v1/admin/session-limits", "/hub/v1/admin/enrolment-codes"])
+      expect([path, (await r.call(r.admin, "GET", path)).status]).toEqual([path, 200]);
+    for (let i = 0; i < 3; i++) await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).resolves.toMatchObject({ source: "manual" });
+    expect(calls).toBe(0);
+    // Disabled in the directory: the kept answer stands until the Hub re-checks the owner; then denied, not suspended.
+    r.setEligibility(async key => { calls++; return key.objectId === r.colleague.key.objectId ? { eligible: false as const, reason: "disabled" as const } : original(key); });
+    await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).resolves.toMatchObject({ source: "manual" });
+    expect(calls).toBe(0);
+    await r.http.checkPerson!(r.colleague.key);
+    expect(calls).toBe(1);
+    await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
+    expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
+    expect(calls).toBe(1);
   });
   it.each(["resolve", "reject"])("shares four physical manual eligibility slots across factory checks until %s settlement", async mode => {
     const r = await rig(); await r.save(await r.proposal()); const attempt = await manualAttempt(r);
@@ -309,7 +334,7 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     const original = r.eligible, release = gate<boolean>(); let entered = 0, live = true;
     r.setEligibility(async key => { entered++; await release.promise;
       if (mode === "reject") throw Error("inert directory failure"); return original(key); });
-    r.read.mockClear();
+    r.read.mockClear(); r.forget(r.colleague.key); // M-4150: no kept answer, so each check reads the directory
     const before = r.auditCount(), check = (current = () => true) => r.deps.groups!.check(attempt.resource,
       { requestId: randomUUID(), current }).then(value => value.source, error => error);
     const work = Array.from({ length: 4 }, (_, i) => check(i === 0 ? () => live : () => true));

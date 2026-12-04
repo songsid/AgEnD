@@ -918,6 +918,9 @@ describe.skipIf(process.platform === "win32")("browser certificate composition",
 });
 
 /** Actual S3 HTTPS + the existing writer; driver is inert and never contacts a real directory. */
+/** M-4150: the Hub holds no directory answer for this person (as after a settings save): their next check reads it. */
+const forgetKept = (r: { deps: HubHttpDeps }, key: { realm: string; objectId: string }) =>
+  r.deps.uow.atomic(tx => { hubTxDatabase(tx).prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(`${key.realm}/${key.objectId}`); });
 async function directoryRuntimeRig(wrap: (http: HubHttp, deps: HubHttpDeps) => HubHttp = http => http,
   options: { people?: Array<typeof ADMIN>; noGroupHttp?: boolean; noDirectoryNotices?: boolean; roleSettings?: boolean; now?: () => number;
     beforeStart?: (hub: Awaited<ReturnType<typeof initializedHub>>) => Promise<void>;
@@ -1139,6 +1142,7 @@ describe.skipIf(process.platform === "win32")("directory decision joins the moun
     const held = new Promise<void>(resolve => { release = resolve; });
     const signed = await directoryBrowser(r.hub, undefined, { login: ADMIN.login, password: "Dummy-browser-only" });
     const mounted = r.runtime.directorySettings()!, pending = Array.from({ length: 4 }, () => mounted.withDirectoryRead(ADMIN.key, () => held));
+    forgetKept(r, ADMIN.key); // M-4150: management reads the kept answer; with none, it reads the directory through the shared owner
     const before = r.eligibility, actor = { kind: "directory" as const, person: ADMIN.key, sessionId: "owned-test-session" };
     try {
       const response = await directoryBrowser(r.hub, signed.cookie, undefined, "/hub/v1/admin/enrolment-codes");
@@ -1366,6 +1370,7 @@ describe.skipIf(process.platform === "win32")("S129 mounted management factory",
         entered(); await gate; return work();
       }));
       provisionMountedRoles(r);
+      forgetKept(r, NOTICE_READER.key); // M-4150: with no kept answer, the management check reads the directory (held here)
       write = directoryBrowser(r.hub, join.cookie, { enabled: true, expectedRevision: 1 }, "/hub/v1/admin/company-join",
         { method: "PUT", headers: { "X-AgEnD-Hub-CSRF": join.json.csrf } });
       await pendingRead;
@@ -2188,7 +2193,7 @@ describe.skipIf(process.platform === "win32")("AD settings public HTTP with the 
     try {
       const signed = await noticeSignInForDirectory(r, ADMIN), headers = { "X-AgEnD-Hub-CSRF": signed.json.csrf };
       const readsBefore = r.eligibility, view = await directoryBrowser(r.hub, signed.cookie, undefined, DIRECTORY_SETTINGS_PATH);
-      expect(r.eligibility - readsBefore).toBe(1);
+      expect(r.eligibility - readsBefore).toBe(0); // M-4150: the management check reads the admin's kept answer (sign-in just read it)
       expect(view.status).toBe(200); expect(view.json.reauthentication).toBe("recent"); expect(view.json.bindPasswordSet).toBe(true);
       expect(view.json.directory.bindPasswordRef).toBeUndefined(); expect(JSON.stringify(view.json)).not.toContain(BIND);
       const { realm: _realm, profile: _profile, ...directory } = view.json.directory;

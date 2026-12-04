@@ -10,6 +10,7 @@ import type { HubAuditRecord, HubExposure, HubRequestContext, HubTx, PersonKey }
 import { exposureOf, readExposure, readDirectAccess, grantOf } from "../catalog.js";
 import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy/authorization.js";
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
+import type { Eligibility } from "../directory/types.js";
 import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { readHubSessionEpoch } from "../session-epoch.js";
@@ -304,6 +305,25 @@ export class HubCore {
     }
     if (row?.status === "disabled") return null;
     return this.readEligibility(selected, unavailableThrows);
+  }
+  /**
+   * M-4150: the person's kept directory answer in the directory's own shape, for the checks that used to ask the
+   * directory each time (management, group policy without group rules, a manually connected Fleet's owner). The same
+   * rules as current(): sign-in and the 12-hour refresh keep it, an older answer is read on use, an outage keeps it.
+   * No row or 'unknown' → read now. A busy directory → HubGroupReadOverload, as a live read's admission would say.
+   * Only `person.key` (and the login and name) are meaningful in an eligible answer.
+   */
+  async keptEligibility(person: PersonKey): Promise<Eligibility> {
+    const key = Object.freeze(validated(personSchema, person));
+    let found: { login: string; displayName?: string } | null;
+    try { found = await this.current(key, true); }
+    catch (error) {
+      if (error instanceof HubProtocolError && error.code === "backpressure") throw new HubGroupReadOverload();
+      if (error instanceof HubProtocolError && error.code === "unavailable") return { eligible: false, reason: "unavailable" };
+      throw error;
+    }
+    return found ? { eligible: true, person: Object.freeze({ key, login: found.login, dn: "", groups: Object.freeze([]), ...(found.displayName ? { displayName: found.displayName } : {}) }) }
+      : { eligible: false, reason: "disabled" };
   }
   /**
    * The directory's answer for this person now, kept on their row: eligible → 'active' (and their current login); not
