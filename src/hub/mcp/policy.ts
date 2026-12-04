@@ -8,6 +8,7 @@ import { personFromString, type HubCore, type HubOperationPermit } from "../http
 import { HubProtocolError, person, plain, uuid, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 import type { HubMcpAppPolicy } from "./auth.js";
+import { HubGroupReadOverload } from "../group-policy/errors.js";
 
 const subject = z.strictObject({kind:z.enum(["person","group","team"]),id:plain(128).min(1),name:plain(256).min(1)})
   .refine(v=>v.kind==="person"?person.safeParse(personFromString(v.id)).success:uuid.safeParse(v.id).success);
@@ -99,9 +100,11 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
     };
     let allowed=before.everyone===1 || rules.some(s=>s.kind==="person"&&s.id===key) || observations.some(t=>t.value?.member===true);
     if(!allowed && rules.some(s=>s.kind==="group")) {
-      const read=directory.readPolicyGroups;
-      if(!read || directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
-      const facts=await this.core.readDirectory(who,{requestId:"mcp-policy",current},()=>read.call(directory,who));
+      if(!directory.readPolicyGroups || directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
+      // M-4150 B: the person's kept group facts (HubCore.keptGroups, at most 13 h old), not a directory read per request.
+      let facts;
+      try{facts=await this.core.keptGroups(who);}
+      catch(error){throw new HubProtocolError(error instanceof HubGroupReadOverload?"backpressure":"unavailable");}
       assertCurrent();
       if(facts.kind==="unknown")throw new HubProtocolError("unavailable");
       if(personKeyString(facts.person)!==key)throw new HubProtocolError("unavailable");

@@ -14,6 +14,7 @@ import { evaluateRolePolicy, snapshotRolePersonFacts, type RoleDecision, type Ro
 import { HubGroupPolicyError, HubGroupReadOverload } from "./errors.js";
 import { createHubDirectoryAdmission, type HubDirectoryReads } from "../directory/admission.js";
 import { readAllowedListTeams } from "./team-subjects.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 export { HubGroupPolicyError, HubGroupReadOverload } from "./errors.js";
 
 export function groupPolicyMigration(hubId: string, realm: string, generation: string): HubMigration {
@@ -98,6 +99,12 @@ export function createHubGroupPolicyStore(options: {
    * reads it instead of the directory, and takes no directory slot (HubCore reads the directory itself if needed).
    */
   keptEligibility?(person: PersonKey): Promise<Eligibility>;
+  /**
+   * M-4150 B: the person's kept AD group facts (HubCore.keptGroups). When given, a check with group rules reads them
+   * instead of the directory and takes no directory slot. A kept answer is accepted while younger than
+   * HUB_ELIGIBILITY_STALE_MS (13 h), not only when observed after this check started.
+   */
+  keptGroups?(person: PersonKey, nestedIds?: readonly string[]): Promise<PolicyGroupFacts>;
 }): HubGroupPolicyStore {
   const { db, directory, audit } = options, hubId = validated(identifier, options.hubId);
   const binding = initialGroupPolicy(options.realm, options.generation), current = options.current, now = options.now ?? Date.now;
@@ -152,7 +159,7 @@ export function createHubGroupPolicyStore(options: {
   /** M-4150: only a check that will read the directory itself takes a directory slot; the kept answer needs none. `at` is
    * the same instant observe() selects its rules at (Fable, #4802), so a slot decision and the read always agree. */
   const readsLive = (p: HubOperationalPolicy, caps: readonly GroupCapability[], at: number) =>
-    p.state === "enabled" && (needsGroupsFor(p, groupRules(p, caps, at)) || !options.keptEligibility);
+    p.state === "enabled" && (needsGroupsFor(p, groupRules(p, caps, at)) ? !options.keptGroups : !options.keptEligibility);
   const observe = async (p: HubOperationalPolicy, who: PersonKey, caps: readonly GroupCapability[], at: number): Promise<RolePersonFacts> => {
     if (p.state !== "enabled") return { kind: "unknown" };
     const started = now(); let facts: RolePersonFacts = { kind: "unknown" };
@@ -162,7 +169,8 @@ export function createHubGroupPolicyStore(options: {
       if (needsGroups && directory.groupPolicy === "ad-direct-guid" && groupsMethod) {
         const nested = selected.filter(rule => rule.includeNested).map(rule => rule.group.objectId);
         const key = Object.freeze({ ...who });
-        facts = nested.length ? await groupsMethod.call(directory, key, nested) : await groupsMethod.call(directory, key);
+        facts = options.keptGroups ? await options.keptGroups(key, nested)
+          : nested.length ? await groupsMethod.call(directory, key, nested) : await groupsMethod.call(directory, key);
       }
       else if (!needsGroups && (options.keptEligibility || eligibilityMethod)) {
         const result = options.keptEligibility ? await options.keptEligibility(Object.freeze({ ...who })) : await eligibilityMethod.call(directory, Object.freeze({ ...who }));
@@ -176,7 +184,10 @@ export function createHubGroupPolicyStore(options: {
     }
     if (facts.kind === "ineligible") { try { options.onIneligible?.(who); } catch { /* the decision stands either way */ } }
     const snapshot = snapshotRolePersonFacts(facts, who, now());
-    return snapshot && snapshot.observedAt >= started ? snapshot : { kind: "unknown" };
+    // M-4150 B (a deliberate change, called out for review): kept group facts carry the time they were read, up to 13 h
+    // ago (HubCore.keptGroups reads anything older first). A live read must still be observed after this check started.
+    const oldest = needsGroups && options.keptGroups ? started - HUB_ELIGIBILITY_STALE_MS : started;
+    return snapshot && snapshot.observedAt >= oldest ? snapshot : { kind: "unknown" };
   };
   const context = (input: GroupCheckContext) => ({ requestId: validated(identifier, input.requestId),
     resource: validated(resources, input.resource ?? {}), current: input.current });

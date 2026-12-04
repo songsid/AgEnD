@@ -12,6 +12,7 @@ import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
 import type { Eligibility } from "../directory/types.js";
 import { MAX_POLICY_MEMBERSHIPS, type PolicyGroupFacts } from "../directory/groups.js";
+import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { readHubSessionEpoch } from "../session-epoch.js";
@@ -108,8 +109,11 @@ export class HubCore {
       throw error;
     }
   }
-  /** Shared physical read owner; the returned fence retains the exact policy, binding and caller. */
-  async grantDirectoryRead<T>(actor: PersonKey, ctx: GroupCheckContext, read: () => Promise<T>): Promise<{ value: T; permit: HubOperationPermit }> {
+  /**
+   * Shared physical read owner; the returned fence retains the exact policy, binding and caller. M-4150 B: `slot` false
+   * for a read that owns its own admission (keptGroups reads the directory, when it must, through the same pool).
+   */
+  async grantDirectoryRead<T>(actor: PersonKey, ctx: GroupCheckContext, read: () => Promise<T>, slot = true): Promise<{ value: T; permit: HubOperationPermit }> {
     const selected = this.deps.grantDirectory;
     if (!selected) throw new HubProtocolError("unavailable");
     let policy: ReturnType<typeof selected.policy>, image: string, binding: string;
@@ -130,7 +134,7 @@ export class HubCore {
     };
     assertCurrent();
     let value: T;
-    try { value = await policy.withDirectoryRead(actor, read); }
+    try { value = slot ? await policy.withDirectoryRead(actor, read) : await read(); }
     catch (e) { assertCurrent(); throw new HubProtocolError(e instanceof HubGroupReadOverload ? "backpressure" : "unavailable"); }
     assertCurrent(); return { value, permit: { assertCurrent } };
   }
@@ -329,12 +333,12 @@ export class HubCore {
   /**
    * M-4150 B: the person's AD group facts (PolicyGroupFacts), kept per (person, the sorted nested-group ids asked about),
    * for the checks that read them on each request (group policy and group roles, rooms.create group roles, group-subject
-   * grants, the AI-app group rule). The same rules as current(): kept while younger than HUB_ELIGIBILITY_STALE_MS (the
+   * grants, the AI-app group rule). Kept, as eligibility is, while younger than HUB_ELIGIBILITY_STALE_MS (the
    * background refresh re-reads it every 12 hours while it is used); otherwise, or with nothing kept, read now through
-   * the directory admission. A directory that cannot answer, or is busy, keeps an older answer. Busy with nothing kept →
-   * HubGroupReadOverload; nothing kept and no answer → { kind: "unknown" }. A definitive "gone"/"disabled" marks the
-   * person disabled (their sessions end and their group rows go). Only a complete answer for an active person is kept.
-   * The answer keeps its own observedAt: callers bound its age by HUB_ELIGIBILITY_STALE_MS, not by their own start.
+   * the directory admission. Unlike eligibility, an answer older than that is never used, outage or not: busy →
+   * HubGroupReadOverload, no answer → { kind: "unknown" }, as a live read said before M-4150. A definitive
+   * "gone"/"disabled" marks the person disabled (their sessions end and their group rows go). Only a complete answer for
+   * an active person is kept. The answer keeps its own observedAt: callers bound its age by HUB_ELIGIBILITY_STALE_MS.
    */
   async keptGroups(person: PersonKey, nestedIds: readonly string[] = []): Promise<PolicyGroupFacts> {
     const who = Object.freeze(validated(personSchema, person)), id = personKeyString(who);
@@ -346,10 +350,7 @@ export class HubCore {
         .run(at, id, nested.join(","), at - HUB_GROUPS_TOUCH_MS));
       return kept;
     }
-    let live: PolicyGroupFacts;
-    try { live = await this.readGroups(who, nested, true); }
-    catch (error) { if (kept && error instanceof HubGroupReadOverload) return kept; throw error; }
-    return live.kind === "unknown" && kept ? kept : live;
+    return this.readGroups(who, nested, true);
   }
   /**
    * The directory's group facts for this person now, kept when complete (`use`: counts as a use, for the 7-day rule).
@@ -466,13 +467,7 @@ export class HubCore {
   }
 }
 
-/** How long a person's directory answer is kept before the background refresh reads it again (the user: 12 hours). */
-export const HUB_ELIGIBILITY_REFRESH_MS = 12 * 60 * 60_000;
-/**
- * Fable R2: the refresh is a pace, not a bound (a few people per tick). A kept 'active' answer older than this is read
- * again on its next use (HubCore.current), so no answer outlives the refresh by more than an hour, however many people.
- */
-export const HUB_ELIGIBILITY_STALE_MS = HUB_ELIGIBILITY_REFRESH_MS + 60 * 60_000;
+export { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS };
 /** M-4150 B (the leader): kept group facts are refreshed only while used in the last 7 days, and dropped after 7 days unused. */
 export const HUB_GROUPS_UNUSED_MS = 7 * 24 * 60 * 60_000;
 /** A kept group row's last use is written at most once an hour. */

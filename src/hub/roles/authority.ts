@@ -9,6 +9,8 @@ import { epoch, HubProtocolError, identifier, person, validated } from "../valid
 import { evaluateRolePolicy, snapshotRolePersonFacts, type RolePersonFacts } from "./evaluate.js";
 import { MANAGEMENT_PERMISSIONS } from "./model.js";
 import type { HubCanonicalPolicy } from "./read.js";
+import type { PolicyGroupFacts } from "../directory/groups.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 
 export type HubManagementPermission = typeof MANAGEMENT_PERMISSIONS[number];
 export const HUB_MANAGEMENT_PROOF_TTL = 5_000;
@@ -75,6 +77,8 @@ export interface HubManagementAuthorityOptions {
    * on use). When given, management and member operations read it instead of asking the directory each time.
    */
   keptEligibility?(person: PersonKey): Promise<Eligibility>;
+  /** M-4150 B: the person's kept AD group facts (HubCore.keptGroups), for rooms.create group roles: no directory slot. */
+  keptGroups?(person: PersonKey, nestedIds?: readonly string[]): Promise<PolicyGroupFacts>;
 }
 function sync(result: unknown): void {
   if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -167,14 +171,18 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         if (directory.groupPolicy !== "ad-direct-guid" || !groupsMethod) throw new HubProtocolError("unavailable");
         const startedGroups = common().wall;
         let groups;
-        try { groups = await reads.withDirectoryRead(who, () => groupsMethod.call(directory, Object.freeze({ ...who }))); }
+        try {
+          groups = options.keptGroups ? await options.keptGroups(Object.freeze({ ...who }))
+            : await reads.withDirectoryRead(who, () => groupsMethod.call(directory, Object.freeze({ ...who })));
+        }
         catch (error) {
           if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
           throw new HubProtocolError("unavailable");
         }
         if (groups.kind === "ineligible") ineligible(who);
         const snapshot = snapshotRolePersonFacts(groups, who, common().wall);
-        if (!snapshot || snapshot.observedAt < startedGroups) throw new HubProtocolError("unavailable");
+        // M-4150 B (deliberate, called out for review): kept facts were read up to 13 h ago; a live read still after the start.
+        if (!snapshot || snapshot.observedAt < (options.keptGroups ? startedGroups - HUB_ELIGIBILITY_STALE_MS : startedGroups)) throw new HubProtocolError("unavailable");
         if (snapshot.kind === "ineligible") throw new HubProtocolError("denied");
         if (snapshot.kind !== "complete") throw new HubProtocolError("unavailable");
         facts = Object.freeze({ ...snapshot, groups: Object.freeze([...snapshot.groups]) });
