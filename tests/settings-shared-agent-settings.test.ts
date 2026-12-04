@@ -253,7 +253,7 @@ describe("who uses a field", () => {
 
   it("an agent that sets every dashboard item is custom, and the hover lists who sets which", async () => {
     raw = fleet();
-    raw.instances["ops-t5"] = { working_directory: "/w/ops", office_access: true, office_pack_access: false, dashboard: { appearance: false, task_board: true, web_settings: true } };
+    raw.instances["ops-t5"] = { working_directory: "/w/ops", office_access: true, office_pack_access: false, scene_access: false, dashboard: { appearance: false, task_board: true, web_settings: true } };
     raw.instances["dev-t1"].dashboard = { task_board: false };
     await open();
     expect(pill("g-dash")).toBe("5/6 in use · ops custom · dev partly custom");

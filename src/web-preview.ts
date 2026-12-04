@@ -252,6 +252,60 @@ export function buildShim(bootId: string, origins: readonly string[]): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Preview</title></head><body><script>${script}</script></body></html>`;
 }
 
+/**
+ * #4567: the Test Room scene shim, served at /scene. The same headers, CSP, origins and boot id as /frame (the person's
+ * own scene is untrusted page code like any preview), but it takes ONE `scene` message {v, type, ch, html} from the
+ * parent carrying exactly one transferred MessagePort. The page gets `window.AgendScene` ({ on(type, fn), send(type,
+ * fields) }) over that port and nothing else: the dashboard (fleet-test-room.js) decides what crosses it — never message
+ * text, never an API. The scene cannot draw over or read the host's dialogue layer, which lives outside this frame.
+ */
+export function buildSceneShim(bootId: string, origins: readonly string[]): string {
+  const script = `(function () {
+  "use strict";
+  var BOOT = ${JSON.stringify(bootId)}, ORIGINS = ${JSON.stringify([...origins])}, MAX = ${PREVIEW_HTML_MAX_BYTES};
+  var done = false;
+  function bytes(s) { try { return new TextEncoder().encode(s).length; } catch (e) { return s.length * 3; } }
+  window.addEventListener("message", function (e) {
+    if (done || e.source !== window.parent || ORIGINS.indexOf(e.origin) < 0) return;
+    var d = e.data;
+    if (!d || typeof d !== "object" || Object.getPrototypeOf(d) !== Object.prototype) return;
+    if (Object.keys(d).sort().join(",") !== "ch,html,type,v" || d.v !== 1 || d.type !== "scene") return;
+    if (typeof d.ch !== "string" || !/^[0-9a-f]{16,64}$/.test(d.ch) || typeof d.html !== "string" || bytes(d.html) > MAX) return;
+    if (!e.ports || e.ports.length !== 1) return;
+    done = true;
+    ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceTransport", "RTCSctpTransport"].forEach(function (k) {
+      try { delete window[k]; } catch (x) { /* not configurable */ }
+      try { if (window[k]) Object.defineProperty(window, k, { value: undefined, configurable: false, writable: false }); } catch (x) { /* best effort */ }
+    });
+    var port = e.ports[0];
+    Object.defineProperty(window, "AgendScene", { configurable: false, writable: false, value: (function () {
+      var subs = {}, n = 0;
+      port.onmessage = function (ev) {
+        var m = ev.data;
+        if (!m || typeof m !== "object" || typeof m.type !== "string") return;
+        (subs[m.type] || []).concat(subs["*"] || []).forEach(function (f) { try { f(m); } catch (x) { report(x && x.message ? x.message : String(x)); } });
+      };
+      function report(msg) { if (n >= 50) return; n++; try { port.postMessage({ v: 1, type: "error", message: String(msg).slice(0, 300) }); } catch (x) { /* gone */ } }
+      addEventListener("error", function (ev) { if (ev && (!ev.target || ev.target === window)) report(ev.message); }, true);
+      addEventListener("unhandledrejection", function (ev) { var r = ev && ev.reason; report(r && r.message ? r.message : r); });
+      return Object.freeze({
+        on: function (type, fn) { if (typeof fn === "function") (subs[type] = subs[type] || []).push(fn); },
+        send: function (type, fields) {
+          var m = { v: 1, type: String(type) };
+          if (fields && typeof fields === "object") for (var k in fields) if (k !== "v" && k !== "type" && Object.prototype.hasOwnProperty.call(fields, k)) m[k] = fields[k];
+          try { port.postMessage(m); } catch (x) { report("send: " + (x && x.message)); }
+        },
+      });
+    })() });
+    document.open();
+    document.write(d.html);
+    document.close();
+  });
+  window.parent.postMessage({ v: 1, type: "ready", ch: null, boot: BOOT }, "*");
+})();`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Scene</title></head><body><script>${script}</script></body></html>`;
+}
+
 export interface PreviewListener {
   readonly server: Server;
   readonly bootId: string;
@@ -328,6 +382,13 @@ export function createPreviewListener(opts: {
     const host = typeof req.headers.host === "string" ? hostnameOf(req.headers.host) : null;
     if (!host || !(hosts.has(host) || (opts.extraHosts?.() ?? []).includes(host))) return empty(res, 403);
     if (req.method !== "GET") return empty(res, 404);
+    if (req.url === "/scene") {   // #4567: the Test Room scene frame (buildSceneShim), no CDN
+      const extra = (opts.extraOrigins?.() ?? []).filter(o => !origins.includes(o)), all = [...origins, ...extra];
+      const scene = shimResponse(buildSceneShim(bootId, all), all);
+      res.writeHead(200, scene.headers);
+      res.end(scene.body);
+      return;
+    }
     if (req.url !== "/frame") return empty(res, 404);
     const frame = frameFor();
     res.writeHead(200, frame.headers);

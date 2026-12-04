@@ -1,4 +1,8 @@
 import { handleRequestContactApi, type RequestContactApiHost } from "./request-contact-api.js";
+import type { RoomCaller, TestRoom } from "./test-room.js";
+import { SCENE_LIMITS, sceneView, type SceneStore } from "./web-scenes.js";
+import type { PackSetStore } from "./web-office-pack-sets.js";
+import { testRoomOriginLine } from "./app-message-origin.js";
 import { projectRequestContextControl, projectRequestContextNeeds, requestContextControlSnapshot, type RequestContextControlHost } from "./request-context-control-api.js";
 import { historyQuery } from './host-monitoring-history-policy.js';
 import { instructionFileSizes } from "./instruction-file-sizes.js";
@@ -285,7 +289,13 @@ const SendMessageSchema = z.object({
   /** The sending page's own id for its pending bubble: echoed on the live event only (never recorded), so that page
    *  swaps its "sending" bubble for the real one even when the stream beats this answer. */
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
-}).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0, { message: "a message or at least one file", path: ["message"] });
+  /**
+   * #4567/#4657: sent from the person's own Test Room scene (its session, test-room.ts): the agent is told where it came
+   * from ([App origin: …]), and the turn may act in that scene. `interaction`: an in-game gesture the host page recorded
+   * with a real user activation (header X-Agend-Scene-Gesture), sent as the host's own words instead of `message`.
+   */
+  scene: z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), interaction: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional() }).strict().optional(),
+}).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0 || !!v.scene?.interaction, { message: "a message or at least one file", path: ["message"] });
 
 /** An instance name that is safe as one path segment (no separator, no NUL, not a dot name). */
 const safeInstanceSegment = (name: string): boolean => /^[^\\/\x00]+$/.test(name) && name !== "." && name !== "..";
@@ -675,6 +685,12 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly officePackTools?: Pick<OfficePackTools, "changes" | "setApproval" | "decide">;
   /** #2513: the Office view's uploaded skin packs (web-office-skins/); absent: /ui/office-skins is not offered. */
   readonly officeSkins?: OfficeSkinStore;
+  /** #4567/#4657: the Test Room — each person's own scenes, their open sessions, and the pack sets they draw from. */
+  readonly testRoom?: TestRoom;
+  readonly scenes?: SceneStore;
+  readonly packSets?: PackSetStore;
+  /** #4657: whether an agent may be in a Test Room (exists, not hidden, its `scene` switch on). */
+  testRoomAgentAllowed?(agent: string): boolean;
   /** How often a person may upload or delete a skin pack (absent: no limit). */
   readonly officeSkinWrites?: OfficeWriteLimiter;
   readonly webAppearance?: WebAppearance;
@@ -1225,6 +1241,179 @@ function officeSettingPut(req: IncomingMessage, res: ServerResponse, url: URL, c
   })().catch(err => {
     ctx.logger.error({ err: (err as Error).message }, o.failed);
     try { json(res, 500, { error: o.failed }); } catch { /* already answered */ }
+  });
+  return true;
+}
+
+/**
+ * #4567: who a Test Room request is from — a signed-in admin web session, as the person its account is (webPersonKey)
+ * and the session's admitted handle. Never a guest, never the CLI's header token, never anything the body says.
+ */
+function testRoomCaller(req: IncomingMessage, url: URL, ctx: WebApiContext): RoomCaller | { status: number; error: string } {
+  const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+  if (verdict.kind !== "allow") return { status: 401, error: WEB_TOKEN_INVALID_MESSAGE };
+  if (verdict.via !== "session" || !verdict.session || verdict.session.tier !== "admin" || gatewayRequestContext(req)) return { status: 403, error: "test_room_person_only" };
+  return { person: webPersonKey(verdict.session.owner), handle: verdict.session.handle };
+}
+
+/**
+ * #4567: pack sets, kept with the skin packs (web-office-pack-sets.ts) and written through the same upload flow: read by
+ * any signed-in admin session, written by one, at the skin packs' write rate. Checked at save against the packs as they
+ * are; every use checks again.
+ *   GET /ui/office-pack-sets → { sets: [{ id, name, members: [{pack, sha}], ok, problem? }] }
+ *   POST /ui/office-pack-sets { id, name, members } → { set } | 400 { error, message }
+ *   DELETE /ui/office-pack-sets/<id> → { ok }
+ */
+function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
+  const sets = ctx.packSets;
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!sets) { json(res, 404, { error: "pack_sets_not_kept" }); return true; }
+  const caller = testRoomCaller(req, url, ctx);
+  if ("status" in caller) { json(res, caller.status, { error: caller.error }); return true; }
+  const one = /^\/ui\/office-pack-sets\/([A-Za-z0-9_-]{1,40})$/.exec(path);
+  if ((method === "GET" || method === "HEAD") && path === "/ui/office-pack-sets") { json(res, 200, { sets: sets.list() }); return true; }
+  const limited = (): boolean => {
+    const allowed = ctx.officeSkinWrites ? ctx.officeSkinWrites.check(caller.person) : { ok: true as const };
+    if (allowed.ok) return false;
+    res.setHeader("Retry-After", String(allowed.retry_after_s));
+    json(res, 429, { error: "skins_rate_limited", retry_after_s: allowed.retry_after_s });
+    return true;
+  };
+  if (method === "DELETE" && one) {
+    if (limited()) return true;
+    if (!sets.remove(one[1]!)) { json(res, 404, { error: "pack_set_unknown" }); return true; }
+    ctx.officeSkinWrites?.record(caller.person);
+    json(res, 200, { ok: true });
+    return true;
+  }
+  if (method !== "POST" || path !== "/ui/office-pack-sets") { json(res, 404, { error: "not found" }); return true; }
+  (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, 16 * 1024); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = testRoomCaller(req, url, ctx);
+    if ("status" in now) { json(res, now.status, { error: now.error }); return; }
+    let body: unknown;
+    try { body = JSON.parse(bytes.toString("utf8")); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+    if (limited()) return;
+    const r = sets.put(body);
+    if (!r.ok) { json(res, 400, { error: r.error, message: r.message }); return; }
+    ctx.officeSkinWrites?.record(now.person);
+    json(res, 200, { set: r.set });
+  })().catch(err => {
+    ctx.logger.error({ err: (err as Error).message }, "Saving a pack set failed");
+    try { json(res, 500, { error: "Saving a pack set failed" }); } catch { /* already answered */ }
+  });
+  return true;
+}
+
+/**
+ * #4567/#4657: the Test Room. Every route reads and writes the caller's own bucket and sessions only (test-room.ts
+ * `mine`): nobody can list, open or poll another person's scene. The HTML goes out as JSON data; the page runs it only
+ * in the preview listener's sandboxed /scene frame.
+ *   GET /ui/scenes → { scenes, limits, packSets, agents, preview }
+ *   GET /ui/scenes/<id> → scene & { html }; POST /ui/scenes { id?, name, html, manifest }; DELETE /ui/scenes/<id>
+ *   PUT /ui/scenes/<id>/settings { actions?, packSet? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
+ *   POST /ui/scene-sessions { scene, boot } → { session, scene, saved }
+ *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next } | 410
+ *   POST /ui/scene-sessions/<sid>/state { data } | /activity { agent, end } | /close
+ */
+function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
+  const room = ctx.testRoom, store = ctx.scenes;
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!room || !store) { json(res, 404, { error: "test_room_not_kept" }); return true; }
+  const first = testRoomCaller(req, url, ctx);
+  if ("status" in first) { json(res, first.status, { error: first.error }); return true; }
+  const SID = "([0-9a-f]{32})", SCENE = "([0-9a-f]{12})";
+  const m = (re: string) => new RegExp(`^${re}$`).exec(path);
+  const reading = method === "GET" || method === "HEAD";
+  const agents = () => Object.keys(ctx.fleetConfig?.instances ?? {}).filter(n => ctx.testRoomAgentAllowed?.(n) === true)
+    .map(name => { const d = ctx.fleetConfig?.instances[name]?.display_name; return { name, ...(typeof d === "string" && d ? { display_name: d } : {}) }; });
+  if (reading) {
+    if (path === "/ui/scenes") {
+      json(res, 200, { scenes: store.list(first.person).map(sceneView), limits: SCENE_LIMITS, packSets: (ctx.packSets?.list() ?? []).map(s => ({ id: s.id, name: s.name, ok: s.ok })), agents: agents() });
+      return true;
+    }
+    const one = m(`/ui/scenes/${SCENE}`);
+    if (one) { const r = store.get(first.person, one[1]!); if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ...sceneView(r.value), html: r.value.html }); return true; }
+    const asset = m(`/ui/scenes/${SCENE}/asset`);
+    if (asset) {
+      const meta = store.meta(first.person, asset[1]!), name = url.searchParams.get("name") ?? "";
+      if (!meta) { json(res, 404, { error: "scene_unknown" }); return true; }
+      if (!meta.packSet || !ctx.packSets) { json(res, 404, { error: "unavailable", message: "This scene draws from no pack set." }); return true; }
+      if (!name || name.length > 200) { json(res, 404, { error: "unavailable", message: "Ask for a file by its exact name." }); return true; }
+      const f = ctx.packSets.file(meta.packSet, name);
+      if (!f.ok) { json(res, 404, { error: f.error, message: f.message }); return true; }
+      res.setHeader("Content-Type", skinPictureType(f.bytes));
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.writeHead(200);
+      res.end(method === "HEAD" ? undefined : f.bytes);
+      return true;
+    }
+    const events = m(`/ui/scene-sessions/${SID}/events`);
+    if (events) {
+      const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
+      void room.poll(first, events[1]!, after).then(r => {
+        if (res.writableEnded) return;
+        if (!r) json(res, 410, { error: "session_ended" }); else json(res, 200, r);
+      }).catch(() => { try { json(res, 500, { error: "poll failed" }); } catch { /* gone */ } });
+      return true;
+    }
+    json(res, 404, { error: "not found" }); return true;
+  }
+  const one = m(`/ui/scenes/${SCENE}`);
+  if (method === "DELETE" && one) {
+    room.settingsChanged(first.person, one[1]!, false);   // its open copies lose their leases and activities first
+    const r = store.remove(first.person, one[1]!);
+    if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ok: true });
+    return true;
+  }
+  const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
+  const reset = method === "POST" ? m(`/ui/scenes/${SCENE}/reset`) : null;
+  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close)`) : null;
+  const upload = method === "POST" && path === "/ui/scenes";
+  const open = method === "POST" && path === "/ui/scene-sessions";
+  if (!settings && !reset && !sessionWrite && !upload && !open) { json(res, 404, { error: "not found" }); return true; }
+  (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, upload ? SCENE_LIMITS.htmlBytes * 2 + SCENE_LIMITS.manifestBytes + 64 * 1024 : 32 * 1024); }
+    catch { json(res, 413, { error: upload ? "scene_too_large" : "body_too_large" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = testRoomCaller(req, url, ctx);
+    if ("status" in now) { json(res, now.status, { error: now.error }); return; }
+    let body: Record<string, unknown> = {};
+    if (bytes.length) {
+      try { const parsed = JSON.parse(bytes.toString("utf8")) as unknown; body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}; }
+      catch { json(res, 400, { error: "Invalid JSON" }); return; }
+    }
+    if (upload) {
+      const r = store.put(now.person, body);
+      if (!r.ok) { json(res, r.status, { error: r.error, ...(r.detail ? { detail: r.detail } : {}) }); return; }
+      if (typeof body.id === "string") room.settingsChanged(now.person, r.value.id, false);   // a replaced scene: its open copies end
+      json(res, 200, sceneView(r.value)); return;
+    }
+    if (settings) {
+      if (body.packSet !== undefined && body.packSet !== null && !ctx.packSets?.get(String(body.packSet))) { json(res, 400, { error: "pack_set_unknown" }); return; }
+      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, packSet: body.packSet });
+      if (!r.ok) { json(res, r.status, { error: r.error }); return; }
+      room.settingsChanged(now.person, r.value.id, r.value.actions);
+      json(res, 200, sceneView(r.value)); return;
+    }
+    if (reset) { if (room.resetSaved(now, reset[1]!)) json(res, 200, { ok: true }); else json(res, 404, { error: "scene_unknown" }); return; }
+    if (open) {
+      const r = room.open(now, body.scene, body.boot);
+      if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { session: r.session, scene: r.scene, saved: r.saved });
+      return;
+    }
+    const [, sid, what] = sessionWrite!;
+    if (what === "close") { room.closeMine(now, sid); json(res, 200, { ok: true }); return; }
+    if (what === "state") { const r = room.reportState(now, sid, body.data); if (!r) json(res, 410, { error: "session_ended" }); else json(res, 200, r); return; }
+    const r = room.endActivity(now, sid, body.agent, body.end);
+    if (!r) json(res, 400, { error: "activity" }); else json(res, 200, r);
+  })().catch(err => {
+    ctx.logger.error({ err: (err as Error).message }, "A Test Room request failed");
+    try { json(res, 500, { error: "A Test Room request failed" }); } catch { /* already answered */ }
   });
   return true;
 }
@@ -3413,6 +3602,8 @@ export function handleWebRequest(
   }
 
   if (path === "/ui/office-skins" || path.startsWith("/ui/office-skins/")) return handleOfficeSkins(req, res, url, ctx, path, method);
+  if (path === "/ui/office-pack-sets" || path.startsWith("/ui/office-pack-sets/")) return handlePackSets(req, res, url, ctx, path, method);
+  if (path === "/ui/scenes" || path.startsWith("/ui/scenes/") || path === "/ui/scene-sessions" || path.startsWith("/ui/scene-sessions/")) return handleTestRoom(req, res, url, ctx, path, method);
   if (path === "/ui/office-pack-changes" || path.startsWith("/ui/office-pack-changes/")) return handleOfficePackChanges(req, res, url, ctx, path, method);
   if (path === "/ui/office-share" || path.startsWith("/ui/office-share/")) return handleOfficeShare(req, res, url, ctx, path, method);
   if (path === "/ui/page-share" || path.startsWith("/ui/page-share/")) return handlePageShare(req, res, url, ctx, path, method);
@@ -5174,7 +5365,31 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 400, { error: `${issue.path.join(".") || "body"}: ${issue.message}` });
         return;
       }
-      const { instance, message: sent, attachments = [], replyTo, clientId } = parsed.data;
+      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene } = parsed.data;
+      // #4567/#4657: from the person's own Test Room scene — their own current scene session, an agent that may be in a
+      // Test Room, within their input limit; never a command. An interaction is the host's own words, and only with the
+      // host page's gesture header (it sends one only after a real user activation in the visible, focused page).
+      let room: { caller: RoomCaller; sid: string; gesture?: string; origin: string } | null = null;
+      let sent = given;
+      if (fromScene) {
+        const caller = testRoomCaller(req, new URL(req.url ?? "/", "http://localhost"), ctx);
+        if ("status" in caller) { json(res, caller.status, { error: caller.error }); return; }
+        if (!ctx.testRoom) { json(res, 404, { error: "test_room_not_kept" }); return; }
+        if (attachments.length || replyTo) { json(res, 400, { error: "scene_text_only" }); return; }
+        if (fromScene.interaction !== undefined && req.headers["x-agend-scene-gesture"] !== "1") { json(res, 403, { error: "gesture" }); return; }
+        if (fromScene.interaction === undefined && /^\s*\//.test(given)) { json(res, 400, { error: "scene_no_commands" }); return; }
+        const admitted = ctx.testRoom.admitInput(caller, fromScene.session, instance);
+        if (!admitted.ok) { json(res, admitted.status, { error: admitted.error }); return; }
+        if (fromScene.interaction !== undefined) {
+          const gesture = ctx.testRoom.interaction(admitted.scene, fromScene.interaction);
+          if (!gesture) { json(res, 400, { error: "interaction" }); return; }
+          sent = `(In the Test Room, the person did "${gesture.label}" to you.)`;
+          // What the agent is told; the dialogue never shows it. In its place the page draws the host's own line, a narration
+          // in the person's language ("（你對米娜做了「摸頭」）"), from the session's "line" event (test-room.ts), and a copy from
+          // the history after a reload is matched by this exact sentence (AGENT_GESTURE in ui/fleet-test-room.js): keep them in step.
+          room = { caller, sid: fromScene.session, gesture: gesture.label, origin: testRoomOriginLine(admitted.scene.name, gesture.label) };
+        } else room = { caller, sid: fromScene.session, origin: testRoomOriginLine(admitted.scene.name) };
+      }
       // #4145: this fleet's sign-in access token pasted here is hidden before it goes anywhere (the agent, the chat's
       // history, the topic's copy, the activity log), and taken back at once — a new one goes privately.
       const pasted = ctx.screenLoginToken?.(sent) ?? null;
@@ -5257,7 +5472,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const named = cardsForRefs(ctx.scheduler.db.board, taskRefCodes(typed), hiddenCard).map((c) => c.code);
         if (named.length) tellBoardOff = () => ctx.emitSseEvent("message", { instance, role: "status", sender: "AgEnD", text: t("web.task_board_off_refs", instance, named.join(", ")), ts: new Date().toISOString(), messageId: newWebMessageId() });
       }
-      const deliveredText = delivery.text + refBlock;
+      const deliveredText = (room ? `${room.origin}\n` : "") + delivery.text + refBlock;
       // #1269: `/raw ` is pasted into the CLI with no [user:] envelope (the daemon's own check, on this exact text).
       // M-3278 (decision 7933bf90): the public link's admin session may do that too, as a local one may; anyone else
       // over the link (a guest) still may not.
@@ -5388,6 +5603,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // The agent has it: from here on a repeat of this clientId is this send, whatever fails after (the echo, the
       // stream's copy) — a Retry then gets this messageId, never a second delivery.
       acceptedId = messageId;
+      // #4657: the single-turn lease waits under this message id for the turn it starts (test-room.ts).
+      if (room) { ctx.testRoom?.delivered(room.caller, room.sid, instance, messageId); if (room.gesture) ctx.testRoom?.line(room.caller, room.sid, instance, room.gesture, messageId); }
       reactions.consume();
       settleEcho?.(true);
       settleClassicEcho?.(true);
@@ -5404,7 +5621,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // #1920: the account that wrote it (a guest sees its own); channel-visible once its copy was sent (above).
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", retryOwner: person.voterKey, text: message, ts, attachments: files.map(publicAttachment), messageId, ...(person.bound ? { from: person.voterKey } : {}),
         ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}) });
-      json(res, 200, { sent: true, messageId });
+      json(res, 200, { sent: true, messageId, ...(room?.gesture ? { gesture: room.gesture } : {}) });
     } catch {
       // A failure after the agent has it is no failed send: the page is told it went (a Retry would only find it).
       if (res.headersSent) { /* answered already: the failure was in or after the answer */ }
@@ -5919,7 +6136,8 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     const mediaSrc = own ? `${own}/ui/file/` : "'none'";
     // A public-link page frames what its exposure's preview names (the quick-tunnel wildcard: its host is not known when
     // the page may load); every other page frames exactly the origin this load chose (#1723).
-    const previewFrames = p && "frameSrc" in p ? p.frameSrc : p?.previewOrigin ? `${p.previewOrigin}/frame` : null;
+    // #4567: a local page frames the Test Room's /scene too (the public link does not run scenes in v1).
+    const previewFrames = p && "frameSrc" in p ? p.frameSrc : p?.previewOrigin ? `${p.previewOrigin}/frame ${p.previewOrigin}/scene` : null;
     // M-3283: frame only the narrow file endpoint, never all of this origin. Recheck the actual session tier locally too.
     const fileViewer = own ? evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), ctx.webToken ?? null, ctx.webSessions, { touch: false }) : null;
     const fileFrame = own && fileViewer?.kind === "allow" && fileViewer.via === "session" && fileViewer.session.tier === "admin" ? `${own}/ui/reply-preview` : null;

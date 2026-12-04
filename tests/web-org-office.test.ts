@@ -540,7 +540,9 @@ describe("the Office view on the page", () => {
   it("an Office button beside Canvas and List, kept per device; the desks in the lobby-then-teams order", async () => {
     await mount();
     const btns = p.root.querySelectorAll(".oc-tools .seg-inline button");
-    expect(btns.map((b: any) => b.textContent.trim())).toEqual(["Canvas", "List", "Office"]);
+    // @ts-expect-error — a JS module of the app, with no types
+    const testRoom = (await import("../src/ui/fleet-test-room.js") as any).testRoomShown();
+    expect(btns.map((b: any) => b.textContent.trim())).toEqual(testRoom ? ["Canvas", "List", "Office", "Test Room"] : ["Canvas", "List", "Office"]);
     btns[2].click(); await settle(4);
     expect(localStorage.getItem("agend_org_mode")).toBe("office");
     expect(!!p.root.querySelector(".oc-svg")).toBe(false);

@@ -330,6 +330,14 @@ export const OfficeSetArgs = z.object({
   clear: z.boolean().optional().describe("true: end your current act now (alone, with nothing else)"),
 }).strict();
 
+// #4657: the person's own Test Room scene. The fleet checks the rest — the turn's lease, the scene's declared actions and
+// each argument against its declaration (scene-actions.ts, test-room.ts).
+export const SceneActionsArgs = z.object({}).strict();
+export const SceneActArgs = z.object({
+  action: z.string().min(1).max(40).describe("A declared action's id, as scene_actions lists it"),
+  args: z.record(z.string(), z.union([z.string().max(160), z.number(), z.boolean()])).optional()
+    .describe("The action's parameters by name, exactly as declared: an enum id, an integer within its range, or one line of plain text within its length"),
+}).strict();
 
 // #2692: the Office view's skin packs (everyone's), behind the `office_packs` switch. A pack is a folder (`dir`: its
 // manifest.json and the pictures it names) or a manifest with each picture's path (`manifest` + `files`); the agent's

@@ -222,6 +222,11 @@ export interface InstanceConfig {
    */
   office_pack_access?: boolean;
   /**
+   * #4657: the person's own Test Room scene (scene_actions, scene_act): off unless true; inherits defaults.scene_access.
+   * Stored outside the legacy closed dashboard map, like office_access.
+   */
+  scene_access?: boolean;
+  /**
    * Detect a human-channel turn that ended without a delivered reply and ask
    * the agent to send one bounded recovery reply. Only capable backends use
    * this switch; evidence tracking remains active for reply/tool correctness.
