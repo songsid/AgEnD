@@ -165,6 +165,70 @@ try {
  Assert ($alternateAcl.AreAccessRulesProtected -and @($alternateAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])).Count -eq 2) 'Alternate install did not get a private DACL'
  Write-Host 'Protected install and four inherited ACL shapes passed'
  $cases++
+ # Exercise the shipped path selector with the real privacy check in the installer scope.
+ $installerSource = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetDirectoryName($script)) '..\runtime-install\install.ps1'))
+ $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerSource,[ref]$null,[ref]$null)
+ $selector = $ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+     $node.Name -in 'Get-PersonalInstallPath','Select-PersonalInstall'},$true)
+ Assert (@($selector).Count -eq 2) 'Personal installer path functions missing'
+ foreach ($fn in $selector) { . ([ScriptBlock]::Create($fn.Extent.Text)) }
+ function Initialize-PersonalInstall([string]$Root) { & $script -Directory $Root -RuntimeProfile -Installer }
+ function Model-SetupGrant([string]$path) {
+  $acl = (Get-Item -LiteralPath $path).GetAccessControl()
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+      [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
+  ([IO.DirectoryInfo]::new($path)).SetAccessControl($acl)
+ }
+ $fixtureHome = Join-Path $work 'test-user'
+ $fixtureLocal = Join-Path $fixtureHome 'AppData\Local'
+ $fixtureDefault = Join-Path $fixtureLocal 'agend-personal-runtime'
+ $fixtureAlternate = Join-Path $fixtureHome 'agend-personal-runtime'
+ [IO.Directory]::CreateDirectory($fixtureDefault) | Out-Null
+ [IO.File]::WriteAllText((Join-Path $fixtureDefault 'old-state.txt'),'old fixture')
+ $localSafe = Sddl $fixtureLocal
+ Model-SetupGrant $fixtureLocal
+ $localBefore = Sddl $fixtureLocal
+ $defaultBefore = Sddl $fixtureDefault
+ $first = Select-PersonalInstall '' $fixtureLocal $fixtureHome
+ Assert ($first.root -ceq $fixtureAlternate -and $first.created) 'A refused default did not fall back to the profile child'
+ Assert ((Get-Item -LiteralPath $fixtureAlternate).GetAccessControl().AreAccessRulesProtected) 'Fallback install inherited parent ACLs'
+ Assert ((Sddl $fixtureLocal) -ceq $localBefore -and (Sddl $fixtureDefault) -ceq $defaultBefore) 'Fallback edited a refused ACL'
+ Assert (-not (Test-Path -LiteralPath (Join-Path $fixtureAlternate 'old-state.txt'))) 'Fallback copied refused state'
+ Assert ([IO.File]::ReadAllText((Join-Path $fixtureDefault 'old-state.txt')) -ceq 'old fixture') 'Fallback changed refused state'
+ $cases++
+ $restore = [Security.AccessControl.DirectorySecurity]::new()
+ $restore.SetSecurityDescriptorSddlForm($localSafe)
+ ([IO.DirectoryInfo]::new($fixtureLocal)).SetAccessControl($restore)
+ Assert ((Sddl $fixtureLocal) -ceq $localSafe) 'Could not restore the primary fixture ACL'
+ $again = Select-PersonalInstall '' $fixtureLocal $fixtureHome
+ Assert ($again.root -ceq $fixtureAlternate -and -not $again.created) 'Renewal forgot the alternate after the primary became safe'
+ $cases++
+ Model-SetupGrant $fixtureAlternate
+ $afterRefresh = Sddl $fixtureAlternate
+ $principal = $null
+ try { $null = Select-PersonalInstall '' $fixtureLocal $fixtureHome } catch { $principal = $_.Exception.Data['AgEnDAclPrincipal'] }
+ Assert ($principal -ceq [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value) 'Later setup grant was not reported at the remembered alternate'
+ Refused (Join-Path $fixtureAlternate 'connect\fixture\profile')
+ Assert ((Sddl $fixtureAlternate) -ceq $afterRefresh) 'Renewal or reconnect changed a new grant'
+ $cases++
+ $bothHome = Join-Path $work 'both-refused'
+ $bothLocal = Join-Path $bothHome 'AppData\Local'
+ [IO.Directory]::CreateDirectory($bothLocal) | Out-Null
+ Model-SetupGrant $bothHome
+ $bothBefore = Sddl $bothHome
+ $denied = $false
+ try { $null = Select-PersonalInstall '' $bothLocal $bothHome } catch { $denied = [bool]$_.Exception.Data['AgEnDAclPrincipal'] }
+ Assert ($denied -and -not (Test-Path -LiteralPath (Join-Path $bothLocal 'agend-personal-runtime')) -and
+     -not (Test-Path -LiteralPath (Join-Path $bothHome 'agend-personal-runtime'))) 'Two unsafe paths did not fail closed'
+ Assert ((Sddl $bothHome) -ceq $bothBefore) 'Failed selection changed the profile root ACL'
+ $cases++
+ $cleanHome = Join-Path $work 'clean-user'
+ $cleanLocal = Join-Path $cleanHome 'AppData\Local'
+ [IO.Directory]::CreateDirectory($cleanLocal) | Out-Null
+ $clean = Select-PersonalInstall '' $cleanLocal $cleanHome
+ Assert ($clean.root -ceq (Join-Path $cleanLocal 'agend-personal-runtime') -and $clean.created) 'A safe default should win on first install'
+ Write-Host 'Personal install selection, alternate reuse and later grant refusal passed'
+ $cases++
  if ($SharedScratchParent) {
   # Hosted RUNNER_TEMP is genuinely shared; refusal here is a separate negative, not the positive fixture's precondition.
   $negative = Join-Path $SharedScratchParent ('agend-n7-shared-' + [Guid]::NewGuid().ToString('N'))

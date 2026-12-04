@@ -107,6 +107,31 @@ describe("a personal Runtime's connection boundary", () => {
     await expect(f.client.operation("workspace", { agentId: randomUUID() })).rejects.toThrow(/locally selected folder/);
     expect(f.bridge.prepareWorkspace).not.toHaveBeenCalled();
   });
+  it("reports a later ACL grant locally and refuses new personal work before it is journaled", async () => {
+    const report = vi.fn();
+    const f = await fixture({}, { personalAgent: { folder: "C:\\workspace" }, report });
+    const detail = "Windows account \"FIXTURE\\SandboxGroup\" has access";
+    vi.spyOn(f.store, "recheckPrivacy").mockImplementation(() => { throw Error(detail); });
+    const task = input();
+    await expect(f.state.hub.call(f.machineId, "run", { task, profile: PERSONAL_AGENT_PROFILE }))
+      .rejects.toThrow("Check the Runtime log");
+    expect(report).toHaveBeenCalledWith(detail);
+    expect(f.store.get(task.requestId)).toBeNull();
+    expect(f.bridge.launches).toBe(0);
+  });
+  it("stops automatic reconnect when a later grant made the personal profile unsafe", async () => {
+    const report = vi.fn();
+    const f = await fixture({}, { personalAgent: { folder: "C:\\workspace" }, report });
+    const detail = "Windows account \"FIXTURE\\SandboxGroup\" has access";
+    const recheck = vi.spyOn(f.store, "recheckPrivacy").mockImplementation(() => { throw Error(detail); });
+    f.state.hub.close();
+    f.state.hub = new RuntimeCoordinator(f.hubHome);
+    hubs.push(f.state.hub);
+    await vi.waitFor(() => expect(f.client.stopReason?.kind).toBe("refused"));
+    expect(recheck).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledWith(detail);
+    expect(f.state.hub.machine(f.machineId)?.status).not.toBe("online");
+  });
   it("does not let an ordinary Runtime opt in through a run frame", async () => {
     const f = await fixture(), task = input();
     await expect(f.state.hub.call(f.machineId, "run", { task, profile: PERSONAL_AGENT_PROFILE })).rejects.toThrow(/not negotiated/);

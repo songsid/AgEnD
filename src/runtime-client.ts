@@ -296,6 +296,16 @@ export class RuntimeClient {
       if (!this.trialFence) this.beginDiscovery();
     } catch (error) { this.stopped = true; this.unlock?.(); this.unlock = null; throw error; }
   }
+  private personalProfileIsPrivate(): boolean {
+    if (!this.options.personalAgent) return true;
+    try {
+      this.options.store.recheckPrivacy();
+      return true;
+    } catch (error) {
+      this.report(error instanceof Error ? error.message : "Runtime profile privacy could not be confirmed.");
+      return false;
+    }
+  }
   private connect(): void {
     if (this.stopped || !this.credentials) return;
     // A previous connection's positive check cannot vouch for this server generation.
@@ -351,7 +361,15 @@ export class RuntimeClient {
       this.graceTimer.unref?.();
       const base = Math.min(30_000, 2000 * 2 ** Math.min(this.reconnectAttempt++, 4));
       const delay = this.options.reconnectMs ?? Math.min(30_000, Math.round(base * (0.75 + Math.random() * 0.5)));
-      this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; this.connect(); }, delay);
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        if (!this.personalProfileIsPrivate()) {
+          this.stopReason = { kind: "refused" };
+          void this.stop().catch(error => this.report(error instanceof Error ? error.message : "Runtime stop was not completed"));
+          return;
+        }
+        this.connect();
+      }, delay);
       this.reconnectTimer.unref?.();
     });
   }
@@ -747,6 +765,7 @@ export class RuntimeClient {
     if(run.execInput&&!this.requestContextProtocol)throw Error("Native exec input protocol not negotiated");
     if (this.options.personalAgent) {
       if (!isPersonalProfile(run.profile) || win32.normalize(task.cwd).toLowerCase() !== win32.normalize(this.options.personalAgent.folder).toLowerCase()) throw Error("Personal task does not match the local folder binding");
+      if (!this.personalProfileIsPrivate()) throw Error("The Windows Runtime profile could not be verified. Check the Runtime log on that computer.");
     } else if (run.profile) throw Error("This Runtime has no personal-agent binding");
     const digest = runtimeJobDigest(run);
     const accepted = this.options.store.accept({ id: task.requestId, cli: task.cli, cwd: task.cwd, sandbox: task.sandbox,

@@ -82,6 +82,39 @@
         }
     }
 
+    function Get-PersonalInstallPath([string]$Path, [string]$LocalAppData, [string]$UserProfile) {
+        if ($Path -notmatch '\A[A-Za-z]:[\\/]' -or $Path -match '[\x00-\x1f\x7f]') { throw 'AGEND_PERSONAL_RUNTIME_INSTALL_DIR must be a full path on a drive, for example D:\agend.' }
+        $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        if ($full -match '^[A-Za-z]:$' -or $full -ieq [IO.Path]::GetFullPath($LocalAppData).TrimEnd('\') -or
+            $full -ieq [IO.Path]::GetFullPath($UserProfile).TrimEnd('\')) { throw 'Choose a dedicated folder with AGEND_PERSONAL_RUNTIME_INSTALL_DIR.' }
+        return $full
+    }
+
+    function Select-PersonalInstall([string]$Override, [string]$LocalAppData, [string]$UserProfile) {
+        if (-not $LocalAppData -or -not $UserProfile) { throw 'LOCALAPPDATA and USERPROFILE are required for a personal Runtime.' }
+        if ($Override) {
+            $candidate = Get-PersonalInstallPath $Override $LocalAppData $UserProfile
+        } else {
+            $alternate = Get-PersonalInstallPath (Join-Path $UserProfile 'agend-personal-runtime') $LocalAppData $UserProfile
+            # The reserved alternate directory is the selection on later runs. Its existence is only a hint:
+            # even a previously installed alternate must pass the same proof again, or setup stops.
+            if (Test-Path -LiteralPath $alternate) { $candidate = $alternate }
+            else {
+                $primary = Get-PersonalInstallPath (Join-Path $LocalAppData 'agend-personal-runtime') $LocalAppData $UserProfile
+                $missing = -not (Test-Path -LiteralPath $primary)
+                try {
+                    Initialize-PersonalInstall $primary
+                    return @{ root = $primary; created = $missing }
+                } catch {
+                    $candidate = $alternate
+                }
+            }
+        }
+        $missing = -not (Test-Path -LiteralPath $candidate)
+        Initialize-PersonalInstall $candidate
+        return @{ root = $candidate; created = $missing }
+    }
+
     # Only an origin: https, or http for this computer itself (an SSH-forwarded port). No path, credentials, query or fragment.
     function Resolve-AgendOrigin($value) {
         if (-not ($value -is [string]) -or $value.Length -eq 0 -or $value.Length -gt 2048 -or $value -match '[\s\x00-\x1f\x7f]') { return '' }
@@ -447,37 +480,30 @@
             return
         }
 
-        $root = [string]$env:AGEND_RUNTIME_INSTALL_DIR
         if ($personalMode) {
-            if (-not $env:LOCALAPPDATA -or -not $env:USERPROFILE) { throw 'LOCALAPPDATA and USERPROFILE are required for a personal Runtime.' }
-            $root = [string]$env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR
-            if (-not $root) { $root = Join-Path $env:LOCALAPPDATA 'agend-personal-runtime' }
-        }
-        if ($root -ne '') {
-            # A folder you chose: it must be a full path on a drive, never a relative, UNC or control-character path.
-            if ($root -notmatch '\A[A-Za-z]:[\\/]' -or $root -match '[\x00-\x1f\x7f]') { throw 'AGEND_RUNTIME_INSTALL_DIR must be a full path on a drive, for example D:\agend.' }
+            $selection = Select-PersonalInstall $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR $env:LOCALAPPDATA $env:USERPROFILE
+            $root = $selection.root
+            $createdRoot = $selection.created
+            $personalFolder = Join-Path $env:USERPROFILE 'Hub agent'
+            $null = New-Item -ItemType Directory -Path $personalFolder -Force; Assert-AgendDirectory $personalFolder
         } else {
-            if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not set; set AGEND_RUNTIME_INSTALL_DIR to a folder for the Runtime.' }
-            $root = Join-Path $env:LOCALAPPDATA 'agend-runtime'
+            $root = [string]$env:AGEND_RUNTIME_INSTALL_DIR
+            if ($root -ne '') {
+                if ($root -notmatch '\A[A-Za-z]:[\\/]' -or $root -match '[\x00-\x1f\x7f]') { throw 'AGEND_RUNTIME_INSTALL_DIR must be a full path on a drive, for example D:\agend.' }
+            } else {
+                if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not set; set AGEND_RUNTIME_INSTALL_DIR to a folder for the Runtime.' }
+                $root = Join-Path $env:LOCALAPPDATA 'agend-runtime'
+            }
+            $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
+            $createdRoot = -not (Test-Path -LiteralPath $root)
+            $null = New-Item -ItemType Directory -Path $root -Force
         }
-        $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
         # The folder names the build as well as the version: one version number often covers more than one build, and a different build must land
         # beside the old one, not on it. The same build finds its own folder again and only repoints agend-runtime.
         $folder = $pinnedVersion + '+' + $pinnedSha256.Substring(0, 8)
         $target = Join-Path $root $folder
         $bin = Join-Path $root 'bin'
         $marker = Join-Path $target '.agend-install-sha256'
-        $rootWasMissing = -not (Test-Path -LiteralPath $root)
-        if ($personalMode) {
-            if ($root -match '^[A-Za-z]:$' -or $root -ieq [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') -or
-                $root -ieq [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')) { throw 'Choose a dedicated folder with AGEND_PERSONAL_RUNTIME_INSTALL_DIR.' }
-            Initialize-PersonalInstall $root
-            $personalFolder = Join-Path $env:USERPROFILE 'Hub agent'
-            $null = New-Item -ItemType Directory -Path $personalFolder -Force; Assert-AgendDirectory $personalFolder
-        } else {
-            $null = New-Item -ItemType Directory -Path $root -Force
-        }
-        $createdRoot = $rootWasMissing
         $installLock = Enter-AgendInstallLock $root
         $freshReceipt = $createdRoot -and @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -cne '.agend-runtime-install.lock' }).Count -eq 0
         $current = Join-Path $bin 'current.txt'

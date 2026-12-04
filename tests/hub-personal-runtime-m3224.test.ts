@@ -32,9 +32,9 @@ it("keeps personal installer profiles, PATH and restart scope separate from an o
  expect(privacy.script).toBe(readFileSync("templates/runtime-assets/runtime-pane-private.ps1","utf8"));
  expect(privacy.refused).toContain("Windows 帳號「{0}」");
  expect(privacy.refused).toContain("AGEND_PERSONAL_RUNTIME_INSTALL_DIR");
- expect(personal).toContain("$root = [string]$env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR");
+ expect(personal).toContain("Select-PersonalInstall $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR $env:LOCALAPPDATA $env:USERPROFILE");
  expect(ordinary).not.toContain(payload);
- expect(personal.indexOf("Initialize-PersonalInstall $root")).toBeLessThan(personal.indexOf("$installLock = Enter-AgendInstallLock $root"));
+ expect(personal.indexOf("$selection = Select-PersonalInstall")).toBeLessThan(personal.indexOf("$installLock = Enter-AgendInstallLock $root"));
  expect(personal).not.toMatch(/@@AGEND_RUNTIME_/);
  expect(()=>renderRuntimeInstallScript("@@AGEND_RUNTIME_VERSION@@ @@AGEND_RUNTIME_SHA256@@",bundle,true)).toThrow(/mode placeholder/);
  const bytes=Buffer.from("inert bundle"),files={...bundle,bytes,filename:"fixture.zip"};

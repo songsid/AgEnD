@@ -73,6 +73,11 @@ export function validateRuntimeServer(value: string): URL {
 export class RuntimeClientStore {
   private readonly file: string;
   private data: Ledger;
+  /** An existing process may outlive a change to the Runtime directory's Windows ACL. */
+  recheckPrivacy(): void {
+    if (!lstatSync(this.directory).isDirectory()) throw Error("Runtime profile privacy requires a real directory");
+    privateDirectory(this.directory);
+  }
   constructor(readonly directory: string, private readonly now: () => number = Date.now) {
     privateDirectory(directory); this.file = join(directory, "jobs.json");
     this.data = existsSync(this.file) ? this.validate(readPrivate(this.file)) : { version: 1, jobs: {}, used: {} };
