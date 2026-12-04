@@ -56,3 +56,16 @@ describe("S-300 rooms.create through roles: the same evaluateRolePolicy calls th
     expect(roomRoleSources(roles([grant("a1", "starters")], false), who, eligible, now, root)).toBeNull();
   });
 });
+
+import { aiAppSources } from "../src/hub/mcp/policy.js";
+describe("S-300 AI apps: aiAppSources is the rule authorize() decides with", () => {
+  const key = `${who.realm}/${who.objectId}`, rules = [{ kind: "person" as const, id: key, name: "Ada" }, { kind: "team" as const, id: T, name: "Design" }, { kind: "group" as const, id: G(1), name: "All" }];
+  it("off: denied with no sources; everyone; named person, team and group; a group rule with no kept groups can't be told", () => {
+    expect(aiAppSources({ enabled: false, everyone: true }, rules, key, () => true, [G(1)])).toEqual({ outcome: "deny", sources: [] });
+    expect(aiAppSources({ enabled: true, everyone: true }, [], key, () => false, null)).toEqual({ outcome: "allow", sources: [{ kind: "everyone" }] });
+    expect(aiAppSources({ enabled: true, everyone: false }, rules, key, (id) => id === T, [G(1)]).sources).toEqual([{ kind: "person" }, { kind: "team", id: T, name: "Design" }, { kind: "group", id: G(1), name: "All" }]);
+    expect(aiAppSources({ enabled: true, everyone: false }, rules.slice(2), "corp/other", () => false, null)).toEqual({ outcome: "unknown", sources: [] });
+    expect(aiAppSources({ enabled: true, everyone: false }, rules.slice(2), "corp/other", () => false, [])).toEqual({ outcome: "deny", sources: [] });
+    expect(aiAppSources({ enabled: true, everyone: false }, rules.slice(0, 2), "corp/other", () => false, null)).toEqual({ outcome: "deny", sources: [] });
+  });
+});
