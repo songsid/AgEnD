@@ -1966,6 +1966,8 @@ const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
   if (!ctx.fleetConfig) { respond(null, "No fleet config loaded"); return; }
   const defaults = ctx.fleetConfig.defaults ?? {};
   const patch = v.data.defaults;
+  // #4559 (Prism): a save that fails leaves the live defaults as they were (the board reads its switch and leader there).
+  const hadDefaults = ctx.fleetConfig.defaults !== undefined, defaultsBefore = structuredClone(defaults);
   // Checked before anything is touched: a refusal writes nothing, in memory either.
   if (patch.task_board_leader !== undefined && patch.task_board_leader !== null && !Object.hasOwn(ctx.fleetConfig.instances ?? {}, patch.task_board_leader)) {
     respond(null, `Not changed: '${patch.task_board_leader}' isn't one of this fleet's instances.`);
@@ -2002,6 +2004,9 @@ const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
     }
     respond({ success: true, applied: patch, ...(notes.length ? { notes } : {}) });
   } catch (err) {
+    for (const key of Object.keys(defaults)) delete (defaults as Record<string, unknown>)[key];
+    Object.assign(defaults, defaultsBefore);
+    if (hadDefaults) (ctx.fleetConfig as any).defaults = defaults; else delete (ctx.fleetConfig as any).defaults;
     respond(null, `Failed to save config: ${(err as Error).message}`);
   }
 };
