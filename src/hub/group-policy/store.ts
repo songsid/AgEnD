@@ -91,6 +91,8 @@ export function createHubGroupPolicyStore(options: {
   audit: Pick<HubAuditStore, "appendInTransaction">; current(): boolean; now?: () => number;
   roles?: { root: PersonKey; assertAuthorizationTime(): void };
   reads?: Pick<HubDirectoryReads, "withDirectoryRead">;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
+  onIneligible?(person: PersonKey): void;
 }): HubGroupPolicyStore {
   const { db, directory, audit } = options, hubId = validated(identifier, options.hubId);
   const binding = initialGroupPolicy(options.realm, options.generation), current = options.current, now = options.now ?? Date.now;
@@ -158,6 +160,7 @@ export function createHubGroupPolicyStore(options: {
             ? { kind: "ineligible", person: who, reason: result.reason, observedAt: now() } : { kind: "unknown" };
       }
     } catch { /* Unknown never supplies negative authority. */ }
+    if (facts.kind === "ineligible") { try { options.onIneligible?.(who); } catch { /* the decision stands either way */ } }
     const snapshot = snapshotRolePersonFacts(facts, who, now());
     return snapshot && snapshot.observedAt >= started ? snapshot : { kind: "unknown" };
   };

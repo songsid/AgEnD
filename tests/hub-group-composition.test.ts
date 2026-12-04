@@ -281,7 +281,7 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     r.setEligibility(refuse); await expect(attempt.claim()).rejects.toThrow();
     expect(r.deps.store.read().fleets).toEqual([]); expect(r.db!.prepare("SELECT * FROM hub_group_resources").all()).toEqual([]);
   });
-  it("holds directory outages without mutation and suspends an existing manual fleet after authoritative ineligibility", async () => {
+  it("holds directory outages without mutation; an owner the directory disables is denied, not suspended, and works again once re-enabled (M-4143)", async () => {
     const r = await rig(); await r.save(await r.proposal()); const attempt = await manualAttempt(r);
     expect((await attempt.approve()).status).toBe(200); await attempt.claim();
     const original = r.eligible;
@@ -296,7 +296,12 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
     reason = "disabled";
     await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
-    expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "suspended" });
+    // M-4143 (the user, 12-04; a deliberate change to the #3298 rule): the directory is the authority on the person, so
+    // a disabled owner is refused while disabled but leaves no standing suspension for an administrator to clear.
+    expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
+    r.setEligibility(original);
+    await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).resolves.toBeTruthy();
+    expect(r.deps.groups!.resourceState(attempt.resource)).toMatchObject({ state: "active" });
   });
   it.each(["resolve", "reject"])("shares four physical manual eligibility slots across factory checks until %s settlement", async mode => {
     const r = await rig(); await r.save(await r.proposal()); const attempt = await manualAttempt(r);

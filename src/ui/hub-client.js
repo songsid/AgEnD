@@ -708,6 +708,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     refreshPeopleIndex() { return call("POST", "/hub/v1/admin/people-index/refresh", {}); },
     sessionLimits() { return call("GET", "/hub/v1/admin/session-limits"); },
     saveSessionLimits(input) { return call("PUT", "/hub/v1/admin/session-limits", input); },
+    /** M-4143: ask the directory about one person now ("realm/objectId"); { eligible, sessionsEnded }. */
+    checkPersonWithDirectory(person) { return call("POST", "/hub/v1/admin/people/check", { person }); },
     recommendedVersion() { return call("GET", "/hub/v1/admin/recommended-version"); },
     previewRecommendedVersion(input) { return call("POST", "/hub/v1/admin/recommended-version/preview", input); },
     saveRecommendedVersion(input) { return call("PUT", "/hub/v1/admin/recommended-version", input); },

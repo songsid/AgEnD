@@ -211,7 +211,7 @@ export class HubSessions {
 
   /**
    * The request context of hub.md §5 for this request's cookie. `current()` authenticates again (session row, switch);
-   * `requirePerson()` adds a fresh directory check; `requireAdmin()` is the configured administrator's identity, fresh.
+   * `requirePerson()` adds the person's directory eligibility as the Hub keeps it (M-4143: sign-in and the background refresh read it); `requireAdmin()` is the configured administrator's identity, fresh.
    */
   context(req: IncomingMessage): HubRequestContext & { token: string | null } {
     const token = readHubCookie(req.headers.cookie, this.hubId);

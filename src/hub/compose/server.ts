@@ -70,6 +70,7 @@ import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
 import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
+import { HUB_ELIGIBILITY_TICK_MS } from "../eligibility-refresh.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
@@ -176,6 +177,10 @@ export interface HubHttp {
   readonly features?: readonly string[];
   /** Private adapter only; no token/ref lookup HTTP route or browser capability. */
   readonly directorySessions?: HubDirectoryBrowserSessions;
+  /** M-4143: one tick of the background directory refresh. Absent on an older entry (it then reads the directory per request). */
+  refreshEligibility?(): Promise<number>;
+  /** M-4143: a definitive "not eligible" a management or group check got from the directory. Never throws. */
+  recordIneligible?(person: PersonKey): void;
 }
 
 export interface HubHttpEntry {
@@ -435,7 +440,14 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         teardown.add("the people index", () => { clearTimeout(first); clearInterval(timer); peopleIndex.close(); });
       }
       const directory = peopleIndex ? withHubPeopleIndex(rawDirectory, peopleIndex) : rawDirectory;
-      const directoryReads = createHubDirectoryAdmission(live);
+      // M-4143: a refused directory read is a 429 for some request (a just-sent image stayed broken): say so, once a minute
+      // per kind, without who.
+      const admissionLog = createLogLimiter(options.log);
+      const directoryReads = createHubDirectoryAdmission(live, (scope) => admissionLog("warn", "Hub directory reads full", { scope }, scope));
+      // M-4143: a management or group check's definitive "not eligible" is recorded as the person's answer (the HTTP core
+      // owns the row; it is composed below). Never throws into the check, which refuses on its own either way.
+      let recordOnHttp: ((person: PersonKey) => void) | undefined;
+      const recordIneligible = (person: PersonKey) => { try { recordOnHttp?.(person); } catch { /* the check's refusal stands */ } };
       teardown.add("physical directory reads", () => directoryReads.drain());
 
       // 4. S1 identity, pairing and the member listener; S3's HTTP entry in between (it supplies receive).
@@ -460,12 +472,12 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
       teardown.add("role authorization clock", () => roleClock.close());
       const management = createHubManagementAuthority({ root: settings.administrator, directory, reads: directoryReads,
-        policy: managementPolicy,
+        policy: managementPolicy, onIneligible: recordIneligible,
         current: live, version: managementVersion, assertAuthorizationTime: roleClock.assertAuthorizationTime, now });
       teardown.add("management authorization", () => management.close());
       let groupPolicy: HubGroupPolicyStore | undefined;
       const policy = () => groupPolicy ??= createHubGroupPolicyStore({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
-        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads,
+        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible,
         roles: { root: settings.administrator, assertAuthorizationTime: roleClock.assertAuthorizationTime } });
       const directoryNotices = createHubDirectoryNotices({ db, transport: store, hubId: settings.hubId,
         hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, audit, current: live, now });
@@ -503,7 +515,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         if (groups.length) return { groups };
         return "state" in current && current.state === "never-enabled" ? { all: true } : { groups: [] };
       };
-      const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory,roleAdministrators:rolesMounted,
+      const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory, onIneligible: recordIneligible,roleAdministrators:rolesMounted,
         policy, binding, management,
         audit, current: live, now, version: () => store.readVersion().revocationVersion,
         advanceAuthorization: (database, resource) => {
@@ -644,6 +656,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         issuer: { keyId: identity.issuerKeyId, sign: (envelope) => signAsker(envelope, issuerKey),signRoomAsker:envelope=>signRoomAsker(envelope,issuerKey) },
         transport: () => (live() && memberServer ? (memberServer as unknown as Pick<HubServerTransport, "send">) : null),
       });
+      recordOnHttp = (person) => http.recordIneligible?.(person);
+      // M-4143: the background directory refresh (each person's answer re-read every HUB_ELIGIBILITY_REFRESH_MS, a few per tick).
+      const eligibilityTick = () => { void http.refreshEligibility?.().catch(() => { /* the next tick tries again */ }); };
+      const eligibilityTimer = setInterval(eligibilityTick, HUB_ELIGIBILITY_TICK_MS); eligibilityTimer.unref();
+      teardown.add("the eligibility refresh", () => clearInterval(eligibilityTimer));
       teardown.add("the Hub web service (S3)", () => http.close());
       const retainedContentRefs = http.retainedContentRefs;
       if (migrations.some(m => m.component === HUB_ROOM_AGENT_REQUESTS_MIGRATION.component) && typeof retainedContentRefs !== "function")

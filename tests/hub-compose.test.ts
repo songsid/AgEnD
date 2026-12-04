@@ -1438,6 +1438,9 @@ describe.skipIf(process.platform === "win32")("directory security notices on rea
       expect((await directoryBrowser(r.hub, reader.cookie, {}, NOTICE_PATH)).status).toBe(405);
       expect((await directoryBrowser(r.hub, reader.cookie, undefined, `${NOTICE_PATH}/${first}/ack`)).status).toBe(405);
       const eligibility = vi.spyOn(r.deps.directory, "checkEligibility").mockResolvedValue({ eligible: false, reason: "disabled" });
+      // M-4143: the Hub keeps each person's answer; with none kept, the request reads the directory (and is refused).
+      const people = new Database(join(r.hub.home, SERVER_SET.database));
+      try { people.prepare("UPDATE hub_people SET status='unknown'").run(); } finally { people.close(); }
       try { expect((await directoryBrowser(r.hub, reader.cookie, undefined, NOTICE_PATH)).status).toBe(401); }
       finally { eligibility.mockRestore(); }
     } finally { await r.runtime.close(); }

@@ -68,6 +68,8 @@ export interface HubManagementAuthorityOptions {
   assertAuthorizationTime(): void;
   now?: () => number;
   elapsedNow?: () => number;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
+  onIneligible?(person: PersonKey): void;
 }
 function sync(result: unknown): void {
   if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -78,6 +80,8 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
   const { policy, directory, reads, current, version, assertAuthorizationTime } = options;
   const root = Object.freeze(validated(person, options.root)), method = directory.checkEligibility, groupsMethod = directory.readPolicyGroups, groupsProfile = directory.groupPolicy;
   const clock = options.now ?? Date.now, elapsedClock = options.elapsedNow ?? (() => performance.now());
+  /** M-4143: a definitive "not eligible" is the person's answer for the whole Hub, not only this check. */
+  const ineligible = (who: PersonKey) => { try { options.onIneligible?.(who); } catch { /* refused either way */ } };
   let closed = false, clockRetired = false, latestWall = 0, latestElapsed = 0;
   const time = () => {
     const wall = validated(epoch, clock()), elapsed = elapsedClock();
@@ -139,6 +143,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         throw new HubProtocolError("unavailable");
       }
       const observed = common(); await identity(); common();
+      if (result.eligible !== true && (result.reason === "gone" || result.reason === "disabled")) ineligible(who);
       if (result.eligible !== true) throw new HubProtocolError(result.reason === "gone" || result.reason === "disabled" ? "denied" : "unavailable");
       if (personKeyString(result.person) !== personKeyString(who)) throw new HubProtocolError("unavailable");
       let facts: RolePersonFacts = Object.freeze({ kind: "eligible" as const, person: who, observedAt: observed.wall });
@@ -156,6 +161,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
           if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
           throw new HubProtocolError("unavailable");
         }
+        if (groups.kind === "ineligible") ineligible(who);
         const snapshot = snapshotRolePersonFacts(groups, who, common().wall);
         if (!snapshot || snapshot.observedAt < startedGroups) throw new HubProtocolError("unavailable");
         if (snapshot.kind === "ineligible") throw new HubProtocolError("denied");
@@ -211,6 +217,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         throw new HubProtocolError("unavailable");
       }
       const observed = common();
+      if (result.eligible !== true && (result.reason === "gone" || result.reason === "disabled")) ineligible(who);
       if (result.eligible !== true) throw new HubProtocolError(result.reason === "gone" || result.reason === "disabled" ? "denied" : "unavailable");
       if (personKeyString(result.person) !== personKeyString(who)) throw new HubProtocolError("unavailable");
       const facts = Object.freeze({ kind: "eligible" as const, person: who, observedAt: observed.wall });

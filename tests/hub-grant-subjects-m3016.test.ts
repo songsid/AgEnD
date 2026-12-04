@@ -453,6 +453,7 @@ describe("M-4077 direct chat grant and owner bindings", () => {
     const w = await personalChat();
     const group = (await w.grant()).json.grant.id;
     const link = w.r.link(w.link.fleetId, w.owner, 1, ["direct-posts-v1", "welcome-caps-v1", "room-ask-v1", "room-post-v1"]);
+    w.r.forgetEligibility("olivia"); w.r.forgetEligibility("alex");   // M-4143: no kept answer, so the post reads the directory
     const check = w.r.directory.checkEligibility.bind(w.r.directory);
     vi.spyOn(w.r.directory, "checkEligibility").mockImplementationOnce(async person => {
       // Both grants remain valid. Only the room binding changes while the post waits.

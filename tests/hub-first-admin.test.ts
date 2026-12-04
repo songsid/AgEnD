@@ -71,7 +71,7 @@ describe("first Hub administrator", () => {
     expect((await r.signIn("admin")).body).toMatchObject({admin:false}); expect(claims()).toHaveLength(0);
     const original = await r.signIn("renamed"); expect(original.body).toMatchObject({admin:true});
     expect(claims()).toHaveLength(1); expect(claims()[0].actor.person).toEqual(expected);
-    r.setEligible("renamed",false); expect((await r.call(original,"GET","/hub/v1/admin/overview")).status).toBe(401);
+    r.setEligible("renamed",false); await r.refreshPerson("renamed"); expect((await r.call(original,"GET","/hub/v1/admin/overview")).status).toBe(401);
   });
 
   it("withholds a claim if the Hub is disabled while sign-in is in flight", async () => {

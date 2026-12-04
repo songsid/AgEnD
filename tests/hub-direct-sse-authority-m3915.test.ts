@@ -31,14 +31,15 @@ it.each(["grant-revoked", "grant-expired", "room-held", "grant-inactive", "asker
       case "grant-expired": r!.db.prepare("UPDATE hub_grants SET expires_at=0 WHERE id=?").run(w.grantId); break;
       case "room-held": r!.db.prepare("UPDATE hub_rooms SET state='held' WHERE id=?").run(w.roomId); break;
       case "grant-inactive": r!.db.prepare("UPDATE hub_grants SET state='revoked' WHERE id=?").run(w.grantId); break;
-      case "asker-disabled": r!.setEligible("asker", false); break;
-      case "owner-disabled": r!.setEligible("owner", false); break;
+      case "asker-disabled": r!.setEligible("asker", false); await r!.refreshPerson("asker"); break;
+      case "owner-disabled": r!.setEligible("owner", false); await r!.refreshPerson("owner"); break;
       case "session-epoch": break; // Advance while the queued message projection awaits eligibility below.
     }
     // Durable peer receipt evidence must not revive a viewer's authority. It generates the actual message branch.
     if (change === "session-epoch") {
       let entered!: () => void, release!: () => void;
       const inside = new Promise<void>(resolve => { entered = resolve; }), blocked = new Promise<void>(resolve => { release = resolve; });
+      r!.forgetEligibility("asker");                 // M-4143: no kept answer, so the projection reads the directory
       const eligibility = r!.directory.checkEligibility.bind(r!.directory); let once = false;
       r!.directory.checkEligibility = async key => { if (key.objectId === w.asker.objectId && !once) { once = true; entered(); await blocked; } return eligibility(key); };
       const receipt = w.receipt();

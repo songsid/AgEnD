@@ -1,0 +1,65 @@
+/**
+ * M-4143: Administration → Manage — ask the organization directory about one person now (POST /hub/v1/admin/people/check).
+ * The Hub keeps each person's directory answer and re-checks everyone every 12 hours; this is for someone who left or was
+ * disabled in the directory today. Found no longer eligible: the Hub ends their sessions at once. Admins only; audited.
+ */
+import { html, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+import { PeopleSearch } from "./hub-subject-picker.js";
+
+register("hubDirectoryCheck", {
+  en: {
+    title: "Check a person with the directory",
+    lead: "Use when someone left or was disabled in the directory; otherwise the Hub re-checks everyone every 12 hours.",
+    check: "Check with directory now", checking: "Checking…",
+    eligible: "{0} is still eligible.",
+    ended: "{0} is no longer eligible. Their sessions have ended.",
+    notSignedIn: "{0} is no longer eligible. They weren’t signed in.",
+    unavailable: "The directory didn’t answer. Nothing changed; try again later.",
+    busy: "The directory is busy. Try again in a moment.",
+    denied: "Only an administrator can do this.",
+    failed: "Couldn’t check. Try again.",
+  },
+  "zh-TW": {
+    title: "向組織目錄確認人員",
+    lead: "有人離職或在組織目錄被停用時使用；平常 Hub 每 12 小時會自動重新確認所有人。",
+    check: "立即向組織目錄確認", checking: "確認中…",
+    eligible: "{0} 仍符合資格。",
+    ended: "{0} 已不符合資格，已將其登出。",
+    notSignedIn: "{0} 已不符合資格；目前沒有登入。",
+    unavailable: "組織目錄沒有回應，沒有任何變更，請稍後再試。",
+    busy: "組織目錄忙碌中，請稍後再試。",
+    denied: "只有管理員可以執行這項操作。",
+    failed: "無法確認，請再試一次。",
+  },
+});
+const td = (key, ...a) => t(`hubDirectoryCheck.${key}`, ...a);
+const nameOf = (p) => p?.displayName || p?.login || "";
+const refusal = (r) => r?.status === 401 || r?.status === 403 ? td("denied") : r?.status === 429 ? td("busy")
+  : r?.status === 503 ? td("unavailable") : td("failed");
+
+/** The card. `client.checkPersonWithDirectory(person)` takes "realm/objectId"; people come from the admin people search. */
+export function HubDirectoryCheckCard({ client }) {
+  const [picked, setPicked] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const epoch = useRef(0);
+  const pick = (row) => { if (!row?.person) return; epoch.current++; setBusy(false); setPicked(row); setMsg(null); };
+  const check = async () => {
+    if (!picked || busy) return;
+    const mine = ++epoch.current, who = nameOf(picked);
+    setBusy(true); setMsg(null);
+    let r; try { r = await client.checkPersonWithDirectory(`${picked.person.realm}/${picked.person.objectId}`); } catch { r = { ok: false }; }
+    if (mine !== epoch.current) return;
+    setBusy(false);
+    if (r && r.ok !== false && typeof r.eligible === "boolean")
+      setMsg({ ok: true, text: r.eligible ? td("eligible", who) : td(r.sessionsEnded > 0 ? "ended" : "notSignedIn", who), eligible: r.eligible });
+    else setMsg({ ok: false, text: refusal(r) });
+  };
+  return html`<section class="card hub-directory-check" id="hub-admin-directory-check"><h3>${td("title")}</h3>
+    <p class="note">${td("lead")}</p>
+    <${PeopleSearch} id="hubDirectoryCheckPerson" search=${(_kind, q) => client.searchAllowedPeople(q)} disabled=${busy} onPick=${pick} />
+    ${picked ? html`<div class="s-row hub-directory-check-person" data-picked="1"><span class="hub-row-text"><strong>${nameOf(picked)}</strong>
+        ${picked.login && picked.login !== nameOf(picked) ? html`<small class="note"><code>${picked.login}</code></small>` : null}</span>
+      <button type="button" class="btn btn-sm btn-primary hub-directory-check-go" disabled=${busy} onClick=${check}>${td(busy ? "checking" : "check")}</button></div>` : null}
+    ${msg ? html`<p class=${msg.ok ? "note" : "err"} role=${msg.ok ? "status" : "alert"} data-result=${msg.ok ? (msg.eligible ? "eligible" : "not-eligible") : "error"}>${msg.text}</p>` : null}
+  </section>`;
+}
