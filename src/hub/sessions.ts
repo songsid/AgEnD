@@ -187,6 +187,17 @@ export class HubSessions {
     }
   }
 
+  /** Call after the session's current check in the same synchronous turn. */
+  streamDeadline(sessionId: string): number | null {
+    return this.core.atomic(db => {
+      const row = db.prepare("SELECT created_at,seen_at,expires_at FROM hub_sessions WHERE id=? AND state='active'")
+        .get(sessionId) as Pick<SessionRow, "created_at" | "seen_at" | "expires_at"> | undefined;
+      if (!row) return null;
+      const limits = hubSessionLimits(db);
+      return Math.min(row.expires_at, row.created_at + limits.absoluteMs, row.seen_at + limits.idleMs);
+    });
+  }
+
   signOut(token: string | null): void {
     if (!token) return;
     this.core.atomic((db, tx) => {

@@ -1012,20 +1012,26 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if (path === "/hub/v1/rooms/events") {
       if (method !== "GET") throw new HttpError(405, "method");
+      const authority = deps.roomStreamAuthority?.(), enrollment = authority?.beginProof();
       const streamSession = signedIn(), streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
       const requestedNotices = query.get("notices"), notices = deps.pairingNotices;
       const postUnread = query.get("postUnread") === "1";
       const noticeVersion = requestedNotices === "3" && deps.companyJoin ? 3 : requestedNotices === "2" || requestedNotices === "3" ? 2 : null;
       const initialNotices = notices && noticeVersion ? await guard(() => notices.forSession(ctx, noticeVersion)) : null;
       if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
+      const membership = enrollment && groupRooms.streamMembership(ctx, streamPerson);
+      const deadline = membership && sessions.streamDeadline(streamSession.sessionId);
       const releaseSlot = streamSlot(streamSession.sessionId);
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
       const projectionLife = new AbortController();
-      const close = () => { if (ended) return; ended = true; projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
-      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null) => {
-        if (ended || !live() || !ctx.isCurrent?.()) return close();
+      const close = () => { if (ended) return; ended = true; fast?.release(); projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const fast = enrollment && membership && typeof deadline === "number"
+        ? authority?.enroll(enrollment, { person: streamPerson, session: streamSession.sessionId,
+          rooms: new Set(membership.keys()), deadline }, close) : undefined;
+      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false) => {
+        if (ended || !live() || !useFast && !ctx.isCurrent?.()) return close();
         if (!data) return;
         const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
         let payload: string;
@@ -1034,7 +1040,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
           payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
         } else payload = frame(event.type, data);
-        if (!res.write(payload)) close();
+        if (fast && !fast.current() || !res.write(payload)) close();
       };
       // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
       // it runs. One such event still waiting in this stream's queue therefore already covers a later identical one: the
@@ -1058,6 +1064,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             for (let attempt = 0; ; attempt++) {
               try {
                 if (!event.audiencePerson) {
+                  const member = membership && membership.get(event.roomId);
+                  if (fast && member && unread && !event.removedPerson &&
+                    (event.type === "unread.changed" || event.type === "message.added" && event.includeUnread)) {
+                    if (!fast.current()) return close();
+                    writeProjection(event, groupRooms.streamEvent(member, event, unread), true);
+                    return;
+                  }
                   await withGroupProjection(projectionLife.signal, () => groupRooms.event(ctx, event, unread, data => writeProjection(event, data)));
                   return;
                 }
@@ -1103,16 +1116,27 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           do {
             noticesDirty = false; const rows = await notices.forSession(ctx, noticeVersion);
             if (ended || !live() || !ctx.isCurrent?.()) return close();
-            if (!res.write(`event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`)) return close();
+            const payload = `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`;
+            if (fast && !fast.current() || !res.write(payload)) return close();
           } while (noticesDirty);
         } catch { close(); } finally { noticesRunning = false; }
       };
-      const heartbeat = setInterval(() => { if (!live() || !ctx.isCurrent?.()) close(); else if (!res.write(": heartbeat\n\n")) close(); }, 15_000); heartbeat.unref();
+      const heartbeat = setInterval(() => {
+        if (!live() || !ctx.isCurrent?.() || fast && !fast.current()) return close();
+        if (fast) {
+          const nextDeadline = sessions.streamDeadline(streamSession.sessionId);
+          if (nextDeadline === null) return close();
+          fast.renew(nextDeadline);
+          if (!fast.current()) return close();
+        }
+        if (!res.write(": heartbeat\n\n")) close();
+      }, 15_000); heartbeat.unref();
       try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void pushNotices()); }
       catch { close(); return; }
       streams.add(close); res.on("close", close);
-      if (initialNotices) res.write(`event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`);
-      res.write(": connected\n\n"); return;
+      if (initialNotices && (!res.write(`event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
+      if (!res.write(": connected\n\n")) close();
+      return;
     }
     if (path === "/hub/v1/rooms") {
       if (method === "GET") { signedIn(); const view = await guard(() => rooms.listAuthorized(ctx));
