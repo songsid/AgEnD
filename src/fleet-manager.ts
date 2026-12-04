@@ -6670,7 +6670,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!place) return { ok: false, error: t("kiro_migrate.no_general") };
     let current = "?";
     try { current = this.runningAgendVersion(); } catch { /* unknown */ }
-    const stamp = (ms: number) => { try { return new Intl.DateTimeFormat(getLocale() === "zh-TW" ? "zh-TW" : "en-GB", { timeZone: this.usageZone(), weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms); } catch { return new Date(ms).toISOString(); } };
+    const zh = getLocale() === "zh-TW";   // en spells the month (the leader, #4560): "Sat 5 Dec, 03:03", not a day/month "05/12"
+    const stamp = (ms: number) => { try { return new Intl.DateTimeFormat(zh ? "zh-TW" : "en-GB", { timeZone: this.usageZone(), weekday: "short", month: zh ? "numeric" : "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms); } catch { return new Date(ms).toISOString(); } };
     const when = at === undefined ? t("update.ask.when_idle") : t("update.ask.when_at", stamp(at));
     try {
       const nonce = await this.postNonceButtonPromptOrThrow({

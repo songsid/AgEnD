@@ -72,6 +72,8 @@ describe("M-3694 S-265: propose_update", () => {
         expect(idleText).not.toMatch(/It still waits|到時仍會等/);
         const b = rig(); await b.propose(at); const atText = String((b.adapter.notifyAlert.mock.calls[0]![1] as any).message ?? JSON.stringify(b.adapter.notifyAlert.mock.calls[0]![1]));
         expect(atText).toContain(waits);
+        // the leader (#4560): en spells the month ("Sat 5 Dec, 03:03"); zh-TW keeps 12/5（週六）
+        expect(atText).toMatch(lang === "en" ? /, at [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}\. / : /在 \d{1,2}\/\d{1,2}（週.）/);
       }
     } finally { setLocale("en" as never); }
   });
