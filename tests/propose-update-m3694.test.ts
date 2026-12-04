@@ -40,7 +40,8 @@ describe("M-3694 S-265: propose_update", () => {
     const r = rig();
     expect((await r.propose()).result).toEqual({ status: "awaiting_admin_confirmation", note: "Asked: a fleet admin confirms the card in General (15 min)." });
     const text = JSON.stringify(r.adapter.notifyAlert.mock.calls[0]![1]);
-    expect(text).toContain("General asks to update AgEnD to 2.5.1 (you have 2.5.0), when your agents are idle.");
+    expect(text).toContain("General asks to update AgEnD to 2.5.1 (you have 2.5.0), when your agents are idle. A fleet admin confirms.");
+    expect(text).not.toContain("It still waits");                                     // the leader (#4560 copy): said once
     expect(r.answer).not.toHaveBeenCalled();
     const e = r.card();
     await r.click(e, "confirm", "fake-someone");                                                    // not a fleet admin
@@ -57,6 +58,22 @@ describe("M-3694 S-265: propose_update", () => {
     expect(JSON.stringify(r.adapter.notifyAlert.mock.calls[0]![1])).toMatch(/General asks to update AgEnD to 2\.5\.1 \(you have 2\.5\.0\), at .+\. It still waits/);
     await r.click(r.card());
     expect(r.answer).toHaveBeenCalledWith(expect.any(String), "Demo admin", { action: "pick-time", at: at.getTime() });
+  });
+
+  it("the leader's #4560 copy: the waits sentence only for a time, in en and zh-TW", async () => {
+    const { setLocale } = await import("../src/locale.js");
+    const at = new Date(Date.now() + 3 * 3600_000).toISOString();
+    try {
+      for (const [lang, idle, waits] of [["en", "when your agents are idle. A fleet admin confirms.", "It still waits for your agents to be idle. A fleet admin confirms."],
+        ["zh-TW", "在 Agent 閒下來時。由管理員確認。", "。到時仍會等 Agent 閒下來。由管理員確認。"]] as const) {
+        setLocale(lang as never);
+        const a = rig(); await a.propose(); const idleText = String((a.adapter.notifyAlert.mock.calls[0]![1] as any).message ?? JSON.stringify(a.adapter.notifyAlert.mock.calls[0]![1]));
+        expect(idleText).toContain(idle);
+        expect(idleText).not.toMatch(/It still waits|到時仍會等/);
+        const b = rig(); await b.propose(at); const atText = String((b.adapter.notifyAlert.mock.calls[0]![1] as any).message ?? JSON.stringify(b.adapter.notifyAlert.mock.calls[0]![1]));
+        expect(atText).toContain(waits);
+      }
+    } finally { setLocale("en" as never); }
   });
 
   it("#4560 F1: a person's answer since the proposal (a time picked on the web) stands; the admin's Confirm of General's card answers nothing", async () => {

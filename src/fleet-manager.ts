@@ -6676,7 +6676,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const nonce = await this.postNonceButtonPromptOrThrow({
         prefix: UPDATE_ASK_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: place.general, adapter: place.adapter, adapterId: place.adapterId,
         chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}),
-        message: t("update.ask.card", view.version, current, when),
+        message: t("update.ask.card", view.version, current, when, at === undefined ? "" : t("update.ask.waits")),   // the leader (#4560 copy): "when idle" says it once
         choices: [{ action: "confirm", label: t("update.ask.confirm") }, { action: "cancel", label: t("update.ask.cancel") }],
         expiredText: t("update.ask.expired"), timeoutMs: UPDATE_ASK_TIMEOUT_MS,
       });
