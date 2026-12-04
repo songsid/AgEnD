@@ -441,7 +441,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     expect(pg.root.querySelector(".hub-pairings .hub-fp-groups")!.textContent!.split(" ")).toHaveLength(8);
     await pg.mount(h(hubPanel.HubPanel, { route: { panel: "hub", tab: "admin" }, navKey: "hub:admin|1|en" }));
     await until(() => pg.root.querySelector(".hub-empty"));
-    expect(pg.root.querySelector(".hub-empty")!.textContent).toContain("Only the Hub administrator");
+    expect(pg.root.querySelector(".hub-empty")!.textContent).toContain("Only Hub administrators");
     expect(calls.some((x) => x.path.startsWith("/hub/v1/admin/"))).toBe(false);
   });
 

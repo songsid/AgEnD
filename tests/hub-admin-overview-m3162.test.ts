@@ -81,6 +81,13 @@ describe("the Overview", () => {
     expect(text()).not.toContain("1 people");
   });
 
+  // S-302: one room in all, singular.
+  it.each([["en", "of 1 room · 1 created this week"], ["zh-TW", "共 1 個房間 · 這週新增 1 個"]])("S-302 (%s): one room", async (lang, line) => {
+    const { text } = await overview({ lang, data: sample({ rooms: { ...sample().rooms, total: 1, active: 1, created7d: 1 } }) });
+    expect(text()).toContain(line);
+    expect(text()).not.toContain("1 rooms");
+  });
+
   it("the route not there (404): onGone, nothing drawn but the range", async () => {
     const { onGone } = await overview({ data: { ok: false, status: 404 } });
     expect(onGone).toHaveBeenCalled();

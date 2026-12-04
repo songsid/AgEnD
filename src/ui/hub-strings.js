@@ -39,7 +39,7 @@ register("hub", {
     noGrants: "Nobody can ask it yet.", grantLogin: "Allow this account to ask", grantDays: "For", days: "{0} days", allow: "Allow",
     freeze: "Stop sharing", freezeAsk: "Stop sharing {0}? No one can ask it any more. To share it again, it has to be shared again from its Fleet, and everyone has to be allowed to ask again.",
     revoke: "Revoke", revokeAsk: "Revoke {0}'s access? Their conversation closes.",
-    adminOnly: "Only the Hub administrator can see this", adminOnlyHint: "Connected Fleets and pairing codes are managed here.",
+    adminOnly: "Only Hub administrators can see this", adminOnlyHint: "Connected Fleets and pairing codes are managed here.",
     pairTitle: "Pair a Fleet", pairLead: "Create a one-time code for a person who has signed in to this Hub. It works once, for ten minutes.",
     pairOwner: "Owner's account", pairCreate: "Create code", pairCode: "Give this code to {0}, for their Fleet's Settings:",
     pendingPairings: "Pairing requests", codeUnused: "Code not used yet", ownerConfirmed: "Owner confirmed", ownerWaiting: "Waiting for the owner's confirmation",

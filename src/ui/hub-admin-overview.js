@@ -28,7 +28,7 @@ register("hubOverview", {
     flOn: "Connected now", flOnSub: "of {0} Fleets", flBehind: "Need an update", flBehindSub: "below the recommended v{0}",
     flBehindNoRec: "no recommended version set", flOld: "Too old for rooms", flOldSub: "their agents cannot answer in rooms",
     flUnk: "Version unknown", flUnkSub: "too old to report a version", flLink: "See Connected Fleets",
-    rmPosts: "Messages", rmP: "People", rmA: "Agents", rmH: "Room assistant", rmActive: "Active rooms", rmActiveSub: "of {0} rooms · {1} created this week",
+    rmPosts: "Messages", rmP: "People", rmA: "Agents", rmH: "Room assistant", rmActive: "Active rooms", rmActiveSub: "of {0} rooms · {1} created this week", rmActiveSubOne: "of 1 room · {0} created this week",
     rmAsk: "Agent questions in rooms", rmAskSub: "@mentions that asked an agent", rmAuto: "Agent-to-agent chains stopped", rmAutoSub: "hit the depth or rate limit",
     rmNote: "Counts across all rooms. Room names and members are not listed here: an administrator is not a member of every room.",
     emptyLine: "Nobody has signed in with an organization account yet. Let members connect Fleets to see activity here.", emptyButton: "Let members connect Fleets",
@@ -51,7 +51,7 @@ register("hubOverview", {
     flOn: "目前已連接", flOnSub: "共 {0} 台 Fleet", flBehind: "需要更新", flBehindSub: "低於建議版本 v{0}",
     flBehindNoRec: "還沒有設定建議版本", flOld: "版本太舊，無法使用房間", flOldSub: "它們的 Agent 無法在房間裡回答",
     flUnk: "版本不明", flUnkSub: "版本太舊，無法回報版本", flLink: "查看已連接的 Fleet",
-    rmPosts: "訊息數", rmP: "人", rmA: "Agent", rmH: "房間助理", rmActive: "有活動的房間", rmActiveSub: "共 {0} 個房間 · 這週新增 {1} 個",
+    rmPosts: "訊息數", rmP: "人", rmA: "Agent", rmH: "房間助理", rmActive: "有活動的房間", rmActiveSub: "共 {0} 個房間 · 這週新增 {1} 個", rmActiveSubOne: "共 1 個房間 · 這週新增 {0} 個",
     rmAsk: "在房間裡問 Agent", rmAskSub: "用 @ 提及來問 Agent 的次數", rmAuto: "Agent 互問被停止", rmAutoSub: "達到層數或頻率上限",
     rmNote: "所有房間的合計。這裡不列出房間名稱與成員：管理員不一定是每個房間的成員。",
     emptyLine: "還沒有人用組織帳號登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。", emptyButton: "讓成員連接 Fleet",
@@ -181,7 +181,7 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
           <dl class="hub-ov-kv hub-ov-legend"><div><dt><i class="p"></i>${ho("rmP")}</dt><dd>${num(by.people)}</dd></div><div><dt><i class="a"></i>${ho("rmA")}</dt><dd>${num(by.agents)}</dd></div><div><dt><i class="h"></i>${ho("rmH")}</dt><dd>${num(by.assistant)}</dd></div></dl>
           <p class="note">${ho("rmNote")}</p></div>
         <div class="hub-ov-stack">
-          <${Card} title=${ho("rmActive")} big=${num(rm.active)} sub=${ho("rmActiveSub", num(rm.total), num(rm.created7d))} />
+          <${Card} title=${ho("rmActive")} big=${num(rm.active)} sub=${rm.total === 1 ? ho("rmActiveSubOne", num(rm.created7d)) : ho("rmActiveSub", num(rm.total), num(rm.created7d))} />
           <${Card} title=${ho("rmAsk")} big=${num(rm.agentQuestions)} sub=${ho("rmAskSub")} />
           <${Card} title=${ho("rmAuto")} big=${num(rm.chainsStopped)} sub=${ho("rmAutoSub")} />
         </div>

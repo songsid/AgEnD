@@ -967,7 +967,7 @@ Say plainly that these are not in the product yet:
   then changes it back and saves again; the Fleets then reconnect by themselves. **Reconnect** or **Remove this
   connection** on the Fleet also works, but the Fleet joins as a new one and every shared agent must be shared again.
 - **Pages look half old after an upgrade.** A tab opened before the upgrade can mix old and new pages. Reload it once.
-- **"Only the Hub administrator can see this"** on Administration: you are signed in, but not as the administrator.
+- **"Only Hub administrators can see this"** on Administration: you are signed in, but not as a Hub administrator.
 
 ## Agent introductions
 

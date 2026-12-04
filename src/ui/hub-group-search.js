@@ -15,7 +15,7 @@ export const groupSearchV1 = true;
 export const groupSearchIdV1 = true;
 register("hubGroupSearch", {
   en: {
-    label: "Find an AD group", placeholder: "Start of the AD group's name, e.g. eng", hint: "Type at least 2 characters.",
+    label: "Find an AD group", placeholder: "Start of the name, e.g. eng", hint: "Type at least 2 characters.",
     searching: "Searching…", none: "No group starts with “{0}”.", more: "More groups match. Type more of the name.",
     limited: "Too many searches. Try again in {0} seconds.", unknown: "The directory could not be searched just now. Try again, or add the group by its distinguished name.",
     invalid: "Use 2 to 64 characters.", add: "Add {0}", addShort: "Add", added: "Added", kindTag: "AD group",
