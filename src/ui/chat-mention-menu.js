@@ -1,0 +1,89 @@
+// M-4159 (#4808): the web chat composer's `@` menu — agents, then the people seen in this fleet's chats. The person types
+// `@`, picks a row, and the box holds `@<instance name>` (what send_to_instance takes) or `@<name>`, then a space. Nothing
+// about it is stored: the text is the message.
+//   - The word at the caret and its replacement are the shared trigger-complete.js's "@" rule — the one the Tasks comment
+//     box uses: no menu inside an address (`me@host`), a path or code.
+//   - mentionRows: what the menu offers for a query (pure).
+//   - createPeopleIndex: the names from GET /ui/people (an admin's only: the server refuses a guest), asked when a menu
+//     first opens and again after PEOPLE_TTL_MS; a refusal or a failure is simply no people.
+
+import { insertAtTrigger, triggerAt } from "./trigger-complete.js";
+
+export const MENTION_ROWS_MAX = 8;
+export const PEOPLE_TTL_MS = 60_000;
+
+/** The `@query` being typed at the caret, or null: { start: where the "@" is, query: the characters after it }. */
+export const chatMentionAt = (text, caret) => triggerAt(text, caret, "@");
+
+const fold = (s) => String(s || "").toLocaleLowerCase();
+/** 0: a word of it starts with the query, 1: it has the query inside, -1: neither. */
+function rank(values, q) {
+  let best = -1;
+  for (const v of values) {
+    const s = fold(v);
+    if (!s) continue;
+    if (s.startsWith(q) || s.split(/[\s._-]+/).some((w) => w.startsWith(q))) return 0;
+    if (s.includes(q)) best = 1;
+  }
+  return best;
+}
+
+/**
+ * The rows for a query: the agents (by instance name or display name), then the people (by name), starting matches before
+ * inner ones within each, each kept in the order given (the roster's; the people newest first), at most `limit` in all.
+ * A guest page passes no people. A person whose name is an agent's instance name is not offered twice.
+ * Row: { kind: "agent", key, insert: instance name, label: display name or the name, inst } | { kind: "person", key, insert, label }.
+ */
+export function mentionRows({ instances = [], people = [], query = "", limit = MENTION_ROWS_MAX }) {
+  const q = fold(query);
+  const agents = [], persons = [];
+  const names = new Set();
+  for (const inst of instances) {
+    if (!inst || typeof inst.name !== "string" || !inst.name) continue;
+    names.add(fold(inst.name));
+    const label = typeof inst.display_name === "string" && inst.display_name.trim() ? inst.display_name.trim() : inst.name;
+    const r = q ? rank([inst.name, label], q) : 0;
+    if (r >= 0) agents.push({ r, row: { kind: "agent", key: `a:${inst.name}`, insert: inst.name, label, inst } });
+  }
+  const seen = new Set();
+  for (const name of people) {
+    if (typeof name !== "string" || !name.trim()) continue;
+    const clean = name.trim(), k = fold(clean);
+    if (names.has(k) || seen.has(k)) continue;
+    seen.add(k);
+    const r = q ? rank([clean], q) : 0;
+    if (r >= 0) persons.push({ r, row: { kind: "person", key: `p:${k}`, insert: clean, label: clean } });
+  }
+  const order = (list) => [...list.filter((x) => x.r === 0), ...list.filter((x) => x.r === 1)].map((x) => x.row);
+  return [...order(agents), ...order(persons)].slice(0, limit);
+}
+
+/**
+ * The text with the `@query` at `at` replaced by `@<row.insert> ` and where the caret goes (the shared rule: one space after,
+ * unless one is already there or a line break follows). `names`: every name the menu can offer, so a shorter one is not run
+ * on into a longer one by the text after the caret.
+ */
+export const insertChatMention = (text, at, caret, row, names = []) => insertAtTrigger(text, at, caret, "@", row.insert, names);
+
+/**
+ * The people the page knows: GET /ui/people, asked when the menu first needs it and again once PEOPLE_TTL_MS has passed
+ * (a monotonic clock). Anything but a 200 with a list is no people — a guest's or a read-only page's 403 included.
+ */
+export function createPeopleIndex(fetchImpl, now = () => performance.now()) {
+  let names = [], at = null, inFlight = null;
+  return {
+    current: () => names,
+    /** Resolves to the names (fresh, or the last ones while one is not due). */
+    load() {
+      if (at !== null && now() - at < PEOPLE_TTL_MS) return Promise.resolve(names);
+      if (inFlight) return inFlight;
+      inFlight = Promise.resolve()
+        .then(() => fetchImpl("/ui/people", { credentials: "same-origin" }))
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((body) => { names = body && Array.isArray(body.people) ? body.people.filter((n) => typeof n === "string" && n.trim()).slice(0, 200) : []; })
+        .catch(() => { names = []; })
+        .then(() => { at = now(); inFlight = null; return names; });
+      return inFlight;
+    },
+  };
+}

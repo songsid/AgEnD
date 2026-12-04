@@ -3335,6 +3335,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-palette li.on, .cmd-palette li:hover { background: var(--surface-2); }
 .cmd-palette .cmd-name { flex-shrink: 0; white-space: nowrap; }
 .cmd-palette .cmd-desc { color: var(--text-3); font-size: var(--fs-xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* M-4159: the @ menu — a long agent or person name gives way (ellipsis) before the @name beside it does. */
+.mention-menu .cmd-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mention-menu .cmd-name .dot { vertical-align: middle; }
 .cmd-palette .cmd-arg { color: var(--text-3); }
 .cmd-palette .cmd-none { color: var(--text-3); cursor: default; }
 .cmd-card { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface); font-size: var(--fs-sm); }

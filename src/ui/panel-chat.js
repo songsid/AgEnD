@@ -217,10 +217,12 @@ import { createEmojiIndex } from "./chat-emojis.js";
 import { pollPublicPreview } from "./preview-status.js";
 import { createMentionIndex } from "./chat-mentions.js";
 import "./chat-task-ref-strings.js";
+import "./chat-mention-strings.js";
 import { createTaskRefIndex, insertTaskRef, taskRefAt } from "./chat-task-refs.js";
 import { setPanelFeedback } from "./preview-panel-actions.js";
 import { PreviewPanel, claimPanel, openMarkdown, openPanel, openWorkspace, panelClaims, panelStore, panelVersion, shownKey } from "./preview-panel.js";
 import { isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
+import { chatMentionAt, createPeopleIndex, insertChatMention, mentionRows } from "./chat-mention-menu.js";
 import { installTour, refreshTourSpot } from "./chat-tour.js";
 import { LightboxHost, openLightbox } from "./image-lightbox.js";
 import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient.js";
@@ -379,6 +381,7 @@ let announceTimer = null;
 let emojiIndex = null;
 let mentionIndex = null;   // #1682: the names of the mentions shown
 let taskRefIndex = null;   // The task cards the person's messages name (chips) and the ones offered while `#` is typed
+let peopleIndex = null;    // M-4159: the people seen in this fleet's chats, offered while `@` is typed (never on a guest page)
 /** What a chip draws for a card the page knows — its words, its status in the page's language, and a tip with who has it. */
 function taskChipInfo(code) {
   const v = taskRefIndex ? taskRefIndex.get(code) : null;
@@ -421,6 +424,8 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   mentionIndex = createMentionIndex((url) => guestPage() ? null : (deps.fetch || fetch)(url, { credentials: "same-origin" }));
   // A guest has no task board (the server refuses it too); everyone else reads the cards a message names.
   taskRefIndex = guestPage() ? null : createTaskRefIndex((url) => (deps.fetch || fetch)(url, { credentials: "same-origin" }));
+  // M-4159: a guest's @ menu is its granted agents only — the page never asks for people (and the server refuses it).
+  peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
@@ -1443,6 +1448,23 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const refItems = refResult?.key === refKey ? refResult.items : [];
   const refOpen = !!refAt && refClosed !== value && refItems.length > 0;
   const refPick = Math.min(refSel, Math.max(refItems.length - 1, 0));
+  // M-4159: an `@` at the caret offers the agents — the sidebar's own roster (a guest's is only its granted agents: the
+  // server filters its status) — then, never on a guest page, the people seen in this fleet's chats (GET /ui/people, an
+  // admin's only). Not on a command line, and nothing while an IME is still composing.
+  const [menSel, setMenSel] = useState(0);
+  const [menClosed, setMenClosed] = useState(null);    // the draft the menu was closed on (Esc); it opens again on change
+  const [people, setPeople] = useState(() => (peopleIndex ? peopleIndex.current() : []));
+  const menAt = !bindings.composing && !/^\s*\//.test(value) ? chatMentionAt(value, caret) : null;
+  const menRows = menAt ? mentionRows({ instances: app.instances, people: guest ? [] : people, query: menAt.query }) : [];
+  const menOpen = !!menAt && !refOpen && menClosed !== value && menRows.length > 0;
+  const menPick = Math.min(menSel, Math.max(menRows.length - 1, 0));
+  useEffect(() => {
+    if (!menAt || guest || !peopleIndex) return undefined;
+    let live = true;
+    peopleIndex.load().then((names) => { if (live) setPeople(names); });
+    return () => { live = false; };
+  }, [!!menAt]);
+  useEffect(() => { setMenSel(0); }, [menAt ? `${menAt.start}:${menAt.query}` : ""]);
   useEffect(() => {
     if (!refAt) { setRefResult(null); return undefined; }
     let live = true;
@@ -1451,7 +1473,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   }, [refKey]);
   useEffect(() => {
     const el = input.current;
-    if (!el || !taskRefIndex || guest || typeof el.addEventListener !== "function") return undefined;
+    if (!el || typeof el.addEventListener !== "function") return undefined;   // the `#` list and the `@` menu (M-4159) follow the caret
     const moved = (e) => { if (e.type === "click" || /^(Arrow(Left|Right)|Home|End)$/.test(String(e.key || ""))) tick((n) => n + 1); };
     el.addEventListener("keyup", moved); el.addEventListener("click", moved);
     return () => { el.removeEventListener("keyup", moved); el.removeEventListener("click", moved); };
@@ -1468,6 +1490,13 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     if (!v || !refAt) return;
     recordEdit(input.current);                         // #2342: a step Ctrl+Z goes back from
     const r = insertTaskRef(value, refAt, caret, v.code);
+    refCaret.current = r.caret;
+    setValue(r.text);
+  };
+  const chooseMention = (row) => {
+    if (!row || !menAt) return;
+    recordEdit(input.current);                         // #2342: a step Ctrl+Z goes back from
+    const r = insertChatMention(value, menAt, caret, row, menRows.map((x) => x.insert));
     refCaret.current = r.caret;
     setValue(r.text);
   };
@@ -1502,6 +1531,14 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     store.send(name);
   };
   const onKeyDown = (e) => {
+    // M-4159: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates and Enter
+    // commits one; some engines report that Enter as keyCode 229 with isComposing already false (the Hub menu's M-4037 rule).
+    if (menOpen && !(e.isComposing || e.keyCode === 229 || bindings.composing)) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMenSel((n) => (Math.min(n, menRows.length - 1) + (e.key === "ArrowDown" ? 1 : menRows.length - 1)) % menRows.length); return; }
+      // On a touch screen Enter is a new line (the row is tapped); anywhere else it, and Tab, put the highlighted row in.
+      if (((e.key === "Enter" && !touchScreen()) || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); chooseMention(menRows[menPick]); return; }
+      if (e.key === "Escape") { e.preventDefault(); setMenClosed(value); return; }
+    }
     if (refOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setRefSel((n) => (Math.min(n, refItems.length - 1) + (e.key === "ArrowDown" ? 1 : refItems.length - 1)) % refItems.length); return; }
       // On a touch screen Enter is a new line (the list is tapped); anywhere else it, and Tab, put the highlighted card in.
@@ -1528,6 +1565,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const paletteId = ids.cmdPalette || "cmdPalette";
   const optId = (c) => ids.cmdPalette ? `${ids.cmdPalette}-${c.name}` : `cmd-${c.name}`;
   const refListId = `${paletteId}-tasks`, refOptId = (v) => `${refListId}-${v.code}`;
+  const menListId = `${paletteId}-mentions`, menOptId = (row) => `${menListId}-${menRows.indexOf(row)}`;
   return html`<div class="composer-box" data-composer-focus ref=${bindings.box}>
     ${machineUnavailable ? html`<p class="note runtime-machine-unavailable" role="status">${t(inst.machine_status === "revoked" ? "chat.machineRevokedHint" : "chat.machineUnavailable",machineName(inst.machine_id,inst.machine_name))}</p>` : null}
     ${inst?.native_busy && !busy && !inst?.native_blocked ? html`<p class="note" role="status">${t("chat.nativeBusy")}</p>` : null}
@@ -1543,6 +1581,14 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
           <span class="cmd-name mono">${v.code}</span><span class="cmd-desc">${v.title}</span>
           <span class=${`tb-pill st-${v.status}`}>${t(`taskref.s.${v.status}`)}</span></li>`)}
     </ul>` : null}
+    ${menOpen ? html`<ul data-trust="palette" class="cmd-palette mention-menu" id=${menListId} role="listbox" aria-label=${t("mention.list")}>
+      ${menRows.map((row, i) => html`<li key=${row.key} id=${menOptId(row)} role="option" tabindex="-1" aria-selected=${i === menPick ? "true" : "false"}
+          class=${i === menPick ? "on" : ""} onMouseDown=${(e) => { e.preventDefault(); chooseMention(row); }}>
+          ${row.kind === "agent"
+            ? html`<span class="cmd-name"><span class=${`dot ${statusClass(row.inst, s.exec[row.insert], null)}`} aria-hidden="true"></span> ${row.label}</span>
+              <span class="cmd-desc"><span class="mono">@${row.insert}</span><span class="sr-only"> · ${t("mention.agent")} · ${statusLabel(row.inst, s.exec[row.insert], null)}</span></span>`
+            : html`<span class="cmd-name">${row.label}</span><span class="cmd-desc">${t("mention.person")}</span>`}</li>`)}
+    </ul>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status">
       <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender)}</span>
       <span class="reply-text">${replySnippet(reply)}</span>
@@ -1550,8 +1596,8 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     </div>` : null}
     ${files.length ? html`<div class="pending-files">${files.map((f, i) => html`<${FileChip} bindings=${bindings} key=${`${f.name}-${i}`} f=${f} i=${i} name=${name} />`)}</div>` : null}
     <${ComposerInput} inputRef=${input} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
-      onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : undefined} expanded=${!!palette || refOpen}
-      activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : undefined}
+      onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menOpen ? menListId : undefined} expanded=${!!palette || refOpen || menOpen}
+      activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menOpen ? menOptId(menRows[menPick]) : undefined}
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), onFiles: (list) => store.addFiles(name, list) } : null}
       stop=${HIDDEN_STOP}
       tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} />` : null}

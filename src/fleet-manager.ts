@@ -376,7 +376,7 @@ import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, web
 import { WEB_ECHO_COPIES_MAX, WEB_MIRROR_TIMEOUT_MS, webReactionEmoji, webReactionProblem, type WebEchoCopy } from "./web-reactions.js";
 import { WebChatDiskStore, isSafeInstanceDirName } from "./web-chat-store.js";
 import { WebChatArchive } from "./web-chat-archive.js";
-import { SEEN_USERS_FILE, SeenUsers, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
+import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
 import { agendVersion } from "./agent-whats-new.js";
 import { OwnerCssStore } from "./web-owner-css-store.js";
@@ -21533,6 +21533,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     };
     const caches: MentionSource[] = [...this.adapters.values()].filter(a => typeof a.mentionNames === "function").map(a => (q: MentionQuery) => a.mentionNames!(q));
     return resolveMentions(query, [bots, seen, ...caches]);
+  }
+
+  /**
+   * M-4159 GET /ui/people: the names of the people seen in this fleet's chats, for the web composer's @ menu — the
+   * persons on the web chat's kept messages, then the people seen on inbound messages (newest first in each), each name
+   * once (case folded), never an instance's own name, at most WEB_PEOPLE_MAX. From memory; names only, never an id.
+   */
+  webPeopleSeen(): string[] {
+    const instances = new Set(Object.keys(this.fleetConfig?.instances ?? {}).map(n => n.toLowerCase()));
+    const seen = new Set<string>(), out: string[] = [];
+    for (const name of [...(this.webChatHistory?.personSenders() ?? []), ...(this.seenUsers?.namesNewestFirst() ?? [])]) {
+      const clean = name.trim().slice(0, 100), key = clean.toLowerCase();
+      if (!clean || seen.has(key) || instances.has(key)) continue;
+      seen.add(key); out.push(clean);
+      if (out.length >= WEB_PEOPLE_MAX) break;
+    }
+    return out;
   }
 
   /** Guest labels use the exact instance connection/channel, never Fleet-wide seen users or another bot. */
