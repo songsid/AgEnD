@@ -16,7 +16,7 @@
     "cta": "快速開始",
     "github": "GitHub",
     "badges": "macOS · Linux · Windows (WSL) · MIT 授權",
-    "whatsNew": "2.3 新功能 →"
+    "whatsNew": "2.4 新功能 →"
   },
   "terminal": {
     "cmd": "$ agend start",
@@ -163,7 +163,7 @@
     },
     "step1": {
       "label": "安裝",
-      "cmd": "npm install -g @songsid/agend"
+      "cmd": "npm install -g --allow-scripts=@songsid/agend @songsid/agend"
     },
     "step2": {
       "label": "設定",

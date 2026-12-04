@@ -20,6 +20,7 @@ vm.runInContext(strip(read(join(SHARED, "app-i18n.js"))), ctx);
 vm.runInContext(strip(read(join(UI, "shared", "chat-strings.js"))), ctx);
 vm.runInContext(strip(read(join(UI, "workspace-strings.js"))), ctx);   // #3153: the Files & changes panel's own words
 vm.runInContext(strip(read(join(UI, "workspace-follow-strings.js"))), ctx);   // #3160: Follow agent's own words
+vm.runInContext(strip(read(join(UI, "workspace-ignored-strings.js"))), ctx);   // M-3765: the Files tab's ignored-files toggle
 vm.runInContext(strip(read(join(UI, "shared", "chat-md-strings.js"))), ctx);   // M-2448: the Markdown panel's own words
 vm.runInContext(strip(read(join(UI, "shared", "device-roles.js"))), ctx);   // AGEND-138 (#3486): the roles and the session menu's "Manage devices" (app.manageDevices), a module of its own so a tab holding the older app-i18n.js still has it
 vm.runInContext(strip(read(join(UI, "panel-fleet.js"))), ctx);
@@ -50,7 +51,7 @@ describe("the app's dictionary: English and zh-TW", () => {
   it.each([
     ["fleet.topicRequired", "目錄留空時必須填寫名稱"],
     ["fleet.deleteSchedule", "確定刪除此排程嗎？"],
-    ["fleet.deleteTeam", "確定刪除 team「{0}」嗎？"],
+    ["fleet.deleteTeam", "確定刪除團隊「{0}」嗎？"],
     ["fleet.teamFieldsRequired", "必須填寫名稱並選擇至少一名成員"],
     ["fleet.scheduleCreated", "排程已建立"],
     ["chat.disconnected", "已斷線"],

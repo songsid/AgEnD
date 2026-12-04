@@ -22,7 +22,7 @@ async function client() {
   await new Promise<void>((r, j) => { server.once("error", j); server.listen(0, "127.0.0.1", r); });
   const port = (server.address() as { port: number }).port;
   // Real client source transpiled to its own private module tree. Only a loopback stub HTTP server is reachable.
-  for (const name of ["agent-cli", "cli-flags", "agent-token-header", "agent-file-read", "instance-names", "web-asset-parts", "bundled-skills", "web-experimental"]) {   // #2163: `skill` reads bundled skills   // #1629: theme asset reads its file here and sends it in parts
+  for (const name of ["agent-cli", "cli-flags", "agent-token-header", "agent-file-read", "instance-names", "web-asset-parts", "bundled-skills", "web-experimental", "task-attach-client", "task-file-limits"]) {   // #2163: `skill` reads bundled skills   // #1629: theme asset reads its file here and sends it in parts
     const source = readFileSync(join(import.meta.dirname, "../src/" + name + ".ts"), "utf8");
     writeFileSync(join(root, name + ".js"), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText);
   }
@@ -39,6 +39,31 @@ describe("CLI explicit references", () => {
     expect(h.requests[0].args).toMatchObject({ detail: true });
     expect(JSON.stringify(h.requests[0].args)).toContain("worker");
     expect(JSON.stringify(h.requests[0].args)).not.toContain("--detail");
+  });
+  it("M-4098: broadcast reaches everyone only with --all; a bare message names no recipients", async () => {
+    const h = await client();
+    await h.invoke("broadcast", "to everyone", "--all");
+    await h.invoke("broadcast", "to the crew", "crew");
+    await h.invoke("broadcast", "to nobody yet");
+    expect(h.requests.map(r => r.args)).toEqual([{ message: "to everyone", all: true }, { message: "to the crew", team: "crew" }, { message: "to nobody yet" }]);
+  });
+  it("M-4098 R1: a message that reads \"--all\" stays the message; it never becomes fleet-wide scope", async () => {
+    const h = await client();
+    await h.invoke("broadcast", "--all", "ops");
+    expect(h.requests.map(r => r.args)).toEqual([{ message: "--all", team: "ops" }]);
+  });
+  it("M-4098 R1: broadcast with extra words after the team sends nothing", async () => {
+    const h = await client(); const r = await h.invoke("broadcast", "msg", "ops", "extra").catch((e: any) => e);
+    expect(h.requests).toEqual([]); expect(String(r.stdout ?? r)).toContain("Unexpected broadcast words after the team: extra");
+  });
+  it.each([["--keep-topcs"], ["--keep_topic"], ["extra"], ["--delete-topic=false"]])("M-4098 R1: delete NAME %s is refused before any request", async word => {
+    const h = await client(); const r = await h.invoke("delete", "worker", word).catch((e: any) => e);
+    expect(h.requests).toEqual([]); expect(String(r.stdout ?? r)).toContain("Usage: delete NAME [--keep-topic]");
+  });
+  it("M-4098 R1: delete NAME --keep-topic keeps the topic; delete NAME keeps the default", async () => {
+    const h = await client();
+    await h.invoke("delete", "worker", "--keep-topic"); await h.invoke("delete", "worker");
+    expect(h.requests.map(r => r.args)).toEqual([{ name: "worker", delete_topic: false }, { name: "worker" }]);
   });
   it("delivery-status forwards contains and bare detail without consuming the selector", async () => {
     const h = await client(); await h.invoke("delivery-status", "--detail", "--message-id", "hmsg-test", "--content-includes", "exact SHA");

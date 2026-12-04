@@ -1,7 +1,8 @@
 /** Selected Hub rosters. Reading them never expands an AD department or grants an action. */
 import type Database from "better-sqlite3";
 import type { HubHttpMigration } from "../http/schema.js";
-import type { PersonId } from "../types.js";
+import type { HubRequestContext, PersonId } from "../types.js";
+import { HubProtocolError } from "../validation.js";
 import type { HubTeamReader, HubTeamSnapshot } from "./types.js";
 
 export const HUB_TEAMS_MIGRATION: HubHttpMigration = Object.freeze({ component: "s5-teams", version: 1,
@@ -59,8 +60,11 @@ function read(db: Database.Database, id: string): HubTeamSnapshot | null {
 }
 
 /** All calls use the caller's current synchronous transaction, including its final comparison. */
-export const hubTeamReader: HubTeamReader = Object.freeze({
+export const hubTeamReader: Readonly<Required<HubTeamReader>> = Object.freeze({
   read,
+  visible(db: Database.Database, id: string, viewer: PersonId) {
+    return !!db.prepare(`SELECT 1 FROM hub_teams t WHERE t.id=@id AND ${visibleTeamWhere}`).get({ id, viewer });
+  },
   expand(db: Database.Database, ids: readonly string[]) {
     const teams: { id: string; revision: number }[] = [], people = new Set<PersonId>(), missing: string[] = [];
     for (const id of [...new Set(ids)].sort()) {
@@ -77,10 +81,32 @@ export const hubTeamReader: HubTeamReader = Object.freeze({
   },
 });
 
+/** null is issued only after the request proves Hub admin authority. */
+export async function teamVisibility(ctx: HubRequestContext, person: PersonId): Promise<PersonId | null> {
+  try {
+    await ctx.requireAdmin();
+    return null;
+  } catch (error) {
+    if (!(error instanceof HubProtocolError) || error.code !== "denied") throw error;
+    return person;
+  }
+}
+
+// Match teamLeads: when the persisted primary lead disagrees, ignore stale secondary leads.
+export const visibleTeamWhere = `t.deleted=0 AND (@viewer IS NULL OR t.lead=@viewer
+  OR EXISTS (SELECT 1 FROM hub_team_members m WHERE m.team_id=t.id AND m.person=@viewer)
+  OR (t.lead=(SELECT person FROM hub_team_leads WHERE team_id=t.id ORDER BY position LIMIT 1)
+    AND EXISTS (SELECT 1 FROM hub_team_leads l WHERE l.team_id=t.id AND l.person=@viewer)))`;
+
+/** A legacy reader cannot prove non-admin visibility. Callers still check that a selection exists. */
+export function teamInScope(reader: HubTeamReader, db: Database.Database, id: string, viewer: PersonId | null): boolean {
+  return viewer === null || reader.visible?.(db, id, viewer) === true;
+}
+
 /** Feedback only; closed picker contracts deliberately keep the original three fields. */
-export function hubTeamCandidates(db: Database.Database, prefix: string): readonly { id: string; name: string; people: number }[] {
+export function hubTeamCandidates(db: Database.Database, prefix: string, viewer: PersonId | null): readonly { id: string; name: string; people: number }[] {
   const escaped = prefix.trim().replace(/[\\%_]/g, value => "\\" + value);
   return (db.prepare(`SELECT t.id,t.name,COUNT(m.person) AS people FROM hub_teams t
-    LEFT JOIN hub_team_members m ON m.team_id=t.id WHERE t.deleted=0 AND t.name LIKE ? ESCAPE '\\'
-    GROUP BY t.id ORDER BY t.name COLLATE NOCASE,t.id LIMIT 20`).all(escaped + "%") as { id: string; name: string; people: number }[]);
+    LEFT JOIN hub_team_members m ON m.team_id=t.id WHERE ${visibleTeamWhere} AND t.name LIKE @prefix ESCAPE '\\'
+    GROUP BY t.id ORDER BY t.name COLLATE NOCASE,t.id LIMIT 20`).all({ viewer, prefix: escaped + "%" }) as { id: string; name: string; people: number }[]);
 }

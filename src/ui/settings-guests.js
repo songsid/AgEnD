@@ -10,7 +10,7 @@
 // onResult }) on every edit, ctx.unstage(key) when the draft is the saved state, ctx.draftEpoch (Discard / after a Save:
 // reset from ctx.fleet), ctx.readOnly (the public link: controls disabled, actions hidden), `s-dirty` on edited rows.
 import { html, useEffect, useMemo, useState } from "/assets/app-html.js";
-import { t } from "/assets/app-i18n.js";
+import { register, t } from "/assets/app-i18n.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
@@ -19,8 +19,38 @@ import { DEFAULT_SCHEMA, impactOf } from "./settings-model.js";
 import "./settings-strings.js";
 import { layoutText } from "./settings-layout.js";
 import { Feedback, Impact, InEffect } from "./settings-dialogs.js";
+import { dateTimeText, timeText } from "/assets/clock-text.js";
 
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
+// M-4051: the note under "Guests may chat" — what is in effect now, or what will be once the draft is saved. Registered here,
+// by its only reader, never in settings-strings.js: a tab can hold an older settings-strings.js from Fleet or search (the
+// load order panel-settings.js documents), and a word only the new copy had would show as its raw key. The older hint
+// (settings.guestsChatHint) stays there for an older copy of this card.
+register("guestsNote", {
+  en: {
+    now: "Now: {0}", afterSave: "After you save: {0}",
+    chatOn: "read and reply. Guests can send, attach files, click a reply's buttons and press Cancel in their agents' chats.",
+    chatOff: "read only. Guests can read their agents' chats but cannot send, attach files, click a reply's buttons or press Cancel.",
+    signInOff: "Guest sign-in is off, so no guest can use this until it is turned on.",
+    signInOffAfterSave: "Guest sign-in will be off once you save, so no guest can use this.",
+    signInOnPending: "Guest sign-in stays off until this is saved.",
+  },
+  "zh-TW": {
+    now: "目前：{0}", afterSave: "儲存後：{0}",
+    chatOn: "可閱讀與回覆。訪客可以在自己的 Agent 聊天中送訊息、附加檔案、按回覆的按鈕和按取消。",
+    chatOff: "唯讀。訪客可以讀自己的 Agent 的聊天，但不能送訊息、附加檔案、按回覆的按鈕或按取消。",
+    signInOff: "訪客登入目前關閉，開啟後訪客才能使用這項設定。",
+    signInOffAfterSave: "儲存後訪客登入會關閉，訪客將無法使用這項設定。",
+    signInOnPending: "訪客登入在儲存前仍是關閉的。",
+  },
+});
+const gn = (k, ...v) => t(`guestsNote.${k}`, ...v);
+/** M-4051: the chat policy's note — the saved policy as "Now", a changed one as "After you save"; and guest sign-in's part in it. */
+export function guestChatNote(f, original) {
+  const policy = gn(f.chat !== original.chat ? "afterSave" : "now", gn(f.chat ? "chatOn" : "chatOff"));
+  const signIn = !f.enabled ? (original.enabled ? "signInOffAfterSave" : "signInOff") : !original.enabled ? "signInOnPending" : null;
+  return { policy, signIn: signIn ? gn(signIn) : null };
+}
 const PLATFORMS = { discord: "Discord", telegram: "Telegram" };
 const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const sameList = (a, b) => (a || []).length === (b || []).length && (a || []).every((n) => (b || []).includes(n));
@@ -112,7 +142,7 @@ function Names({ id, all, rooms = [], value, wrote = [], onChange }) {
     ${rooms.map((r) => box(r.name, r.display_name || r.name, !!r.display_name))}</div>`;
 }
 
-const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clock = (ms) => timeText(ms, { hour: "2-digit", minute: "2-digit" }, []);
 const COOLDOWN_MS = 60_000;
 
 /** A draft as staged (#2365 review: carried in the staged change, so leaving the section and coming back keeps it). */
@@ -259,7 +289,7 @@ export function GuestsSection({ ctx, staged }) {
 <div class="s-guest-policy"><div>      <label class=${`check${f.enabled !== original.enabled ? " s-dirty" : ""}`}><input class="s-ui-toggle" id="guestsEnabled" type="checkbox" checked=${f.enabled} onChange=${(e) => set({ enabled: e.target.checked })} /><span>${tn("guestsEnabled")}</span></label>
       <p class="note">${tn("guestsEnabledHint")}</p>
 </div><div>      <label class=${`check${f.chat !== original.chat ? " s-dirty" : ""}`}><input class="s-ui-toggle" id="guestsChat" type="checkbox" checked=${f.chat} onChange=${(e) => set({ chat: e.target.checked })} /><span>${tn("guestsChat")}</span></label>
-      <p class="note">${tn("guestsChatHint")}</p>
+      ${(() => { const note = guestChatNote(f, original); return html`<p class="note" id="guestsChatState">${note.policy}${note.signIn ? html` <strong>${note.signIn}</strong>` : null}</p>`; })()}
 </div></div>
       ${/* M-3276: a guest's sign-in length and idle sign-out (web.guests.session), as the local session fields. */ ""}
       <div class="s-guest-session" id="guestSession">
@@ -326,13 +356,13 @@ export function GuestsSection({ ctx, staged }) {
         ${people === null ? html`<${Skeleton} variant="rows" lines=${3} />` : !candidates.length ? html`<p class="note" id="grantsNoPeople">${tn("grantsNoPeople")}</p>`
           : html`<ul class="g-pick">${candidates.map((p) => html`<li key=${accountKey(p)} class="g-cand" data-account=${accountKey(p)}>
             <span class="g-av" aria-hidden="true">${(p.name || "?").slice(0, 1).toUpperCase()}</span>
-            <div class="g-id"><strong>${p.name}</strong> <span class="note">${PLATFORMS[p.platform] || p.platform}${p.username ? ` · @${p.username}` : ""} · <span class="g-when">${tn("grantsLastSeen", new Date(p.lastSeen).toLocaleString())}</span></span>
+            <div class="g-id"><strong>${p.name}</strong> <span class="note">${PLATFORMS[p.platform] || p.platform}${p.username ? ` · @${p.username}` : ""} · <span class="g-when">${tn("grantsLastSeen", dateTimeText(p.lastSeen))}</span></span>
               ${p.instances && p.instances.length ? html`<div class="note">${wroteTo(p.instances)}</div>` : null}</div>
             <button type="button" class="btn btn-sm" onClick=${() => { const k = accountKey(p); setGrant(k, { ...(p.name ? { name: p.name } : {}), instances: choosable.filter((n) => (p.instances || []).includes(n)) }); setEditing(k); }}>${tn("grantsChoose")}</button></li>`)}</ul>`}</div></details>`}
     </fieldset>
     ${overview && overview.audit ? html`<details class="s-guest-audit"><summary>${tn("grantsRecent")}</summary>${!overview.audit.length ? html`<p class="note" id="grantsRecentNone">${tn("grantsRecentNone")}</p>`
       : html`<ul class="g-audit" id="grantsRecentList">${overview.audit.map((e, i) => html`<li key=${`${e.at}-${i}`} class="g-audit-row" data-kind=${e.kind}>
-        <span class="g-when">${new Date(e.at).toLocaleString()}</span> <strong>${e.name}</strong>
+        <span class="g-when">${dateTimeText(e.at)}</span> <strong>${e.name}</strong>
         ${e.kind === "grant" ? html`${e.added.map((n) => html` <span key=${`+${n}`} class="g-wrote g-add">+${n}</span>`)}${e.removed.map((n) => html` <span key=${`-${n}`} class="g-wrote g-del">−${n}</span>`)}${e.level ? html` <span class="g-wrote g-level-to">${tn("grantsAuditLevel", tn(e.level === "trusted" ? "grantsLevelTrusted" : "grantsLevelChat"))}</span>` : null}
           <span class="note"> · <span class="g-wrote">${tn(e.via === "confirmed" ? "grantsAuditConfirmed" : "grantsAuditDirect")}</span>${e.endedSessions ? html` · <span class="g-wrote">${tn("grantsAuditEnded", e.endedSessions)}</span>` : null}</span>`
         : html` <span class="note">${e.outcome === "sent" ? tn("grantsAuditCodeSent") : tn("grantsAuditCodeNot", auditOutcome(e.outcome))}</span>`}</li>`)}</ul>`}</details>` : null}

@@ -1,3 +1,6 @@
+import { he, emailOffered } from "./hub-email-strings.js";
+import { closedChatText } from "./hub-closed-chat-strings.js";
+import { regrantText } from "./hub-direct-regrant-strings.js";
 import { IntroNotice, introNoticeOffered } from "./hub-intro-notice.js";
 import { AgentIntroEditor, hi } from "./hub-agent-intro.js";
 import {hp,personalAgentQuestionHint} from "./hub-personal-agent-strings.js";
@@ -16,10 +19,10 @@ import { joinRequest, companyInfoRequest, CompanyJoinInfoPage, useCompanyJoinCon
 // (who, the revision shown, the directory), and a conflict reloads the list instead of guessing.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle } from "/assets/app-shell.js";
-import { lang, register, t } from "/assets/app-i18n.js";
+import { lang, onLang, register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { navigate, navStore } from "/assets/app-nav.js";
-import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
+import { Empty, ErrorState, Skeleton, SessionLoading } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { useJumpIdle } from "/assets/jump-idle.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
@@ -41,12 +44,13 @@ import "/assets/chat-strings.js";
 import { compareGroups, hubClient } from "./hub-client.js";
 import { hw, linkHubCss } from "./hub-strings.js";
 import { hc, linkHubChatCss } from "./hub-chat-strings.js";
-import { HubRoomRows, readRoomList } from "./hub-room-list.js";
+import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
 import { TextSizeButton } from "/assets/header-tools.js";
 import { HubNotifyToggle, clearHubMeId, noteHubMeId, rememberedMeId, startHubRoomNotifier } from "./hub-room-notify.js";
+import { InstallAppButton } from "/assets/app-install.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha as hApps } from "./hub-ai-apps-strings.js";
 import { hr } from "./hub-read-strings.js";
@@ -61,6 +65,7 @@ import { DropOverlay, MAX_FILES, PendingFiles, hf, pageCarriesFiles, pasteToAtta
 import { composerCaret, insertQuote, installQuoteSelection, showCaret } from "/assets/chat-quote.js";
 import { installTableSelection } from "/assets/chat-table-select.js";
 import { assetUrl } from "/assets/asset-url.js";
+import { dateTimeText } from "/assets/clock-text.js";
 register("hubAccess", {
   en: { tag: "Access needs checking", refused: "Asking was refused. Check your access before trying again.", check: "Check access", limited: "Asking was refused; the previous access information needs checking." },
   "zh-TW": { tag: "需要確認權限", refused: "提問遭到拒絕。請先重新檢查權限，再試一次。", check: "重新檢查權限", limited: "提問遭到拒絕，先前的權限資訊需要重新確認。" },
@@ -74,8 +79,8 @@ register("hubAdminTabs", {
 });
 const hat = (key) => t(`hubAdminTabs.${key}`);
 register("hubGrantStatus", {
-  en: { grantNeverSignedIn: "Hasn't signed in to Hub yet", grantADGroup: "AD group", grantTeam: "Team", grantSubjects: "People, groups and teams allowed: {0}" },
-  "zh-TW": { grantNeverSignedIn: "還沒登入過 Hub", grantADGroup: "AD 群組", grantTeam: "團隊", grantSubjects: "已允許的個人、群組與團隊：{0}" },
+  en: { grantNeverSignedIn: "Hasn't signed in to Hub yet", grantADGroup: "AD group", grantADNested: "AD group, including nested groups", grantTeam: "Team", grantSubjects: "People, groups and teams allowed: {0}" },
+  "zh-TW": { grantNeverSignedIn: "還沒登入過 Hub", grantADGroup: "AD 群組", grantADNested: "AD 群組（包含子群組）", grantTeam: "團隊", grantSubjects: "已允許的個人、群組與團隊：{0}" },
 });
 
 // These words travel with the renderer; retained dictionaries need no new exports.
@@ -90,11 +95,23 @@ register("hubSharing", {
   },
 });
 
+// M-4056: after Stop sharing (either kind of agent), the owner's kept list is past access. In-file for the same reason.
+register("hubPastAccess", {
+  en: { heading: "Could ask before sharing stopped", none: "No one can ask it now",
+    lead: "Sharing has stopped, so none of these people can ask it now. To let people ask again, share it again and allow them again." },
+  "zh-TW": { heading: "停止分享前可以提問的人", none: "現在沒有人能向它提問",
+    lead: "已經停止分享，以下的人現在都不能向它提問。如要再讓人提問，請重新分享並重新允許他們。" },
+});
+const hpa = (key) => t("hubPastAccess." + key);
+
 // #3298 S-89 (experimental): the group permissions editor and the signed-in welcome are their own LAZY modules, loaded only
 // when the Hub's session says "group-policy-v1" and this tab's client has the calls — a Hub without them never serves or loads them.
 // The one group-permissions sentence this module draws itself (shown when the lazy modules are NOT loaded: this Hub lacks them).
 // Hub UX U2 (spec 1.2): the fleet list's own words (an older cached owner dictionary has none of them).
-register("hubFleetList", { en: { revoked: "Revoked ({0})" }, "zh-TW": { revoked: "已撤銷（{0}）" } });
+register("hubFleetList", {
+  en: { revoked: "Revoked ({0})", joined: "Joined {0}", online: "Online now", lastConnected: "Last connected {0}", noConnection: "No connection recorded" },
+  "zh-TW": { revoked: "已撤銷（{0}）", joined: "加入時間：{0}", online: "目前在線", lastConnected: "上次連接：{0}", noConnection: "沒有連接紀錄" },
+});
 register("hubGroupsNote", {
   en: { unavailable: "Group permissions aren't available on this Hub yet. Update the Hub, then try again." },
   "zh-TW": { unavailable: "這個 Hub 還沒有群組權限。請更新 Hub 後再試。" },
@@ -135,9 +152,11 @@ function setSession(next) {
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
   if (!next || !was || was.login !== next.login) {
-    unreadOff?.(); unreadOff = null;
+    unreadOff?.(); unreadOff = null; unreadAt.clear(); seenAt.clear();   // M-4116: one sign-in's stamps are not the next one's
     const c = hubClient();
-    if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteUnread });
+    // M-4116: back after a drop or a refused stream, the list is read again (the unread.changed sent meanwhile is not replayed).
+    // A list read already in flight started before the drop: a fresh one follows it (as after a write), never only that one.
+    if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteLiveUnread, reconnected: () => { void refreshRoomsAfterWrite(); } });
   }
   for (const fn of sessionSubs) { try { fn(next); } catch { /* a subscriber's own failure */ } }
 }
@@ -160,11 +179,20 @@ function useSession() {
   }, []);
   return s;
 }
-const when = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const when = (ms) => dateTimeText(ms, { dateStyle: "medium", timeStyle: "short" });
 // M-2988: words added after a release; a tab holding the older hub-strings dictionary falls back to the older sentence.
 const newer = (key, args, older) => { const s = hw(key, ...args); return s === `hub.${key}` ? older() : s; };
 const errText = (r) => hw(r.code === "conflict" || r.code === "stale" ? "errConflictHub" : r.code === "not-found" ? "errNotFound"
   : r.code === "backpressure" ? "errBusyHub" : r.code === "revoked" || r.code === "denied" ? "errDenied" : r.code === "unreachable" ? "errUnreachableHub" : "errFailed");
+
+/** The entry mounts no workspace chrome until the shared session read settles. */
+export function HubWorkspace({ children }) {
+  const s = useSession();
+  const nav = useStore(navStore);
+  if (s === undefined) return html`<${SessionLoading} />`;
+  if (s === null) return html`<${HubPanel} route=${nav.route} />`;
+  return children;
+}
 
 export function HubPanel({ route }) {
   const tab = TITLES[route && route.tab] ? route.tab : "ask";
@@ -172,6 +200,13 @@ export function HubPanel({ route }) {
   const s = useSession();
   useStore(navStore);                               // ?view= changes without a new route
   const view = viewParam();
+  useEffect(() => {
+    if (!emailOffered(s) || !s.csrf) return;
+    const client = hubClient(), scope = s.csrf;
+    const sync = value => { void client.emailLanguage(scope, value); };
+    sync(lang());
+    return onLang(sync);
+  }, [s?.csrf, emailOffered(s)]);
   // The owner stylesheet holds the page column (.hub-owner, 860 px) every page with a column uses — Notices too (Argon #12).
   useEffect(() => { linkHubCss(); linkHubOwnerCss(); if (tab === "ask") linkHubChatCss(); }, [tab]);
   // Rooms desktop notifications (§12): one page-level watcher over every room this person may see. Member ids
@@ -194,7 +229,7 @@ export function HubPanel({ route }) {
     return stop;
   }, [s && s.login]);
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
-  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? view === "teams" ? ht("title") : view==="allowed-list"?hat("allowedList") : (view==="roles"||view==="groups"&&rolesOn(s,hubClient()))?hat("roles"):hc("admin") : view === "notices" ? hc("noticesTitle")
+  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? view === "teams" ? ht("title") : view==="allowed-list"?hat("allowedList") : (view==="roles"||view==="groups"&&rolesOn(s,hubClient()))?hat("roles"):hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
     : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam()) && !(tab === "admin" && (view === "groups"&&!rolesOn(s,hubClient())||view==="allowed-list"))) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
@@ -210,16 +245,21 @@ export function HubPanel({ route }) {
     <${PanelHeader} title=${pageName}/><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name=${view==="app-consent"?"AppConsentPage":"MyAiAppsPage"}
         props=${{client:hubClient(),person:s.displayName,request:new URLSearchParams(location.search).get("request")||""}}/></div></div></div>`;
+  if (s && tab === "ask" && view === "email" && emailOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub">
+    <${PanelHeader} title=${he("personal")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
+    <${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailPreferences" props=${{client:hubClient(),scope:s.csrf}} />
+    </div></div></div>`;
   // Security notices stay on their own page. The bound join branch above never renders the chat or notices page.
   if (s && tab === "ask" && view === "notices" && noticesOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-notices">
-    <${PanelHeader} title=${hc("noticesTitle")}><span class="hub-head-tools"><${HubNotifyToggle} /></span></${PanelHeader}><div data-trust="panel-content" class="panel-body hub-page-body">
+    <${PanelHeader} title=${hc("noticesTitle")}><span class="hub-head-tools"><${InstallAppButton} /><${HubNotifyToggle} /></span></${PanelHeader}><div data-trust="panel-content" class="panel-body hub-page-body">
       <div class="col hub-owner hub-notices-col"><p class="s-page-lead hub-page-lead">${roleNoticesOffered(s, hubClient()) ? roleNoticeLead() : directoryNoticesOffered(s, hubClient()) ? dn("pageLead") : hc("noticesLead")}</p>
-        ${pairingNoticesOffered(s) ? html`<${PairingNotices} admin=${!!s.admin} empty=${introNoticeOffered(s,hubClient()) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
-        ${introNoticeOffered(s,hubClient())?html`<${IntroNotice} client=${hubClient()} />`:null}${directoryNoticesOffered(s, hubClient()) ? html`<${DirectoryNotices} client=${hubClient()} />` : null}${roleNoticesOffered(s, hubClient()) ? html`<${RoleNotices} client=${hubClient()} />` : null}</div></div></div>`;
+        ${pairingNoticesOffered(s) ? html`<${PairingNotices} key=${s.csrf} admin=${!!s.admin} canReview=${s.features?.includes("pairing-notice-review-v1")} empty=${introNoticeOffered(s,hubClient()) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || s.admin && emailOffered(s) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
+        ${introNoticeOffered(s,hubClient())?html`<${IntroNotice} client=${hubClient()} />`:null}${directoryNoticesOffered(s, hubClient()) ? html`<${DirectoryNotices} client=${hubClient()} />` : null}${roleNoticesOffered(s, hubClient()) ? html`<${RoleNotices} client=${hubClient()} />` : null}
+        ${s.admin && emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailNotice" props=${{client:hubClient(),scope:s.csrf}} />` : null}</div></div></div>`;
   // M-3092: the owner's invitations (spec §8), a page of the chats like Notices.
   if (s && tab === "ask" && view === "invitations" && roomsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-invitations">
     <${PanelHeader} title=${hroom("invitationsTitle")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
-      <${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), heading: false }} /></div></div></div>`;
+      <${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), heading: false, emptyState: true }} /></div></div></div>`;
   if (s && tab === "ask" && view === "teams" && teamsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-teams">
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
@@ -290,21 +330,24 @@ function HubSignIn() {
   const submit = async (e) => {
     e.preventDefault();
     if (busy) return;
+    // Password managers can fill DOM values without a framework input event. Snapshot the real fields at submit.
+    const submittedLogin = e.currentTarget?.querySelector("#hubLogin")?.value ?? form.login;
+    const submittedPassword = e.currentTarget?.querySelector("#hubPassword")?.value ?? form.password;
     // The button is always ready (a disabled one reads as grey, "broken"): an empty field just takes the focus.
-    if (!form.login.trim() || !form.password) {
+    if (!submittedLogin.trim() || !submittedPassword) {
       const doc = typeof document !== "undefined" ? document : null;
-      doc?.getElementById(!form.login.trim() ? "hubLogin" : "hubPassword")?.focus();
+      doc?.getElementById(!submittedLogin.trim() ? "hubLogin" : "hubPassword")?.focus();
       return;
     }
     const mine = ++generation.current, requestId = company.requestId;
+    setForm({ login: submittedLogin, password: submittedPassword });
     setBusy(true); setMsg(null);
-    const r = await hubClient().signIn(form.login.trim(), form.password);
+    const r = await hubClient().signIn(submittedLogin.trim(), submittedPassword);
     if (mine !== generation.current || joinRequest() !== requestId) return;
     if (r.ok) {
-      // M-3563: the browser keeps this login as typed (the directory account), so it offers it next time — never the
-      // email address from its own saved personal info. The fields keep their values until the form goes away (a
-      // browser judges a sign-in by them).
-      rememberLogin(form.login.trim(), form.password);
+      // Keep the successful identifier as typed (account name, UPN or email), so the browser offers it next time.
+      // The fields keep their values until the form goes away; browsers judge a sign-in by them.
+      rememberLogin(submittedLogin, submittedPassword);
       if (company.requestId) {
         const joined = await approval.run(r.csrf);
         if (mine !== generation.current || joined.code === "retired") return;
@@ -314,11 +357,7 @@ function HubSignIn() {
     }
     setBusy(false);
     setForm((f) => ({ ...f, password: "" }));
-    // M-3563: a browser fills its saved email address into 帳號. Where this Hub signs in by an account that can hold no "@"
-    // (AD's sAMAccountName: the shell's data-hub-login="no-at"), say what to type instead; elsewhere ("@" may be right:
-    // userPrincipalName, mail…) the plain line.
-    const noAt = typeof document !== "undefined" && document.body?.dataset?.hubLogin === "no-at";
-    setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory") : hw(noAt && form.login.includes("@") ? "errSignInAt" : "errSignIn"));
+    setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory") : hw("errSignIn"));
   };
   return html`<main class="hub-signin-page"><section class="hub-signin hub-signin-card" aria-labelledby="hubSignInTitle">
     <div class="hub-signin-brand"><strong>${t("hubShell.brand")}</strong>${name ? html`<span>${name}</span>` : null}</div>
@@ -330,6 +369,7 @@ function HubSignIn() {
       <label for="hubLogin">${hw("login")}</label>
       <input id="hubLogin" name="username" autocomplete="username" spellcheck=${false} autocapitalize="none"
         value=${form.login} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, login: v })); }} />
+      ${typeof document !== "undefined" && document.body?.dataset?.hubLogin === "email-or-account" ? html`<p class="note">${hw("loginEmailHint")}</p>` : null}
       <label for="hubPassword">${hw("password")}</label>
       <input id="hubPassword" name="password" type="password" autocomplete="current-password"
         value=${form.password} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, password: v })); }} />
@@ -341,6 +381,11 @@ function HubSignIn() {
   </section></main>`;
 }
 
+function directChatChoices(catalog) {
+  const granted = Array.isArray(catalog?.askable) ? catalog.askable : [];
+  const own = (Array.isArray(catalog?.mine) ? catalog.mine : []).filter(e => e.canAskAsOwner && !granted.some(row => row.exposure.id === e.id));
+  return [...granted, ...own.map(exposure => ({ exposure, ownerName: hc("you") }))];
+}
 /**
  * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新對話
  * starts it (their grant for that agent, from the catalog). Resolves to whether it opened; says why not when it did not.
@@ -351,11 +396,11 @@ export async function openDirectChat(member, rooms = []) {
   const have = rooms.find((r) => r && r.kind === "direct" && !r.archived && (r.agent || r.legacy || {}).exposureId === id);
   if (have) { navigate(roomPath(have.id)); return true; }
   const cat = await hubClient().catalog().catch(() => null);
-  const it = cat && Array.isArray(cat.askable) ? cat.askable.find((x) => x && x.exposure && x.exposure.id === id && x.grant) : null;
+  const it = directChatChoices(cat).find(x => x.exposure.id === id);
   if (!it) { toast(hw("errNotFound"), false); return false; }
-  const r = await hubClient().openRoom(it.exposure.id, it.grant.id);
+  const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
   if (!r.ok) { toast(errText(r), false); return false; }
-  await refreshRooms(); navigate(roomPath(r.room.id));
+  await refreshRoomsAfterWrite(); navigate(roomPath(r.room.id));
   return true;
 }
 
@@ -372,17 +417,25 @@ export function rememberLogin(login, password) {
 }
 
 /** Load a list from the client; `reload` reads it again. null while loading, { error } on failure. */
-export function useRead(read) {
+export function useRead(read, pollMs = 0) {
   const [data, setData] = useState(null);
-  const live = useRef(true), latest = useRef(0);
+  const live = useRef(true), latest = useRef(0), pending = useRef(false);
   // M-3567 (Prism): only the newest read may answer. A return reads again while the first read can still be on its way; that
   // older answer, success or failure, landing last must not undo the fresh one (a grant given while away would vanish).
   const reload = () => {
     const n = ++latest.current, current = () => live.current && n === latest.current;
     const failed = (error) => { if (current()) setData((old) => ({ ...old, error })); };
-    return read().then((r) => { if (current()) { if (r.ok) setData(r); else failed(errText(r)); } }, () => failed(hw("errFailed")));
+    pending.current = true;
+    return read().then((r) => { if (current()) { if (r.ok) setData(r); else failed(errText(r)); } }, () => failed(hw("errFailed"))).finally(() => { if (current()) pending.current = false; });
   };
-  useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, []);
+  useEffect(() => {
+    live.current = true;
+    reload();
+    const timer = pollMs && setInterval(() => {
+      if (!document.hidden && !pending.current) void reload();
+    }, pollMs);
+    return () => { live.current = false; if (timer) clearInterval(timer); };
+  }, [pollMs]);
   return [data, reload];
 }
 
@@ -394,21 +447,95 @@ export function useRead(read) {
 /** The person's open rooms, as the list shows them: { loaded, rooms, error }; read on demand and every ROOMS_MS. */
 export const ROOMS_MS = 30_000;
 export function refreshRooms() {
+  const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
   // same shape (kind "direct", `limited`, the old item under `legacy`: hub-client.js legacyRoom()).
   return roomsReading ??= readRoomList(hubClient()).then((r) => {
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     if (!r.ok && (r.code === "denied" || r.code === "revoked") && groupPolicyOn(session, hubClient())) roomsStore.set({ loaded: true, rooms: [], error: null, denied: true });
-    else roomsStore.set(r.ok ? { loaded: true, rooms: r.rooms || [], me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
+    else roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
   }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed") })).finally(() => { roomsReading = null; });
 }
-/** One room's unread from the stream, into the list as it is (a room the list does not hold yet waits for the next read). */
-function noteUnread(d) {
-  const n = Number(d.unread), s = roomsStore.get();
-  if (!Number.isSafeInteger(n) || n < 0 || !s.rooms.some((r) => r.id === d.roomId && r.unread !== n)) return;
-  // Read through (0): its @ mark goes too; the next list read has the Hub's own answer for both.
-  roomsStore.set({ ...s, rooms: s.rooms.map((r) => (r.id === d.roomId ? { ...r, unread: n, ...(n === 0 ? { mentioned: false } : {}) } : r)) });
+async function refreshRoomsAfterWrite() {
+  if (roomsReading) await roomsReading;
+  await refreshRooms();
+}
+async function removeChat(room) {
+  const result = await hubClient().updateRoom(room.id, room.assistant ? { assistantChatHidden: true } : { hideChatGrant: room.grantId });
+  if (!result.ok) { toast(errText(result), false); return; }
+  await refreshRoomsAfterWrite();
+  if (roomParam() === room.id) navigate("/ui/hub");
+}
+// M-4116: what this page learned about a room's unread after a list read started is newer than that read's answer. Each
+// change is stamped with a counter (not a clock) in `unreadAt`, and every source of the Hub's own count in `seenAt`: a
+// stream count when it arrives, a list read at its START (it may carry anything the Hub had from then on). A list read
+// keeps the page's own value for a room changed after it started. A confirmed read clears a row only when the Hub said
+// nothing newer about that room after the read was SENT (a stream count, or a list read started after it): a newer
+// positive count stands. The read's zero is stamped at its sending, so a list read started after it still wins.
+let unreadTick = 0;
+/** Who this page is signed in as: the login and the sign-in's CSRF token (a re-read session keeps both; signing out and in
+ *  again, even as the same person, is a new sign-in), or null. */
+const signedInAs = () => (session && session.login ? `${session.login}\n${session.csrf || ""}` : null);
+const unreadAt = new Map(), seenAt = new Map();
+function keepNewer(rooms, since) {
+  const held = new Map((roomsStore.get().rooms || []).map((r) => [r.id, r]));
+  return rooms.map((r) => {
+    const now = r && unreadAt.get(r.id) > since ? held.get(r.id) : null;
+    if (now) return { ...r, unread: now.unread, mentioned: now.mentioned === true };
+    if (r && typeof r.id === "string" && !(seenAt.get(r.id) > since)) seenAt.set(r.id, since);
+    return r;
+  });
+}
+/**
+ * A read of `roomId` is being sent (an open room's, or Mark as read): → `done()` to call once the Hub confirms it, which
+ * clears the row's unread and @ mark at once — unless this page is no longer the same sign-in, or the Hub said something
+ * about the room after the read was sent. That report may be newer than the read (a message after it) or older (a list read
+ * the Hub answered before it committed the read): the page cannot tell, so the list is read again now that the read is in.
+ */
+export function beginRoomRead(roomId) {
+  const since = ++unreadTick, who = signedInAs();
+  return () => {
+    if (typeof roomId !== "string" || !roomId || !who || signedInAs() !== who) return;
+    if (seenAt.get(roomId) > since) { void refreshRoomsAfterWrite(); return; }
+    setUnread(roomId, 0, since);
+  };
+}
+/**
+ * M-4116: Mark as read / Mark all as read — each room read through its newest message on the Hub (POST /rooms/:id/read with
+ * no upTo: the same read cursor an open room moves, so every device and M-4115's pending emails follow), four at a time.
+ * The click belongs to the sign-in it was made in: a later batch is not sent, and an answer not applied, after another
+ * sign-in (or a sign-out) on this page. Each room's badge goes as the Hub confirms it; a failure is said once, with how many.
+ */
+async function markRoomsRead(rooms) {
+  const c = hubClient(), who = signedInAs();
+  if (!who || typeof c?.markRoomRead !== "function") return;
+  const ids = (rooms || []).filter(unreadRow).map((r) => r.id);
+  let failed = 0;
+  for (let i = 0; i < ids.length && signedInAs() === who; i += 4) {
+    await Promise.all(ids.slice(i, i + 4).map(async (id) => {
+      const done = beginRoomRead(id);
+      const r = await c.markRoomRead(id).catch(() => null);
+      if (r?.ok) done(); else failed++;
+    }));
+  }
+  if (failed && signedInAs() === who) toast(ids.length === 1 ? hroom("markReadFailed") : hroom("markAllReadFailed", String(failed)), false);
+}
+/** One room's unread from the stream: the Hub's count when it was sent, newer than any list read already in flight. */
+function noteLiveUnread(d) {
+  const n = Number(d?.unread);
+  if (!Number.isSafeInteger(n) || n < 0 || typeof d.roomId !== "string") return;
+  const at = ++unreadTick;
+  seenAt.set(d.roomId, at);
+  setUnread(d.roomId, n, at);
+}
+/** A room's unread into the list as it is (a room the list does not hold yet waits for the next read). Read through (0): its
+ *  @ mark goes too — also on a row whose count was already 0 (an @ alone). */
+function setUnread(roomId, n, at) {
+  unreadAt.set(roomId, Math.max(unreadAt.get(roomId) || 0, at));
+  const s = roomsStore.get();
+  if (!s.rooms.some((r) => r.id === roomId && (r.unread !== n || (n === 0 && r.mentioned)))) return;
+  roomsStore.set({ ...s, rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, unread: n, ...(n === 0 ? { mentioned: false } : {}) } : r)) });
 }
 /** M-3567: the gap between a page left and a page back (another tab, another window) is when a grant or a new room lands. */
 export const RETURN_MIN_MS = 5_000;
@@ -459,12 +586,13 @@ export const NOTICES_PATH = "/ui/hub?view=notices";
 export const INVITATIONS_PATH = "/ui/hub?view=invitations";
 export const MY_TEAMS_PATH = "/ui/hub?view=teams";
 const pairingNoticesOffered = (s) => !!s && Array.isArray(s.features) && s.features.includes("quick-pairing-v1") && !!hubClient().quickPairingV1;
-const noticesOffered = s => introNoticeOffered(s,hubClient()) || pairingNoticesOffered(s) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient());
+const noticesOffered = s => introNoticeOffered(s,hubClient()) || pairingNoticesOffered(s) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || !!s?.admin && emailOffered(s);
 const initial = (name) => (String(name || "?").trim()[0] || "?").toUpperCase();
 const AV_TONES = 6;
 const tone = (name) => { let h = 0; for (const c of String(name || "")) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % AV_TONES; };
 function Avatar({ name, size = "" }) { return html`<span class=${`hub-av t${tone(name)} ${size}`} aria-hidden="true">${initial(name)}</span>`; }
-const dateOnly = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+// M-4069: a zh-TW page shows a zh-TW date (2026年12月9日), whatever the browser's own language; en keeps the browser's.
+const dateOnly = (ms) => new Date(ms).toLocaleDateString(lang() === "zh-TW" ? "zh-TW" : undefined, { year: "numeric", month: "long", day: "numeric" });
 function daysLeft(ms) {
   const d = Math.ceil((ms - Date.now()) / 86_400_000);
   return d <= 0 ? hc("endsToday") : d === 1 ? hc("dayLeft") : hc("daysLeft", d);
@@ -479,7 +607,8 @@ export function HubNav({ onPick } = {}) {
   useEffect(() => { linkHubChatCss(); }, []);
   if (!s) return null;
   const current = roomParam();
-  const shown = rs.rooms.filter((r) => !q.trim() || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(q.trim().toLowerCase())));
+  const listedRooms = rs.rooms.filter(r => !r.hiddenFromList);
+  const shown = listedRooms.filter((r) => !q.trim() || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(q.trim().toLowerCase())));
   const pick = (e, r) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(roomPath(r.id)); };
   return html`<div class="hub-nav">
     <button type="button" class="btn hub-new" onClick=${() => { if (onPick) onPick(); navigate(NEW_CHAT_PATH); }}><${Icon} name="plus" size=${16} />${hc("newChat")}</button>
@@ -488,9 +617,9 @@ export function HubNav({ onPick } = {}) {
     <div class="hub-sec">${hc("chats")}</div>
     ${rs.error ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : null}
     ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
-    ${rs.loaded && !rs.error && !rs.denied && !rs.rooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
-    ${rs.rooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
-    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
+    ${rs.loaded && !rs.error && !rs.denied && !listedRooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
+    ${listedRooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
+    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
   </div>`;
 }
 
@@ -564,24 +693,25 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
   const current = roomParam();
   const star = useRoomStar(rs.rooms, useSession()?.login);   // S-145: favourites, as the Fleet sidebar's
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
-  const shown = rs.rooms.filter((r) => !q.trim() || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(q.trim().toLowerCase())));
+  const listedRooms = rs.rooms.filter(r => !r.hiddenFromList);
+  const shown = listedRooms.filter((r) => !q.trim() || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(q.trim().toLowerCase())));
   const always = home;                                // the phone's home list: its filter is always there (when there's a list to filter)
   return html`<div class="view-roster inst-nav hub-side-rooms"><div data-trust="navigation" class="side-section">
       ${onNew ? html`<button type="button" class="side-row side-new" onClick=${onNew}><${Icon} name="plus" /><span class="grow">${hc("newChat")}</span></button>` : null}
       ${/* Lumen (spec §2): on the phone's list too, beside New chat — not only in the drawer. */ ""}
       ${onNewRoom ? html`<button type="button" class="side-row side-new hub-new-room" onClick=${onNewRoom}><${Icon} name="room" /><span class="grow">${hroom("newRoomTitle")}</span></button>` : null}
-      ${!rs.rooms.length ? html`<div class="inst-head"><h2 class="side-label">${hc("chats")}</h2></div>` : null}
+      ${!listedRooms.length ? html`<div class="inst-head"><h2 class="side-label">${hc("chats")}</h2></div>` : null}
       ${/* M-3127 C (web-claude): on a Hub with rooms the sidebar's filter is the Fleet's, at its foot, always there (below). */ ""}
-      ${!foot && (filtering || q || (always && rs.rooms.length)) ? html`<label class="hub-side-filter"><${Icon} name="search" size=${14} /><input ref=${filterRef} type="search" placeholder=${hc("search")} aria-label=${hc("search")} value=${q}
+      ${!foot && (filtering || q || (always && listedRooms.length)) ? html`<label class="hub-side-filter"><${Icon} name="search" size=${14} /><input ref=${filterRef} type="search" placeholder=${hc("search")} aria-label=${hc("search")} value=${q}
         onInput=${(e) => setQ(e.target.value)} onKeyDown=${(e) => { if (e.key === "Escape") { setQ(""); setFiltering(false); } }} /></label>` : null}
       ${rs.error ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : null}
       ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
-      ${rs.loaded && !rs.error && !rs.denied && !rs.rooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
-      ${rs.rooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
-      <${HubRoomRows} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
+      ${rs.loaded && !rs.error && !rs.denied && !listedRooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
+      ${listedRooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
+      <${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
     </div>
     ${/* The Fleet sidebar's filter box (instance-nav.js .v-filter): a name or an owner; Esc or ✕ clears it. Ctrl K is the search. */ ""}
-    ${foot && rs.rooms.length ? html`<div class="v-filter hub-side-foot-filter">
+    ${foot && listedRooms.length ? html`<div class="v-filter hub-side-foot-filter">
       <label class="v-filter-box"><${Icon} name="search" size=${14} /><span class="sr-only">${hroom("filterPh")}</span>
         <input ref=${filterRef} type="text" autocomplete="off" spellcheck=${false} placeholder=${hroom("filterPh")} value=${q}
           onInput=${(e) => setQ(e.target.value)} onKeyDown=${(e) => { if (e.key === "Escape" && q) { e.preventDefault(); e.stopPropagation(); setQ(""); } }} />
@@ -618,6 +748,7 @@ export function HubFoot() {
   // Sign out. My shared agents and Administration are the sidebar's own rows, not repeated here (Argon #10).
   const items = [
     { key: "who", label: s.login && s.login !== s.displayName ? `${s.displayName} (${s.login})` : s.displayName, icon: "user", disabled: true },
+    ...(emailOffered(s) ? [{ key: "email", label: he("personal"), icon: "settings", onSelect: () => navigate("/ui/hub?view=email") }] : []),
     { key: "out", label: hc("signOut"), icon: "back", onSelect: out, disabled: busy },
   ];
   return html`${prefs}<div class="session hub-session-row"><${Menu} items=${items} label=${hc("signedIn")} cls="hub-session-menu" triggerClass="side-row"
@@ -634,7 +765,7 @@ const NEW_CHAT_PATH = "/ui/hub?view=new";
 const openedIn = new WeakSet();
 const thisWindow = () => (typeof window !== "undefined" ? window : globalThis);
 const autoOpened = () => openedIn.has(thisWindow());
-const recentRoom = (rooms) => rooms.filter((r) => !r.archived && (!r.assistant || !!r.lastText))
+const recentRoom = (rooms) => rooms.filter((r) => !r.hiddenFromList && !r.archived && r.legacy?.state !== "closed" && (!r.assistant || !!r.lastText))
   .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))[0] || null;
 
 /**
@@ -661,19 +792,20 @@ function HubChats() {
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
   if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${id} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()}
     rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
-    onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()}
+    onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
   if (id && room) return html`<${HubRoomView} key=${id} room=${room} />`;
   if (id) return html`<${HubRoomLoading} error=${rs.error} />`;
   if (opening && (!rs.loaded || recentRoom(rs.rooms))) return html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><div class="hub-home-pick center"><${Skeleton} variant="rows" lines=${4} /></div></div>`;
   // On a phone the launcher takes the page on 新對話 and when there is nothing to list; otherwise the list does.
-  const alone = launch || (rs.loaded && !rs.error && !rs.rooms.length);
-  return html`<${PanelHeader} title=${launch ? hc("newChat") : hc("chats")} />
+  const emptyList = rs.rooms.every(r => r.hiddenFromList);
+  const alone = launch || (rs.loaded && !rs.error && emptyList);
+  return html`<${PanelHeader} title=${launch ? hc("newChat") : hc("chats")}><span class="hub-head-tools"><${InstallAppButton} /></span></${PanelHeader}>
   ${/* M-3137 (versions spec §2.3): the signed-in person whose own Fleet is behind is told here, once per sign-in. */ ""}
   <${OlderFleetBanner} client=${hubClient()} signIn=${s?.csrf || ""} />
   <div class=${`hub-home${alone ? " is-launch" : ""}`}>
     <div class="hub-home-list"><${HubHomeList} /></div>
-    <div class="hub-home-pick hub-home-launch">${rs.error && !rs.rooms.length ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : html`<${ChatLauncher} />`}</div>
+    <div class="hub-home-pick hub-home-launch">${rs.error && emptyList ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : html`<${ChatLauncher} />`}</div>
   </div>`;
 }
 
@@ -683,9 +815,45 @@ function HubChats() {
  * room's members); a row opens (or reopens) its chat or room. With no agent shared directly, a compact card says the next step.
  * On a Hub with group permissions the welcome's frame adds its notes and the Fleet status line (hub-welcome.js).
  */
+/** M-4052 (Prism on #4687): "View my rooms" goes to the room list — a phone's own page, but on a wide screen the home route
+ *  is this launcher again and the list is the sidebar's. So after the route settles, focus my newest room's row where the
+ *  person can see it: the phone's home list first, else the sidebar (a closed drawer is hidden, not gone: visibility counts;
+ *  a drawer is opened, and a sidebar filter that hides the room is cleared), so the action always lands on a room. */
+export function focusMyRooms(roomId, tries = 8) {
+  if (!roomId) return;
+  const shown = (el) => {
+    if (!el) return false;
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
+    if (typeof el.getClientRects === "function" && !el.getClientRects().length) return false;
+    return typeof getComputedStyle !== "function" || getComputedStyle(el).visibility !== "hidden";
+  };
+  const rowIn = (scope) => [...document.querySelectorAll(`${scope} .hub-rooms > [data-room] > a`)]
+    .find((a) => a.parentElement.getAttribute("data-room") === roomId && shown(a));
+  let opened = false, cleared = false;   // each once; the sidebar may only draw after the drawer opens, so clearing is retried
+  const step = (left) => setTimeout(() => {
+    const row = rowIn(".hub-home-list") || rowIn(".hub-side-rooms");
+    if (row) {
+      row.classList?.add("hub-landed");   // seen, not only focused (no :focus-visible after a pointer click)
+      row.addEventListener?.("blur", () => row.classList?.remove("hub-landed"), { once: true });
+      row.focus({ focusVisible: true }); row.scrollIntoView?.({ block: "nearest" }); return;
+    }
+    const open = document.getElementById("sbOpen");
+    const homeList = [...document.querySelectorAll(".hub-home-list .hub-rooms > [data-room] > a")].some(shown);
+    if (!opened && !homeList && shown(open) && open.tagName === "BUTTON") { opened = true; open.click(); }   // no list on the page: open the drawer
+    if (!cleared) {
+      // The sidebar's filter (its own Clear button), or the older list's search box.
+      const clear = [...document.querySelectorAll(".v-filter-box .v-filter-clear")].find(shown);
+      const filter = [...document.querySelectorAll(".hub-search input")].find((x) => x.value && shown(x));
+      if (clear) { cleared = true; clear.click(); }
+      if (filter) { cleared = true; filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
+    }
+    if (left > 0) step(left - 1);
+  }, 40);
+  step(tries);
+}
 function ChatLauncher() {
   const s = useSession(), rs = useRooms();
-  const [cat, reloadCat] = useRead(() => hubClient().catalog());
+  const [cat, reloadCat] = useRead(() => hubClient().catalog(), ROOMS_MS);
   // M-3567: a grant given while the page was away (a Team's, a person's) is listed on return, with no reload.
   useOnReturn(() => reloadCat());
   const [inRooms, setInRooms] = useState([]);
@@ -700,26 +868,43 @@ function ChatLauncher() {
       .then((all) => { if (live) setInRooms(all.flat()); });
     return () => { live = false; };
   }, [groupKey]);
-  const askable = cat && Array.isArray(cat.askable) ? cat.askable : [];
+  const removedEmpty = rs.loaded && (rs.hasRemovedChat || rs.rooms.some(r => r.hiddenFromList))
+    && rs.rooms.every(r => r.hiddenFromList);
+  const askable = directChatChoices(cat);
+  const emptyCatalog = cat && !cat.error && !askable.length;
   const open = async (it) => {
     if (busy) return;
     setBusy(true); setMsg(null);
-    const r = await hubClient().openRoom(it.exposure.id, it.grant.id);
+    const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
     setBusy(false);
     if (!r.ok) { setMsg(errText(r)); return; }
-    await refreshRooms(); navigate(roomPath(r.room.id));
+    await refreshRoomsAfterWrite(); navigate(roomPath(r.room.id));
   };
   const chats = rs.rooms.filter((r) => r.kind !== "group" && !r.archived);
   const shownIn = new Set(chats.map((r) => (r.legacy || r.agent || {}).exposureId).filter(Boolean));
   const rows = [
     ...chats.map((r) => ({ key: r.id, name: r.assistant ? hroom("hubAssistant") : r.name, sub: r.assistant ? hi("assistant") : [r.agent?.intro,r.agent?.owner?.name ? hc("launchOwner", r.agent.owner.name) : ""].filter(Boolean).join(" · "),
-      href: roomPath(r.id), online: r.assistant ? (r.presence || "idle") !== "unavailable" : r.agent?.presence === "online" })),
-    ...askable.filter((it) => !shownIn.has(it.exposure.id)).map((it) => ({ key: it.grant.id, name: it.exposure.displayName, sub: [it.exposure.intro,it.exposure.answerOnly ? hp("answerOnlyAsker") : hc("launchOwner", it.ownerName || "—")].filter(Boolean).join(" · "), ask: it })),
+      href: roomPath(r.id), hiddenAssistant: r.assistant && r.hiddenFromList, online: r.assistant ? (r.presence || "idle") !== "unavailable" : r.agent?.presence === "online" })),
+    ...askable.filter((it) => !shownIn.has(it.exposure.id)).map((it) => ({ key: it.exposure.id, name: it.exposure.displayName, sub: [it.exposure.intro,it.exposure.answerOnly ? hp("answerOnlyAsker") : hc("launchOwner", it.ownerName || "—")].filter(Boolean).join(" · "), ask: it })),
     ...inRooms,
   ];
   const needle = q.trim().toLowerCase();
   const shown = rows.filter((r) => !needle || `${r.name} ${r.sub}`.toLowerCase().includes(needle));
-  const go = (e, r) => { if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
+  const go = async (e, r) => {
+    if (r.hiddenAssistant) {
+      e.preventDefault();
+      const result = await hubClient().updateRoom(r.key, { assistantChatHidden: false });
+      if (!result.ok) { setMsg(errText(result)); return; }
+      await refreshRoomsAfterWrite(); navigate(r.href); return;
+    }
+    if (r.ask) { e.preventDefault(); void open(r.ask); return; } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r.href); };
+  const roomActions = html`${groups.length ? html`<a class="btn btn-primary hub-launch-pill" data-launch="my-rooms" href="/ui/hub" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); focusMyRooms(groups[0]?.id); }}><${Icon} name="room" size=${16} />${hc("launchMyRooms")}</a>` : null}
+    ${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class=${`btn${groups.length ? "" : " btn-primary"} hub-launch-pill`} onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}`;
+  const emptyState = removedEmpty || emptyCatalog ? html`<section class="hub-launch-empty" data-launch=${removedEmpty ? "removed" : "none-shared"}>
+      ${removedEmpty ? html`<p>${closedChatText("removed")}</p>` : html`<strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
+        <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>`}
+      <div class="hub-launch-actions">${roomActions}
+        <a class="btn btn-ghost hub-launch-pill hub-launch-share" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null;
   const list = html`<h2 class="hub-launch-title">${hc("launchTitle")}</h2>
     ${rows.length > 8 ? html`<label class="field hub-launch-filter"><span class="sr-only">${hc("launchFilter")}</span><input type="search" placeholder=${hc("launchFilter")} value=${q} onInput=${(e) => setQ(e.target.value)} /></label>` : null}
     ${!cat || !rs.loaded ? html`<${Skeleton} variant="rows" lines=${3} />` : html`<div class="hub-launch-rows" role="list">${shown.map((r) => html`<a key=${r.key} role="listitem" class="hub-launch-row"
@@ -728,15 +913,14 @@ function ChatLauncher() {
         <span class="hub-launch-text"><strong>${r.name}</strong><small>${r.sub}</small></span><span class="hub-launch-go" aria-hidden="true">${hc("launchGo")}</span></a>`)}</div>
       ${rows.length && !shown.length ? html`<p class="note">${hc("launchNoMatch")}</p>` : null}`}
     ${cat && cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reloadCat} />` : null}
-    ${cat && !cat.error && !askable.length ? html`<section class="hub-launch-empty" data-launch="none-shared"><strong><${Icon} name="chat" size=${18} />${hc("launchNone")}</strong>
-      <p>${hc("launchNoneHint")}</p>
-      <div class="hub-launch-actions">${roomsLive() && rs.me?.canCreateRooms ? html`<button type="button" class="btn btn-primary hub-launch-pill" onClick=${() => setNewRoom(true)}><${Icon} name="room" size=${16} />${hc("launchNewRoom")}</button>` : null}
-        <a class="btn hub-launch-pill" href="/ui/hub/exposures" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub/exposures"); }}><${Icon} name="globe" size=${16} />${hc("launchShare")}</a></div></section>` : null}
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
       onClose: () => setNewRoom(false), onOpenRoom: (rid) => { setNewRoom(false); void refreshRooms(); navigate(roomPath(rid)); } }} />` : null}`;
+  const standaloneRoomActions = groups.length || (roomsLive() && rs.me?.canCreateRooms)
+    ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
+  const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children: list }} />` : list}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";
@@ -762,15 +946,23 @@ function HubRoomLoading({ error } = {}) {
 }
 /** The thread's words are the fleet chat's; its delivery marks say the Hub's stages. */
 const threadT = (key, ...a) => (key.startsWith("chat.tick_") ? hc(key.slice(5), ...a) : t(key, ...a));
-const REASONS = { expired: "reason_expired", revoked: "reason_revoked", frozen: "reason_frozen", withdrawn: "reason_withdrawn" };
-const reasonText = (code, stage) => (stage === "uncertain" ? hc("uncertain") : hc("notAnswered", hc(REASONS[code] || "reason_unknown")));
+const REASONS = { "share-needs-reshare": "reason_reshare", expired: "reason_expired", revoked: "reason_revoked", frozen: "reason_frozen", withdrawn: "reason_withdrawn" };
+export function reasonText(code, stage, agent) {
+  if (code === "sharing-policy-wait") return hroom("policyWaiting");
+  if (code === "sharing-owner-decision") return hroom("ownerDecisionWaiting");
+  if (code === "sharing-policy-expired") return hroom("policyExpired");
+  if (code === "direct-reopened") return regrantText("reopened");
+  if (code === "access-ended") return regrantText("ended");
+  if (code === "finished-without-answer") return hc("finishedNoReply", agent || "");
+  return stage === "uncertain" ? hc("uncertain") : hc("notAnswered", hc(REASONS[code] || "reason_unknown"));
+}
 async function copyText(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
 
 /** One room: its header, the thread, what blocks asking, the working line and the composer; the panel beside it. */
 function HubRoomView({ room: given }) {
   const s = useSession();
   const wide = useWide();
-  const store = useMemo(() => createHubChatStore(given, { me: (s && s.displayName) || "", reason: reasonText }), [given.id]);
+  const store = useMemo(() => createHubChatStore(given, { me: (s && s.displayName) || "", reason: reasonText, progress: agent=>hc("deliveredNextTurn",agent) }), [given.id]);
   useEffect(() => () => store.stop(), [store]);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -891,7 +1083,7 @@ function HubRoomView({ room: given }) {
       </header>
       <${HubThread} store=${store} name=${name} panelKey=${panelKey} threadRef=${threadRef} extra=${askExtra} />
       <div class="dock hub-dock" data-trust="composer"><div class="dock-col">
-        ${closed ? html`<p class="hub-banner danger" role="status">${hc("closed")}</p>` : null}
+        ${closed ? html`<p class="hub-banner danger" role="status">${closedChatText("closed")}</p>` : null}
         ${frozen ? html`<p class="hub-banner warn" role="status">${paused ? t("hubSharing.pausedChat", name) : hc("frozen", name)}</p>` : null}
         ${!closed ? html`<${QuotaBanner} room=${room} />` : null}
         ${denied && !closed ? html`<div class="hub-banner warn" role="status">${ha("refused")}<div class="n-actions"><button type="button" class="btn btn-sm" onClick=${() => store.refresh()}>${ha("check")}</button></div></div>` : null}
@@ -978,7 +1170,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     const ex = extra || {};
     const offActions = installMessageActions(list, {
       t: threadT, messageOf: thread.messageOf, rove: thread.rove, copyText, notice: (text, ok = true) => toast(text, ok),
-      canReply: () => (typeof ex.canReply === "function" ? ex.canReply() !== false : false) && typeof ex.startReply === "function",
+      canReply: (x) => (typeof ex.canReply === "function" ? ex.canReply(x) !== false : false) && typeof ex.startReply === "function",
       reply: (x) => ex.startReply?.(x),
       // React opens the thread's picker for that message (extra.react is the thread's own add/remove call, with an emoji).
       ...(typeof ex.react === "function" ? { react: (x) => thread.pickReaction?.(msgKey(x)), canReact: (x) => !!x.roomMessage && ex.canReact?.(x) !== false, reactLabel: ex.reactLabel } : {}),
@@ -1062,6 +1254,16 @@ function HubRoomInfo({ room, closed = false, denied = false }) {
 // ── My shared agents and Administration (#3226 C): Settings' page layout (PageHead, .s-section-layout cards, .s-row
 // rows), a destructive step behind a row's menu and a confirmation ──
 const DAYS_LEFT = (ms) => daysLeft(ms);
+/**
+ * M-4069: "until <date> (<n days left>)" with its bracket group on one line: a narrow row breaks before 「（還有 7 天）」,
+ * never inside it.
+ */
+function untilLeft(ms) {
+  const mark = "\u0001";
+  const [head, tail = ""] = ho("untilLeft", dateOnly(ms), mark).split(mark);
+  const open = /[(（]$/.test(head) ? head.slice(-1) : "";
+  return html`${open ? head.slice(0, -1) : head}<span class="hub-nowrap">${open}${DAYS_LEFT(ms)}${tail}</span>`;
+}
 const stateTag = (state, personal = false) => state === "published" ? html`<span class="tag ok">${personal ? hp("publicationSaved") : ho("stateShared")}</span>`
   : state === "paused" ? html`<span class="tag warn">${t("hubSharing.paused")}</span>`
   : state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>` : html`<span class="tag">${ho("stateWithdrawn")}</span>`;
@@ -1163,23 +1365,27 @@ function HubAgentPage({ x, act, msg }) {
     await act(() => hubClient().freeze(x.id, x.revision));
   };
   const grants = x.grants || [], shared = x.state === "published";
+  // M-4056: after Stop sharing no one can ask: the kept list is who could ask before, and no summary claims current
+  // access (rooms included). A pause keeps all of it current.
+  const stopped = !shared && x.state !== "paused", past = stopped && grants.length > 0;
   const stageWord = (s) => (s === "answered" ? html`<span class="tag ok">${ho("stageAnswered")}</span>`
     : ["queued", "delivered", "consumed"].includes(s) ? html`<span class="tag warn">${ho("stageWaiting")}</span>` : html`<span class="tag danger">${ho("stageNot")}</span>`);
   const acts = activity && activity.activity ? activity.activity : [];
   return html`<div class="col hub-owner">
     <a class="hub-crumb" href="/ui/hub/exposures"><${Icon} name="back" size=${14} />${ho("backToMine")}</a>
-    <${PageHead} title=${x.displayName} scope=${stateTag(x.state, x.kind === "personal")} lead=${!grants.length && roomCount > 0
+    <${PageHead} title=${x.displayName} scope=${stateTag(x.state, x.kind === "personal")} lead=${stopped ? hpa("none") : !grants.length && roomCount > 0
       ? `${hroom("agentNoOneToOne")} · ${roomCount === 1 ? hroom("inRoomsOne") : hroom("inRoomsMany", String(roomCount))}` : grantSummary(grants)} />
     <div class="s-section-layout">
       ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
       ${session?.features?.includes("agent-intros-v1") && client.agentIntrosV1 ? html`<${AgentIntroEditor} exposure=${x} client=${client} onSaved=${()=>act(async()=>({ok:true}))} />` : null}
-      <section class="card"><div class="hub-card-head"><h3>${ho("whoMayAsk")}</h3>${shared ? html`<button type="button" class="btn btn-sm" onClick=${() => setAllowing(true)}><${Icon} name="plus" size=${14} />${ho("allow")}</button>` : null}</div>
+      <section class=${`card${past ? " hub-past-access" : ""}`}><div class="hub-card-head"><h3>${past ? hpa("heading") : ho("whoMayAsk")}</h3>${shared ? html`<button type="button" class="btn btn-sm" onClick=${() => setAllowing(true)}><${Icon} name="plus" size=${14} />${ho("allow")}</button>` : null}</div>
+        ${past ? html`<p class="note">${hpa("lead")}</p>` : null}
         ${grants.length ? html`<div class="hub-rows">${grants.map((g) => html`<div key=${g.id} class="s-row hub-row">
           <${Avatar} name=${g.subjectName || g.subjectLogin} size="sm" />
-          <span class="hub-row-text"><strong>${g.subjectName || g.subjectLogin}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code> · ` : null}${ho("untilLeft", dateOnly(g.expiresAt), DAYS_LEFT(g.expiresAt))}</small>${g.subject?.kind === "group" ? html`<small class="tag">${t("hubGrantStatus.grantADGroup")}</small>` : g.subject?.kind === "team" ? html`<small class="tag">${t("hubGrantStatus.grantTeam")}</small>` : g.subjectSignedIn === false ? html`<small class="tag warn">${t("hubGrantStatus.grantNeverSignedIn")}</small>` : null}</span>
-          <${Menu} label=${ho("rowMenu", g.subjectName || g.subjectLogin)} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(g) }]} />
-        </div>`)}</div>` : html`<p class="note">${roomCount > 0 ? hroom("agentNoOneToOne") : hw("noGrants")}</p>`}
-        ${roomCount > 0 ? html`<p class="note hub-rooms-can-ask">${hroom("roomsCanAskIt")}</p>` : null}
+          <span class="hub-row-text"><strong>${g.subjectName || g.subjectLogin}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code>${past ? "" : " · "}` : null}${past ? null : untilLeft(g.expiresAt)}</small>${g.subject?.kind === "group" ? html`<small class="tag">${t(g.subject.includeNested ? "hubGrantStatus.grantADNested" : "hubGrantStatus.grantADGroup")}</small>` : g.subject?.kind === "team" ? html`<small class="tag">${t("hubGrantStatus.grantTeam")}</small>` : g.subjectSignedIn === false ? html`<small class="tag warn">${t("hubGrantStatus.grantNeverSignedIn")}</small>` : null}</span>
+          ${past ? null : html`<${Menu} label=${ho("rowMenu", g.subjectName || g.subjectLogin)} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(g) }]} />`}
+        </div>`)}</div>` : html`<p class="note">${stopped ? hpa("none") : roomCount > 0 ? hroom("agentNoOneToOne") : hw("noGrants")}</p>`}
+        ${roomCount > 0 && !stopped ? html`<p class="note hub-rooms-can-ask">${hroom("roomsCanAskIt")}</p>` : null}
       </section>
       ${session?.features?.includes("room-agent-discovery-v1") && typeof client.agentRoomDiscovery === "function" ? html`<${LazyRoomPart} load=${() => import("./hub-room-owner-requests.js")} name="OwnerAgentDiscoverySetting" props=${{ client, scope: session.csrf, exposure: x }} />` : null}
       ${roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="AgentRoomsSection" props=${{ client: hubClient(), exposureId: x.id, onRooms: setRoomCount }} />` : null}
@@ -1246,14 +1452,24 @@ function LegacyAllowDialog({ x, act, onClose }) {
  * (today's long page, unchanged), Teams, Groups and This Hub (with its directory page); a tab whose feature is off is not
  * drawn. The tab is the address's ?view=, so a reload or a shared link lands on it. On a phone the row scrolls sideways.
  */
-const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub" };
+const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub", email: "email" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
 function AdminTabs({ tabs, current }) {
   const row = useRef(null);
-  useEffect(() => { row.current?.querySelector?.('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }, [current]);
-  const label = { overview: hat("overview"), manage: hat("manage"), teams: hat("teams"), groups: hat("groups"), roles: hat("roles"), "this-hub": hat("thisHub") };
+  useEffect(() => {
+    const show = () => row.current?.querySelector?.('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    show();
+    // M-4129: the row scrolls sideways only once hub-owner.css has loaded; on a first visit that is after this effect, and a
+    // phone opened on a far tab (Email) showed the row from its start with the current tab off the edge. Show it again then.
+    linkHubOwnerCss();
+    const link = typeof document !== "undefined" ? document.querySelector?.('link[data-hub-owner-css="1"]') : null;
+    if (!link || link.sheet || typeof link.addEventListener !== "function") return undefined;
+    link.addEventListener("load", show, { once: true });
+    return () => link.removeEventListener("load", show);
+  }, [current]);
+  const label = { overview: hat("overview"), manage: hat("manage"), teams: hat("teams"), groups: hat("groups"), roles: hat("roles"), "this-hub": hat("thisHub"), email: he("title") };
   return html`<div class="hub-admin-tabs-wrap"><nav class="hub-admin-tabs" aria-label=${hat("label")} ref=${row}>
     ${tabs.map((k) => html`<a key=${k} href=${`/ui/hub/admin?view=${k}`} class=${`hub-admin-tab${k === current ? " active" : ""}`} aria-current=${k === current ? "page" : undefined}
       onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openAdminTab(k); }}>${label[k]}</a>`)}
@@ -1270,18 +1486,20 @@ function HubAdmin({ admin }) {
   const canRole = admin || s?.management?.some(p => ["roles.assign","audit.view"].includes(p));
   const canManage = admin || s?.management?.some(p => ["fleets.manage","join.manage"].includes(p));
   const overview = !overviewGone && s?.features?.includes("admin-dashboard-v1") && typeof hubClient()?.adminDashboard === "function";
-  const tabs = [admin && overview ? "overview" : null, canManage ? "manage" : null, admin && teams ? "teams" : null, roles && canRole ? "roles" : admin && groups ? "groups" : null, admin ? "this-hub" : null].filter(Boolean);
+  const tabs = [admin && overview ? "overview" : null, canManage ? "manage" : null, admin && teams ? "teams" : null, roles && canRole ? "roles" : admin && groups ? "groups" : null, admin ? "this-hub" : null, admin && emailOffered(s) ? "email" : null].filter(Boolean);
   const view = adminView();
   const selected = roles && ["groups","allowed-list"].includes(view) ? "roles" : ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
   const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
-  if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
+  if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
     props=${{ client: hubClient(), onOpen: openAdminTab, onGone: () => { setOverviewGone(true); openAdminTab("manage"); } }} /></div>`;
-  if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner"><div class="s-section-layout"><${LazyThisHub} directory=${directory} />${s?.features?.includes("mcp-apps-v1")?html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>`:null}</div></div>`}`;
+  if (current === "email") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} key=${s.csrf}
+    load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} /></div></div>`;
+  if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyThisHub} directory=${directory} />${s?.features?.includes("mcp-apps-v1")?html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>`:null}</div></div>`}`;
   if(current==="roles"&&view==="allowed-list"&&admin&&groups)return html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true}} />`;
-  if (current === "roles") return html`${bar}<div class="col hub-owner"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div>`;
+  if (current === "roles") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
   if (current === "groups") return html`${bar}<${LazyGroups} pick=${(m) => m.HubGroupPolicyPage} props=${{}} />`;
-  if (current === "teams") return html`${bar}<div class="col hub-owner"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
+  if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
   // Reached from a fleet's Settings link on a Hub (or a tab) without group permissions: say so instead of a silent admin page.
   const unavailable = view === "groups" && !groups;
   return html`${bar}${unavailable ? html`<p class="note" role="status" data-groups="unavailable">${t("hubGroupsNote.unavailable")}</p>` : null}
@@ -1298,8 +1516,10 @@ function LazyDirectory({ session }) {
  * when first shown; nothing while it loads or if this Hub does not serve it.
  */
 function LazyRoomPart({ load, name, props = {} }) {
-  const [C, setC] = useState(null);
-  useEffect(() => { let live = true; load().then((m) => { if (live && typeof m[name] === "function") setC(() => m[name]); }, () => {}); return () => { live = false; }; }, []);
+  const [loaded, setLoaded] = useState(null);
+  // Inline loaders change identity on render; the requested component name identifies the page.
+  useEffect(() => { let live = true; load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); }, () => {}); return () => { live = false; }; }, [name]);
+  const C = loaded?.name === name ? loaded.Component : null;
   return C ? html`<${C} ...${props} />` : null;
 }
 const teamsLive = () => { const c = hubClient(); return typeof c.teamsLive === "function" && c.teamsLive() === true; };
@@ -1352,18 +1572,36 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
     if (!r.ok) setMsg(r.code === "denied" && p.owner && p.owner.name ? newer("approveOwnerDenied", [p.owner.name], () => errText(r)) : errText(r));
     reload();
   };
+  const fleetTitle = f => f.label || ho("fleetOf", f.owner ? f.owner.name : "—");
+  const fleetDetail = (f, confirm = false) => {
+    const details = [];
+    if (Number.isFinite(f.createdAt)) details.push(t("hubFleetList.joined", when(f.createdAt)));
+    if (confirm || f.status === "revoked" || !hasVersions(view.fleets)) {
+      if (f.connected === true) details.push(t("hubFleetList.online"));
+      else if (Number.isFinite(f.lastConnectedAt)) details.push(t("hubFleetList.lastConnected", when(f.lastConnectedAt)));
+      else if (f.connected === false) details.push(t("hubFleetList.noConnection"));
+    }
+    const peers = view.fleets.filter(other => other.id !== f.id && fleetTitle(other) === fleetTitle(f));
+    if (peers.length) {
+      const prefix = f.id.slice(0, 8);
+      const ambiguous = peers.some(other => other.id.startsWith(prefix));
+      details.push("ID " + (confirm || ambiguous ? f.id : prefix));
+    }
+    return details;
+  };
   const revoke = async (f) => {
     // M-2988 #16: name the Fleet as the list does, so one owner's two Fleets can be told apart.
     const who = f.owner ? f.owner.name : f.id;
     const message = typeof f.label === "string" && f.label ? newer("revokeFleetNamedAsk", [f.label, who], () => hw("revokeFleetAsk", who)) : hw("revokeFleetAsk", who);
-    if (!(await confirmDialog({ message, confirmLabel: hw("revoke"), danger: true }))) return;
+    const detail = fleetDetail(f, true).join(" · ");
+    if (!(await confirmDialog({ message: detail ? message + "\n" + detail : message, confirmLabel: hw("revoke"), danger: true }))) return;
     setMsg(null);
     const r = await hubClient().revokeFleet(f.id);
     if (!r.ok) setMsg(errText(r));
     reload();
   };
   const lead = html`<p class="s-page-lead hub-page-lead">${ho("adminLead")}</p>`;
-  if (!view || (view.error && !view.fleets)) return html`<div class="col hub-owner hub-admin">${lead}
+  if (!view || (view.error && !view.fleets)) return html`<div class="col hub-owner hub-admin hub-admin-col">${lead}
     <div class="s-section-layout">${view?.error ? html`<${ErrorState} message=${view.error} onRetry=${reload} />`
       : html`<section class="card"><h3>${ho("pairSteps")}</h3><${Skeleton} variant="rows" lines=${3} /></section><section class="card"><${Skeleton} variant="rows" lines=${3} /></section>`}</div></div>`;
   const fleets = view.fleets || [], pairings = view.pairings || [];
@@ -1372,7 +1610,7 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
   if (anchorSel) setTimeout(() => { try { document.querySelector(anchorSel)?.scrollIntoView?.({ block: "start" }); } catch { /* none */ } }, 0);
   const accessEntry = companyJoin && companyViews.companyJoinAdminEntryV1 === true && ownerEntryWords.ownerAdminEntryV1 === true;
   const ManualFrame = accessEntry ? "details" : "div";
-  return html`<div class="col hub-owner hub-admin">${lead}
+  return html`<div class="col hub-owner hub-admin hub-admin-col">${lead}
     <div class="s-section-layout">
       ${fullAdmin && groups && !accessEntry ? html`<${GroupPermissionsEntry} />` : null}
       ${canJoin && companyJoin ? html`<${CompanyJoinAdminCard} entry=${accessEntry} groups=${groups} />` : null}
@@ -1383,6 +1621,8 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
       ${fullAdmin && assistantSession?.features?.includes("room-assistant-v1") && hubClient().assistantAdminV1 === true ? html`<${LazyAssistantAdmin} />` : null}
       ${/* M-3592: how long a sign-in lasts; nothing from a Hub without the setting (the card's read fails). */ ""}
       ${fullAdmin ? html`<${LazyRoomPart} load=${() => import("./hub-session-limits.js")} name="HubSessionLimitsCard" props=${{ client: hubClient() }} />` : null}
+      ${/* M-3975: the people list for search, on a Hub that offers it. */ ""}
+      ${fullAdmin && session?.features?.includes("people-index-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-people-index.js")} name="HubPeopleIndexCard" props=${{ client: hubClient() }} />` : null}
       ${view.error ? html`<${ErrorState} message=${view.error} onRetry=${reload} />` : null}
       ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
       ${/* M-3141 (versions spec §3.1): the recommended version, a small card above the list. */ ""}
@@ -1396,7 +1636,7 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
           // Spec 1.2: the row's title is the Fleet's label (S1 overview), its subtitle the owner; active first, revoked folded.
           const row = (f) => html`<div key=${f.id} class="s-row hub-row" data-fleet=${f.id}>
             <${Avatar} name=${f.owner ? f.owner.name : "?"} size="sm" />
-            <span class="hub-row-text"><strong>${typeof f.label === "string" && f.label ? f.label : ho("fleetOf", f.owner ? f.owner.name : "—")}</strong>${f.owner ? html`<small class="note">${f.owner.name}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}</span>
+            <span class="hub-row-text"><strong>${fleetTitle(f)}</strong>${f.owner ? html`<small class="note">${f.owner.name}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}${fleetDetail(f).map(text => html`<small class="note hub-fleet-detail">${text}</small>`)}</span>
             ${hasVersions(fleets) && f.status !== "revoked" ? html`<${FleetVersionCells} fleet=${f} recommended=${view.recommendedVersion ?? null} />` : null}
             ${hasUpdates(fleets) && f.status === "active" ? html`<${FleetUpdateCell} fleet=${f} recommended=${view.recommendedVersion ?? null} revision=${view.recommendationRevision ?? 0} client=${hubClient()} onChanged=${reload} />` : null}
             ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
@@ -1434,4 +1674,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; unreadAt.clear(); seenAt.clear(); }

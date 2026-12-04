@@ -35,12 +35,15 @@ a { color: inherit; text-decoration: none; }
   transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .btn:hover:not(:disabled) { background: var(--surface); }
-.btn:disabled { opacity: 0.45; cursor: default; }
+/* M-3842 (style guide §4, disabled controls): an off button stays readable (text ≥ 3:1 on the page and on a card, in every
+   theme and palette) and reads as off: no fill, muted text, a dashed edge. Never opacity, which washed it out on dark. */
+.btn:disabled { opacity: 1; cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; border-color: var(--border); border-style: dashed; }
 .btn-primary { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
 .btn-primary:hover:not(:disabled) { background: var(--accent-fill); opacity: 0.88; }
 .btn-danger { background: var(--danger-fill); color: var(--on-danger); border-color: transparent; }
 .btn-danger:hover:not(:disabled) { background: var(--danger-fill); opacity: 0.9; }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+.btn-ghost:disabled { border-color: transparent; }   /* a link-like button keeps no edge when off (M-3842) */
 .btn-ghost:hover:not(:disabled) { color: var(--text); background: var(--surface); }
 .btn.danger, .btn-ghost.danger { color: var(--danger); }
 .btn-sm { min-height: 30px; padding: 0 var(--s-3); font-size: var(--fs-xs); }
@@ -144,13 +147,13 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
    tests/web-left-bar-2330.test.ts keeps a coloured border-left off rounded boxes. */
 .lbar, .reply-bar, .msg-quote, .p-log .log-item.k-error, .p-log .log-item.s-failed, .org-node, .us-basis, .us-partial, .cmd-card.bad, .s-dirty,
 .search-row.on, .search-recent-item:hover, .search-recent-item:focus-visible, .search-ctx-line.here, .tw-line:hover, .tw-line:focus-visible,
-.u-crow:focus-visible, .p-settings .s-nav .seg-item.active, .s-find-item.on { position: relative; }
+.u-crow:has(.u-crow-open:focus-visible), .p-settings .s-nav .seg-item.active, .s-find-item.on { position: relative; }
 .lbar::before, .reply-bar::before, .msg-quote::before, .p-log .log-item.k-error::before, .p-log .log-item.s-failed::before, .org-node::before,
 .us-basis::before, .us-partial::before, .cmd-card.bad::before, .s-dirty::before,
 /* #2478 item 7 (the user's fixed template): a selected, hovered or keyboard-focused row is the straight bar and a flat
    background at most — never a rounded fill, a curved inset edge or a rounded ring. */
 .search-row.on::before, .search-recent-item:hover::before, .search-recent-item:focus-visible::before, .search-ctx-line.here::before,
-.tw-line:hover::before, .tw-line:focus-visible::before, .u-crow:focus-visible::before,
+.tw-line:hover::before, .tw-line:focus-visible::before, .u-crow:has(.u-crow-open:focus-visible)::before,
 .p-settings .s-nav .seg-item.active::before, .s-find-item.on::before {
   content: ""; position: absolute; left: var(--lbar-left, 0); top: var(--lbar-inset, var(--s-2)); bottom: var(--lbar-inset, var(--s-2)); width: 3px;
   background: var(--lbar-color, var(--accent)); pointer-events: none; }
@@ -271,7 +274,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .pop .devices .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .pop .row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .pop .err { color: var(--danger); }
-.pop .role { margin: 0; display: flex; gap: var(--s-2); align-items: baseline; flex-wrap: wrap; }
+.pop .role { margin: 0; display: flex; gap: var(--s-2); align-items: baseline; }
+/* M-3651: a long role ("Guest · Verified until 09:16 AM") wraps beside its label, never under a lone "Role". */
+.pop .role strong { flex: 1; min-width: 0; }
 .pop .webauth-rebind-form { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-1); }
 .pop .webauth-rebind-form .note, .pop .webauth-rebind-form .err { margin: 0; }
 .pop .webauth-rebind-field { flex: 1; min-width: 0; }   /* the shared .field input (token-sized), not a one-off box */
@@ -642,6 +647,8 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .dlg-title { flex: 1; font-size: var(--fs-lg); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .dlg-body { padding: var(--s-2) var(--s-5) var(--s-4); overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-3); }
 .dlg-actions { display: flex; justify-content: flex-end; gap: var(--s-2); padding: var(--s-3) var(--s-5) var(--s-5); }
+.dlg-even .dlg-actions .btn { flex: 1 1 0; min-width: 0; }
+.dlg-even .confirm-text { text-wrap: balance; }
 /* A drawer (ui-dialog.js `drawer`): on a desk, the right edge at full height, the page in view beside it. A phone keeps
    the bottom sheet (the rules below are for 900 px and up only). */
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
@@ -801,6 +808,30 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .s-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 20px; min-width: 0; padding: 14px 0; }
 .s-setting-row + .s-setting-row { border-top: 1px solid var(--border); }
 .s-setting-row .note { margin: 5px 0 0; }
+.request-context-toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.request-context-control, .request-context-blocked { overflow-wrap: anywhere; }
+/* M-3963: every line wraps inside the card, whatever an outer container sets (a busy-agent line ran off the right edge). */
+.request-context-control, .request-context-need, .request-context-blocked { min-width: 0; max-width: 100%; }
+.request-context-blocked p, .request-context-control > p { white-space: normal; word-break: normal; overflow-wrap: anywhere; max-width: 100%; }
+.request-context-control .btn, .request-context-need .btn { min-height: 44px; }
+.request-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.request-context-actions > .btn { width: auto; flex: 0 0 auto; }
+.request-context-uncertain { display: grid; gap: 8px; margin: 4px 0 8px; }
+.request-context-uncertain > p { margin: 0; color: var(--text-2); }
+.request-context-uncertain-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.request-context-uncertain-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 6px 10px; }
+.request-context-uncertain-list > li + li { border-top: 1px solid var(--border); }
+.request-context-uncertain-list > li > span { min-width: 0; }
+.request-context-uncertain-list .btn { width: auto; flex: 0 0 auto; border-color: var(--border-strong); }
+.request-context-nowrap { white-space: nowrap; }
+.request-context-uncertain-when { display: block; color: var(--text-2); font-size: 0.92em; }
+/* M-3965: a held agent's own row: its line, then its buttons (beside it when there is room, under it on a phone). */
+.request-context-agent-list { margin: 4px 0 8px; }
+.request-context-agent-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.request-context-agent-list > li > span:first-child { flex: 1 1 18em; }
+.request-context-agent-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.p-settings .request-context-toggle input.s-ui-toggle:not(:checked) { border-color: var(--text-2); background: var(--surface-3, var(--surface-2)); }
+.p-settings .request-context-toggle input.s-ui-toggle:indeterminate::after { transform: translateX(8px); border-radius: 2px; }
 .p-settings input.s-ui-toggle, .p-hub input.s-ui-toggle, .p-fleet input.s-ui-toggle { appearance: none; position: relative; display: inline-block; flex: none; width: 38px; height: 22px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--border-strong); border-radius: 20px; background: var(--surface-3, var(--surface-2)); cursor: pointer; }
 .p-settings input.s-ui-toggle::after, .p-hub input.s-ui-toggle::after, .p-fleet input.s-ui-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-3); transition: transform var(--t-fast); }
 .p-settings input.s-ui-toggle:checked, .p-hub input.s-ui-toggle:checked, .p-fleet input.s-ui-toggle:checked { background: var(--accent); border-color: var(--accent); }
@@ -848,6 +879,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .p-settings #g-wakes select { min-height: var(--tap); }
   .p-settings #g-wakes .s-switch { min-height: var(--tap); }
   .p-settings #g-wakes .s-switch input[type="checkbox"] { width: var(--tap); }
+  /* …and for "Tell me when main tasks finish" (#4626 review: the ui-gate's phone tap rule). */
+  .p-settings #g-news .s-switch { min-height: var(--tap); }
+  .p-settings #g-news .s-switch input[type="checkbox"] { width: var(--tap); }
+  /* And the switch of "Main tasks wait for you to confirm them" (#4625, ui-gate). */
+  .p-settings #g-confirm .s-switch { min-height: var(--tap); }
+  .p-settings #g-confirm .s-switch input[type="checkbox"] { width: var(--tap); }
   /* Settings' dialogs are full-screen sheets (§7): an agent's or a connection's fields get the whole screen, the title on
      top and the actions at the bottom, inside it. The app's own questions (ask()) stay bottom sheets. */
   .p-settings .dlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
@@ -975,6 +1012,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .msg.status-line.folded .st-more { flex: none; padding: 0 var(--s-2) 0 0; white-space: nowrap; }
 .msg.status-line .st-more:hover { color: var(--text); }
 .msg-resend { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
+/* M-4127: a note on my own message (a Hub 1:1's "still answering your previous message"): right under the bubble, at the
+   time line's size in the secondary colour — read at a glance, never a banner. */
+.msg-note { margin-top: var(--s-1); font-size: var(--fs-xs); line-height: 1.4; color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
 @media (pointer: coarse), (max-width: 899px) { .msg-resend .btn { min-height: var(--tap); min-width: var(--tap); } }
 .msg-tools { display: flex; gap: var(--s-1); margin-top: var(--s-1); opacity: 0; transition: opacity var(--t-fast); }
 /* #2147: bounded stock toolbar paint, including fixed descendants. Padding preserves focus outlines. */
@@ -1102,15 +1142,71 @@ html.lb-open .scroller { overflow: hidden; }
 .pv-label { font-size: var(--fs-xs); font-weight: var(--fw-bold); color: var(--text-2); margin-right: auto; font-family: var(--font-mono); }
 .pv-note { font-size: var(--fs-xs); color: var(--text-3); margin-top: 6px; }
 .pv-note:empty { display: none; }
+/* M-3814: the 429 notice's link to the fixed preview address (Settings → Access). */
+.pv-note .pv-fix { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+/* Chinese wraps between words, not inside one (建立, 查得到, 使用). */
+:lang(zh) .pv-note, :lang(zh) .fixed-preview, :lang(zh) .s-public-entry .note { word-break: keep-all; overflow-wrap: anywhere; }
+/* M-3975: paste a list of people (hub-people-paste.js): one review list, then one Add button. */
+.hub-paste { margin-top: 8px; min-width: 0; }
+.hub-paste-text { width: 100%; box-sizing: border-box; resize: vertical; }
+.hub-paste-rows { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.hub-paste-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.hub-paste-row > .hub-paste-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hub-paste-row > .chip-btn { flex: 0 0 auto; align-self: flex-start; }
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] { width: 18px; height: 18px; min-width: 0; min-height: 0; flex: 0 0 auto; margin: 2px 8px 0 0; padding: 0; }
+/* The leader's capture check: the unticked box and radio need ≥ 3:1 against the card in dark mode too, so they draw their
+   own body-coloured 2 px outline instead of the native control's dim grey. */
+.hub-paste .hub-paste-rows input[type=checkbox], .hub-paste .hub-paste-rows input[type=radio] {
+  appearance: none; -webkit-appearance: none; display: inline-grid; place-content: center; box-sizing: border-box;
+  border: 2px solid var(--text-2); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.hub-paste .hub-paste-rows input[type=radio] { border-radius: 50%; }
+.hub-paste .hub-paste-rows input:checked { background: var(--accent-fill); border-color: var(--accent-fill); }
+.hub-paste .hub-paste-rows input[type=checkbox]:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.hub-paste .hub-paste-rows input[type=radio]:checked::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); }
+.hub-paste .hub-paste-rows input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hub-paste .hub-paste-rows input:disabled { opacity: .5; cursor: default; }
+.hub-paste-detail { display: block; }
+.hub-paste-pick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.hub-paste label.check { display: flex; align-items: flex-start; gap: 0; }
+:lang(zh) .hub-team-search .note { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-paste-already { color: var(--text-2); }
+.hub-paste-already .note { color: var(--text-2); }
+.hub-paste-status { color: var(--text-2); font-weight: 600; }
+.hub-paste-missing { color: var(--text); }
+.hub-paste .chip-btn { color: var(--text-2); }
+.hub-paste-done { color: var(--text); margin: 6px 0 0; word-break: keep-all; overflow-wrap: anywhere; }
+.hub-paste-entry { color: var(--text-3); }
+.hub-paste-pick { display: grid; gap: 4px; min-width: 0; }
+.hub-paste-rows { font-size: var(--fs-sm); }
+.hub-paste-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hub-paste .note, .hub-paste .err, .hub-paste-pick-head { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+/* M-3975: Administration → People search. zh words stay whole (a line breaks at punctuation), and no lone last word. */
+.hub-people-index p { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.hub-people-index .hub-people-index-lead, .hub-people-index .hub-people-index-status { color: var(--text); }
+/* M-3814: the fixed preview address's Cloudflare step, under the fixed hostname. */
+.fixed-preview { margin-top: var(--s-3); }
+/* No fixed public hostname yet: why there is no preview field — body-size, set apart (the 429 link lands here). */
+.fixed-preview-needs { margin: var(--s-2) 0; padding: 8px var(--s-3) 8px calc(var(--s-3) + 3px); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); --lbar-color: var(--accent); }   /* the bar: .lbar (#2330) */
+:lang(zh) .fixed-preview-needs { word-break: keep-all; overflow-wrap: anywhere; }
+.fixed-preview-steps { margin: var(--s-2) 0; }
+.fixed-preview-steps summary { cursor: pointer; padding: 6px 0; }
+.fixed-preview-steps ol { margin: var(--s-1) 0 0; padding-left: 1.6em; list-style: decimal; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.fixed-preview-steps li + li { margin-top: 4px; }
+.fixed-preview .save-row .fixed-preview-why { margin: 0 0 0 var(--s-2); align-self: center; }
 .pv-banner { margin-top: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); font-size: var(--fs-xs); background: var(--warn-bg); border: 1px solid var(--warn-line);
   display: flex; align-items: flex-start; gap: var(--s-2); }
 .pv-banner[hidden] { display: none; }
 .pv-banner-text { flex: 1; min-width: 0; }
 /* #1568: "I understand" hides the banner until the next sign-in; .preview-frame's border below never depends on it. */
-.pv-banner .pv-ack { flex: none; }
+/* M-3742 (Prism #4462 triage): a real flat button — its own background and a visible edge on the notice's tint, no shadow —
+   not a ghost that reads as text; a 44 px box on a phone. Shared by the chat, the preview panel and a task card's files. */
+.pv-banner .pv-ack, .pv-banner .pv-ack.btn-ghost { flex: none; background: var(--bg); border-color: var(--border-strong); color: var(--text); box-shadow: none; }
+.pv-banner .pv-ack:hover:not(:disabled) { background: var(--surface); }
+@media (max-width: 899px), (pointer: coarse) { .pv-banner .pv-ack { min-height: var(--tap); } }
 .pv-holder:empty { display: none; }
 .pv-holder { margin-top: var(--s-2); }
-.preview-frame { display: block; width: 100%; border: 2px solid var(--warn-line); border-radius: var(--r-sm); background: #ffffff; }
+/* M-3742: the frame's edge at least 3:1 against the page in light and dark (--warn-line alone was ~1.9:1 on white, ~2.5:1 on dark). */
+.preview-frame { display: block; width: 100%; border: 2px solid var(--warn-line); border-color: color-mix(in srgb, var(--warn) 85%, var(--bg)); border-radius: var(--r-sm); background: #ffffff; }
 /* #1481: the preview beside the conversation. A split on a wide screen (width: --pv-w, set by the divider through
    CSSOM), a full-screen sheet on a narrow one. The frame is the card's (preview.js), sized by the panel here. */
 .chat-split { flex: 1; min-height: 0; display: flex; }
@@ -1127,7 +1223,7 @@ html.lb-open .scroller { overflow: hidden; }
 .p-chat > .panel-head { --bg: var(--chrome-bg); --surface: var(--chrome-surface); --text: var(--chrome-text); --text-2: var(--chrome-text-2); --accent: var(--chrome-accent); background: var(--bg); color: var(--text); }
 .p-chat.th { background: var(--bg); color: var(--text); }
 .p-chat.th .msg.user .body { border-radius: var(--bubble-radius, var(--r-xl)); }
-.p-chat.th-font-system .thread, .p-chat.th-font-system .composer textarea, .p-chat.th-font-system .composer-ph { font-family: system-ui, -apple-system, "Segoe UI", sans-serif, var(--font-emoji); }
+.p-chat.th-font-system .thread, .p-chat.th-font-system .composer textarea, .p-chat.th-font-system .composer-ph { font-family: "AgEnD Emoji", system-ui, -apple-system, "Segoe UI", sans-serif, var(--font-emoji); }
 .p-chat.th-font-mono .thread, .p-chat.th-font-mono .composer textarea, .p-chat.th-font-mono .composer-ph { font-family: var(--font-mono); }
 .p-chat.th-bubble-thin .msg.user .body { box-shadow: inset 0 0 0 1px var(--border); }
 .p-chat.th-bubble-accent .msg.user .body { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -1285,10 +1381,10 @@ img.amb-p { object-fit: contain; }
 /* #1266: an agent reply's buttons — choices under the text; one answers for everyone. */
 .rb-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .rb-btn { max-width: 100%; white-space: normal; text-align: left; }
-.rb-btn.chosen, .rb-btn.chosen:disabled { border-color: var(--ok); color: var(--text); background: color-mix(in srgb, var(--ok) 14%, transparent); font-weight: var(--fw-semibold); opacity: 1; }
-.rb-btn:disabled:not(.chosen) { opacity: 0.55; }
-/* #1823: a poll — its closed buttons show the tally, so they stay readable; the time left keeps its width. */
-.rb-row.poll .rb-btn:disabled { opacity: 0.85; }
+.rb-btn.chosen, .rb-btn.chosen:disabled { border-color: var(--ok); border-style: solid; color: var(--text); background: color-mix(in srgb, var(--ok) 14%, transparent); font-weight: var(--fw-semibold); opacity: 1; }
+/* M-3842: an unchosen, answered or expired choice is the shared off button (.btn:disabled): muted, no fill, dashed; no opacity. */
+/* #1823: a poll — its closed buttons show the tally, so they stay readable (M-3842: --text-2, no opacity); the time left keeps its width. */
+.rb-row.poll .rb-btn:disabled:not(.chosen) { color: var(--text-2); }
 .rb-row.poll .poll-left { font-variant-numeric: tabular-nums; }
 .poll-voters { margin: var(--s-1) 0 0; padding-left: var(--s-4); color: var(--text-2); font-size: var(--fs-sm); }
 .rb-note { font-size: var(--fs-xs); color: var(--text-3); }
@@ -1326,6 +1422,22 @@ img.amb-p { object-fit: contain; }
 .st-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .st-link:hover { text-decoration-thickness: 2px; }
 .prompt .acts { display: flex; gap: var(--s-2); margin-top: var(--s-2); align-items: center; flex-wrap: wrap; }
+/* M-3757: a plain subtitle under a CLI choice's own words (what it means for the plan). */
+.btn:has(> .btn-hint) { flex-direction: column; align-items: flex-start; text-align: left; height: auto; }
+.btn .btn-hint { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--text-2); white-space: normal; }
+/* M-3757: Claude's text, folded under the detail line (Needs you and the chat). */
+.n-raw { margin-top: var(--s-1); font-size: var(--fs-xs); color: var(--text-2); }
+.n-raw > summary { cursor: pointer; width: fit-content; }
+.n-raw-text { margin: var(--s-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); color: var(--text-2); }
+.prompt .prompt-detail { color: var(--text-2); }
+/* The bill sentence wraps at spaces and punctuation only (never inside 「另外」), balanced so no stub is left alone. */
+.n-usage-credits .n-detail, .prompt-usage-credits .prompt-detail { word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+.prompt-usage-credits > .txt:first-child { text-wrap: balance; }
+/* Phone and touch: the fold and the chat prompt's choices are tap targets, as .n-actions buttons are. */
+@media (max-width: 899px), (pointer: coarse) {
+  .n-raw > summary { min-height: var(--tap); line-height: var(--tap); }
+  .prompt-usage-credits .acts .btn { min-height: var(--tap); }
+}
 .prompt .wait { font-size: var(--fs-xs); color: var(--text-3); }
 /* #2675: a prompt's typed answer. 16px keeps iOS from zooming in on focus (#1612). */
 .prompt .prompt-text { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
@@ -1348,7 +1460,13 @@ img.amb-p { object-fit: contain; }
 .composer textarea {
   flex: 1; min-width: 0; background: transparent; color: var(--text); border: 0; padding: 7px var(--s-1); outline: none; user-select: text; -webkit-user-select: text;
   font-size: var(--fs-md); line-height: var(--lh-md); resize: none; min-height: 24px; max-height: 240px; overflow-y: auto;
+  overscroll-behavior: contain;   /* M-4055: a drag at the draft's start or end never moves the page */
 }
+/* M-4055: with the keyboard up the shell is the visible view (--view-h, app-shell.js): the box takes what the view has
+   left after the title bar, the chat's header, a little of the conversation and the composer's own rows (~300px), between
+   two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
+   ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
+.shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
@@ -1357,6 +1475,7 @@ img.amb-p { object-fit: contain; }
   font-size: var(--fs-md); line-height: var(--lh-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-field textarea:not(:placeholder-shown) + .composer-ph { display: none; }   /* text in the box, composing text too */
 .btn-send { width: 36px; padding: 0; }
+.btn-send:disabled { background: var(--surface-2); color: var(--text-3); border-color: transparent; border-style: solid; }   /* M-3842: an empty composer's Send is a quiet filled circle a step off the composer, its icon ≥ 3:1 */
 .btn-send .send-label { display: none; }
 /* A narrow phone: Stop reply beside Send leaves the message box no room — the label is for screen readers there. */
 @media (max-width: 479px) { .btn-stop .stop-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; } }
@@ -1443,6 +1562,13 @@ img.amb-p { object-fit: contain; }
 .webauth-chip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); margin: var(--s-1) 0 0; font-size: var(--fs-xs); }
 .webauth-chip .webauth-ok { color: var(--ok); }
 .webauth-chip .btn-sm { min-height: 24px; }
+/* M-3710 (#4447 review): Needs you's Authorize this browser is a full touch target on a phone. */
+@media (pointer: coarse), (max-width: 479px) { .contact-verify-need .webauth-chip .btn-sm { min-height: var(--tap); min-width: var(--tap); } }
+/* M-3864 R6 (#4583): Permissions / Authorizations when a verified administrator is needed: the line, this browser's
+   authorize line, then Try again, stacked with room between them; touch-sized on a phone as the Needs you line is. */
+.contact-verify { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.contact-verify > .note { margin: 0; }
+@media (pointer: coarse), (max-width: 479px) { .contact-verify .btn-sm { min-height: var(--tap); min-width: var(--tap); } }
 /* #1939 S2a: Settings → Web → Web authority. */
 .s-web-authority .s-va-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 .s-web-authority .s-va-sessions li { padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); overflow-wrap: anywhere; }
@@ -1535,7 +1661,7 @@ img.amb-p { object-fit: contain; }
 .toast { padding: 10px var(--s-4); max-width: min(420px, calc(100vw - 32px)); border-radius: var(--r-md); font-size: var(--fs-sm); font-weight: var(--fw-medium); box-shadow: var(--shadow-2); background: var(--accent-fill); color: var(--on-accent); animation: toast-in var(--t-med) var(--ease); }
 .toast.err { background: var(--danger-fill); color: var(--on-danger); }
 /* Detailed refusal messages must keep their recovery steps visible on phones too. */
-.toasts .toast.toast-detail { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; border-radius: var(--r-md); }
+.toasts .toast.toast-detail { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; border-radius: var(--r-md); word-break: keep-all; text-wrap: pretty; }   /* M-3770 1.6: zh breaks at spaces and punctuation (no 「執 / 行」); a word too long still breaks */
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 
 /* ── #1366 tour: a card that names one thing at a time; the outline is a class (#1300) ── */
@@ -1607,7 +1733,7 @@ img.amb-p { object-fit: contain; }
   .dlg-actions { padding-bottom: max(var(--s-5), env(safe-area-inset-bottom)); }
   .dlg-actions .btn { flex: 1; min-height: var(--tap); }
   .dlg-head .dlg-x { min-width: var(--tap); min-height: var(--tap); }
-  .row-item .btn, .s-row .btn, .n-actions .btn { min-height: var(--tap); }
+  .row-item .btn, .s-row .btn, .n-actions .btn, .rc-verify .btn, .rc-read-failed .btn { min-height: var(--tap); }
   /* Settings buttons share one phone target, including compact card actions. */
   .p-settings .btn { min-width: var(--tap); min-height: var(--tap); }
   /* Grow the clickable label around its text without moving the surrounding layout. */
@@ -1617,6 +1743,8 @@ img.amb-p { object-fit: contain; }
   /* M-3281: the archived chat files' limit (Settings → Web dashboard): its field is a phone tap target too (its Save keeps the
      section's one .btn height, as the app icon's button beside it). */
   .p-settings .s-archive-files .field input { min-height: var(--tap); }
+  /* M-3668 (ui-gate, #4428): the task board's archive-after-days field is a phone tap target too. */
+  .p-settings #g-archive .s-hang-row input { min-height: var(--tap); }
   /* AGEND-122: Owner verification's own buttons, dialog fields and switches are phone tap targets (style guide rule 7); the Devices
      card's primary action beside it matches (one primary button height on the page). */
   .p-settings .s-outside :is(.save-row .btn, .field input, label.check), .p-settings .s-devices .save-row .btn, .p-settings .s-web-authority .save-row .btn { min-height: var(--tap); }
@@ -1692,7 +1820,10 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .v-inst { height: 30px; min-height: 30px; padding-block: 0; gap: var(--s-2); }
 .inst-nav.compact .inst-text { flex-direction: row; align-items: center; gap: var(--s-2); }
 .inst-nav.compact .inst-line { flex: 1; min-width: 0; }
-.inst-nav.compact .inst-line2 { flex: none; }
+.inst-nav.compact .inst-line2 { flex: 0 1 auto; min-width: 0; }
+/* M-3674: the name keeps room beside two times (a person's and an agent's); the times ellipsize, the title has them whole. */
+.inst-nav.compact .inst-line { min-width: 40%; }
+.inst-nav.compact .inst-line2 > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .inst-nav.compact .inst-when { color: var(--text-3); font-weight: var(--fw-normal); }
 .inst-nav.compact .inst-row-menu > .icon-btn { height: 28px; min-height: 28px; }
 .inst-status.off { background: var(--text-2); }
@@ -1841,6 +1972,17 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* M-3248: "No agents on this profile" — a quiet ⓘ right of the login's name (the muted text colour, never a warning's). In the
    full card it is the shared info icon (.info-tip); in a compact row only drawn (the row's name carries the words: M-3443). */
 .u-profile.has-na { display: flex; align-items: center; gap: 6px; }
+/* M-4002: the agents' bubble (under the row, so its figures stay in view) — a title, then one line per agent: its name, and
+   its state at the end in the secondary text colour, a running or crashed one marked by a coloured dot; "and N more"
+   after twelve. */
+.u-agents-tip .info-tip-body { min-width: 12em; }
+.u-agents-title { display: block; margin-bottom: 2px; font-weight: var(--fw-semibold); }
+.u-agents-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.u-agents-name { min-width: 0; overflow-wrap: anywhere; }
+.u-agents-state { flex: none; color: var(--text-2); }
+.u-agents-state.is-running::before, .u-agents-state.is-crashed::before { content: "●"; margin-right: 4px; color: var(--ok); }
+.u-agents-state.is-crashed::before { color: var(--danger); }
+.u-agents-more { display: block; color: var(--text-3); }
 .u-profile.has-na .u-profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .u-na { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--text-3); }
 .u-order { margin-left: auto; display: flex; gap: 2px; flex: none; }
@@ -1909,7 +2051,11 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* #2478 (Prism r1): the compact rows sit in .u-cgroup, rounded and clipping (overflow: hidden) — the bar keeps clear of
    its 12 px corners (4 px in, 6 px off the row's ends) and there is no full-width underline to be rounded at the ends:
    the bar is the focus mark (hover has none). */
-.u-crow:focus-visible { outline: none; background: var(--surface-2); --lbar-left: var(--s-1); --lbar-inset: 6px; }
+.u-crow:has(.u-crow-open:focus-visible) { outline: none; background: var(--surface-2); --lbar-left: var(--s-1); --lbar-inset: 6px; }
+/* M-4002: the row's action is its name's button (its click reaches the row); drawn as the name, the row's bar its focus mark. */
+.u-crow-open { display: flex; flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; }
+.u-crow-open:focus-visible { outline: none; }
 /* The name never gives way to the plan (#2415); the reset keeps its room on the right. */
 .u-crow-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
 .u-crow-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-semibold); color: var(--text); }
@@ -2045,6 +2191,12 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   font-size: var(--fs-xs); line-height: 1.5; font-weight: var(--fw-regular); text-transform: none; letter-spacing: 0; white-space: normal; text-align: left;
   box-shadow: var(--shadow-2); cursor: default; }
 .info-tip-body[hidden] { display: none; }
+/* M-4002: a bubble taller than the room on either side is bounded there and scrolls inside (info-tip.js measures it). */
+.info-tip-body { max-height: var(--tip-max, none); overflow-y: auto; overscroll-behavior: contain; }
+/* …and fades at its foot while more is below it: the cue to scroll, the same in every language (gone at the end). */
+.info-tip-body.is-capped::after { content: ""; position: sticky; bottom: calc(-1 * var(--s-2)); display: block; height: 28px; margin: -28px calc(-1 * var(--s-3)) calc(-1 * var(--s-2));
+  background: linear-gradient(to bottom, transparent, var(--surface-2) 85%); pointer-events: none; }
+.info-tip-body.is-capped.at-end::after { display: none; }
 .info-tip-body.above { top: auto; bottom: var(--tip-y); }
 .s-shared .field { container-type: inline-size; }
 .s-shared .field:has(.s-tipbody:not([hidden])) { position: relative; z-index: 5; }
@@ -2177,6 +2329,14 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .shell:has(.s-pending) .toasts { bottom: calc(var(--s-6) + 64px); }
 /* In a chat the composer owns the bottom (Stop reply, Send): toasts come in under the header instead (alpha.2 sweep). */
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .shell:has(.p-chat) .toasts { top: calc(var(--header-h) + var(--s-2)); bottom: auto; } }
+/* M-3645: a Hub chat's composer owns the bottom (Send) and its thread starts right under the chat's head, so a toast stands
+   in the head's band: over its title and buttons for a few seconds (toasts let clicks through), never on Send or a message
+   row. A confirmation is one line there, and an older one gives way to the newest, so the stack never runs down the thread;
+   an error or a source's details keep every line. */
+.shell:has(.hub-chat-head) .toasts { top: var(--s-1); bottom: auto; }
+.shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(:last-child) { display: none; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .shell:has(.hub-chat-head) .toasts { top: calc(env(safe-area-inset-top) + var(--s-3)); } }
 .op-line { display: flex; align-items: center; justify-content: center; gap: var(--s-2); }
 .op-line.ok { color: var(--ok); }
 .op-line.bad { color: var(--danger); }
@@ -2196,6 +2356,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .update-text { display: flex; align-items: flex-start; gap: var(--s-2); min-width: 0; }
 .update-icon { display: inline-flex; flex: none; margin-top: 1px; }
 .update-words { min-width: 0; }
+/* M-3770 1.4 (capture check): zh banner words break at spaces and punctuation, never inside a word (「閒置時」), as the credits card's. */
+.update-words :is(.update-title, .update-sub) { word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 .update-title { font-weight: 600; }
 .update-sub { font-size: var(--fs-xs); color: var(--text-2); }
 .update-line.bad .update-sub, .update-line.ok .update-sub { color: var(--text-2); }
@@ -2216,8 +2378,87 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .update-line { justify-content: flex-start; }
   .update-text { flex: 1 1 100%; }
   .update-actions.indent { margin-left: 26px; }
+  /* M-3967: four buttons (Update now first) wrap to a second row rather than run off a phone's edge. */
+  .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 }
+/* S-241 (Lumen's point 8): an answered update card (waiting for idle, scheduled) is one line on a phone — its short words
+   and Change; Change opens the full line. The desk never shows the short words or Change. "A phone" is the app's own
+   phone layout (the shell's narrow condition: up to 899 px, or a landscape touch screen), not the banner's 700 px. */
+.uc-answered { display: contents; }
+.uc-short, .uc-fold { display: none; }
+.uc-fold { gap: 4px; align-items: center; }
+.uc-answered.open .uc-fold svg { transform: rotate(180deg); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .uc-fold { display: inline-flex; }
+  .uc-answered.open .update-actions { flex: 1 1 100%; flex-wrap: wrap; }   /* four buttons may need a second row */
+  .uc-answered:not(.open) .update-line { flex-wrap: nowrap; }
+  .uc-answered:not(.open) .update-text { flex: 1 1 auto; align-items: center; }
+  .uc-answered:not(.open) :is(.update-icon, .update-spinner) { margin-top: 0; }
+  .uc-answered:not(.open) .update-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .uc-answered:not(.open) .uc-long, .uc-answered:not(.open) .update-sub,
+  .uc-answered:not(.open) .update-actions .btn:not(.uc-fold) { display: none; }
+  .uc-answered:not(.open) .uc-short { display: inline; }
+  .uc-answered:not(.open) .update-actions.indent { margin-left: 0; }
+}
+/* M-3967: the card in /update's dialog: no banner band; its words and buttons share one left edge. */
+.update-card-dialog .update-line { justify-content: flex-start; background: none; border: 0; padding: 0; }
+.update-card-dialog .update-text { flex: 1 1 100%; }                       /* the buttons always on their own row, under the words */
+.update-card-dialog .update-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+/* In line with the words, past the spinner (16 px) or the icon (18 px) and the gap. */
+.update-card-dialog .update-text:has(.update-spinner) + .update-actions { margin-left: calc(16px + var(--s-2)); }
+.update-card-dialog .update-text:has(.update-icon) + .update-actions { margin-left: calc(18px + var(--s-2)); }
 /* M-2738: Settings → Advanced → Version and update */
+/* M-3770 1.4: the update card's Settings part — its state, "Updates on this machine", and the controls (pause windows;
+   Advanced: pin, longest wait). Phone: every control a 44 px box, the day ticks wrap. */
+.uc-settings { display: flex; flex-direction: column; gap: var(--s-3); margin-top: var(--s-3); border-top: 1px solid var(--border); padding-top: var(--s-3); }
+.uc-status { margin: 0; font-size: var(--fs-sm); }
+.uc-machine { font-size: var(--fs-sm); }
+.uc-machine .uc-mark { font-weight: var(--fw-semibold); margin: 0 2px; }
+.uc-self .uc-mark { color: var(--ok); } .uc-admin-only .uc-mark { color: var(--warn); } .uc-stop .uc-mark { color: var(--danger); }
+.uc-checks { margin: var(--s-1) 0 0; padding-left: var(--s-4); color: var(--text-2); }
+/* M-3770 1.6: a check's words break only at spaces and punctuation, as the banner's (no 「回 / 來」); its fix button
+   under it; How to fix's steps indented under their summary. */
+.uc-checks li { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.uc-checks .uc-fix { margin: var(--s-1) 0 var(--s-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.uc-checks .uc-fix-hint { font-size: var(--fs-sm); word-break: keep-all; overflow-wrap: anywhere; }
+.uc-checks .uc-fix-refused { margin: var(--s-1) 0 var(--s-2); font-weight: var(--fw-semibold); word-break: keep-all; overflow-wrap: anywhere; }
+.uc-checks .uc-fix-next { margin: 0 0 var(--s-2); word-break: keep-all; overflow-wrap: anywhere; }   /* #4564: the next step after a refusal */
+.uc-checks .uc-fix-refused .uc-cmd { white-space: normal; overflow-wrap: anywhere; word-break: normal; }   /* a refusal's raw words wrap on a phone */
+.uc-checks .uc-how { font-size: inherit; }
+.uc-checks .uc-how > p { padding-left: var(--s-3); border-left: 2px solid var(--border); }
+.uc-controls { display: flex; flex-direction: column; gap: var(--s-3); }
+.uc-pause { border: 0; padding: 0; margin: 0; min-width: 0; }
+.uc-pause legend { font-weight: var(--fw-semibold); font-size: var(--fs-sm); padding: 0; }
+.uc-hint { margin: 2px 0 var(--s-2); font-size: var(--fs-xs); }
+.uc-pause-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2) 0; border-bottom: 1px solid var(--border); }
+.uc-days { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); }
+.uc-day { font-size: var(--fs-sm); }
+.uc-time { display: inline-flex; align-items: center; gap: var(--s-1); font-size: var(--fs-sm); color: var(--text-2); }
+.uc-time .input { width: auto; }
+.uc-row-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
+.uc-advanced .field { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--s-2); max-width: 320px; }
+.uc-pick { display: flex; flex-direction: column; gap: var(--s-2); }
+.uc-pick-row { font-size: var(--fs-sm); }
+.uc-pick-frame { padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.uc-pick-frame { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); }
+.uc-pick-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--text-2); }
+.uc-pick-field .input { width: auto; min-width: 7em; }
+.uc-how { margin-top: 2px; font-size: var(--fs-md); }
+.uc-how summary { cursor: pointer; color: var(--accent); }
+.uc-how p { margin: var(--s-1) 0 0; color: var(--text); overflow-wrap: anywhere; }
+/* #4487 UX look: a command in a check's sentence is code to copy (one tap selects it all); the banner's secondary buttons
+   keep a visible outline on any banner colour (先不要 on the phone's dark press-only banner). */
+.uc-cmd { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 5px; border-radius: var(--r-sm); background: var(--surface);
+  border: 1px solid var(--border); user-select: all; display: inline-block; max-width: 100%; white-space: nowrap; overflow-x: auto;
+  vertical-align: bottom; }   /* a command stays on one line (never "sudo agen / d update"); a long one scrolls in its box */
+.update-actions .btn:not(.btn-primary):not(.update-x) { border-color: var(--border-strong); }
+.uc-needs .n-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1); }
+@media (max-width: 899px), (pointer: coarse) {
+  .uc-settings :is(.btn, .input, .uc-day, .uc-pick-row), .uc-needs .btn, .update-line .update-actions .btn { min-height: var(--tap); }
+  .uc-day, .uc-pick-row { display: inline-flex; align-items: center; }
+  .uc-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); width: 100%; }   /* the week on one row */
+  .uc-day { justify-content: center; gap: 2px; }
+}
 .s-update dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--s-4); margin: 0 0 var(--s-3); font-size: var(--fs-sm); }
 .s-update dt { color: var(--text-2); }
 .s-update dd { margin: 0; }
@@ -2322,6 +2563,13 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .n-age { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .n-detail, .n-notify-note { color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
 .n-actions, .n-notify-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-1); }
+/* Keep the native policy choices complete on a phone; their wording is not clipped or translated. */
+.n-policy-recourse .n-actions > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.n-policy-recourse .btn-primary[aria-busy="true"]:disabled { color: var(--text); }
+.n-policy-recourse .n-policy-explain { text-wrap: pretty; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .n-policy-recourse .n-actions > button.btn { min-height: 44px; }
+}
 /* M-3503: a text button in Needs you lines up with the text above it on every width (a phone already did, below). */
 .n-actions > .btn-ghost { padding-left: 0; padding-right: 0; margin-left: -1px; }
 /* M-3503 (the user): this device's notify setting is not an item waiting — a section of its own under the list, a rule
@@ -2345,6 +2593,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .notice-new { font-size: var(--fs-xs); color: var(--accent); font-weight: var(--fw-semibold); }
 .notice-sub { margin: 0 var(--s-1) var(--s-3); }
 .confirm-text { white-space: pre-wrap; font-size: var(--fs-sm); color: var(--text-2); }
+/* M-3770 S-246: zh breaks at spaces and punctuation (no 「短暫停 / 止」), as the toasts do (1.6); a word too long still breaks. */
+:lang(zh) .confirm-text { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 /* M-3387: a list closed under a confirm's text (every tool name a restricted switch stops), and the same on Permissions. */
 .confirm-more, .contact-would-all { margin-top: var(--s-2); font-size: var(--fs-sm); color: var(--text-2); }
 .confirm-more > summary, .contact-would-all > summary { cursor: pointer; }
@@ -2646,21 +2896,65 @@ strong.org-name { font-size: var(--fs-sm); color: var(--text); }
    on a phone a bottom sheet. Tone over borders; the status tokens for the level's tier. */
 .oo-card { position: absolute; left: 0; top: 0; z-index: 8; width: 320px; max-height: calc(100% - 2 * var(--s-3)); overflow-y: auto; box-sizing: border-box; padding: var(--s-3); font-size: var(--fs-sm); line-height: var(--lh-sm);
   color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-2); }
-.oo-card.sheet { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 75dvh; transform: none; z-index: 40; border-radius: var(--r-lg) var(--r-lg) 0 0;
+.oo-card.sheet { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: var(--oo-sheet-max, 50dvh); transform: none; z-index: 40; border-radius: var(--r-lg) var(--r-lg) 0 0;
   padding-bottom: calc(var(--s-3) + env(safe-area-inset-bottom, 0px)); touch-action: none; }
 /* M-3253: the sheet sits on the window's foot (M-3166 took the phone's tab bar away: the old 56 px lift left a gap), its
    close and its two actions a fingertip's 44 px. */
 .oo-card.sheet { padding: var(--s-2) var(--s-4) max(var(--s-4), env(safe-area-inset-bottom, 0px)); }
+/* M-3633: the sheet takes at most half the window, so the office stays in view above it whatever the pack's card (a
+   large avatar and every section scroll inside it); its actions stay at its foot while the rest scrolls. */
+/* …and on a desk, a card held shorter under an area's name (it scrolls) keeps its actions at its foot the same way. */
+.oo-card .oo-card-actions { position: sticky; bottom: calc(-1 * var(--oo-card-frame-pad, var(--s-3))); z-index: 2;
+  margin-bottom: calc(-1 * var(--oo-card-frame-pad, var(--s-3))); padding-bottom: var(--oo-card-frame-pad, var(--s-3)); background: var(--oo-card-bg, var(--surface)); }
+/* …and while there is more to scroll (data-more), the content fades into them: a cue that the card goes on. */
+.oo-card[data-more] .oo-card-actions::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--s-7); pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--oo-card-bg, var(--surface))); }
+.oo-card.sheet .oo-card-actions, .oo-card-custom.sheet .oo-card-actions { position: sticky; bottom: calc(-1 * max(var(--s-4), env(safe-area-inset-bottom, 0px)));
+  z-index: 2; margin-bottom: calc(-1 * max(var(--s-4), env(safe-area-inset-bottom, 0px))); padding: var(--s-2) 0 max(var(--s-4), env(safe-area-inset-bottom, 0px));
+  background: var(--oo-card-bg, var(--surface)); }
+/* A pack's card.motion: how the card pops up (opacity and the individual scale/translate, so its placement transform stays). */
+.oo-card[data-enter] { animation: var(--oo-card-enter-ms, 220ms) both; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+.oo-card[data-enter="fade"] { animation-name: oo-card-fade; }
+.oo-card[data-enter="pop"] { animation-name: oo-card-pop; }
+.oo-card[data-enter="rise"] { animation-name: oo-card-rise; }
+.oo-card[data-enter="slide"] { animation-name: oo-card-slide; }
+.oo-card[data-enter="bounce"] { animation-name: oo-card-bounce; animation-timing-function: linear; }
+@keyframes oo-card-fade { from { opacity: 0; } }
+@keyframes oo-card-pop { from { opacity: 0; scale: .86; } }
+@keyframes oo-card-rise { from { opacity: 0; translate: 0 14px; } }
+@keyframes oo-card-slide { from { opacity: 0; translate: -18px 0; } }
+@keyframes oo-card-bounce { 0% { opacity: 0; scale: .7; } 55% { opacity: 1; scale: 1.06; } 75% { scale: .97; } 100% { scale: 1; } }
+@media (prefers-reduced-motion: reduce) { .oo-card[data-enter] { animation: none; } }
 .oo-card.sheet .oo-card-close { width: var(--tap); height: var(--tap); margin: -6px -8px 0 0; }
 .oo-card.sheet .oo-card-actions .btn { flex: 1; min-height: var(--tap); justify-content: center; }
 .oo-card.sheet .oo-card-actions { flex-wrap: wrap; }
+/* #4504: the card's pose preview — a labelled picker and Replay (a small button) on one row: the picker shrinks, Replay keeps its size. */
+.oo-card-preview { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
+.oo-card-preview label { display: flex; align-items: center; gap: var(--s-1); flex: 1; min-width: 0; }
+.oo-card-preview select { flex: 1; min-width: 0; }
+.oo-card-preview .btn { flex: none; }
+/* #4508 review: on the sheet, a fingertip's 44 px like the actions row; the select keeps 16 px text from the coarse-pointer rule at the top. */
+.oo-card.sheet .oo-card-preview select, .oo-card.sheet .oo-card-preview .btn { min-height: var(--tap); }
 .oo-card-grip { width: 36px; height: 4px; margin: 0 auto var(--s-2); border-radius: var(--r-full); background: var(--surface-2); }
+/* M-3633: a sheet whose content scrolls scrolls natively (pan-y); its grip is then the handle that closes it — kept at
+   its top, a fingertip tall (the bar drawn in the middle of it), never taken by the browser (touch-action none). */
+.oo-card.sheet[data-scrolls], .oo-card-custom.sheet[data-scrolls] .oo-card-body { touch-action: pan-y; }
+.oo-card.sheet .oo-card-grip { position: sticky; top: calc(-1 * var(--s-2)); z-index: 3; box-sizing: content-box; width: 36px; height: 4px;
+  padding: calc((var(--tap) - 4px) / 2) calc(50% - 18px); margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)) 0; background-clip: content-box; touch-action: none; cursor: grab; }
 .oo-card-head { display: flex; gap: var(--s-3); align-items: flex-start; }
 .oo-card-avatar { position: relative; flex: none; width: 56px; height: 56px; border-radius: var(--r-md); background: var(--surface-2); }
-.oo-card-avatar canvas { width: 56px; height: 56px; image-rendering: pixelated; }
+.oo-card-avatar canvas { width: 56px; height: 56px; image-rendering: pixelated; border-radius: inherit; }
 .oo-card-avatar .oo-badge { position: absolute; left: -6px; top: -6px; }
 .oo-card-names { flex: 1; min-width: 0; }
 .oo-card-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oo-card-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.oo-card-name-row .oo-card-name { min-width: 0; }
+.oo-card-rename-btn { flex: none; width: 24px; height: 24px; font-size: var(--fs-sm); color: var(--text-2); }
+.oo-card-rename { width: 100%; font: inherit; font-weight: 600; }
+/* A phone: the pencil keeps its size (the name's row does not grow) and no square behind it; a clear ::after reaches --tap. */
+.oo-card-rename-btn { position: relative; }
+.oo-card.sheet .oo-card-rename-btn, .oo-card.sheet .oo-card-rename-btn:hover { background: transparent; }
+.oo-card.sheet .oo-card-rename-btn::after { content: ""; position: absolute; inset: calc((24px - var(--tap)) / 2); z-index: 4; }   /* over the grip (z 3), as the close button reaches */
 /* One line, cut; a fixed line height so a CJK fallback in the mono stack doesn't make it taller. */
 .oo-card-instance { height: 18px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-2); }
 .oo-card-state { color: var(--text-2); }
@@ -2685,7 +2979,7 @@ strong.org-name { font-size: var(--fs-sm); color: var(--text); }
 .oo-card-custom.sheet { width: auto; max-width: none; padding: 0; border-radius: var(--oo-card-radius, var(--r-lg)) var(--oo-card-radius, var(--r-lg)) 0 0; }
 .oo-card-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; border-radius: inherit; }
 .oo-card-body { position: relative; z-index: 1; padding: var(--oo-card-frame-pad, var(--s-3)); max-height: inherit; overflow-y: auto; box-sizing: border-box; }
-.oo-card-custom.sheet .oo-card-body { padding: max(var(--s-2), var(--oo-card-frame-pad, var(--s-2))) max(var(--s-4), var(--oo-card-frame-pad, var(--s-4))) max(var(--s-4), env(safe-area-inset-bottom, 0px)); max-height: 75dvh; touch-action: pan-y; }
+.oo-card-custom.sheet .oo-card-body { padding: max(var(--s-2), var(--oo-card-frame-pad, var(--s-2))) max(var(--s-4), var(--oo-card-frame-pad, var(--s-4))) max(var(--s-4), env(safe-area-inset-bottom, 0px)); max-height: var(--oo-sheet-max, 50dvh); touch-action: none; }
 .oo-card-custom .oo-card-grip { background: var(--oo-card-muted, var(--surface-2)); opacity: 0.45; }
 .oo-card-custom .oo-card-avatar { box-sizing: border-box; width: var(--oo-card-avatar, 56px); height: var(--oo-card-avatar, 56px); border-radius: var(--oo-card-radius, var(--r-md));
   border: 1px solid var(--oo-card-border, var(--border)); background: color-mix(in srgb, var(--oo-card-bg, var(--surface-2)) 82%, var(--oo-card-text, var(--text)) 18%); }
@@ -2750,6 +3044,23 @@ button.oo-tile-label:focus-visible { outline: 2px solid var(--focus); outline-of
 .oo-desks:focus-within { position: absolute; z-index: 7; left: var(--s-2); bottom: var(--s-2); width: auto; height: auto; max-height: 40%; margin: 0; padding: var(--s-1); clip: auto; overflow-y: auto;
   display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 2 * var(--s-2)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); white-space: normal; }
 .oo-desk { font-size: var(--fs-xs); padding: 2px 6px; border-radius: var(--r-sm); background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+/* M-3665: zoomed too far out to read the name tags (a phone's whole office, about 30 %: 3 px), the names show here — a row
+   of chips over the stage's foot, scrolling sideways, each a whole touch target that opens that person's card. */
+.oo[data-tags-off] .oo-desks { position: absolute; z-index: 5; left: var(--s-2); right: var(--s-2); bottom: var(--s-2); width: auto; height: auto; max-height: none;
+  margin: 0; padding: var(--s-1); clip: auto; overflow-x: auto; overflow-y: hidden; display: flex; flex-wrap: nowrap; gap: var(--s-1); max-width: none; white-space: nowrap;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-full); overscroll-behavior-x: contain; }   /* flat: no shadow (leader's check) */
+.oo[data-tags-off] .oo-desks > li { flex: none; }
+.oo[data-tags-off] .oo-desks > li[data-call] { order: -1; }   /* a call first, in view, its chip in the warning colour */
+.oo[data-tags-off] .oo-desks > li[data-call] .oo-desk { border-color: var(--warn); }
+/* More to scroll (data-more-left/right, desksCue): the row's edge fades, as the zone pills' does — never a chip cut short. */
+.oo[data-tags-off] .oo-desks[data-more-right] { -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 32px), transparent); mask-image: linear-gradient(to right, currentColor calc(100% - 32px), transparent); }
+.oo[data-tags-off] .oo-desks[data-more-left] { -webkit-mask-image: linear-gradient(to left, currentColor calc(100% - 32px), transparent); mask-image: linear-gradient(to left, currentColor calc(100% - 32px), transparent); }
+.oo[data-tags-off] .oo-desks[data-more-left][data-more-right] { -webkit-mask-image: linear-gradient(to right, transparent, currentColor 32px, currentColor calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, currentColor 32px, currentColor calc(100% - 32px), transparent); }
+/* #4466 Hide names: the zoomed-out row keeps only the callers (as their tags do); nobody calling, no row. */
+.oo[data-tags-off][data-names-off] .oo-desks > li:not([data-call]) { display: none; }
+.oo[data-tags-off][data-names-off] .oo-desks:not(:has(> li[data-call])) { display: none; }
+.oo[data-tags-off] .oo-stage .oo-snacks { bottom: calc(var(--s-2) + var(--tap) + var(--s-4)); }   /* the snack tray above the row */
+.oo[data-tags-off] .oo-desk { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 var(--s-3); border-radius: var(--r-full); font-size: var(--fs-sm); }
 .oo-desk:focus-visible { outline: none; border-color: var(--focus); box-shadow: inset 0 -2px 0 var(--focus); }
 /* #2513: Edit layout (fleet-office-layout.js) — an SVG over the canvas (placed and sized through the CSSOM), its 1280×720
    grid, the areas, corridors and a handle for each seat, item, the door and waypoint; its bar sticks to the stage's foot. */
@@ -2835,7 +3146,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 }
 /* M-3253 (Argon's phone review): the Office on a phone, held upright or turned sideways (a coarse pointer in a short window,
    as fleet-office.js OFFICE_PHONE_Q). Above the office two rows only: Fleet's header, then Find, the view switch and one
-   44 px ⋯ (the Office's tools and Live in a sheet: .oo-sheet) — no wrapping bar. The stage takes the rest; its zoom pill is
+   44 px ⋯ (the Office's tools and Live in a sheet: .oo-sheet) — no wrapping bar (except under 370 px, M-3727: Find on its own
+   row, the switch and ⋯ under it, so ⋯ stays on screen). The stage takes the rest; its zoom pill is
    −, the zoom, +, fullscreen (Fit and Fill are in the sheet), 44 px each; the zone pills along its foot. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .oc-office:has(.oo-more-btn) > .oc-bar { flex-wrap: nowrap; padding: var(--s-1) var(--s-3); }
@@ -2845,6 +3157,13 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .oc-tools:has(.oo-more-btn) .seg-inline { flex: none; }
   .oc-tools .oo-more-btn { flex: none; width: var(--tap); height: var(--tap); }
   @media (hover: none) { .oc-tools .oo-more-btn:hover { background: none; } }   /* a tap leaves :hover stuck on touch */
+  /* M-3727: Find (at least 88 px), the view switch and ⋯ need about 342 px (en) — more than a 320–360 px phone has: ⋯ went
+     off-screen. There, Find takes the first row and the switch and ⋯ (at the right) the second; every control stays whole. */
+  @media (max-width: 369px) {
+    .oc-office .oc-bar .oc-tools:has(.oo-more-btn) { flex-wrap: wrap; row-gap: var(--s-1); }
+    .oc-tools:has(.oo-more-btn) .oc-find { flex: 1 0 100%; }
+    .oc-tools .oo-more-btn { margin-left: auto; }
+  }
   .oo.phone > :not(.oo-stage):not(dialog) { margin-left: var(--s-3); margin-right: var(--s-3); }
   .oo.phone .oo-stage { min-height: 160px; }
   .oo.phone .oo-mini { display: none; }
@@ -2861,6 +3180,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .oo-zone-pills[data-more-right] { -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 32px), transparent); mask-image: linear-gradient(to right, currentColor calc(100% - 32px), transparent); }
   .oo-zone-pills[data-more-left] { -webkit-mask-image: linear-gradient(to left, currentColor calc(100% - 32px), transparent); mask-image: linear-gradient(to left, currentColor calc(100% - 32px), transparent); }
   .oo-zone-pills[data-more-left][data-more-right] { -webkit-mask-image: linear-gradient(to right, transparent, currentColor 32px, currentColor calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, currentColor 32px, currentColor calc(100% - 32px), transparent); }
+  /* M-3665: in the row under the stage the chips wrap to a second line rather than scroll off its edge ("Nap cor…"
+     was cut on a phone): every area's whole name and count is in view. */
+  .oo > .oo-zone-pills, .oo > .oo-zone-pills[data-more-left], .oo > .oo-zone-pills[data-more-right] { flex-wrap: wrap; overflow-x: visible; border-radius: var(--r-lg); -webkit-mask-image: none; mask-image: none; }
   .oo-snacks { left: var(--s-2); bottom: max(var(--s-2), env(safe-area-inset-bottom, 0px)); max-width: calc(100% - 2 * var(--s-2)); }
   .oo-stage:has(.oo-zone-pills) .oo-snacks { bottom: calc(max(var(--s-2), env(safe-area-inset-bottom, 0px)) + 52px); }
 }
@@ -2874,7 +3196,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .oo-sheet :is(.oo-sheet-bar > *, .oo-sheet-live) { min-height: var(--tap); }
 .oo-sheet :is(.oo-pick, .check) { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text); }
 .oo-sheet .oo-pick { justify-content: space-between; }
-.oo-sheet .oo-pick .tb-select { width: 62%; min-height: var(--tap); font-size: var(--fs-md); }
+.oo-sheet .oo-pick .tb-select { width: 62%; max-width: none; min-height: var(--tap); font-size: var(--fs-md); }   /* M-3743: not the bar's 150 px cap ("Pop-up window" was cut) */
 .oo-sheet .dlg-x { width: var(--tap); height: var(--tap); }
 /* M-3556: more below the fold fades out at the sheet's foot, over the rows (data-more: set while not at the end). */
 .oo-sheet .dlg-body[data-more]::after { content: ""; position: sticky; bottom: calc(-1 * var(--s-4)); flex: none; display: block; height: 48px;
@@ -3031,13 +3353,35 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-report-expanded .cmd-report-body { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
 .cmd-report-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-2); }
 .cmd-report-tools .field { flex: 1; min-width: 0; }
-.cmd-report-status .us-table th:first-child { width: 28%; }
-.cmd-report-status .us-table th:nth-child(3) { width: 20%; }
+.cmd-report-status .us-table th:first-child { width: 24%; }
+/* M-3943: Profile (3rd) beside Backend; Model (4th) keeps the room it had. */
+.cmd-report-status .us-table th:nth-child(3) { width: 12%; }
+.cmd-report-status .us-table th:nth-child(4) { width: 18%; }
 .cmd-report h3 { margin: 0 0 var(--s-2); font-size: var(--fs-sm); }
 .cmd-report .note { overflow-wrap: anywhere; white-space: pre-wrap; }
 .cmd-report table { table-layout: fixed; width: 100%; border-collapse: collapse; }
 .cmd-report td, .cmd-report th { overflow-wrap: anywhere; }
 .cmd-metrics td, .cmd-metrics th { padding: var(--s-2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+/* M-3943: each status column's sort and filter menu — the header itself on a desk, a row of buttons on a phone. */
+.report-col-menu { display: block; }
+.report-col-btn { display: flex; align-items: center; gap: var(--s-1); width: 100%; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; font-weight: inherit; text-align: left; cursor: pointer; border-radius: var(--r-sm); }
+.report-col-btn:hover, .report-col-btn:focus-visible { color: var(--accent); }
+.report-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.report-col-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.report-col-mark { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--text-3); }
+.report-col-mark .icon { display: block; }
+/* Value checkboxes read as boxes, ticked or not (the shared menu draws only the tick). */
+.report-col-menu [role=menuitemcheckbox] .menu-tick { width: 16px; height: 16px; box-sizing: border-box; justify-content: center; align-items: center;
+  border: 1.5px solid var(--text-3); border-radius: 3px; }
+.report-col-menu [role=menuitemcheckbox][aria-checked=true] .menu-tick { border-color: var(--accent); }
+.report-col-menu [role=menuitemcheckbox] .menu-tick .icon { width: 12px; height: 12px; }
+/* A long list ends with room below its last item (Clear filter), not flush against the edge. */
+.report-col-menu > .menu-list { padding-bottom: var(--s-3); }
+.report-col-btn.active .report-col-mark, .report-col-chip.active, .report-col-chip.active .report-col-mark { color: var(--accent); }
+/* Open is not filtered: an open menu's button gets a plain fill; only a sort or filter turns a column the accent colour. */
+.cmd-report .report-col-btn[aria-expanded=true], .cmd-report .report-col-chip[aria-expanded=true] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.report-col-bar { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .cmd-report-body { max-height: 25vh; }
   .cmd-report-tools input, .cmd-report-tools .btn { min-height: var(--tap); }
@@ -3048,6 +3392,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .cmd-report-status .us-table tr { margin-bottom: var(--s-3); padding: var(--s-2); border-bottom: 1px solid var(--border); }
   .cmd-report-status .us-table td { display: flex; justify-content: space-between; gap: var(--s-3); border: 0; }
   .cmd-report-status .us-table td::before { content: attr(data-label); color: var(--text-3); flex-shrink: 0; }
+  .report-col-bar { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-2); }
+  .cmd-report-status .cmd-report-tools .field { flex-basis: 100%; }
+  .report-col-chip { min-height: var(--tap); }
+  .report-col-chip .report-col-label { overflow-wrap: normal; }
 
 }
 .cmd-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-ui); color: var(--text-2); }
@@ -3353,6 +3701,47 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .tb-project-pct { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); }
 .tb-project-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); font-size: var(--fs-xs); color: var(--text-2); }
 .tb-project-menu { position: absolute; top: var(--s-2); right: var(--s-2); }
+/* No project, made hard to miss (fleet-task-sort.js): Home's list (the Waiting box's frame), the tile first and outlined, the header's link. */
+.tb-sort-hint { margin: 0 0 var(--s-2); }
+.tb-sort-row { gap: var(--s-2) var(--s-3); }
+.tb-sort-row .tb-wait-title { flex: 1 1 240px; }
+.tb-sort-meta { font-size: var(--fs-xs); white-space: nowrap; }
+.tb-sort-pick { flex: 0 0 auto; min-width: 140px; }
+.tb-sort-foot { display: flex; margin-top: var(--s-2); }
+.tb-project.needs-sort { border-color: var(--warn-line); }
+.tb-project.needs-sort:hover { border-color: var(--warn); }
+.tb-sort-link { border: 0; cursor: pointer; }
+.tb-sort-link:hover { text-decoration: underline; }
+/* The header's link: a pill in the stats line on the desk ("N in No project →"); on a phone a full-width banner (below). */
+.tb-sort-link > svg, .tb-sort-link-long, .tb-sort-link-go { display: none; }
+/* On a phone or a touch screen (style guide §7: every control a 44px box), laid out for a narrow screen rather than drawn
+   bigger. Home's list is one card: a tinted head (title, hint), then a row per card split by a line — the title across the
+   whole width (its 44px box from padding that negative margins take back, so nothing is drawn bigger), under it who/when on
+   the left and the picker as a small capsule on the right (32px drawn in a 44px box: transparent border; the two boxes
+   meet, they do not overlap), and "See all" as
+   the card's last row. A project's board puts the link on its own line under the stats, as a 44px banner: "No project:
+   N to file … File them →". The desk keeps the Waiting box's rows and the pill. */
+@media (pointer: coarse), (max-width: 899px) {
+  .tb-sort { padding: 0; overflow: hidden; }
+  .tb-sort > .tb-section-title { margin: 0; padding: var(--s-3) var(--s-4) var(--s-1); background: var(--warn-bg); }
+  .tb-sort > .tb-sort-hint { margin: 0; padding: 0 var(--s-4) var(--s-3); background: var(--warn-bg); }
+  .tb-sort > .rows { gap: 0; }
+  /* the row gap is the title's growth (12px at a 20px line), so the title's 44px box ends where the picker's begins: no overlap */
+  .tb-sort-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4) var(--s-2); border-top: 1px solid var(--border); border-radius: 0; background: none; }
+  .tb-sort-row .tb-wait-title { --grow: max(0px, calc((var(--tap) - 1lh) / 2)); grid-column: 1 / -1; padding-block: var(--grow); margin-block: calc(-1 * var(--grow)); }
+  .tb-sort-row .tb-sort-meta { grid-column: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tb-sort-row .tb-sort-pick { grid-column: 2; width: auto; min-width: 0; max-width: 45vw; min-height: var(--tap); padding-inline: var(--s-3);
+    border: 0; border-block: 6px solid transparent; border-radius: calc((var(--tap) - 12px) / 2) / calc(var(--tap) / 2); background-color: var(--surface-2); background-clip: padding-box; }   /* the painted end is a half circle (16 / 16) */
+  .tb-sort-foot { margin: 0; border-top: 1px solid var(--border); }
+  .tb-sort-foot .btn { flex: 1; min-height: var(--tap); border-radius: 0; color: var(--accent); font-size: var(--fs-sm); }
+  .tb-stats .tb-flag.tb-sort-link { order: 1; flex: 1 1 100%; gap: var(--s-2); min-height: var(--tap); margin-top: var(--s-1); padding: 0 var(--s-4);
+    border: 1px solid var(--warn-line); border-radius: var(--r-md); font-size: var(--fs-sm); white-space: normal; text-align: left; }
+  .tb-sort-link > svg { display: inline-block; flex: none; }
+  .tb-sort-link-long { display: inline; min-width: 0; }
+  .tb-sort-link-short { display: none; }
+  .tb-sort-link-go { display: inline; margin-left: auto; font-weight: var(--fw-medium); }
+  .tb-sort-link:hover { text-decoration: none; }
+}
 .tb-archived { display: flex; flex-direction: column; gap: var(--s-2); align-items: flex-start; }
 .tb-archived > .tb-projects { align-self: stretch; }
 
@@ -3550,13 +3939,22 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .tc-meta { padding: 0; background: none; }
   /* #2299: a phone's waiting row: pill and title on one line, the actions under them (assignee left, buttons right). */
   .tb-wait-main > .tb-pill { min-width: 0; }
-  .tb-wait-actions { flex-basis: 100%; margin-left: 0; }
-  .tb-wait-actions > .muted { margin-right: auto; }
+  /* The assignee, then the answers on one line: the two buttons share what the name leaves (they never part onto two lines, as they did at 360px);
+     a long name gives way with "…" before a button does, and a lone button (Answer) keeps its own width at the right. */
+  .tb-wait-actions { flex-basis: 100%; margin-left: 0; flex-wrap: nowrap; }
+  .tb-wait-actions > .muted { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tb-wait-actions .btn { flex: 1 0 auto; padding-inline: var(--s-2); }
+  .tb-wait-actions > button:only-of-type { flex: 0 0 auto; padding-inline: var(--s-4); }
   /* #2299: on the board its toasts come in above the tabs, not over its title, search and progress — unless a card's
      sheet is open (its buttons are at the bottom). */
   .shell:has(.tb-home, .tb-board-page):not(:has(dialog[open])) .toasts { top: auto; bottom: calc(56px + env(safe-area-inset-bottom) + var(--s-3)); }
   /* …and they do not pile down the board: an older confirmation gives way to two newer toasts; an error never does. */
   .shell:has(.tb-home, .tb-board-page) .toasts > .toast.ok:nth-last-child(n+3) { display: none; }
+}
+/* A very narrow phone (320px): the waiting row's name has a line of its own and the two buttons share the next one. */
+@media (max-width: 339px) {
+  .tb-wait-actions { flex-wrap: wrap; }
+  .tb-wait-actions > .muted { flex-basis: 100%; }
 }
 /* On a desk a project's columns reach the bottom of the page, as taskhall's: a card drops anywhere down a column, and
    an empty column still reads as one. The page's column, the board and its scroller pass the height down as flex. */
@@ -3955,7 +4353,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-access-session > .grid2, .p-settings .s-public-entry > .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .p-settings .s-access-policy { color: var(--text-3); font-size: var(--fs-sm); }
 .p-settings .s-access-policy > summary { display: flex; align-items: center; gap: var(--s-2); width: fit-content; cursor: pointer; padding: var(--s-1) 0; }
-.p-settings .s-access-policy > p { max-width: 80ch; margin: var(--s-2) 0 0; line-height: 1.6; }
+.p-settings .s-access-policy > p { max-width: 80ch; margin: var(--s-2) 0 0; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
 .p-settings .s-terminal-disclosure, .p-settings .s-public-credentials { min-width: 0; }
 .p-settings .s-terminal-disclosure > summary, .p-settings .s-public-credentials > summary { padding: var(--s-2) 0; }
 .p-settings .s-terminal-disclosure > .drawer-body > .s-web-fields > .card { padding: 0; background: transparent; }
@@ -4467,7 +4865,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-color-summary { display: grid; grid-template-columns: 112px minmax(0, 1fr) 16px; gap: 16px; align-items: center; min-height: 38px; cursor: pointer; list-style: none; }
 .p-settings .s-color-summary::-webkit-details-marker { display: none; }
 .p-settings .s-color-summary > .s-ap-title { margin: 0; }
-.p-settings .s-color-summary > svg { color: var(--text-3); transition: transform .15s; }
+.p-settings .s-color-summary > svg { color: var(--text-3); }
 .p-settings .s-colors[open] > .s-color-summary > svg { transform: rotate(90deg); }
 .p-settings .s-color-summary-places { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .p-settings .s-color-summary-places > span { padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; }
@@ -4508,7 +4906,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-chat-section-head .s-list-toolbar > span { font-size: var(--fs-xs); color: var(--text-3); }
 .p-settings .s-chat-empty { display: flex; align-items: center; gap: 12px; padding: 20px 16px; min-height: 76px; border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--text-3); }
 .p-settings .s-chat-empty > svg { flex: none; }
-.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
+.p-settings .s-chat-empty > p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; min-width: 0; }
+/* M-4053: Clear filter / New connection beside the empty line: its own size on a phone, at the row's end. */
+.p-settings .s-chat-empty > .btn { flex: none; margin-left: auto; }
 .p-settings .s-classic-area { display: grid; gap: 20px; }
 .p-settings [data-section="chat"] .s-web-chat { margin: 0; padding: 24px; gap: 12px; }
 .p-settings [data-section="chat"] .s-web-chat > h3 { font-size: var(--fs-lg); color: var(--text); letter-spacing: 0; text-transform: none; }
@@ -4547,7 +4947,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   background: color-mix(in srgb, var(--accent) 9%, var(--surface)); color: var(--text-2); font-size: 14px; line-height: 1.6;
 }
 .p-settings :is(.s-access-banner, .s-effective-notice) > svg { flex: none; color: var(--accent); margin-top: 2px; }
-.p-settings .s-access-banner > p { margin: 0; flex: 1; }
+.p-settings .s-access-banner > p { margin: 0; flex: 1; word-break: keep-all; overflow-wrap: anywhere; }   /* M-3900: zh words whole on a phone (「立即」, never 「立 / 即」) */
 .p-settings .s-access-banner .s-access-policy { flex: 0 1 auto; }
 .p-settings .s-access-banner .s-access-policy[open] { flex: 1 0 100%; }
 .p-settings .s-access-banner { flex-wrap: wrap; }
@@ -4868,6 +5268,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 .hub-setup-fingerprint > span { display: inline-block; white-space: nowrap; }
 @media (max-width: 600px) {
+  .hub-admin-creators label.check { min-height: var(--tap); }
   .hub-setup :is(input:not([type="checkbox"]), select) { min-height: var(--tap); }
 }
 
@@ -4976,6 +5377,43 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* A category's panel takes no box of its own: its cards are stacked by .s-section-layout's gap, like Settings' cards. */
 .ap-panel { display: contents; }
 .ap-panel[hidden] { display: none; }
+/* M-3734: an agent page's Who can use (agent-who-can-use.js): Web guests and Hub, each a card of the section's column. */
+.ap-who { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.ap-who .ap-who-admins { margin: 0; }
+.ap-who-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; }
+.ap-who-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--border); min-width: 0; }
+.ap-who-row:first-child { border-top: 0; }
+.ap-who-av { flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-2); color: var(--text-2); font-weight: 600; }
+.ap-who-id { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ap-who-id .note { white-space: normal; }
+.ap-who-state { margin-top: 2px; }
+.ap-who-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ap-who-actions .btn, .ap-who-derived .btn, .ap-who-hub .btn, .ap-who-guests > .field-row .btn { min-height: var(--tap); }
+.ap-who-add { margin-top: 16px; }
+.ap-who-add > summary { min-height: var(--tap); display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; list-style: none; }
+.ap-who-add > summary::-webkit-details-marker { display: none; }
+.ap-who-add > summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); }
+.ap-who-add[open] > summary::before { transform: rotate(45deg); }
+.ap-who-derived { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 8px 0; }
+.ap-who-derived > .note { margin: 0; }
+.ap-who-derived .btn { margin-top: 4px; }
+.ap-who-go { white-space: nowrap; }
+.ap-who-guests > .field-row { margin: 4px 0 8px; }
+.ap-who-actions .ap-who-remove { margin-left: 16px; }
+.ap-who-confirm-note { margin-top: 4px; }
+.ap-who-add .input { width: 100%; max-width: 420px; min-height: var(--tap); margin: 8px 0; }
+.ap-who-off { padding: 2px 0 2px 10px; border-left: 3px solid var(--warn); color: var(--text); }
+.ap-who-hub-state { margin: 8px 0; font-weight: 600; }
+.ap-who-hub[data-hub-state="shared"] .ap-who-hub-state { color: var(--ok); }
+.ap-who .err { color: var(--danger); }
+.ap-who .field-row { flex-wrap: wrap; }
+.ap-who .field-row .btn { white-space: normal; text-align: center; max-width: 100%; }
+@media (max-width: 599px) {
+  .ap-who .field-row { flex-direction: column; align-items: stretch; }
+  .ap-who-actions { margin-left: calc(32px + 12px); width: 100%; }
+  .ap-who-actions .ap-who-remove { margin-left: auto; }
+}
 .p-details .d-actions .field-row { flex-wrap: wrap; }
 /* The sidebar's ⚙: one step to an agent's settings — on hover or focus on a desktop and on the open row, always on a touch screen. */
 .inst-gear { flex: none; width: 28px; height: 28px; padding: 0; color: var(--text-3); display: inline-grid; place-items: center; }
@@ -5066,15 +5504,30 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
   .sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .av-cli, .sidebar.fleet-side .v-group-kind, .sidebar.fleet-side .v-meta { display: none !important; }
-  .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-title h1, .p-fleet > .panel-head .panel-actions { display: none !important; }
-  /* The title gives way, but a host-memory warning (its subtitle) stays: a line of its own under ☰ and the tabs (#4008 review). */
-  .p-fleet > .panel-head .panel-title:not(:has(.host-mem)) { display: none; }
-  .p-fleet > .panel-head:has(.host-mem) { flex-wrap: wrap; }
-  .p-fleet > .panel-head .panel-title:has(.host-mem) { order: 10; flex: 1 0 100%; min-height: 0; padding-bottom: var(--s-1); }
+  .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-actions { display: none !important; }
+  /* M-3722: two rows — ☰ and this page's name (a host-memory warning, its subtitle, under it, #4008 review), then every tab
+     as an icon across the whole width, each a full touch target: eight no longer fit beside ☰ at 390 px. A tab's name stays
+     its accessible name (visually hidden). */
+  .p-fleet > .panel-head { flex-wrap: wrap; }
+  .p-fleet > .panel-head .panel-title { flex: 1 1 0; min-width: 0; }
+  .p-fleet > .panel-head .panel-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .p-fleet > .panel-head .panel-title .panel-sub:has(.host-mem) { flex: 1 1 auto; width: auto; }
-  .p-fleet > .panel-head .fleet-phone-tabs { flex: 1; min-width: 0; order: initial; padding: 0; margin: 0; overflow-x: auto; flex-wrap: nowrap; }
+  .p-fleet > .panel-head .fleet-phone-tabs { order: 20; flex: 1 0 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; min-width: 0; padding: 0; margin: 0; overflow: visible; }
+  .p-fleet > .panel-head .fleet-phone-tabs .seg-item { min-height: var(--tap); min-width: 0; padding: 0; justify-content: center; }
+  /* The tab you are on: a flat accent-tinted pill and the accent icon (≥ 3:1: the cue). The grey tile alone was about 1.2:1; a
+     line under it read as a raised key (the user, #4453). No line, border or shadow; the same in dark. */
+  .p-fleet > .panel-head .fleet-phone-tabs .seg-item.active { color: var(--accent); background: var(--surface-2); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); box-shadow: none; border-color: transparent; }
+  .p-fleet > .panel-head .fleet-phone-tabs .seg-item span { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .p-fleet .oc-bar > span:first-child, .p-fleet .oc-bar .org-counts { display: none; }
   .p-fleet .oc-bar .oc-tools { flex-wrap: nowrap; overflow-x: auto; width: 100%; }
+}
+/* M-3722 (#4453 review): eight 44 px tabs need 352 px. Under 384 px (the gutters would leave less: 360 px phones, 375 px
+   ones) the row runs edge to edge; under 352 px it is two rows of four. Every tab stays a 44 × 44 target. */
+@media (max-width: 383px) {
+  .p-fleet > .panel-head .fleet-phone-tabs { margin-left: calc(-1 * max(var(--s-4), env(safe-area-inset-left))); margin-right: calc(-1 * max(var(--s-4), env(safe-area-inset-right))); }
+}
+@media (max-width: 351px) {
+  .p-fleet > .panel-head .fleet-phone-tabs { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 /* M-3166 (Argon 2, the user's OK of round 2): on a phone a toast (an agent waiting for you, a result) is one line — a pill that a
    tap puts away — and none shows while the keyboard is up. */
@@ -5121,6 +5574,19 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .contact-time-item { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .contact-decide { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
 .contact-decide-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+/* M-3736 J (S-228): the one card — Authorize this browser inline while unverified; the choice made before verification
+   marked (a ring, not focus: focus stays where it was); a host whose state isn't known says why. */
+/* The credits card's layout (the user's approved one-card style): a standard .n-item; the verify line is one row. */
+.rc-verify { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); margin-top: var(--s-1); font-size: var(--fs-sm); color: var(--text-2); }
+.rc-verify > *, .rc-auth > *, .rc-more > p { margin: 0; }
+.rc-auth { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.rc-more > p { margin-top: var(--s-1); }
+.rc-card .rc-reason .rc-state { margin-right: var(--s-1); }
+.rc-card :is(.rc-reason, .rc-verify > span) { word-break: keep-all; overflow-wrap: anywhere; }
+/* The scope phrase wraps as a whole (never "繼續＝ / 只放行…"), onto its own line when the reason leaves no room. */
+.rc-card .rc-scope { display: inline-block; max-width: 100%; }
+.rc-unknown { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-2); }
+.rc-unknown > * { margin: 0; }
 .contact-allow .field { flex: 1; min-width: 10em; }
 .contact-person-filter { max-width: 100%; min-width: 0; }
 .contact-person-filter > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -5288,7 +5754,27 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 /* Scoped grant metadata wraps as whole phrases; disabled decisions stay readable. */
 .contact-grant-meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
-.contact-grant-dialog .btn-primary:disabled { opacity: 1; background: var(--surface-2); color: var(--text-2); border-color: var(--border); }
+/* #4497: the expiry as a day and a 24-hour time from selects; they wrap as a group on a narrow sheet. */
+.contact-grant-when { display: flex; flex-direction: column; gap: var(--s-2); }
+.contact-until { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.contact-until > select { flex: 1 1 12rem; min-width: 0; }
+.contact-until-time { display: inline-flex; align-items: center; gap: var(--s-1); white-space: nowrap; }
+.contact-grant-dialog .dlg-body :is(p, .check span) { word-break: keep-all; overflow-wrap: anywhere; }   /* zh words whole */
+/* #4497 recheck: the body scrolls between the head and the footer (a flex child's min-height: auto let it run under the
+   footer buttons on a phone), with room after its last line so that line scrolls clear of them. */
+.contact-grant-dialog .dlg-body { min-height: 0; padding-bottom: var(--s-6); }
+.contact-grant-dialog .dlg-title { text-wrap: balance; }   /* M-3783: a two-line title on a phone splits evenly, no one-word last line */
+/* M-3783: the essentials in one line; what the rule allows, folded under it. */
+.contact-grant-more summary { cursor: pointer; color: var(--accent); font-size: var(--fs-sm); }
+.contact-grant-more > p { margin: var(--s-1) 0 0; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .contact-grant-more summary { display: list-item; min-height: var(--tap); padding-block: var(--s-2); box-sizing: border-box; }   /* keeps its ▶ marker */
+}
+/* #4497: the save button's two-part label wraps inside the button on a phone instead of widening the dialog (m3409's overflow
+   check), as the Hub directory editor's footer does. */
+.contact-grant-dialog .dlg-actions .btn { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; padding-block: var(--s-2); }   /* zh words whole: 「…並設為 / 常用轉交」, never 常 / 用 (M-3783) */
+/* #4497 recheck: the card's decision buttons keep their whole words; the row wraps to a second line instead of clipping. */
+.rc-card .rc-decide > .btn { flex: 0 0 auto; max-width: 100%; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .contact-grant-dialog :is(input:not([type=checkbox]), select, .check) { min-height: var(--tap); }
 }
@@ -5302,3 +5788,32 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .p-fleet :is(.tb-head-actions, .tb-title, .tb-stats) .btn { min-height: var(--tap); }
   .p-fleet .tb-project-menu .icon-btn { width: var(--tap); height: var(--tap); }   /* a project tile's ⋯ */
 }
+
+/* M-3678: the new owner stop action follows the phone tap target. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .n-actions .hub-close { min-height: var(--tap); min-width: var(--tap); } }
+
+/* H: provenance stays outside the collapsible message, with the existing flat notice disclosure. */
+.request-provenance { color: var(--text-2); margin-bottom: var(--s-2); overflow-wrap: anywhere; }
+.request-provenance strong { color: var(--text); font-size: inherit; font-weight: 600; }
+.request-provenance p { margin: var(--s-1) 0; }
+.request-provenance .n-raw { margin: var(--s-1) 0; }
+.request-provenance summary { cursor: pointer; list-style: disclosure-closed inside; }
+.request-provenance details[open] > summary { list-style-type: disclosure-open; }
+.request-provenance .msg-tools { opacity: 1; }
+.request-provenance .n-raw-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .request-provenance summary { min-height: var(--tap); display: list-item; padding-block: var(--s-3); }
+  .request-provenance .msg-tools button { min-height: var(--tap); min-width: var(--tap); }
+}
+
+/* One neutral viewport for Hub startup, before any workspace identity is drawn. */
+.session-loading-page { display: grid; place-items: center; min-height: 100dvh; box-sizing: border-box; margin: 0; padding: var(--s-4); background: var(--bg); color: var(--text-2); }
+/* Like .sk-boot, the initial frame is visible immediately, without content's anti-flash delay. */
+.session-loading-page .skeleton { opacity: 1; animation: none; }
+
+/* Beta.28 wording pass: the request-based approvals card keeps zh words whole (「關閉」, never 「關 / 閉」); a word too long still breaks. */
+.request-context-control p { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* Keep Traditional Chinese clauses together in the same card on Needs you. */
+:lang(zh) .request-context-need p { word-break: keep-all; overflow-wrap: anywhere; }

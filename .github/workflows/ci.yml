@@ -126,6 +126,9 @@ jobs:
     name: test-shard (${{ matrix.shard }})${{ matrix.os == 'ubuntu-26.04' && ' (ubuntu-26.04)' || '' }}
     runs-on: ${{ matrix.os }}
     needs: [detect-changes, setup]
+    # M-3912: a healthy shard takes 8-12 min. A starved runner once ran every file 5-10x slower (npm ci 43 s vs 9 s) and
+    # was still going at 46 min when cancelled by hand; without a cap it would run to GitHub's 6 h default. Fail fast instead.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -334,7 +337,7 @@ jobs:
       - name: Restore pinned CJK font archive
         id: cjk-cache
         if: needs.detect-changes.outputs.text-only != 'true'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         timeout-minutes: 1
         continue-on-error: true
         env:
@@ -400,7 +403,7 @@ jobs:
         run: PW_DIR="$GITHUB_WORKSPACE" REPO="$GITHUB_WORKSPACE" node scripts/ci/ui-gate-smokes.mjs --shard ${{ matrix.shard }}/3
       - name: Save verified CJK archive (best effort, after the gate)
         if: always() && matrix.shard == 1 && needs.detect-changes.outputs.text-only != 'true' && steps.cjk-fonts.outcome == 'success' && steps.cjk-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         timeout-minutes: 1
         continue-on-error: true
         with:

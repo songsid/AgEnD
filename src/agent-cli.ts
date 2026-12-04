@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { splitFlags } from "./cli-flags.js";
 import { agentTokenHeader } from "./agent-token-header.js";
 import { readAgentFile } from "./agent-file-read.js";
+import { sendTaskWrite, wantsAttach } from "./task-attach-client.js";
 import { listBundledSkills, readBundledSkill } from "./bundled-skills.js";
 import { ASSET_UPLOAD_MAX_BYTES, receivePreview, sendAssetInParts, THEME_ASSET_SLOTS, writePreview } from "./web-asset-parts.js";
 
@@ -99,9 +100,12 @@ const TASK_TEXT_FLAGS: Readonly<Record<string, string>> = {
   "--parent": "parent", "--scope": "scope", "--context": "context", "--size": "size", "--dispatcher": "dispatcher", "--status": "status",
   "--result": "result", "--state": "state", "--log": "log", "--comment": "comment", "--reason": "reason", "--watcher": "watcher",
   "--name": "name", "--filter-assignee": "filter_assignee", "--cursor": "cursor",
+  // Comment threads: the comment you answer / change (its number is the c12 `task get --detail` shows beside it; c, # and digits are all read).
+  "--reply-to": "reply_to", "--comment-id": "comment_id",
 };
 /** Repeatable: every occurrence is one more entry (`--acceptance` one checklist item each; `--depends-on` also takes a comma list). */
-const TASK_LIST_FLAGS: Readonly<Record<string, string>> = { "--acceptance": "acceptance", "--depends-on": "depends_on" };
+// `--attach FILE`: a file on your side to put on the card with the comment of this write; read here, never by the fleet.
+const TASK_LIST_FLAGS: Readonly<Record<string, string>> = { "--acceptance": "acceptance", "--depends-on": "depends_on", "--attach": "attach" };
 const TASK_INT_FLAGS: Readonly<Record<string, string>> = { "--version": "version", "--limit": "limit" };
 /** Repeatable whole numbers, comma lists too (`--check 1,3 --check 4`). */
 const TASK_INTS_FLAGS: Readonly<Record<string, string>> = { "--check": "check", "--uncheck": "uncheck" };
@@ -179,6 +183,10 @@ function taskArgs(words: string[]): Record<string, unknown> {
       break;
     }
     case "comment": args = { action: "update", id: rest[1] ?? "", comment: rest[2] }; break;
+    // edit-comment ID COMMENT_ID "new words": change a comment of your own (COMMENT_ID is the c12 `get --detail` shows).
+    case "edit_comment": args = { action, id: rest[1] ?? "", comment_id: rest[2], comment: rest[3] }; break;
+    // attach ID FILE [FILE…] [--comment TXT]: files from your working directory, on the card under a comment.
+    case "attach": args = { action, id: rest[1] ?? "", attach: rest.slice(2) }; break;
     case "create_project": args = { action, name: rest[1], description: rest[2] }; break;
     // move-project PROJECT ID [ID…]: PROJECT is a project's id (what `projects` lists) or `none`.
     case "move_project": args = { action, project: rest[1], ids: rest.slice(2) }; break;
@@ -287,8 +295,10 @@ async function main(): Promise<void> {
       break;
     }
     case "broadcast": {
-      const { flags, positional } = splitFlags(rest, [], ["--detail"]);
-      args = { message: positional[0] ?? "", team: positional[1], ...(flags["--detail"] ? { detail: true } : {}) };
+      // M-4098 (Prism R1): the first word is always the message, even one that reads "--all"; flags come after it.
+      const { flags, positional } = splitFlags(rest.slice(1), [], ["--detail", "--all"]);
+      if (positional.length > 1) die(`Unexpected broadcast words after the team: ${positional.slice(1).join(" ")}`);
+      args = { message: rest[0] ?? "", team: positional[0], ...(flags["--all"] ? { all: true } : {}), ...(flags["--detail"] ? { detail: true } : {}) };
       break;
     }
 
@@ -305,7 +315,13 @@ async function main(): Promise<void> {
     case "describe": args = { name: rest[0] ?? "" }; break;
     case "start": args = { name: rest[0] ?? "" }; break;
     case "spawn": args = { directory: rest[0], topic_name: rest[1], backend: rest[2] }; break;
-    case "delete": args = { name: rest[0] ?? "" }; break;
+    case "delete": {
+      // M-4098 (Prism R1): delete_topic defaults to true, so a word the CLI does not know must stop the call, not vanish.
+      const { flags, positional } = splitFlags(rest, [], ["--keep-topic"]);
+      if (positional.length !== 1 || positional[0]!.startsWith("-")) die(`Usage: delete NAME [--keep-topic] (got: ${rest.join(" ") || "nothing"})`);
+      args = { name: positional[0]!, ...(flags["--keep-topic"] ? { delete_topic: false } : {}) };
+      break;
+    }
     case "replace": args = { name: rest[0] ?? "", reason: rest[1] }; break;
     case "rename": args = { name: rest[0] ?? "" }; break;
     case "set-description": args = { description: rest[0] ?? "" }; break;
@@ -517,7 +533,23 @@ async function main(): Promise<void> {
   }
 
   try {
-    const result = await post(op, args);
+    // files named by `attach` are read here and staged on the fleet first; the write then carries their ids.
+    let result: string;
+    if (op === "task" && wantsAttach(args)) {
+      // The files are staged, the write sent with their ids, and the ones a refused write did not use given back (sendTaskWrite).
+      let written = "";
+      const sent = await sendTaskWrite(args, { workspace: process.cwd(), stateDir: DATA_DIR, instance: INSTANCE }, async (call) => {
+        const last = await post("task", call);
+        if (call.action !== "upload" && call.action !== "release") written = last;      // the write's own answer, as it always was printed
+        try {
+          const parsed = JSON.parse(last) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof (parsed as { error?: unknown }).error === "string") return { error: (parsed as { error: string }).error };
+          return { result: parsed };
+        } catch { return { error: last.slice(0, 200) }; }
+      });
+      if (sent.staging) die(sent.error);
+      result = written;
+    } else result = await post(op, args);
     // The task board answers in text (a card, your work): printed as text, not as one quoted JSON line.
     if (op === "task") {
       try {

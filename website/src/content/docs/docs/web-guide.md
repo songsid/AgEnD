@@ -5,6 +5,8 @@ description: Sign in to the AgEnD web dashboard, use it from a phone, and sign o
 
 The fleet serves a web dashboard on the AgEnD computer. Its chat is the same conversation as your Telegram or Discord chat. A fleet with no chat bot at all runs from the dashboard alone.
 
+[Dashboard access and everyday work](../dashboard-access/)
+
 ## Sign in
 
 Send **`/web`** in General (fleet admins), then press a sign-in button:
@@ -23,14 +25,14 @@ agend web          # prints the code and opens the sign-in page
 agend web --code   # only prints them
 ```
 
-If the browser does not open (a server, or WSL without one), use the page and code it printed.
+If the browser does not open (a server, or WSL without one), use the page and code it printed. On Windows, the **AgEnD 儀表板** shortcut on the desktop opens the sign-in page with a new code. When a code is invalid or has expired, the sign-in page on the AgEnD computer points to the same shortcut.
 
 ## From a phone
 
 The dashboard listens only on the AgEnD computer (`127.0.0.1`), so a phone cannot open the 💻 link. **🌐 Other device (temporary public)** opens a temporary public link through Cloudflare:
 
-- Nothing is exposed until you press it.
-- Cloudflare handles the TLS and can see the traffic. **Anyone who signs in can manage the fleet**: terminals, files, settings. Do not forward the link or the code.
+- Nothing is exposed until you press it. With your own domain and **Reopen the public link when AgEnD starts** on, it also reopens by itself after a restart.
+- Cloudflare handles the TLS and can see the traffic. The link opens the sign-in page, and **what someone can do depends on how they sign in**: a fleet admin gets the dashboard's admin tools, including terminals, files and settings, except a few that stay on the AgEnD computer or need the dashboard's own address; a guest (only while guest sign-in is on) gets only the chats guest access allows. Do not forward the link or the code.
 - The link closes by itself after **2 hours** (Settings can set 1–480 minutes). With your own domain (a named Cloudflare tunnel, `web.public_link.hostname`), the address stays the same every time, and the link can last up to 7 days or until you close it. Close it sooner with **Close public link** in your private message or in a new `/web` menu, or with `/web revoke`.
 - Every sign-in through it is announced in General.
 
@@ -39,7 +41,7 @@ The button is missing when public links are turned off (`web.public_link.allow_p
 ## Sessions and signing out
 
 - A sign-in on the AgEnD computer lasts **48 hours**, or until it is unused for 48 hours. **Settings → Access & security** can change both.
-- A sign-in through the public link lasts 4 hours (30 minutes unused), and ends when the link closes.
+- A sign-in through the public link lasts at most 8 hours (30 minutes unused), and ends when the link closes. With your own domain, `web.session.public_link` can extend it (absolute 1–168 hours, idle 5 minutes–24 hours).
 - A browser that signed in with a `/web` code gets **Send me a new code** on the sign-in page next time, so you do not have to go back to chat.
 - The **Session** menu at the bottom of the sidebar shows your role and a **Manage devices** link to Settings → Access & security → Devices & sign-in, which lists the fleet's signed-in devices, each with **Sign out**, and has **Sign out everywhere**.
 
@@ -49,7 +51,7 @@ Saw a sign-in you did not make? Sign every browser out:
 |---|---|
 | Telegram | `/web revoke` |
 | Discord | `/web` with **`action: revoke`** |
-| In the browser | Settings → Devices & sign-in → **Sign out everywhere** |
+| In the browser | Settings → Access & security → Devices & sign-in → **Sign out everywhere** |
 | On the AgEnD computer | `agend web-token rotate` |
 
 ## `/view` is open by default

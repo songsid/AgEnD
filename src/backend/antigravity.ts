@@ -118,6 +118,29 @@ const AGY_WORKING_ROW_ABOVE_COMPOSER = new RegExp(
   "mu",
 );
 
+// M-3933: agy 1.5.20 added an error-retry prompt; this is its exact text in the 1.5.20 binary's string table. Its live
+// layout has not been captured (an isolated gateway rig never shows it), so the hold below is deliberately narrow: the
+// exact line, on its own row at column 0-1 (agy indents reply text two columns; a ">" row is the prompt echo or a draft),
+// optionally after one glyph, among the last rows of the screen and outside any code fence.
+const AGY_RETRY_PROMPT = "Press enter to retry your last message, or esc to dismiss";
+const AGY_RETRY_PROMPT_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>]\\s+)?${AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+const AGY_RETRY_PROMPT_TAIL_ROWS = 8;
+function agyRetryPromptActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_RETRY_PROMPT_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const at = nonBlank.find(i => AGY_RETRY_PROMPT_ROW.test(rows[i]!));
+  if (at === undefined) return false;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, at)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
 // M-3143: exact title and option arguments recovered offline from agy 1.5.9.
 // A narrow pane can split any label across physical rows; capture-pane can also
 // trim whitespace at a wrap. Preserve the original row structure for quote and
@@ -665,11 +688,13 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     return [
       // The account-level cap, relayed verbatim from the server ("Individual
       // quota reached. Please upgrade your subscription to increase your
-      // limits. Resets in 139h12m12s."). Listed before the generic quota
-      // pattern: the monitor fires the FIRST matching pattern, and this one's
-      // full line carries the reset time the usage overlay parses. The quota
-      // summary API cannot see this cap — its buckets read 0% used while the
-      // CLI is blocked — so this pane line is the only source of truth.
+      // limits. Resets in 139h12m12s."). Listed before the RESOURCE_EXHAUSTED
+      // backstop: the monitor fires the FIRST matching pattern, and this one's
+      // full line carries the reset time the usage overlay parses. The backstop
+      // is that error code only. The word "quota" in chat is not a quota error,
+      // and this cap line must not be reported again on the next scan (#4506).
+      // The quota summary API cannot see this cap — its buckets read 0% used
+      // while the CLI is blocked — so this pane line is the only source of truth.
       {
         pattern: /(?:Individual|Organization) quota reached[^\n]*/i,
         type: "quota",
@@ -682,7 +707,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         },
         skipRecoveryWait: true,
       },
-      { pattern: /RESOURCE_EXHAUSTED|quota/i, type: "quota", action: "notify", message: "Quota exhausted", notice: () => quotaLine("Antigravity", "quota") },
+      { pattern: /\bRESOURCE_EXHAUSTED\b/i, type: "quota", action: "notify", message: "Quota exhausted", notice: () => quotaLine("Antigravity", "quota") },
       { pattern: /error.*authentication|UNAUTHENTICATED/i, type: "auth_error", action: "pause", message: "Antigravity authentication error — needs re-login" },
       // Model generation change pins the resumed session to a dead model placeholder
       // (e.g. MODEL_PLACEHOLDER_M264) → every message returns "unknown model key".
@@ -731,14 +756,28 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       {
         // Google may sample this after any completed turn. A single numeric
         // hotkey dismisses it; Enter would submit an empty follow-up prompt.
+        // #4761: typed, not pasted. agy's Bubble Tea menus read a bracketed paste as pasted text, not as the key: in the
+        // 1.5.22 rig the settings search dropped a pasted character and took the same one typed (as Grok's hotkeys, #2872).
         pattern: /^\s*\[1\] Good\s+\[2\] Fine\s+\[3\] Bad\s+\[0\] Skip\s*$/m,
         isActive: agyFeedbackSurveyActive,
         blocksDelivery: true,
         keys: ["0"],
+        literalKeys: true,
         description: "Antigravity feedback survey — skip",
       },
       ...agyOnboardingDialogs(),
       this.trustHoldDialog(),
+      {
+        // M-3933: agy 1.5.20's error-retry prompt. Enter would resend the failed message (a pasted message would be lost
+        // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.
+        pattern: new RegExp(AGY_RETRY_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        isActive: agyRetryPromptActive,
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        description: `Antigravity is asking to retry its last message ("${AGY_RETRY_PROMPT}") — waiting for a person`,
+      },
     ];
   }
 }

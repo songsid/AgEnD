@@ -8,7 +8,7 @@ import type { HubAnswer, HubAuditRecord, HubReceipt, HubRequestContext, HubTx, P
 import { buttonsDigest, validHubAnswerButtons } from "./buttons-model.js";
 import { personKeyString } from "./identity.js";
 import { HubProtocolError } from "./validation.js";
-import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
+import { exposureOf, grantApplies, grantOf, readExposure, readDirectAccess } from "./catalog.js";
 import { readMessage, type MessageRow } from "./policy.js";
 import { personFromString, type HubCore } from "./http/core.js";
 import type { HubGrantSubjectProof } from "./grant-access.js";
@@ -84,8 +84,8 @@ export class HubButtonsService {
   /** A published answer's continuation has its own bounded lifetime; current source identities/revisions never change. */
   private authorized(db: Database.Database, row: Row, now: number, proof?: HubGrantSubjectProof) {
     const data = this.source(db, row), msg = data.msg;
-    const room = db.prepare("SELECT * FROM hub_rooms WHERE id=?").get(row.room_id) as Room | undefined;
-    const e = readExposure(db, msg.exposure_id), g = readGrant(db, msg.grant_id);
+    const room = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(row.room_id) as Room | undefined;
+    const e = readExposure(db, msg.exposure_id), g = readDirectAccess(db, msg.grant_id);
     if (!room || room.state !== "active" || room.asker !== msg.asker || room.exposure_id !== msg.exposure_id || room.grant_id !== msg.grant_id
       || room.owner_at_creation !== msg.owner || !e || !g) throw new HubProtocolError("revoked");
     const exposure = exposureOf(e), grant = grantOf(g);

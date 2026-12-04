@@ -7,14 +7,16 @@ import type Database from "better-sqlite3";
 import { HubProtocolError, person as personSchema, validated } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import type { HubAuditRecord, HubExposure, HubRequestContext, HubTx, PersonKey } from "../types.js";
-import { exposureOf, readExposure, readGrant, grantOf } from "../catalog.js";
+import { exposureOf, readExposure, readDirectAccess, grantOf } from "../catalog.js";
 import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy/authorization.js";
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
 import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { readHubSessionEpoch } from "../session-epoch.js";
+import { lapsedRevision } from "../lapse-carry.js";
 import type { HubManagementPermission } from "../roles/authority.js";
 import { createHubDirectoryAdmission, type HubDirectoryReads } from "../directory/admission.js";
+import { createHubSendTiming, type HubSendTiming } from "../send-timing.js";
 export { DIRECTORY_PER_PERSON, DIRECTORY_TOTAL } from "../directory/admission.js";
 
 export type HubAuditEvent = Omit<HubAuditRecord, "id" | "sequence" | "at" | "policyVersion"> & { at?: number };
@@ -23,14 +25,26 @@ export interface HubOperationPermit { readonly source?: HubGroupPermit["source"]
 const LEGACY_OPERATION: HubOperationPermit = Object.freeze({ source: "legacy", assertCurrent() {} });
 
 export class HubCore {
+  readonly sendTiming: HubSendTiming | undefined;
   /** Captured at HTTP mount. A held continuation never silently adopts a newer directory epoch. */
   readonly directoryEpoch: number;
   private readonly directoryReads: HubDirectoryReads;
   constructor(readonly deps: HubHttpDeps, private readonly sql: HubTxDatabase, private readonly lifetime: () => boolean = () => true) {
+    this.sendTiming = createHubSendTiming(deps.log);
     this.directoryEpoch = deps.uow.atomic(tx => readHubSessionEpoch(sql(tx)));
     this.directoryReads = deps.directoryReads ?? createHubDirectoryAdmission(() => this.live());
   }
   now(): number { return this.deps.now?.() ?? Date.now(); }
+  /** A member's lapse report can refuse work, never authorize it or carry consent. */
+  shareLapsed(db: Database.Database, exposureId: string): boolean {
+    const e = readExposure(db, exposureId);
+    if (!e?.fleet_id || e.state !== "published") return false;
+    const fleet = this.deps.store.read().fleets.find(f => f.id === e.fleet_id && f.status === "active");
+    if (!fleet || personKeyString(fleet.owner) !== e.owner) return false;
+    const catalog = db.prepare("SELECT owner,generation,body FROM hub_agent_catalogs WHERE fleet_id=?").get(e.fleet_id) as
+      { owner: string; generation: number; body: string } | undefined;
+    return catalog?.owner === e.owner && catalog.generation === fleet.generation && lapsedRevision(catalog.body, e.id) === e.revision;
+  }
   /** Refuses once the server is fenced (and before every write: a stale continuation never commits). */
   live(): boolean { try { return this.lifetime() === true && this.deps.current().serverEnabled() === true; } catch { return false; } }
   check(): void { if (!this.live()) throw new HubProtocolError("unavailable"); }
@@ -124,7 +138,7 @@ export class HubCore {
   async withGrant(permit: HubOperationPermit, ids: readonly string[], asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
     const grant = await this.grantAccess(ids, asker, ctx);
     this.atomic(db => { for (const id of ids) {
-      const row = readGrant(db, id);
+      const row = readDirectAccess(db, id);
       if (!row || !grant.allows(grantOf(row), asker)) throw new HubProtocolError(refusal);
     } }, grant);
     return { grant, assertCurrent() { grant.assertCurrent(); permit.assertCurrent(); } };
@@ -132,7 +146,7 @@ export class HubCore {
   async exposureGrant(exposureId: string, grantId: string, asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
     const base = await this.groupExposure(exposureId, asker, ctx), permit = await this.withGrant(base, [grantId], asker, ctx, refusal);
     this.atomic(db => {
-      const grant = readGrant(db, grantId), exposure = readExposure(db, exposureId);
+      const grant = readDirectAccess(db, grantId), exposure = readExposure(db, exposureId);
       if (!grant || !exposure || grant.exposure_id !== exposure.id || grant.owner !== exposure.owner) throw new HubProtocolError(refusal);
     }, permit);
     return permit;
@@ -207,13 +221,17 @@ export class HubCore {
   }
   /** Audit inside the caller's transaction: a failed append aborts the whole unit (hub.md §4). */
   audit(tx: HubTx, event: HubAuditEvent): void {
+    const finishTiming = this.sendTiming?.start("audit");
+    try {
     const { at, ...rest } = event;
     let policyVersion = 0;
-    try { policyVersion = this.deps.store.read().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
+    try { policyVersion = this.deps.store.readVersion().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
     this.deps.audit.append(tx, { ...rest, id: randomUUID(), sequence: 0, at: at ?? this.now(), policyVersion });
+    } finally { finishTiming?.(); }
   }
   revocationVersion(): number {
-    try { return this.deps.store.read().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
+    // A current version owns no transport graph; the scalar reader performs the same fresh checked image.
+    try { return this.deps.store.readVersion().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
   }
   /** These wrappers share one bounded identity selection path; their callers own the operation's authority check. */
   async lookupPairingOwner(login: string): Promise<PersonKey | null> {
@@ -257,10 +275,16 @@ export class HubCore {
    */
   async eligible(person: PersonKey): Promise<boolean> { return (await this.current(person)) !== null; }
   /**
+   * M-3600: as eligible(), except that a directory which could not answer (its `unavailable` reply) throws
+   * HubProtocolError("unavailable") instead of reading as ineligible, so a member's authorize can tell an outage from a
+   * real refusal. The person's row and sessions are treated exactly as eligible() treats them.
+   */
+  async eligibleOrUnavailable(person: PersonKey): Promise<boolean> { return (await this.current(person, true)) !== null; }
+  /**
    * The person as the directory has them now (its current login and name), or null when they are not eligible. The
    * person's row takes the current login label, so a rename never leaves an old label pointing at them.
    */
-  async current(person: PersonKey): Promise<{ login: string; displayName?: string } | null> {
+  async current(person: PersonKey, unavailableThrows = false): Promise<{ login: string; displayName?: string } | null> {
     const selected = Object.freeze(validated(personSchema, person)), id = personKeyString(selected);
     try { return await this.directoryReads.withDirectoryRead(selected, async () => {
       const r = await this.deps.directory.checkEligibility(selected);
@@ -272,6 +296,7 @@ export class HubCore {
         if (ok && r.eligible && typeof r.person.login === "string" && r.person.login) db.prepare("UPDATE hub_people SET login_label=? WHERE person=?").run(r.person.login.slice(0, 256), id);
         if (!ok && !(!r.eligible && r.reason === "unavailable")) db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=? AND state='active'").run(id);
       });
+      if (unavailableThrows && !r.eligible && r.reason === "unavailable") throw new HubProtocolError("unavailable");
       return ok && r.eligible ? { login: r.person.login, ...(r.person.displayName ? { displayName: r.person.displayName } : {}) } : null;
     }); } catch (error) {
       if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");

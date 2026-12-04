@@ -68,7 +68,7 @@ AgEnD 把每個工作變成聊天室裡的一個頻道。在手機上就找得�
 ### 夜班與定時工作
 
 - 用排程（cron、一次性、silent 三種）讓助理定時做事，例如「每個工作日下午六點整理開發日報，發到指定頻道」，或「每五分鐘檢查各 instance 的進度，有人卡住就 @我」。
-- 每日摘要預設每天 21:00 送出。
+- `daily_summary` 有開時（預設關閉），每日摘要會在每天 21:00 送出。
 - 可以設每日花費上限，用到 80% 時會先預警。
 
 ---
@@ -144,11 +144,11 @@ AgEnD 把每個工作變成聊天室裡的一個頻道。在手機上就找得�
 - **附件**：照片、文件、影片都能直接傳。
 - **一般群組**：在群組裡打 `/start@你的bot`，之後要 @它才會回應；其他對話只做紀錄，觸發時附上最近 5 行當上下文。
 - **加入新群組要核准**：要把 bot 加進新群組時，主人會在 General 收到核准按鈕，避免 bot 被拉進陌生的群組。
-- **分享存取權**：主人將可信任的 user ID 明確加入該 bot 的存取名單。Pairing 模式的 `/pair` 可申請配對碼，但 `agend access pair <instance> <user-id>` 是產生碼，不是主人核准碼的指令。
+- **分享存取權**：主人到「設定 → 聊天與連線 → 該 bot → **允許使用者**」加入可信任的使用者。沒有需要申請或核准的存取碼。把使用者加進這份名單，也會讓對方能在這個連線上使用 Fleet 管理指令。
 
 ## 同一個 fleet，同時接兩個平台
 
-Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定），兩邊的 instance 可以互相傳訊、委派。
+Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定），兩邊的 instance 可以互相傳訊、委派。加上第二個平台時，quickstart 會詢問是否為該平台建立專屬的 General（例如 `general-discord`），讓那裡不在任何 agent 主題裡的訊息也有人接收。
 
 - 每個群組、topic、頻道都是各自獨立的 instance。
 - 兩邊的聊天紀錄**不會**自動同步。
@@ -204,7 +204,7 @@ Discord 和 Telegram 可以接到同一個 fleet（用 `agend quickstart` 設定
 **限制**
 
 - 主機和 CLI 要一直維持可用。登入、額度、bot 權限這些 CLI 本身的問題，仍然要另外處理。
-- Windows 透過 WSL 安裝執行，不支援直接操作 Windows 原生桌面。
+- Windows 透過 WSL 安裝執行；操作原生 Windows 桌面（本機 Windows CLI、已配對電腦）是 alpha 預覽功能，在**設定 → Runtime**。
 
 ## 誰適合／誰不適合
 

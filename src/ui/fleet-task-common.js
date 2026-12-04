@@ -82,6 +82,11 @@ register("tasks", {
     // The watchers a card's page sets (fleet-task-follow.js)
     "err.watcher_unknown": "“{0}” is not one of the fleet's instances", "err.watcher_board_off": "{0} has the task board switched off: it cannot read or move cards, so a notice would reach nothing it can act on",
     "err.watchers_max": "{0} can have at most {1} watchers", "err.watch_not_board": "{0} is not a card on the board: only cards can be watched",
+    // Comment threads (fleet-task-thread.js)
+    "err.comment_not_found": "{0} has no comment {1}", "err.comment_deleted": "Comment {0} was deleted", "err.comment_not_yours": "Only its author can edit comment {0}",
+    "err.comment_empty": "A comment cannot be empty", "err.comment_delete_forbidden": "Only its author or a person can delete comment {0}",
+    "err.resolve_root_only": "{0} is a reply: resolve the thread by its first comment", "err.reaction_invalid": "A reaction is one emoji",
+    "err.reaction_limit": "Comment {0} already has {1} different reactions", "err.reply_needs_comment": "A reply or a recipient goes with a comment",
     "note.review_waiting": "{0} “{1}”: every sub task is done — it waits for your confirmation",
     "note.back_to": "{0} has unfinished sub tasks again: it is back to {1}", "note.deps_done": "{0}'s dependencies are all done: it can start",
     "note.deps_unmet": "Note: {0} not done yet",
@@ -100,7 +105,7 @@ register("tasks", {
     reviewYou: "等你確認", reviewBy: "等 {0} 確認", reviewByTip: "由 {0} 確認，不是你",
     main: "主任務", sub: "子任務", urgent: "緊急", high: "高", normal: "一般", low: "低",
     sizeS: "小", sizeM: "中", sizeL: "大", sizeNone: "未定",
-    projects: "專案", noProject: "未分類", noProjectDesc: "fleet 在專案以外開的 task",
+    projects: "專案", noProject: "未分類", noProjectDesc: "Fleet 在專案以外開的任務",
     newProject: "新增專案", newMain: "主任務", archived: "已封存", archive: "封存", restore: "恢復",
     rename: "編輯專案", projectName: "名稱", projectDesc: "說明",
     projectLead: "負責的 Agent", projectLeadNone: "無（General）", projectLeadHint: "這個專案裡等你處理的卡片（待確認或卡住）會在負責 Agent 的頻道顯示按鈕；若卡片是某個 Agent 派出的，則顯示在派出者的頻道。", projectLeadGone: "{0}（已不在 fleet 中）", projectLeadChip: "負責：{0}", create: "建立", save: "儲存", cancel: "取消",
@@ -127,11 +132,11 @@ register("tasks", {
     goal: "目標", goalHint: "為什麼做、做完是什麼樣子", scope: "範圍", scopeHint: "做：…／不做：…",
     definitionHint: "一行一項：能客觀判斷是否達成的條件", acceptanceHint: "一行一項",
     context: "背景", contextHint: "檔案路徑、相關卡號、已經做的決定（只放指引）",
-    assignee: "負責人", assigneeHint: "交給哪個 Agent", project: "專案", size: "大小", priority: "優先度",
+    assignee: "負責人", assigneeHint: "交給哪個 Agent", project: "專案", size: "大小", priority: "優先級",
     boardOffNote: "{0} 的任務板是關閉的：不能指派卡片給它，留言和 @ 也叫不醒它，它也收不到 [Task board] 通知。",
     boardOffCommentNote: "{0} 的任務板是關閉的，這則留言不會叫醒它。",
     boardOffWhere: "要打開：{0}（所有 Agent），或這個 Agent 自己的設定 → 進階 → 網頁儀表板權限。", boardOffWhereLink: "設定 → Agent 共用設定",
-    boardOff: "{0}（看板已關閉）", boardOffHint: "關閉任務看板的 Agent 不能被派卡：它沒有 task 工具，讀不到卡片。",
+    boardOff: "{0}（看板已關閉）", boardOffHint: "關閉任務看板的 Agent 不能被派卡：它沒有任務工具，讀不到卡片。",
     reviewBox: "做完要停在待確認，等我確認", created: "已開 {0}", titleRequired: "標題必填",
     search: "搜尋卡片", searchHint: "搜尋標題、各欄位、驗收條件和留言", searchEmpty: "沒有符合的卡片", inField: "在{0}",
     fieldgoal: "目標", fieldscope: "範圍", fieldcontext: "背景", fieldstate: "目前狀態", fieldresult: "產出", fieldblockedReason: "卡住原因",
@@ -161,9 +166,13 @@ register("tasks", {
     "err.dep_own_main": "子任務不能相依自己的主任務 {0}", "err.dep_own_sub": "主任務不能相依自己的子任務 {0}",
     "err.dep_cycle": "相依會形成循環，大家會互相等待：{0}", "err.conflict": "{0} 已經被改過（最後由 {1} 修改）",
     "err.signed_in_only": "看板只接受已登入網頁的修改", "err.unavailable": "看板目前無法使用", "err.not_over_public_link": "公開連結只能看看板，不能修改",
-    "err.assignee_board_off": "{0} 關閉了任務看板，讀不到也動不了卡片。請先替 {0} 開啟（Settings → 該 agent → Dashboard access），或改在聊天中交辦",
+    "err.assignee_board_off": "{0} 關閉了任務看板，讀不到也動不了卡片。請先替 {0} 開啟（設定 → 該 Agent → 網頁儀表板權限），或改在聊天中交辦",
     "err.watcher_unknown": "「{0}」不是 fleet 裡的 Agent", "err.watcher_board_off": "{0} 關閉了任務看板，讀不到也動不了卡片，通知送過去它也沒辦法處理",
     "err.watchers_max": "{0} 最多只能有 {1} 個關注者", "err.watch_not_board": "{0} 不是任務板上的卡片，只有任務板上的卡片可以關注",
+    "err.comment_not_found": "{0} 沒有留言 {1}", "err.comment_deleted": "留言 {0} 已刪除", "err.comment_not_yours": "留言 {0} 只有作者能編輯",
+    "err.comment_empty": "留言不能是空的", "err.comment_delete_forbidden": "留言 {0} 只有作者或人能刪除",
+    "err.resolve_root_only": "{0} 是回覆：請對討論串的第一則留言解決", "err.reaction_invalid": "反應只能是一個 emoji",
+    "err.reaction_limit": "留言 {0} 已經有 {1} 種不同的反應", "err.reply_needs_comment": "回覆或收件對象要和留言一起送",
     "note.review_waiting": "{0}「{1}」的子任務都完成了，等你確認",
     "note.back_to": "{0} 又有沒完成的子任務，已回到{1}", "note.deps_done": "{0} 的相依都完成了，可以開始",
     "note.deps_unmet": "提醒：{0} 還沒完成",
@@ -175,7 +184,7 @@ register("tasks", {
     workOutside: "不在 fleet 裡", workFailed: "讀不到工作清單：{0}", workJoin: "、",
     detailsBoard: "任務看板",
     // 快速建立（fleet-task-create.js）
-    quickHint: "只要標題就能建立，其他欄位建立後在卡片上補。", moreOptions: "更多選項", createMore: "專案、負責人與優先度",
+    quickHint: "只要標題就能建立，其他欄位建立後在卡片上補。", moreOptions: "更多選項", createMore: "專案、負責人與優先級",
   },
 });
 
@@ -419,6 +428,11 @@ export const boardApi = {
   /** Starts and stops instances watching a card (`add`, `remove`: names); a watch is not an edit, so it carries no version. */
   watchers: (id, change) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/watchers`, change),
   reorder: (id, after, before) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/reorder`, { after, before }),
+  /** Comment threads: one comment of a card — its author's edit, a reaction (`on: false` takes it back), a thread resolved or opened, a deletion. */
+  commentEdit: (id, no, text) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/edit`, { text }),
+  commentReact: (id, no, emoji, on) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/react`, { emoji, on }),
+  commentResolve: (id, no, resolved) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/resolve`, { resolved }),
+  commentDelete: (id, no) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/delete`, {}),
   search: (q) => boardCall("GET", `/ui/tasks/search?q=${enc(q)}`),
   /** #2246 step 3: each instance's work (its `task mine`), or one instance's. */
   work: (instance) => boardCall("GET", `/ui/tasks/work${instance ? `?instance=${enc(instance)}` : ""}`),

@@ -108,6 +108,8 @@ describe("\"Allow access to <agent>\": an AD-group grant is a Hub admin's", () =
     const found = await w.search("group");
     expect(found.status).toBe(200); expect(found.json).toEqual({ ok: false, reason: "unsupported" });
     expect((w.r.directory as any).searchPolicyGroups).not.toHaveBeenCalled();
+    const preview = await w.r.call(w.browser, "POST", "/hub/v1/grants/preview", { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group: w.group, dn: w.dn } });
+    expect(preview.status).toBe(403); expect(preview.text).not.toContain("Alex");   // who a group would let in is a Hub admin's read too
     expect((await w.search("person")).json.ok).toBe(true);
     expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 })).status).toBe(200);
   });

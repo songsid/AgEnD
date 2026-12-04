@@ -19,8 +19,20 @@ import { labelOf } from "/assets/instance-nav.js";
 import { ContactGrantEditor } from "./contact-grant-editor.js";
 import { REASONS } from "./contact-authorizations.js";
 import { groupWouldDisable } from "./contact-tool-groups.js";
+import { dateTimeText } from "/assets/clock-text.js";
+import { register, t } from "/assets/app-i18n.js";
+import { AuthorizeChip } from "/assets/web-authorize.js";
+// M-3736 J (S-228, design #4456 §6): once the same-card host is installed, Clear retained origin is no longer a way out —
+// each request is judged on its own card — so its button and the notes that point to it go; what it did stays as history.
+import { sameCardState } from "./request-contact-client.js";
 
-const when = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""; };
+register("rcperm", {
+  en: { originHistory: "Retained origin (history)", originHistoryNote: "Contact requests are now judged one request at a time, on their own card. What this agent retained, and any earlier clearing, stays here as history." },
+  "zh-TW": { originHistory: "保留的來源（歷史）", originHistoryNote: "聯絡申請現在逐筆在各自的卡片上判斷。這個 Agent 先前保留的來源，以及之前的清除紀錄，會留在這裡作為歷史。" },
+});
+const tq = (k) => t(`rcperm.${k}`);
+
+const when = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? dateTimeText(d, { dateStyle: "medium", timeStyle: "short" }, []) : ""; };
 /** A3's guard reason codes (ContactGuardStatus.reason), each said in words (contact-auth-strings.js guardReason_<code>). */
 const GUARD_REASONS = new Set(["legacy-mode", "unsupported-backend", "unsupported-platform", "unsupported-version", "cli-mode", "load-not-verified", "stale-policy",
   "stale-launch", "not-running", "invalid-policy", "missing-bound-mcp", "missing-selected-mcp", "guard-files-changed", "invalid-load-receipt", "guard-unavailable", "binary-changed"]);
@@ -35,6 +47,13 @@ const GUARD_TONE = { ready: "ok", "restart-required": "warn", "not-covered": "wa
 /** The guard's state as said — anything the contract doesn't name is never shown as ready. */
 const guardState = (g) => (g && ["ready", "restart-required", "not-covered", "failed"].includes(g.state) ? g.state : "failed");
 const personLabel = (p) => (p && (p.label || p.userId)) || "";
+/** M-3818: who may clear a retained origin, said when this viewer can't — the agent's managing admins (its eligible
+ *  approvers, the server's list) and the verified host operator, who manages every local agent. */
+const isOperator = (x) => x?.platform === "host" && x.adapterId === "host" && x.userId === "operator";
+const clearWho = (people) => {
+  const names = (people || []).filter((x) => !isOperator(x)).map(personLabel).filter(Boolean);
+  return names.length ? ca("originClearWho", names.join(ca("originNameSep"))) : ca("originClearWhoHost");
+};
 
 /** Keep `name`'s permissions read: once, on its contact-auth frame (a newer revision), and when the page is shown again. */
 export function usePermissions(name) {
@@ -102,10 +121,17 @@ export function ContactPermissionsPanel({ name }) {
   const [mcpDraft, setMcpDraft] = useState("");
   const [pick, setPick] = useState("");
   const [editing, setEditing] = useState(null), [grantFilter, setGrantFilter] = useState("");
+  // Clear retained origin is offered only where the host is known to be off (404); installed or not known, it isn't.
+  const [host, setHost] = useState(null);
+  useEffect(() => { let live = true; void sameCardState().then((s) => { if (live) setHost(s); }); return () => { live = false; }; }, []);
+  const sameCard = host === "on", clearOffered = host === "off";
   const p = perm.data;
   useEffect(() => { setEditing(null); }, [name, p?.revision]);
   if (!p && perm.loading !== false && !perm.error) return html`<${Skeleton} lines=${5} label=${ca("loading")} />`;
-  if (!p) return perm.error === "forbidden" ? html`<p class="note contact-forbidden">${ca("forbidden")}</p>`
+  // M-3864 R6: the way to authorize, or why this browser can't be and where to fix that (a code sign-in: /web from the chat).
+  if (!p) return perm.error === "verification-required" ? html`<div class="contact-verify"><p class="note">${ca("verifyFirst")}</p><${AuthorizeChip} />
+      <button type="button" class="btn btn-sm" onClick=${() => void perm.read()}>${ca("retry")}</button></div>`
+    : perm.error === "forbidden" ? html`<p class="note contact-forbidden">${ca("forbidden")}</p>`
     : html`<${ErrorState} message=${ca(perm.error === "unavailable" ? "unavailable" : "loadFailed")} onRetry=${() => void perm.read()} />`;
   // Who may change what (the server says; Sentinel's seam): the source room's admins its mode and tools (canSetMode); the
   // target's approvers its approvers and allowed contacts (canManage).
@@ -119,7 +145,7 @@ export function ContactPermissionsPanel({ name }) {
     setBusy(false);
     if (r.ok) { perm.setData(r.data); toast(ca("saved"), true); return true; }
     if (r.code === "conflict") { await perm.read(); toast(ca("stale"), false); return false; }
-    toast(ca(r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : r.code === "invalid-approver" ? "invalidApprover" : "saveFailed"), false);
+    toast(ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : r.code === "invalid-approver" ? "invalidApprover" : "saveFailed"), false);
     return false;
   };
   const switchMode = async (mode) => {
@@ -131,16 +157,16 @@ export function ContactPermissionsPanel({ name }) {
     if (ok) await write({ mode });
   };
   const clearRetainedOrigin = async () => {
-    if (busy || !p.originState?.canClear) return;
+    if (busy || !p.originState?.canClear || !clearOffered) return;
     setBusy(true);
-    const confirmed = await confirmDialog({ title: ca("originClear"), message: ca("originClearConfirm"),
+    const confirmed = await confirmDialog({ title: ca("originClear"), message: ca(p.classicRoom ? "originClearConfirm" : "originClearConfirmAgent"),
       confirmLabel: ca("originClear"), danger: true });
     if (!confirmed) { setBusy(false); return; }
     const r = await clearOrigin(name, { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation });
     setBusy(false);
     if (r.ok) { perm.setData(r.data); toast(ca("originCleared"), true); return; }
     if (r.code === "conflict") { await perm.read(); toast(ca("stale"), false); return; }
-    toast(ca(r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : "saveFailed"), false);
+    toast(ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : "saveFailed"), false);
   };
   const tools = p.roomTools || { publicRead: false, allowedMcpTools: [], wouldDisable: [] };
   const setTools = (next) => write({ roomTools: { publicRead: next.publicRead, allowedMcpTools: next.allowedMcpTools } });
@@ -155,7 +181,7 @@ export function ContactPermissionsPanel({ name }) {
   const shownGrants = p.grants.filter(gr => (gr.person.label || gr.person.userId).toLocaleLowerCase().includes(grantFilter.toLocaleLowerCase()));
   return html`<div class="contact-perm" aria-busy=${busy ? "true" : undefined}>
     ${p.originRestriction?.active && REASONS.has(p.originRestriction.reason) ? html`<p class="feedback warning contact-origin-restriction" role="status" data-reason=${p.originRestriction.reason}>
-      ${ca(`reason_${p.originRestriction.reason}`)} ${ca("resetNote")}</p>` : null}
+      ${ca(`reason_${p.originRestriction.reason}`)}${clearOffered ? html` ${ca("resetNote")}` : ""}</p>` : null}
     ${!canManage && !canMode ? html`<p class="s-info contact-readonly"><span aria-hidden="true">ⓘ</span><span>${ca("readOnly")}</span></p>` : null}
     ${p.classicRoom ? html`<section class="card contact-mode" data-mode=${p.mode}>
       <h3>${ca("modeTitle")}</h3>
@@ -228,17 +254,18 @@ export function ContactPermissionsPanel({ name }) {
     </section>
     ${editing && editing.revision === p.revision && canManage ? html`<${ContactGrantEditor} key=${`${name}:${p.revision}:${editing.grant.id}`} grant=${editing.grant} people=${[editing.grant.person]} source=${agentLabel(editing.grant.source)} target=${agentLabel(editing.grant.target)}
       onClose=${() => setEditing(null)} onSave=${choice => grantsWrite(p.grants.map(row => row.id === editing.grant.id ? { ...row, expiresAt: choice.expiresAt, remainingUses: choice.remainingUses, verbs: choice.verbs } : row))} />` : null}
-    ${p.originState ? html`<section class="card contact-origin">
-      <h3>${ca("originTitle")}</h3>
+    ${p.originState ? html`<section class=${`card contact-origin${sameCard ? " contact-origin-history" : ""}`}>
+      <h3>${sameCard ? tq("originHistory") : ca("originTitle")}</h3>
       <p class="contact-origin-state"><strong>${ca(`originKind_${p.originState.kind}`)}</strong></p>
-      <p class="note">${ca("originRetainedNote")}</p>
+      <p class="note">${sameCard ? tq("originHistoryNote") : ca("originRetainedNote")}</p>
       <p>${ca("originPeople")}</p>
       ${p.originState.people.length ? html`<ul class="contact-list contact-origin-people">${p.originState.people.map((person) => html`<li key=${`${person.platform}:${person.adapterId}:${person.userId}`}>
         <strong>${personLabel(person)}</strong> <span class="muted">${person.platform} · ${person.adapterId} · ${person.userId}</span></li>`)}</ul>` : html`<p class="note">${ca("originPeopleNone")}</p>`}
       <p class="contact-origin-chain">${ca("originChain")}: ${p.originState.chain.length ? p.originState.chain.join(" → ") : ca("originChainNone")}</p>
-      <p class="note">${ca("originReceipts", p.originState.receiptCount)}</p>
+      <p class="note">${ca(p.originState.receiptCount === 1 ? "originReceipt" : "originReceipts", p.originState.receiptCount)}</p>
       ${p.originState.lastCleared ? html`<p class="contact-origin-last">${ca("originLastCleared", personLabel(p.originState.lastCleared.actor), when(p.originState.lastCleared.at))}</p>` : null}
-      ${p.originState.canClear ? html`<button type="button" class="btn btn-sm btn-danger contact-origin-clear" disabled=${busy} onClick=${() => void clearRetainedOrigin()}>${ca("originClear")}</button>` : null}
+      ${p.originState.canClear && clearOffered ? html`<button type="button" class="btn btn-sm btn-danger contact-origin-clear" disabled=${busy} onClick=${() => void clearRetainedOrigin()}>${ca("originClear")}</button>` : null}
+      ${clearOffered && !p.originState.canClear && p.originState.kind !== "none" ? html`<p class="note contact-origin-who">${clearWho(p.eligibleApprovers)}</p>` : null}
     </section>` : null}
     <section class="card contact-history">
       <h3>${ca("historyTitle")}</h3>

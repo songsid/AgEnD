@@ -26,6 +26,19 @@ const CHOICE_KEY = "agend_org_office", FILTER_KEY = "agend_org_office_filter", S
 const PLAY_KEY = "agend_org_office_play";
 /** M-3293: the agents told about their pats and feeds, from this device (a list of names; default: none). */
 const TELL_KEY = "agend_org_office_tell";
+const MINI_OFF_KEY = "agend_org_office_hide_minimap", NAMES_OFF_KEY = "agend_org_office_hide_names", RENAME_KEY = "agend_org_office_names";
+/** A name this browser gives a person: at most this long; at most RENAME_MAX of them kept. */
+export const RENAME_LEN = 24, RENAME_MAX = 200;
+/** The names this browser gives people ({ instance: name }), kept only when each is a short one-line string. */
+export function renamesOk(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out = {};
+  for (const [k, n] of Object.entries(v).slice(0, RENAME_MAX)) {
+    const s = typeof n === "string" ? n.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
+    if (k && k.length <= 200 && s && s.length <= RENAME_LEN) out[k] = s;
+  }
+  return out;
+}
 const TELL_MAX = 200;
 /** #2554: "0" when All offices leaves the lobby tile out (default: shown). */
 const LOBBY_KEY = "agend_org_office_lobby";
@@ -33,6 +46,8 @@ const LOBBY_KEY = "agend_org_office_lobby";
 const KEY_OPEN_KEY = "agend_org_office_key";
 /** #2861: whether the dialogue box shows here (default: off — nothing changes until a person ticks it). */
 const DIALOGUE_KEY = "agend_org_office_dialogue";
+const TALK_KEY = "agend_org_office_talk";
+const TALK_READ_KEY = "agend_org_office_talk_read";
 /** #4010: { ids, interval } — the offices in the carousel and the seconds each is shown (playing is not kept). */
 const CAROUSEL_KEY = "agend_org_office_carousel";
 /** #2540: { "<office>@<style>": [k, cx, cy] (and a 1 after them: a fit) } — the last VIEWS_MAX views, the most recent last. */
@@ -98,10 +113,11 @@ export function actsOk(list, now) {
   const str = (v) => typeof v === "string" && v.length > 0 && v.length <= 200, num = (v) => typeof v === "number" && Number.isFinite(v);
   return (Array.isArray(list) ? list : []).filter((a) => a && typeof a === "object" && str(a.instance) && str(a.office) && num(a.until)
     && (a.x === undefined || num(a.x)) && (a.y === undefined || num(a.y)) && (a.person === undefined || str(a.person))
-    && (a.say === undefined || (typeof a.say === "string" && a.say.length <= 40)) && (a.pose === undefined || ["idle", "working", "needs", "paused"].includes(a.pose)))
+    && (a.say === undefined || (typeof a.say === "string" && a.say.length <= 40)) && (a.pose === undefined || ["idle", "working", "needs", "paused"].includes(a.pose))
+    && (a.ride === undefined || str(a.ride)))
     .map((a) => ({ instance: a.instance, office: a.office, until: a.until - skew, ...(num(a.since) ? { since: a.since } : {}), ...(str(a.state) ? { state: a.state } : {}),
       ...(num(a.x) && num(a.y) ? { x: a.x, y: a.y } : {}),
-      ...(a.person ? { person: a.person } : {}), ...(a.say ? { say: a.say } : {}), ...(a.pose ? { pose: a.pose } : {}) }));
+      ...(a.person ? { person: a.person } : {}), ...(a.say ? { say: a.say } : {}), ...(a.pose ? { pose: a.pose } : {}), ...(a.ride ? { ride: a.ride } : {}) }));
 }
 export function createOfficeStore({ fetch: get = globalThis.fetch, storage } = {}) {
   const st = () => { try { return storage || globalThis.localStorage || null; } catch { return null; } };
@@ -221,7 +237,8 @@ export function createOfficeStore({ fetch: get = globalThis.fetch, storage } = {
      * #2554's All offices (fleet-office-overview.js ALL_ID; with fewer than two offices stored: the auto office), or
      * #4010's carousel (fleet-office-carousel.js CAROUSEL_ID; with fewer than two ticked: the whole fleet).
      */
-    choice: () => { const v = read(CHOICE_KEY); return typeof v === "string" && v && v.length <= 40 ? v : AUTO_ID; },
+    /** The office picked here, else `none` (by default the whole fleet's). */
+    choice: (none = AUTO_ID) => { const v = read(CHOICE_KEY); return typeof v === "string" && v && v.length <= 40 ? v : none; },
     saveChoice: (id) => write(CHOICE_KEY, String(id)),
     /** #4010: this browser's carousel pick ({ ids, interval }), or null (nothing saved here yet). */
     carousel: () => {
@@ -240,6 +257,23 @@ export function createOfficeStore({ fetch: get = globalThis.fetch, storage } = {
     /** Whether paused and stopped people are left out of the Office here (default: shown). */
     hideAsleep: () => read(ASLEEP_KEY) === "1",
     saveHideAsleep: (v) => write(ASLEEP_KEY, v ? "1" : "0"),
+    /** Whether the name tags (and their level badges) are left out of the scene here (default: shown). */
+    namesOff: () => read(NAMES_OFF_KEY) === "1",
+    saveNamesOff: (v) => write(NAMES_OFF_KEY, v ? "1" : "0"),
+    /** Whether the minimap is left out here (default: shown). */
+    miniOff: () => read(MINI_OFF_KEY) === "1",
+    saveMiniOff: (v) => write(MINI_OFF_KEY, v ? "1" : "0"),
+    /** The names this browser gives people ({ instance: name }); only this browser sees them. */
+    renames: () => { try { return renamesOk(JSON.parse(read(RENAME_KEY) || "{}")); } catch { return {}; } },
+    /** Give `instance` a name here ("" gives back its own); the names as they are now. */
+    saveRename: (instance, name) => {
+      let all = {};
+      try { all = renamesOk(JSON.parse(read(RENAME_KEY) || "{}")); } catch { /* none */ }
+      delete all[instance];
+      const next = renamesOk(name ? { ...all, [instance]: name } : all);
+      write(RENAME_KEY, JSON.stringify(next));
+      return next;
+    },
     /** #2568: whether the idle go to bed at night (00:00–06:00 on this device's clock) here (default: off). */
     nightOn: () => read(NIGHT_KEY) === "1",
     saveNightOn: (v) => write(NIGHT_KEY, v ? "1" : "0"),
@@ -269,6 +303,12 @@ export function createOfficeStore({ fetch: get = globalThis.fetch, storage } = {
     /** #2861: whether the dialogue box shows here (default: off). */
     dialogueOn: () => read(DIALOGUE_KEY) === "1",
     saveDialogueOn: (v) => write(DIALOGUE_KEY, v ? "1" : "0"),
+    /** How a person is talked to from here (fleet-office-talk.js TALK_MODES), as kept; null: never picked. */
+    talkMode: () => read(TALK_KEY),
+    saveTalkMode: (v) => write(TALK_KEY, String(v)),
+    /** How a reply plays in the box and the bubble (fleet-office-talk.js READ_MODES), as kept; null: never picked. */
+    talkRead: () => read(TALK_READ_KEY),
+    saveTalkRead: (v) => write(TALK_READ_KEY, String(v)),
     saveLobbyTile: (v) => write(LOBBY_KEY, v ? "1" : "0"),
     /** The view kept for `key` (an office and its style): { k, cx, cy } (fleet-office-view.js savedOf), or null. */
     view: (key) => {

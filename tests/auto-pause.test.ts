@@ -173,7 +173,11 @@ describe("Daemon auto-pause lifecycle", () => {
     } as any, undefined, rootLogger);
     (daemon as any).tmux = tmux;
 
-    await daemon.pause();
+    const paused = vi.fn(), resumed = vi.fn();
+    daemon.on("auto_paused", paused);
+    daemon.on("auto_woke", resumed);
+    await daemon.pause("warm_cap");
+    expect(paused).toHaveBeenCalledWith(expect.objectContaining({ reason: "warm_cap" }));
 
     expect(daemon.isPaused).toBe(true);
     expect(tmux.getWindowId()).toBe(windowId);
@@ -186,7 +190,8 @@ describe("Daemon auto-pause lifecycle", () => {
     (daemon as any).errorDetectedAt = 100;
     (daemon as any).errorRecoveryDeadlineAt = 200;
     (daemon as any).activeErrorPatternKey = "auth_error:AUTH";
-    await daemon.wake(1_000);
+    await daemon.wake(1_000, "operator");
+    expect(resumed).toHaveBeenCalledWith(expect.objectContaining({ reason: "operator", durationMs: expect.any(Number) }));
     expect(trySpawn).toHaveBeenCalledWith(true, 1_000);
     expect(daemon.isPaused).toBe(false);
     expect((daemon as any).errorWaitingForRecovery).toBe(false);
@@ -282,14 +287,14 @@ describe("paused status visibility", () => {
 
     const status = await commands.getStatusText();
     expect(status).toContain("Paused instances: 1");
-    // #1052: Model column after Backend; single merged State column; no
+    // #1052: Model column after Backend (M-3943: Profile between them); single merged State column; no
     // Status-icon or IPC columns. No modelDisplayForInstance stub here, so
     // every row shows the "default" fallback.
-    expect(status).toContain("| sleeping | codex | default | - | - | ⏸ paused |");
-    expect(status).toContain("| active | kiro-cli | default | - | - | 🔵 working |");
-    expect(status).toContain("| ready | claude-code | default | - | - | 🟢 idle |");
-    expect(status).toContain("| frozen | gemini-cli | default | - | - | 🔴 stuck |");
-    expect(status).toContain("| classic-room-1234 | codex | default | - | - | 🟢 idle |");
+    expect(status).toContain("| sleeping | codex | - | default | - | - | ⏸ paused |");
+    expect(status).toContain("| active | kiro-cli | - | default | - | - | 🔵 working |");
+    expect(status).toContain("| ready | claude-code | - | default | - | - | 🟢 idle |");
+    expect(status).toContain("| frozen | gemini-cli | - | default | - | - | 🔴 stuck |");
+    expect(status).toContain("| classic-room-1234 | codex | - | default | - | - | 🟢 idle |");
   });
 
   it("/sysinfo is system-level only — the instance table moved to /status", async () => {

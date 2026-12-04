@@ -16,7 +16,7 @@
     "cta": "Get Started",
     "github": "GitHub",
     "badges": "macOS · Linux · Windows (WSL) · MIT License",
-    "whatsNew": "What's new in 2.3 →"
+    "whatsNew": "What's new in 2.4 →"
   },
   "terminal": {
     "cmd": "$ agend start",
@@ -163,7 +163,7 @@
     },
     "step1": {
       "label": "Install",
-      "cmd": "npm install -g @songsid/agend"
+      "cmd": "npm install -g --allow-scripts=@songsid/agend @songsid/agend"
     },
     "step2": {
       "label": "Setup",

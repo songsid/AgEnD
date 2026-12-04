@@ -5,6 +5,8 @@ import {confirmDialog} from "/assets/ui-confirm.js";
 import {runtimeEnrollCommand} from "./runtime-commands.js";
 import {hp} from "./hub-personal-agent-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
+import { searchablePeopleQuery } from "./hub-people-query.js";
+import { PeoplePaste, pasteText } from "./hub-people-paste.js";
 const refused=()=>({ok:false});
 const fields=agent=>({name:agent?.name??"",description:agent?.introBy?agent.intro:introPreview(agent?.description??""),cli:agent?.cli??"",model:agent?.model??"",ifRevision:agent?.revision??0,answerOnly:agent?.answerOnly===true});
 const policy=value=>({enabled:value.enabled===true,people:[...(value.people??[])],teams:[...(value.teams??[])]});
@@ -98,7 +100,7 @@ export function HubPersonalAgentAdmin({client,scope}){
  };
  useEffect(()=>{generation.current++;markBusy(false);setView(null);setForm(null);setError("");setSaved(false);setHits([]);void load();return()=>{generation.current++;};},[client,scope]);
  const edit=patch=>{setSaved(false);setForm(value=>({...value,...patch}));};
- const search=async()=>{if(query.trim().length<2||busy)return;const mine=generation.current,search=++searchSequence.current;let result;try{result=await client.teamSuggestions("person",query.trim());}catch{result=refused();}
+ const search=async()=>{if(!searchablePeopleQuery(query)||busy)return;const mine=generation.current,search=++searchSequence.current;let result;try{result=await client.teamSuggestions("person",query.trim());}catch{result=refused();}
   if(mine!==generation.current||search!==searchSequence.current)return;if(!result?.ok){setErrorKind("search");setError(hp("loadFailed"));return;}setError("");setHits(result.candidates??[]);
  };
  const pickPerson=row=>{if(!form.people.includes(row.id))edit({people:[...form.people,row.id]});setView(value=>({...value,peopleInfo:[...(value.peopleInfo??[]).filter(p=>p.id!==row.id),row]}));setHits([]);setQuery("");};
@@ -111,7 +113,10 @@ export function HubPersonalAgentAdmin({client,scope}){
    <p class="note">${hp("adminAlways")}</p><h4>${hp("allowed")}</h4>${!form.people.length&&!form.teams.length?html`<p class="note">${hp("onlyAdmin")}</p>`:null}
    ${form.people.map(id=>{const p=view.peopleInfo?.find(p=>p.id===id);return html`<div key=${id} class="s-row"><span class="hub-row-text"><strong>${p?.name||hp("unknownPerson")}</strong><small class="note">${p?.login||""}</small></span><button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${()=>edit({people:form.people.filter(p=>p!==id)})}>${hp("remove")}</button></div>`;})}
    ${form.teams.map(id=>html`<div key=${id} class="s-row"><span class="hub-row-text">${teams.find(t=>t.id===id)?.name||view.teamsInfo?.find(t=>t.id===id)?.name||hp("unknownTeam")}</span><button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${()=>edit({teams:form.teams.filter(t=>t!==id)})}>${hp("remove")}</button></div>`)}
-   <label class="field"><span>${hp("search")}</span><input type="search" disabled=${busy} minlength="2" maxlength="64" value=${query} onInput=${e=>{searchSequence.current++;setQuery(e.target.value);setHits([]);}} /></label><button type="button" class="btn btn-sm" disabled=${busy||query.trim().length<2} onClick=${search}>${hp("find")}</button>
+   <div class="hub-step-form hub-personal-find"><label class="field"><span>${hp("search")}</span><input type="search" disabled=${busy} maxlength="64" value=${query} onInput=${e=>{searchSequence.current++;setQuery(e.target.value);setHits([]);}} /></label><button type="button" class="btn btn-sm" disabled=${busy||!searchablePeopleQuery(query)} onClick=${search}>${hp("find")}</button>
+   ${typeof client.teamResolve==="function"?html`<${PeoplePaste} resolve=${entries=>client.teamResolve(entries)} disabled=${busy}
+     view=${c=>({id:c?.id||"",name:c?.name||"",detail:[c?.login,c?.department].filter(Boolean).join(" · ")})}
+     already=${c=>form.people.includes(c.id)} afterAdd=${pasteText("saveToFinish")} onAdd=${rows=>{const fresh=rows.filter(r=>!form.people.includes(r.id));edit({people:[...form.people,...fresh.map(r=>r.id)]});setView(value=>({...value,peopleInfo:[...(value.peopleInfo??[]).filter(p=>!fresh.some(r=>r.id===p.id)),...fresh]}));}} />`:null}</div>
    ${hits.map(p=>html`<div key=${p.id} class="s-row"><span class="hub-row-text"><strong>${p.name}</strong><small class="note">${p.login||""}</small></span><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>pickPerson(p)}>${hp("choose")}</button></div>`)}
    <label class="field"><span>${hp("team")}</span><select disabled=${busy} value="" onChange=${e=>{if(e.target.value&&!form.teams.includes(e.target.value))edit({teams:[...form.teams,e.target.value]});}}><option value="">${hp("chooseTeam")}</option>${teams.filter(t=>!form.teams.includes(t.id)).map(t=>html`<option value=${t.id}>${t.name}</option>`)}</select></label>
    <div class="field-row"><button class="btn btn-sm btn-primary" disabled=${busy||!changed}>${hp("saveSettings")}</button>${changed||saved?html`<span class="note" role="status">${hp(changed?"unsaved":"savedSettings")}</span>`:null}</div></form>`:null}

@@ -87,6 +87,14 @@
 .hub-launch-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .hub-launch-pill { min-height: 36px; border-radius: 999px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 a.hub-launch-pill { border: 1px solid var(--border); background: transparent; color: var(--text); }
+/* M-4052 (the leader's capture check): a link pill keeps its role's look. The rule above outranked .btn-primary, so the main
+   action looked like the ghost one, and on hover the primary fill showed under this rule's dark text. */
+a.hub-launch-pill.btn-primary { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; }
+a.hub-launch-pill.btn-ghost { border-color: transparent; color: var(--text-2); }
+a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
+/* Where "View my rooms" landed: a programmatic focus after a click shows no :focus-visible ring, so the row is marked until
+   focus leaves it. */
+.hub-rooms > [data-room] > a.hub-landed { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (hover: none) { .hub-launch-go { opacity: 1; } }
 @media (max-width: 899px), (pointer: coarse) { .hub-launch-pill { min-height: var(--tap); } }   /* a fingertip on a phone */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
@@ -132,6 +140,12 @@ a.hub-launch-pill { border: 1px solid var(--border); background: transparent; co
 @media (max-width: 899px), (pointer: coarse) {
   .hub-head-tools .hd-text, .hub-head-tools .hub-notify { min-width: var(--tap); min-height: var(--tap); }
 }
+/* S-255: Install as an app — the icon on a desktop (named by its tooltip); on a phone, its short word beside it. */
+.hub-install-label { display: none; }
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-head-tools .hub-install { width: auto; min-width: var(--tap); min-height: var(--tap); padding: 0 var(--s-2); gap: var(--s-1); }
+  .hub-install-label { display: inline; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+}
 .hub-scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; position: relative; }
 /* M-3117: the thread is the Fleet chat's (.thread in app.css: its column, padding and a phone's tighter one) — no Hub copy. */
 .hub-room-empty { padding: var(--s-6) var(--s-4); }
@@ -176,6 +190,8 @@ a.hub-launch-pill { border: 1px solid var(--border); background: transparent; co
 .hub-side-rooms .fav-head > .side-label { display: flex; align-items: center; gap: var(--s-1); }
 .hub-side-rooms .fav-head > .count { padding-right: var(--s-1); }
 .hub-side-rooms .fav-head > .fav-edit { margin-top: var(--s-2); }   /* on the label's line (side-label is padded above) */
+/* M-4116: 「全部標為已讀」 above the list, at its end edge, as small as the favourites' Edit. */
+.hub-side-rooms .hub-read-all { display: flex; justify-content: flex-end; padding: var(--s-1) var(--s-2) 0; }
 .side-foot > .hub-prefs { flex: 1; min-width: 0; }
 .side-foot > .hub-session-row, .hub-session-row > .menu, .hub-session-row > .menu > .side-row { width: 100%; min-width: 0; }
 /* The foot is the sidebar's bottom: its session menu opens upward (as the dashboard's), never below the screen. */

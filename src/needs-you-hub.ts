@@ -86,6 +86,8 @@ export interface NeedsYouHubContext {
   missedOffline?(): MissedOfflineInput[];
   /** true when this call removed the missed row. */
   acknowledgeMissed?(id: string, by: string): boolean;
+  /** M-3749: dismiss an agent's missing-MCP item; false when nothing was outstanding. */
+  acknowledgeMcpMissing?(instance: string): boolean;
   /** Task board cards waiting for the person (#2246 step 3); none when the board is not open. */
   tasks?(): TaskInput[];
   backendSignIns?(): BackendSignInInput[];
@@ -94,6 +96,8 @@ export interface NeedsYouHubContext {
   hubExecution?(): import("./needs-you.js").HubExecutionAttentionInput[];
   /** M-3543: shared agents whose Hub share lapsed (their backend or folder changed since they were shared). */
   hubShareLapses?(): import("./needs-you.js").HubShareLapseInput[];
+  /** M-4097 P3: open first-policy holds (SharingPolicyAttention.items()). */
+  hubPolicyHolds?(): import("./needs-you.js").HubPolicyHoldInput[];
   hubHolds?(): import("./needs-you.js").HubHoldInput[];
   runtimeUpdates?(): import("./needs-you.js").RuntimeUpdateAttentionInput[];
   tmuxHolds?(): import("./needs-you.js").TmuxHoldInput[];
@@ -169,6 +173,8 @@ interface AckEntry {
   verb: "ack" | TaskVerb;
   deliveryId?: string;
   missedId?: string;
+  /** M-3749: Acknowledge dismisses this instance's missing-MCP item. */
+  mcpMissing?: true;
   card?: { code: string; version: number };
   instance: string;
   /** #2352: the lane whose message showed it (absent: General). */
@@ -276,7 +282,7 @@ export class NeedsYouHub {
     }
     let hubHolds: import("./needs-you.js").HubHoldInput[] = [];
     try { hubHolds = this.ctx.hubHolds?.() ?? []; } catch { /* the holds are also in the fleet log */ }
-    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
+    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
     try { this.items.push(...(this.ctx.contactSuggestions?.() ?? [])); }
     catch (error) { this.ctx.log("warn", "Could not read Classic contact suggestions", { reason: error instanceof Error ? error.message : "unavailable" }); }
 
@@ -379,10 +385,16 @@ export class NeedsYouHub {
     }
     // M-3381: a world's restricted-mode suggestions, one line: how many rooms, and where to act.
     if (item.contactSuggestionCount) return this.ctx.t("needs.contact_suggestions", item.contactSuggestionCount);
+    // M-3749: names and profiles in the list's language (zh: 「：」「、」「（）」).
+    if (item.mcpMissing) {
+      const m = item.mcpMissing;
+      return this.ctx.t("needs.mcp_missing_line", this.ctx.t("needs.reason.mcp_missing"),
+        this.ctx.t("needs.mcp_missing_detail", m.names.join(this.ctx.t("needs.mcp_missing_sep")), m.from, m.to));
+    }
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
       ? this.ctx.t("needs.reason.usage_limit", item.detail || "Claude")
       : this.ctx.t(`needs.reason.${item.kiroChoice ? "kiro_choice" : item.reason}`);
-    return (item.type === "task" || item.type === "config" || item.type === "missed" || item.type === "runtime" || item.generalLocation || item.keepAlive || item.reason === "backend_missing") && item.detail ? `${reason}: ${item.detail}` : reason;
+    return (item.type === "task" || item.type === "config" || item.type === "missed" || item.type === "runtime" || item.generalLocation || item.keepAlive || item.reason === "backend_missing" || item.reason === "model_unavailable") && item.detail ? `${reason}: ${item.detail}` : reason;
   }
 
   /** #2352: a lane can carry a list here: its instance is this world's now, and has a channel of its own. */
@@ -449,6 +461,7 @@ export class NeedsYouHub {
         world, owner, generation, deadline: this.ctx.mono() + ACK_TTL_MS, chatId: place.chatId, ...(place.threadId !== undefined ? { threadId: place.threadId } : {}),
         ...(place.messageId ? { messageId: place.messageId } : {}), verb, instance: item.instance, ...(lane ? { lane } : {}),
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
+        ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
       };
       this.acks.set(nonce, entry);
       minted.push(entry);
@@ -457,6 +470,7 @@ export class NeedsYouHub {
     const choices = items.flatMap(item => {
       if (item.deliveryId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
+      if (item.reason === "mcp_missing") return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.type !== "task" || !item.card || item.reason === "task_stalled") return [];   // #3647: nothing to answer here
       const code = item.card.code;
       return item.reason === "task_review"
@@ -502,8 +516,8 @@ export class NeedsYouHub {
     const platform = this.ctx.worlds().find(w => w.id === adapterId)?.place.type ?? "chat";
     if (entry.verb === "ack") {
       const who = `${platform}:${data.userId}`;
-      const outcome = entry.missedId
-        ? this.acknowledgeMissed(entry.missedId, who)
+      const outcome = entry.mcpMissing ? this.acknowledgeMcpMissing(entry.instance, who)
+        : entry.missedId ? this.acknowledgeMissed(entry.missedId, who)
         : this.acknowledge(entry.deliveryId!, who);
       data.ack?.(this.ctx.t(`needs.ack_${outcome}`));
       return true;
@@ -657,10 +671,12 @@ export class NeedsYouHub {
   webAcknowledge(itemId: string, principal: string): { status: 200 | 400 | 404 | 409 | 500; message: string } {
     const delivery = /^delivery:([A-Za-z0-9._:-]{1,128})$/.exec(itemId);
     const missed = /^missed:([A-Za-z0-9._:-]{1,128})$/.exec(itemId);
-    if (!delivery && !missed) return { status: 400, message: "Not an item that can be acknowledged" };
+    const mcp = itemId.startsWith("mcp-missing:") ? this.items.find(i => i.id === itemId && i.reason === "mcp_missing") : undefined;
+    if (!delivery && !missed && !itemId.startsWith("mcp-missing:")) return { status: 400, message: "Not an item that can be acknowledged" };
     const listed = this.items.some(i => i.id === itemId);
     if (!listed) return { status: 409, message: this.ctx.t("needs.ack_already") };
-    const outcome = missed ? this.acknowledgeMissed(itemId, principal) : this.acknowledge(delivery![1], principal);
+    const outcome = mcp ? this.acknowledgeMcpMissing(mcp.instance, principal)
+      : missed ? this.acknowledgeMissed(itemId, principal) : this.acknowledge(delivery![1], principal);
     return { status: outcome === "failed" ? 500 : 200, message: this.ctx.t(`needs.ack_${outcome}`) };
   }
 
@@ -675,6 +691,20 @@ export class NeedsYouHub {
     }
     this.poke();
     if (done) this.ctx.log("info", "Needs you: delivery acknowledged", { deliveryId, by });
+    return done ? "done" : "already";
+  }
+
+  private acknowledgeMcpMissing(instance: string, by: string): "done" | "already" | "failed" {
+    if (!this.ctx.acknowledgeMcpMissing) return "failed";
+    let done: boolean;
+    try {
+      done = this.ctx.acknowledgeMcpMissing(instance);
+    } catch (err) {
+      this.ctx.log("warn", "Needs you: could not dismiss a missing-MCP item", { instance, err: String((err as Error)?.message ?? err) });
+      return "failed";
+    }
+    this.poke();
+    if (done) this.ctx.log("info", "Needs you: missing-MCP item dismissed", { instance, by });
     return done ? "done" : "already";
   }
 

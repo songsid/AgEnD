@@ -8,6 +8,7 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { toast } from "/assets/ui-toast.js";
+import { clockFormat } from "/assets/clock-text.js";
 register("claudeCredentials", {
  en: {
   title: "Connect Claude Code", profile: "Account", default: "Default connection",
@@ -18,7 +19,8 @@ register("claudeCredentials", {
   tokenLabel: "Setup token", apiLabel: "API key", paste: "Paste the credential here", local: "Only on this AgEnD computer, with a verified administrator session.",
   saved: "Stored encrypted. This does not confirm that Anthropic accepts it. No model request is made on Save.",
   runtime: "Same-user access", runtimeHint: "An agent running as the same OS user can still obtain the credential at runtime. Encryption is not isolation.",
-  cancel: "Cancel", close: "Close", continue: "Continue to sign in", save: "Save credential", done: "Saved · not verified. No model request was made.",
+  cancel: "Cancel", finish: "Done", continue: "Continue to sign in", save: "Save credential", done: "Saved · not verified. Send a message to an agent using this account. Its first successful model request verifies the credential.",
+  savedAt: "Saved on {0}. {1}", lifetime: "A setup-token usually lasts one year from creation.",
   usage: "No subscription meters for pasted credentials. Local usage, when available, is an estimate.",
   replace: "Replace credential", replacement: "Replacement keeps this account’s name and assignments. A confirmation lists the agents that must restart. If format or storage checks fail, the earlier credential stays unchanged.",
   remove: "Remove saved credential", removeTitle: "Remove this credential?", removeHint: "The account and conversation stay. Move or stop its agents first. This removes only AgEnD’s copy; revoke the credential at Anthropic to invalidate it elsewhere.",
@@ -29,17 +31,18 @@ register("claudeCredentials", {
   title: "連接 Claude Code", profile: "帳號", default: "預設連接",
   help: "這是什麼？", method: "連接方式", subscription: "訂閱帳號登入", oauth: "貼上 setup-token", api: "貼上 Anthropic API key",
   subscriptionHint: "前往 Claude 官方網站完成登入。",
-  oauthHint: "貼上你已透過 setup-token 取得的訂閱 token。這會使用 Claude 訂閱，仍受訂閱額度限制。",
+  oauthHint: "貼上你已透過 setup-token 取得的訂閱權杖。這會使用 Claude 訂閱，仍受訂閱額度限制。",
   apiHint: "在 Anthropic Console 建立 API key。API 用量另行計費，不包含在 Claude 訂閱中。",
-  tokenLabel: "Setup token", apiLabel: "API key", paste: "在這裡貼上憑證", local: "僅限在這台 AgEnD 電腦，以已驗證的管理員身分操作。",
+  tokenLabel: "setup-token", apiLabel: "API key", paste: "在這裡貼上憑證", local: "僅限在這台 AgEnD 電腦，以已驗證的管理員身分操作。",
   saved: "加密儲存不代表 Anthropic 已接受這組憑證。按儲存不會送出模型請求。",
   runtime: "同一使用者的存取範圍", runtimeHint: "以同一個作業系統使用者執行的 Agent，仍可能在執行時取得憑證。加密不代表隔離。",
-  cancel: "取消", close: "關閉", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證，沒有送出模型請求。",
+  cancel: "取消", finish: "完成", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證。請傳訊息給使用這個帳號的 Agent。第一次成功的模型請求會完成驗證。",
+  savedAt: "儲存時間：{0}。{1}", lifetime: "setup-token 通常自建立之日起有效一年。",
   usage: "貼上的憑證不顯示訂閱額度表；若有本機用量紀錄，會標明是估計值。",
   replace: "替換憑證", replacement: "替換後保留帳號名稱與 Agent 指派。確認畫面會列出需要重新啟動的 Agent；新憑證若未通過儲存檢查，原憑證保持不變。",
   remove: "移除儲存的憑證", removeTitle: "移除這組憑證？", removeHint: "保留帳號與對話。請先移走或停止使用它的 Agent。這只會移除 AgEnD 的副本；如要讓其他地方也無法使用，請到 Anthropic 撤銷憑證。",
   verified: "已驗證", verifiedAt: "驗證時間：{0}", needsReplacement: "需要替換憑證", requestUnknown: "未知・尚未確認請求", authHint: "上次請求被拒絕，錯誤碼：401/403。請替換儲存的憑證，再繼續原本的工作。", requestUnknownHint: "無法確認上次請求。連線錯誤不代表憑證失效。",
-  tokenTag: "訂閱 token", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在這台電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
+  tokenTag: "訂閱權杖", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在這台電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
  }
 });
 
@@ -54,7 +57,7 @@ export function credentialRequestState(metadata){
  return ["needs-replacement","unknown"].includes(metadata.state)?metadata.state:"saved-unverified";
 }
 export function credentialStatusText(metadata){const state=credentialRequestState(metadata);return credentialText(state==="verified"?"verified":state==="needs-replacement"?"needsReplacement":state==="unknown"?"requestUnknown":"notChecked");}
-export function credentialVerificationTime(metadata){return credentialRequestState(metadata)==="verified"?credentialText("verifiedAt",new Intl.DateTimeFormat(lang()==="zh-TW"?"zh-TW":"en",{year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(new Date(metadata.verifiedAt))):null;}
+export function credentialVerificationTime(metadata){return credentialRequestState(metadata)==="verified"?credentialText("verifiedAt",clockFormat({year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}, lang()==="zh-TW"?"zh-TW":"en").format(new Date(metadata.verifiedAt))):null;}
 export function credentialRequestHint(metadata){const state=credentialRequestState(metadata);return state==="needs-replacement"?credentialText("authHint"):state==="unknown"?credentialText("requestUnknownHint"):null;}
 
 const e=key=>t("claudeCredentialErrors."+key);
@@ -81,7 +84,11 @@ export async function removeClaudeCredential(profile){
  const saved=await api(profile,"DELETE",{profile:profile||null,revision:result.credential?.revision||0,confirm:true,...(result.consumers?.users?.length?{restart:true,consumersRevision:result.consumers.revision}:{})});
  if(!saved.ok){toast(credentialError(saved.error));return;}changed();toast(e("removed"),true);
 }
-export function ClaudeCredentialsDialog({profile,initial="subscription",continueSubscription,onClose}){
+export function ClaudeCredentialsDialog(props){
+ const accountKey=props.profile ? "profile:"+props.profile : "default";
+ return html`<${ClaudeCredentialForm} key=${accountKey} ...${props} />`;
+}
+function ClaudeCredentialForm({profile,initial="subscription",continueSubscription,onClose}){
  const [method,setMethod]=useState(initial),[read,setRead]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false),[pending,setPending]=useState([]),[hasInput,setHasInput]=useState(false),input=useRef(null),active=useRef(true);
  const inputRef=useRef(node=>{if(input.current&&input.current!==node)input.current.value="";input.current=node;});
  const close=()=>{if(input.current)input.current.value="";active.current=false;(onClose||closeDialog)();};
@@ -109,15 +116,25 @@ export function ClaudeCredentialsDialog({profile,initial="subscription",continue
   }finally{if(active.current)setBusy(false);}
  };
  const d=credentialText;
- return html`<${Dialog} title=${d(initial==="subscription"?"title":"replace")} cls="credential-dialog" busy=${busy} onClose=${close} actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${d(done?"close":"cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!read?.ok||done||(method!=="subscription"&&(!hasInput||!read.local))} onClick=${save}>${d(method==="subscription"?"continue":"save")}</button>`}>
+ if(done){
+  const savedAt=read?.credential?.updatedAt;
+  const showTime=method==="oauth" && Number.isFinite(Date.parse(savedAt));
+  return html`<${Dialog} title=${d("title")} cls="credential-dialog" onClose=${close}
+    actions=${html`<button type="button" class="btn btn-primary" onClick=${close}>${d("finish")}</button>`}>
+    <p><strong>${d("profile")}: ${profile||d("default")}</strong></p>
+    <p role="status">${d("done")}</p>
+    ${method==="oauth"?html`<p class="note">${showTime?d("savedAt",clockFormat({dateStyle:"medium",timeStyle:"short"},lang()).format(new Date(savedAt)),d("lifetime")):d("lifetime")}</p>`:null}
+    ${pending.length?html`<p class="note">${e("pending")} ${pending.join(", ")}</p>`:null}
+  </${Dialog}>`;
+ }
+ return html`<${Dialog} title=${d(initial==="subscription"?"title":"replace")} cls="credential-dialog" busy=${busy} onClose=${close} actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${d("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!read?.ok||(method!=="subscription"&&(!hasInput||!read.local))} onClick=${save}>${d(method==="subscription"?"continue":"save")}</button>`}>
  <p><strong>${d("profile")}: ${profile||d("default")}</strong></p>
- <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setDone(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
+ <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
  <p>${d(method+"Hint")}</p>
  ${!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
- ${method==="oauth"?html`<${ClaudeTokenFetch} key=${profile?"profile:"+profile:"default"} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
- ${method!=="subscription"?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||done||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
+ ${method==="oauth"?html`<${ClaudeTokenFetch} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
+ ${method!=="subscription"?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
  <p class="note credential-managed-policy">${e("managedPolicy")}</p>
- ${pending.length?html`<p role="status" class="note">${e("pending")} ${pending.join(", ")}</p>`:null}
- ${error?html`<p role="alert" class="err">${error}</p>`:null}${done?html`<p role="status">${d("done")}</p>`:null}
+ ${error?html`<p role="alert" class="err">${error}</p>`:null}
  </${Dialog}>`;
 }

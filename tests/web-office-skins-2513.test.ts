@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkSkinPack } from "../src/ui/fleet-office-pack.js";
 
 vi.mock("node:child_process", async importOriginal => {
   const real = await importOriginal<typeof import("node:child_process")>();
@@ -54,6 +55,15 @@ function png(w: number, h: number, extra: Buffer[] = []): Buffer {
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
   const raw = Buffer.alloc((w * 4 + 1) * h);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), ...extra, chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** A WebP of w×h: RIFF, a VP8L header (never decoded by the host, only walked), and any extra chunks (EXIF, XMP). */
+function webp(w: number, h: number, extra: Buffer[] = []): Buffer {
+  const chunk = (type: string, data: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32LE(data.length); return Buffer.concat([Buffer.from(type, "ascii"), len, data, data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0)]); };
+  const head = Buffer.alloc(5); head[0] = 0x2f; head.writeUInt32LE(((w - 1) | ((h - 1) << 14)) >>> 0, 1);
+  const body = Buffer.concat([Buffer.from("WEBP", "ascii"), chunk("VP8L", Buffer.concat([head, Buffer.alloc(7)])), ...extra.map((e) => chunk("EXIF", e))]);
+  const size = Buffer.alloc(4); size.writeUInt32LE(body.length);
+  return Buffer.concat([Buffer.from("RIFF", "ascii"), size, body]);
 }
 
 const dirs: string[] = [];
@@ -158,8 +168,21 @@ describe("checkSkinUpload: the manifest by the page's rules, then the pictures",
     }
     const cut = png(128, 48).subarray(0, 60);
     expect(refused({ ...UPLOAD(), files: { ...UPLOAD().files, "fox_idle.png": cut.toString("base64") } })?.slice(0, 2)).toEqual([400, "skin_png_unreadable"]);
-    const huge = png(1, 1); huge.writeUInt32BE(5000, 16);                                   // IHDR says 5000 px wide
+    const huge = png(1, 1); huge.writeUInt32BE(5121, 16);                                   // IHDR says 5121 px wide
     expect(refused({ ...UPLOAD(), files: { ...UPLOAD().files, "fox_idle.png": huge.toString("base64") } })?.slice(0, 2)).toEqual([400, "skin_png_dimensions"]);
+  });
+  it("a WebP picture (named .webp): kept with its metadata stripped, 5120 px a side; its signature must match its name", () => {
+    const m = MANIFEST(); m.background = "office_bg.webp";
+    const up = (bg: Buffer) => ({ manifest: m, files: { "office_bg.webp": bg.toString("base64"), "fox_idle.png": b64("fox_idle.png") } });
+    const ok = checkSkinUpload(up(webp(5120, 2880, [Buffer.from("GPS 25.0N")])), "me", 1);
+    if (!ok.ok) throw new Error(JSON.stringify(ok));
+    expect(ok.record.files["office_bg.webp"]).toMatchObject({ width: 5120, height: 2880 });
+    const kept = ok.pictures.get(ok.record.files["office_bg.webp"]!.id)!;
+    expect([kept.subarray(8, 12).toString("ascii"), kept.includes(Buffer.from("GPS 25.0N"))]).toEqual(["WEBP", false]);
+    expect(refused(up(webp(5121, 2881)))?.slice(0, 2)).toEqual([400, "skin_png_dimensions"]);
+    expect(refused(up(png(1280, 720)))).toEqual([400, "skin_not_png", "office_bg.webp: not a WebP (its signature)"]);
+    expect(refused({ ...UPLOAD(), files: { ...UPLOAD().files, "fox_idle.png": webp(128, 48).toString("base64") } })).toEqual([400, "skin_not_png", "fox_idle.png: not a PNG (its signature)"]);
+    expect(refused(up(webp(1280, 720).subarray(0, 30)))?.slice(0, 2)).toEqual([400, "skin_png_unreadable"]);
   });
   it("a STRIP's picture must be exactly frames·w × h; the background 16:9", () => {
     const wrong = png(120, 48);                                                             // 4 frames of 32 need 128
@@ -170,9 +193,10 @@ describe("checkSkinUpload: the manifest by the page's rules, then the pictures",
       .toEqual([400, "skin_background_aspect", "background: office_bg.png is 640×400 px; it must be 16:9"]);
     expect(checkSkinUpload({ ...UPLOAD(), files: { ...UPLOAD().files, "office_bg.png": png(1280, 720).toString("base64") } }, "me", 1).ok).toBe(true);
   });
-  it("file names: no traversal, no hidden or empty part, .png only — in the manifest or among the files", () => {
+  it("file names: no traversal, no hidden or empty part, .png or .webp only — in the manifest or among the files", () => {
     for (const bad of ["../x.png", "a/../x.png", "/x.png", ".x.png", "a//x.png", "a/./x.png", "x.PNG.svg", "x.gif", "a\\x.png", "a/b/c/d/e.png"]) expect(skinFileNameOk(bad), bad).toBe(false);
-    for (const good of ["x.png", "sprites/idle_2.png", "A-b.c.PNG"]) expect(skinFileNameOk(good), good).toBe(true);
+    for (const bad of ["x.webp.svg", "x.jpg"]) expect(skinFileNameOk(bad), bad).toBe(false);
+    for (const good of ["x.png", "sprites/idle_2.png", "A-b.c.PNG", "bg.webp", "a/B.WEBP"]) expect(skinFileNameOk(good), good).toBe(true);
     const m = MANIFEST();
     m.characters.default.idle.src = "./fox_idle.png";                                    // the page's rule allows "./"; the host's does not
     expect(refused({ manifest: m, files: { "office_bg.png": b64("office_bg.png"), "./fox_idle.png": b64("fox_idle.png") } })?.[1]).toBe("skin_file_name");
@@ -183,7 +207,7 @@ describe("checkSkinUpload: the manifest by the page's rules, then the pictures",
     expect(refused({ ...UPLOAD(), files: { ...UPLOAD().files, "fox_idle.png": big.toString("base64") } })?.slice(0, 2)).toEqual([413, "skin_file_too_large"]);
     const m = MANIFEST(), files: Record<string, string> = { "office_bg.png": b64("office_bg.png"), "fox_idle.png": b64("fox_idle.png") };
     // Furniture strips of just under 2 MiB each (padded with a private chunk), one more than the pack holds (#2632: 11 for
-    // 20 MiB): each passes alone, not all together.
+    // 42 MiB at 4 MiB a file): each passes alone, not all together.
     const n = Math.floor(SKIN_LIMITS.packBytes / SKIN_LIMITS.fileBytes) + 1;
     m.furniture = [...Array(n).keys()].map(i => ({ id: `f${i}`, sprite: { src: `f${i}.png`, frames: 1, w: 1, h: 1 }, x: 10, y: 10 }));
     const pad = (i: number) => { const p = png(1, 1); const len = Buffer.alloc(4); const body = Buffer.alloc(SKIN_LIMITS.fileBytes - p.length - 100, i);
@@ -325,6 +349,11 @@ describe("the routes", () => {
         .toEqual([200, "image/png", "nosniff", "private, max-age=31536000, immutable", "default-src 'none'; sandbox"]);
       expect(pic.body.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
       expect((await raw(f.port, "GET", `/ui/office-skins/clinic-sample/img/${id}.png`)).status).toBe(401);
+      const m = MANIFEST(); m.id = "clinic-webp"; m.background = "office_bg.webp";             // a WebP is served as one
+      expect(f.fm.officeSkins.add({ manifest: m, files: { "office_bg.webp": webp(1280, 720).toString("base64"), "fox_idle.png": b64("fox_idle.png") } }, "me").ok).toBe(true);
+      const wid = parse(await raw(f.port, "GET", "/ui/office-skins/clinic-webp", reader)).files["office_bg.webp"];
+      const wpic = await raw(f.port, "GET", `/ui/office-skins/clinic-webp/img/${wid}.png`, reader);
+      expect([wpic.status, wpic.headers["content-type"], wpic.headers["x-content-type-options"], wpic.body.subarray(8, 12).toString("ascii")]).toEqual([200, "image/webp", "nosniff", "WEBP"]);
       expect((await raw(f.port, "GET", `/ui/office-skins/clinic-sample/img/${"0".repeat(32)}.png`, reader)).status).toBe(404);
       expect((await raw(f.port, "GET", "/ui/office-skins/clinic-sample/img/..%2Fpack.json", reader)).status).toBe(404);
       expect((await raw(f.port, "GET", "/ui/office-skins/nope", reader)).status).toBe(404);
@@ -401,11 +430,15 @@ describe("an office's layout overrides", () => {
   const OV = { pack: "clinic-sample", seats: { desks: [[220, 250], [430, 240], [208, 360], [428, 360]] }, door: [600, 700],
     waypoints: [{ id: "a", x: 10, y: 10 }, { id: "b", x: 20, y: 20 }], edges: [["a", "b"]] };
   const office = (overrides: unknown) => [{ id: "clinic", name: "Clinic", skin: "clinic-sample", members: [], overrides }];
-  it("their shape is checked on every write (ranges as the pack's: 1280×720), with where it broke", () => {
+  it("their shape is checked on every write (ranges: the pack's canvas; a pack not known yet, the largest), with where it broke", () => {
     expect(checkOffices(office(OV))).toMatchObject({ ok: true, offices: [{ overrides: OV }] });
     const where = (ov: unknown) => { const r = checkOffices(office(ov)); return r.ok ? null : r.detail; };
-    expect(where({ ...OV, door: [1281, 0] })).toBe("offices[0].overrides.door[0]: a number from 0 to 1280");
-    expect(where({ ...OV, seats: { desks: [[0, 721]] } })).toBe("offices[0].overrides.seats.desks[0][1]: a number from 0 to 720");
+    expect(where({ ...OV, door: [5121, 0] })).toBe("offices[0].overrides.door[0]: a number from 0 to 5120");
+    expect(where({ ...OV, seats: { desks: [[0, 2881]] } })).toBe("offices[0].overrides.seats.desks[0][1]: a number from 0 to 2880");
+    // A pack the host keeps: its own canvas (here the default, 1280×720).
+    const pack = (checkSkinPack(MANIFEST()) as any).pack;
+    const known = (ov: unknown) => { const r = checkOffices(office(ov), (id: string) => (id === "clinic-sample" ? pack : null)); return r.ok ? null : r.detail; };
+    expect(known({ ...OV, door: [1281, 0] })).toBe("offices[0].overrides.door[0]: a number from 0 to 1280");
     expect(where({ ...OV, colour: 1 })).toBe('offices[0].overrides: unknown key "colour"');
     expect(where({ ...OV, edges: [["a", "zz"]] })).toBe("offices[0].overrides.edges[0]: two different waypoint ids");
     expect(where({ ...OV, edges: [["a", "b"], ["b", "a"]] })).toBe("offices[0].overrides.edges[1]: joined twice");

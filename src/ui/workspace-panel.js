@@ -1,7 +1,8 @@
 // #3153 P1: an agent's Files / Changes in the side panel (read-only) — the folder it works in, as the server's
 // /ui/workspace answers it (src/agent-workspace.ts: confined to that folder, secrets hidden by name, size limits).
 // - Changes (the default): git status and the uncommitted diff against HEAD, untracked files included, per file.
-// - Files: the folder's tree, one directory at a time (gitignored entries left out), and a read-only viewer — text
+// - Files: the folder's tree, one directory at a time (gitignored entries left out but for soul.md, M-3765; a toggle
+//   lists them all, marked), and a read-only viewer — text
 //   with line numbers, an image inline, otherwise why not (binary, too large, hidden, a link).
 // Refreshed on demand, and when the agent replies (the end of its turn). Nothing here writes to the folder, and
 // everything is drawn as text nodes: no HTML from the folder is ever parsed.
@@ -9,12 +10,14 @@
 // CLI's own record (src/workspace-follow.ts), with the lines it read or changed highlighted and this turn's steps in a
 // strip. It is polled only while this panel is open, Follow is on and the page is visible; what you do yourself
 // (another tab, file or folder, scrolling the file) pauses it until you resume.
+import { workspaceDiffPath } from "./workspace-diff-path.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { assetUrl } from "/assets/asset-url.js";
 import "./workspace-strings.js";          // this panel's own words (an older cached chat-strings.js lacks them)
+import "./workspace-ignored-strings.js";  // M-3765: the ignored-files toggle's words (a module of their own: an older cached workspace-strings.js lacks them)
 import "./workspace-follow-strings.js";   // #3160's words, a module of their own (an older workspace-strings.js lacks them)
 
 /** This panel's stylesheets, linked once (a tab opened before an upgrade has an app.css without these rules). */
@@ -35,8 +38,17 @@ async function read(instance, op, path, extra) {
   let body = null;
   try { body = await r.json(); } catch { body = null; }
   if (!r.ok) return { ok: false, status: r.status, error: (body && typeof body.error === "string" && body.error) || "failed" };
+  // M-4024: a 200 whose body broke off (the connection dropped mid-JSON), or that lacks the shape its view reads, is a
+  // failed read, not an empty success.
+  if (!body || typeof body !== "object" || Array.isArray(body) || !(SHAPES[op] || (() => true))(body)) return { ok: false, status: r.status, error: "network" };
   return { ok: true, body };
 }
+/** What each view dereferences: a listing's entries, a repo's changed files, a file's kind (and a text file's text). */
+const SHAPES = {
+  list: (b) => Array.isArray(b.entries),
+  changes: (b) => b.repo === false || (b.repo === true && Array.isArray(b.files)),
+  file: (b) => typeof b.kind === "string" && (b.kind !== "text" || typeof b.text === "string"),
+};
 const ERRORS = { workspace_not_offered: "chat.wsNotOffered", not_found: "chat.wsNotFound", not_a_directory: "chat.wsNotFound", hidden: "chat.wsHidden",
   symlink: "chat.wsSymlink", outside: "chat.wsOutside", not_a_file: "chat.wsNotAFile", network: "chat.wsFailed", failed: "chat.wsFailed" };
 const errText = (e) => t(ERRORS[e] || "chat.wsFailed");
@@ -45,8 +57,8 @@ const size = (n) => (n == null ? "" : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `$
 export function sectionsOf(patch) {
   const out = new Map();
   for (const sec of String(patch || "").split(/(?=^diff --git )/m)) {
-    const m = /^diff --git a\/(.*?) b\//.exec(sec);
-    if (!m) continue;
+    const path = workspaceDiffPath(sec);
+    if (path === null) continue;
     const lines = [];
     for (const l of sec.split("\n")) {
       if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
@@ -56,7 +68,7 @@ export function sectionsOf(patch) {
       else if (l.startsWith(" ")) lines.push({ t: " ", text: l.slice(1) });
       else if (l.startsWith("\\")) lines.push({ t: "h", text: l });
     }
-    out.set(m[1], lines);
+    out.set(path, lines);
   }
   return out;
 }
@@ -95,6 +107,10 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   const [current, setCurrent] = useState(null);
   const [hlEntry, setHlEntry] = useState(null);
   const [followInfo, setFollowInfo] = useState(null);  // { supported, running }
+  // M-3765: also list what git ignores (build output, dependencies), each marked; soul.md is listed either way.
+  const [showIgnored, setShowIgnored] = useState(false);
+  const ignoredRef = useRef(false);
+  const listExtra = () => (ignoredRef.current ? "&ignored=1" : "");
   const gen = useRef(0);
   const changesGen = useRef(0), dirGen = useRef(0), alive = useRef(true);
   const actions = useRef(null), autoScroll = useRef(null);
@@ -117,7 +133,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   const loadDir = async (path, automatic = false) => {
     const mine = ++gen.current;
     if (!automatic) { setListing({ state: "loading", path }); setFile(null); }
-    const r = await read(instance, "list", path);
+    const r = await read(instance, "list", path, listExtra());
     if (!valid(mine, automatic)) return;
     if (automatic) setTab("files");
     setFile(null);
@@ -166,10 +182,13 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     }
   };
   // The crumbs follow the file without dropping the viewer (loadDir would close it).
-  const loadDirQuiet = async (path, token = gen.current, automatic = false) => {
+  // `first` (M-4025): the first visit to Files has nothing else on screen, so a failed read shows the failure (Refresh retries).
+  const loadDirQuiet = async (path, token = gen.current, automatic = false, first = false) => {
     const mine = ++dirGen.current;
-    const r = await read(instance, "list", path);
-    if (r.ok && mine === dirGen.current && valid(token, automatic)) { setDir(path); setListing({ state: "ready", body: r.body, path }); }
+    const r = await read(instance, "list", path, listExtra());
+    if (mine !== dirGen.current || !valid(token, automatic)) return;
+    if (r.ok) { setDir(path); setListing({ state: "ready", body: r.body, path }); }
+    else if (first) setListing({ state: "failed", error: r.error, path });
   };
   actions.current = { show };
 
@@ -177,12 +196,13 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   useEffect(() => {
     alive.current = true; gen.current++; dirGen.current++; changesGen.current++;
     followRef.current = "off"; setFollow("off"); setHistory([]); setCurrent(null); setFile(null); setListing(null); setTab("changes");
+    ignoredRef.current = false; setShowIgnored(false);
     pos.current = { scope: null, turn: null, last: 0 }; pending.current = null;
     loadChanges();
     return () => { alive.current = false; gen.current++; dirGen.current++; changesGen.current++; clearTimeout(changesTimer.current); };
   }, [instance]);
   // The first visit to Files lists the folder's top without closing a file Follow (or you) just opened.
-  useEffect(() => { if (tab === "files" && !listing && !file) loadDirQuiet(""); }, [tab]);
+  useEffect(() => { if (tab === "files" && !listing && !file) loadDirQuiet("", gen.current, false, true); }, [tab]);
   // The end of the agent's turn: its reply arrives — read Changes again (once, shortly after), never while hidden.
   useEffect(() => {
     if (typeof subscribe !== "function") return undefined;
@@ -283,7 +303,9 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
             body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
             autoScroll.current = body.scrollTop;
           }} back=${() => { pause(); setFile(null); }} />`
-            : html`<${Listing} listing=${listing} dir=${dir} hl=${hlEntry} openDir=${userDir} openFile=${userFile} />`}
+            : html`<label class="check ws-ignored-toggle" title=${t("chat.wsShowIgnoredTitle")}><input type="checkbox" checked=${showIgnored}
+                onChange=${(e) => { pause(); ignoredRef.current = !!e.currentTarget.checked; setShowIgnored(ignoredRef.current); loadDir(dir); }} /><span>${t("chat.wsShowIgnored")}</span></label>
+              <${Listing} listing=${listing} dir=${dir} hl=${hlEntry} openDir=${userDir} openFile=${userFile} />`}
         </div>`}
     </div>
   </aside>`;
@@ -342,11 +364,11 @@ function Listing({ listing, hl, openDir, openFile }) {
     <ul class="ws-entries">${l.entries.map((e) => {
       const rel = l.path ? `${l.path}/${e.name}` : e.name;
       const usable = !e.hidden && (e.type === "dir" || e.type === "file");
-      return html`<li key=${e.name} class=${`ws-entry t-${e.type}${e.hidden ? " is-hidden" : ""}${hl === rel ? " hl" : ""}`}>
+      return html`<li key=${e.name} class=${`ws-entry t-${e.type}${e.hidden ? " is-hidden" : ""}${e.ignored ? " is-ignored" : ""}${hl === rel ? " hl" : ""}`}>
         <button type="button" class="ws-entry-btn" disabled=${!usable} onClick=${() => (e.type === "dir" ? openDir(rel) : openFile(rel))}>
           <${Icon} name=${e.type === "dir" ? "chevron" : e.type === "symlink" ? "external" : "file"} size=${14} />
           <span class="ws-name">${e.name}${e.type === "dir" ? "/" : ""}</span>
-          <span class="ws-meta">${e.hidden ? t("chat.wsHiddenFile") : e.type === "symlink" ? t("chat.wsLink") : e.type === "file" ? size(e.size) : ""}</span>
+          <span class="ws-meta">${[e.hidden ? t("chat.wsHiddenFile") : e.type === "symlink" ? t("chat.wsLink") : e.type === "file" ? size(e.size) : "", e.ignored ? t("chat.wsIgnored") : ""].filter(Boolean).join(" · ")}</span>
         </button></li>`;
     })}</ul></div>`;
 }

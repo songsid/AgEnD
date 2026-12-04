@@ -17,7 +17,7 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
   <code>You → Telegram/Discord/Web → AgEnD → Fleet of AI Agents → Results back to you</code>
 </p>
 
-[繁體中文](README.zh-TW.md) · [Documentation](docs/features.md) · [CLI Reference](docs/cli.md) · [2.3 what’s new](docs/whats-new-2.3.md) · [Upgrading to 2.3](docs/upgrade-2.3.md) · [2.4 preview (alpha)](docs/whats-new-2.4.md)
+[繁體中文](README.zh-TW.md) · [Documentation](docs/features.md) · [CLI Reference](docs/cli.md) · [2.3 what’s new](docs/whats-new-2.3.md) · [Upgrading to 2.3](docs/upgrade-2.3.md) · [2.4 what’s new](docs/whats-new-2.4.md)
 
 ---
 
@@ -108,6 +108,16 @@ See [Use Cases](docs/use-cases.md) for real examples, everyday tips and who it's
 
 ## Quick Start
 
+**Install with AI.** Paste this one line into Claude Code (or another coding agent) on the computer you want AgEnD on:
+
+```text
+Read https://songsid.github.io/AgEnD/agent-install.en.md and follow it to install and set up AgEnD on this computer for me.
+```
+
+The agent follows an [install runbook](https://songsid.github.io/AgEnD/agent-install.en.md) written for it: it checks what is already installed, runs the installer for your system, asks how you want to use AgEnD (web only, Telegram or Discord), and stops whenever only you can act: the Windows Administrator prompt, a restart, creating a bot, or signing in. Your bot token goes into AgEnD's own setup page, never into the chat with the agent.
+
+Without AI:
+
 One-liner (macOS / Linux — installs Node.js via nvm + tmux + agend, then runs quickstart):
 
 ```bash
@@ -125,7 +135,7 @@ For a fresh beta install on Windows, run `$env:AGEND_VERSION = 'beta'` in the sa
 Or install manually:
 
 ```bash
-npm install -g @songsid/agend    # 1. Install
+npm install -g --allow-scripts=@songsid/agend @songsid/agend    # 1. Install
 agend quickstart                # 2. Setup — web only by default (a bot is optional): backend, first agent, done
 agend start                     # 3. Launch your fleet 🎉 (skip if quickstart installed it as a service)
 ```

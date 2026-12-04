@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { CliInstallError } from "./runtime-cli-install.js";
 import { parseAccountIdentity, type AccountIdentity } from "./claude-auth-status.js";
 import { CredentialProfileRefusal, PROFILE_CLI_NAMES, credentialProfileCaseClash, credentialProfileDirectory, credentialProfileLaunch, credentialProfileStore, isCredentialProfileCli, rememberCredentialStatus, withCredentialProfile,
-  type CredentialProfileCli } from "./runtime-credential-profiles.js";
+  credentialProfileKey, type CredentialProfileCli } from "./runtime-credential-profiles.js";
 import { ProfileOwnershipRefusal, createRuntimeProfile, deleteProfileBackups, removeOwnedProfile, requireOwnedProfile, withIsolatedOwnedProfile, type OwnedProfileOptions } from "./runtime-profile-ownership.js";
 import { AuditLog, RemoteSetupRefusal, readRemoteSwitches, requireRemoteSwitch, validAuditActor, type AuditAction, type AuditEntry, type AuditReason, type RemoteSwitchName } from "./runtime-remote-setup.js";
 import { ProcessNotConfirmedEnded, RuntimeSignIn, RuntimeSignInSlot, SignInRefusal, type SignInCli, type SignInDeps, type SignInMethod } from "./runtime-signin.js";
@@ -74,9 +74,9 @@ export interface RemoteAccountsDeps {
   /** A native task is running on this computer (the computer's own login must not be signed out under it). Absent: unknown, which refuses. */
   taskRunning?(): boolean | Promise<boolean>;
   /** Whether a task or terminal is running with this profile, which makes sign-out and remove refuse. */
-  inUse(name: string): "task" | "pane" | "unknown" | undefined | Promise<"task" | "pane" | "unknown" | undefined>;
+  inUse(name: string, cli: CredentialProfileCli): "task" | "pane" | "unknown" | undefined | Promise<"task" | "pane" | "unknown" | undefined>;
   /** The same question with no await (from what is already known in memory and on disk): asked once more, synchronously, immediately before a profile is renamed. */
-  inUseNow(name: string): "task" | "pane" | "unknown" | undefined;
+  inUseNow(name: string, cli: CredentialProfileCli): "task" | "pane" | "unknown" | undefined;
   /** The pairing's own default profile, known only here. THROWS when it cannot be read: an unreadable default is not "no default". */
   defaultProfile(): string | undefined;
   /** Takes a share of the Runtime's activity (the update fence waits for it): held for each request and for as long as a sign-in is open. Returns the release. */
@@ -199,7 +199,7 @@ export class RemoteAccounts {
   /** A change to this profile has been reserved or is under way: a task or terminal must not start under it now. */
   /** Whether the computer's OWN login of this CLI is being changed by a Disconnect (from its first check until its verification has finished): a run or terminal that would use it is refused. */
   defaultReserved(cli: string): boolean { return this.held.has(`${DEFAULT_KEY}${cli}`); }
-  profileReserved(name: string): boolean { const key = name.toLowerCase(); return this.busy.has(key) || this.retained.has(key); }
+  profileReserved(cli: string, name: string): boolean { const key = credentialProfileKey(cli, name); return this.busy.has(key) || this.retained.has(key); }
   private refreshHold(): void { if (this.hold && !this.slot.current()) { const leave = this.hold; this.hold = null; leave(); } }
   private retainBusy(key: string, ended: Promise<unknown>): void { this.retained.add(key); const done = (): void => { this.retained.delete(key); }; ended.then(done, done); }
   /** Both the live-request check and the switch, immediately before anything that changes something. */
@@ -208,15 +208,15 @@ export class RemoteAccounts {
     requireRemoteSwitch(this.deps.pairingDirectory, switchName, this.now());
   }
   /** The last, synchronous look before a profile is renamed: the switch, the default, tasks and terminals, and a sign-in, all as they are at this instant. */
-  private finalLook(ctx: Ctx, name: string, forRemove: boolean, cli: CredentialProfileCli = "claude-code"): void {
+  private finalLook(ctx: Ctx, name: string, forRemove: boolean, cli: CredentialProfileCli): void {
     this.gate(ctx, "accounts");
     if (forRemove && cli === "claude-code") {
       let fallback: string | undefined;
       try { fallback = this.deps.defaultProfile(); } catch { throw new ProfileOwnershipRefusal("This computer could not confirm which credential profile is the default, so nothing was changed. Check that computer's Runtime folder", "unconfirmed"); }
       if (fallback && fallback.toLowerCase() === name.toLowerCase()) throw new ProfileOwnershipRefusal(`Credential profile "${name}" is this computer's default for agents; change it there first: agend-runtime profile default NAME`, "default_profile");
     }
-    if (this.signInProfile()?.toLowerCase() === name.toLowerCase()) throw new SignInRefusal(`A sign-in for "${name}" is running; end it first`, "busy");
-    const using = this.deps.inUseNow(name);
+    if (this.meta?.cli === cli && this.signInProfile()?.toLowerCase() === name.toLowerCase()) throw new SignInRefusal(`A sign-in for "${name}" is running; end it first`, "busy");
+    const using = this.deps.inUseNow(name, cli);
     if (using === "unknown") throw new ProfileOwnershipRefusal("This computer could not confirm whether a terminal is running under this profile, so nothing was changed. Check that computer's terminals and Runtime folder", "unconfirmed");
     if (using) throw new ProfileOwnershipRefusal(`Credential profile "${name}" is in use by a running ${using === "pane" ? "terminal" : "task"} on this computer; stop it first`, "in_use");
   }
@@ -242,7 +242,7 @@ export class RemoteAccounts {
    *   4. `started` is recorded, and must be written, so a refusal costs one folded line and only real work leaves `started` entries;
    *   5. `run`, then `ok` or the reason it failed.
    */
-  private async audited<T>(action: AuditAction, switchName: RemoteSwitchName, actor: string, subject: { cli?: string; profile?: string; detail?: (result: T) => string | undefined }, ctx: Ctx,
+  private async audited<T>(action: AuditAction, switchName: RemoteSwitchName, actor: string, subject: { cli: string; profile?: string; detail?: (result: T) => string | undefined }, ctx: Ctx,
     steps: { check?: () => void | Promise<void>; run: () => Promise<T>; /** The operation goes on after `run` (a sign-in): its own end is recorded later, so no `ok` here. */ openEnded?: boolean;
       /** Only one operation of this kind at a time on the computer, taken in the same synchronous step as the switch and profile checks (before any await). */ exclusive?: "signin-start" | "install";
       /** A credential held (see `defaultReserved`) from the same synchronous step as `exclusive`, until the operation has ended: the check, the deletion and the verification are all inside it. */ hold?: string }): Promise<T> {
@@ -250,7 +250,7 @@ export class RemoteAccounts {
     // A failure in `check` changed nothing, so it is a refusal whatever threw (a `find` or `knows` that throws too): it joins the folded refusals instead of
     // writing one unmergeable `failed` line per request. Only a failure of `run` is `failed`.
     const refuse = (error: unknown, inCheck = false): never => { this.record({ ...base, outcome: inCheck || error instanceof RemoteSetupRefusal || error instanceof ProfileOwnershipRefusal || error instanceof SignInRefusal ? "refused" : "failed", reason: reasonOf(error) }, false); throw error; };
-    const key = subject.profile?.toLowerCase();
+    const key = subject.profile === undefined ? undefined : credentialProfileKey(subject.cli, subject.profile);
     try { requireRemoteSwitch(this.deps.pairingDirectory, switchName, this.now()); } catch (error) { return refuse(error); }
     if (key !== undefined) { if (this.busy.has(key) || this.retained.has(key)) return refuse(new SignInRefusal(`Another operation on "${subject.profile}" is in progress; try again in a moment`, "busy")); this.busy.add(key); }
     const taken = steps.exclusive;
@@ -290,9 +290,9 @@ export class RemoteAccounts {
     if (!this.deps.isolated || !(await this.deps.isolated(cli, scratch)))
       throw new ProfileOwnershipRefusal(`not_isolated: ${cliName(cli)} could not be shown to keep this account's sign-in in its own folder on this computer, so nothing was started (signing in would replace this Windows user's own login)`, "not_isolated");
   }
-  private async busyProfile(name: string): Promise<void> {
-    if (this.signInProfile()?.toLowerCase() === name.toLowerCase()) throw new SignInRefusal(`A sign-in for "${name}" is running; end it first`, "busy");
-    const using = await this.deps.inUse(name);
+  private async busyProfile(name: string, cli: CredentialProfileCli): Promise<void> {
+    if (this.meta?.cli === cli && this.signInProfile()?.toLowerCase() === name.toLowerCase()) throw new SignInRefusal(`A sign-in for "${name}" is running; end it first`, "busy");
+    const using = await this.deps.inUse(name, cli);
     if (using === "unknown") throw new ProfileOwnershipRefusal("This computer could not confirm whether a terminal is running under this profile, so nothing was changed. Check that computer's terminals and Runtime folder", "unconfirmed");
     if (using) throw new ProfileOwnershipRefusal(`Credential profile "${name}" is in use by a running ${using === "pane" ? "terminal" : "task"} on this computer; stop it first`, "in_use");
   }
@@ -300,11 +300,11 @@ export class RemoteAccounts {
    * At least `PROFILE_OP_MIN_GAP_MS` between two sign-outs/removes of one profile. Asked first (it only looks, so a request that is too soon never costs
    * the ownership check, which can start PowerShell); the time is taken by `paceMark` only when every check has passed, so a refused try does not extend it.
    */
-  private paceCheck(name: string): void {
-    const last = this.lastChange.get(name.toLowerCase());
+  private paceCheck(cli: CredentialProfileCli, name: string): void {
+    const last = this.lastChange.get(credentialProfileKey(cli, name));
     if (last !== undefined && this.now() - last < PROFILE_OP_MIN_GAP_MS) throw new SignInRefusal(`"${name}" was just changed; wait a few seconds`, "rate_limited");
   }
-  private paceMark(name: string): void { this.lastChange.set(name.toLowerCase(), this.now()); }
+  private paceMark(key: string): void { this.lastChange.set(key, this.now()); }
 
   /**
    * The one entry: a remote request already received from the server. Returns what the dashboard may see, or throws a message safe to send.
@@ -458,7 +458,7 @@ export class RemoteAccounts {
         if (input.method !== "subscription") throw new ProfileOwnershipRefusal(cli === "claude-code" ? SUBSCRIPTION_ONLY : `Only a subscription sign-in is supported for ${cliName(cli)} from AgEnD`, "unsupported");
         await this.settleEndedSignIn(); this.slot.check();
         try { directory = credentialProfileDirectory(this.deps.credentialRoot, cli, input.profile); } catch { throw new ProfileOwnershipRefusal("That is not a valid credential profile name", "invalid_request"); }
-        if (existsSync(directory)) { await requireOwnedProfile(this.deps.pairingDirectory, this.deps.credentialRoot, cli, input.profile, this.deps.ownership); await this.busyProfile(input.profile); }
+        if (existsSync(directory)) { await requireOwnedProfile(this.deps.pairingDirectory, this.deps.credentialRoot, cli, input.profile, this.deps.ownership); await this.busyProfile(input.profile, cli); }
         else { const clash = credentialProfileCaseClash(this.deps.credentialRoot, cli, input.profile); if (clash) throw new ProfileOwnershipRefusal(`Credential profile "${input.profile}" would be the same folder as "${clash}" on Windows; use that name or choose another`, "invalid_request"); }
         executable = await this.deps.find(cli);
         if (!executable) throw new SignInRefusal(`${cliName(cli)} is not installed on this computer`, "failed");
@@ -578,7 +578,7 @@ export class RemoteAccounts {
     if (!isNativeProviderId(input.cli) || input.cli !== "claude-code" && input.cli !== "codex" && !nativeProvider(input.cli).modelProbe || !this.deps.models) throw new ProfileOwnershipRefusal("This Runtime cannot refresh models for that CLI", "unsupported");
     if (input.cli !== "claude-code" && input.profile) throw new ProfileOwnershipRefusal("Native Codex named accounts are not supported", "unsupported");
     const selected = input.profile || (input.cli === "claude-code" ? this.deps.defaultProfile() : undefined);
-    const key = selected?.toLowerCase() ?? `\0models:${input.cli}`;
+    const key = selected ? credentialProfileKey(input.cli, selected) : `\0models:${input.cli}`;
     if (key && (this.busy.has(key) || this.retained.has(key)) || this.activeChecks >= MAX_CONCURRENT_CHECKS) throw new SignInRefusal("Other account operations are running; try again shortly", "busy");
     if (key) this.busy.add(key); this.activeChecks++;
     try {
@@ -622,7 +622,7 @@ export class RemoteAccounts {
   }
   private async checkProfile(input: { cli: string; profile: string }, ctx: Ctx): Promise<{ loggedIn: boolean | null; identity?: AccountIdentity }> {
     this.gate(ctx, "accounts");
-    const cli = this.cliOf(input.cli), key = input.profile.toLowerCase();
+    const cli = this.cliOf(input.cli), key = credentialProfileKey(cli, input.profile);
     if (this.busy.has(key) || this.retained.has(key)) throw new SignInRefusal(`Another operation on "${input.profile}" is in progress; try again in a moment`, "busy");
     if (this.activeChecks >= MAX_CONCURRENT_CHECKS) throw new SignInRefusal("Other account checks are running on this computer; try again in a moment", "busy");
     this.activeChecks++;
@@ -635,7 +635,7 @@ export class RemoteAccounts {
       const identity = answer.loggedIn === true && answer.identity ? parseAccountIdentity(answer.identity) : undefined;
       rememberCredentialStatus(this.deps.credentialRoot, cli, input.profile, { loggedIn: answer.loggedIn, ...(identity ? { identity } : {}) });
       // A sign-in that ended without leaving its file in the account's folder (`notIsolated`) stays failed: a later check that reads "signed in" from a store every folder shares must not turn it into a success.
-      if (this.meta && this.meta.profile === input.profile && !this.meta.notIsolated) this.meta.signedIn = answer.loggedIn === true;
+      if (this.meta && this.meta.cli === cli && this.meta.profile === input.profile && !this.meta.notIsolated) this.meta.signedIn = answer.loggedIn === true;
       await this.refreshed(ctx);
       return { loggedIn: answer.loggedIn, ...(identity ? { identity } : {}) };
     } finally { this.activeChecks--; }
@@ -649,22 +649,22 @@ export class RemoteAccounts {
    */
   private async signOut(input: { cli: string; profile?: string; actor: string }, ctx: Ctx): Promise<{ loggedIn: false }> {
     if (input.profile === undefined) return this.signOutDefault(input.cli, input.actor, ctx);
-    const profile = input.profile, actor = this.actorOf(input.actor), cli = this.cliOf(input.cli), key = profile.toLowerCase();
+    const profile = input.profile, actor = this.actorOf(input.actor), cli = this.cliOf(input.cli), key = credentialProfileKey(cli, profile);
     const facts = runtimeFacts(cli, "signOut");
     if (!facts) throw new ProfileOwnershipRefusal(`${cliName(cli)} accounts cannot be signed out from AgEnD`, "unsupported");
     let executable: RemoteCliExecutable | null = null;
     return this.audited("profile.signout", "accounts", actor, { cli, profile }, ctx, {
       check: async () => {
-        this.paceCheck(profile);
+        this.paceCheck(cli, profile);
         await requireOwnedProfile(this.deps.pairingDirectory, this.deps.credentialRoot, cli, profile, this.deps.ownership);
-        await this.busyProfile(profile);
+        await this.busyProfile(profile, cli);
         executable = await this.deps.find(cli);
         if (!executable) throw new SignInRefusal(`${cliName(cli)} is not installed on this computer`, "failed");
-        this.paceMark(profile);
+        this.paceMark(key);
       },
       run: async () => {
         const answer = await withIsolatedOwnedProfile(this.deps.pairingDirectory, this.deps.credentialRoot, cli, profile,
-          { ...this.deps.ownership, ...(this.deps.report ? { report: this.deps.report } : {}), beforeCommit: () => this.finalLook(ctx, profile, false) },
+          { ...this.deps.ownership, ...(this.deps.report ? { report: this.deps.report } : {}), beforeCommit: () => this.finalLook(ctx, profile, false, cli) },
           async (directory, verify) => {
             this.gate(ctx, "accounts");
             if ("remove" in facts) {
@@ -740,7 +740,7 @@ export class RemoteAccounts {
     const actor = this.actorOf(input.actor), cli = this.cliOf(input.cli);
     return this.audited("profile.remove", "accounts", actor, { cli, profile: input.profile }, ctx, {
       check: async () => {
-        this.paceCheck(input.profile);
+        this.paceCheck(cli, input.profile);
         await requireOwnedProfile(this.deps.pairingDirectory, this.deps.credentialRoot, cli, input.profile, this.deps.ownership);
         // The pairing's default profile is Claude Code's (an Antigravity account has none), so only a Claude profile is held back by it.
         if (cli === "claude-code") {
@@ -748,8 +748,8 @@ export class RemoteAccounts {
           try { fallback = this.deps.defaultProfile(); } catch { throw new ProfileOwnershipRefusal("This computer could not confirm which credential profile is the default, so nothing was changed. Check that computer's Runtime folder", "unconfirmed"); }
           if (fallback && fallback.toLowerCase() === input.profile.toLowerCase()) throw new ProfileOwnershipRefusal(`Credential profile "${input.profile}" is this computer's default for agents; change it there first: agend-runtime profile default NAME`, "default_profile");
         }
-        await this.busyProfile(input.profile);
-        this.paceMark(input.profile);
+        await this.busyProfile(input.profile, cli);
+        this.paceMark(credentialProfileKey(cli, input.profile));
       },
       run: async () => {
         this.gate(ctx, "accounts");

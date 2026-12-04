@@ -45,7 +45,7 @@ describe("/status table (#1052)", () => {
     );
     const text = await commands.getStatusText();
     const header = text.split("\n").find(l => l.startsWith("| Instance")) ?? "";
-    expect(header).toBe("| Instance | Backend | Model | Ctx | Effort | State |");
+    expect(header).toBe("| Instance | Backend | Profile | Model | Ctx | Effort | State |");
     expect(text).not.toContain("IPC");
     expect(text).toContain("gpt-6-luna");
     expect(text).toContain("⏸ paused");
@@ -86,13 +86,13 @@ describe("/status table (#1052)", () => {
       { s: { status: "stopped", exec: null }, c: { status: "crashed", exec: null } },
     );
     const text = await commands.getStatusText();
-    expect(text.split("\n").find(l => l.startsWith("| instance")) ?? "")
-      .toBe("| instance | Backend | Model | Context | 推理強度 | 執行狀態 |");
+    expect(text.split("\n").find(l => l.startsWith("| Agent")) ?? "")
+      .toBe("| Agent | 後端 | 帳號設定檔 | 模型 | 上下文 | 推理強度 | 執行狀態 |");
     expect(text).toContain("✗ 已停止");
     expect(text).toContain("🔴 已當機");
   });
 
-  it.each(["en", "zh-TW"] as const)("omits cost header and values, preserving the six remaining cells (%s)", async lang => {
+  it.each(["en", "zh-TW"] as const)("omits cost header and values, preserving the seven remaining cells (%s)", async lang => {
     setLocale(lang);
     const commands = setup({ worker: "example-model" }, { worker: { status: "running", exec: "idle" } }, {
       isLimited: () => false, getDailyCostCents: () => 123456,
@@ -101,12 +101,12 @@ describe("/status table (#1052)", () => {
     const text = await commands.getStatusText(), table = text.split("\n").filter(line => line.startsWith("|"));
     const cells = (line: string) => line.split("|").slice(1, -1).map(value => value.trim());
     expect(cells(table[0])).toEqual(lang === "en"
-      ? ["Instance", "Backend", "Model", "Ctx", "Effort", "State"]
-      : ["instance", "Backend", "Model", "Context", "推理強度", "執行狀態"]);
-    expect(cells(table[1])).toHaveLength(6);
-    expect(cells(table[2])).toHaveLength(6);
-    expect(cells(table[2]).slice(0, 5)).toEqual(["worker", "codex", "example-model", "-", "-"]);
-    expect(cells(table[2])[5]).toContain("🟢");
+      ? ["Instance", "Backend", "Profile", "Model", "Ctx", "Effort", "State"]
+      : ["Agent", "後端", "帳號設定檔", "模型", "上下文", "推理強度", "執行狀態"]);
+    expect(cells(table[1])).toHaveLength(7);
+    expect(cells(table[2])).toHaveLength(7);
+    expect(cells(table[2]).slice(0, 6)).toEqual(["worker", "codex", "-", "example-model", "-", "-"]);
+    expect(cells(table[2])[6]).toContain("🟢");
     expect(table.join("\n")).not.toMatch(/Cost|花費|\$/);
     // The existing fleet limit summary is outside the table and remains intact.
     expect(text).toContain("$1234.56 / $5000.00");
@@ -115,12 +115,12 @@ describe("/status table (#1052)", () => {
 
 
 describe("M-3425 structured web status", () => {
-  it.each(["en", "zh-TW"] as const)("sends six columns without cost in %s, keeping the platform formatter unchanged", async locale => {
+  it.each(["en", "zh-TW"] as const)("sends seven columns without cost in %s, keeping the platform formatter unchanged", async locale => {
     setLocale(locale);
     const commands = setup({ helper: "example-model" }, { helper: { status: "running", exec: "idle" } });
     const answer = await commands.getWebReport("status");
-    expect(answer.report.columns).toHaveLength(6);
-    expect(answer.report.rows).toEqual([["helper", "codex", "example-model", "-", "-", expect.stringContaining(locale === "en" ? "idle" : "閒置")]]);
+    expect(answer.report.columns).toHaveLength(7);
+    expect(answer.report.rows).toEqual([["helper", "codex", "-", "example-model", "-", "-", expect.stringContaining(locale === "en" ? "idle" : "閒置")]]);
     expect(answer.report.columns.join(" ")).not.toMatch(/Cost|花費/);
     expect(answer.text).not.toContain("$0.00");
     expect(JSON.stringify(answer.report)).not.toMatch(/cost|Cost|花費/);

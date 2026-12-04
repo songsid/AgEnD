@@ -1,5 +1,5 @@
 /** Hub quota is a volatile hint, never audit content or exposure consent. Only visibility is durable. */
-import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
+import { exposureOf, grantApplies, grantOf, readExposure, readDirectAccess } from "./catalog.js";
 import { personKeyString } from "./identity.js";
 import { exposureQuotaSchema } from "./protocol.js";
 import { HubProtocolError, validated } from "./validation.js";
@@ -44,8 +44,9 @@ export class HubQuotaService {
     });
   }
   /** Called only after the caller's room/catalog authorization. Hidden always omits the whole value. */
-  projection(exposureId: string): { quota?: HubQuota } {
-    return this.core.atomic(db => {
+  projection(exposureId: string, batchDb?: import("better-sqlite3").Database): { quota?: HubQuota } {
+    const read = <T>(work: (db: import("better-sqlite3").Database) => T): T => batchDb ? work(batchDb) : this.core.atomic(work);
+    return read(db => {
       const setting = db.prepare("SELECT visible FROM hub_quota_preferences WHERE exposure_id=?").get(exposureId) as { visible: number } | undefined;
       if (setting?.visible === 0) return {};
       const e = readExposure(db, exposureId), value = this.values.get(exposureId);
@@ -57,12 +58,13 @@ export class HubQuotaService {
       return { quota: structuredClone(value.quota) };
     });
   }
-  visible(exposureId: string): boolean {
-    return this.core.atomic(db => (db.prepare("SELECT visible FROM hub_quota_preferences WHERE exposure_id=?").get(exposureId) as { visible: number } | undefined)?.visible !== 0);
+  visible(exposureId: string, batchDb?: import("better-sqlite3").Database): boolean {
+    const read = <T>(work: (db: import("better-sqlite3").Database) => T): T => batchDb ? work(batchDb) : this.core.atomic(work);
+    return read(db => (db.prepare("SELECT visible FROM hub_quota_preferences WHERE exposure_id=?").get(exposureId) as { visible: number } | undefined)?.visible !== 0);
   }
   roomProjection(room: HubRoom, proof?: HubGrantSubjectProof): { quota?: HubQuota } {
     const allowed = this.core.atomic(db => {
-      const e = readExposure(db, room.exposureId), g = readGrant(db, room.grantId);
+      const e = readExposure(db, room.exposureId), g = readDirectAccess(db, room.grantId);
       return room.state === "active" && !!e && !!g && exposureOf(e).state === "published"
         && grantApplies(grantOf(g), exposureOf(e), room.asker, this.core.now(), proof) && grantOf(g).permissions.includes("read-own-room");
     });

@@ -22,6 +22,7 @@ import { execFile } from "./child-process.js";
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { workspaceDiffPath } from "./ui/workspace-diff-path.js";
 import { isHiddenPath } from "./workspace-file-policy.js";
 export { isHiddenPath } from "./workspace-file-policy.js";
 
@@ -155,11 +156,11 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
     patch += section;
   };
   if (visibleTracked.length) {
-    const r = await git(ws.root, ["diff", base, "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 16 * 1024 * 1024);
+    const r = await git(ws.root, ["diff", base, "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 16 * 1024 * 1024);
     if (r.cut) cutBytes = true;
     for (const section of r.out.toString("utf8").split(/(?=^diff --git )/m).filter(Boolean)) {
-      const m = /^diff --git a\/(.*?) b\//.exec(section);
-      take(section, m ? byPath.get(m[1]!) : undefined);
+      const path = workspaceDiffPath(section);
+      take(section, path === null ? undefined : byPath.get(path));
     }
   }
   let untrackedShown = 0;
@@ -170,7 +171,7 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
     const st = await lstat(abs).catch(() => null);
     if (!st || !st.isFile()) continue;                                          // a link or a special file: listed, no diff
     if (st.size > WORKSPACE_LIMITS.fileDiffBytes) { f.tooLarge = true; continue; }
-    const r = await git(ws.root, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f.path], WORKSPACE_LIMITS.fileDiffBytes * 2);
+    const r = await git(ws.root, ["diff", "--no-index", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f.path], WORKSPACE_LIMITS.fileDiffBytes * 2);
     const text = r.out.toString("utf8");
     if (/^Binary files /m.test(text)) { f.binary = true; continue; }
     f.adds = (text.match(/^\+(?!\+\+)/gm) ?? []).length; f.dels = 0;
@@ -204,9 +205,22 @@ export async function workspaceFileDiff(ws: WorkspaceRoot, rel: unknown): Promis
 
 // ── the tree ──
 
-export interface WorkspaceEntry { name: string; type: "dir" | "file" | "symlink" | "other"; size: number | null; hidden: boolean }
-/** One directory's entries (directories first, then names), gitignored ones left out in a repository. */
-export async function workspaceList(ws: WorkspaceRoot, rel: unknown): Promise<{ path: string; entries: WorkspaceEntry[]; cut: boolean }> {
+/**
+ * M-3765: AgEnD's own files in an agent's folder that are always listed, even when gitignored: the agent's long-form memory
+ * (soul.md, at the folder's top). Read as any other file (size limits; never a secret by name).
+ */
+export const ALWAYS_LISTED = Object.freeze(["soul.md"]);
+/**
+ * `ignored` on an entry: git ignores it (listed only because it is always listed, or because `showIgnored` asked for
+ * everything). Never set outside a repository.
+ */
+export interface WorkspaceEntry { name: string; type: "dir" | "file" | "symlink" | "other"; size: number | null; hidden: boolean; ignored?: true }
+/**
+ * One directory's entries (directories first, then names). In a repository gitignored ones are left out, except AgEnD's
+ * own always-listed files at the top (M-3765); `showIgnored` lists them all, each marked `ignored`. Secret-looking names
+ * stay hidden (listed, never read) and AgEnD's state directory stays out either way.
+ */
+export async function workspaceList(ws: WorkspaceRoot, rel: unknown, opts: { showIgnored?: boolean } = {}): Promise<{ path: string; entries: WorkspaceEntry[]; cut: boolean }> {
   const place = await placeOf(ws, rel ?? "", true);
   const st = await lstat(place.abs).catch(() => null);
   if (!st) throw new WorkspaceError("not_found");
@@ -231,14 +245,15 @@ export async function workspaceList(ws: WorkspaceRoot, rel: unknown): Promise<{ 
   let cut = false;
   for (const name of names) {
     const childRel = place.rel ? `${place.rel}/${name}` : name;
-    if (ignored.has(childRel)) continue;
+    const isIgnored = ignored.has(childRel);
+    if (isIgnored && !opts.showIgnored && !(place.rel === "" && ALWAYS_LISTED.includes(name))) continue;
     const abs = join(place.abs, name);
     if (ws.state && under(abs, ws.state)) continue;
     if (entries.length >= WORKSPACE_LIMITS.dirEntries) { cut = true; break; }
     const s = await lstat(abs).catch(() => null);
     if (!s) continue;
     const type = s.isSymbolicLink() ? "symlink" : s.isDirectory() ? "dir" : s.isFile() ? "file" : "other";
-    entries.push({ name, type, size: type === "file" ? s.size : null, hidden: isHiddenPath(childRel) });
+    entries.push({ name, type, size: type === "file" ? s.size : null, hidden: isHiddenPath(childRel), ...(isIgnored ? { ignored: true as const } : {}) });
   }
   entries.sort((a, b) => (a.type === "dir") === (b.type === "dir") ? (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : a.type === "dir" ? -1 : 1);
   return { path: place.rel, entries, cut };

@@ -157,6 +157,17 @@ describe("the fleet binds the classic channel to its profile", () => {
       .toEqual(["kiro:team"]);
   });
 
+  it.each(["codex", "grok"])("keeps a Claude fleet default out of a %s room launch", async backend => {
+    writeClassic({ backend });
+    const fm = fleet({ backend: "claude-code", model: "claude-fixture" });
+    const start = vi.spyOn(fm, "startInstance").mockResolvedValue(undefined);
+    const desired = fm.classicChannels!.getModel("875544568890785823", "discord", "claude-fixture", "claude-code");
+    await (fm as any).startClassicInstance("classic-codex-bot", backend, undefined, desired);
+    expect(start.mock.calls[0]![1].model).toBeUndefined();
+    fm.lifecycle.daemons.set("classic-codex-bot", { launchedModel: () => "actual-launch" } as any);
+    expect(fm.resolveInstanceModel("classic-codex-bot").model).toBe("actual-launch");
+  });
+
   it("the launch carries the channel's profile over the fleet defaults', per backend", async () => {
     writeClassic({ backend: "codex", backend_options: PERSONAL });
     const fm = fleet({ backend_options: { codex: { credential_profile: "team", provider: "openai" }, "kiro-cli": { credential_profile: "k" } } });
@@ -209,12 +220,13 @@ function runningDaemon(fm: FleetManager, channel: Record<string, unknown>, defau
 }
 
 describe("a profile edited in classicBot.yaml takes effect through a restart (the 30s poll)", () => {
-  async function reload(from: Record<string, unknown>, to: Record<string, unknown>, defaults: Record<string, any> = {}) {
+  async function reload(from: Record<string, unknown>, to: Record<string, unknown>, defaults: Record<string, any> = {}, launchedModel?: string) {
     const path = writeClassic(from);
     const fm = new FleetManager(dir);
     fm.fleetConfig = { defaults, instances: {} } as any;
     fm.classicChannels = manager();
     runningDaemon(fm, from, defaults);
+    if (launchedModel) fm.lifecycle.daemons.get("classic-codex-bot")!.launchedModel = () => launchedModel;
     const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
     const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockResolvedValue(true);
     // #1753: claude-code's copy itself is claude-carry-1753's; here, whether the switch asks for it, and when.
@@ -228,6 +240,13 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     const fresh = existsSync(join(fm.getInstanceDir("classic-codex-bot"), "crash-state.json"));
     return { stop, start, fresh, carry };
   }
+
+  it("restarts a room whose launch differs even when the saved model was already updated in memory", async () => {
+    const room = { backend: "codex", model: "new-model" };
+    const { stop, start } = await reload(room, room, {}, "old-model");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledOnce();
+  });
 
   it("claude-code (#1753): the conversation is carried between the stop and the start — no fresh marker", async () => {
     const { stop, start, fresh, carry } = await reload(

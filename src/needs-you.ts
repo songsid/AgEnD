@@ -1,3 +1,4 @@
+import { policyRecourseChoices } from "./codex-policy-recourse-copy.js";
 import type { ModelSwitch } from "./claude-model-observation.js";
 /**
  * #1386 "Needs you": one list of everything currently waiting on the person, derived — on demand, never stored —
@@ -23,7 +24,11 @@ export interface NeedsYouItem {
   /** Which kind of wait, for the title (localized by the renderer, not here). */
   reason: NeedsYouReason;
   modelSwitch?: ModelSwitch;
+  policyHandoff?: { done: number; total: number; at?: number };
+  policyOptionCount?: number;
+  policyFeedback?: boolean;
   hostAlert?: import('./host-monitoring-alert-policy.js').HostAlertRecord;
+  requestContextCutover?: import('./request-context-control-api.js').RequestContextControlView;
   quiet?: true;
   /** One line, may be "": a prompt's text, an interaction summary, "source → target · kind". */
   detail: string;
@@ -31,7 +36,9 @@ export interface NeedsYouItem {
   since: number;
   /** prompt: the nonce the web answers through POST /ui/prompt, its buttons, and where the buttons are. */
   nonce?: string;
-  actions?: Array<{ id: string; label: string; input?: true; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>;
+  actions?: Array<{ id: string; label: string; hint?: string; role?: import("./backend/types.js").RemoteCardRole; input?: true; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>;
+  /** M-3757: a card the dashboard shows compact; `raw` is the CLI's own words, folded behind a toggle. */
+  view?: import("./backend/types.js").RemoteCardView;
   promptAt?: { adapterId: string; chatId: string; threadId?: string; messageId?: string };
   /** delivery: the outbox row; Acknowledge offered. */
   deliveryId?: string;
@@ -59,6 +66,16 @@ export interface NeedsYouItem {
   kiroChoice?: true;
   /** Member-local display only; never an approval capability or a public-link projection. */
   hubProposal?: { action: string; arguments: string; argumentsDigest: string; consequences: string };
+  /**
+   * M-4097 P3: a shared agent's Hub questions wait for its first sharing policy. `choices` (P2's generic levels, bound to
+   * `choiceId`) appear only when the owner should choose here — a ClassicBot room, an agent that cannot converse, or
+   * P2's fallback; otherwise the item opens the agent's chat, where it asks. Never the question or the asker. Each choice's
+   * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
+   */
+  hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
+  /** M-3632: held Hub work the owner may send back through the Hub's checks (Needs you → "Try again"). */
+  hubRetry?: true;
+  hubClose?: true;
   /** Display only. reason=dialog remains readable in an old panel; repair is in Settings. */
   runtimeUpdate?: true;
   /**
@@ -66,19 +83,22 @@ export interface NeedsYouItem {
    * which every panel already renders with its Sign in button; the chat line adds the detail.
    */
   keepAlive?: true;
+  /** M-3749: the missing MCP servers and the profiles, for each surface to word in its own language (detail is the fallback). */
+  mcpMissing?: { names: string[]; from: string; to: string };
 }
 
 export type NeedsYouReason =
+  | "request_context_cutover"
   | "host_health"
   | "contact_request" | "contact_restricted_suggestion"
   | "hang" | "exited" | "assist" | "question"                       // prompt
-  | "permission" | "dangerous_command" | "login" | "dialog" | "terminal_input"   // awaiting_input
+  | "permission" | "dangerous_command" | "login" | "dialog" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_switch" | "auth_paused" | "stale_auth" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing"  // instance
+  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_share_lapsed"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
   | "tmux_hold";                                                    // M-2457: the bundled tmux's server/window held
 
 /** S-51: the Hub (or this fleet's Hub membership) is held: why, as the composition's reason code and localized text. */
@@ -95,9 +115,19 @@ export interface TmuxHoldInput { instance: string | null; key: string; detail: s
  * agent's incarnation: one item per change; it goes once the person shares the agent again.
  */
 export interface HubShareLapseInput { agent: string; key: string; since: number }
+/** M-4097 P3: one open hold for a first sharing policy (hub-sharing-policy-attention.ts). */
+export interface HubPolicyHoldInput {
+  agent: string; holdId: string; since: number; expiresAt: number; count: number;
+  fallback?: { id: string; choices: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
+}
 export interface HubExecutionAttentionInput {
   id: string; kind: "proposal" | "hold"; agent: string; messageId: string; exposureId: string; since: number;
+  /** Bounded server-owned diagnostic for an authenticated room-proof clock hold. */
+  detail?: string;
   proposal?: NonNullable<NeedsYouItem["hubProposal"]>;
+  /** M-3632: a held question the owner may send back through the Hub's checks ("Try again"). */
+  retry?: true;
+  close?: true;
 }
 
 /** A fleet prompt offered on the dashboard (hang / exit-restart / interactive-assist), as the fleet holds it. */
@@ -106,7 +136,10 @@ export interface PromptInput {
   prefix: string;
   instance: string;
   text: string;
-  actions: Array<{ id: string; label: string; input?: true; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>;
+  policyRecourse?: true;
+  actions: Array<{ id: string; label: string; hint?: string; role?: import("./backend/types.js").RemoteCardRole; input?: true; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>;
+  /** M-3757: the card's compact form. */
+  view?: import("./backend/types.js").RemoteCardView;
   createdAt: number;
   adapterId: string;
   chatId: string;
@@ -122,9 +155,13 @@ export interface InstanceInput {
   state?: string;
   interaction?: { kind?: string | null; owner?: string | null; episode?: number | null; since?: number | null } | null;
   interactionSummary?: string | null;
+  /** Only code/title metadata from the board, never terminal text or generated rewrites. */
+  policyTasks?: string[];
+  policyHandoff?: { done: number; total: number; at?: number };
   /** The pause marker's reason, for a paused instance; and when it was paused. */
   pauseReason?: string | null;
   /** Process-local login hold, including General/busy agents before a pause completes. */
+  claudeSessionRefused?: { since: number; detail: string } | null;
   staleAuth?: { since: number } | null;
   pausedAt?: number | null;
   /** "crashed" with the time the fleet first saw it so (§3.3). */
@@ -133,6 +170,7 @@ export interface InstanceInput {
   signIn?: { backend: string; profile?: string } | null;
   /** #2822: on a usage-limit hold (no known reset time): the model, and since when. */
   modelSwitch?: ModelSwitch | null;
+  modelUnavailable?: { model: string; since: number } | null;
   usageHold?: { model: string; since: number } | null;
   generalLocation?: { key: string; detail: string; since: number; offline: boolean } | null;
   paneRecovery?: { key: string; detail: string; since: number } | null;
@@ -140,6 +178,8 @@ export interface InstanceInput {
   kiroCompatibility?: { message: string; since: number } | null;
   /** M-3302 (#4146): held because its backend's CLI is not installed — the binary, and the command that installs it. */
   backendMissing?: { backend: string; binary: string; since: number; fix: string } | null;
+  /** M-3749: MCP servers it had under its previous credential profile (`from`) and does not have now (`to`) — names only. */
+  mcpMissing?: { names: string[]; from: string; to: string; since: number } | null;
 }
 
 export interface DeliveryInput {
@@ -202,6 +242,7 @@ export interface NeedsYouInputs {
   hubExecution?: HubExecutionAttentionInput[];
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
+  hubPolicyHolds?: HubPolicyHoldInput[];
   runtimeUpdates?: RuntimeUpdateAttentionInput[];
   tmuxHolds?: TmuxHoldInput[];
   missedOffline?: MissedOfflineInput[];
@@ -224,6 +265,7 @@ const INTERACTION_REASON: Record<string, NeedsYouReason> = {
   dialog: "dialog",
   kiro_choice: "dialog",
   safety_review: "dialog",
+  policy_recourse: "codex_policy_recourse",
   suspected_terminal_input: "terminal_input",
 };
 
@@ -241,8 +283,12 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     const reason = PROMPT_REASON[p.prefix];
     if (!reason) continue;
     items.push({
-      id: `prompt:${p.nonce}`, type: "prompt", instance: p.instance, reason,
-      detail: oneLine(p.text), since: p.createdAt, nonce: p.nonce, actions: p.actions,
+      id: `prompt:${p.nonce}`, type: "prompt", instance: p.instance, reason: p.policyRecourse ? "codex_policy_recourse" : reason,
+      ...(p.view ? { view: p.view } : {}),
+      ...(p.policyRecourse ? { policyHandoff: inputs.instances.find(i => i.name === p.instance)?.policyHandoff,
+        policyOptionCount: policyRecourseChoices(p.actions.filter(a => /^opt-/.test(a.id)).map(a => a.label)).count,
+        policyFeedback: policyRecourseChoices(p.actions.filter(a => /^opt-/.test(a.id)).map(a => a.label)).feedback } : {}),
+      detail: p.policyRecourse ? (inputs.instances.find(i => i.name === p.instance)?.policyTasks ?? []).slice(0, 3).map(s => oneLine(s).slice(0, 160)).join(" · ") : oneLine(p.text), since: p.createdAt, nonce: p.nonce, actions: p.actions,
       promptAt: { adapterId: p.adapterId, chatId: p.chatId, ...(p.threadId !== undefined ? { threadId: p.threadId } : {}), ...(p.messageId ? { messageId: p.messageId } : {}) },
     });
   }
@@ -265,8 +311,9 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
         items.push({
           id: `awaiting:${inst.name}:${owner ?? "-"}:${episode ?? "-"}`, type: "awaiting_input", instance: inst.name,
           reason: INTERACTION_REASON[inst.interaction.kind ?? ""] ?? "dialog",
+          ...(inst.interaction.kind === "policy_recourse" ? { policyHandoff: inst.policyHandoff } : {}),
           ...(inst.interaction.kind === "kiro_choice" ? { kiroChoice: true as const } : {}),
-          detail: inst.interaction.kind === "kiro_choice" ? inst.interactionSummary ?? "" : oneLine(inst.interactionSummary ?? ""), since: inst.interaction.since ?? 0,
+          detail: inst.interaction.kind === "policy_recourse" ? (inst.policyTasks ?? []).slice(0, 3).map(s => oneLine(s).slice(0, 160)).join(" · ") : inst.interaction.kind === "kiro_choice" ? inst.interactionSummary ?? "" : oneLine(inst.interactionSummary ?? ""), since: inst.interaction.since ?? 0,
         });
       }
     }
@@ -275,6 +322,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
         reason: "dialog", kiroChoice: true, detail: inst.kiroCompatibility.message, since: inst.kiroCompatibility.since });
     }
     // §3.3 instance: paused for sign-in, or crashed.
+    if (inst.claudeSessionRefused) {
+      const { since } = inst.claudeSessionRefused;
+      items.push({ id: `claude-session-refused:${inst.name}:${since}`, type: "instance", instance: inst.name,
+        reason: "claude_session_refused", detail: inst.claudeSessionRefused.detail, since });
+    }
     if (inst.staleAuth || inst.pauseReason === "stale_auth") {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,
         reason: "stale_auth", detail: "", since: inst.staleAuth?.since ?? inst.pausedAt ?? 0 });
@@ -287,6 +339,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
       items.push({ id: `model:${inst.name}:${inst.modelSwitch.id}`, type: "instance", instance: inst.name, reason: "model_switch",
         modelSwitch: inst.modelSwitch, ...(inst.modelSwitch.baseline ? { quiet: true as const } : {}), detail: `${inst.modelSwitch.original} → ${inst.modelSwitch.served}`, since: inst.modelSwitch.since });
     }
+    if (inst.modelUnavailable) {
+      const { model, since } = inst.modelUnavailable;
+      items.push({ id: `model-unavailable:${inst.name}:${since}`, type: "instance", instance: inst.name,
+        reason: "model_unavailable", detail: model, since });
+    }
     if (inst.usageHold) {
       items.push({ id: `usage:${inst.name}:${inst.usageHold.since}`, type: "instance", instance: inst.name, reason: "usage_limit",
         detail: inst.usageHold.model, since: inst.usageHold.since });
@@ -295,6 +352,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
       const m = inst.backendMissing;
       items.push({ id: `backend-missing:${inst.name}:${m.since}`, type: "instance", instance: inst.name, reason: "backend_missing",
         detail: m.fix ? `${m.binary} — ${m.fix}` : m.binary, since: m.since });
+    }
+    if (inst.mcpMissing?.names.length) {
+      const m = inst.mcpMissing;
+      items.push({ id: `mcp-missing:${inst.name}:${m.since}`, type: "instance", instance: inst.name, reason: "mcp_missing",
+        detail: oneLine(`${m.names.join(", ")} (${m.from} → ${m.to})`), since: m.since, mcpMissing: { names: [...m.names], from: m.from, to: m.to } });
     }
     if (inst.crashedAt != null && !inst.generalLocation && !inst.kiroCompatibility) {
       items.push({ id: `crashed:${inst.name}:${inst.crashedAt}`, type: "instance", instance: inst.name, reason: "crashed", detail: "", since: inst.crashedAt });
@@ -341,7 +403,8 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // S-51: a held Hub says so once per side, with why; it is display-only (repair is local: settings, init, restart).
   for (const hold of inputs.hubHolds ?? []) items.push({
     id: `hub-hold:${hold.side}:${hold.code}:${hold.since}`, type: "hub", instance: "",
-    reason: "hub_unavailable", detail: hold.detail, since: hold.since,
+    // M-4142: the member side is this Fleet's connection to a Hub (the Hub itself may be running); the server side is the Hub here.
+    reason: hold.side === "member" ? "hub_member_unavailable" : "hub_unavailable", detail: hold.detail, since: hold.since,
   });
   for (const update of inputs.runtimeUpdates ?? []) items.push({
     id: `runtime-update:${update.key}`, type: "runtime", instance: "", owner: update.owner,
@@ -357,13 +420,23 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // Hub proposals remain display-only in the member owner's local inbox.
   for (const attention of inputs.hubExecution ?? []) items.push({
     id: `hub:${attention.id}`, type: "hub", instance: attention.agent,
-    reason: attention.kind === "proposal" ? "hub_proposal" : "hub_execution_hold", detail: "", since: attention.since,
+    reason: attention.kind === "proposal" ? "hub_proposal" : "hub_execution_hold", detail: oneLine(attention.detail??"",320), since: attention.since,
     ...(attention.proposal ? { hubProposal: attention.proposal } : {}),
+    ...(attention.kind === "hold" && attention.close ? { hubClose: true as const } : {}),
+    ...(attention.kind === "hold" && attention.retry ? { hubRetry: true as const } : {}),
   });
 
   // M-3543: a shared agent's Hub share lapsed with its backend/folder change; under that agent, until it is shared again.
   for (const lapse of inputs.hubShareLapses ?? []) items.push({
     id: `hub-share-lapsed:${lapse.agent}:${lapse.key}`, type: "hub", instance: lapse.agent, reason: "hub_share_lapsed", detail: "", since: lapse.since,
+  });
+
+  // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved
+  // or the hold ends.
+  for (const hold of inputs.hubPolicyHolds ?? []) items.push({
+    id: `hub-policy:${hold.agent}:${hold.holdId}`, type: "hub", instance: hold.agent, reason: "hub_policy_setup", detail: "", since: hold.since,
+    hubPolicy: { holdId: hold.holdId, count: hold.count, expiresAt: hold.expiresAt,
+      ...(hold.fallback?.choices.length ? { choiceId: hold.fallback.id, choices: hold.fallback.choices.map(c => ({ level: c.level, title: c.title, text: c.text })) } : {}) },
   });
 
   // Task board cards waiting for the person (#2246 step 3), under their assignee.
@@ -432,6 +505,7 @@ export function renderSignature(items: readonly NeedsYouItem[], nowMs: number): 
     i.card ? i.card.version : null,
     i.lane ?? null,
     i.hubProposal ?? null,
+    i.hubRetry ?? false, i.hubClose ?? false,
     i.runtimeUpdate ?? false,
     i.hostAlert ?? null,
   ]));

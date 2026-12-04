@@ -38,6 +38,14 @@ describe("prices", () => {
     expect(ratesFor("claude-opus-5-5")).toMatchObject({ input: 4, read: 0.2, write5m: 5, write1h: 8, output: 20 });
     expect(ratesFor("claude-sonnet-5-5")).toMatchObject({ input: 2, read: 0.1, write1h: 4 });
     expect(ratesFor("gpt-6.1-sol")).toMatchObject({ input: 2, read: 0.1, write: 2.5, output: 10 });
+    // M-3672: rows added 2026-11-24 from the vendors' standard-tier pages.
+    expect(ratesFor("claude-fable-5-2")).toMatchObject({ input: 8, read: 0.2, write5m: 10, write1h: 16, output: 40 });
+    expect(ratesFor("claude-mythos-5-2")).toMatchObject({ input: 8, read: 0.2, write5m: 10, write1h: 16, output: 40 });
+    expect(priceKey("claude-fable-5-2-20261109")).toBe("claude-fable-5-2");
+    expect(ratesFor("gpt-6.1-terra")).toMatchObject({ input: 1, read: 0.05, write: 1.25, output: 5 });
+    expect(ratesFor("muse-spark-1.3")).toMatchObject({ input: 1.25, read: 0.15, write: 1.25, output: 4.25 });
+    expect(priceKey("muse-spark-1.3-contributor")).toBeNull();
+    expect(priceKey("muse-wonder-1.0")).toBeNull();
     expect(priceKey("gpt-reserve")).toBeNull();
     // A model the table does not know never borrows a shorter key's prices.
     expect(priceKey("claude-opus-5-6")).toBeNull();
@@ -50,6 +58,9 @@ describe("prices", () => {
     expect(ratesFor("claude-haiku-5-5", 100_001)!.input).toBe(0.5);
     expect(ratesFor("gpt-6.1-sol", 272_000)!.read).toBe(0.1);
     expect(ratesFor("gpt-6.1-sol", 272_001)).toMatchObject({ input: 4, read: 0.2, write: 5 });
+    expect(ratesFor("gpt-6.1-terra", 272_000)!.output).toBe(5);
+    expect(ratesFor("gpt-6.1-terra", 272_001)).toMatchObject({ input: 2, read: 0.1, write: 2.5, output: 7.5 });
+    expect(ratesFor("muse-spark-1.3", 900_000)!.input).toBe(1.25);
     expect(ratesFor("claude-opus-5-5", 900_000)!.input).toBe(4);       // the full window at standard price
   });
 });
@@ -296,6 +307,15 @@ describe("the scanner", () => {
 });
 
 // ── The service ──
+/**
+ * M-4140: every service a test starts is stopped, awaited, before the test's directory is removed, even when the test throws
+ * first. stop() drains the pass in flight and saves under the directory; unawaited, that save raced the removal (ENOTEMPTY)
+ * or recreated the directory after it. The awaits inside the tests stay: a restart must see the previous service's state.
+ */
+const owned: CacheService[] = [];
+const own = (s: CacheService): CacheService => { owned.push(s); return s; };
+const drainOwned = async (): Promise<void> => { for (const s of owned.splice(0)) await s.stop(); };
+
 function walk(root: string): Array<{ path: string; mtimeMs: number }> {
   const out: Array<{ path: string; mtimeMs: number }> = [];
   const go = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) go(p); else if (e.name.startsWith("rollout-")) out.push({ path: p, mtimeMs: statSync(p).mtimeMs }); } };
@@ -307,7 +327,7 @@ describe("the service", () => {
   let dir: string;
   let insts: CacheInstance[];
   const NOW = Date.parse("2026-10-08T21:00:00.000Z");
-  const make = (over: Partial<ConstructorParameters<typeof CacheService>[0]> = {}) => new CacheService({
+  const make = (over: Partial<ConstructorParameters<typeof CacheService>[0]> = {}) => own(new CacheService({
     instances: () => insts,
     claudeProjectsDir: () => join(dir, "projects"),
     claudeKey: (wd) => wd.replace(/[^a-zA-Z0-9]/g, "-"),
@@ -316,7 +336,7 @@ describe("the service", () => {
     metaPath: join(dir, "codex-meta.json"),
     now: () => NOW,
     ...over,
-  });
+  }));
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "cache-svc-"));
     const wdClaude = join(dir, "wd-claude"), wdCodex = join(dir, "wd-codex");
@@ -342,7 +362,7 @@ describe("the service", () => {
     // Another directory's rollout: not this instance's.
     writeFileSync(join(day, "rollout-b.jsonl"), readFileSync(join(FIX, "codex-rollout.jsonl"), "utf8"));
   });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await drainOwned(); rmSync(dir, { recursive: true, force: true }); });
 
   it("reads each instance's own files; the statuses for kiro, other CLIs and no transcript", async () => {
     const s = make();
@@ -350,7 +370,7 @@ describe("the service", () => {
     await s.kick();
     expect(s.scanning().caughtUp).toBe(true);
     const r = await s.report("24h");
-    s.stop();
+    await s.stop();
     const by = Object.fromEntries(r.instances.map((i) => [i.name, i]));
     expect(by.dev!.status).toBe("ok");
     expect(by.dev!.analysis!.requests).toBe(4);
@@ -364,27 +384,27 @@ describe("the service", () => {
   });
 
   it("a restart resumes from the persisted cursor: nothing counted twice, an appended request counted once", async () => {
-    const a = make(); await a.kick(); a.stop();
+    const a = make(); await a.kick(); await a.stop();
     const b = make(); await b.kick();
     expect((await b.report("24h")).instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(4);
-    b.stop();
+    await b.stop();
     const proj = join(dir, "projects", insts[0]!.workingDirectory.replace(/[^a-zA-Z0-9]/g, "-"));
     const last = readFileSync(join(proj, "s1.jsonl"), "utf8").trim().split("\n").at(-1)!;
     appendFileSync(join(proj, "s1.jsonl"), last.replace("msg_05", "msg_06").replace("11:06:00", "11:07:00") + "\n");
     const c = make(); await c.kick();
     expect((await c.report("24h")).instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(5);
-    c.stop();
+    await c.stop();
   });
 
   it("a replaced file (another inode) is followed from its end, not read again", async () => {
-    const a = make(); await a.kick(); a.stop();
+    const a = make(); await a.kick(); await a.stop();
     const proj = join(dir, "projects", insts[0]!.workingDirectory.replace(/[^a-zA-Z0-9]/g, "-"));
     const copy = join(dir, "copy.jsonl");
     copyFileSync(join(proj, "s1.jsonl"), copy);
     renameSync(copy, join(proj, "s1.jsonl"));
     const b = make(); await b.kick();
     expect((await b.report("24h")).instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(4);
-    b.stop();
+    await b.stop();
   });
 
   it("a 100+ MB transcript: bounded passes, the event loop keeps running, memory stays flat", async () => {
@@ -413,10 +433,10 @@ describe("the service", () => {
     const s = make({ passBytes: 16 * 1024 * 1024 });
     try {
       await s.kick();
-    } finally { clearInterval(beat); s.stop(); }
+    } finally { clearInterval(beat); await s.stop(); }
     const took = performance.now() - started;
     if (process.env.CACHE_BENCH) console.log(JSON.stringify({ took: Math.round(took), maxGap: Math.round(maxGap), peakMB: Math.round(peak / 1048576) }));
-    const r = await make().report("24h");
+    const after = make(); const r = await after.report("24h"); await after.stop();   // M-4140: its report starts a pass that saves
     expect(r.instances.find((i) => i.name === "dev")!.analysis!.requests).toBe(4 + requests);
     expect(took).toBeLessThan(30_000);
     expect(maxGap).toBeLessThan(150);                    // a 5 ms heartbeat never waited 150 ms
@@ -524,24 +544,24 @@ describe("#1470 review — the service", () => {
       const wd = join(d, "w"); mkdirSync(wd);
       const proj = join(d, "projects", wd.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(proj, { recursive: true });
       copyFileSync(join(FIX, "claude-transcript.jsonl"), join(proj, "s.jsonl"));
-      const s = new CacheService({ instances: () => [{ name: "w", backend: "claude-code", workingDirectory: wd, ledgerPath: join(d, "w.json") }],
+      const s = own(new CacheService({ instances: () => [{ name: "w", backend: "claude-code", workingDirectory: wd, ledgerPath: join(d, "w.json") }],
         claudeProjectsDir: () => join(d, "projects"), claudeKey: (x) => x.replace(/[^a-zA-Z0-9]/g, "-"), codexSessionsDir: () => d, listRollouts: () => [],
-        metaPath: join(d, "m.json"), now: () => Date.parse("2026-10-08T21:00:00.000Z") });
+        metaPath: join(d, "m.json"), now: () => Date.parse("2026-10-08T21:00:00.000Z") }));
       await Promise.all([s.pass(), s.pass(), s.kick()]);
-      const r = await s.report("24h"); s.stop();
+      const r = await s.report("24h"); await s.stop();
       expect(r.instances[0]!.analysis!.requests).toBe(4);
-    } finally { rmSync(d, { recursive: true, force: true }); }
+    } finally { await drainOwned(); rmSync(d, { recursive: true, force: true }); }
   });
 
   let dir: string;
   const NOW = Date.parse("2026-10-08T21:00:00.000Z");
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "cache-rev-svc-")); mkdirSync(join(dir, "sessions", "d"), { recursive: true }); mkdirSync(join(dir, "projects"), { recursive: true }); });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await drainOwned(); rmSync(dir, { recursive: true, force: true }); });
   const codexInst = (name: string, wd: string): CacheInstance => ({ name, backend: "codex", workingDirectory: wd, ledgerPath: join(dir, "state", `${name}.json`) });
-  const svc = (insts: CacheInstance[], over: Record<string, unknown> = {}) => new CacheService({
+  const svc = (insts: CacheInstance[], over: Record<string, unknown> = {}) => own(new CacheService({
     instances: () => insts, claudeProjectsDir: () => join(dir, "projects"), claudeKey: (wd) => wd.replace(/[^a-zA-Z0-9]/g, "-"),
     codexSessionsDir: () => join(dir, "sessions"), listRollouts: walk, metaPath: join(dir, "meta.json"), now: () => NOW, ...over,
-  });
+  }));
   const rollout = (cwd: string) => readFileSync(join(FIX, "codex-rollout.jsonl"), "utf8").replaceAll("/work/codex-sample", cwd);
   const requestsOf = async (s: CacheService, name: string) => (await s.report("24h")).instances.find((i) => i.name === name)!;
   /** Requests read for an instance — asserting first that it was analysed at all. */
@@ -572,7 +592,7 @@ describe("#1470 review — the service", () => {
     expect(await countOf(s, "b")).toBe(4);
     appendFileSync(p, readFileSync(p, "utf8").trim().split("\n").at(-1)!.replace("20:12:12", "20:30:00").replace("195223", "300000") + "\n");
     await s.pass();
-    s.stop();
+    await s.stop();
     expect(await countOf(s, "b")).toBe(5);
     expect(await countOf(s, "a")).toBe(4);
   });
@@ -584,7 +604,7 @@ describe("#1470 review — the service", () => {
       const s = svc(order.map((n) => codexInst(n, wd)));
       await s.pass();
       const r = await s.report("24h");
-      s.stop();
+      await s.stop();
       expect(r.instances.map((i) => [i.name, i.status, i.with])).toEqual(order.map((n) => [n, "shared", order.filter((m) => m !== n)]));
       expect(existsSync(join(dir, "state", "x.json")) || existsSync(join(dir, "state", "y.json"))).toBe(false);
     }
@@ -600,7 +620,7 @@ describe("#1470 review — the service", () => {
     expect(statSync(inst.ledgerPath).isDirectory()).toBe(true);
     rmSync(inst.ledgerPath, { recursive: true });
     await s.pass();
-    s.stop();
+    await s.stop();
     expect(existsSync(inst.ledgerPath) && statSync(inst.ledgerPath).isFile()).toBe(true);
   });
 
@@ -621,7 +641,7 @@ describe("#1470 review — the service", () => {
     for (const f of ["a.jsonl", "b.jsonl"]) chmodSync(join(proj, f), 0o000);   // a read now would fail and log
     await s.pass();
     for (const f of ["a.jsonl", "b.jsonl"]) chmodSync(join(proj, f), 0o644);
-    s.stop();
+    await s.stop();
     expect(logs).toEqual([]);
   });
 });

@@ -110,6 +110,8 @@ export const TEAMS_FEATURE = "teams-v1";
  * presenceNote? }, member.changed { roomId } (joined, left, role: read the room again), room.changed { roomId, room } or
  * { roomId, removed: true } (no longer a member: drop it), unread.changed { roomId, unread }, invitation.changed {}.
  */
+/** M-4116: a refused rooms stream is joined again after ROOM_STREAM_RETRY_MS, doubling up to ROOM_STREAM_RETRY_MAX_MS. */
+export const ROOM_STREAM_RETRY_MS = 2_000, ROOM_STREAM_RETRY_MAX_MS = 30_000;
 export const ROOM_EVENTS = Object.freeze(["message.added", "message.updated", "presence.changed", "member.changed", "room.changed", "unread.changed", "invitation.changed"]);
 /**
  * Today's room (one asker, one agent; GET /hub/v1/rooms before ROOMS_FEATURE) in the rooms list's shape: a direct room
@@ -325,30 +327,54 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // per event name; the stream closes with its last listener, and a refused (CLOSED) stream tells every subscriber once.
   // One dispatcher per event name per source, added when the name first listens and kept while that source lives (with no
   // listeners it reads an empty set), so a name that listens again while the stream stays open is heard once (Fable on #3848).
-  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set() };
+  // M-4023: `reopeners` — subscribers told when the stream opens AGAIN (EventSource reconnects by itself after a drop, and
+  // nothing sent meanwhile is replayed). `opened`: this source has opened before, so any later open is a reconnect — also for
+  // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
+  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
-  const dispatch = (name) => (event) => {
-    let data; try { data = JSON.parse(event.data); } catch { return; }
+  const notify = (name, data) => {
     for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
   };
-  function listen(url, handlers, onClosed) {
+  const attachFor = (name) => {
+    attach(name);
+    if (name === "unread.changed") attach("message.added");
+  };
+  const dispatch = (name) => (event) => {
+    let data; try { data = JSON.parse(event.data); } catch { return; }
+    notify(name, data);
+    if (name === "message.added" && Number.isSafeInteger(data?.unread) && data.unread >= 0 && typeof data.roomId === "string") {
+      notify("unread.changed", { roomId: data.roomId, unread: data.unread });
+    }
+  };
+  // M-4116: `rejoin` — a subscriber joining again after a refused stream: whatever opens next is a reconnect for it (it
+  // catches up); joining a stream that is already open, it catches up at once.
+  function listen(url, handlers, onClosed, onReopened, rejoin = false) {
     if (typeof EventSource === "undefined") return () => {};
     if (stream.source && stream.url !== url) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }   // the session changed what it may hear
     const mine = [];
     for (const [name, fn] of Object.entries(handlers)) {
       if (typeof fn !== "function") continue;
       if (!stream.listeners.has(name)) stream.listeners.set(name, new Set());
-      attach(name);
+      attachFor(name);
       stream.listeners.get(name).add(fn); mine.push([name, fn]);
     }
     stream.closers.add(onClosed);
+    // The stream has opened before: whatever opens from here on is a reconnect for this subscriber.
+    const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: rejoin || (!!stream.source && stream.opened) } : null;
+    if (reopener) stream.reopeners.add(reopener);
+    if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn(); } catch { /* a subscriber's own failure */ } } });
     if (!stream.source) {
-      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear();
-      for (const name of stream.listeners.keys()) attach(name);
+      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
+      for (const name of stream.listeners.keys()) attachFor(name);
+      source.addEventListener("open", () => {
+        if (stream.source !== source) return;
+        stream.opened = true;
+        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } try { r.fn(); } catch { /* a subscriber's own failure */ } }
+      });
       source.addEventListener("error", () => {
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
         if (stream.source !== source || source.readyState !== 2) return;
-        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear();
+        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear(); stream.reopeners.clear();
         const closers = [...stream.closers]; stream.closers.clear();
         for (const fn of closers) { try { fn(); } catch { /* a subscriber's own failure */ } }
       });
@@ -358,11 +384,12 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!live) return; live = false;
       for (const [name, fn] of mine) { const set = stream.listeners.get(name); set?.delete(fn); if (set && !set.size) stream.listeners.delete(name); }
       stream.closers.delete(onClosed);
+      if (reopener) stream.reopeners.delete(reopener);
       if (!stream.listeners.size && stream.source) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }
     };
   }
   const noticeVersion = (version) => version === 3 && codeNotices ? 3 : 2;
-  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
+  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}&postUnread=1` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
   return {
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */
@@ -389,9 +416,16 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     saveAppConsent(scope, request, value) { return scope && scope === csrf ? call("POST", "/hub/v1/mcp/consent", {request,...value}) : Promise.resolve(retired()); },
     aiAppsSettings(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/admin/ai-apps") : Promise.resolve(retired()); },
     saveAiAppsSettings(scope, value) { return scope && scope === csrf ? call("PATCH", "/hub/v1/admin/ai-apps", value) : Promise.resolve(retired()); },
+    resolveAiAppPeople(scope, entries) { return scope && scope === csrf ? call("POST", "/hub/v1/admin/ai-apps/resolve", { entries }) : Promise.resolve({ ok: false, code: "stale" }); },
     searchAiAppSubjects(scope, kind, q, signal) { return scope && scope === csrf ? call("GET", `/hub/v1/admin/ai-apps/search?${new URLSearchParams({kind,q})}`, undefined, signal) : Promise.resolve(retired()); },
     setRoomAiApps(scope, roomId, enabled) { return scope && scope === csrf ? call("PATCH", `/hub/v1/rooms/${id(roomId)}/ai-apps`, {enabled}) : Promise.resolve(retired()); },
     // A source captures the session CSRF: a queued write from a previous sign-in cannot use the new person's cookie.
+    emailAdmin(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/admin/email") : Promise.resolve(retired()); },
+    saveEmailAdmin(scope, value) { return scope && scope === csrf ? call("PUT", "/hub/v1/admin/email", value) : Promise.resolve(retired()); },
+    testEmailAdmin(scope) { return scope && scope === csrf ? call("POST", "/hub/v1/admin/email/test", {}) : Promise.resolve(retired()); },
+    emailPreferences(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/me/email") : Promise.resolve(retired()); },
+    saveEmailPreferences(scope, value) { return scope && scope === csrf ? call("PUT", "/hub/v1/me/email", value) : Promise.resolve(retired()); },
+    emailLanguage(scope, lang) { return scope && scope === csrf ? call("PATCH", "/hub/v1/me/email", { lang }) : Promise.resolve(retired()); },
     personPrefs(sessionCsrf) { return sessionCsrf && sessionCsrf === csrf ? call("GET", "/hub/v1/me/prefs") : Promise.resolve(retired()); },
     savePersonPrefs(sessionCsrf, favorites, onlyIfUnset = false) {
       return sessionCsrf && sessionCsrf === csrf ? call("PUT", "/hub/v1/me/prefs", { favorites, onlyIfUnset }) : Promise.resolve(retired());
@@ -413,12 +447,16 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     catalog() { return call("GET", "/hub/v1/exposures"); },
     sharingPauseV1: true,
     sharing(exposureId, revision, sharingEpoch, paused) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/sharing`, { revision, sharingEpoch, paused }); },
+    previewGroupGrant(input, signal) { return call("POST", "/hub/v1/grants/preview", input, signal); },
     grant(input) { return call("POST", "/hub/v1/grants", input); },
     grantSubjectsV1: true,
     async searchGrantSubjects(exposureId, exposureRevision, kind, q, signal) {
       const out = await call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind, q }, signal);
       return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
     },
+    // M-3975: a pasted list of people, resolved by each place's own route → { resolved: [{ entry, match, candidates }] }
+    // or { resolved: null, reason: "people-search-off" } while the administrator's People search is off.
+    resolveGrantSubjects(exposureId, exposureRevision, entries) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind: "person", entries }); },
     revokeGrant(grantId, revision) { return call("DELETE", `/hub/v1/grants/${id(grantId)}?revision=${id(revision)}`); },
     activity(exposureId) { return call("GET", `/hub/v1/exposures/${id(exposureId)}/activity`); },
     freeze(exposureId, revision, admin = false) { return call("POST", `/hub/v1/${admin ? "admin/" : ""}exposures/${id(exposureId)}/freeze`, { revision }); },
@@ -507,7 +545,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     roomOfficeState(roomId) { return call("GET", `/hub/v1/rooms/${id(roomId)}/office/state`); },
     /** M-3340: pin (`on`) or unpin a group-room message for me only → { pins }. Past 50: the Hub refuses (pins-full). */
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
-    markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, { upTo }); },
+    /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
+    markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },
     /**
      * The one live stream of everything this person may see (seam 1): `handlers[name](data)` for each of ROOM_EVENTS,
      * on the tab's one stream (which also carries the notices). A refused stream (CLOSED) calls onClosed once; a
@@ -517,7 +556,23 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!roomsLive) return () => {};
       const mine = {};
       for (const name of ROOM_EVENTS) if (typeof handlers[name] === "function") mine[name] = (data) => { if (data && typeof data === "object") handlers[name](data); };
-      return listen(streamUrl(codeNotices ? 3 : 2), mine, onClosed);
+      // M-4023: `reconnected()` — the stream dropped and is open again; what was sent meanwhile is not replayed.
+      // M-4116: a refused stream (CLOSED: a reconnect after sleep or a network change answered 429/5xx, a Hub restart) used to
+      // end this subscription for good, so the list's unread, the notifier and the invitations heard nothing more until a
+      // reload (the list's badge then waited for its 30 s read). Now onClosed is told and the subscription joins the stream
+      // again after a backoff (2 s, doubling, at most 30 s; back to 2 s once a stream opens), then catches up as on a reconnect.
+      let off = null, timer = null, stopped = false, tries = 0;
+      const reopened = () => { tries = 0; if (typeof handlers.reconnected === "function") handlers.reconnected(); };
+      const join = (again) => {
+        off = listen(streamUrl(codeNotices ? 3 : 2), mine, () => {
+          off = null;
+          try { onClosed(); } catch { /* a subscriber's own failure */ }
+          if (stopped || !roomsLive) return;
+          timer = setTimeout(() => { timer = null; if (!stopped && roomsLive) join(true); }, Math.min(ROOM_STREAM_RETRY_MAX_MS, ROOM_STREAM_RETRY_MS * 2 ** tries++));
+        }, reopened, again);
+      };
+      join(false);
+      return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; off?.(); off = null; };
     },
     // Seam 3: agents enter a room by their owner's consent.
     inviteToRoom(roomId, input) { return call("POST", `/hub/v1/rooms/${id(roomId)}/invitations`, input); },
@@ -529,6 +584,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     roleSettingsV1: true,
     roleAuditFiltersV1: true,
     roles() { return call("GET", "/hub/v1/roles"); },
+    roleResolve(entries) { return call("POST", "/hub/v1/roles/resolve", { entries }); },
     roleSearch(kind,q) { return call("GET", `/hub/v1/roles/search?${new URLSearchParams({kind,q})}`); },
     rolePreview(policy) { return call("POST", "/hub/v1/roles/preview", {policy}); },
     roleApply(policy,previewDigest) { return call("POST", "/hub/v1/roles/apply", {policy,previewDigest}); },
@@ -550,12 +606,17 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const out = await call("GET", `/hub/v1/teams/candidates?${s}`, undefined, signal);
       return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
     },
+    teamResolve(entries, teamId) { return call("POST", "/hub/v1/teams/candidates", { kind: "person", entries, ...(teamId != null ? { teamId: String(teamId) } : {}) }); },
+    roomResolve(entries) { return call("POST", "/hub/v1/rooms/candidates", { entries }); },
     roomCreators() { return call("GET", "/hub/v1/admin/rooms/creators"); },
     saveRoomCreators(input) { return call("PUT", "/hub/v1/admin/rooms/creators", input); },
     adminRooms() { return call("GET", "/hub/v1/admin/rooms"); },
     // Track U2 (dev-claude2): pickers, roles, invitations, leave, the agent's rooms, admin rooms.
     // Leaving is removeRoomMember(roomId, <my id>) (409 last-manager); `me.assistant` comes with roomList()'s answer.
     /** The new-room and add-member pickers → { ok, candidates: [{ kind: "person" | "team" | "group" | "agent", id, name, people?, owner?: { name }, mine? }] }. */
+    roomOwnAgentCandidates(roomId, q) {
+      return call("GET", `/hub/v1/rooms/${id(roomId)}/own-agent-candidates?${new URLSearchParams({ q: String(q ?? "") })}`);
+    },
     roomCandidates(q, kind, signal) {
       const s = new URLSearchParams({ q: String(q ?? "") });
       if (kind) s.set("kind", kind);
@@ -596,6 +657,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     acknowledgeDirectorySecurityNotice(noticeId) { return call("POST", `/hub/v1/security-notices/directory/${id(noticeId)}/ack`); },
     /** The Hub's stream begins with the complete current snapshot; no bootstrap GET is needed. */
     pairingNoticeSnapshotV1: typeof EventSource !== "undefined",
+    reviewPairingNotice(noticeId) { return call("POST", `/hub/v1/notices/${id(noticeId)}/review`); },
     acknowledgePairingNotice(noticeId) { return call("POST", `/hub/v1/notices/${id(noticeId)}/ack`); },
     subscribePairingNotices(fn, onClosed = () => {}, version = 2) {
       return listen(streamUrl(version), { notices: (value) => { if (value && Array.isArray(value.notices)) fn(value.notices); } }, onClosed);
@@ -618,6 +680,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     /** M-2932 (Hub UX U2, S2): a prefix search of the directory's groups — input feedback only; choosing one still resolves its DN. */
     searchGroups(q) { return call("POST", "/hub/v1/admin/group-policy/search", { q }); },
     searchAllowedPeople(q, signal) { return call("POST", "/hub/v1/admin/group-policy/people/search", { q }, signal); },
+    resolveAllowedPeople(entries) { return call("POST", "/hub/v1/admin/group-policy/people/resolve", { entries }); },
     /** #3698 r1: the public join metadata a Fleet's discovery reads — its features name company-join-v1 only while joining is ON. */
     joinMetadata() { return call("GET", "/hub/v1/join/metadata"); },
     previewGroupPolicy(policy) { return call("POST", "/hub/v1/admin/group-policy/preview", { policy }); },
@@ -641,6 +704,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     adminDashboard({ range = "7d", timeZone = "UTC" } = {}) { return call("GET", `/hub/v1/admin/dashboard?range=${encodeURIComponent(range)}&timeZone=${encodeURIComponent(timeZone)}`); },
     // M-3141 / M-3138 (versions spec §3.1): the Hub's recommended AgEnD version — read, preview (nothing saved), save.
     // M-3592: how long a sign-in lasts (Administration → Sign-in).
+    // M-3975: the people list for search (Administration → People search): status, the switch, Refresh now.
+    peopleIndex() { return call("GET", "/hub/v1/admin/people-index"); },
+    savePeopleIndex(input) { return call("PUT", "/hub/v1/admin/people-index", input); },
+    refreshPeopleIndex() { return call("POST", "/hub/v1/admin/people-index/refresh", {}); },
     sessionLimits() { return call("GET", "/hub/v1/admin/session-limits"); },
     saveSessionLimits(input) { return call("PUT", "/hub/v1/admin/session-limits", input); },
     recommendedVersion() { return call("GET", "/hub/v1/admin/recommended-version"); },
@@ -684,7 +751,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
  * `confirm` is settings-confirm.js (loaded with the card): { api, isPendingResponse, track, newKey }.
  */
 export function createMemberClient({ confirm, pollMs = 5000, doc = typeof document !== "undefined" ? document : null, timers = globalThis }) {
-  let pairingNotices = [], noticeEpoch = 0;
+  let pairingNotices = [], noticeEpoch = 0, noticeReview = false;
   const noticeReaders = new Set();
   const listed = async () => {
     const r = await confirm.api("/api/hub/member/exposures");
@@ -697,11 +764,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     const mine = noticeEpoch, version = noticeReaders.size ? 3 : 2;
     const r = await confirm.api(`/api/hub/member/pairing?v=2${version === 3 ? "&notices=3" : ""}`);
     if (r.ok && r.body && r.body.pairing) {
-      if (mine === noticeEpoch) pairingNotices = Array.isArray(r.body.notices) ? r.body.notices.filter(n => n && typeof n === "object"
-        && (n.source === undefined || n.source === "group" || n.source === "manual" || n.source === "code" && version === 3)) : [];
+      if (mine === noticeEpoch) {
+        noticeReview = r.body.noticeReview === true;
+        pairingNotices = Array.isArray(r.body.notices) ? r.body.notices.filter(n => n && typeof n === "object"
+          && (n.source === undefined || n.source === "group" || n.source === "manual" || n.source === "code" && version === 3)) : [];
+      }
       return r.body.pairing;
     }
-    if (mine === noticeEpoch) pairingNotices = [];
+    if (mine === noticeEpoch) { pairingNotices = []; noticeReview = false; }
     return { state: "held", hold: r.status === 404 ? "unavailable" : "unsaved" };
   };
   const step = async (name, body) => {
@@ -730,6 +800,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     stub: false, member: true,
     pairing: pairingNow,
     pairingNotices: () => pairingNotices,
+    noticeReviewAvailable: () => noticeReview,
+    async reviewPairingNotice(noticeId, shown) {
+      if (!noticeReview || shown?.state !== "paired" || !shown.binding || !shown.hub?.hubId) return { ok: false };
+      const result = await confirm.api(`/api/hub/member/pairing/notices/${encodeURIComponent(noticeId)}/review`, {
+        method: "POST", body: JSON.stringify({ binding: shown.binding, hubId: shown.hub.hubId }),
+      });
+      return { ok: result.ok && result.body?.ok === true };
+    },
     /** Presentation lease only. Cached renderers never call this and continue to receive v2. */
     usePairingNoticeVersion(version) {
       if (version !== 3) return () => {};
@@ -760,6 +838,10 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       return r.ok && r.body && typeof r.body === "object" ? { ok: true, ...r.body } : { ok: false, status: r.status };
     },
     async exposures() { const rows = await listed(); return rows || []; },
+    async acknowledgeSharingPolicyNotice() {
+      const r = await confirm.api("/api/hub/member/sharing-policy-notice", { method: "POST", body: "{}" });
+      return r.ok && r.body?.ok === true;
+    },
     async acknowledgeContactLimitNotice() {
       const r = await confirm.api("/api/hub/member/contact-limit-notice", { method: "POST", body: "{}" });
       return r.ok && r.body?.ok === true;

@@ -49,6 +49,12 @@ describe("manifest.json is the detectors' source (drift)", () => {
     const l = committed().backends[b]!.literals.find((x) => x.text === text);
     expect([l?.surface, l?.kind]).toEqual([surface, "regex"]);
   });
+  it("keeps the policy picker's fixed title and footer after extracting its helper", () => {
+    const literals = committed().backends.codex!.literals;
+    for (const text of ["You can choose a rewrite to start a new chat with your earlier context:", "enter select · esc back"]) {
+      expect(literals.some(l => l.file === "src/backend/codex-policy-recourse.ts" && l.surface === "dialog" && l.text === text), text).toBe(true);
+    }
+  });
   it("never keeps AgEnD's own words: entry descriptions/messages, t() and logger arguments", () => {
     const all = Object.values(committed().backends).flatMap((v) => v.literals);
     const claude = readFileSync(join(process.cwd(), "src/backend/claude-code.ts"), "utf8");
@@ -184,13 +190,48 @@ describe("precheck.py's verdict", () => {
     expect(r.out.trim().split("\n").at(-2)).toBe("BASIS: hard=0; hinted=0");
     expect(r.verdict).toBe("PRECHECK: NONE");
   });
-  it("the manifest carries sources.json's retired marks (kiro's V2→V3 ease-in, gone after 3.0.0)", () => {
-    const kiro = (JSON.parse(readFileSync(join(process.cwd(), "scripts/manual/cli-upstream-precheck/manifest.json"), "utf8")) as { backends: Record<string, { literals: { symbol: string; retiredAfter?: string }[] }> }).backends["kiro-cli"]!.literals;
-    const retired = kiro.filter(l => l.retiredAfter);
-    expect(retired.length).toBeGreaterThan(0);
-    expect(retired.every(l => /^KIRO_V3_EASE_IN(?:_V2_USER)?\./.test(l.symbol) && l.retiredAfter === "3.0.0")).toBe(true);
-    // Text the Classic nudge still shows is not retired with the ease-in (Prism on #3245).
-    expect(kiro.find(l => (l as { text?: string }).text === "Remind me later")?.retiredAfter).toBeUndefined();
+  it("the manifest carries sources.json's retired marks: kiro's V2→V3 ease-in after 3.0.0, its deleted Classic harness after 3.5.0", () => {
+    const kiro = (JSON.parse(readFileSync(join(process.cwd(), "scripts/manual/cli-upstream-precheck/manifest.json"), "utf8")) as { backends: Record<string, { literals: { text: string; symbol: string; retiredAfter?: string; embeddedIn?: string }[] }> }).backends["kiro-cli"]!.literals;
+    const at = (v: string) => kiro.filter(l => l.retiredAfter === v);
+    expect(at("3.0.0").length).toBeGreaterThan(0);
+    expect(at("3.0.0").every(l => /^KIRO_V3_EASE_IN(?:_V2_USER)?\./.test(l.symbol))).toBe(true);
+    // M-3752: 3.6.0 deleted the legacy/Classic (v1) harness; exactly these 15 texts went with it (leader D1).
+    expect(at("3.5.0").map(l => l.text).sort()).toEqual(["/agent swap ", "Authentication expired - please log in again", "Classic is being deprecated with the Kiro CLI 3.0",
+      "Kiro is having trouble responding right now", "Kiro rate limit reached", "Please wait a moment and try again", "Remind me later", "Request quota exceeded",
+      "Switch to V3 and upgrade my agent configs", "The limits reset on", "This will erase the conversation history", "Your login session has expired. Please log in again using",
+      "having trouble responding", "q_prompt", "request limit reached"].sort());
+    expect(kiro.filter(l => l.retiredAfter && !["3.0.0", "3.5.0"].includes(l.retiredAfter))).toEqual([]);
+    // A per-text mark leaves the declaration's other text live (the Classic nudge's option 3.6.0 never had is not retired).
+    expect(kiro.find(l => l.text === "Switch to 3.0 and upgrade my agent configs")?.retiredAfter).toBeUndefined();
+    // M-3752 (leader D2): the six texts 3.6.0 still has only inside its zstd-framed tui.js / engine tar are embedded-only.
+    expect(kiro.filter(l => l.embeddedIn).map(l => [l.text, l.embeddedIn]).sort()).toEqual([["Completed in", "tui.js"], ["Select model", "tui.js"], ["bearer token", "engine tar"],
+      ["is ambiguous", "tui.js + engine tar"], ["type to search", "tui.js"], ["using tool", "tui.js"]].sort());
+    expect(kiro.find(l => l.text === "Error: Session id")?.embeddedIn).toBeUndefined();
+  });
+  it("a per-text retired / embedded map marks only the texts it names; a release string marks the whole declaration", () => {
+    const entry = { file: "src/backend/k-fixture.ts", retired: { K: { "The old harness said goodbye": "1.0.0" }, WHOLE: "2.0.0" }, embedded: { K: { "The terminal UI says hello": "tui.js" } } };
+    const source = `export const K = ["The old harness said goodbye", "The terminal UI says hello", "The plain binary keeps this"];\nexport const WHOLE = ["Every word of it went away"];\n`;
+    const got = Object.fromEntries(literalsOf(entry, source).map(l => [l.text, [l.retiredAfter ?? null, l.embeddedIn ?? null]]));
+    expect(got).toEqual({ "The old harness said goodbye": ["1.0.0", null], "The terminal UI says hello": [null, "tui.js"],
+      "The plain binary keeps this": [null, null], "Every word of it went away": ["2.0.0", null] });
+  });
+  it("shared text is embedded-only only when every declaration that has it says so", () => {
+    const lit = (symbol: string, embeddedIn?: string) => ({ text: "Shared words", kind: "string" as const, surface: "dialog" as const, file: "src/k.ts", line: symbol.length, symbol, ...(embeddedIn ? { embeddedIn } : {}) });
+    expect(dedupeLiterals([lit("A", "tui.js"), lit("BB")])[0]!.embeddedIn).toBeUndefined();
+    expect(dedupeLiterals([lit("A", "tui.js"), lit("BB", "engine tar")])[0]!.embeddedIn).toBe("tui.js");
+  });
+  it("an embedded-only literal's plain copy going is listed, not a finding; kiro-cli runs say the zstd frames are not read", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD); writeFileSync(join(d, "new.bin"), OLD.replace("Rate limited, retrying soon", pad(27)));
+    for (const backend of ["fake", "kiro-cli"]) {
+      const m = join(d, `${backend}.json`);
+      writeFileSync(m, JSON.stringify({ format: 1, source: "test", backends: { [backend]: { literals: LITS.map(l => l.symbol === "getErrorPatterns" ? { ...l, embeddedIn: "tui.js" } : l) } } }));
+      const r = spawnSync("python3", ["-I", PRECHECK, backend, join(d, "old.bin"), join(d, "new.bin"), "--manifest", m], { encoding: "utf8" });
+      expect(r.stdout).toContain("MISSING (in old, not in new): 0");
+      expect(r.stdout).toMatch(/EMBEDDED ONLY \([^)]*\): 1\n  \[error\] 1 -> 0  "Rate limited, retrying soon" .*in tui\.js\)/);
+      expect(r.stdout.trim().split("\n").at(-2)).toBe("BASIS: hard=0; hinted=0");
+      expect(r.stdout.includes("does not read them"), backend).toBe(backend === "kiro-cli");
+    }
   });
   it("shared text is retired only when every declaration that has it is (either order); then up to the newest release named", () => {
     const lit = (text: string, symbol: string, retiredAfter?: string) => ({ text, kind: "string" as const, surface: "onboarding" as const, file: "src/k.ts", line: symbol.length, symbol, ...(retiredAfter ? { retiredAfter } : {}) });
@@ -207,6 +248,103 @@ describe("precheck.py's verdict", () => {
     const r = pair(OLD.replace("head", `head${pad(4)}Do you want to share this folder with everyone?${pad(4)}`));
     expect(r.verdict).toBe("PRECHECK: MAJOR");
     expect(r.out).toMatch(/\[[a-z,-]*trust[a-z,-]*\] "Do you want to share this folder with everyone\?"/);
+  });
+  // M-4125: claude 2.1.335's bundled release notes hold "- [VSCode] Fixed the usage limit banner …" as JS text; the sentence
+  // is a note, and its line break is the backslash-n escape a minified string holds.
+  const NOTE = "- [VSCode] Fixed the usage limit banner in the new look still saying the limit was hit after it had reset, and added a note";
+  // A release note is a bullet after a bullet: the line before NOTE is a bullet too (release-note context, see precheck.py).
+  const PREV = "- [VSCode] Fixed the trust folder notice";
+  it("M-4125: a sentence on a bundled CHANGELOG bullet is a release note, not a prompt: NONE", () => {
+    expect(pair(OLD.replace("head", `head\\n${PREV}\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: the same bullet after a real newline is a note too: NONE", () => {
+    expect(pair(OLD.replace("head", `head\n${PREV}\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: a question on its own line after a bullet is still a new prompt: MAJOR", () => {
+    const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the trust folder notice${pad(4)}Do you want to share this folder with everyone?${pad(4)}`));
+    expect([r.verdict, /Do you want to share this folder with everyone/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("M-4125: a usage-limit question that is no bullet is still a new prompt: MAJOR", () => {
+    expect(pair(OLD.replace("head", `head${pad(4)}Usage limit reached, do you want to wait for it to reset?${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
+  });
+  it("M-4125: the real 2.1.335 excerpt (backslash-n bullets in the bundled notes) is a release note: NONE", () => {
+    const real = "\\n- [VSCode] Fixed the Learn Claude Code checklist asking people in Auto mode to switch to Edit automatically, and renamed that step\\n- [VSCode] Fixed the usage limit banner in the new look still saying the limit was hit after it had reset, and added a note to its warning when usage credits are on\\n- [VSCode] Improved how failures show in the new look: failed slash commands";
+    expect(pair(OLD.replace("head", `head${real}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: the same bullet in UTF-16 text (after a real newline) is a note too: NONE", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${PREV}\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4125: a question on its own UTF-16 line after a bullet is still a new prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from("\n- [VSCode] Fixed the trust folder notice\nDo you want to share this folder with everyone?", "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
+    expect([r.verdict, /Do you want to share this folder with everyone/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  // P2 (Prism): the bullet must start a line, and a release note needs a bullet line before it. Runtime text is a prompt.
+  const INLINE = "Run summary - [Terminal] Fixed a problem. Do you want to trust this workspace?";
+  const LONE = "- [Terminal] Fixed a problem. Do you want to trust this workspace?";
+  it("P2: the bullet shape inside a runtime line (not at its start) is a prompt: MAJOR", () => {
+    const r = pair(OLD.replace("head", `head\\n${PREV}\\n${INLINE}${pad(4)}`));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("P2: the same inline runtime text in UTF-16 is a prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${PREV}\n${INLINE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("P2: a bullet line with no release-note context before it is a prompt: MAJOR", () => {
+    expect(pair(OLD.replace("head", `head\\n${LONE}${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
+  });
+  it("P2: the same lone bullet in UTF-16 is a prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${LONE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: MAJOR");
+  });
+  // P3 (Prism): one window in both encodings, 400 characters. This note is 264 characters but over 400 UTF-8 bytes:
+  // both encodings must read it the same way.
+  const CJK = "私".repeat(100);
+  const WIDE_PREV = `- [VSCode] Fixed ${CJK} the trust folder notice`;
+  const WIDE_NOTE = `- [VSCode] Fixed ${CJK} the usage limit banner in the new look, and added a note when usage credits are on`;
+  it("P3: a release note of 264 characters (over 400 UTF-8 bytes) is a note in UTF-8: NONE", () => {
+    expect(pair(OLD.replace("head", `head\\n${WIDE_PREV}\\n${WIDE_NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("P3: the same release note in UTF-16 is a note too: NONE", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${WIDE_PREV}\n${WIDE_NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
+  });
+  // Prism (4a04803dd): NUL and other controls are no line ending. A release note, a NUL and a separate runtime bullet are
+  // not one context, so the runtime sentence is a prompt. A CRLF is one line ending. A quote in the line above is no context.
+  it("NUL-separated control: a release note, NUL, then a separate runtime bullet is a prompt: MAJOR (UTF-8)", () => {
+    const r = pair(OLD.replace("head", `head\\n${PREV}\\n${NOTE}${pad(1)}${LONE}${pad(4)}`));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("NUL-separated control in UTF-16: the same runtime bullet is a prompt: MAJOR", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\n${PREV}\n${NOTE}\0${LONE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    const r = run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d));
+    expect([r.verdict, /Do you want to trust this workspace/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("CRLF is one line ending: a note after a CRLF pair is a note: NONE (UTF-8)", () => {
+    expect(pair(OLD.replace("head", `head\r\n${PREV}\r\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("CRLF is one line ending in UTF-16 too: NONE", () => {
+    const d = scratch();
+    writeFileSync(join(d, "old.bin"), OLD);
+    writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\r\n${PREV}\r\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
+    expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
+  });
+  it("a line above with a quote is no complete bullet line, so no release-note context: MAJOR", () => {
+    expect(pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
   });
   it("a new prompt-like string far from every known literal: MINOR", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);

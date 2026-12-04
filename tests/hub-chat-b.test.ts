@@ -279,4 +279,116 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     const fresh = await rig.signIn("alex");          // a session of its own: the room's reads are paced per session
     expect((await rig.call(fresh, "GET", `/hub/v1/rooms/${R1}/messages?after=0`)).status).toBe(403);
   });
+  it("removes only the asker's closed chat from both lists and shows it again on a fresh grant", async () => {
+    rig.addPerson("returning-reader", "Returning Reader");
+    const reader = await rig.signIn("returning-reader"), owner = await rig.signIn("olivia");
+    const grant = async () => (await rig.call(owner, "POST", "/hub/v1/grants", {
+      exposureId, exposureRevision: 1, days: 7, login: "returning-reader",
+    })).json.grant;
+    const first = await grant();
+    const room = (await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id;
+    const hide = (who: typeof reader, grantId: string) => rig.call(who, "PATCH", `/hub/v1/rooms/${room}`, { hideChatGrant: grantId });
+    expect((await hide(reader, first.id)).status).toBe(200);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toEqual([]);
+    const asked = await rig.call(reader, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Keep this question", idempotencyKey: randomUUID() });
+    expect(asked.status).toBe(200);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    await hide(reader, first.id);
+    const messageId = asked.json.receipt.messageId, answerId = randomUUID(), text = "Here is the reply.";
+    const lease = await rig.http.receive(rig.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer", answer: { answerId, contentDigest: sha(text) } }, link), link);
+    await rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest: sha(text), releaseLease: lease.payload.lease }, link), link);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    await hide(reader, first.id);
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id).toBe(room);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
+    const revoke = (id: string) => rig.call(owner, "DELETE", `/hub/v1/grants/${id}?revision=1`);
+    expect((await revoke(first.id)).status).toBe(200);
+    expect((await hide(owner, first.id)).status).toBe(404);
+    expect((await hide(reader, first.id)).status).toBe(200);
+    expect((await hide(reader, first.id)).status).toBe(200);
+    for (const path of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
+      expect((await rig.call(reader, "GET", path)).json).toMatchObject({ rooms: [], hasRemovedChat: true });
+    }
+    expect(rig.db.prepare("SELECT room_id FROM hub_messages WHERE id=?").get(asked.json.id)).toEqual({ room_id: room });
+    const next = await grant();
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room, state: "active" }]);
+    expect((await revoke(next.id)).status).toBe(200);
+    expect((await hide(reader, first.id)).status).toBe(409);
+    expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room, state: "closed" }]);
+  });
+  it("reopens the same direct chat on a fresh person grant and keeps old question authority retired", async () => {
+    rig.addPerson("returning", "Returning member");
+    await rig.signIn("returning");
+    const owner = await rig.signIn("olivia");
+    const allow = async (login: string) => (await rig.call(owner, "POST", "/hub/v1/grants", {
+      exposureId, exposureRevision: 1, days: 7, login,
+    })).json.grant;
+    const original = await allow("returning");
+    const originalReader = await rig.signIn("returning");
+    const chat = (await rig.call(originalReader, "POST", "/hub/v1/rooms", { exposureId, grantId: original.id })).json.room.id;
+    const key = randomUUID();
+    expect((await rig.call(originalReader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: key, text: "Unanswered question" })).status).toBe(200);
+    expect((await rig.call(owner, "DELETE", `/hub/v1/grants/${original.id}?revision=1`)).status).toBe(200);
+    const oldGrant = original.id;
+    const oldQuestion = rig.db.prepare("SELECT id, idempotency_key FROM hub_messages WHERE room_id=? AND idempotency_key=?").get(chat, key);
+    await allow("ben");
+    expect(rig.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(chat).state).toBe("closed");
+    const fresh = await allow("returning");
+    const reader = await rig.signIn("returning");
+    const rooms = (await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms;
+    expect(rooms[0].waiting).toBe(false);
+    const history = (await rig.call(reader, "GET", `/hub/v1/rooms/${chat}/messages?after=0`)).json;
+    expect(history.entries.find((e:any)=>e.messageId===oldQuestion.id).receipt).toMatchObject({stage:"cancelled",reasonCode:"access-ended"});
+    expect(history.messages.at(-1).system.kind).toBe("direct-reopened");
+    expect(rooms.map((r: any) => [r.id, r.state])).toEqual([[chat, "active"]]);
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: fresh.id })).json.room.id).toBe(chat);
+    expect(rig.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(chat)).toEqual({n:1});
+    expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: oldGrant })).status).not.toBe(200);
+    expect((await rig.call(reader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: oldQuestion.idempotency_key, text: "Unanswered question" })).status).toBe(409);
+    expect((await rig.call(reader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: randomUUID(), text: "Again?" })).status).toBe(200);
+    expect(rig.db.prepare("SELECT grant_id FROM hub_messages WHERE id=?").get(oldQuestion.id).grant_id).toBe(oldGrant);
+    // A historical withdrawal stays on its message. Revoking only the new grant is a different closure.
+    rig.db.prepare("UPDATE hub_messages SET reason_code='owner-stopped-sharing' WHERE id=?").run(oldQuestion.id);
+    await rig.call(owner, "DELETE", `/hub/v1/grants/${fresh.id}?revision=1`);
+    const closed = (await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms.find((r: any) => r.id === chat);
+    expect(closed.state).toBe("closed");
+    expect(closed.closureReason).toBeUndefined();
+    await allow("returning");
+    expect(rig.db.prepare("SELECT COUNT(*) n FROM hub_direct_reopens WHERE room_id=?").get(chat)).toEqual({n:2});
+    expect(rig.db.prepare("SELECT reason_code FROM hub_messages WHERE id=?").get(oldQuestion.id).reason_code).toBe("owner-stopped-sharing");
+  });
+  it("folds a pre-upgrade closed chat behind the open chat for the same asker and exposure without changing stored history", async () => {
+    const owner = await rig.signIn("olivia"), reader = await rig.signIn("alex");
+    const current = (await rig.call(owner,"POST","/hub/v1/grants",{exposureId,exposureRevision:1,login:"alex",days:7})).json.grant;
+    const open = (await rig.call(reader,"POST","/hub/v1/rooms",{exposureId,grantId:current.id})).json.room.id;
+    // Seed the persisted shape from pre-upgrade releases: 100 later closed rooms on this
+    // exposure and a separate older closed chat that must still make the first page.
+    const otherExposure = randomUUID(), oldRoom = randomUUID();
+    const clone = (table:string, id:string, original:string, overrides:Record<string,unknown>) => {
+      const row = {...rig.db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(original),...overrides,id};
+      rig.db.prepare(`INSERT INTO ${table}(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(k=>"@"+k).join(",")})`).run(row);
+    };
+    clone("hub_exposures",otherExposure,exposureId,{});
+    for(let i=0;i<=100;i++){
+      const exposure=i===100?otherExposure:exposureId, grant=randomUUID();
+      clone("hub_grants",grant,current.id,{exposure_id:exposure,state:"revoked"});
+      clone("hub_rooms",i===100?oldRoom:randomUUID(),open,{state:"closed",grant_id:grant,exposure_id:exposure,created_at:200-i});
+    }
+    for (const path of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
+      expect((await rig.call(reader, "GET", path)).json.rooms.map((r: any) => r.id)).toEqual([open,oldRoom]);
+    }
+    expect(rig.db.prepare("SELECT COUNT(*) n FROM hub_rooms WHERE exposure_id=? AND state='closed'").get(exposureId).n).toBeGreaterThanOrEqual(100);
+  });
+});
+it("M-3639: raw standalone entry maps to one agent message without an invented user question",()=>{
+ const messages=S.hubEntryToMessages({ownPost:true,messageId:"direct-post",sequence:2,answer:"An update",receipt:{stage:"answered",at:1}}, {id:"room",exposureName:"Demo agent"},{me:"Demo reader"});
+ expect(messages).toEqual([{boot:"hub",id:5,role:"agent",sender:"Demo agent",ts:"1970-01-01T00:00:00.001Z",text:"An update"}]);
+});
+
+it("M3938 delivered is text and no-reply is a neutral line, without a spinner or error tick",()=>{
+ const room={exposureName:"Notes"},progress=(name:string)=>`${name} will see this when it finishes its current work`;
+ const delivered=S.hubEntryToMessages({messageId:"question",sequence:1,question:"Q",receipt:{stage:"delivered",at:1}},room,{progress});
+ expect(delivered[0]).not.toHaveProperty("delivery");expect(delivered[1]).toMatchObject({role:"status",bare:true,text:progress("Notes")});
+ const ended=S.hubEntryToMessages({messageId:"question",sequence:1,question:"Q",receipt:{stage:"failed",at:1,reasonCode:"finished-without-answer"}},room,{reason:(_code:string,_stage:string,name:string)=>`${name} finished without replying to this. You can ask again.`});
+ expect(ended[0]).not.toHaveProperty("delivery");expect(ended[1]).toMatchObject({role:"status",bare:true,text:"Notes finished without replying to this. You can ask again."});expect(ended[1]).not.toHaveProperty("action");
 });

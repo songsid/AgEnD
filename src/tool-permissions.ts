@@ -39,7 +39,7 @@ const WORKER: readonly string[] = [
   // target that already exists — it is `send_to_instance` with a correlation
   // id, and a month of real traffic showed 572 of its 574 calls coming from
   // instances this would otherwise have silenced.
-  "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_members", "hub_people_search",
+  "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
   "send_to_instance", "report_result", "request_information", "broadcast", "delegate_task", "delivery_status",
   // Knowing where it is and who is next to it. All read-only.
   "list_instances", "describe_instance", "list_teams", "list_models",
@@ -84,6 +84,8 @@ const ORCHESTRATION: readonly string[] = [
   "deploy_template", "teardown_deployment",
   "create_team", "delete_team", "update_team",
   "update_fleet_defaults", "update_instance_config",
+  // M-3694 (S-265): asks only; a fleet admin's Confirm in General makes the update.
+  "propose_update",
   // #2598 B2: asks only; a fleet admin's Confirm in General makes the move.
   "migrate_kiro_instance",
   "reconcile_kiro_instance",
@@ -94,6 +96,14 @@ const ORCHESTRATION: readonly string[] = [
 ];
 
 const ALL_TOOLS = TOOLS.map(t => t.name);
+
+/**
+ * M-4114: what a shared agent needs to answer a Hub question, in every tool set. A Hub question arrives as a turn of its
+ * own and is answered with `report_result` to `agend-hub` (hub-reply-route.ts); an agent without it can be shared but can
+ * never answer. It is no new reach: every profile already has `send_to_instance`, and during a Hub answer turn
+ * request-context-policy keeps both to `agend-hub`. A tool the Hub answer comes to need goes here, and every profile gets it.
+ */
+export const HUB_ANSWER_TOOLS: readonly string[] = ["report_result"];
 
 /**
  * Three tiers plus the three that already existed.
@@ -112,8 +122,8 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "list_teams", "list_instances", "describe_instance", "get_fleet_status", "get_usage", "get_effort", "list_models", "get_cache_report", "get_usage_report",
     "get_instance_logs", "get_fleet_config", "validate_config", "list_deployments",
     // Read-only runtime status, plus General-only requests that require a separate human confirmation.
-    "kiro_engine_status", "propose_contact_change",
-    "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_members", "hub_people_search",
+    "kiro_engine_status", "propose_contact_change", "contact_state",
+    "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
     "send_to_instance", "delegate_task", "request_information", "report_result", "broadcast", "delivery_status",
     ...ORCHESTRATION,
     "task", "list_decisions", "post_decision",
@@ -139,7 +149,7 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
   ],
   standard: [
     "reply", "react", "edit_message", "close_poll",
-    "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_members", "hub_people_search",
+    "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
     "send_to_instance", "broadcast", "list_instances", "describe_instance", "delivery_status",
     "list_decisions", "post_decision", "task", "set_display_name", "set_description", "list_emojis", "set_persona_emoji", "preview_emojis",
     "list_stickers", "preview_stickers",
@@ -150,12 +160,13 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "validate_config", "get_fleet_status", "get_usage", "get_effort", "get_instance_logs", "get_fleet_config", "kiro_engine_status", "get_cache_report", "get_usage_report",
     // Self-scheduling, same scope as worker (#895).
     "create_schedule", "list_schedules", "update_schedule", "delete_schedule",
+    ...HUB_ANSWER_TOOLS,
   ],
   // No schedules: keep `minimal` narrow while preserving the status lookup a
   // minimal sender needs to resolve an accepted operation safely. Persona emoji
   // is see-only here (v2.1.9): listing and previewing the server's emojis
   // change nothing; setting a stamp stays with the larger profiles.
-  minimal: ["reply", "send_to_instance", "delivery_status", "list_decisions", "download_attachment", "list_emojis", "preview_emojis", "list_stickers", "preview_stickers"],
+  minimal: ["reply", "send_to_instance", "delivery_status", "list_decisions", "download_attachment", "list_emojis", "preview_emojis", "list_stickers", "preview_stickers", ...HUB_ANSWER_TOOLS],
 };
 
 const PROFILE_SETS = Object.fromEntries(
@@ -225,6 +236,78 @@ export function resolveToolSetFromEnv(value: string | undefined): ToolSetName {
   if (!value) return "full";
   if (isToolSetName(value)) return value;
   return "worker";
+}
+
+/**
+ * One privilege order for every grant. Highest first.
+ * `full` and `general` sit above anything a non-General creator may write.
+ */
+export const TOOL_SET_RANK: readonly ToolSetName[] = [
+  "full", "general", "coordinator", "worker", "standard", "minimal",
+];
+
+export function toolSetRank(name: ToolSetName): number {
+  const rank = TOOL_SET_RANK.indexOf(name);
+  if (rank < 0) throw new Error(`unknown tool set ${name}`);
+  return rank;
+}
+
+/** Highest profile a non-General creator may write. `full` and `general` collapse to `coordinator`. */
+export function toolSetGrantCap(creator: ToolSetName): ToolSetName {
+  return toolSetRank(creator) <= toolSetRank("general") ? "coordinator" : creator;
+}
+
+/** True when `requested` is strictly more privileged than `cap`. The cap itself is allowed. */
+export function toolSetAboveCap(requested: ToolSetName, cap: ToolSetName): boolean {
+  return toolSetRank(requested) < toolSetRank(cap);
+}
+
+/**
+ * Profile a new instance runs under. An explicit recognized name wins. An
+ * omitted argument copies a recognized `defaults.tool_set`. Otherwise the
+ * unset default is `worker` (the same answer `resolveToolSet` gives).
+ */
+export function effectiveGrantedToolSet(explicit: unknown, defaultsToolSet: unknown): ToolSetName {
+  if (isToolSetName(explicit)) return explicit;
+  if (explicit === undefined && isToolSetName(defaultsToolSet)) return defaultsToolSet;
+  return "worker";
+}
+
+export function toolSetCapRefusal(caller: string, requested: ToolSetName, cap: ToolSetName): string {
+  return `tool_set "${requested}" is above ${caller}'s cap. The highest profile this agent can set is ${cap} (privilege boundary, #804/#814).`;
+}
+
+export const TOOL_SET_UNIDENTIFIED_REFUSAL =
+  "tool_set can only be changed by an identified agent up to that agent's own profile, or by an administrator via Settings or fleet.yaml (privilege boundary, #804/#814)";
+
+/**
+ * Grant check for a non-General creator. General keeps today's rights and gets
+ * null. A missing caller may create the plain `worker` default only: an
+ * explicit profile, or a fleet default above `worker`, is refused. An explicit
+ * name that is not a profile is refused and the cap is named, so a typo cannot
+ * fall through to a higher resolved profile.
+ */
+export function toolSetGrantRefusal(input: {
+  caller: string;
+  creator: ToolSetName | undefined;
+  explicit: unknown;
+  defaultsToolSet: unknown;
+  isGeneral: boolean;
+}): string | null {
+  if (input.isGeneral) return null;
+  const explicitSet = input.explicit !== undefined;
+  if (!input.caller) {
+    const requested = effectiveGrantedToolSet(explicitSet ? input.explicit : undefined, input.defaultsToolSet);
+    if (explicitSet || requested !== "worker") return TOOL_SET_UNIDENTIFIED_REFUSAL;
+    return null;
+  }
+  const cap = toolSetGrantCap(input.creator ?? "worker");
+  if (explicitSet && !isToolSetName(input.explicit)) {
+    return `tool_set "${String(input.explicit)}" is not a profile this agent can set. The highest profile this agent can set is ${cap} (privilege boundary, #804/#814).`;
+  }
+  const requested = effectiveGrantedToolSet(explicitSet ? input.explicit : undefined, input.defaultsToolSet);
+  if (toolSetAboveCap(requested, cap)) return toolSetCapRefusal(input.caller, requested, cap);
+  return null;
 }
 
 /**

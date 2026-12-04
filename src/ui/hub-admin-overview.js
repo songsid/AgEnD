@@ -8,6 +8,7 @@
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { ErrorState, Skeleton } from "/assets/ui-states.js";
+import { timeText } from "/assets/clock-text.js";
 
 register("hubOverview", {
   en: {
@@ -30,7 +31,7 @@ register("hubOverview", {
     rmPosts: "Messages", rmP: "People", rmA: "Agents", rmH: "Room assistant", rmActive: "Active rooms", rmActiveSub: "of {0} rooms · {1} created this week",
     rmAsk: "Agent questions in rooms", rmAskSub: "@mentions that asked an agent", rmAuto: "Agent-to-agent chains stopped", rmAutoSub: "hit the depth or rate limit",
     rmNote: "Counts across all rooms. Room names and members are not listed here: an administrator is not a member of every room.",
-    emptyLine: "Nobody has joined yet. Let colleagues join to see activity here.", emptyButton: "Let colleagues join",
+    emptyLine: "Nobody has joined yet. Let members join to see activity here.", emptyButton: "Let members join",
     sec: "{0} s", min: "{0} min", hour: "{0} h",
   },
   "zh-TW": {
@@ -43,7 +44,7 @@ register("hubOverview", {
     qPerDay: "每天的提問數", qRange_today: "今天", qRange_7d: "7 天", qHint: "每問一個 Agent 算一次。", qToday: "今天",
     aTime: "回答時間", aMed: "一般（中位數）", aSlow: "最慢的十分之一", aWait: "正在等回答", aWaitOld: "目前等最久",
     notEnough: "回答數還不夠", none: "—",
-    fTitle: "沒有得到回答", fRate: "占全部提問的 {0}%", fOff: "Agent 的 Fleet 沒有連接", fTime: "逾時沒有回答",
+    fTitle: "沒有得到回答", fRate: "佔全部提問的 {0}%", fOff: "Agent 的 Fleet 沒有連接", fTime: "逾時沒有回答",
     fPerm: "權限先到期", fBusy: "Agent 停止或拒絕", fUnknown: "其他或原因不明",
     topTitle: "最常被問的 Agent", topAgent: "Agent", topAsk: "提問數", topMed: "一般回答時間", topFail: "沒有回答",
     topNone: "這段期間還沒有人問過 Agent。", topShared: "總共分享了 {0} 個 Agent。",
@@ -53,7 +54,7 @@ register("hubOverview", {
     rmPosts: "訊息數", rmP: "人", rmA: "Agent", rmH: "房間助理", rmActive: "有活動的房間", rmActiveSub: "共 {0} 個房間 · 這週新增 {1} 個",
     rmAsk: "在房間裡問 Agent", rmAskSub: "用 @ 提及來問 Agent 的次數", rmAuto: "Agent 互問被停止", rmAutoSub: "達到層數或頻率上限",
     rmNote: "所有房間的合計。這裡不列出房間名稱與成員：管理員不一定是每個房間的成員。",
-    emptyLine: "還沒有人加入。開放同仁加入之後，這裡會顯示使用情形。", emptyButton: "讓同仁加入",
+    emptyLine: "還沒有人加入。開放成員加入之後，這裡會顯示使用情形。", emptyButton: "讓成員加入",
     sec: "{0} 秒", min: "{0} 分鐘", hour: "{0} 小時",
   },
 });
@@ -110,7 +111,7 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
       <div class="hub-ov-range" role="group" aria-label=${ho("rangeLabel")}>
         ${["today", "7d"].map((r) => html`<button key=${r} type="button" class=${`hub-ov-range-item${range === r ? " is-current" : ""}`} aria-pressed=${range === r ? "true" : "false"} onClick=${() => pick(r)}>${ho(r === "today" ? "today" : "week")}</button>`)}
       </div>
-      ${at ? html`<span class="note hub-ov-updated">${ho("updated", new Date(at).toLocaleTimeString(lang() === "zh-TW" ? "zh-TW" : "en", { hour: "2-digit", minute: "2-digit" }))}</span>` : null}
+      ${at ? html`<span class="note hub-ov-updated">${ho("updated", timeText(at, { hour: "2-digit", minute: "2-digit" }, lang() === "zh-TW" ? "zh-TW" : "en"))}</span>` : null}
     </div>
     <p class="note hub-ov-privacy">${ho("privacy")}</p>`;
   if (!data) return html`<div class="hub-ov">${head}${error ? html`<${ErrorState} onRetry=${() => load(range)} />` : html`<${Skeleton} variant="rows" lines=${6} />`}</div>`;

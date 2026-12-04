@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
-import { HUB_REPORT_TARGET } from "../src/hub-report-target.js";
+import { HUB_ANSWER_UNKNOWN, HUB_REPORT_TARGET } from "../src/hub-report-target.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,6 +44,37 @@ describe("beforeInput in the delivery facade", () => {
     expect(refused).toHaveBeenCalledTimes(1);
     expect(order).toEqual(["beforeInput", "send"]); // the refused one sent nothing
     fm.stormWindow.shutdown();
+  });
+
+  it("requires matching consent and an approval for this policy version, while preserving a legacy share", async () => {
+    const { fm } = manager();
+    try {
+      (fm as any).fleetConfig = { instances: { worker: { backend: "claude-code" } } };
+      const deliver = vi.spyOn(fm, "deliverToInstance").mockResolvedValue(true);
+      const consent = { exposureId: "share", consentId: "original" };
+      const input = { sharingConsent: consent, agent: "worker", correlationId: "hub-test", text: "Question",
+        stillCurrent: () => true, beforeInput: async () => true };
+      const policy = { level: 3, version: 3, text: "Ask first" };
+      for (const view of [null, { ...consent, legacy: false, policy: null },
+        { ...consent, consentId: "changed", policy }, { ...consent, policy }]) {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => view };
+        expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 2 })).toBe(false);
+      }
+      expect(deliver).not.toHaveBeenCalled();
+      expect(await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3 })).toBe(true);
+      const replaceDuringInput = vi.fn(async () => {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, policy: { ...policy, version: 4 } }) };
+        return true;
+      });
+      await (fm as any).deliverHubQuestion({ ...input, ownerDecisionVersion: 3, beforeInput: replaceDuringInput });
+      const options = deliver.mock.calls[1][2];
+      await expect(options!.beforeInput!()).resolves.toBe(false);
+      expect(replaceDuringInput).toHaveBeenCalledOnce();
+      (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...consent, legacy: true, policy: null }) };
+      expect(await (fm as any).deliverHubQuestion(input)).toBe(true);
+      expect(deliver.mock.calls[2][1].content).toBe(input.text);
+      expect(deliver.mock.calls[2][1].meta).not.toHaveProperty("hub_sharing_policy");
+    } finally { fm.stormWindow.shutdown(); }
   });
 
   it("#3147 review: during an IPC reconnect wait no lease is taken; the hook runs once the client is connected", async () => {
@@ -117,6 +148,25 @@ describe("beforeInput in the delivery facade", () => {
     await expect((fm as any).deliverHubQuestion({ agent: "win", correlationId: "hub-2", text: "Q", beforeInput, stillCurrent })).resolves.toBe(false);
     expect(deliver).toHaveBeenCalledTimes(1);
     fm.stormWindow.shutdown();
+  });
+
+  it("snapshots the local sharing policy separately for each Hub question", async () => {
+    const { fm } = manager();
+    try {
+      (fm as any).fleetConfig = { instances: { worker: { backend: "claude-code" } } };
+      const deliver = vi.spyOn(fm, "deliverToInstance").mockResolvedValue(true);
+      const sharingConsent = { exposureId: "exposure", consentId: "local-consent" };
+      const input = { sharingConsent, agent: "worker", text: "Question", stillCurrent: () => true, beforeInput: async () => true };
+      for (const [version, text] of [[1, "只談進度。"], [2, "Share the release date."]] as const) {
+        (fm as any).hubMemberExposureApi = { sharingPolicy: () => ({ ...sharingConsent, legacy: false, policy: { level: 2, version, text } }) };
+        await (fm as any).deliverHubQuestion({ ...input, correlationId: "hub-" + version });
+      }
+      expect(deliver.mock.calls.map(call => call[1].content)).toEqual([
+        "[Sharing policy · level 2 · v1]\n只談進度。\n[End sharing policy]\n\nQuestion",
+        "[Sharing policy · level 2 · v2]\nShare the release date.\n[End sharing policy]\n\nQuestion",
+      ]);
+      expect(deliver.mock.calls[1][1].meta).toMatchObject({hub_sharing_policy: "answer-only"});
+    } finally { fm.stormWindow.shutdown(); }
   });
 
   it("#3147 review: the lifecycle token is durable across restarts and never revives after replacement or A→B→A", () => {
@@ -301,9 +351,9 @@ describe("report_result to the Hub", () => {
     expect(await call(ctx, { target_instance: HUB_REPORT_TARGET, correlation_id: "hub-live", summary: "The answer", artifacts: "a.txt" }))
       .toEqual({ result: { sent: true, target: HUB_REPORT_TARGET, correlation_id: "hub-live", message: "Delivered to the Hub asker." }, error: undefined });
     expect(hubReport).toHaveBeenLastCalledWith({ correlationId: "hub-live", caller: "rep", text: "The answer\n\nArtifacts: a.txt", callerCurrent: expect.any(Function) });
-    // Not claimed (another caller, an unknown id): the ordinary refusal.
-    expect((await call(ctx, { target_instance: HUB_REPORT_TARGET, correlation_id: "hub-live", summary: "x" }, { instanceName: "other" })).error).toMatch(/not found/);
-    expect((await call(ctx, { target_instance: HUB_REPORT_TARGET, correlation_id: "hub-gone", summary: "x" })).error).toMatch(/not found/);
+    // Not claimed (another caller, an unknown id): refused with the reason, never "not found" (M-3637).
+    expect((await call(ctx, { target_instance: HUB_REPORT_TARGET, correlation_id: "hub-live", summary: "x" }, { instanceName: "other" })).error).toBe(HUB_ANSWER_UNKNOWN);
+    expect((await call(ctx, { target_instance: HUB_REPORT_TARGET, correlation_id: "hub-gone", summary: "x" })).error).toBe(HUB_ANSWER_UNKNOWN);
     // No correlation id, an external MCP session sending as the agent, or another target: never asked.
     hubReport.mockClear();
     expect((await call(ctx, { target_instance: HUB_REPORT_TARGET, summary: "x" })).error).toMatch(/not found/);
@@ -334,24 +384,39 @@ describe("report_result to the Hub", () => {
 
 
 describe("Hub contact window at the Fleet handoff", () => {
-  it("activates at input, persists across Fleet replacement, and only a successful matching report closes it", async () => {
+  it("activates at the daemon's write (M-3660: not while the question waits), persists across Fleet replacement, and a successful matching report closes it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-contact-fleet-"));
     const fm = new FleetManager(dir), restored = new FleetManager(dir);
     try {
       (fm as any).fleetConfig = { instances: { worker: {} } };
       let hook: (() => Promise<boolean>) | undefined;
+      let beforeWrite: (() => Promise<() => boolean>) | undefined;
+      (fm.daemons as Map<string, unknown>).set("worker", {
+        registerHubContactAdmission: (_id: string, _body: string, admit: () => Promise<() => boolean>) => { beforeWrite = admit; },
+        releaseHubContactAdmission() {},
+      });
       vi.spyOn(fm, "deliverToInstance").mockImplementation(async (_name, _payload, options) => { hook = options?.beforeInput; return true; });
-      await (fm as any).deliverHubQuestion({ agent: "worker", correlationId: "hub-first", text: "Q", stillCurrent: () => true, beforeInput: async () => true });
+      await (fm as any).deliverHubQuestion({ agent: "worker", correlationId: "hub-first", text: "Q", stillCurrent: () => true, inputCurrent: () => true, beforeInput: async () => true });
       expect(fm.hubContactRestricted("worker")).toBe(false); // queued/waiting delivery is not input
       expect(await hook!()).toBe(true);
+      expect(fm.hubContactRestricted("worker")).toBe(false); // M-3660: handed to the daemon, still waiting for the idle pane
+      expect((await beforeWrite!())()).toBe(true);
+      (fm as any).hubQuestionInput("worker", "hub-first");    // the daemon's hub_question_input, just before its write
       expect(restored.hubContactRestricted("worker")).toBe(true);
       (fm as any).hubReports = () => Promise.resolve({ ok: false });
       await fm.hubReport({ caller: "worker", correlationId: "hub-first", text: "invalid", callerCurrent: () => true });
       expect(fm.hubContactRestricted("worker")).toBe(true);
       (fm as any).hubReports = () => Promise.resolve({ ok: true });
       await fm.hubReport({ caller: "worker", correlationId: "hub-first", text: "answer", callerCurrent: () => true });
+      expect(fm.hubContactRestricted("worker")).toBe(true);   // M-3660: inside its own running turn the answer lifts nothing
+      (fm as any).hubQuestionTurnEnded("worker", "hub-first");
+      await (fm as any).contactWindows().drain();
       expect(fm.hubContactRestricted("worker")).toBe(false);
-    } finally { fm.stormWindow.shutdown(); restored.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); }
+      (fm as any).hubAnswerTurns.set("worker", null); await (fm as any).contactWindows().begin("worker", "hub-late");   // a window outside any turn (the daemon said none runs)
+      await fm.hubReport({ caller: "worker", correlationId: "hub-late", text: "answer", callerCurrent: () => true });
+      await (fm as any).contactWindows().drain();
+      expect(fm.hubContactRestricted("worker")).toBe(false);  // …a successful matching report still closes it
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); restored.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); }
   });
   it("does not open a window for a declined input or an opted-out share", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-contact-fleet-")), fm = new FleetManager(dir);
@@ -361,7 +426,22 @@ describe("Hub contact window at the Fleet handoff", () => {
       for (const [before, limit] of [[false, true], [true, false]]) {
         await (fm as any).deliverHubQuestion({ agent: "worker", correlationId: "hub-first", text: "Q", contactLimit: limit, stillCurrent: () => true, beforeInput: async () => before });
         expect(fm.hubContactRestricted("worker")).toBe(false);
+        if (!limit) { (fm as any).hubQuestionInput("worker", "hub-first", false); expect(fm.hubContactRestricted("worker")).toBe(false); } // opted out (meta): the write opens nothing
       }
     } finally { fm.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); }
   });
+});
+
+describe("S-230 accepted Hub input admission",()=>{
+ it("the actual Fleet facade waits for its owned turn before spending begin, and sends the server input key",async()=>{
+  const home=mkdtempSync(join(tmpdir(),"hub-input-admission-")),fm:any=new FleetManager(home);
+  try{
+   fm.fleetConfig={instances:{worker:{working_directory:home,backend:"claude-code"}}};fm.requestContextPolicy={installedMode:()=>"active"};
+   const order:string[]=[],capture=vi.fn(()=>({inputId:"hub-input:00000000-0000-4000-8000-000000000001",waitBeforeInput:async()=>{order.push("owned turn clear");return true;}}));fm.requestContextHubAdmission=capture;
+   vi.spyOn(fm,"deliverToInstance").mockImplementation(async(_name:any,payload:any,options:any)=>{expect(payload.request_context_input_id).toBe("hub-input:00000000-0000-4000-8000-000000000001");const ready=await options.beforeInput();if(ready)order.push("send");return ready;});
+   const input={agent:"worker",correlationId:"hub-fixture",text:"Q",contactLimit:false,stillCurrent:()=>true,beforeInput:async()=>{order.push("begin");return true;}};
+   await expect(fm.deliverHubQuestion(input)).resolves.toBe(true);expect(capture).toHaveBeenCalledWith(input);expect(order).toEqual(["owned turn clear","begin","send"]);
+   fm.requestContextHubAdmission=undefined;await expect(fm.deliverHubQuestion(input)).rejects.toThrow(/admission is unavailable/);
+  }finally{fm.stormWindow.shutdown();rmSync(home,{recursive:true,force:true});}
+ });
 });

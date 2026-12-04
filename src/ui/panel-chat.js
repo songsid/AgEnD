@@ -1,6 +1,7 @@
 import { focusComposerStrip } from "/assets/composer-focus.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
+import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
 // mode only. boot() runs once per page (the chat store must hear the stream from the first frame); <ChatPanel> mounts
@@ -32,7 +33,7 @@ import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { recordEdit } from "/assets/text-undo.js";
 import { toast } from "/assets/ui-toast.js";
-import { openUpdateDialog } from "/assets/app-update.js";
+import { openUpdateCard } from "/assets/app-update.js";
 // cc3ce4fe: registered here, not in the shared chat strings, so a newer panel never shows a bare key on an older page.
 register("nativecli", {
   en: { unverified:"Not yet verified", unverifiedHint:"{0} {1}: AgEnD has not tested this version in Windows panes yet. It still runs; any screen AgEnD does not recognise stops and waits for you in Needs you." },
@@ -107,7 +108,7 @@ register("chatPhone", {
   en: { goTo: "Go to", thisChat: "This chat", verifiedUntil: "Verified · speaks as you until {0}", needsToast: "{0} needs you", ctxHide: "Hide this for now" },
   "zh-TW": { goTo: "前往", thisChat: "這個對話", verifiedUntil: "已驗證 · 以你的身分發言到 {0}", needsToast: "{0} 正在等你回應", ctxHide: "這次先不提醒" },
 });
-const untilClock = (ms) => { try { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+const untilClock = (ms) => { try { return timeText(ms, { hour: "2-digit", minute: "2-digit" }, []); } catch { return ""; } };
 /** A Needs-you item's identity: its nonce, else its id, else what it says. */
 const needKey = (item) => String(item?.nonce || item?.id || JSON.stringify(item || null));
 /**
@@ -244,6 +245,8 @@ export function linkWorkBarCss(doc = typeof document !== "undefined" ? document 
 linkWorkBarCss();
 
 import { activityDrawCtx, activityInfo, activityInfoStore, activityOffered, activityPrefs, composeActivity, mountActivity, observeActivity, setActivityOn, setActivityThinking } from "./chat-activity.js";
+import { timeText } from "/assets/clock-text.js";
+import { usageCreditsActions, usageCreditsTitle, usageCreditsDetail, kindClass, showRawLabel } from "./usage-credits-card.js";
 /** The composer's textarea (#2342: text put back into it is a step Ctrl+Z goes back from). */
 const composers = new Map(); // agent → current mounted refs, never a retained thread's stale closure
 const composerField = (name) => composers.get(name)?.input.current || null;
@@ -836,6 +839,11 @@ function follow(name, thread) {
     const sub = appStore.get().streamOn;
     if (typeof sub === "function") {
       let timer = null;
+      const offPoll = sub("poll-applied", () => {
+        if (taskRefIndex.refreshMessages) taskRefIndex.refreshMessages(store.state.msgs[name]);
+        else taskRefIndex.refresh(); // A retained release index only has the board-wide refresh.
+      });
+      if (typeof offPoll === "function") offs.push(offPoll);
       const off = sub("tasks", () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { timer = null; taskRefIndex.refresh(); }, 400); });
       offs.push(() => { if (timer) clearTimeout(timer); if (typeof off === "function") off(); });
     }
@@ -1058,20 +1066,32 @@ function CommandReport({ report, command }) {
     wasExpanded.current = expanded;
   }, [expanded]);
   const query = filter.trim().toLocaleLowerCase();
-  const rows = command === "status" && query
+  // M-3943: the status report's columns sort and filter like a spreadsheet's (report-columns.js), kept per browser.
+  const status = command === "status";
+  const [columns, setColumnsState] = useState(() => status ? loadColumns(command, report.columns.length) : NO_COLUMNS);
+  const setColumns = (next) => { setColumnsState(next); saveColumns(command, report.columns.length, next); };
+  const arranged = status && columnsActive(report.rows, columns);
+  const matched = status && query
     ? report.rows.filter(row => row.some(value => value.toLocaleLowerCase().includes(query))) : report.rows;
+  const rows = status ? applyColumns(matched, columns) : matched;
+  const narrowed = !!query || rows.length !== report.rows.length;
+  const colMenu = (label, i, triggerClass) => html`<${ColumnMenu} label=${label} col=${i} rows=${report.rows} state=${columns} onChange=${setColumns} triggerClass=${triggerClass} />`;
+  const ariaSort = (i) => columns.sort?.col === i ? (columns.sort.dir === "asc" ? "ascending" : "descending") : undefined;
   const view = html`<section class=${`cmd-report cmd-report-${command}${expanded ? " cmd-report-expanded" : ""}`} aria-label=${report.title}>
     ${expanded ? null : html`<h3>${report.title}</h3>`}
     <div class="cmd-report-tools">
-      ${command === "status" ? html`<label class="field"><span class="sr-only">${t("chat.cmdReportFilter")}</span>
+      ${status ? html`<label class="field"><span class="sr-only">${t("chat.cmdReportFilter")}</span>
         <input type="search" aria-label=${t("chat.cmdReportFilter")} placeholder=${t("chat.cmdReportFilter")}
           value=${filter} onInput=${e => setFilter(e.target.value)} /></label>` : null}
+      ${arranged ? html`<${ClearColumns} onClear=${() => setColumns(NO_COLUMNS)} />` : null}
       ${expanded ? null : html`<button type="button" class="btn btn-sm btn-ghost" ref=${trigger} data-report-expand onClick=${() => setExpanded(true)}>${t("chat.cmdReportOpen")}</button>`}
     </div>
-    ${command === "status" ? html`<p class="note cmd-report-count">${query ? t("chat.cmdReportMatches", rows.length, report.rows.length) : t("chat.cmdReportCount", report.rows.length)}${report.notes[0] ? " · " + report.notes[0] : ""}</p>` : null}
+    ${status ? html`<div class="report-col-bar" role="group" aria-label=${columnsLabel()}>${report.columns.map((label, i) => colMenu(label, i, "btn btn-sm btn-ghost report-col-chip"))}</div>` : null}
+    ${status ? html`<p class="note cmd-report-count">${narrowed ? t("chat.cmdReportMatches", rows.length, report.rows.length) : t("chat.cmdReportCount", report.rows.length)}${report.notes[0] ? " · " + report.notes[0] : ""}</p>` : null}
     <div class="cmd-report-body" tabIndex="0" aria-label=${report.title}>
-      ${rows.length ? html`<table class=${command === "status" ? "us-table" : "cmd-metrics"}><thead><tr>${report.columns.map(label => html`<th scope="col">${label}</th>`)}</tr></thead>
-        <tbody>${rows.map(row => html`<tr>${row.map((value, i) => html`<td data-label=${report.columns[i]}>${value}</td>`)}</tr>`)}</tbody></table>` : query ? html`<p class="note">${t("chat.cmdReportEmpty")}</p>` : null}
+      ${rows.length ? html`<table class=${status ? "us-table" : "cmd-metrics"}><thead><tr>${report.columns.map((label, i) => status
+          ? html`<th scope="col" aria-sort=${ariaSort(i)}>${colMenu(label, i)}</th>` : html`<th scope="col">${label}</th>`)}</tr></thead>
+        <tbody>${rows.map(row => html`<tr>${row.map((value, i) => html`<td data-label=${report.columns[i]}>${value}</td>`)}</tr>`)}</tbody></table>` : narrowed ? html`<p class="note">${t("chat.cmdReportEmpty")}</p>` : null}
       ${(command === "status" ? report.notes.slice(1) : report.notes).map(note => html`<p class="note">${note}</p>`)}
     </div>
   </section>`;
@@ -1279,11 +1299,23 @@ function QuickActions({ name, inst, lease }) {
 function Prompts({ name }) {
   const list = store.promptsFor(name);
   if (!list.length) return null;
-  return html`<div data-trust="permission" class="prompts" aria-live="polite">${list.map(p => html`<div key=${p.nonce} class=${`prompt${p.resolved ? " done" : ""}`} role="group" aria-label=${p.text}>
+  return html`<div data-trust="permission" class="prompts" aria-live="polite">${list.map(p => p.view && p.view.kind === "usage-credits" && !p.resolved ? html`<${UsageCreditsPrompt} key=${p.nonce} p=${p} />` : html`<div key=${p.nonce} class=${`prompt${p.resolved ? " done" : ""}`} role="group" aria-label=${p.text}>
     <div class="txt">${p.resolved ? (p.outcome || t("chat.promptGone")) : textLinkSegments(p.text, p.links).map(sg => sg.href ? html`<a data-trust="link" class="st-link" href=${sg.href}>${sg.text}</a>` : sg.text)}</div>
-    ${p.resolved ? null : html`<div class="acts">${p.actions.filter(a => !a.input).map(a => html`<button key=${a.id} type="button" class="btn" disabled=${!!p.busy} onClick=${() => store.answerPrompt(p, a.id)}>${a.label}</button>`)}
+    ${p.resolved ? null : html`<div class="acts">${p.actions.filter(a => !a.input).map(a => html`<button key=${a.id} type="button" class="btn" disabled=${!!p.busy} onClick=${() => store.answerPrompt(p, a.id)}>${a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`)}
       ${p.busy && !p.confirming ? html`<span class="wait">${t("chat.promptAnswering")}</span>` : null}</div>`}
     ${p.resolved ? null : p.actions.filter(a => a.input).map(a => html`<${PromptText} key=${a.id} p=${p} action=${a} />`)}</div>`)}</div>`;
+}
+
+/** M-3757: Claude's usage-credits prompt, as in Needs you: the question naming the agent, one sentence on the bill, Claude's own words folded, its choices. */
+function UsageCreditsPrompt({ p }) {
+  const title = usageCreditsTitle(p.view);
+  return html`<div class="prompt prompt-usage-credits" role="group" aria-label=${title}>
+    <div class="txt"><strong>${title}</strong></div>
+    <div class="txt prompt-detail">${usageCreditsDetail(p.view)}</div>
+    <details class="n-raw"><summary>${showRawLabel()}</summary><pre class="n-raw-text">${p.view.raw || p.text}</pre></details>
+    <div class="acts">${usageCreditsActions(p.view, p.actions).filter(a => !a.input).map(a => html`<button key=${a.id} type="button" class=${`btn btn-sm${kindClass(a.kind)}`} disabled=${!!p.busy} onClick=${() => store.answerPrompt(p, a.id)}>${a.label}</button>`)}
+      ${p.busy && !p.confirming ? html`<span class="wait">${t("chat.promptAnswering")}</span>` : null}</div>
+  </div>`;
 }
 
 /** #2675: a prompt's typed answer (a kiro question card's "answer in words"): a box and its send button. */
@@ -1390,7 +1422,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
-  // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest) and it opens the app's Update dialog.
+  // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
   const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
   const pick = palette && palette.length ? palette[Math.min(sel, palette.length - 1)] : null;
   useEffect(() => { if (focused && input.current) input.current.focus(); }, [name]);
@@ -1400,7 +1432,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // number in, Esc closes the list, the arrow keys choose. The caret is read from the box as the page draws (a key that only
   // moves it redraws: the box's keyup and click, below). Not for a guest (no board), a command line, or an IME still composing.
   const [refSel, setRefSel] = useState(0);
-  const [refItems, setRefItems] = useState([]);
+  const [refResult, setRefResult] = useState(null);
   const [refClosed, setRefClosed] = useState(null);    // the draft the list was closed on (Esc); it opens again on change
   const refCaret = useRef(null);                       // where the caret goes once a chosen number is in the box
   const box = input.current;
@@ -1408,12 +1440,13 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const caret = refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === "number" ? box.selectionStart : value.length;
   const refAt = taskRefIndex && !guest && !bindings.composing ? taskRefAt(value, caret) : null;
   const refKey = refAt ? `${refAt.start}:${refAt.query}` : "";
+  const refItems = refResult?.key === refKey ? refResult.items : [];
   const refOpen = !!refAt && refClosed !== value && refItems.length > 0;
   const refPick = Math.min(refSel, Math.max(refItems.length - 1, 0));
   useEffect(() => {
-    if (!refAt) { setRefItems((x) => (x.length ? [] : x)); return undefined; }
+    if (!refAt) { setRefResult(null); return undefined; }
     let live = true;
-    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefItems(items); setRefSel(0); } }); }, refAt.query ? 120 : 0);
+    const timer = setTimeout(() => { taskRefIndex.suggest(refAt.query).then((items) => { if (live) { setRefResult({ key: refKey, items }); setRefSel(0); } }); }, refAt.query ? 120 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [refKey]);
   useEffect(() => {
@@ -1449,7 +1482,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const complete = (c) => { recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
   const submit = () => {
     // M-2738 (D3): AgEnD's own Update, whatever the agent's runtime can take (it never reaches the agent).
-    if (!guest && !files.length && isUpdateLine(value)) { setValue(""); openUpdateDialog(); return; }
+    if (!guest && !files.length && isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }
     if (sendingBlocked) return;
     if (!attachmentsSupported && files.length) { toast(t("chat.runtimeNoAttachments"),false); return; }
     if (!commandsSupported && parseCommandLine(value)) { toast(t("chat.runtimeNoCommands"),false); return; }

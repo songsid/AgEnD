@@ -9,11 +9,12 @@ import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
 import { typedOrigin, shownAddress, defaultListen } from "./settings-hub-web-address.js";
+import { clockFormat } from "/assets/clock-text.js";
 
 register("hubMemberAddress", {
   en: {
     title: "Fleet connection address",
-    lead: "Where connected Fleets reach this Hub. Most Hubs never change it; the Hub address colleagues use stays the same.",
+    lead: "Where connected Fleets reach this Hub. Most Hubs never change it; the Hub address members use stays the same.",
     address: "Address", listens: "Listens on", fleets: "Connected Fleets", none: "None yet",
     change: "Change connection address", newAddress: "New connection address", newHint: "https:// is added for you. If the port isn't 443, add a colon and the port number, for example :9443.",
     advanced: "Advanced", listenHost: "Listen on (interface)", listenPort: "Port",
@@ -40,8 +41,8 @@ register("hubMemberAddress", {
     err_stale: "Something changed meanwhile (a Fleet connected, left or was revoked). Check again.",
     err_expired: "That took too long. Check again.",
     err_busy: "Another settings change is still in progress. Try again in a moment.",
-    err_joining: "A colleague's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again after {0}.",
-    err_joining_no_time: "A colleague's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again in a few minutes.",
+    err_joining: "A member's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again after {0}.",
+    err_joining_no_time: "A member's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again in a few minutes.",
     err_denied: "Only this computer's own dashboard can change it. Reload this page and try again.",
     err_unavailable: "It can't be changed right now. Reload this page and try again.",
     err_recovery: "The change didn't finish. Reload this page to see the current address.",
@@ -49,7 +50,7 @@ register("hubMemberAddress", {
   },
   "zh-TW": {
     title: "Fleet 連接位址",
-    lead: "已連接的 Fleet 連到這個 Hub 的位址。大多數 Hub 不需要變更；同仁使用的 Hub 位址不會改變。",
+    lead: "已連接的 Fleet 連到這個 Hub 的位址。大多數 Hub 不需要變更；成員使用的 Hub 位址不會改變。",
     address: "位址", listens: "監聽於", fleets: "已連接的 Fleet", none: "目前沒有",
     change: "變更連接位址", newAddress: "新連接位址", newHint: "會自動加上 https://。如果連接埠不是 443，請加上冒號和連接埠號碼，例如 :9443。",
     advanced: "進階", listenHost: "監聽介面", listenPort: "連接埠",
@@ -76,8 +77,8 @@ register("hubMemberAddress", {
     err_stale: "剛剛有變動（有 Fleet 連接、離開或被撤銷）。請再檢查一次。",
     err_expired: "等候太久了，請再檢查一次。",
     err_busy: "另一項設定變更還在進行，請稍候再試。",
-    err_joining: "有同仁的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請在 {0} 之後再試一次。",
-    err_joining_no_time: "有同仁的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請過幾分鐘再試一次。",
+    err_joining: "有成員的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請在 {0} 之後再試一次。",
+    err_joining_no_time: "有成員的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請過幾分鐘再試一次。",
     err_denied: "只有這台電腦自己的儀表板可以變更。請重新載入這個頁面後再試。",
     err_unavailable: "目前無法變更。請重新載入這個頁面後再試。",
     err_recovery: "變更沒有完成。請重新載入這個頁面查看目前的位址。",
@@ -94,7 +95,7 @@ const errorText = (r) => {
   if (Number.isSafeInteger(r.retryAt) && r.retryAt > 0) {
     try {
       const at = new Date(Math.ceil(r.retryAt / 60_000) * 60_000);
-      if (!Number.isNaN(at.getTime())) time = new Intl.DateTimeFormat(lang(), { hour: "2-digit", minute: "2-digit" }).format(at);
+      if (!Number.isNaN(at.getTime())) time = clockFormat({ hour: "2-digit", minute: "2-digit" }, lang()).format(at);
     } catch { /* Fall back to the no-time wording. */ }
   }
   return copy(time ? "err_joining" : "err_joining_no_time", time);

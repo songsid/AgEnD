@@ -87,6 +87,8 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // page, the old /ui/tasks create and update included: the handlers refuse a write over the public link too
   // (confirming, sending back and assigning are the person's authority, never carried here).
   if (method === "GET" && /^\/ui\/tasks\/cards\/[^/]+$/.test(path)) return true;
+  // a file on a card, as a download — read with the card (the handler hides a hidden instance's from the link).
+  if (method === "GET" && /^\/ui\/tasks\/files\/[0-9a-f]{32}$/.test(path)) return true;
   // #2636 follow-up (the user's choice): Office share links — list, make, revoke — for an admin session over the link too
   // (the handler refuses read-only sessions and guests; the share itself runs on its own tunnel, never this one).
   if ((method === "GET" || method === "POST") && path === "/ui/office-share") return true;
@@ -115,6 +117,23 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // none gave a reason): the model and effort pickers, and an agent's export/import (admin only, in their handlers).
   if (method === "GET" && (path === "/ui/models" || path === "/ui/effort-options")) return true;
   if (method === "POST" && (path === "/ui/models/refresh" || path === "/ui/agent-export/build" || path === "/ui/agent-export/parse")) return true;
+  // M-3680 (decision 7933bf90): contact permissions and held contact requests — Fleet › 授權, an agent's Permissions tab
+  // and Needs you's Approve — were simply missing here, so the link answered 404 and the page said only "Couldn't load
+  // permissions". The handler (contact-auth-api.ts) admits a verified admin only, asking the authority on every request.
+  if((method==="GET"||method==="POST")&&path==="/api/settings/request-context")return true;
+  if(method==="GET"&&/^\/ui\/api\/request-contact-authorizations(?:\/R[a-f0-9-]{36})?$/.test(path))return true;
+  if(method==="POST"&&/^\/ui\/api\/request-contact-authorizations\/R[a-f0-9-]{36}\/decision$/.test(path))return true;
+  if (method === "GET" && /^\/ui\/api\/contact-authorizations(?:\/R[a-f0-9-]{36})?$/.test(path)) return true;
+  if (method === "POST" && /^\/ui\/api\/contact-authorizations\/R[a-f0-9-]{36}\/decision$/.test(path)) return true;
+  if ((method === "GET" || method === "PUT") && /^\/ui\/api\/instances\/[^/]+\/contact-permissions$/.test(path)) return true;
+  if (method === "POST" && /^\/ui\/api\/instances\/[^/]+\/contact-permissions\/origin-clear$/.test(path)) return true;
+  // M-3680 (decision 7933bf90; found by the link-parity audit): Needs you's "Try again" on held Hub work (M-3632) was
+  // missing here. The handler admits an admin session only over the link.
+  if (method === "POST" && path === "/ui/needs/hub-retry") return true;
+  // M-3678: same verified target-manager check as the local held-question close.
+  if (method === "POST" && (path === "/ui/needs/hub-close" || path === "/ui/needs/hub-owner-question")) return true;
+  // M-4097 P3: a first Hub sharing policy chosen in Needs you (the route itself requires a verified administrator).
+  if (method === "POST" && path === "/ui/needs/hub-policy") return true;
   // #1827: the person's own name (a profile edit, which the public link may make).
   if ((method === "GET" || method === "POST") && path === "/ui/profile") return true;
   if (isPublicPrivilegedRoute(method, path)) return true;
@@ -140,7 +159,7 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/ui/host-health" || path === "/ui/host-history")) return true; // cached only; handler requires a current admin session
   if ((reads || method === "PUT" || method === "DELETE") && path === "/ui/app-icon") return true;
   if (method === "GET" && (path === "/ui/update" || path === "/ui/update/log")) return true;
-  if (method === "POST" && (path === "/ui/update/check" || path === "/ui/update/start")) return true;
+  if (method === "POST" && (path === "/ui/update/check" || path === "/ui/update/start" || path === "/ui/update/answer" || path === "/ui/update/fixes")) return true;
   if (method === "GET" && (path === "/ui/owner-css.css" || path === "/ui/owner-css/state" || /^\/ui\/owner-css\/asset\/[0-9a-f]{32}$/.test(path))) return true;
   if (method === "POST" && /^\/ui\/owner-css(?:\/(?:shown|keep|revert|restore|asset))?$/.test(path)) return true;
   if (method === "GET" && /^\/ui\/mods(?:\/(?:staged|file)\/[0-9a-f]{32})?$/.test(path)) return true;
@@ -169,9 +188,10 @@ function isPublicSettingsRoute(method: string, path: string): boolean {
   if (method === "GET" && /^\/api\/settings\/pending(?:\/[0-9a-f]{32})?$/.test(path)) return true;
   if (method === "DELETE" && /^\/api\/settings\/pending\/[0-9a-f]{32}$/.test(path)) return true;
   // M-3278 (decision 7933bf90, part 3): Access & security's Guests and Web authority, Look's limits, "Retry now" and the
-  // fixed address's test — an admin session's over the link as anywhere (the handlers admit an admin only).
+  // fixed address's test and (M-3814) its preview address's check — an admin session's over the link as anywhere (the
+  // handlers admit an admin only).
   if (method === "GET" && /^\/api\/settings\/(?:guests|guests\/people|web-authority|fleet\/appearance|chat-archive)$/.test(path)) return true;   // M-3281: chat-archive
-  if (method === "POST" && /^\/api\/settings\/(?:guests\/send-code|guests\/revoke|web-authority\/revoke|public-link\/test|connections\/[^/]+\/retry)$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/settings\/(?:guests\/send-code|guests\/revoke|web-authority\/revoke|public-link\/test|public-link\/preview-test|connections\/[^/]+\/retry)$/.test(path)) return true;
   if (method === "PUT" && path === "/api/settings/fleet/appearance") return true;
   // M-3278 (decision 7933bf90): "Apply now" and the authenticator's confirmation of one's own pending change. The fleet
   // decides who may (settingsSelfConfirmation / settingsCodeSession, by web authority); before, this list refused them
@@ -196,13 +216,15 @@ function isPublicPrivilegedSettingsRoute(method: string, path: string): boolean 
   if (method === "POST" && /^\/api\/settings\/hub\/fleet-updates\/[0-9a-f-]{36}\/cancel$/.test(path)) return true;
   if (method === "GET" && path === "/api/settings/hub/browser-certificate") return true;
   if (method === "POST" && /^\/api\/settings\/hub\/browser-certificate\/(?:prepare|apply)$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/hub\/member\/pairing\/notices\/[0-9a-f-]{36}\/review$/.test(path)) return true;
   if (method === "GET" && /^\/api\/hub\/member\/(?:exposures|pairing|company-join(?:\/bridge)?)$/.test(path)) return true;
-  if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|sharing-policy-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
   if ((method === "GET" || method === "POST") && path === "/api/settings/general-location") return true;
   if (method === "GET" && path === "/api/settings/runtimes") return true;
   if (method === "PUT" && path === "/api/settings/fleet/runtimes") return true;
   if ((method === "GET" || method === "PUT") && path === "/api/settings/fleet/host-alerts") return true;
   if (method === "PUT" && path === "/api/settings/fleet/monitoring") return true;
+  if (method === "PUT" && path === "/api/settings/fleet/updates") return true;   // M-3770 1.4: Version and update's controls
   if (method === "GET" && /^\/api\/settings\/public-tunnel-token(?:\/apply\/[A-Za-z0-9_-]+)?$/.test(path)) return true;
   if (method === "POST" && /^\/api\/settings\/public-tunnel-token\/(?:verify|apply)$/.test(path)) return true;
   return false;

@@ -30,7 +30,7 @@ For how *you* look on the dashboard (theme, identity card, colour, widgets and a
 | subscription meters, plan badges, profiles, keep-warm, prompt cache, output speed | [Usage and the cache report](#usage-and-the-cache-report) |
 | what an agent did step by step | [The Log tab](#the-log-tab) |
 | any Settings control, AI accounts (connect, add, remove, keep alive, install / update a CLI), quota notices, Windows computers (Runtime) | [Settings](#settings) |
-| "update AgEnD", the 「AgEnD vX 已推出」 notice, `/update` in a chat, update failed | [Updating AgEnD](#updating-agend) |
+| "update AgEnD", the update card (「AgEnD X 可以更新了。」, Update when idle, Pick a time, Not now), `/update` in a chat, "can't update here", Fix it for me, pause windows and pin, update failed | [Updating AgEnD](#updating-agend) |
 | AgEnD Hub (connecting a Fleet, join codes, the Hub's own pages) | load the `hub` skill |
 | themes, cards, widgets, ambient effects (petals, click stars) | [Look](#look) |
 | blank page, preview refused, link fails, signed out, "live" missing | [Troubleshooting](#troubleshooting) |
@@ -82,7 +82,11 @@ updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/ra
 **Open beside** (split chat; its layout is kept as on the dashboard reached directly), the **Subagents** row and the chat's
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
 page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged. HTML previews work over it through a second tunnel
-of their own (`web.preview_on_public_link`, default on).
+of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
+(`web.public_link.preview_hostname`, M-3814) puts them on a second route of the same tunnel instead: Cloudflare → the
+tunnel's Routes → Add route → Published application, that name → `http://127.0.0.1:<preview port>` (web port + 1). It
+must differ from the dashboard's name. **Check preview address** proves it while the link is open. Then no temporary
+preview address is opened, so Cloudflare's 429 limit no longer applies to previews.
 HTML previews cannot load from the network; Settings → Web dashboard → **HTML previews may load libraries from cdnjs /
 jsDelivr** (`web.preview_cdn`, default off) allows scripts, styles and fonts from cdnjs `/ajax/libs/` and jsDelivr `/npm/`
 only — those requests leave the machine. The preview panel steps between a page's versions (‹ v2/3 ›, **Changes**),
@@ -119,6 +123,17 @@ as their own Discord or Telegram account. What a guest sees:
   ClassicBot room, and ClassicBot group rooms while their membership is verified, minus any `web.guests.narrow`.
   **Start from today's guests** turns that into grants.
 
+**Who can use, on an agent's page (M-3734, #4459).** Each agent's page (and a ClassicBot room's) has a **Who can use**
+category (「誰能用」), before Permissions. It lists and edits the same two records, with no permissions of its own:
+- **Web guests:** everyone whose grant names this agent, each with their level, **Add a person**, **Chat | Trusted** and
+  **Remove**. Each change writes that person's grant in `web.guests.grants`, the same data as Settings → Guests, under the
+  same confirmations. Before any grant is saved, the list is read-only and offers **Start from today's guests**.
+- **Hub:** whether the agent is shared on the Hub and, when it is, **Choose who may ask on the Hub**. That button opens the
+  Hub's own page (people or AD groups, each until a chosen date), which only opens where the Hub can be reached (today, the
+  internal network). The Fleet itself never reads or changes who may ask.
+
+Fleet admins can always use every agent. Who can talk to the bot in Discord or Telegram (`allowed_users`) is unchanged.
+
 Guests can filter their granted agents and rooms, change sorting, and use **Custom** (「自訂」) for detailed or compact
 rows and a compact row's display name or instance name. Choices belong to that guest's account, including over the
 public link; they never change the host's preferences. Desktop and phone keep separate density choices and share the
@@ -146,7 +161,13 @@ account.
   DMs are closed, or Telegram's `/start web` DM) makes the browser **Verified** at once, with no card. The same DM gets
   "*browser* signed in with the code sent to you, and is verified until …" with **Not me**, which signs that browser
   out. With no DM, General gets one line with no details: `/web revoke` if it wasn't you.
-- **Codes that don't verify:** a guest code, or `agend web --code` on a fleet with a chat connection.
+- **A guest's private /web code (M-3651)** makes the guest's browser verified as that account, for identity only. The
+  same DM gets "*browser* signed in as a guest … verified as you until …" with **Not me**, and the session menu says
+  **Guest · Verified until …**. Agents still see `@web:g`; the receipt says `authority.kind: web-guest` naming the
+  account, which is who it is and never a go-ahead or an admin's authority. A guest never gets a card: once it runs out,
+  send `/web` again. The switch, **Only this computer**, the link options and **Revoke web authority** end it as they
+  end an admin's.
+- **Codes that don't verify:** `agend web --code` on a fleet with a chat connection.
 - **Otherwise** (and to re-verify once the authorization runs out) the one row under the composer (bottom left, before the Enter hint) says **Not verified · Authorize**; the
 session menu says **Not verified · Authorize this browser**. Pressing it
 sends a card to that account's DM, saying which browser (device, on this computer or the network, when, until when), with
@@ -251,7 +272,9 @@ model wrote a summary.
 **Files & changes (#3153, #3160, alpha).** An agent's **⋯ → Files & changes** opens the folder it works in, read-only
 (secret-looking files such as `.env` and keys are hidden): tabs **Changes** and **Files**, **Refresh**. **Follow
 agent** shows the file a local Claude Code or Codex agent is reading, editing or searching as it works; scrolling or
-choosing a file pauses it (**Paused · Resume**).
+choosing a file pauses it (**Paused · Resume**). **Files** leaves out what git ignores, except the agent's `soul.md` at the
+folder's top (marked "ignored by git"). **Show git-ignored files** lists the rest too (`node_modules`, build output…), each
+marked; secret-looking files stay hidden.
 
 **Buttons and polls.** An agent's reply can carry up to 10 buttons ("Choices"); a click shows as a 🔘 chip and the
 agent receives `[button] <label>` (with `(value: …)` when it differs). Buttons expire after 24 h ("Expired — reply in
@@ -275,6 +298,8 @@ are kept; a stopped room stays stopped. For a restricted room, the confirmation 
 backend or version runs with its normal permissions; contact approval still applies.
 At 70% context, quick actions **Compact** and **Clear…** appear. `/raw <text>` (an admin session, the public link's too since M-3278; never a guest there) passes text to the CLI
 unwrapped.
+
+**`/status`** column menus (sort, filter by value): see the concepts skill.
 
 **On a phone (M-3115).** Inside an agent's pages (chat, View, Log, Settings) there are no bottom tabs. **‹** at the top
 left goes back to the agents and shows the **Needs you** count, and **⋯** starts with **Go to: Needs you · N / Fleet /
@@ -317,11 +342,9 @@ Alpha (#3637, #3689, #3702, #3707). On a computer whose window is at least 1200 
 - A narrower window shows one pane with a tab per agent; phones keep the single chat. Guests have no split chat; an admin
   over the public link has it too (M-3278).
 
-## Claude model switch observations
-
-The instance card and Details → Runtime show a localized original → fallback line with turn/session scope. Details keeps the configured model, current session selection and last served model separate. The Log has a typed switch step, and assistant steps can show their served model. These are metadata observations, not final-answer or policy guarantees.
-
-Needs you gets one item per new confirmed main-thread switch. Repeated blocks and resumed history do not announce it again; a fresh response returning to the configured/original model removes it. AgEnD does not switch models, restart the agent or change safeguards automatically. Intentional `/model` and next-spawn failover are separate; unresolved default/plan aliases are not guessed. No prompt, answer or refusal explanation is copied into the observation.
+Claude model switch observations (the instance card, Details → Runtime, the Log, Needs you) and how a signed-in web
+account counts for contact permissions (Revoke web authority, Clear retained origin): see the `concepts` skill,
+"configured, session and served model" and "web session and the verified web go-ahead".
 
 ## Needs you
 
@@ -335,11 +358,46 @@ tab title. Items, grouped by instance, oldest first:
 "Asking you a question" is a kiro V3 question card, posted to the instance's chat with a button per answer and a box
 for answering in words (on Discord/Telegram: reply to the post); an MCP input request offers Decline / Cancel and is
 filled in at the terminal (View).
+Claude Code's usage-credits prompt ("Fable 5.2 now uses usage credits", before a turn on a model the plan bills to
+usage credits) is "Waiting at a dialog": AgEnD never answers it (its default, and Esc, switch the model), and a signed-in
+administrator picks one of its own choices on the card; a choice that may spend credits asks to be confirmed first.
 A prompt shows its own answer buttons (first answer wins); a delivery has **Acknowledge** (clears it everywhere);
+A held contact request (an agent or ClassicBot room asking another agent, waiting for approval) is shown in one of two
+ways, depending on whether this fleet has the same-card approval flow (M-3736; off until it is turned on):
+- **Today's flow** (the same-card route answers 404): only a verified administrator sees the request, with **Approve
+  once** / **Decline**. A browser not yet verified (Authorize this browser not done, or run out) sees one line instead
+  — "N contact requests need a verified browser" with **Authorize this browser** (or why this browser can't be
+  authorized here) — the count only, never who or what; once the account confirms in its DM, the requests replace the
+  line.
+- **The same card** (once turned on): every recognized administrator who manages the target sees the same card, before
+  verifying too — "*Agent* wants to contact *Agent*", one line with the reason and its scope ("Continue = this request
+  and its follow-up contacts only." for a new request, "Approve once = this one request only." for an older one), and
+  **What it asks** folded (the message, who asked, where replies go, the times). Its buttons are **Continue (with
+  follow-ups)** (or **Approve once** for an older request), **Set allowed contacts…** (it opens "Set allowed contacts for these
+  people" — or "for this person"), **Decline**. After a
+  decision the line says what happened ("Continued · Forwarded to *Agent*."). Not verified: the buttons are off, with "Authorize this
+  browser to decide." and **Authorize this browser**; verifying decides nothing — the card is read again and then one
+  click on a button decides. A request decided elsewhere, or a decision whose answer was lost, is read again and shown
+  as it is now (never sent twice). Fleet → **Authorizations** lists the same cards. If the dashboard can't tell which flow
+  is on (signed out, refused, the server unavailable), it says so with **Try again** instead of falling back.
+The same on the public link.
 "Paused: AI account not connected" and "AI account needs connecting" have **Connect account** when the dashboard can run that login (#2233), in the group **AI accounts**; every item has **Open chat**. **Notify me on this device** (Turn on / Turn off) gives desktop notifications while the
 tab is hidden — per browser, not on phones or plain-HTTP addresses. Config: `needs_you.live_message` (default on),
 `needs_you.dm` (default off), `needs_you.task_board` (default off: the task board's cards waiting
 for you — set `true` to list them).
+
+**Install as an app** (安裝成應用程式), under **This device** below the notification row: in Chrome or Edge on the
+AgEnD computer (localhost) or an https address the browser trusts, **Install** opens the browser's own install dialog,
+and AgEnD then opens in its own window from the Start menu, Dock or home screen. Safari on iPhone/iPad says "In Safari,
+tap Share, then Add to Home Screen". A plain `http://` LAN address says to open it through localhost or `https://`.
+Already running as the app, or a browser that offers no install: the row isn't shown. Nothing is stored for offline use
+(the app's service worker caches nothing; signing out works as before).
+
+Held Hub one-to-one questions offer **Close this question** (不處理這題), including an uncertain hold
+without **Try again**. A verified administrator who manages that Agent confirms in the dashboard; the Hub then
+marks it not answered for the asker and the item clears only after acknowledgement. An existing Hub answer is
+preserved. Closing is final: the same message cannot be retried, but the asker may send a new question. Closing does not resend the question or stop work already running. Offline or unsupported Hubs leave
+the item in place and explain what to do. **Try again** remains a separate action that can deliver the question.
 
 **Notices** (#2910): on a fleet with no chat connection, what General would have posted (a version's new features, a
 restart, a sign-in) is listed on the **Notices** page in the sidebar ("What General would have said"; **New**, **Open
@@ -379,6 +437,9 @@ values reloaded after Save. Password fields keep the browser's behaviour.
 
 `/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Cache**, plus a **Docs** link
 (`/ui/fleet/config` leads to Settings → Shared agent settings: each of its settings lives in Settings, #2347).
+On a phone (#4453) Fleet's header is two rows: ☰ and the page's name, then every Fleet tab (Tasks, Schedules, Teams,
+Org chart, Cache, Usage, Authorizations, Host health) as an icon across the width — tap one; its name is the icon's
+label for a screen reader. On a very narrow phone (under 352 px) the icons are two rows of four. Nothing scrolls off.
 The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet tab open the Fleet tab this device used last
 (`agend_last_fleet_tab`; the Org chart the first time). The sidebar has no separate Fleet (Details) or View row.
 - **Tasks** — the task board: Home lists **projects** (with % done) and what waits for the person (**Confirm** /
@@ -389,7 +450,14 @@ The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet ta
   number, title, fields, checklist or assignee), **Filter** (status, assignee or nobody, priority, size, **Needs you**;
   each chip **is** / **is not**; a main task stays when it or a sub task matches) and **Display** (the list grouped by
   status, assignee or priority, ordered by board order, priority, last change, newest, assignee or title;
-  **Sub tasks as rows of their own**; finished cards last 7 days / all / hidden). The list shows every row's priority,
+  **Sub tasks as rows of their own**; finished cards shown or hidden). **Finished work (M-3668):** the Done column shows its
+  newest 20 (**Show 20 more**) with "N this week" beside its title; a main task done or cancelled is **archived**
+  `defaults.task_board.archive_after_days` after it finished (default 3; 0 = never: then "last 7 days / all" as before;
+  Settings → Shared agent settings → Advanced → **Archive finished cards after**, in days). An archived main task's sub
+  tasks go with it.
+  Archived cards leave the columns and the project's numbers; the header's **Archived · N** opens the project's Archive
+  (newest first, by assignee); search marks them **Archived**, their number still opens them, and moving one to To do
+  reopens it. Nothing is deleted by it. The list shows every row's priority,
   sorts by its column headers (again: reversed) and folds its groups. The project and filters are in the address
   (`?tp=`, `?tf=`): a link opens that filtered board; the choices are remembered per device (`agend_tasks_display`,
   `agend_tasks_filters`, `agend_tasks_query`, `agend_tasks_collapsed`). **A card is a page** (`?card=`; Back returns to
@@ -444,8 +512,9 @@ pack tools, and rolling back. Point people there for more than the summary below
 
 **Office** (the third view, remembered per device; M-3556: its bar is one row — Office, Show, People on the left; Edit
 offices, Share… and **⚙ Display options** on the right, a dropdown holding Style, Hide paused and stopped, Drag and pat,
-Bedtime, Lobby tile, Dialogue and Key; a phone's ⋯ sheet lists the same in that order; a Hub room's gear opens the same
-dropdown) draws the same fleet as a pixel office: a room per team, a desk
+Bedtime, Lobby tile, Dialogue, Talk and Key; a phone's ⋯ sheet lists the same in that order — on a phone the bar is Find, the
+Canvas / List / Office switch and ⋯ in one row, or on a narrow phone (under 370 px, #4454) Find on its own row with the switch
+and ⋯ under it; a Hub room's gear opens the same dropdown) draws the same fleet as a pixel office: a room per team, a desk
 per instance with a name tag, General and "Not in a team" in the **Lobby**. Each little person is its state: typing
 with the lamp on (working), tea break (idle), asleep behind a **Closed** sign (paused/stopped), a hand up under a
 blinking light (needs you, crashed, looks stuck). With **Live** on, each message, delegation and report is carried
@@ -453,7 +522,7 @@ desk to desk along the corridors in the Key's colours; a delegation in progress 
 desk. Hover a desk for its name, state and backend; a click or tap (or Enter in the desk list) opens the
 person's profile card (#2661: a 320 px popover beside them, following them; Esc, a press elsewhere or the same person
 again closes it; on a phone a bottom sheet; #4256: a skin pack's optional `card` key can pick a preset — `default`, `rpg`, `compact`, `dossier` — plus WCAG-checked `#rrggbb` colours, `backgroundImage`, 9-slice `frame`, and section/row layout while keeping share-link field stripping intact): level and XP, office and area, model, backend, today, first seen, the
-activity line, **Find in office** and **Chat**. A double-click opens the chat directly. Each name tag has a level badge
+activity line, **Find in office** and **Chat** (#4504: in a skin pack's office, **Preview pose** plays a picked strip on that person in place, from its first frame, with **Replay**; viewer-only, and a caller is always drawn calling). A double-click opens the chat directly. Each name tag has a level badge
 (lifetime work, docs/office.md § Levels; **Settings → Web dashboard → Office levels**, `web.office_levels`; #3679: the
 fleet's own titles for every office in **Settings → Web dashboard → Level titles for every office**, a pack's `levels`
 JSON shape, admin only, kept in `web-offices.json` — a pack's own titles still win in its offices, its pinned titles
@@ -467,10 +536,10 @@ in each (Everyone, Picked: whole teams or single instances, or #2752 Nobody: its
 someone onto another valid seat in their area (#4266) to seat them there immediately (persisted per device/office/style, swapping cleanly and respecting reserved seats and `stayInArea`) or drop on empty floor to walk back; while held they play a `dragged` pose (#4267: optional `characters.<set>.dragged` / `default.dragged` strip or built-in lifted dangle, returning to their prior pose on drop); their card's Pat/Feed show hearts and words; nothing reaches the agent unless that card's
 **Tell <agent> (with their next message)** is ticked (per agent, off) — then one `[Office] … patted your head ×N` line rides
 its next real message's `[Recent reactions: …]` (never a wake; capped); a pack's `bubbles.<lang>.pat` / `.feed` give the words; (#4255) packs with optional `snacks` (1–12 items, `sprite`, optional `eat` overlay, `radius`) and `characters.<set>.eat` show a floating snack tray (bottom-left; above zone pills on phone) for drag-to-feed, tap-to-arm, and placed snacks (up to 6 on floor, 30 s TTL, up to 4 nearest idle racers honoring `stayInArea`, first eats and others scatter; packs without `snacks` stay unchanged), and upload or delete **skin packs** (an
-artist's pictures: `manifest.json` plus PNGs, format v1, kept in `web-office-skins/` in the AgEnD home; the host
-checks every rule — PNG only, each strip sheet exactly frames·w × h, a 16:9 background, size and 64 Mpx decoded-pixel caps — and never changes a
+artist's pictures: `manifest.json` plus PNG or WebP pictures, format v1, kept in `web-office-skins/` in the AgEnD home; the host
+checks every rule — PNG or WebP as each name ends (5120 px a side, 16 Mpx), each strip sheet exactly frames·w × h (or, cut with `row`/`col`, at least (col+frames)·w × (row+1)·h), a 16:9 background (or the shape of the pack's own `canvas: [w, h]`, 640×360 to 5120×2880), 220 files, 42 MiB and 64 Mpx decoded-pixel caps — and never changes a
 pack; a strip may give its displayed size, `dw`/`dh`, apart from its pictures' size, a character may walk four
-ways with `walkDown`, `walkUp` and `walkSide` (the side one mirrored for left), and (#4231) any strip may chain
+ways with `walkDown`, `walkUp` and `walkSide` (the side one mirrored for left unless the set gives `walkLeft`), a set may give `pat` (played in full when patted) and `stand` (the card's still avatar), and (#4231) any strip may chain
 multiple sheets (`src: [...]`, up to 32 sheets / 600 frames) or list individual frames with per-frame `ms`
 (`frames: [{ src, ms? }]`) or `durations`, plus `once: true` or `loopFrom` (intro then loop), holding frame 0 under
 reduced motion). #2692: an agent with **Office skin
@@ -478,13 +547,16 @@ packs** on (`office_pack_access`, Dashboard access) can check, upload, replace, 
 previous version kept per pack); **Agents changing packs** under the packs names those agents, sets whether their changes
 **Need my yes** (the default) or **Apply at once**, and approves or rejects the waiting ones (also from the notice's
 buttons in General); every change is logged and told in General. **Style** (per office for a stored one; for the whole fleet, #2716, an admin's pick is kept on the host for every device and share link, anyone else's stays in their browser): **Desks**,
-**Studio** (one scene — Work, Lounge, Help desk, Nap corner — where each instance walks to the area for its state),
+**Studio** (one scene — Work, Lounge, Help desk, Nap corner — where each instance walks to the area for its state; the Help
+desk is for an agent that is calling: a Needs you item that names it, such as a held contact request to approve, a failed
+delivery, a crash or a prompt waiting at its terminal. A ClassicBot room's low-key "can switch to restricted mode"
+suggestion alone does not send it there, and the org chart doesn't mark it calling for it either, #4449),
 **Cozy** (#2631: the same in a warm pixel-art office drawn as one picture; its notice board says a skin pack can
 restyle it; the default for a browser that has not picked a style and for a new office — a saved office keeps its
 own), **Guild** and **School** (#2947: two more pictures on the Cozy's arrangement — an adventurers' guild hall and a
 classroom) or an uploaded pack; one the page cannot load is drawn as Desks with a note. On a stored office in Studio,
 Cozy, Guild, School or a pack,
-**Edit layout** (admin only) shows a 1280×720 coordinate grid and lets you drag seats, furniture, the door, the mail drop
+**Edit layout** (admin only) shows the pack's coordinate grid (1280×720, or its `canvas`) and lets you drag seats, furniture, the door, the mail drop
 (an envelope: where letters from other offices land; dashed on a pack without a `mailDrop`, #2736) and
 waypoints (or Tab to one and use the arrow keys, Shift for 10), add or remove waypoints and join or unjoin
 corridors; an item that sleeps at bedtime (a pack's `night`) has a night handle too ("Item {id} (night)": its night
@@ -505,8 +577,14 @@ a tile on one canvas, each exactly as its own view (its style, members, seats, b
 name and head count, each as large as its office's content, packed to fill the panel; **Lobby tile** (on by
 default; disabled when everyone is in an office) adds the instances in no office. Below 75% name tags show on hover
 only. Hover and click work across
-tiles; a tile's label, or a double-click on it, opens that office; traffic between offices flies straight across.
-Edit offices and Edit layout wait for a single office.
+tiles; it is where the Office opens until another office is picked in the switcher; a tile's label, or a click on the
+tile (off its people), opens that office for this visit and **← All offices** goes back; traffic between offices flies
+straight across. Edit offices and Edit layout wait for a single office.
+**Talk** (in ⚙ Display options, per browser, dashboard only): what **Chat** does in the Office — **Pop-up window**
+(default), **Side panel** (a bottom sheet on a phone), **Dialogue box** (a visual-novel box over the foot of the scene:
+the reply typed two lines a page, click for the rest / next page / close, **History** for both sides) or **Over their
+head** (the reply over the agent, styled by a pack's `dialogBox.bubble`); reading **Click** / **Auto** / **Fast**,
+**Skip** closes every reply. Same conversation as the chat (`/ui/history`, `/ui/send`); never on a share link.
 **Share…** (#2636; an admin session, on the dashboard reached directly or over the public link — never read-only or a guest; the URL shows only to its maker, in the dialog) makes an Office share
 link: anyone who opens it watches **Whole fleet** (#2716, in the fleet's style), one office or **All offices** live, in the link's **Look** (#2715: Light, Dark or the viewer's device; default what the maker's dashboard shows now), read-only, with no sign-in — names, identity
 colours and states, every 5 s; no chat, no settings (a click shows a card with name, title, state, office and level only); agents' `office_set` lines only when
@@ -578,9 +656,11 @@ chooses one visible name: **Display name** (暱稱) or **Instance name** (實際
 both desktop and phone; density still belongs to each layout. Until a compact name is chosen, the existing leading-name
 choice is kept (normally the display name, falling back to the instance name). The other name remains in the tooltip
 and accessible name, and search matches both. Detailed keeps the current presentation.
-Each detailed row (#2179): name and context % on the first line, the time of the agent's last reply to a person at the end of the
-second ("2 min ago"; cross-instance messages don't count); a reply under 10 minutes old is highlighted, fading by itself
-(nothing to mark read). The sort button beside Edit: **Custom** (default; a reply never moves a row) or **Recent replies**
+Each detailed row (#2179): name and context % on the first line; at the end of the second (on a compact row, after the name)
+one time, its most recent response (M-3707): its last reply to a person or the last turn another agent started for it
+(send_to_instance, a task, a report, a broadcast), whichever is newer, unlabelled ("2 min ago"); the tooltip says which
+kind it was. Only a reply to a person highlights the row (under 10 minutes old, fading by itself; nothing to mark read) or
+moves it in Recent replies; an agent's turn updates the time silently. The sort button beside Edit: **Custom** (default; a reply never moves a row) or **Recent replies**
 (the rest by last reply, no groups, no dragging; favorites pinned in their order, or **Sorted by last reply too**); synced
 as `nav.sort`. Guests sort, star and filter as their own preferences (kept on the host under their account; reply times
 count only replies their channel showed; no dragging); the anonymous View reader: no times, no sort (always Custom).
@@ -634,6 +714,10 @@ profile on its own line (the API and chat call it "Claude (<profile>)"); a share
 instance uses the default login. The badge is the account's plan — e.g. **Pro**, **Max ×20**, **Team ×6.25** (the
 multiplier is its rate-limit multiple; full name on hover). A setup-token login has no badge. A signed-out profile
 says "Not logged in — sign in with /login claude-code <profile> …". More: the `credential-profiles` skill.
+
+**Who uses each account (M-4002).** Every row's ⓘ (hover or focus; a tap on a phone) lists the agents signed in with
+that login — Fleet and ClassicBot, name and Running / Paused / Stopped — or "No agents on this profile". The default
+row lists the shared-login agents. A tap on the ⓘ only shows the list; a tap elsewhere on a compact row opens its card.
 
 **The cache report** (Fleet → **Cache**; the `get_cache_report` tool). How often each instance's prompt cache
 expires between turns and what that costs, read from transcripts (Claude Code, Codex; kiro is credit-billed: "Not
@@ -706,7 +790,7 @@ send is never retried automatically, and an operation ID no longer retained afte
 
 Sections (`/settings/<section>`, #2347), in two groups. **You**: **Preferences**, **Look**. **Fleet**: **Agents**,
 **Runtime** (Windows computers), **Shared agent settings**, **Notifications**, **Chat & connections**, **Web dashboard**,
-**Access & security**, **Hub**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
+**Access & security** (request-based approvals: `concepts`), **Hub**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
 `web`, `windows-cli`) lead to the new sections. **Hub** is AgEnD Hub's own section: load the `hub` skill. **Search settings** (top of the sections, **/**;
 also Ctrl K → Settings) finds a setting by name, `fleet.yaml` key or synonym in either language and goes to the field.
 Header: version, **Setup wizard**, **Help**.
@@ -731,7 +815,7 @@ confirm. After a failure, unapplied changes are staged again
 |---|---|---|
 | Your name (**Save**, **Use web-user** / **Use <account>**) | the name agents see on your web messages | your profile |
 | Theme: System / Light / Dark | page theme | host prefs `theme` |
-| Language: English / 中文 | page language (not the bots' replies — that is Shared agent settings → Language) | host prefs `lang` |
+| Language: English / 中文 | page language (not the bots' replies — that is Shared agent settings → Language). In 中文 every time on the dashboard is a 24-hour clock (00:19, 19:45; never 上午/下午) and durations say 小時/分鐘/秒; English keeps its own time format. Times keep their zone either way: chat lines in the fleet's zone, other times in the browser's | host prefs `lang` |
 | Names: Nickname first / Real name first | sidebar names | host prefs `names.primary` |
 | Allow HTML previews | the preview opt-in | host prefs `preview.optIn` |
 | Chat tour (this device) | replays the chat tour | browser |
@@ -770,9 +854,8 @@ runs now. If the npm copy is still there, **Remove the npm copy** is a separate 
 runs `npm -g uninstall @anthropic-ai/claude-code` in that npm folder; the card offers it whenever Claude Code runs from the native
 install and an npm copy is still on the computer (also after a restart). This offer is only on AI accounts, not in Needs you.
 
-**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting, replacing and removing saved credentials requires the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. Managed profiles do not show an old subscription identity, meters or keep-alive. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
-
-For the token method, **Get a token for me** opens a private browser sign-in on the local host. It uses the same verified-admin gate, a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Paste remains available. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
+**Managed Claude credentials (M-3419)** (subscription login, setup-token, an Anthropic API key, **Get a token for me**):
+see the `concepts` skill, "managed Claude credentials".
 
 **Antigravity (agy) in Accounts (#3771; AGEND-224)** — agy **can** be connected from the dashboard now (it could not
 before), from Settings → AI accounts & keys → Accounts, admin sessions only (the public link's too, M-3278). What the Antigravity
@@ -823,7 +906,7 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 |---|---|---|
 | Display name, Description | `display_name`, `description` | now |
 | Backend, Model, Working directory | `backend`, `model`, `working_directory` | restarts the agent |
-| Auto-pause after (minutes, 0 = off) | `auto_pause_after` | now |
+| Auto-pause after (minutes, new Fleet: 120, 0 disables the idle timer) | `auto_pause_after` | now |
 | Channel binding | `channel_id` | restarts AgEnD |
 | Stuck timeout (minutes) | `hang_detector.timeout_minutes` | agent |
 | Agent mode, Tool set | `agent_mode`, `tool_set` | agent |
@@ -840,7 +923,7 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 other Windows PCs to pair** (`runtimes.remote_runtime`), **Agents at once on each Windows PC** (1–16, default 4);
 **Connect a computer** shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
 under **Manual options**, a pairing code. Each computer: its CLIs (**Install a CLI**, **Update to *version***, only while
-that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md.
+that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md. **This PC → Detect again** needs AgEnD on Windows or WSL with interop; elsewhere it says why and what to do (pair a computer, turn interop on, mount `/mnt/c`).
 
 **Notifications → Host monitoring** (「主機監測」): **Monitor this computer** and **Include agent footprint** are off by default; off is explicitly saved as false. On a supported computer, **View host health** opens Fleet → Host health. Sampling runs every 30–60 seconds; local history is capped at 64 MiB. It uses a background history worker; memory and write costs vary by computer. Agent footprint is a separate opt-in: one bounded process snapshot per minute. The administrator page shows CPU as a share of total computer capacity, descendant RSS estimates, known output-file sizes, and shared service overhead separately. Workspaces are not scanned. Turning monitoring off asks before deleting its history, then waits for physical close and cleanup; a failed cleanup is not a clean Off state. Off starts no monitoring collector, timer, worker or history file.
 
@@ -911,7 +994,8 @@ Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `prev
 `upload_max_total_mb`, `web_terminal.bind`, `web_terminal.tunnel`.
 
 **Advanced** — on top, **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
-**Last checked**, **Check for updates** (see [Updating AgEnD](#updating-agend)). Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
+**Last checked**, **Check for updates**, the update card with its buttons, **Updates on this machine**, **Don't update
+during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
 (edit mode) adds the edit to the bar, and Save writes it. While it waits, Agents, Shared agent settings and the
 connections are off (and the setup wizard); while those have unsaved changes, the editor only reads.
 
@@ -933,21 +1017,74 @@ when the host confirms; a directory that is entered must be absolute.
 
 ## Updating AgEnD
 
-A fleet admin sees a notice on top when a newer version is out on the install's own line: **AgEnD v*X* is available
-(current v*Y*)** (「AgEnD vX 已推出（目前 vY）」) · **Update now** (「立即更新」) / **Later** (「稍後」); ✕ dismisses it. The
-same comes from Settings → Advanced → **Version and update** → **Check for updates**, and from `/update` typed in any
-web chat (it opens the Update dialog; it is never sent to the agent). **Update AgEnD?** → **Update and restart** installs
-it and restarts AgEnD; every agent stops briefly and comes back. Progress: **Step *n* of 4** — preparing, downloading and
-installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why
-(**the update source could not be reached** / **no permission to install** / **did not finish**), whether anything changed
-("AgEnD is still v*X*; nothing was changed."), with **Try again** and **See the full log** (**Update log**). After it:
-**AgEnD is updated to v*X*** · **Reload this tab to use the new version.** · **Reload**.
-A tab left open across an update may also show, where a page or a part of it would have loaded, **This tab is older
-than AgEnD now.** (這個分頁比 AgEnD 舊。) with **Reload this tab**: what it loads now no longer fits what it loaded before
-the update. Reloading fixes it; nothing saved is lost.
-It stays on the install's line: an alpha install updates to the newest alpha, a stable one to stable. Going from alpha
-back to stable is `agend rollback <version>` on the host, never offered here ("Updating from the web stays on the
-Alpha preview line"). Guests and agents can't update.
+**One update card per fleet** (M-3770). The same card shows in three places, and an answer in one shows in the others:
+the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
+It is edited to the newest version on the install's own line, never one card per version. Only a fleet admin answers
+it; guests and agents can't update.
+
+- **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
+  service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
+  (「工作不會中斷；新版起不來時，AgEnD 會嘗試退回 Y。」). This is best effort: the package and its service unit are put
+  back, not AgEnD's data. Where this setup can't restart AgEnD by itself, the line says to check on it afterwards.
+- **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
+  waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
+  **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
+  are working; they stop for a few minutes and pick up where they were. A wait longer than `updates.maxIdleWait`
+  (24 h by default) gives up and the card asks again.
+- **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
+  (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
+  AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
+- **Not now** (「先不要」) is one choice for the whole fleet, kept on the server: the card comes back a week after the
+  last answer, whatever versions arrive meanwhile. There is no "skip this version"; to stop offers, pin a version.
+- **In General's chat** (or where `/update` is typed) the card is a message with **Update now / Update when idle /
+  Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
+  it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
+- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
+  where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
+  Update now question is open and returns on close; a desktop keeps it). Progress:
+  **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
+  could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still
+  v*X*; nothing was changed."), with **Try again** and **See the full log**. After it: **AgEnD is updated to v*X*** ·
+  **Reload this tab to use the new version.** A tab left open across an update may show **This tab is older than AgEnD
+  now.** (這個分頁比 AgEnD 舊。) with **Reload this tab**; nothing saved is lost.
+
+**Updates on this machine** (「這台機器的更新」, in Version and update): AgEnD checks whether it can update itself here,
+when it starts, once a day, and again right before every update. Three outcomes:
+- **✓ AgEnD can update itself here.** Scheduled and idle-waited updates are allowed.
+- **◐ Updates here need you:** only an admin's own press updates it (no schedule), with each reason as a sentence. Not
+  running as a service, lingering off, a linked or development copy, another AgEnD install under the same user.
+  - **Lingering off** ("AgEnD stops when the *u* account signs out…"): **Keep AgEnD running after sign-out**
+    (「登出後讓 AgEnD 繼續執行」) turns it on (`loginctl enable-linger`, no restart; agents keep working), then checks
+    again. If the computer doesn't allow it, the block says so in place of the button and the line keeps the command:
+    `sudo loginctl enable-linger <user>`.
+  - **Not running as a service:** **Install as a service** (「安裝成服務」) asks first ("Install AgEnD as a service?":
+    every agent stops briefly, then picks up its conversations again, and the page reconnects by itself), then runs
+    this install's own `agend install`; **Install and restart** (「安裝並重新啟動」). While it installs, the block says
+    so and the card's other buttons are off; back as a service, the line is ✓. If it refuses, the block gives the cause
+    in plain words, the command's own words as a detail, and the next step (on WSL before 2.6.0: `wsl --update`;
+    elsewhere check `systemctl --user status`); the button comes back after **Check for updates**. **How to fix**
+    (「修正方式」) gives `agend install` to run as the same user (no sudo) in a terminal on the computer AgEnD runs on;
+    to go back, `agend uninstall`.
+  - **No write access to the install:** no update button anywhere. **How to update** gives `sudo agend update` (in a
+    terminal on the computer AgEnD runs on), or reinstall with the one-line installer.
+- **✗ AgEnD can't update here until this is fixed.** For example: a source checkout, another copy on the PATH, two installs sharing
+  one home, too little disk space, the update source unreachable (network or proxy), a rehearsal or test running, a
+  container (update the image), a Windows Runtime (it updates itself), or a Node too old for the new version. No
+  banner; **Needs you** lists it, as it lists an update that failed.
+
+**When AgEnD updates** (also Version and update): **Don't update during** (「這些時段不更新」), days and 30-minute times
+when an idle-waited or scheduled update doesn't start: it waits for the window to end (`updates.pause`). **Update now**
+and `/update now` still update at once. Under **Advanced**: **Pin to a
+version** (no update is offered while pinned; `updates.pin`) and **Longest wait for idle** in hours (1–168, default 24;
+`updates.maxIdleWait`). A change that lets updates go ahead sooner (removing or changing a window, lifting or changing
+a pin) waits for a confirmation, like other held settings; one that only holds updates back applies at once.
+
+The card stays on the install's line: an alpha install updates to the newest alpha, a stable one to stable. Going from
+alpha back to stable is `agend rollback <version>` on the host, never offered here.
+Once the admin has answered the update card (waiting for idle, or a picked time), a phone or a narrow window shows it as
+one line: **AgEnD updates when idle** / **AgEnD updates Thu 22:00** (「AgEnD 閒置時更新」 / 「AgEnD 週四 22:00 更新」) and
+**Change** (「變更」), which opens the full words and buttons; **Hide** (「收起」) folds it again. Opening or hiding it
+decides nothing: only Update now, Pick a time or Cancel change the update. A desk window always shows the full line.
 
 ## Look
 
@@ -1019,7 +1156,8 @@ off).
 **Public link fails at once.** Read the step list the bot posts and daemon.log's "Public web link … startup failed":
 - "another tunnel is still running" — a `/login` link or an unconfirmed old tunnel; wait for it to end, or close it;
 - "Cloudflare is limiting new temporary links from this machine" (HTTP 429) — try later; the local dashboard still
-  works;
+  works. On a preview, the notice links to **Set up a fixed preview address** (Settings → Access, at the fixed
+  address); Download still opens the file;
 - "cloudflared stopped before it gave a public address" / "could not be started" / "the download did not complete"
   — the tunnel program failed or couldn't be fetched (network, proxy);
 - "Cloudflare gave no public address in time" — only after a real 60 s wait;
@@ -1047,4 +1185,4 @@ For the Hub's **My shared agents → Who may ask** person/name search, AD group 
 
 ## General contact-change proposals
 
-General can call `propose_contact_change` with a structured `change`: room `mode` (`restricted` or `legacy`), `ticket-decision` (full ticket ID, approve-once/decline, optionally exact originating-person keys and expiry/uses), `grant-adjust` (expiry/uses only), or `grant-revoke`. The daemon freezes the current revision and identities and posts its own confirmation in the target connection’s Discord/Telegram General. An authorized person must press Confirm; the tool call, a quoted approval, or General's own buttons never apply it. The card expires after five minutes; a changed revision, route or incarnation requires a new proposal. Unknown origins remain approve-once only. Host-only targets and unavailable platform routes use web Permissions/Authorizations. Contact approval never restricts what the receiving agent does afterward.
+General's **Approve once** / **Decline** cards and `propose_contact_change`: see the `concepts` skill, "General contact-change proposals".

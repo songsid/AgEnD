@@ -39,7 +39,11 @@
 .menu-text { gap: var(--s-1); }
 /* Under the project's header, as Linear's options row: Filter, Display, then the filters in force. */
 .tb-view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-3) 0; }
-.tb-view-bar > .menu > .menu-text.active { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
+/* The head's name and progress, and the toolbar's Filter / Display / 🔍, are groups only a phone lays out (below): on a desk they take no
+   part, so the head's title row, its stats line and the toolbar read exactly as without them. */
+.tb-name, .tb-progress, .tb-view-actions { display: contents; }
+.tb-search-toggle { display: none; }
+.tb-view-bar .tb-view-actions > .menu > .menu-text.active, .tb-view-actions > .tb-search-toggle.active { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
 /* While columns are out of sight the toolbar says so: "‹ ›" at its end (a button with nothing to reach is dimmed, not removed, so the focus stays). */
 .tb-scroll-nav { margin-left: auto; }
 .tb-scroll-btn { display: inline-flex; align-items: center; justify-content: center; }
@@ -367,12 +371,116 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tc-composer .tc-compose-box textarea { display: block; min-height: 56px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .tc-composer .tc-compose-box textarea:focus { border-color: transparent; box-shadow: none; }
 .tc-composer > .btn { align-self: flex-end; }
+/* The foot of the comment box: who the comment is for (the chip, left) and Send (right). */
+.tc-compose-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.tc-compose-actions { display: inline-flex; align-items: center; gap: var(--s-2); margin-left: auto; }
+.tc-to-menu { min-width: 0; }
+.tc-to { display: inline-flex; align-items: center; gap: var(--s-2); max-width: 100%; min-height: 28px; padding: 0 var(--s-2); border: 1px solid transparent; border-radius: var(--r-full); background: none; color: var(--text-2); font-size: var(--fs-xs); cursor: pointer; }
+.tc-to:hover, .tc-to[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.tc-to:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tc-to-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-reply { margin-block-start: var(--s-2); }
 .tc-mentions { position: absolute; left: 0; bottom: calc(100% + var(--s-1)); z-index: 5; min-width: 220px; max-width: 100%; max-height: 220px; overflow-y: auto; margin: 0; padding: var(--s-1); list-style: none; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); box-shadow: var(--shadow-2); }
 .tc-mentions button { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); width: 100%; min-height: 32px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .tc-mentions li.active button, .tc-mentions button:hover:not(:disabled) { background: var(--surface-2); }
 /* A board-off instance: --text-3 (at least 4.5:1 on the menu in every theme), never an opacity that drops it below. */
 .tc-mentions button:disabled { color: var(--text-3); cursor: default; }
 .tc-mention-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Comment threads (fleet-task-thread.js): each comment's tools, replies, reactions, edit box, resolved and deleted lines ───── */
+/* In a comment's head the time pushes itself, "edited" and the tools to the right (`.tl-time` has the auto margin). The head stays one
+   line: the name gives way (an ellipsis), the tag, the time and the tools do not. */
+.tl-tools { display: inline-flex; align-items: center; flex: none; gap: var(--s-1); }
+.tl-comment > .tl-head { flex-wrap: nowrap; }
+.tl-comment > .tl-head .tl-who-wrap { flex: 0 1 auto; min-width: 0; }
+.tl-comment > .tl-head .tl-who-btn { max-width: 100%; }
+.tl-comment > .tl-head .tb-person { min-width: 0; }
+.tl-comment > .tl-head .tb-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-comment > .tl-head .tb-tag, .tl-comment > .tl-head .tl-time, .tl-comment > .tl-head .tl-edited { flex: none; }
+/* M-3905: on a phone the name comes first: a head too wide for one line moves its time, "edited" and the tools to a second line
+   rather than cutting a short name ("gene…"); a name wider than the whole row still gives way. A second line sits at the right, as the
+   time does on the first (its auto margin keeps the first line as it is). */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .tl-comment > .tl-head { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--s-1); } }
+/* M-3905: a comment's words never end in a line of a character or two broken off (「嗎？」 under 「可以」, 「謝 / 謝」): text-wrap pretty.
+   M-3908 (the user look): zh words stay whole too (keep-all, as the rest of the app's zh), so a line breaks at a space or punctuation; a
+   clause wider than the line still breaks (overflow-wrap). The price: a short whole word after 「，」 can end a comment on its own line. */
+.tl-comment .tl-body { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.tl-tools .icon-btn { width: 28px; height: 28px; color: var(--text-3); }
+.tl-tools .icon-btn:hover, .tl-tools .icon-btn[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
+.tl-menu .menu-list { right: 0; left: auto; }
+.tl-edited { font-size: var(--fs-xs); white-space: nowrap; }
+.tl-edited::before { content: "·"; margin-inline-end: var(--s-1); }
+/* A thread: its first comment, then each reply a card of its own, indented by the avatar's width and a gap; a reply box closes it. */
+.tl-thread { display: flex; flex-direction: column; gap: var(--s-2); }
+.tl-thread-list { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.tl-reply { margin-inline-start: var(--s-6); }
+.tl-reply-box { margin-inline-start: var(--s-6); }
+.tl-reply-box .tc-composer { padding: var(--s-2) var(--s-3); }
+.tl-deleted { background: none; }
+.tl-gone { display: flex; align-items: center; gap: var(--s-2); margin: 0; font-size: var(--fs-xs); }
+.tl-gone .tl-time { margin-left: auto; }
+.tl-resolved { min-width: 0; }
+.tl-resolved-btn { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding-block: var(--s-2); }
+.tl-resolved-btn:hover { background: var(--surface-2); color: var(--text); }
+.tl-resolved-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-resolved-note { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-xs); }
+/* What is new for this person (fleet-task-unread.js): a dot (with the number when there are several) on a card's tile and row, a strip at the top of
+   Home and a project's board, a "New" tag and a tinted edge on a comment — and where a comment stands (fleet-task-wake.js): a line of status under it. */
+.tb-unread { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: var(--s-2); vertical-align: middle; font-size: var(--fs-2xs); font-weight: var(--fw-semibold); color: var(--accent); font-variant-numeric: tabular-nums; }
+.tb-unread-dot { flex: none; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--accent); }
+.tb-tile.has-unread { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.tb-row.has-unread .tb-row-title { font-weight: var(--fw-semibold); }
+.tb-unread-strip { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.tb-unread-strip .tb-section-title { color: var(--accent); }
+.tb-unread-row { gap: var(--s-2) var(--s-3); }
+.tb-unread-row .tb-wait-title { flex: 1 1 240px; }
+.tb-unread-meta { font-size: var(--fs-xs); white-space: nowrap; }
+.tb-unread-more { margin: var(--s-2) 0 0; font-size: var(--fs-xs); }
+.tl-new { background: var(--accent-dim); color: var(--accent); }
+.tl-unread { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.tl-wakes { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin: var(--s-2) 0 0; padding: 0 0 0 36px; list-style: none; }
+.tl-wake { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2); }
+.tl-wake > svg { flex: none; }
+/* M-3908: a status line keeps zh words whole (「通知」, never 「通 / 知」) and wraps under its icon; a long name breaks only where it must. */
+.tl-wake > span, .tl-wake .tb-link { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.tl-wake .tb-link { font-size: inherit; text-align: start; color: inherit; }
+/* On a touch screen or a phone what a finger presses is a 44px box (style guide §7): the link to an agent's reply, and a card's title in the unread strip (grown by padding, given back by margin). */
+@media (pointer: coarse), (max-width: 899px) {
+  .tl-wake .tb-link { display: inline-flex; align-items: center; min-height: var(--tap); }
+  .tb-unread-row .tb-wait-title { --grow: max(0px, calc((var(--tap) - 1lh) / 2)); padding-block: var(--grow); margin-block: calc(-1 * var(--grow)); }
+  .tb-unread-more .tb-link { display: inline-flex; align-items: center; min-height: var(--tap); }   /* M-3908: "N more cards" */
+}
+.tl-wake.wk-ok, .tl-wake.wk-done { color: var(--ok); }
+.tl-wake.wk-busy { color: var(--accent); }
+.tl-wake.wk-bad { color: var(--danger); }
+.tl-wake.wk-warn { color: var(--warn); }
+.tl-wake.wk-muted { color: var(--text-3); }
+@media (prefers-reduced-motion: no-preference) { .wk-spin { animation: pulse 1.4s ease-in-out infinite; } }
+/* The comment the page was opened at (#c42): lit for a moment. */
+.tl-flash { border-color: var(--accent); background: var(--accent-dim); }
+@media (prefers-reduced-motion: no-preference) { .tl-card { transition: background-color 0.4s ease, border-color 0.4s ease; } }
+/* The edit box replaces the words in place: the card's own text area, then its hint and the two buttons. */
+.tl-edit { display: flex; flex-direction: column; gap: var(--s-2); padding-left: 36px; }
+.tl-edit textarea { display: block; width: 100%; min-height: 72px; }
+.tl-edit-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.tl-edit-hint { margin-right: auto; font-size: var(--fs-xs); }
+/* Reactions are the chat's chip (app.css `.msg-reactions .reaction`); pressable here, the viewer's own accented, as a Hub room's are. */
+.tl-reacts { padding-left: 36px; margin-top: var(--s-2); }
+.tl-reacts .react-chip { gap: 4px; cursor: pointer; color: var(--text); }
+.tl-reacts span.react-chip { cursor: default; }
+/* (`.tl` first: a Hub room's rules for the same chip, once its sheet is loaded, must not turn the count dim or accent-on-accent.) */
+.tl .tl-reacts .react-chip .n, .tl .tl-reacts .react-chip.mine .n { font-family: var(--font-ui, inherit); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--text); }
+.tl-reacts .react-chip.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); }
+.tl-reacts button.react-chip:hover { border-color: var(--accent); }
+.tl-reacts button.react-chip:focus-visible, .tl-pick .react-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tl-pick { margin-left: 36px; }
+.tl-pick .react-opt { width: 36px; height: 36px; padding: 0; justify-content: center; font-family: var(--font-emoji); font-size: var(--fs-xl); line-height: 1; }
+/* On a touch screen or a phone every control a person presses is a 44px box (style guide §7): a reaction chip you can press, the quick set's choices, and the thread's text button. */
+@media (pointer: coarse), (max-width: 899px) {
+  .tl-reacts button.react-chip { min-height: var(--tap); min-width: var(--tap); }
+  .tl-pick .react-opt { width: var(--tap); height: var(--tap); }
+  .tl-resolved-note .tb-link { display: inline-flex; align-items: center; min-height: var(--tap); }
+}
 
 /* The quick create: a title, three chips, the rest folded away (fleet-task-create.js). */
 .tb-qc-title { width: 100%; min-height: 40px; padding: 0 var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
@@ -412,11 +520,16 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tl-line, .tl-more { padding: 0 var(--s-3); }
   .tc-composer { padding: var(--s-3); }
   .tc-composer > .btn { align-self: stretch; min-height: var(--tap); }
+  .tc-compose-foot .btn { min-height: var(--tap); }
+  .tc-to { min-height: var(--tap); }
+  .tl-tools .icon-btn { width: var(--tap); height: var(--tap); }
+  .tl-reply, .tl-reply-box { margin-inline-start: var(--s-4); }
+  .tl-edit, .tl-reacts, .tl-wakes { padding-left: 0; }
+  .tb-unread-meta { white-space: normal; }
+  .tl-pick { margin-left: 0; }
+  .tl-edit-foot .btn { min-height: var(--tap); }
+  .tl-resolved-btn { min-height: var(--tap); }
   .tl-filter .tb-seg-btn { min-height: var(--tap); }
-  .tb-view-bar { gap: var(--s-2); }
-  .tb-view-toggle { order: -1; }
-  .tb-find { flex: 1 1 100%; order: 0; }
-  .tb-view-toggle .tb-seg-btn, .tb-view-bar .menu-text { min-height: var(--tap); }
   .tb-list-head { display: none; }
   .tb-row-code { width: auto; }
   .tb-row-prio { width: auto; }
@@ -424,8 +537,6 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tb-tile-more { opacity: 1; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-3)) 0 0; }
   .tb-tile-top { min-height: 0; }
   .tb-group-toggle { min-height: var(--tap); }
-  .tb-status-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); width: 100%; margin: 0 0 var(--s-3); border-radius: var(--r-md); }
-  .tb-status-seg .tb-seg-btn { min-height: var(--tap); padding: 0 var(--s-2); border-radius: var(--r-sm); font-size: var(--fs-xs); }
   .tb-col:not(.is-current) { display: none; }
   .tb-col > .tb-col-head { display: none; }
   .tb-qc-chip { min-height: var(--tap); }
@@ -437,6 +548,106 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .p-fleet input.s-ui-toggle::after { transition: none; }
 }
 
+/* ── The Tasks page on a phone ("plan A"): laid out for the width, and every control a 44px box (style guide §7) ───────────────────
+   TOUCH (a phone, or any touch screen) is about the box a finger gets; PHONE (the narrow layout, where one status shows at a time)
+   is about where things go — a tablet on its side keeps the desk's layout with the bigger boxes. Nothing is drawn bigger: a control's
+   box grows by a transparent border and a negative margin gives the room back (as .info-tip-btn does, and the No project picker);
+   what is painted stops at the padding edge (background-clip), a button's outline is an inset ring, so the page keeps its spacing.
+   `--drawn` is the control's own height; `--grow` is what it takes on each side. */
+@media (pointer: coarse), (max-width: 899px) {
+  :is(.tb-head-back, .tb-bar-head .tb-head-actions .btn, .tb-home .tb-head-actions .btn, .tb-stats > .tb-insights, .tb-view-toggle .tb-seg-btn, .tb-view-actions .btn, .tb-scroll-btn) {
+    --grow: max(0px, calc((var(--tap) - var(--drawn, 36px)) / 2));
+    position: relative; min-height: var(--tap); border-block: var(--grow) solid transparent; margin-block: calc(-1 * var(--grow)); background-clip: padding-box;
+    /* The corners are worked out for the PAINTED shape, not the 44px box: a pill's painted end is a half circle (--drawn / 2 both ways).
+       The painted corner is the box's radius less the border (--bx sideways, --grow up and down), so the box's own radius is
+       (--drawn / 2 + --bx) across and --tap / 2 down. */
+    border-radius: calc(var(--drawn, 36px) / 2 + var(--bx, 1px)) / calc(var(--tap) / 2);
+  }
+  .tb-head-back { --drawn: 30px; }
+  .tb-stats > .tb-insights { --drawn: 26px; }
+  .tb-view-toggle .tb-seg-btn { --drawn: 30px; --bx: 0px; }
+  .tb-scroll-btn { --drawn: 30px; --bx: 2px; }
+  .tb-view-actions .btn { --drawn: 30px; }
+  /* a button that had an outline keeps it as a ring on the painted edge (the border that carried it is transparent now) */
+  :is(.tb-bar-head .tb-head-actions .btn, .tb-home .tb-head-actions .btn, .tb-view-actions .btn):not(.btn-primary, .btn-ghost) { border-color: transparent; box-shadow: inset 0 0 0 1px var(--border); }
+  /* Filter / Display and the 🔍 when they are on: the blue is a ring on the painted edge too — the border stays transparent and the
+     painted background stops at the padding edge (the desk rule's `background` shorthand would paint the whole 44px box) */
+  .tb-view-bar .tb-view-actions > .menu > .menu-text.active, .tb-view-bar .tb-view-actions > .tb-search-toggle.active { border-color: transparent; background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--accent); }
+  .tb-scroll-btn { border-inline: 2px solid transparent; margin-inline: -1px; }   /* the pair's boxes meet in the 2px gap, they do not overlap */
+  /* the picked one's lift is a shadow round its box, which is the grown one: the colour alone says it (it is drawn on the painted edge) */
+  .tb-view-toggle .tb-seg-btn.active { box-shadow: none; }
+  /* The keyboard focus ring is drawn on the painted edge too, as round and as far from it as on a desk: a pseudo-element the size of the
+     painted shape (the button's padding box) carries it, where the button's own outline would follow the 44px box. */
+  :is(.tb-head-back, .tb-bar-head .tb-head-actions .btn, .tb-home .tb-head-actions .btn, .tb-stats > .tb-insights, .tb-view-toggle .tb-seg-btn, .tb-view-actions .btn, .tb-scroll-btn):focus-visible { outline: none; }
+  :is(.tb-head-back, .tb-bar-head .tb-head-actions .btn, .tb-home .tb-head-actions .btn, .tb-stats > .tb-insights, .tb-view-toggle .tb-seg-btn, .tb-view-actions .btn, .tb-scroll-btn):focus-visible::after {
+    content: ""; position: absolute; inset: 0; border-radius: var(--r-full); outline: 2px solid var(--focus); outline-offset: 2px; pointer-events: none;
+  }
+  .tb-view-toggle .tb-seg-btn:focus-visible::after, .tb-scroll-btn:focus-visible::after { outline-offset: 1px; }
+  /* the search fields: a text box is a control too (the 36px it is drawn at, a 44px box); its corner is the desk's (--r-sm) once the border is taken off,
+     and its focus ring is the wrapper's (the field's footprint is the painted box), so it is the desk's ring */
+  :is(.tb-search input) { --grow: max(0px, calc((var(--tap) - 36px) / 2)); min-height: var(--tap); border-block: var(--grow) solid transparent; margin-block: calc(-1 * var(--grow)); background-clip: padding-box;
+    border-radius: var(--r-sm) / calc(var(--r-sm) + var(--grow)); }
+  .tb-search input:focus { box-shadow: none; outline: none; }
+  .tb-search:focus-within::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-sm); box-shadow: 0 0 0 2px var(--focus); pointer-events: none; }
+}
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  /* A project's head: [← Projects … Agent + Main task], [name … Insights], the description, the progress (its bar across the width), the banner.
+     The wrappers a desk ignores (.tb-name, .tb-progress) are the cells; the rest of the head's boxes give way to the grid. */
+  .tb-bar-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-3); }
+  .tb-head-main, .tb-title, .tb-stats { display: contents; }
+  .tb-head-back { grid-column: 1; grid-row: 1; justify-self: start; }
+  .tb-bar-head > .tb-head-actions { grid-column: 2; grid-row: 1; flex: none; flex-wrap: nowrap; justify-content: flex-end; }
+  /* The name's row starts 4px lower: with the row gap that leaves the buttons' 44px boxes above and Insights' box below clear of each other. */
+  .tb-name { grid-column: 1; grid-row: 2; display: flex; align-items: center; gap: var(--s-2); min-width: 0; margin-top: var(--s-1); }
+  .tb-bar-head .tb-stats > .tb-insights { grid-column: 2; grid-row: 2; justify-self: end; --drawn: 32px; margin-top: calc(var(--s-1) - var(--grow)); padding: 0 var(--s-3); background-color: var(--surface); }
+  .tb-bar-head .tb-stats > .tb-insights:hover:not(:disabled) { background-color: var(--surface-2); }
+  .tb-head-lead { grid-column: 1 / -1; }
+  .tb-progress { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--fs-sm); min-width: 0; }
+  .tb-progress > .tb-bar { width: auto; flex: 1 1 64px; min-width: 64px; }
+  .tb-stats > .tb-sort-link { grid-column: 1 / -1; margin-top: 0; }
+  /* M-3668: "Archived · N" on its own row under the name (in the name's row it squeezed the name letter by letter). */
+  .tb-stats > .tb-archived-link { grid-column: 1 / -1; justify-self: start; }
+  /* Home's head: the title with Agent and New project in its row; the search under it, across the width. */
+  .tb-home > .tb-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-2); }
+  .tb-home > .tb-head > .s-page-title { flex: 1 1 auto; min-width: min-content; }
+  .tb-home > .tb-head > .tb-head-actions { display: contents; }
+  .tb-home .tb-head-actions > .btn { flex: none; order: 1; gap: 6px; padding-inline: 10px; }   /* "Projects" + Instances + New project fit 390px; on a narrower phone the buttons wrap under the title */
+  .tb-home .tb-head-actions > .tb-search { flex: 1 1 100%; order: 2; min-width: 0; }
+  /* The toolbar: one row — the switch at the left; Filter, Display and the 🔍 at the right; the field opens under it; the chips after. */
+  .tb-view-bar { gap: var(--s-3) var(--s-2); margin: var(--s-2) 0; }   /* 12px between its rows: the row above's boxes and the search field's box do not overlap */
+  .tb-view-toggle { flex: none; }
+  .tb-view-actions { display: flex; align-items: center; gap: var(--s-2); margin-left: auto; flex: none; }
+  .tb-view-actions .btn { --drawn: 34px; padding-inline: var(--s-3); }
+  .tb-search-toggle { --bx: var(--grow); display: inline-flex; width: var(--tap); padding: 0; border-inline: var(--grow) solid transparent; margin-inline: calc(-1 * var(--grow)); }
+  .tb-view-bar .tb-view-actions .menu-list { left: auto; right: 0; }
+  .tb-find { flex: 1 1 100%; order: 1; min-width: 0; }
+  .tb-find.is-closed { display: none; }
+  .tb-filters > * { order: 2; }
+  /* The statuses: ONE row of pills that scrolls sideways (the picked one is brought into view: fleet-tasks.js); a status without
+     cards is quieter and can still be picked. A pill is drawn 32px in its 44px box; the row clips what it scrolls, so the box is its height. */
+  .tb-status-seg { display: flex; gap: var(--s-2); width: auto; margin: 0 calc(-1 * var(--s-4)) var(--s-1); padding: 0 var(--s-4); scroll-padding-inline: var(--s-4); background: none; border-radius: 0;
+    overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .tb-status-seg::-webkit-scrollbar { display: none; }
+  .tb-status-seg .tb-seg-btn { --drawn: 32px; --grow: max(0px, calc((var(--tap) - var(--drawn)) / 2)); position: relative; flex: none; min-height: var(--tap); padding: 0 var(--s-3); border-block: var(--grow) solid transparent;
+    border-radius: calc(var(--drawn) / 2) / calc(var(--tap) / 2);   /* the painted end is a half circle (16 / 16), not the 22 / 16 oval the box's own 22px radius would leave */
+    background-color: var(--surface); background-clip: padding-box; color: var(--text-2); font-size: var(--fs-sm); }
+  .tb-status-seg .tb-seg-btn:hover { background-color: var(--surface-2); }
+  .tb-status-seg .tb-seg-btn.active, .tb-status-seg .tb-seg-btn.active:hover { background-color: var(--accent-fill); color: var(--on-accent); box-shadow: none; font-weight: var(--fw-semibold); }
+  .tb-status-seg .tb-seg-btn.is-empty:not(.active) { color: var(--text-3); }
+  .tb-status-seg .tb-seg-btn.is-empty:not(.active) .tb-dot { opacity: 0.45; }
+  .tb-status-seg .tb-seg-btn:focus-visible { outline: none; }
+  .tb-status-seg .tb-seg-btn:focus-visible::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-full); outline: 2px solid var(--focus); outline-offset: 1px; pointer-events: none; }
+  /* No frame round the cards: the column's own box is not drawn (one status shows, so it frames nothing); the cards run the full width. */
+  .tb-columns { gap: 0; }
+  .tb-col { padding: 0; border-width: 0; border-radius: 0; background: none; }
+}
+/* A phone narrower than 390px (a 360px Android, an SE): the head's "Agent / Instances" button keeps its icon and the label goes to a screen
+   reader only (the tooltip says it too), or the way back, Instances and "Main task" would not fit one row. */
+@media (max-width: 389px) {
+  .tb-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Home's icon-only button is 36px wide drawn: its 44px box grows sideways into the gap (4px of the 8px) the same way */
+  .tb-home .tb-head-actions > .btn:not(.btn-primary) { --bx: 4px; border-inline: 4px solid transparent; margin-inline: -4px; }
+}
 /* ── what the agent is doing on a card ─────────────────────────────────────────────────────────────── */
 /* The mark beside a tile's or a row's number, and the state on the card's page: a dot that breathes only while the
    assignee is working (still, with reduced motion; the word says it either way). Busy with several cards: quiet grey. */
@@ -445,6 +656,9 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tr-state { padding: 2px var(--s-2); font-size: var(--fs-xs); }
 .tr-mark.s-working .tr-dot, .tr-state.s-working .tr-dot { animation: pulse 1.2s ease-in-out infinite; }
 .tr-mark.shared { background: var(--surface-2); color: var(--text-2); }
+/* Running on a card it was given but has not claimed: the same mark with a dashed edge — it is an inference, and not what the board says yet. */
+.tr-mark.unclaimed { outline: 1px dashed color-mix(in srgb, currentColor 60%, transparent); outline-offset: -1px; }
+.tr-note.tr-unclaimed { color: var(--warn); }
 .tr-mark.s-needs, .tr-state.s-needs { background: var(--warn-bg); color: var(--warn); }
 .tr-mark.s-stuck, .tr-state.s-stuck { background: var(--danger-bg); color: var(--danger); }
 .tr-state.s-idle { background: var(--surface-2); color: var(--text-2); }
@@ -490,4 +704,114 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 }
 @media (prefers-reduced-motion: reduce) {
   .tr-mark.s-working .tr-dot, .tr-state.s-working .tr-dot { animation: none; }
+}
+
+/* ── live state and handoffs on a main task (fleet-task-flow.js) ───────────────────────────────────────── */
+/* A sub task in the list says what is going on in its own row, with no second line (the row is one button: it opens the card). Its agent is running it: the row is
+   tinted as a running board row is and, while motion is allowed, a light sweeps over the title (the page's text colour and accent; nothing moves with reduced motion).
+   Any other state is a short label beside the title (`.tf-chip`, the tones below); the whole sentence, with the step, is the row's tooltip. */
+.tp-subs .tc-children button.is-running { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.tp-subs .tc-children button.is-running:hover { background: var(--accent-dim); }
+@keyframes tf-shimmer { to { background-position: 0 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((-webkit-background-clip: text) or (background-clip: text)) {
+    .tf-shimmer {
+      background: linear-gradient(100deg, var(--text) 0%, var(--text) 38%, var(--accent) 50%, var(--text) 62%, var(--text) 100%) 100% 0 / 260% 100% no-repeat;
+      -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: tf-shimmer 2.4s linear infinite;
+    }
+  }
+}
+.tf-chip { display: inline-block; margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: var(--r-full); background: color-mix(in srgb, currentColor 8%, transparent); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); white-space: nowrap; vertical-align: baseline; }
+.tf-item > svg { flex: none; }
+.tf-item { display: flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-2); }
+.tf-says { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-spin { flex: none; }
+.tf-busy { color: var(--accent); }
+.tf-ok, .tf-done { color: var(--ok); }
+.tf-bad { color: var(--danger); }
+.tf-warn { color: var(--warn); }
+.tf-muted { color: var(--text-3); }
+.tf-wait { color: var(--text-2); }
+/* The main task's "Agent activity": one line per sub task that has something going on, its number at the end (it opens that sub task). */
+.tf-lines { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.tf-item .tf-says { flex: 0 1 auto; }
+.tf-item .tf-card { flex: none; margin-left: auto; }
+/* On a touch screen or a phone the sub task's number in the block (it opens that sub task) is a 44px box (style guide §7). */
+@media (pointer: coarse), (max-width: 899px) { .tf-item .tf-card { display: inline-flex; align-items: center; justify-content: flex-end; min-height: var(--tap); min-width: var(--tap); } }
+.tf-item.tf-k-running .tf-says { font-weight: var(--fw-semibold); }
+.tf-extra { font-size: var(--fs-xs); }
+/* A handoff in the activity stream: a thin row like the history's, but never folded away, its sentence in the text colour, where it stands under it. */
+.tl-baton { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.tl-baton > .tl-line { color: var(--text); }
+.tl-baton > .tl-line .tl-mark { color: var(--accent); }
+.tl-baton .tf-wakes { margin-top: 2px; padding-left: calc(var(--s-4) + 20px + var(--s-2)); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  /* No tooltip on a phone: the block's line wraps instead of being cut. */
+  .tf-item { align-items: flex-start; }
+  .tf-item > .tf-spin, .tf-item > svg { margin-top: 4px; }
+  .tf-item .tf-says { white-space: normal; overflow-wrap: anywhere; }
+  .tl-wake > .tf-spin { margin-top: 3px; }
+  .tl-baton .tf-wakes { padding-left: calc(var(--s-3) + 20px + var(--s-2)); }
+}
+
+/* M-3668: the Done column's "Show 20 more" under its newest cards; this week's count beside its title; the Archive's filter. */
+.tb-done-more { display: block; margin: var(--s-2) auto; }
+/* #4428 capture check: under the Done column's head, not in it (a narrow head squeezed its title to 「完 / 成」). */
+.tb-done-week-line { margin: 0 0 var(--s-2); font-size: var(--fs-xs); }
+.tb-nowrap { white-space: nowrap; }
+.tb-archive .tb-row-time { width: 11em; }
+.tb-archive-who { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-3); font-size: var(--fs-sm); color: var(--text-2); }
+
+/* Markdown in a card's fields and in a file's preview: the timeline's own rules (`.tl-body.md …`, above) — the element carries
+   `.tl-body` and `.md` too — with the timeline's indent (the avatar's width) taken off, and the field's own box and size. */
+.tc-md.tl-body { padding: var(--s-2); }
+.tf-md.tl-body { padding: var(--s-2) var(--s-3); }
+.tc-md.tl-body { cursor: text; }
+/* The Edit button: on the desk it sits at the field's top right, shown on hover or focus, with room reserved for it so it never covers text;
+   on a touch screen it is always there and a 44px box; on a phone it is a row of its own under the text (nothing to cover). */
+.tc-md-wrap { position: relative; min-width: 0; }
+.tc-md-edit { position: absolute; top: 2px; right: 2px; opacity: 0; }
+.tc-md-wrap:hover .tc-md-edit, .tc-md-edit:focus-visible { opacity: 1; }
+.tp .tc-md-wrap .tc-text { padding-right: calc(var(--s-8) + var(--s-4)); }
+@media (pointer: coarse) { .tc-md-edit { opacity: 1; min-width: var(--tap); min-height: var(--tap); } }
+/* The Edit button is a quiet ghost button, easy to miss on the dark theme: its enabled state takes the accent token (the colour of links and
+   selected text, defined for every theme) in its text and border. Colour only: the size and the 44px touch box are the rules above. */
+.tc-md-edit.btn-ghost { color: var(--accent); border-color: var(--accent); }
+
+/* Files on a card (fleet-task-files.js): under the comment they came with, and together in the card's Files field. One row each — the
+   name (the download), the size, who and when, the Download button — then what the page can show of it: the picture, the text, the preview. */
+.tf-list { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.tl-files { margin: var(--s-2) 0 0 36px; }
+.tf-row { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
+.tf-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); min-width: 0; }
+.tf-icon { display: inline-flex; flex: none; color: var(--text-3); }
+.tf-name { min-width: 0; overflow-wrap: anywhere; color: var(--text); font-weight: var(--fw-semibold); text-decoration: none; }
+.tf-name:hover { text-decoration: underline; }
+.tf-meta { font-size: var(--fs-xs); color: var(--text-3); }
+.tf-grow { flex: 1 1 auto; }
+.tf-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.tf-img { display: block; width: fit-content; max-width: 100%; }
+.tf-img img { display: block; max-width: min(100%, 420px); max-height: 280px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); object-fit: contain; }
+.tf-pre { margin: 0; padding: var(--s-2) var(--s-3); max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre; }
+.tf-body { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.tf-body > .tf-pre { border: 0; }
+.tf-body > .tf-more { align-self: flex-start; margin: 0 var(--s-3) var(--s-2); }
+.tf-note { margin-top: 0; }
+.tf-count { margin-left: var(--s-1); font-weight: var(--fw-regular); color: var(--text-3); }
+.tf-html, .tf-text { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.tf-holder { margin-top: 0; }
+/* While a preview runs, its bar — "Stop preview" and the mark that this is a preview — stays at the top of the scrolling page for as long as the
+   preview's box is on screen, so a person using the embedded page never has to scroll back up to stop it or to remember what it is. (The page's
+   header sits above the scrolling area, so `top: 0` is directly under it.) The bar is opaque and above the frame; it keeps the 44px boxes below. */
+.tf-actions.tf-live { position: sticky; top: 0; z-index: 3; align-items: center; padding: var(--s-1) 0; background: var(--bg); border-bottom: 1px solid var(--border); }
+.tf-live-mark { display: inline-flex; align-items: center; padding: 2px var(--s-2); border-radius: var(--r-full); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+/* A running preview has a place of its own: a frame that fills a box of fixed height (a page that lays itself out by the window's height — a
+   canvas game — has no height of its own to report, and the automatic height left it a strip of 40px). A page taller than the box scrolls. */
+.tf-holder:not(:empty) { display: flex; flex-direction: column; height: min(75vh, 640px); min-height: 260px; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .tl-files { margin-left: 0; }
+  .tf-dl, .tf-actions .btn, .tf-more { min-height: var(--tap); }
+  .tc-md-wrap { display: flex; flex-direction: column; }
+  .tp .tc-md-wrap .tc-text { padding-right: var(--s-2); }
+  .tc-md-edit { position: static; opacity: 1; align-self: flex-start; min-width: var(--tap); min-height: var(--tap); }
 }

@@ -90,7 +90,7 @@ async function coverage(sections: string[], skipAbsent: (e: any) => boolean = ()
   return [missing, absent];
 }
 /** Drawn only with a fixed hostname (a named tunnel): checked by the named-tunnel case below. */
-const NAMED_ONLY = new Set(["access.public-auto-open", "access.authority-named-link"]);
+const NAMED_ONLY = new Set(["access.public-auto-open", "access.authority-named-link"]);   // M-4051: the preview address is found without one too (its prerequisite note)
 // Settings → Hub: Connect to a Hub is drawn only once membership is on and the page is marked a member (alpha.6 #2).
 const MEMBER_ONLY = new Set(["hub.connect", "hub.page-sharing"]);
 
@@ -317,3 +317,33 @@ describe("#2347 §6: Ctrl K has a Settings group", () => {
    const schema={host_monitoring:true,host_monitoring_page:enabled};expect(reg.searchSettings('monitoring',schema).some((e:any)=>e.id==='host.monitoring')).toBe(enabled);
   });
  });
+
+describe("M-4051: Preview address from search lands on Public & sharing, with or without a fixed hostname", () => {
+  const box = () => p.root.querySelector("#settingsSearch") as any;
+  const tab = (id: string) => (p.root.querySelector(`[data-settings-tabs=access][data-settings-tab=${id}]`) as any).hidden;
+  const go = async (how: "click" | "Enter") => {
+    await open("agents");
+    box().value = "web.public_link.preview_hostname"; fire(box(), "input"); await settle(4);
+    const first = p.root.querySelector(".s-find-item.on") as any;
+    expect(first.querySelector(".s-find-label").textContent).toBe("Preview address");
+    if (how === "click") fire(first, "click");
+    else { const e = new MiniEvent("keydown", { bubbles: true, cancelable: true }); (e as any).key = "Enter"; box().dispatchEvent(e); }
+    await settle(4);
+    await open("access");
+  };
+  it.each(["click", "Enter"] as const)("without a fixed hostname (%s): Public & sharing opens and its prerequisite note takes focus", async (how) => {
+    await go(how);
+    const note = p.root.querySelector("#publicPreviewNeedsFixed") as any;
+    expect([nav.navStore.get().route.section, tab("overview"), tab("sharing"), !!note, p.document.activeElement === note, /s-flash/.test(note.closest(".card").getAttribute("class"))])
+      .toEqual(["access", true, false, true, true, true]);
+  });
+  it.each(["click", "Enter"] as const)("with a fixed hostname (%s): the editable field takes focus", async (how) => {
+    rawWeb = { public_link: { hostname: "chat.example.com", tunnel_token_env: "AGEND_CLOUDFLARE_TUNNEL_TOKEN" } }; namedHost = "chat.example.com";
+    try {
+      await go(how);
+      const field = p.root.querySelector("#publicWebPreviewHostname") as any;
+      expect([tab("overview"), tab("sharing"), !!field, p.document.activeElement === field, !!p.root.querySelector("#publicPreviewNeedsFixed")])
+        .toEqual([true, false, true, true, false]);
+    } finally { rawWeb = {}; namedHost = null; }
+  });
+});

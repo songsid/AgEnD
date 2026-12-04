@@ -14,10 +14,28 @@ import { operationDigest, personKeyString } from "./identity.js";
 import { validateAuthorization } from "./protocol.js";
 import type { HubAuthorizationLease, HubAuthorizationRequest, HubAuthorizationResult, HubExposure, HubGrant } from "./types.js";
 import type { HubLinkContext } from "./server.js";
-import { exposureOf, grantApplies, grantOf, readExposure, readGrant } from "./catalog.js";
+import { exposureOf, grantApplies, grantOf, readExposure, readDirectAccess } from "./catalog.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 
-export const LEASE_MS = 5_000;
+/** Mint and persist the same shorter lease so unchanged Fleets tolerate a Hub clock up to 1s ahead. */
+export const LEASE_ISSUANCE_MARGIN_MS = 1_000;
+export const LEASE_MS = 5_000 - LEASE_ISSUANCE_MARGIN_MS;
+/** M-3600: how long a member's authorize waits before its one retry of a transient refusal. */
+export const AUTHORIZE_RETRY_MS = 300;
+type AuthorizeStage = "message" | "asker-directory" | "owner-directory" | "grant" | "link";
+/** M-3600: the step an operation() was on when it threw, for authorize's log. The error itself is never replaced. */
+interface AuthorizeTrace { stage: AuthorizeStage }
+/** A refusal's cause for the Hub's log: stage + code only (never content, names or directory text). */
+function causeCode(e: unknown): string {
+  if (e instanceof HubProtocolError) return e.code;
+  const name = e instanceof Error ? e.name : typeof e;
+  return /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(name) ? name : "error";
+}
+/** Worth one more try: the directory, the group/grant check or the database could not answer. A real refusal is not. */
+function transient(stage: AuthorizeStage, e: unknown): boolean {
+  if (stage === "message" || stage === "link") return false;
+  return !(e instanceof HubProtocolError) || e.code === "unavailable" || e.code === "backpressure";
+}
 /** P1 question lifetime (hub.md §2: at most 24 hours). */
 export const QUESTION_LIFETIME_MS = 24 * 60 * 60_000;
 export const TERMINAL = new Set(["rejected", "cancelled", "failed"]);
@@ -36,9 +54,9 @@ export type Facts = { ok: true; exposure: HubExposure; grant: HubGrant } | { ok:
 export function messageFacts(db: Database.Database, msg: MessageRow, now: number, permit?: HubOperationPermit): Facts {
   if (msg.expires_at <= now) return { ok: false, reason: "expired" };
   if (TERMINAL.has(msg.stage)) return { ok: false, reason: "denied" };
-  const room = db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(msg.room_id) as { state: string } | undefined;
-  if (!room || room.state !== "active") return { ok: false, reason: "revoked" };
-  const g = readGrant(db, msg.grant_id), e = readExposure(db, msg.exposure_id);
+  const room = db.prepare("SELECT state, grant_id FROM hub_direct_room_access WHERE id=?").get(msg.room_id) as { state: string; grant_id: string } | undefined;
+  if (!room || room.state !== "active" || room.grant_id !== msg.grant_id) return { ok: false, reason: "revoked" };
+  const g = readDirectAccess(db, msg.grant_id), e = readExposure(db, msg.exposure_id);
   if (!g || !e) return { ok: false, reason: "revoked" };
   const grant = grantOf(g), exposure = exposureOf(e);
   if (grant.revision !== msg.grant_revision || exposure.revision !== msg.exposure_revision) return { ok: false, reason: "stale" };
@@ -48,7 +66,8 @@ export function messageFacts(db: Database.Database, msg: MessageRow, now: number
 }
 
 export class HubPolicyService {
-  constructor(private readonly core: HubCore) {}
+  constructor(private readonly core: HubCore, private readonly log?: (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void,
+    private readonly retryMs = AUTHORIZE_RETRY_MS) {}
 
   /** Both people of a message are eligible in the directory now (two fresh lookups, bounded). */
   async peopleEligible(msg: Pick<MessageRow, "asker" | "owner">): Promise<boolean> {
@@ -56,14 +75,32 @@ export class HubPolicyService {
   }
 
   /** Group authority is re-resolved for this exact message, never borrowed from its admission lease. */
-  async operation(msg: MessageRow, link: HubLinkContext): Promise<HubOperationPermit> {
-    const row = this.core.atomic(db => readMessage(db, msg.id));
+  async operation(msg: MessageRow, link: HubLinkContext, trace: AuthorizeTrace = { stage: "message" }): Promise<HubOperationPermit> {
+    const finishTiming = this.core.sendTiming?.start("authorize.resolve");
+    try {
     const identity = (m: MessageRow) => JSON.stringify([m.id, m.fleet_id, m.asker, m.owner, m.grant_id, m.grant_revision, m.exposure_id, m.exposure_revision, m.content_digest]);
+    trace.stage = "message";
+    const row = this.core.atomic(db => readMessage(db, msg.id));
     if (!row || identity(row) !== identity(msg) || row.fleet_id !== link.fleetId || row.owner !== personKeyString(link.owner)) throw new HubProtocolError("stale");
     const image = identity(row), epoch = link.linkEpoch;
-    if (!(await this.peopleEligible(row))) throw new HubProtocolError("revoked");
-    const permit = await this.core.exposureGrant(row.exposure_id, row.grant_id, personFromString(row.asker),
-      { requestId: randomUUID(), current: () => link.current() });
+    // M-3600: each directory lookup is its own step, so a refusal's log names which one could not answer.
+    trace.stage = "asker-directory";
+    // A directory that could not answer is "unavailable" (retried once by authorize), never a revocation.
+    const finishAsker = this.core.sendTiming?.start("authorize.asker-directory");
+    let askerEligible: boolean;
+    try { askerEligible = await this.core.eligibleOrUnavailable(personFromString(row.asker)); } finally { finishAsker?.(); }
+    if (!askerEligible) throw new HubProtocolError("revoked");
+    trace.stage = "owner-directory";
+    const finishOwner = this.core.sendTiming?.start("authorize.owner-directory");
+    let ownerEligible: boolean;
+    try { ownerEligible = await this.core.eligibleOrUnavailable(personFromString(row.owner)); } finally { finishOwner?.(); }
+    if (!ownerEligible) throw new HubProtocolError("revoked");
+    trace.stage = "grant";
+    const finishGrant = this.core.sendTiming?.start("authorize.grant");
+    let permit: HubOperationPermit;
+    try { permit = await this.core.exposureGrant(row.exposure_id, row.grant_id, personFromString(row.asker),
+      { requestId: randomUUID(), current: () => link.current() }); } finally { finishGrant?.(); }
+    trace.stage = "link";
     if (!link.current()) throw new HubProtocolError("stale");
     const assertCurrent = () => {
       permit.assertCurrent();
@@ -72,6 +109,7 @@ export class HubPolicyService {
         || personKeyString(link.owner) !== row.owner) throw new HubProtocolError("stale");
     };
     assertCurrent(); return { grant: permit.grant, assertCurrent };
+    } finally { finishTiming?.(); }
   }
 
   /** A member's `authorize.request` on its current link → a lease for exactly that operation, or a bounded refusal. */
@@ -90,9 +128,30 @@ export class HubPolicyService {
     // Another fleet's message is "not-found": a member never learns what it was not sent.
     if (!first || first.fleet_id !== link.fleetId) return refuse("not-found");
     if (request.exposureRevision !== first.exposure_revision) return refuse("stale", first);
-    let permit: HubOperationPermit;
-    try { permit = await this.operation(first, link); }
-    catch (e) { return refuse(e instanceof HubProtocolError && (e.code === "revoked" || e.code === "denied") ? e.code : "unavailable", first); }
+    let permit!: HubOperationPermit;   // assigned by the first operation() or its one retry; every other path returns
+    const trace: AuthorizeTrace = { stage: "message" };
+    const meta = (e: unknown, attempt: number) => ({ phase: request.phase, messageId: request.messageId, fleetId: link.fleetId, attempt, stage: trace.stage, code: causeCode(e) });
+    const denial = (x: unknown) => x instanceof HubProtocolError && (x.code === "revoked" || x.code === "denied") ? x.code : null;
+    try { permit = await this.operation(first, link, trace); }
+    catch (e) {
+      // M-3600: a directory, grant or database step that could not answer gets one more try (a member's question was held for
+      // a link round-trip on a single slow lookup). A real refusal, a changed message or a dropped link never does.
+      let last: unknown = e, attempt = 1, retried = false;
+      if (!denial(e) && transient(trace.stage, e) && link.current()) {
+        this.log?.("info", "Hub authorize retrying after a transient refusal", meta(e, 1));
+        await new Promise(resolve => setTimeout(resolve, this.retryMs));
+        if (link.current()) {
+          attempt = 2;
+          try { permit = await this.operation(first, link, trace); retried = true; }
+          catch (again) { last = again; }
+        }
+      }
+      if (!retried) {
+        const code = denial(last);
+        if (!code) this.log?.("warn", "Hub authorize refused", meta(last, attempt));
+        return refuse(code ?? "unavailable", first);
+      }
+    }
     if (!link.current()) return { ok: false, reasonCode: "stale" };
     const now = this.core.now();
     try {

@@ -15,18 +15,21 @@ function rig(type:"discord"|"telegram"="discord",legacyAdmission=false,existingR
  classic.register("111111111111111111","fixture-adapter","roomAgent","Example room","fixture-owner","claude-code");fm.classicChannels=classic;
  const adapter={id:"fixture-adapter",type,sendText:vi.fn(async()=>({messageId:"fixture-message",chatId:"111111111111111111"})),react:vi.fn(async()=>{}),editMessage:vi.fn(async()=>{})};
  fm.adapter=adapter as never;fm.worlds.set(adapter.id,{id:adapter.id,adapter} as never);
+ const registerHubContactAdmission=vi.fn();
+ fm.daemons.set("roomAgent",{registerHubContactAdmission,releaseHubContactAdmission() {}} as never);
  const responses:any[]=[];fm.instanceIpcClients.set("roomAgent",{connected:true,send:(message:any)=>{responses.push(message);return true;}} as never);
  vi.spyOn(fm as any,"touchActivity").mockImplementation(()=>{});vi.spyOn(fm as any,"setTopicIcon").mockImplementation(()=>{});vi.spyOn(fm as any,"afterReplyRouted").mockImplementation(()=>{});
  vi.spyOn(fm as any,"waitForInstanceIdle").mockResolvedValue(true);
  const inbound:any[]=[];vi.spyOn(fm,"deliverToInstance").mockImplementation(async(_agent,payload,options)=>{if(options?.beforeInput&&!await options.beforeInput())return false;inbound.push(payload);return true;});
  const send=async(tool:string,args:any)=>{responses.length=0;await (fm as any).handleOutboundFromInstance("roomAgent",{tool,args,fleetRequestId:"fixture-rpc",adapterId:adapter.id});await vi.waitFor(()=>expect(responses.length).toBeGreaterThan(0));return responses.at(-1);};
- const ask=async(contactLimit=true)=>await (fm as any).deliverHubQuestion({agent:"roomAgent",correlationId:"hub-fixture-question",text:"PRIVATE_HUB_QUESTION",contactLimit,beforeInput:async()=>true,stillCurrent:()=>true});
- return {fm,classic,adapter,inbound,send,ask,root};
+ const ask=async(contactLimit=true)=>await (fm as any).deliverHubQuestion({agent:"roomAgent",correlationId:"hub-fixture-question",text:"PRIVATE_HUB_QUESTION",contactLimit,beforeInput:async()=>true,stillCurrent:()=>true,inputCurrent:()=>true});
+ return {fm,classic,adapter,inbound,send,ask,root,registerHubContactAdmission};
 }
 it("lists and resolves a registered Classic room through the same agent-consent path",async()=>{
  const r=rig();expect((r.fm as any).hubMemberAgents()).toContainEqual({name:"roomAgent",display:"Example room",kind:"classic-room"});
  expect((r.fm as any).hubAgentToken("roomAgent")).toMatch(/^[a-f0-9]{64}$/);expect(await r.ask()).toBe(true);
- expect(r.inbound[0]).toMatchObject({type:"fleet_inbound",content:"PRIVATE_HUB_QUESTION",meta:{chat_id:"",thread_id:"",from_instance:"agend-hub"}});
+ expect(r.registerHubContactAdmission).toHaveBeenCalledWith("hub-fixture-question","PRIVATE_HUB_QUESTION",expect.any(Function));
+ expect(r.inbound[0]).toMatchObject({type:"fleet_inbound",hub_contact_input:true,content:"PRIVATE_HUB_QUESTION",meta:{chat_id:"",thread_id:"",from_instance:"agend-hub"}});
 });
 it.each(["discord","telegram"] as const)("never routes Hub-turn reply/react/edit to the %s room, even with contact limit off",async platform=>{
  // A room-only target reaches the real channel router, without a Fleet-topic alias.

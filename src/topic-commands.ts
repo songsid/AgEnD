@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 const execAsync = promisify(exec);
 import type { FleetContext } from "./fleet-context.js";
 import type { ChannelAdapter, InboundMessage, SendOpts } from "./channel/types.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "./channel/message-edit-errors.js";
 import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi } from "./config.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { formatCents } from "./cost-guard.js";
@@ -528,6 +529,8 @@ const PROFILE_RE = /^\/profile(?:@\w+)?(?:\s+([\s\S]*))?$/;
 const RESTART_RE = /^\/restart(?:@[A-Za-z0-9_]*)?(?:\s+(.*))?$/i;
 const LEGACY_INSTALL_RE = /^\/install[-_]cli(?:@\S+)?(?:\s+([\s\S]*))?$/;
 const VISIBILITY_RE = /^\/visibility(?:@\S+)?(?:\s+([\s\S]*))?$/i;
+/** `/update`, `/update@bot`, and the same with a trailing `now`. `/update nowhere` is the agent's text. */
+const UPDATE_RE = /^\/update(?:@\S+)?(?:\s+now)?$/i;
 /** `/name` or `/name@bot`. */
 const bare = (name: string) => (text: string) => text === `/${name}` || text.startsWith(`/${name}@`);
 /** `/name`, `/name@bot`, or `/name <args>`. */
@@ -549,7 +552,7 @@ const GENERAL_FORMS: TypedForms = [
   ["tips", withArgs("tips")],
   ["login", withArgs("login")],
   ["install-cli", text => LEGACY_INSTALL_RE.test(text)],
-  ["update", bare("update")],
+  ["update", text => UPDATE_RE.test(text.trim())],
   // #1569: /web is the same command — recognized here as /dashboard, so the gate, refusals and handler are one path.
   ["dashboard", text => withArgs("dashboard")(text) || withArgs("web")(text)],
   ["visibility", text => VISIBILITY_RE.test(text)],
@@ -1599,7 +1602,9 @@ export class TopicCommands {
       // "-" distinguishes "backend has no effort setting" from an unset one:
       // an empty cell would read as missing data rather than not-applicable.
       const effort = this.ctx.resolveInstanceEffort?.(name).effort ?? "-";
-      rows.push([displayName, backend, model, contextStr, effort, stateLabel]);
+      // M-3943: the account it signs in with — "default" for the shared login, "-" where the backend has no profiles.
+      const profile = backend === "-" ? "-" : this.ctx.credentialProfileLabel?.(name, backend) ?? "-";
+      rows.push([displayName, backend, profile, model, contextStr, effort, stateLabel]);
     }
 
     if (rows.length === 0) return { rows: [], notes: [], empty: translate("status.no_instances") };
@@ -1632,7 +1637,7 @@ export class TopicCommands {
     if (data.empty) return data.empty;
     return [
       `## ${t("status.title")}`, "", t("status.table_header"),
-      "|----------|---------|-------|-----|--------|-------|",
+      "|----------|---------|---------|-------|-----|--------|-------|",
       ...data.rows.map(row => `| ${row.join(" | ")} |`), "", ...data.notes,
     ].join("\n");
   }
@@ -1646,8 +1651,8 @@ export class TopicCommands {
       const headers = say("status.table_header").split("|").map(x => x.trim()).filter(Boolean);
       report = {
         title: say("status.title"),
-        columns: [...headers.slice(0, 5), headers[headers.length - 1]],
-        rows: data.rows.map(row => [...row.slice(0, 5), row[row.length - 1].replace(/^[⏸✗🔴🟢🔵]\s*/u, "")]),
+        columns: headers,
+        rows: data.rows.map(row => [...row.slice(0, -1), row[row.length - 1].replace(/^[⏸✗🔴🟢🔵]\s*/u, "")]),
         notes: data.empty ? [data.empty] : data.notes.map(line => line.replace(/\*\*/g, "")),
       };
     } else {
@@ -1767,11 +1772,55 @@ export class TopicCommands {
       return;
     }
 
+    // Bare `/update` posts the card. `/update now` keeps today's immediate path.
+    const immediate = /^\/update(?:@\S+)?\s+now\b/i.test((msg.text ?? "").trim());
+    if (!immediate) {
+      // M-3967: the card itself, with its buttons, where it was typed (the fresh check first).
+      if (this.ctx.showUpdateCard) {
+        const here = { adapter, adapterId: msg.adapterId ?? adapter.id, chatId, ...(threadId ? { threadId } : {}) };
+        let words = await this.ctx.showUpdateCard(here);
+        // M-4120: the card is already here and current: no second card; a reply to it points there. Prism #4769 (1): the
+        // reply is strict, so a card deleted on the platform is learned (nothing is sent) and the card is posted again.
+        if (words !== null && typeof words === "object" && words.kept) {
+          try { await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, replyTo: words.kept, replyStrict: true }); return; }
+          catch (err) {
+            // Prism #4769 r2: refused for another reason (the card is not known gone): said in words that claim no reply.
+            if (!(err instanceof ReplyTargetGoneError)) {
+              if (!(err instanceof StrictReplyRefusedError)) throw err;
+              await adapter.sendText(chatId, t("update.chatcard.here_unquoted"), { threadId });
+              return;
+            }
+          }
+          // The proof names that card: under the sync's lock it replaces only that card, never a newer one (r2).
+          words = await this.ctx.showUpdateCard({ ...here, replaceGone: words.kept });
+          // A newer card is already here (another /update replaced it first): a reply to that one.
+          if (words !== null && typeof words === "object") {
+            await adapter.sendText(chatId, t("update.chatcard.here"), { threadId, ...(words.kept ? { replyTo: words.kept } : {}) });
+            return;
+          }
+        }
+        if (words !== null && typeof words === "object") await adapter.sendText(chatId, t("update.chatcard.here"), { threadId });
+        else if (words !== null) await adapter.sendText(chatId, words, { threadId });
+        return;
+      }
+      const words = this.ctx.describeFreshUpdateOffer ? await this.ctx.describeFreshUpdateOffer() : this.ctx.describeUpdateOffer?.();
+      await adapter.sendText(chatId, words ?? t("update.offer.none", "AgEnD"), { threadId });
+      return;
+    }
+    const refused = this.ctx.refuseImmediateUpdate?.();
+    if (refused) {
+      await adapter.sendText(chatId, refused, { threadId });
+      return;
+    }
+
     const sent = await adapter.sendText(chatId, t("update.progress.preparing", 0), { threadId });
     this.ctx.beginUpdateProgress?.(adapter, chatId, threadId, sent.messageId);
 
     // The CLI picks the channel from the installed version it replaces; see UPDATE_COMMAND. #1450 C5: the INSTALLED
     // agend, verified by identity, by absolute path — or a refusal, never whatever `agend` is first on PATH.
+    // M-3770 (#4480 §4): the machine's pre-flight, proven again now, before the installed agend is resolved or run.
+    const preflightRefusal = await this.ctx.updatePreflightGate?.("press");
+    if (preflightRefusal) { this.ctx.failUpdateProgress?.(preflightRefusal); return; }
     const installed = await resolveInstalledAgend();
     if (!installed.ok) {
       this.ctx.failUpdateProgress?.(`${t("update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
@@ -1785,10 +1834,12 @@ export class TopicCommands {
       this.ctx.failUpdateProgress?.(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
       return;
     }
+    await this.ctx.refreshUpdateOffer?.({ forRun: true });   // M-3964: the run's label is what it installs; M-4041: no card under it
     if (!this.ctx.hasFleetAdmins(msg.adapterId) || !this.ctx.isFleetAdmin(msg.userId, msg.adapterId) || this.ctx.isFleetStopping()) {
       this.ctx.failUpdateProgress?.(t("not_authorized"));
       return;
     }
+    this.ctx.beginUpdateRun?.();
     const logPath = updateLogPath(this.ctx.dataDir);
     const ts = new Date().toISOString();
     const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);

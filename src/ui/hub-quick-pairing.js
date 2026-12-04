@@ -10,12 +10,13 @@ import { hq } from "./hub-quick-strings.js";
 import { hr } from "./hub-read-strings.js";
 import { linkHubCss } from "./hub-strings.js";
 import { linkHubOwnerCss } from "./hub-owner-strings.js";
+import { dateTimeText } from "/assets/clock-text.js";
 /** A member Settings reader opts into code rows only alongside this renderer. */
 export const pairingNoticesV3 = true;
 
 const reason = (r) => hq(r.code === "expired" ? "expired" : r.code === "conflict" ? "conflict" : r.code === "backpressure" ? "limit"
   : r.code === "denied" || r.code === "revoked" ? "denied" : r.code === "unavailable" || r.code === "unreachable" ? "unavailable" : "failed");
-const time = (at) => { try { return new Date(at).toLocaleString(lang() === "zh-TW" ? "zh-TW" : "en", { dateStyle: "medium", timeStyle: "short" }); } catch { return new Date(at).toLocaleString(); } };
+const time = (at) => { try { return dateTimeText(at, { dateStyle: "medium", timeStyle: "short" }, lang() === "zh-TW" ? "zh-TW" : "en"); } catch { return dateTimeText(at); } };
 
 /** The page controls its own attempt only. The separate fleet-local proof is never performed by this component. */
 export function QuickPairingGuide({ allowed = false, publishAllowed = false, onConnected = () => {} }) {
@@ -94,27 +95,44 @@ export function QuickPairingGuide({ allowed = false, publishAllowed = false, onC
   </div>`;
 }
 
-function Notice({ notice, admin = false, memberOrigin = null, after = () => {} }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState(false);
+function Notice({ notice, admin = false, memberOrigin = null, after = () => {}, onReview = null }) {
+  const [busy, setBusy] = useState(false), [errorKey, setErrorKey] = useState(null);
   const live = useRef(true); useEffect(() => () => { live.current = false; }, []);
   const revoke = async () => {
     if (busy || notice.revoked) return;
     if (!(await confirmDialog({ message: hq("revokeAsk", notice.label), confirmLabel: hq("revoke"), danger: true })) || !live.current) return;
-    setBusy(true); setError(false); const c = hubClient();
+    setBusy(true); setErrorKey(null); const c = hubClient();
     const r = await (admin ? c.revokeFleet(notice.fleetId) : c.revokeOwnFleet(notice.fleetId, notice.generation));
     if (!live.current) return;
-    setBusy(false); if (!r.ok) setError(true); else after();
+    setBusy(false); if (!r.ok) setErrorKey("revokeFailed"); else after();
   };
+  const review = async () => {
+    if (busy || !onReview) return;
+    setBusy(true); setErrorKey(null);
+    let ok = false;
+    try { ok = (await onReview(notice.id))?.ok === true; } catch { /* keep the notice prominent on failure */ }
+    if (live.current) { setBusy(false); if (!ok) setErrorKey("reviewFailed"); }
+  };
+  const reviewButton = onReview && !notice.reviewed
+    ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${review}>${hq("markReviewed")}</button>` : null;
   let href = null;
-  if (memberOrigin) { try { const origin = new URL(memberOrigin); if (origin.protocol === "https:") href = `${origin.origin}/ui/hub?securityNotice=${encodeURIComponent(notice.id)}`; } catch { /* no link */ } }
-  return html`<div data-pairing-notice=${notice.id}><p><b>${hq("notice", notice.label)}</b></p><p class="note">${notice.source === "code" ? he("byCode") : notice.source === "manual" ? hj("manualApproved") : hq("approved")} ${time(notice.at)}</p>
+  if (memberOrigin) { try { const origin = new URL(memberOrigin); if (origin.protocol === "https:") href = `${origin.origin}/ui/hub?view=notices&securityNotice=${encodeURIComponent(notice.id)}`; } catch { /* no link */ } }
+  return html`<div data-pairing-notice=${notice.id}>
+    <p class="hub-notice-heading"><b>${hq("notice", notice.label)}</b>
+      ${notice.reviewed ? html`<span class="contact-pill ok">${hq("reviewed")}</span>` : null}</p>
+    <p class="note">${notice.source === "code" ? he("byCode") : notice.source === "manual" ? hj("manualApproved") : hq("approved")} ${time(notice.at)}</p>
     <p class="note">${hq("fleetId")} <code class="hub-fp-full">${notice.fleetId}</code></p>
     <p class="note">${hq("revokeHint")}</p>
     ${/* M-3217 (the user, beta.6): the link to the Hub is the notice's action button, in the same row as the in-place Revoke
         (it was a bare link styled as a button, flush under the text); the notice is a column with even gaps (hub.css). */ ""}
-    ${notice.revoked ? html`<span class="tag">${hq("revoked")}</span>` : href ? html`<div class="field-row hub-notice-actions"><a class="btn btn-primary" target="_blank" rel="noopener noreferrer" href=${href}>${hq("review")}<${Icon} name="external" size=${14} /></a></div>`
-      : html`<div class="field-row hub-notice-actions"><button type="button" class="btn btn-danger" disabled=${busy} onClick=${revoke}>${hq("revoke")}</button></div>`}
-    ${error ? html`<p class="err" role="alert">${hq("revokeFailed")}</p>` : null}</div>`;
+    ${notice.revoked ? html`<span class="tag">${hq("revoked")}</span>` : null}
+    ${!notice.revoked || reviewButton ? html`<div class="field-row hub-notice-actions">
+      ${notice.revoked ? null : href
+        ? html`<a class="btn btn-primary" target="_blank" rel="noopener noreferrer" href=${href}>${hq("review")}<${Icon} name="external" size=${14} /></a>`
+        : html`<button type="button" class="btn btn-danger" disabled=${busy} onClick=${revoke}>${hq("revoke")}</button>`}
+      ${reviewButton}
+    </div>` : null}
+    ${errorKey ? html`<p class="err" role="alert">${hq(errorKey)}</p>` : null}</div>`;
 }
 
 /** Narrowing remains available when current connect permission is denied or unknown. */
@@ -133,11 +151,22 @@ export function OwnedFleetRevoke({ fleet, onRevoked }) {
   return html`<button type="button" class="btn btn-sm btn-danger" disabled=${busy} onClick=${revoke}>${hq("revoke")}</button>
     ${error ? html`<small class="err" role="alert">${hq("revokeFailed")}</small>` : null}`;
 }
-export function PairingNotices({ admin = false, memberNotices = null, memberOrigin = null, empty = null }) {
+export function PairingNotices({ admin = false, memberNotices = null, memberOrigin = null, empty = null, canReview = false, reviewMember = null }) {
   const c = hubClient(), live = useRef(true), epoch = useRef(0), acked = useRef(new Set());
   const [noticeError, setNoticeError] = useState(null);
   const [notices, setNotices] = useState(memberNotices || []);
   const [historyOpen, setHistoryOpen] = useState(false), [historyCount, setHistoryCount] = useState(99);
+  const [confirmedReviews, setConfirmedReviews] = useState(() => new Set());
+  const openedDeepLink = useRef(null);
+  const performReview = memberNotices ? reviewMember : canReview && typeof c.reviewPairingNotice === "function" ? id => c.reviewPairingNotice(id) : null;
+  const onReview = performReview ? async id => {
+    const mine = epoch.current;
+    const result = await performReview(id);
+    if (result?.ok && live.current && mine === epoch.current) {
+      setConfirmedReviews(previous => new Set([...previous, id]));
+    }
+    return result;
+  } : null;
   const load = async () => {
     const mine = epoch.current;
     let r; try { r = await (c.pairingNoticesV3 === true ? c.pairingNotices(3) : c.pairingNotices()); } catch { r = { ok: false, code: "unreachable" }; }
@@ -175,13 +204,23 @@ export function PairingNotices({ admin = false, memberNotices = null, memberOrig
     else void load().then(r => { if (current()) { if (r.ok) subscribe(); else later(recover, r); } });
     return () => { live.current = false; epoch.current++; clearTimeout(timer); off(); };
   }, [memberNotices]);
-  const requested = new URLSearchParams(location.search).get("securityNotice"), target = notices.find(n => n.id === requested) || notices[0];
-  const older = notices.filter(n => n !== target);
+  const requested = new URLSearchParams(location.search).get("securityNotice");
+  const isReviewed = n => n.reviewed === true || confirmedReviews.has(n.id);
+  const requestedNotice = notices.find(n => n.id === requested);
+  const target = requestedNotice && !isReviewed(requestedNotice) ? requestedNotice : notices.find(n => !isReviewed(n));
+  const older = notices.filter(n => n !== target && n !== requestedNotice);
+  if (requestedNotice && requestedNotice !== target) older.unshift(requestedNotice);
   useEffect(() => {
-    if (memberNotices || !target) return;
+    if (!requestedNotice || openedDeepLink.current === requested) return;
+    openedDeepLink.current = requested;
+    if (isReviewed(requestedNotice)) setHistoryOpen(true);
+  }, [requestedNotice, requested]);
+
+  useEffect(() => {
+    if (memberNotices || !target && !historyOpen) return;
     let cancelled = false;
     // A collapsed history is not shown. Bound rendering and ACK fan-out even at the 1024-record retention cap.
-    void (async () => { for (const n of [target, ...(historyOpen ? older.slice(0, historyCount) : [])]) {
+    void (async () => { for (const n of [...(target ? [target] : []), ...(historyOpen ? older.slice(0, historyCount) : [])]) {
       if (cancelled || !live.current) return;
       if (acked.current.has(n.id)) continue;
       acked.current.add(n.id);
@@ -189,15 +228,15 @@ export function PairingNotices({ admin = false, memberNotices = null, memberOrig
       catch { acked.current.delete(n.id); }
     } })();
     return () => { cancelled = true; };
-  }, [notices, memberNotices, historyOpen, historyCount]);
+  }, [notices, target, memberNotices, historyOpen, historyCount]);
   // `empty`: what a page of its own shows with no notice (the Hub's Notices page, cid-hub-shell-parity); elsewhere nothing.
-  if (!target && !noticeError) return empty;
+  if (!notices.length && !noticeError) return empty;
+  const historyLabel = hq("noticeHistory");
   const status = noticeError ? html`<p class="note" role="status" data-notices="retrying">${hr(noticeError)}</p>` : null;
-  if (!target) return html`<aside class="card hub-security-notices" aria-label=${hq("notices")}><h3>${hq("notices")}</h3>${status}</aside>`;
   return html`<aside class="card hub-security-notices" aria-label=${hq("notices")}><h3>${hq("notices")}</h3>${status}
-    <${Notice} key=${target.id} notice=${target} admin=${admin} memberOrigin=${memberOrigin} after=${load} />
-    ${older.length ? html`<details onToggle=${e => setHistoryOpen(e.currentTarget.open)}><summary>${hq("previous")} (${older.length})</summary>
-      ${older.slice(0, historyCount).map(n => html`<${Notice} key=${n.id} notice=${n} admin=${admin} memberOrigin=${memberOrigin} after=${load} />`)}
+    ${target ? html`<${Notice} key=${target.id} notice=${target} admin=${admin} memberOrigin=${memberOrigin} after=${load} onReview=${onReview} />` : null}
+    ${older.length ? html`<details open=${historyOpen} onToggle=${e => setHistoryOpen(e.currentTarget.open)}><summary>${historyLabel === "hubQuick.noticeHistory" ? hq("previous") : historyLabel} (${older.length})</summary>
+      ${older.slice(0, historyCount).map(n => html`<${Notice} key=${n.id} notice=${isReviewed(n) ? { ...n, reviewed: true } : n} admin=${admin} memberOrigin=${memberOrigin} after=${load} onReview=${onReview} />`)}
       ${historyCount < older.length ? html`<button type="button" class="btn btn-sm" onClick=${() => setHistoryCount(n => n + 100)}>${hq("more")}</button>` : null}</details>` : null}
   </aside>`;
 }
@@ -214,5 +253,6 @@ export function MemberPairingNotices() {
     const off = c.subscribe(update); return () => { live = false; off(); };
   }, []);
   const origin = safeWebOrigin(pairing);
-  return origin && rows.length ? html`<${PairingNotices} memberNotices=${rows} memberOrigin=${origin} />` : null;
+  return origin && rows.length ? html`<${PairingNotices} key=${pairing.binding} memberNotices=${rows} memberOrigin=${origin}
+    reviewMember=${c.noticeReviewAvailable?.() ? id => c.reviewPairingNotice(id, pairing) : null} />` : null;
 }

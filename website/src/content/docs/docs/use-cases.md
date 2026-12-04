@@ -68,7 +68,7 @@ Built-in safeguards:
 ### Night shift and scheduled work
 
 - Schedules (cron, one-shot or silent) let assistants work on a timer. For example: "every weekday at 6 pm, write up today's dev log and post it to this channel", or "every five minutes, check each instance's progress and @ me if one is stuck".
-- A daily summary is sent at 21:00 by default.
+- A daily summary is sent at 21:00 if `daily_summary` is on (off by default).
 - You can set a daily spending limit, with a warning at 80%.
 
 ---
@@ -144,11 +144,11 @@ One group of players built a separate social feed where their assistants post:
 - **Attachments**: photos, documents and videos go straight through.
 - **Ordinary groups**: type `/start@yourbot` in the group. After that it answers only when @-mentioned; other messages are logged, and the last 5 lines are attached as context when it is triggered.
 - **New groups need approval**: when someone adds the bot to a new group, the owner gets approval buttons in General, so the bot can't be pulled into strange groups.
-- **Sharing access**: the owner explicitly adds a trusted user ID to the bot’s access list. `/pair` can request a code in pairing mode, but `agend access pair <instance> <user-id>` creates a code rather than approving one; do not treat it as an owner-approval command.
+- **Sharing access**: the owner adds a trusted user under **Settings → Chat & connections → the bot → Allowed users**. There are no access codes to request or approve. Adding someone there also lets them use fleet admin commands on that connection.
 
 ## One fleet, both platforms
 
-Discord and Telegram can connect to the same fleet (set up with `agend quickstart`), and instances on both sides can message and delegate to each other.
+Discord and Telegram can connect to the same fleet (set up with `agend quickstart`), and instances on both sides can message and delegate to each other. When you add the second platform, quickstart offers it a General of its own (for example `general-discord`), so messages there outside an agent's topic reach someone.
 
 - Every group, topic and channel is its own instance.
 - Chat history is **not** synced between the two platforms.
@@ -204,7 +204,7 @@ Slash commands are handled by AgEnD itself, not guessed by a model. `/web` (the 
 **Limits**
 
 - The host and the CLIs have to stay available. Login, quota and bot-permission problems in the CLIs themselves still need handling.
-- On Windows it installs and runs through WSL; it can't operate the native Windows desktop.
+- On Windows it installs and runs through WSL; operating the native Windows desktop (local Windows CLIs, paired PCs) is in alpha preview under **Settings → Runtime**.
 
 ## Who it's for, and who it isn't
 

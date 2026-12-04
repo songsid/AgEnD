@@ -31,7 +31,17 @@ const SIDES = /^[ \t]*[│┃][ \t]?(.*?)[ \t]*[│┃]?[ \t]*$/;
 const FOOTER_ROWS = 3;
 /** Refuse oversized captures rather than offering an approval for a truncated request. */
 export const SELECTION_REQUEST_MAX = 128_000;
-const SHELL_TITLE = /^[ \t]*(?:Bash|PowerShell) command[ \t]*$/;
+/**
+ * M-4130: a shell command card's title row, as Claude Code (2.1.333–2.1.335) builds it. The title is "Bash command", "Bash
+ * command (unsandboxed)", "Bash command (runs on <where>)", "PowerShell command", "PowerShell command (unsandboxed)", or in
+ * the fitted frame "Run command" / "Run PowerShell command". When the command isn't the main agent's, Claude appends its
+ * source after a dim "· ": `from the <name> agent`, `from a subagent`, `from the "<name>" workflow`, `from a workflow`,
+ * `from a remote cloud agent`, `from the <name> plugin`, `from a plugin`. Matching only the bare title held every
+ * subagent's dangerous command for a person, with no buttons: "Bash command · from the general-purpose agent" (2.1.335).
+ */
+export const SHELL_TITLE = new RegExp("^[ \\t]*(?:Bash command(?: \\((?:unsandboxed|runs on [^()]+)\\))?"
+  + "|PowerShell command(?: \\(unsandboxed\\))?|Run command|Run PowerShell command)"
+  + "(?: · from (?:the \"[^\"]+\" workflow|a workflow|the .+ agent|a subagent|a remote cloud agent|the .+ plugin|a plugin))?[ \\t]*$");
 const CODEX_COMMAND_TITLE = /^[ \t]*Would you like to run the following command\?[ \t]*$/;
 /** Only a provider-owned whole countdown row is mutable; command arguments and option labels never are. */
 const AUTO_DENY_ROW = /^[ \t]*⚠[ \t]+Claude Code will automatically (?:deny|block) this request in (?:\d+:\d\d|about \d+ (?:minute|second)s?)(?:, to avoid (?:blocking progress on|holding up) an unattended session)?[ \t]*$/;

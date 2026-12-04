@@ -1,3 +1,7 @@
+import {roomHistorySchema,roomHistoryResultSchema} from "./room-history-model.js";
+import { validPeopleQuery } from "./people-query.js";
+import { questionCloseSchema, questionCloseResultSchema } from "./question-close-model.js";
+import {roomAskerIdentitySchema} from './room-asker-identity-model.js';
 import {roomMemberOptions,boundedRoomMembersSchema} from "./room-members-model.js";
 import {roomBriefSchema} from "./room-brief-model.js";
 import {agentIntroSchema,agentIntroResultSchema} from "./agent-intro-model.js";
@@ -5,6 +9,8 @@ import { agentPicturesSchema, agentPicturesResultSchema, agentPictureChunkSchema
 import { agentCatalogSchema, agentCatalogRefreshSchema, exposureRequestSchema, exposureRequestResultSchema, exposureRequestAckSchema, exposureUndoSchema, exposureUndoResultSchema } from "./agent-catalog-model.js";
 /** Strict P1 frame schemas; importing this file creates no state, sockets or timers. */
 import { z } from "zod";
+import {sharingWaitSchema} from "./sharing-wait-model.js";
+import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "./receipt-reason.js";
 import {roomMentionFeedbackSchema} from "./room-mention-feedback-model.js";
 import { roomContextStateSchema, roomContextRequestSchema, roomContextInputSchema, roomContextResultSchema, roomContextInputResultSchema } from "./room-context-model.js";
 export { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
@@ -12,6 +18,10 @@ import { fleetUpdateRequestSchema, fleetUpdateCancelSchema, fleetUpdateStatusSch
 import { epoch, hash, identifier, person, plain, reason, uuid, validated, parseStrictJson } from "./validation.js";
 /** Phase 3 receiver offer; old-Hub compatibility is negotiated by the member client. */
 export const HUB_FLEET_UPDATE_CAPABILITY = "fleet-update-v1";
+/** M-3594: a 1:1 question may carry `askerName`, the asker's display name from the Hub's own directory (the source room asks
+ * use), never text the asker typed. Offered only beside fleet-update-v1 (a 32-name hello), and dropped with it on the
+ * legacy retry, so a 16-name member hello is unchanged. */
+export const HUB_ASKER_NAME_CAPABILITY = "asker-name-v1";
 import type { HubMemberFrame, HubServerFrame, HubAuthorizationRequest, HubAskerEnvelope } from "./types.js";
 import { validHubAnswerButtons } from "./buttons-model.js";
 import { recommendationSchema, recommendationAckSchema } from "./recommendation-model.js";
@@ -30,6 +40,8 @@ export const HUB_REVOCATION_CATCH_UP_MAX = 1_000_000;
 /** At most one catch-up per this interval, Hub-wide: each one reconnects every Fleet (Fable #4081 F1). */
 export const HUB_REVOCATION_CATCH_UP_INTERVAL_MS = 5 * 60_000;
 export const HUB_CAPABILITIES = ["identity-v1", "receipts-v1", "reconcile-v1"] as const;
+/** The member hello's capability cap (HUB_CAPABILITIES included). */
+export const HUB_HELLO_MAX = 32;
 /** Track C's injectable adapter uses these frames; advertised only when live dispatch is composed (R2). */
 export const HUB_ROOM_ASK_CAPABILITY = "room-ask-v1";
 /** Opted into by the mounted agent room-post adapter, never by an uncomposed member. */
@@ -58,6 +70,7 @@ export const roomFilesNegotiated = (features: ReadonlySet<string> | undefined): 
  * M-3144 permits 32 sends for fleet-update-v1, with one bounded retry dropping only that offer when an
  * older 16-cap Hub closes before welcome. Do not silently truncate other features. */
 export const HUB_OPTIONAL_CAPABILITIES: readonly string[] = ["welcome-caps-v1", "attachments-v1", "buttons-v1", "quota-band-v1", "pairing-notices-v1", "pairing-notices-v2", "pairing-notices-v3", "member-leave-v1", "web-origin-v1", "member-relocation-v1", "room-answer-buttons-v1"];
+export const HUB_PAIRING_NOTICE_REVIEW_CAPABILITY = "pairing-notice-review-v1";
 export const HUB_ATTACHMENT_FILE_MAX = 20 * 1024 * 1024;
 export const HUB_ATTACHMENTS_PER_MESSAGE = 10;
 /** Raw bytes per attachment chunk: base64 (4/3) plus the frame envelope stays under HUB_LIMITS.frame (256 KiB). */
@@ -82,11 +95,14 @@ export const attachmentName = plain(255).refine(s => s.length > 0 && !/[\\/\u000
 export const attachmentMime = z.string().regex(/^(?:image|application|text)\/[a-z0-9][a-z0-9.+-]{0,99}$/);
 export const attachmentRefSchema = z.strictObject({ id: uuid, name: attachmentName, size: z.number().int().min(1).max(HUB_ATTACHMENT_FILE_MAX), mime: attachmentMime, sha256: hash });
 const attachmentList = z.array(attachmentRefSchema).min(1).max(HUB_ATTACHMENTS_PER_MESSAGE).refine(list => new Set(list.map(r => r.id)).size === list.length, "Duplicate attachment");
-/** `attachments` only ever goes to a peer whose link enabled attachments-v1 (an old peer's strict schema refuses it). */
-export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question), identity: askerSchema, attachments: attachmentList.optional() });
+/** `attachments` only ever goes to a peer whose link enabled attachments-v1 (an old peer's strict schema refuses it);
+ * `askerName` only to one that enabled asker-name-v1 (M-3594). */
+export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question), identity: askerSchema, attachments: attachmentList.optional(),
+  askerName: plain(256).refine(s => s.trim().length > 0).optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
-  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: reason.optional() });
+  sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.literal("finished-without-answer")]).optional() })
+  .refine(r=>r.reasonCode!=="finished-without-answer"||r.stage==="failed");
 const scope = { messageId: uuid, operationId: uuid, exposureRevision: epoch };
 export const authorizationSchema = z.union([
   z.strictObject({ ...scope, phase: z.enum(["admit", "begin"]) }),
@@ -104,36 +120,37 @@ export const answerButtonsSchema = z.strictObject({ id: z.string().regex(/^[a-f0
 export const answerSchema = z.strictObject({ messageId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), contentDigest: hash, releaseLease: leaseSchema,
   attachments: attachmentList.optional(), buttons: answerButtonsSchema.optional() });
 export const roomContextSchema = z.strictObject({ author: plain(256), text: plain(HUB_LIMITS.question), at: epoch, repliedTo: z.literal(true).optional() });
-export const roomAskSchema = z.strictObject({ messageId: uuid, roomId: uuid, roomName: plain(120), exposureId: uuid,
+export const roomAskBaseSchema = z.strictObject({ messageId: uuid, roomId: uuid, roomName: plain(120), exposureId: uuid,
   asker: z.strictObject({ name: plain(256) }), text: plain(HUB_LIMITS.question), contextState: roomContextStateSchema.optional(), brief:roomBriefSchema.optional(), context: z.array(roomContextSchema).max(31)
     .refine(rows => rows.length <= 30 || rows.filter(r => r.repliedTo).length === 1), attachments: attachmentList.optional() });
+export const roomAskSchema=roomAskBaseSchema.extend({askerIdentity:roomAskerIdentitySchema.optional()});
 export const roomAnswerSchema = z.strictObject({ notAnswered:z.literal("finished-without-answer").optional(),messageId: uuid, roomId: uuid, exposureId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer),
   buttons: answerButtonsSchema.optional(), attachments: attachmentList.optional(),mentionFeedback:z.literal(true).optional() }).refine(v=>!v.notAnswered||v.text===""&&!v.buttons&&!v.attachments);
 export const roomAnswerAckSchema = z.strictObject({ messageId: uuid, answerId: uuid,mentionRefusals:roomMentionFeedbackSchema.optional() });
 /** M-3127 (room-answer-buttons-v1): `messageId` is the delivery (the question as the agent got it); "" takes the agent's reaction back. */
-export const roomReactSchema = z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uuid, emoji: z.string().max(16) });
-export const roomReactResultSchema = z.strictObject({ messageId: uuid, ok: z.boolean(), code: z.enum(["invalid", "denied", "not-found", "archived", "revoked"]).optional() });
+export const roomReactSchema = z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uuid, emoji: z.string().max(16), acknowledge: z.literal(true).optional() });
+export const roomReactResultSchema = z.strictObject({ messageId: uuid, ok: z.boolean(), acknowledged: z.literal(true).optional(), code: z.enum(["invalid", "denied", "not-found", "archived", "revoked"]).optional() });
 const roomPostRefusalCode = z.enum(["invalid", "denied", "revoked", "not-found", "archived", "ambiguous-room", "rate-limited", "conflict", "unavailable", "stale", "backpressure"]);
-const roomPostChoice = z.strictObject({ id: uuid, name: plain(120) });
+const roomPostChoice = z.strictObject({ id: uuid, name: plain(256), kind: z.literal("direct").optional() }).refine(v=>v.kind||Buffer.byteLength(v.name)<=120);
 export const roomListSchema = z.strictObject({ exposureId: uuid });
 export const roomListResultSchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), exposureId: uuid, rooms: z.array(roomPostChoice).max(200), truncated: z.boolean().optional() }),
   z.strictObject({ ok: z.literal(false), exposureId: uuid, code: roomPostRefusalCode, retryAt: epoch.optional() }),
 ]);
 export const roomPostSchema = z.strictObject({ exposureId: uuid, room: plain(128).refine(s => s.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(s)),
-  text: plain(HUB_LIMITS.question).refine(s => s.trim().length > 0), idempotencyKey: uuid, onBehalfOf: z.strictObject({ receiptId: z.string().regex(/^hmsg-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform(s => s.toLowerCase()) }).optional(),mentionFeedback:z.literal(true).optional() });
+  text: plain(HUB_LIMITS.answer), direct:z.literal(true).optional(), attachments:attachmentList.optional(), idempotencyKey: uuid, onBehalfOf: z.strictObject({ receiptId: z.string().regex(/^hmsg-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform(s => s.toLowerCase()) }).optional(),mentionFeedback:z.literal(true).optional() }).refine(b=>b.direct ? (b.text.trim().length>0||!!b.attachments?.length)&&!b.onBehalfOf&&!b.mentionFeedback : !b.attachments&&Buffer.byteLength(b.text)<=HUB_LIMITS.question&&b.text.trim().length>0);
 export const roomPostResultSchema = z.discriminatedUnion("ok", [
-  z.strictObject({ ok: z.literal(true), roomId: uuid, messageId: uuid, at: epoch,mentionRefusals:roomMentionFeedbackSchema.optional() }),
-  z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
+  z.strictObject({ ok: z.literal(true), roomId: uuid, messageId: uuid, at: epoch,message:plain(512).optional(),mentionRefusals:roomMentionFeedbackSchema.optional() }),
+  z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, message:plain(512).optional(), retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
 ]);
 
 export const roomMembersSchema = z.strictObject({ exposureId: uuid, room: plain(128).refine(s => s.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(s)),v2:z.literal(true).optional(),...roomMemberOptions }).refine(v=>v.v2||![v.query,v.kind,v.limit,v.cursor].some(x=>x!==undefined));
 export const roomMembersResultSchema = z.union([boundedRoomMembersSchema,
   z.strictObject({ ok: z.literal(true), roomId: uuid, members: z.array(z.strictObject({ id: plain(128), kind: z.enum(["person", "agent", "assistant"]), name: plain(256), presence: plain(32),
     owner: z.strictObject({ name: plain(256) }).optional(), presenceReason: plain(32).optional(), presenceNote: plain(256).optional() })).max(200) }),
-  z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
+  z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, message:plain(512).optional(), retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
 ]);
-export const peopleSearchSchema = z.strictObject({ exposureId: uuid, q: plain(64).refine(s => s.trim() === s && s.length >= 2 && !/[\u0000-\u001f\u007f]/.test(s)) });
+export const peopleSearchSchema = z.strictObject({ exposureId: uuid, q: plain(64).refine(s => s.trim() === s && validPeopleQuery(s)) });
 export const peopleSearchResultSchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), people: z.array(z.strictObject({ id: plain(128), name: plain(256), login: plain(256) })).max(20), truncated: z.boolean() }),
   z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, retryAt: epoch.optional() }),
@@ -165,12 +182,19 @@ export const relocationStatementSchema = z.strictObject({ v: z.literal(1), from:
 const frame = <T extends string, P extends z.ZodType>(type: T, payload: P) => z.strictObject({ v: z.literal(1), type: z.literal(type), requestId: uuid, linkEpoch: epoch, payload });
 /** Members can offer 32 names. The client retries a rejected pre-welcome offer once without fleet-update-v1. */
 const memberHelloCapabilities = z.array(identifier).max(32);
-const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(32), memberBootId: uuid });
+const hello = z.strictObject({ supportedVersions: z.array(epoch.min(1)).min(1).max(8), capabilities: z.array(identifier).max(HUB_HELLO_MAX), memberBootId: uuid });
 /** Members accept 32 welcome names; Hubs keep at most 16 unless the peer offered fleet-update-v1. */
 const hubWelcomeCapabilities = z.array(identifier).max(16).optional();
+/**
+ * M-3940: a member that offers this accepts up to HUB_WELCOME_WIDE_MAX welcome names. Older members (up to 2.4.0-beta.31)
+ * refuse more than HUB_WELCOME_MAX, so the Hub keeps their welcome at that size (hubWelcomeCapabilities in server.ts).
+ */
+export const HUB_WELCOME_WIDE_CAPABILITY = "welcome-caps-v2";
+export const HUB_WELCOME_MAX = 32;
+export const HUB_WELCOME_WIDE_MAX = 64;
 const welcome = z.strictObject({ selectedVersion: z.literal(1), hubId: uuid, fleetId: uuid, linkEpoch: epoch.min(1), revocationVersion: epoch,
   /** Sent only when the hello offered welcome-caps-v1: the Hub's own optional features. */
-  capabilities: z.array(identifier).max(32).optional(),
+  capabilities: z.array(identifier).max(HUB_WELCOME_WIDE_MAX).optional(),
   /** web-origin-v1 (M-2901): the Hub's current web address, signed with its issuer key (web-origin.ts). Only to a member that asked. */
   webOrigin: webOriginStatementSchema.optional() });
 const chunkData = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).max(Math.ceil(HUB_ATTACHMENT_CHUNK / 3) * 4);
@@ -179,13 +203,14 @@ const reconcile = z.strictObject({ afterReceiptSequence: epoch, messages: z.arra
 /** The authenticated link is the target. No caller-supplied Fleet ID, owner or credential. */
 export const memberLeavePayloadSchema = z.strictObject({});
 export const memberFrameSchema = z.union([
+  frame("question.close", questionCloseSchema),
   frame("agent.intro",agentIntroSchema),
   // agent-pictures-v1 (M-3533 R2b): a Fleet's shared agents' pictures, then the chunks the Hub asked for.
   frame("agent.pictures", agentPicturesSchema), frame("agent.picture", agentPictureChunkSchema),
   frame("agent.catalog", agentCatalogSchema), frame("exposure.request-result", exposureRequestResultSchema), frame("exposure.undo", exposureUndoSchema),
-  frame("room.list", roomListSchema), frame("room.post", roomPostSchema), frame("room.members", roomMembersSchema), frame("people.search", peopleSearchSchema), frame("room.post-answer-ack", roomPostAnswerAckSchema),
+  frame("room.history",roomHistorySchema), frame("room.list", roomListSchema), frame("room.post", roomPostSchema), frame("room.members", roomMembersSchema), frame("people.search", peopleSearchSchema), frame("room.post-answer-ack", roomPostAnswerAckSchema),
   frame("room.context-state", roomContextRequestSchema), frame("room.context-input", roomContextInputSchema),
-  frame("room.answer", roomAnswerSchema), frame("agent.state", agentStateSchema), frame("room.react", roomReactSchema),
+  frame("sharing-policy.wait", sharingWaitSchema), frame("room.answer", roomAnswerSchema), frame("agent.state", agentStateSchema), frame("room.react", roomReactSchema),
   frame("member.leave", memberLeavePayloadSchema),
   frame("hello", hello), frame("fleet.update-status", fleetUpdateStatusSchema), frame("fleet.info", fleetInfoSchema), frame("fleet.recommendation-ack", recommendationAckSchema), frame("exposure.snapshot", z.strictObject({ revision: epoch, exposures: z.array(exposureSchema).max(64) })),
   frame("receipt", receiptSchema), frame("answer", answerSchema), frame("reconcile", reconcile),
@@ -194,14 +219,16 @@ export const memberFrameSchema = z.union([
   frame("attachment.get", z.strictObject({ id: uuid, offset: epoch })), frame("attachment.put", attachmentChunk),
   frame("exposure.quota", exposureQuotaSchema),
   frame("pairing.notice-ack", z.strictObject({ id: uuid })),
+  frame("pairing.notice-review-ack", z.strictObject({ id: uuid })),
   // member-relocation-v1 only: the member stored this exact relocation durably.
   frame("relocate.ack", z.strictObject({ revision: epoch.min(1), digest: hash })),
 ]);
 export const serverFrameSchema = z.union([
+  frame("question.close-result", questionCloseResultSchema),
   frame("agent.intro-result",agentIntroResultSchema),
   frame("agent.pictures-result", agentPicturesResultSchema), frame("agent.picture-result", agentPictureResultSchema),
   frame("agent.catalog-refresh", agentCatalogRefreshSchema), frame("exposure.request", exposureRequestSchema), frame("exposure.request-ack", exposureRequestAckSchema), frame("exposure.undo-result", exposureUndoResultSchema),
-  frame("room.list-result", roomListResultSchema), frame("room.post-result", roomPostResultSchema), frame("room.members-result", roomMembersResultSchema), frame("people.search-result", peopleSearchResultSchema), frame("room.post-answer", roomPostAnswerSchema),
+  frame("room.history-result",roomHistoryResultSchema), frame("room.list-result", roomListResultSchema), frame("room.post-result", roomPostResultSchema), frame("room.members-result", roomMembersResultSchema), frame("people.search-result", peopleSearchResultSchema), frame("room.post-answer", roomPostAnswerSchema),
   frame("room.context-state-result", roomContextResultSchema), frame("room.context-input-result", roomContextInputResultSchema),
   frame("room.ask", roomAskSchema), frame("room.answer-ack", roomAnswerAckSchema), frame("room.react-result", roomReactResultSchema),
   frame("welcome", welcome), frame("fleet.update", fleetUpdateRequestSchema), frame("fleet.update-cancel", fleetUpdateCancelSchema), frame("fleet.update-status-ack", fleetUpdateStatusAckSchema), frame("fleet.recommendation", recommendationSchema), frame("question", questionSchema), frame("receipt", receiptSchema),
@@ -212,6 +239,7 @@ export const serverFrameSchema = z.union([
   frame("pairing.notice", pairingNoticeSchema),
   frame("pairing.notice-v2", pairingNoticeV2Schema),
   frame("pairing.notice-v3", pairingNoticeV3Schema),
+  frame("pairing.notice-reviewed", z.strictObject({ id: uuid })),
   frame("relocate", relocationStatementSchema),
 ]);
 export const parseMemberFrame = (input: string | Buffer): HubMemberFrame => validated(memberFrameSchema, parseStrictJson(input));
@@ -223,7 +251,10 @@ export function encodeMemberFrame(value: HubMemberFrame): string {
 }
 export function encodeServerFrame(value: HubServerFrame): string {
   const frame = parseServerFrame(JSON.stringify(value));
-  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
+  // The Hub echoes receipt-no-reply-v1 only to a member that offered it; only 64-name-parser builds offer it.
+  // Like fleet-update-v1, that negotiated marker proves this is not a legacy 16-name welcome reader.
+  if (frame.type === "welcome" && !frame.payload.capabilities?.includes(HUB_FLEET_UPDATE_CAPABILITY)
+    && !frame.payload.capabilities?.includes(HUB_NO_REPLY_RECEIPT_CAPABILITY)) validated(hubWelcomeCapabilities, frame.payload.capabilities);
   return JSON.stringify(frame);
 }
 export const validateAsker = (input: unknown): HubAskerEnvelope => validated(askerSchema, input);

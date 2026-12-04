@@ -2,7 +2,7 @@
 // fleet-office-pack.js). Each instance goes to the area for its state now and takes a seat slot there; when its state
 // changes it walks (along the pack's waypoints) to the new area. Pure — fleet-office.js draws it. Also here: what a
 // character says in its speech bubble, and which furniture is active.
-import { LOGICAL, own } from "./fleet-office-pack.js";
+import { canvasOf, own } from "./fleet-office-pack.js";
 import { flightMs, nameHash, pathLength, along, routeVia } from "./fleet-office-model.js";
 import { hue } from "./fleet-traffic.js";
 
@@ -83,7 +83,7 @@ export function assignSeats(pack, wants, prev = new Map(), seatPrefs = null) {
   };
   const pos = (area, slot) => (slot >= 0 ? areaOf(area).seats[slot] : spotsOf(area)[-slot - 1]);
   const usedIn = (area) => { if (!taken.has(area)) taken.set(area, new Set()); return taken.get(area); };
-  const give = (name, area, slot) => { const p = pos(area, slot); usedIn(area).add(slot); seats.set(name, { area, slot, x: p.x, y: p.y }); };
+  const give = (name, area, slot) => { const p = pos(area, slot); usedIn(area).add(slot); seats.set(name, { area, slot, x: p.x, y: p.y, ...(p.standFacing ? { standFacing: p.standFacing } : {}) }); };
   const free = (w) => !seats.has(w.name) && !!areaOf(w.area);
   // Owners first: their own seat from last time (or saved seat pref), then their first free one.
   for (const w of wants) {
@@ -152,11 +152,12 @@ export function zonesLayout(pack, nodes, prev = new Map(), { night = false, seat
   const { seats, crowd, over } = placed;
   const desks = nodes.filter((n) => seats.has(n.name)).map((n) => {
     const s = seats.get(n.name);
-    return { key: `zone/${n.name}`, node: n, x: s.x - 24, y: s.y - 52, w: 48, h: 66, seat: { x: s.x, y: s.y }, wp: null, area: s.area, slot: s.slot, night: sleepers.has(n.name) };
+    return { key: `zone/${n.name}`, node: n, x: s.x - 24, y: s.y - 52, w: 48, h: 66, seat: { x: s.x, y: s.y, ...(s.standFacing ? { standFacing: s.standFacing } : {}) }, wp: null, area: s.area, slot: s.slot, night: sleepers.has(n.name) };
   });
-  return { mode: "zones", rooms: [{ key: "\u0000zones", name: null, lobby: false, x: 0, y: 0, w: LOGICAL.w, h: LOGICAL.h, desks }], areas: pack.areas,
+  const cv = canvasOf(pack);
+  return { mode: "zones", rooms: [{ key: "\u0000zones", name: null, lobby: false, x: 0, y: 0, w: cv.w, h: cv.h, desks }], areas: pack.areas,
     waypoints: pack.waypoints || [], edges: pack.edges || [], straight: pack.straight === true, door: pack.door, mailDrop: pack.mailDrop || null,
-    idleVisits: pack.idleVisits || [], idleAvoid: callingAreas(pack), width: LOGICAL.w, height: LOGICAL.h, seats, crowd, over };   // #3685: idleVisits for walkTargets; M-3539: idleAvoid
+    idleVisits: pack.idleVisits || [], idleAvoid: callingAreas(pack), width: cv.w, height: cv.h, seats, crowd, over };   // #3685: idleVisits for walkTargets; M-3539: idleAvoid
 }
 
 // ── Walking ──
@@ -530,6 +531,7 @@ export function createMail({ max = MAIL.MAX } = {}) {
 export function createWalkers() {
   const by = new Map();
   const posAt = (w, now) => {
+    if (w.ride) { const p = w.ride(now); return { x: p.x, y: p.y, walking: false, riding: true }; }   // on board: where their seat is
     if (!w.pts) return { x: w.to.x, y: w.to.y, walking: false };
     const t = (now - w.start) / w.ms;
     if (t >= 1) return { x: w.to.x, y: w.to.y, walking: false };
@@ -541,7 +543,8 @@ export function createWalkers() {
       for (const name of [...by.keys()]) if (!targets.has(name)) by.delete(name);
       for (const [name, to] of targets) {
         const w = by.get(name);
-        if (fresh) { by.set(name, { pts: null, to }); continue; }
+        if (fresh) { by.set(name, { pts: null, to }); continue; }    // a rider too: a new office or style has no such vehicle
+        if (w && w.ride) continue;                                   // a rider goes where the vehicle goes (place() gets them off)
         if (!w || still) { if (!w || w.to.x !== to.x || w.to.y !== to.y) by.set(name, { pts: null, to }); continue; }
         if (w.to.x === to.x && w.to.y === to.y) continue;
         const here = posAt(w, now), via = routeVia(graph, { x: here.x, y: here.y }, { x: to.x, y: to.y });
@@ -554,6 +557,8 @@ export function createWalkers() {
     /** M-3293: `name` set down at `at` (picked up and carried, or just dropped): standing there, no walk; the next sync
      * walks them from there to their target along the graph, as any walk. */
     place(name, at) { by.set(name, { pts: null, to: { x: at.x, y: at.y } }); },
+    /** On board a vehicle: `seat(now)` is where they are (fleet-office-vehicles.js seatAt); place() gets them off. */
+    ride(name, seat) { by.set(name, { ride: seat }); },
     moving(now) { for (const w of by.values()) if (posAt(w, now).walking) return true; return false; },
   };
 }
@@ -604,20 +609,45 @@ export function bubbleAt(name, state, ms, lines) {
  * (the most typed out) — one already showing keeps its place. Each takes its spot, or one row up (`lift`) when that is
  * free; else it waits for another round. Returns the placed ones, each with its `dy` (0 or -lift). `rank` (optional,
  * bubbleRank): a lower one goes first (else: calling 0, the rest 2); `blocked`: boxes no bubble may cover (name tags).
+ * M-3648: `soft` (the areas' names, M-3539) blocks every bubble but a call: one calling for the person (stuck, needs
+ * you, crashed) that finds both spots taken tries a second row up, then may cover an area's name — never a tag or
+ * another bubble (no two bubbles overlap) — so a name alone never keeps a call out (on Cozy a stuck agent stands right
+ * under "Help desk", and its "Hmm, stuck?" went missing in beta.20).
  */
-export function placeBubbles(items, lift = 22, blocked = []) {
+/** M-3722: the space (logical px) a bubble's box keeps off an area's name (placeBubbles' `air`). */
+export const NAME_AIR = 3;
+export function placeBubbles(items, lift = 22, blocked = [], soft = [], air = 0) {
+  if (air) soft = soft.map((b) => ({ x: b.x - air, y: b.y - air, w: b.w + 2 * air, h: b.h + 2 * air }));
   const rank = (it) => (it.rank ?? (it.calling ? 0 : 2));
   const order = [...items].sort((a, b) => (rank(a) - rank(b)) || (b.shown - a.shown) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const taken = [...blocked], out = [];
-  const hits = (r) => taken.some((t) => r.x < t.x + t.w && t.x < r.x + r.w && r.y < t.y + t.h && t.y < r.y + r.h);
+  const hit = (list, r) => list.some((t) => r.x < t.x + t.w && t.x < r.x + r.w && r.y < t.y + t.h && t.y < r.y + r.h);
+  // M-3722: `flipBox` (the box on the tail's left) is a call's other side: tried before a call covers an area's name.
+  // M-3743: `boxAt(dy, flip)` (optional): the box as it is drawn at that spot — kept on screen, so not always `box` moved
+  // by dy — with its `tail` (the box the tail covers, from its foot to the speaker: a slid foot, or a box under its speaker,
+  // tail up), kept clear too; else the strip under the speaker, as before.
+  const at = (it, dy, flip = false) => {
+    const box = flip && it.flipBox ? it.flipBox : it.box, got = typeof it.boxAt === "function" ? it.boxAt(dy, flip) : null;
+    const r = got ? { x: got.x, y: got.y, w: got.w, h: got.h } : { x: box.x, y: box.y + dy, w: box.w, h: box.h };
+    if (!it.tail) return { r, t: null };
+    if (got && got.tail) return { r, t: got.tail };
+    return { r, t: r.y > it.tail.y ? { x: it.tail.x - 1, y: it.tail.y, w: 9, h: r.y - it.tail.y } : { x: it.tail.x - 1, y: r.y + r.h, w: 9, h: Math.max(0, it.tail.y - (r.y + r.h)) } };
+  };
+  // M-3722: an area's name (`soft`) keeps a bubble's BOX off it; a tail may cross a name (the Office writes the name again
+  // over it) — a caller standing at a name's height would otherwise always cover it.
+  const free = (it, [dy, flip], names) => { const { r, t } = at(it, dy, flip); return !hit(taken, r) && !(t && hit(taken, t)) && !(names && hit(soft, r)); };
+  const first = (it, spots, names) => spots.find((spot) => free(it, spot, names));
+  const sides = (dys) => dys.map((dy) => [dy, false]);
   for (const it of order) {
-    for (const dy of [0, -lift]) {
-      const r = { x: it.box.x, y: it.box.y + dy, w: it.box.w, h: it.box.h };
-      const t = it.tail ? { x: it.tail.x - 1, y: r.y + r.h, w: 9, h: Math.max(0, it.tail.y - (r.y + r.h)) } : null;
-      if (hits(r) || (t && hits(t))) continue;
-      taken.push(r); if (t) taken.push(t); out.push({ ...it, dy });
-      break;
+    let spot = first(it, sides([0, -lift]), true);
+    if (spot === undefined && it.calling) {
+      spot = (it.flipBox ? first(it, [[0, true], [-lift, true]], true) : undefined)
+        ?? first(it, [[-2 * lift, false], ...(it.flipBox ? [[-2 * lift, true]] : [])], true)
+        ?? first(it, sides([0, -lift, -2 * lift]), false);                       // M-3648: a name never keeps a call out
     }
+    if (spot === undefined) continue;
+    const [dy, flip] = spot, { r, t } = at(it, dy, flip);
+    taken.push(r); if (t) taken.push(t); out.push({ ...it, dy, ...(flip ? { flip: true } : {}) });
   }
   return out;
 }

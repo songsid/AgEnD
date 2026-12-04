@@ -4,6 +4,16 @@
  * locale surface before a mixed-language release can ship.
  */
 export const USAGE_I18N_KEYS = [
+  "usage.hint.kiro_account_unknown",
+  "usage.hint.kiro_profile_unknown",
+  "usage.hint.kiro_region_unknown",
+  "usage.hint.kiro_quota_unknown",
+  "usage.hint.kiro_bonus_unknown",
+  "usage.hint.kiro_unauthorized",
+  "usage.hint.kiro_rejected",
+  "usage.metric.kiro_trial",
+  "usage.metric.kiro_overage",
+
   "usage.title", "usage.title_plain", "usage.empty_active", "usage.not_logged_in", "usage.default_login", "usage.no_agents",
   "usage.error_fallback", "usage.no_data", "usage.reset.in", "usage.reset.soon",
   "usage.duration.days_hours", "usage.duration.hours_minutes", "usage.duration.minutes",
@@ -17,7 +27,8 @@ export const USAGE_I18N_KEYS = [
   "usage.value.disabled", "usage.value.cap", "usage.value.unlimited", "usage.hint.q_developer_monthly_limit", "usage.note.binding",
   "usage.note.binding_severity", "usage.note.busiest_model", "usage.note.busiest_models",
   "usage.metric.agy_claude_others", "usage.metric.agy_claude_others_session", "usage.metric.agy_claude_others_weekly",
-  "usage.hint.statusline_now", "usage.hint.statusline_minutes", "usage.hint.claude_api_key",
+  "usage.hint.statusline_now", "usage.hint.statusline_minutes",
+  "usage.hint.statusline_token_now", "usage.hint.statusline_token_minutes", "usage.hint.statusline_token_hours", "usage.hint.claude_api_key",
   "usage.hint.login_claude", "usage.hint.login_agy", "usage.hint.no_quota",
   "usage.hint.login_codex", "usage.hint.codex_no_oauth", "usage.hint.login_grok",
   "usage.hint.grok_no_login", "usage.hint.login_kiro", "usage.hint.kiro_signed_out", "usage.hint.claude_managed_source", "usage.hint.claude_profile_signed_out", "usage.hint.claude_profile_signed_out_chat",

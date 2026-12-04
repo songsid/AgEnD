@@ -299,7 +299,10 @@ describe("every web surface uses the person: the header, the echo, tasks, activi
     expect(formatHumanInboundMessage("hello", payload.meta, "mcp").split("\n")[0]).toBe("[user:Hanhan@web#admin] hello");
     // The origin is still the web's, with no adapter, user or username (#1756). #1939 S1: the receipt also records that
     // this session — signed in by a code DMed to the account, from this machine, and authorized once — carries web-verified authority.
-    expect(origin).toEqual(webHumanOrigin(false, origin.authority));
+    // M-3713: recognition is separate metadata; it does not replace the native origin or authority actor.
+    expect(origin).toEqual(webHumanOrigin(false, origin.authority, {
+      platform: "telegram", adapter_id: "owner", user_id: "admin", session_handle: mine.handle,
+    }));
     expect(origin.authority).toMatchObject({ kind: "web-verified", actor: { adapter_id: "owner", user_id: "admin" }, session: { peer: "loopback" } });
     expect(h.fm.webChatHistory.list("general").at(-1)).toMatchObject({ sender: "Hanhan", role: "user" });
     expect(h.s.lastInboundUser.get("general")).toBe("Hanhan");
@@ -342,10 +345,10 @@ describe("every web surface uses the person: the header, the echo, tasks, activi
     const db = { createTask: vi.fn((t: any) => ({ id: "t1", ...t })), claimTask: vi.fn((id: string, who: string) => ({ id, assignee: who })) };
     h.s.scheduler = { db };
     await web(h, "/ui/tasks", "POST", a, { title: "Do it" });
-    // The task board: a signed-in session acts as the person (its review gate tells a person from a script).
-    expect(db.createTask).toHaveBeenCalledWith(expect.objectContaining({ created_by: "Hanhan" }), { kind: "person", name: "Hanhan" });
+    // The task board: a signed-in session acts as the person (its review gate tells a person from a script); the actor also carries the session's key.
+    expect(db.createTask).toHaveBeenCalledWith(expect.objectContaining({ created_by: "Hanhan" }), expect.objectContaining({ kind: "person", name: "Hanhan" }));
     await web(h, "/ui/tasks/t1", "POST", a, { action: "claim" });
-    expect(db.claimTask).toHaveBeenCalledWith("t1", "Hanhan", { kind: "person", name: "Hanhan" });
+    expect(db.claimTask).toHaveBeenCalledWith("t1", "Hanhan", expect.objectContaining({ kind: "person", name: "Hanhan" }));
     const log = vi.fn();
     h.s.eventLog = { logActivity: log, listActivity: () => [] };
     h.s.cancelInstance = () => true;

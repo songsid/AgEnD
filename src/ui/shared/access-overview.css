@@ -25,7 +25,7 @@
 .p-settings .s-ov-row dt { color: var(--text-2); font-size: var(--fs-sm); min-width: 0; }
 .p-settings .s-ov-hint { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.4; }
 .p-settings .s-ov-why { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fs-xs); }
-.p-settings .s-ov-legend { color: var(--text-3); font-size: var(--fs-xs); }
+.p-settings .s-ov-legend { color: var(--text-3); font-size: var(--fs-xs); word-break: keep-all; overflow-wrap: anywhere; }   /* M-3900: 「未驗證」 whole on a phone */
 .p-settings .s-ov-row dd { margin: 0; text-align: right; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .p-settings .s-ov-muted { color: var(--text-3); }
 .p-settings .tag.tag-ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
@@ -46,3 +46,9 @@
 /* S-120: a sign-out this session may not do reads as unavailable, not as a faded red: the shared muted text on the shared
    inset surface at full opacity (its reason is the line under the device). */
 .p-settings .s-ov-dev .btn:disabled { opacity: 1; color: var(--text-2); background: var(--surface-2); border-color: var(--border); }
+/* M-4028: a fact the page could not read (or has not yet) says so in the muted text colour, never as "off" or "0"; its
+   card offers Check again (beside the devices count, or at the card's foot). */
+.p-settings .s-ov-unknown { color: var(--text-3); font-style: italic; }
+.p-settings .s-ov-again { margin-left: var(--s-2); }
+.p-settings .s-ov-actions .s-ov-again { margin-left: 0; }
+@media (max-width: 899px), (pointer: coarse) { .p-settings .s-ov-again { min-height: var(--tap); min-width: var(--tap); } }

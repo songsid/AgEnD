@@ -31,6 +31,12 @@ Code behaves like Kiro: the profile is its whole config directory, conversations
 included, so switching is a new conversation. Say which one you are talking
 about.
 
+If Claude refuses a resumed session because it belongs to another AI account,
+Needs you shows the refusal. Start a fresh session on the current account or
+switch back to the account that started the conversation, then resend the
+original message from chat. If you switched accounts inside Claude’s terminal,
+restart the agent before resending.
+
 ## Is a profile already set up?
 
 A profile exists once someone has logged into it on the host. AgEnD cannot log
@@ -74,6 +80,12 @@ CLAUDE_CONFIG_DIR="${AGEND_HOME:-$HOME/.agend}/credential-profiles/claude-code/<
 A Claude Code profile keeps its own login, trust and conversations, and a
 `settings.json` that starts as a copy of the user's; the user's `CLAUDE.md`,
 agents, commands, skills, output styles and plugins are shared with it.
+A switch also merges the agent's own MCP servers (user scope, and local scope
+for its folder) into the new profile, never overwriting one it already has. If
+an agent still starts without some it had, it is told which, and Needs you
+lists them until they are back: re-add with `claude mcp add -s local …` in the
+new profile. Acknowledge there only dismisses the item; it does not restore
+anything.
 
 **When a switch was refused, relay the command from the refusal, character for
 character** — never one you assembled from the templates above. It carries the
@@ -256,10 +268,15 @@ restarted for the same reason as any other switch.
 
 ## Answer "which subscription is this agent on?"
 
-Read it from the instance config (`get_fleet_config` or `describe_instance`):
-`backend_options["kiro-cli"].credential_profile`. **No profile means the shared
-login** — the one `kiro-cli login` uses on the host with no environment set.
-Say "the default login", not "no subscription".
+`list_instances` and `describe_instance` return `credential_profile` for every
+agent and ClassicBot room: the profile's name, `"default"` for the shared login,
+`"invalid"` for a configured name that isn't a valid profile name, or null for a
+backend without profiles. `list_instances({ credential_profile: "work" })` lists
+who uses one profile, and the admin `/status` shows the same in its Profile
+column. The setting itself is `backend_options.<backend>.credential_profile`
+(`get_fleet_config`). **No profile means the shared login** — the one
+`kiro-cli login` (or the backend's own login) uses on the host with no
+environment set. Say "the default login", not "no subscription".
 
 ## Answer "how much is left on each subscription?"
 

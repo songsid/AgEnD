@@ -30,17 +30,21 @@
   var BANNER_ACK_KEY = "agend_html_preview_banner_ack";
   var BANNER = "Previews run the agent's HTML in an isolated frame. It cannot use your login, but it may be able to send data out. Only preview content you trust. A preview can slow or freeze this tab.";
 
+  /** M-3814: Settings → Access → Sharing, at the fixed address's fields (its preview address is set up just below them). */
+  var FIX_HREF = "/settings/access#publicFixedAddress";
   var cfg = { dashboardOrigin: "", previewOrigin: "", boot: "", reason: "", reasonCode: "", detail: "" };
   // Why it failed, in English when the app's dictionary has no word for it (chat-strings.js pvFail_*).
   var FAIL_EN = { exited: "its address closed unexpectedly", "spawn-failed": "cloudflared could not start for it", "no-address": "no address was given for it",
     unreachable: "its address could not be reached", "lease-held": "an earlier preview tunnel is still being cleaned up", "gateway-failed": "its local listener could not start",
     // #1767: what cloudflared's exit before an address really was.
-    "rate-limited": "Cloudflare is limiting new temporary links from this machine — try again in a while",
+    // M-3814: the card's Download (or the file's link) still opens it; the notice also links to the fixed preview address.
+    "rate-limited": "Cloudflare is limiting new temporary links from this machine — try again in a while, or download the file to open it",
     "provisioning-failed": "Cloudflare refused to create its address right now", "process-exited": "cloudflared stopped before it gave an address",
     "bad-address": "Cloudflare gave an address that could not be used" };
   // #1554: the page's words. `say(key, english, …values)` asks the app's dictionary (init's opts.text) and keeps the
   // English here when it has none — so this file still works, and reads the same, without the app.
   var text = null;
+  var recheck = null;   // M-4059: init's opts.recheck — the page's server asked again (see init)
   function say(key, english) {
     var values = Array.prototype.slice.call(arguments, 2);
     var s = null;
@@ -53,6 +57,8 @@
   var live = new Map();   // cardKey → { key, iframe, ch, holder, state, … }   (at most one: one running preview per page)
   var listening = false;
 
+  /** A guest's page (the server marks <body data-tier="guest">): Settings is not theirs, so no link there. */
+  function guestPage() { try { return root.document.body.getAttribute("data-tier") === "guest"; } catch (e) { return false; } }
   function now() { return root.performance && typeof root.performance.now === "function" ? root.performance.now() : Date.now(); }
   function store(kind) { try { return root[kind] || null; } catch (e) { return null; } }
   function utf8Bytes(s) { try { return new root.TextEncoder().encode(s).length; } catch (e) { return String(s).length * 3; } }
@@ -69,6 +75,9 @@
   /**
    * What the server said about this page load (the <body data-*> attributes /ui was served with). opts.text(key,
    * …values): the app's dictionary for this file's words (#1554); without it they are the English below.
+   * opts.recheck() (M-4059): asks the page's server again for the same data (a promise of it, or of null). A frame whose
+   * boot id is not this page's is then taken only if the server now names that boot id at the same addresses: the server
+   * restarted since the page loaded, and its new listener is the one that answered.
    */
   function init(data, opts) {
     cfg = {
@@ -80,6 +89,7 @@
       detail: String((data && data.previewDetail) || ""),
     };
     if (opts && typeof opts.text === "function") text = opts.text;
+    recheck = opts && typeof opts.recheck === "function" ? opts.recheck : null;
     if (!listening && typeof root.addEventListener === "function") {
       root.addEventListener("message", onMessage);
       // The opt-in is per device: another tab of this dashboard turning it off (or clearing storage) stops the
@@ -200,7 +210,11 @@
       var english = cfg.reasonCode === "publicLinkPreviewFailed" ? "Previews are unavailable on this public link: {0}. The link itself keeps working."
         : cfg.reason || "Previews are not available here.";
       var server = cfg.reasonCode ? say("pvServer_" + cfg.reasonCode, english, arg) : "";
-      return { ok: false, why: "server", reason: server || cfg.reason || say("pvWhyServer", "Previews are not available here.") };
+      var out = { ok: false, why: "server", reason: server || cfg.reason || say("pvWhyServer", "Previews are not available here.") };
+      // M-3814 (the user's decision): Cloudflare's limit on temporary links (429) — a link to Settings → Access, the
+      // fixed address's section, where a fixed preview address (no temporary link at all) is set up.
+      if (cfg.reasonCode === "publicLinkPreviewFailed" && cfg.detail === "rate-limited" && !guestPage()) out.fix = { href: FIX_HREF, label: say("pvFixAddress", "Set up a fixed preview address") };
+      return out;
     }
     var at = root.location && root.location.origin;
     if (!cfg.dashboardOrigin || at !== cfg.dashboardOrigin) {
@@ -259,13 +273,18 @@
     };
     if (card.fill) iframe.classList.add("fill");
     live.set(key, card);
-    card.readyTimer = root.setTimeout(function () {
-      if (live.get(key) === card && !card.rendered) stop(key, "unavailable", say("pvNoAnswer", "Preview unavailable: the preview did not answer within 3 s. If an earlier preview froze, it may still be running — open the dashboard in a new tab. Over SSH, forward the preview port too."));
-    }, LIMITS.readyMs);
+    armReady(card);
     holder.appendChild(iframe);
     if (!card.fill) setHeight(card, LIMITS.minHeight);
     ui.state("starting", "");
     return true;
+  }
+
+  /** The frame must answer ready within LIMITS.readyMs. */
+  function armReady(card) {
+    card.readyTimer = root.setTimeout(function () {
+      if (live.get(card.key) === card && !card.rendered) stop(card.key, "unavailable", say("pvNoAnswer", "Preview unavailable: the preview did not answer within 3 s. If an earlier preview froze, it may still be running — open the dashboard in a new tab. Over SSH, forward the preview port too."));
+    }, LIMITS.readyMs);
   }
 
   function setHeight(card, px) { card.height = px; card.iframe.style.height = px + "px"; }   // CSSOM — never a style attribute
@@ -289,6 +308,7 @@
     if (card.picking) { card.picking = false; tellPick(key, null, false); }
     if (card.readyTimer) root.clearTimeout(card.readyTimer);
     if (card.watchdogTimer) root.clearTimeout(card.watchdogTimer);
+    if (card.cancelRecheck) card.cancelRecheck();   // M-4059: the shell question ends with the preview
     if (card.iframe.parentNode) card.iframe.parentNode.removeChild(card.iframe);
     card.ui.state(state || "stopped", reason || "");
     return true;
@@ -409,13 +429,9 @@
     if (Object.keys(d).sort().join(",") !== KEYS[d.type]) return;
     if (d.type === "ready") {
       if (d.ch !== null || typeof d.boot !== "string" || card.rendered) return;
-      if (d.boot !== cfg.boot) { stop(card.key, "unavailable", say("pvWrongBoot", "Preview unavailable: something else answered on the preview port.")); return; }
-      if (!availability().ok) { stop(card.key, "unavailable", availability().reason); return; }
-      card.rendered = true;
-      root.clearTimeout(card.readyTimer); card.readyTimer = null;
-      card.iframe.contentWindow.postMessage({ v: 1, type: "render", ch: card.ch, html: card.html }, "*");
-      armWatchdog(card);
-      card.ui.state("running", "");
+      if (card.rechecking) return;
+      if (d.boot !== cfg.boot) { recheckBoot(card, d.boot); return; }
+      render(card);
       return;
     }
     if (d.ch !== card.ch || !card.rendered) return;
@@ -430,6 +446,59 @@
     if (d.type === "pick" || d.type === "pickend") { recordPick(card, d); return; }
     if (typeof d.height !== "number" || !isFinite(d.height) || Math.floor(d.height) !== d.height) return;
     requestHeight(card, d.height);
+  }
+
+  /** The frame proved it is this server's listener: send the HTML once (opt-in checked again). */
+  function render(card) {
+    if (!availability().ok) { stop(card.key, "unavailable", availability().reason); return; }
+    card.rendered = true;
+    root.clearTimeout(card.readyTimer); card.readyTimer = null;
+    card.iframe.contentWindow.postMessage({ v: 1, type: "render", ch: card.ch, html: card.html }, "*");
+    armWatchdog(card);
+    card.ui.state("running", "");
+  }
+
+  /**
+   * M-4059: a ready whose boot id is not this page's. A page opened before its server restarted holds the old id, while
+   * the new listener answers with a new one. With opts.recheck the page asks its server again, once per Preview. The id is
+   * taken only when the server now names exactly that boot id at the same dashboard and preview addresses. The frame
+   * that answered is NOT used: its document may have changed during the wait (a frame keeps its window across a
+   * navigation). It is replaced by a fresh one, which must answer ready with the id the page now holds before any HTML
+   * goes to it, as on a first start. Anything else (no recheck, a failed or late answer, another id, another address, a
+   * second wrong id) is what it was before: something else answered, and nothing is sent. The question is cancelled
+   * (opts.recheck's signal) when the preview stops, times out or is replaced.
+   */
+  function recheckBoot(card, boot) {
+    var wrong = function () { if (live.get(card.key) === card && !card.rendered) stop(card.key, "unavailable", say("pvWrongBoot", "Preview unavailable: something else answered on the preview port.")); };
+    if (!recheck || card.rechecked) { wrong(); return; }
+    card.rechecked = true;
+    var ctl = null;
+    try { ctl = typeof root.AbortController === "function" ? new root.AbortController() : null; } catch (e) { ctl = null; }
+    var asked = null;
+    try { asked = recheck(ctl ? { signal: ctl.signal } : {}); } catch (e) { asked = null; }
+    if (!asked || typeof asked.then !== "function") { if (ctl) ctl.abort(); wrong(); return; }
+    card.rechecking = true;
+    card.cancelRecheck = function () { card.cancelRecheck = null; if (ctl) { try { ctl.abort(); } catch (e) { /* already ended */ } } };
+    root.clearTimeout(card.readyTimer);
+    card.readyTimer = root.setTimeout(wrong, LIMITS.readyMs);
+    asked.then(function (data) {
+      if (live.get(card.key) !== card || card.rendered) return;
+      card.cancelRecheck = null;
+      var next = String((data && data.previewBoot) || "");
+      if (!/^[0-9a-f]{32}$/.test(next) || next !== boot || String((data && data.previewOrigin) || "") !== cfg.previewOrigin
+        || String((data && data.dashboardOrigin) || "") !== cfg.dashboardOrigin) { wrong(); return; }
+      cfg.boot = next;
+      card.rechecking = false;
+      // A fresh frame and a fresh handshake: the one that answered is dropped unsent.
+      var old = card.iframe, fresh = mountPreview(card.holder.ownerDocument);
+      if (card.fill) fresh.classList.add("fill");
+      if (old.parentNode) old.parentNode.removeChild(old);
+      card.iframe = fresh;
+      card.holder.appendChild(fresh);
+      if (!card.fill) setHeight(card, card.height);
+      root.clearTimeout(card.readyTimer);
+      armReady(card);
+    }, wrong);
   }
 
   /** Height rules (design §4.2): clamp to [40, 4000]; ≤ 1 per animation frame and ≤ 10 per second; Δ < 2 px ignored;

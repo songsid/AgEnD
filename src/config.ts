@@ -9,6 +9,7 @@ import { unshareParsed } from "./yaml-shared-nodes.js";
 import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js";
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
 import type { CostGuardConfig, HangDetectorConfig, DailySummaryConfig, FleetConfig, FleetDefaults, FleetTemplate, InstanceConfig, RawFleetConfig } from "./types.js";
+import { updatesFromRaw } from "./update-settings.js";
 
 export function deepMergeGeneric<T extends object>(target: T, source: Partial<T>): T {
   const result = { ...target } as Record<string, unknown>;
@@ -51,6 +52,9 @@ export const DEFAULT_HANG_DETECTOR: HangDetectorConfig = {
   enabled: true,
   timeout_minutes: 10,
 };
+
+// Only written at creation. Existing files keep the runtime fallback of zero.
+export const NEW_FLEET_IDLE_MINUTES = 120;
 
 export const DEFAULT_DAILY_SUMMARY: DailySummaryConfig = {
   // #2804: off unless set — General shows only tips and update notices on a normal day. Its clock still runs: the
@@ -221,6 +225,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     fleet_label?: string;
     login?: FleetConfig["login"];
     web_terminal?: FleetConfig["web_terminal"];
+    updates?: unknown;
   } | null;
 
   if (!parsed) {
@@ -303,6 +308,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     fleet_label: parsed.fleet_label,
     login: validateLoginConfig(parsed.login),
     web_terminal: validateWebTerminalConfig(parsed.web_terminal),
+    updates: updatesFromRaw(parsed.updates),
   };
 }
 

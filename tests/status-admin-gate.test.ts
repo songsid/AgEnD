@@ -51,7 +51,7 @@ describe("/status admin gate", () => {
 
   it.each((["discord", "telegram", "web"] as const).flatMap(source =>
     (["en", "zh-TW"] as const).map(lang => [source, lang] as const)))
-  ("answers an admin through %s with the six-column table (%s)", async (source, lang) => {
+  ("answers an admin through %s with the seven-column table (%s)", async (source, lang) => {
     setLocale(lang);
     const { commands, sendText } = makeCommands(true, source);
 
@@ -59,8 +59,8 @@ describe("/status admin gate", () => {
 
     const reply = sendText.mock.calls[0][1] as string;
     expect(reply).toContain(lang === "en" ? "Fleet Status" : "Fleet 狀態");
-    expect(reply).toContain(lang === "en" ? "| Instance | Backend | Model | Ctx | Effort | State |"
-      : "| instance | Backend | Model | Context | 推理強度 | 執行狀態 |");
+    expect(reply).toContain(lang === "en" ? "| Instance | Backend | Profile | Model | Ctx | Effort | State |"
+      : "| Agent | 後端 | 帳號設定檔 | 模型 | 上下文 | 推理強度 | 執行狀態 |");
     expect(reply).not.toContain("| IPC |");
     expect(reply).not.toMatch(/\| Cost \||\| 花費 \|/);
   });

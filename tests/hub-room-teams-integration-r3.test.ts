@@ -2,6 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { createHubRoomInvitations, HUB_ROOM_INVITATIONS_MIGRATION } from "../src/hub/invitations.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { createHubTeams, HUB_TEAM_MANAGEMENT_MIGRATION, HUB_TEAMS_MIGRATION, HUB_TEAM_GRANTS_MIGRATION } from "../src/hub/teams/index.js";
 
@@ -18,6 +19,8 @@ async function world() {
   r.httpDeps.uow.atomic(tx => { HUB_TEAMS_MIGRATION.up(r!.sql(tx)); HUB_TEAM_MANAGEMENT_MIGRATION.up(r!.sql(tx)); HUB_TEAM_GRANTS_MIGRATION.up(r!.sql(tx)); });
   let instances = 0;
   r.httpDeps.teams = core => { instances++; return createHubTeams(core); };
+  HUB_ROOM_INVITATIONS_MIGRATION.up(r.db);
+  r.httpDeps.roomInvitations = createHubRoomInvitations;
   await r.restartHttp();
   const admin = await r.signIn("admin"), l = await r.signIn("lead"), m = await r.signIn("member"), o = await r.signIn("outsider");
   const leadId = personKeyString(lead), memberId = personKeyString(member), outsiderId = personKeyString(outsider);
@@ -113,4 +116,34 @@ it("serves creation policy to signed-in viewers and requires admin plus CSRF for
   expect((await r!.call(w.admin,"PUT","/hub/v1/teams/settings",input)).json.settings).toMatchObject({revision:2});
   const created=await r!.call(w.l,"POST","/hub/v1/teams",{name:"Manager created"});
   expect(created.status).toBe(201); expect(created.json.team).toMatchObject({leads:[w.leadId],department:null});
+});
+
+it("scopes room team choices and new team selections to the current member, lead or Hub admin", async () => {
+  const w = await world(), own = (await w.create()).json.team.id;
+  const hidden = await r!.call(w.admin, "POST", "/hub/v1/teams", { name: "Private project", members: [w.outsiderId] });
+  expect(hidden.status).toBe(201);
+  const hiddenId = hidden.json.team.id, missingId = randomUUID();
+  await r!.call(w.admin, "PUT", "/hub/v1/admin/rooms/creators", { people: [w.memberId], teams: [] });
+  const search = (viewer: typeof w.m) => r!.call(viewer, "GET", "/hub/v1/rooms/candidates?kind=team&q=Pr");
+  expect((await search(w.m)).json.candidates.map((row: { id: string }) => row.id)).toEqual([own]);
+  expect((await search(w.admin)).json.candidates.map((row: { id: string }) => row.id)).toEqual([hiddenId, own]);
+  const create = (id?: string) => r!.call(w.m, "POST", "/hub/v1/rooms", { name: "My room", ...(id ? { teams: [id] } : {}) });
+  const missingRoom = await create(missingId), hiddenRoom = await create(hiddenId);
+  expect(missingRoom.status).toBe(400);
+  expect(hiddenRoom).toMatchObject({ status: missingRoom.status, json: missingRoom.json });
+  const room = await create();
+  expect(room.status).toBe(200);
+  const path = `/hub/v1/rooms/${room.json.room.id}`;
+  const add = (id: string) => r!.call(w.m, "POST", `${path}/members`, { kind: "team", id });
+  const missingAdd = await add(missingId);
+  expect(missingAdd.status).toBe(400);
+  expect(await add(hiddenId)).toMatchObject({ status: missingAdd.status, json: missingAdd.json });
+  const invite = (id: string) => r!.call(w.m, "POST", `${path}/invitations`, { team: id });
+  const missingInvite = await invite(missingId);
+  expect(missingInvite.status).toBe(404);
+  expect(await invite(hiddenId)).toMatchObject({ status: missingInvite.status, json: missingInvite.json });
+  expect((await invite(own)).status).toBe(200);
+  expect((await add(own)).status).toBe(200);
+  expect((await r!.call(w.o, "GET", path)).status).toBe(403);
+  expect((await r!.call(w.l, "GET", path)).status).toBe(200);
 });

@@ -68,3 +68,43 @@ describe("member security notice retention before acknowledgement", () => {
     expect(b.db.prepare("SELECT * FROM hub_pairing_notice_inbox").all()).toEqual([]); expect(b.send).not.toHaveBeenCalled();
   });
 });
+
+it("retains local and Hub reviews across reloads and independent notice retries", async () => {
+  const w = setup();
+  w.db.pragma("foreign_keys = ON");
+  const reviewLink = { ...w.link, features: new Set([...w.link.features, "pairing-notice-review-v1"]) };
+  expect(() => w.inbox.markReviewed(w.notice.id, () => true)).toThrow("not-found");
+  w.send.mockImplementationOnce(async () => {
+    expect(w.db.inTransaction).toBe(false);
+    expect(w.inbox.list()).toEqual([]);
+  });
+  await w.inbox.receiveReview(w.notice.id, reviewLink);
+  expect(w.inbox.list()).toEqual([]);
+  expect(w.db.prepare("SELECT * FROM hub_pairing_notice_reviewed").all()).toEqual([]);
+  expect(w.audit).not.toHaveBeenCalled();
+  expect(w.changed).not.toHaveBeenCalled();
+  expect(w.send).toHaveBeenCalledExactlyOnceWith({ v: 1, type: "pairing.notice-review-ack", requestId: w.notice.id, linkEpoch: 1, payload: { id: w.notice.id } });
+  await w.inbox.receive(w.notice, w.link);
+  await expect(w.inbox.receiveReview(w.notice.id, w.link)).rejects.toThrow("incompatible");
+  expect(() => w.inbox.markReviewed(w.notice.id, () => false)).toThrow("stale");
+  expect(w.inbox.list()).toEqual([w.notice]);
+  w.inbox.markReviewed(w.notice.id, () => true);
+  await w.inbox.receiveReview(w.notice.id, reviewLink);
+  await w.inbox.receiveReview(w.notice.id, reviewLink);
+  await w.inbox.receive({ ...w.notice, revoked: true }, w.link);
+  const opened = createHubPairingNoticeInbox({ db: w.db, current: () => true, now: Date.now, audit: { appendInTransaction: w.audit } });
+  expect(opened.list()).toEqual([{ ...w.notice, revoked: true, reviewed: true }]);
+  expect(w.send).toHaveBeenCalledTimes(5);
+  expect(w.send).toHaveBeenCalledWith({ v: 1, type: "pairing.notice-review-ack", requestId: w.notice.id, linkEpoch: 1, payload: { id: w.notice.id } });
+});
+
+it("refuses to ACK a review whose retained notice does not match its id", async () => {
+  const w = setup();
+  const link = { ...w.link, features: new Set([...w.link.features, "pairing-notice-review-v1"]) };
+  w.db.prepare("INSERT INTO hub_pairing_notice_inbox VALUES (?, ?)").run(
+    w.notice.id, JSON.stringify({ ...w.notice, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
+  );
+  await expect(w.inbox.receiveReview(w.notice.id, link)).rejects.toThrow("uncertain");
+  expect(w.send).not.toHaveBeenCalled();
+  expect(w.audit).not.toHaveBeenCalled();
+});

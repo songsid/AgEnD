@@ -23,6 +23,7 @@ import { CROSS_INSTANCE_VISIBILITY_MODES, isCrossInstanceVisibility } from "./cr
 import { dashboardAccessProblem } from "./dashboard-permissions.js";
 import { validWindowsAgentId, validWindowsDirectory } from "./windows-cli-worker.js";
 import { isNativeProviderId, nativeProvider } from "./windows-cli-providers.js";
+import { updatesProblems } from "./update-settings.js";
 
 /**
  * Shared config validation for fleet.yaml and classicBot.yaml.
@@ -419,6 +420,7 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     const problem = monitoringProblem(config.monitoring);
     if (problem) err("monitoring", problem);
   }
+  for (const problem of updatesProblems((config as { updates?: unknown }).updates)) err(problem.path, problem.message);
   if (config.needs_you !== undefined && !isObj(config.needs_you)) {
     err("needs_you", "must be a mapping");
   } else if (isObj(config.needs_you)) {
@@ -455,11 +457,17 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     // #1629 r4.1 Q3 (b): never an error — a value out of its bound is clamped, a wrong one falls back to its default.
     if (config.web.appearance !== undefined) for (const w of effectiveAppearanceLimits(config.web.appearance).warnings) warn(w.path, w.message);
     if (config.web.public_link !== undefined) {
-      if (!publicLinkPatchShape(config.web.public_link)) err("web.public_link", "expected allow_public boolean, ttl_minutes integer 1..480 (with a hostname: 0..10080, 0 = no expiry), protocol http2/quic/auto, optional named hostname/token reference/origin port, auto_open boolean");
+      if (!publicLinkPatchShape(config.web.public_link)) err("web.public_link", "expected allow_public boolean, ttl_minutes integer 1..480 (with a hostname: 0..10080, 0 = no expiry), protocol http2/quic/auto, optional named hostname/token reference/origin port/preview hostname, auto_open boolean");
       else {
         // #named-link-ttl: the longer lifetime, no expiry and auto_open belong to a fixed hostname (named tunnel) only.
         const problem = publicLinkModeProblem(config.web.public_link);
         if (problem) err(`web.public_link.${problem.key}`, problem.message);
+        // M-3814: the fixed preview address is a separate site too — never a name the dashboard answers to.
+        const preview = config.web.public_link.preview_hostname;
+        if (!problem && typeof preview === "string" && preview !== "") {
+          const clash = previewOriginProblem(`https://${preview.trim()}`, config);
+          if (clash) err("web.public_link.preview_hostname", clash);
+        }
       }
     }
     if (config.web.echo_to_channel !== undefined && typeof config.web.echo_to_channel !== "boolean") {
@@ -652,6 +660,19 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
       // Following a card (docs/design/task-board.md, "Following a card"): on unless false; the board's leader is an instance.
       if (isObj(config.defaults.task_board) && config.defaults.task_board.progress_wakes !== undefined && typeof config.defaults.task_board.progress_wakes !== "boolean") {
         err("defaults.task_board.progress_wakes", "must be true or false");
+      }
+      // The person is told of a main task that finished by itself or waits for them: on unless false.
+      if (isObj(config.defaults.task_board) && config.defaults.task_board.person_news !== undefined && typeof config.defaults.task_board.person_news !== "boolean") {
+        err("defaults.task_board.person_news", "must be true or false");
+      }
+      // Main tasks an agent opens wait for the person's confirmation: off unless true.
+      if (isObj(config.defaults.task_board) && config.defaults.task_board.person_confirms_main !== undefined && typeof config.defaults.task_board.person_confirms_main !== "boolean") {
+        err("defaults.task_board.person_confirms_main", "must be true or false");
+      }
+      // M-3668: the dashboard's archive age.
+      if (isObj(config.defaults.task_board) && config.defaults.task_board.archive_after_days !== undefined) {
+        const days = config.defaults.task_board.archive_after_days;
+        if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 3650) err("defaults.task_board.archive_after_days", "must be a whole number of days (0-3650; 0 = never archive)");
       }
       if (isObj(config.defaults.task_board) && config.defaults.task_board.leader !== undefined) {
         const leader = config.defaults.task_board.leader;

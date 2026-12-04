@@ -8,11 +8,12 @@ import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
+import { clockFormat } from "/assets/clock-text.js";
 
 register("hubWebAddress", {
   en: {
     title: "Hub address",
-    lead: "The address colleagues enter in AgEnD Settings → Hub and open in their browser.",
+    lead: "The address members enter in AgEnD Settings → Hub and open in their browser.",
     address: "Address", listens: "Listens on", certificate: "Certificate", expires: "expires {0}", selfSigned: "Self-signed",
     change: "Change address", newAddress: "New address", newHint: "https:// is added for you. If the port isn't 443, add a colon and the port number, for example :8443.",
     advanced: "Advanced", listenHost: "Listen on (interface)", listenPort: "Port",
@@ -36,8 +37,8 @@ register("hubWebAddress", {
     err_stale: "The Hub's settings changed meanwhile. Check the address and try again.",
     err_expired: "That took too long. Check again.",
     err_busy: "Another settings change is still in progress. Try again in a moment.",
-    err_joining: "A colleague's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again after {0}.",
-    err_joining_no_time: "A colleague's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again in a few minutes.",
+    err_joining: "A member's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again after {0}.",
+    err_joining_no_time: "A member's Fleet is joining this Hub right now, so the Hub address can't be changed. Try again in a few minutes.",
     err_denied: "Only this computer's own dashboard can change the Hub's address. Reload this page and try again.",
     err_unavailable: "The Hub's address can't be changed right now. Reload this page and try again.",
     err_recovery: "The change didn't finish. Reload this page to see the Hub's current address.",
@@ -45,7 +46,7 @@ register("hubWebAddress", {
   },
   "zh-TW": {
     title: "Hub 位址",
-    lead: "同仁在 AgEnD 設定 → Hub 輸入、並用瀏覽器開啟的位址。",
+    lead: "成員在 AgEnD 設定 → Hub 輸入、並用瀏覽器開啟的位址。",
     address: "位址", listens: "監聽於", certificate: "憑證", expires: "到期日 {0}", selfSigned: "自簽",
     change: "變更位址", newAddress: "新位址", newHint: "會自動加上 https://。如果連接埠不是 443，請加上冒號和連接埠號碼，例如 :8443。",
     advanced: "進階", listenHost: "監聽介面", listenPort: "連接埠",
@@ -69,8 +70,8 @@ register("hubWebAddress", {
     err_stale: "Hub 的設定剛剛有變更。請確認位址後再試一次。",
     err_expired: "等候太久了，請再檢查一次。",
     err_busy: "另一項設定變更還在進行，請稍候再試。",
-    err_joining: "有同仁的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請在 {0} 之後再試一次。",
-    err_joining_no_time: "有同仁的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請過幾分鐘再試一次。",
+    err_joining: "有成員的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請在 {0} 之後再試一次。",
+    err_joining_no_time: "有成員的 Fleet 正在加入這個 Hub，這段時間不能變更 Hub 位址。請過幾分鐘再試一次。",
     err_denied: "只有這台電腦自己的儀表板可以變更 Hub 的位址。請重新載入這個頁面後再試。",
     err_unavailable: "目前無法變更 Hub 的位址。請重新載入這個頁面後再試。",
     err_recovery: "變更沒有完成。請重新載入這個頁面查看 Hub 目前的位址。",
@@ -88,7 +89,7 @@ const errorText = (r) => {
     try {
       // Round up: the displayed minute must not invite a retry before the exact deadline.
       const at = new Date(Math.ceil(r.retryAt / 60_000) * 60_000);
-      if (!Number.isNaN(at.getTime())) time = new Intl.DateTimeFormat(lang(), { hour: "2-digit", minute: "2-digit" }).format(at);
+      if (!Number.isNaN(at.getTime())) time = clockFormat({ hour: "2-digit", minute: "2-digit" }, lang()).format(at);
     } catch { /* The no-time wording also supports an older response or browser. */ }
   }
   return copy(time ? "err_joining" : "err_joining_no_time", time);

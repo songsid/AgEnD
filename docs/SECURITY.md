@@ -51,6 +51,8 @@ For Claude Code, **bypass is enabled by default**: AgEnD passes `--dangerously-s
 
 Set `skipPermissions: false` to omit that flag and use Claude Code's own permission configuration. AgEnD does **not** generate a shell allowlist or a destructive-command denylist. Configure restrictions in the CLI's supported user/project settings, and use OS isolation when you need a host boundary.
 
+Such an agent starts in Claude Code's manual approvals (`--permission-mode default`), because Claude Code 2.1.335 otherwise starts in Auto mode, where its classifier approves actions instead of a person. If your own Claude settings choose another manual-family mode in `permissions.defaultMode` (`acceptEdits` or `plan`; `manual` counts as `default`), the agent starts in that mode instead. AgEnD reads the working directory's `.claude/settings.local.json`, then its `.claude/settings.json`, then `settings.json` in the agent's Claude config dir, and the first one that sets `defaultMode` decides. No `defaultMode`, `auto`, or any other mode (`dontAsk`, `bypassPermissions`) starts in `default`. Managed policy settings are not read for this.
+
 The per-instance `claude-settings.json` is generated again on startup (including the status line and bypass-warning acceptance when applicable). Do not use edits to that generated file as a persistent security policy.
 
 ## Tool profiles and the shared host account
@@ -96,7 +98,7 @@ An explicit owner-adapter General admin action may open the managed public link 
 
 What each way in allows (the dashboard reached directly, the temporary public link, a fixed named-tunnel address), row by row: [The three ways in, compared](web-dashboard.md#the-three-ways-in-compared).
 
-Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway rejects local header tokens, cookies and codes; public codes and sessions are exposure scoped. Public sessions have a four-hour absolute and 30-minute idle limit, also bounded by earlier link closure. Every public login needs a confirmed 🔐 public notice in the owning General within five seconds, regardless of `notify_login`; the candidate is neither usable nor persisted before confirmation. Code leakage can still grant full web-admin access. Cloudflare terminates TLS; forwarding a link alone does not sign in, but reveals the endpoint to guessing and shared-breaker denial of service. Exact Origin plus CSRF protects browser writes; Host checks are not authentication. Expiry, disable, private close, revoke, owner/binding loss and shutdown close access and withdraw public credentials before child cleanup. An unconfirmed child stop blocks another tunnel.
+Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway rejects local header tokens, cookies and codes; public codes and sessions are exposure scoped. Public sessions default to an eight-hour lifetime and 30 minutes idle. The configured account and public-link limits apply, and closing the link ends the session. Extended limits require a fixed hostname. Every public login needs a confirmed 🔐 public notice in the owning General within five seconds, regardless of `notify_login`; the candidate is neither usable nor persisted before confirmation. Code leakage can still grant full web-admin access. Cloudflare terminates TLS; forwarding a link alone does not sign in, but reveals the endpoint to guessing and shared-breaker denial of service. Exact Origin plus CSRF protects browser writes; Host checks are not authentication. Expiry, disable, private close, revoke, owner/binding loss and shutdown close access and withdraw public credentials before child cleanup. An unconfirmed child stop blocks another tunnel.
 
 **Web authority from a private /web code (#1939 §0.4, decision 7933bf90).**
 - **Verified at sign-in.** A `/web` code AgEnD delivered privately to a fleet admin's own Discord or Telegram account is proof of identity: a DM, a Discord ephemeral answer, or Telegram's `/start web` DM. The session it makes starts verified, with no Confirm card. The card would go to the same DM, so it adds nothing a person reading that DM couldn't already do.
@@ -112,7 +114,7 @@ Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway r
 - **Turning it off** applies at once. Every receipt from a named-link session then reads as none (`downgraded: named_link_off`). Turning it back on moves the revocation epoch, so those receipts never come back.
 - **`loopback_only`** still wins.
 - **Risk accepted by turning it on.** Cloudflare terminates TLS and sees the traffic, including the session cookie. A stolen cookie of an authorized named-link session can be replayed from anywhere until one of these ends it:
-  - the 30-minute idle or 4-hour absolute public-session limit;
+  - the configured public-session idle or absolute limit;
   - `max_session_hours`;
   - **Not me** on the notice card;
   - `/web revoke`;
@@ -125,7 +127,7 @@ Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway r
 - **Turning it off** applies at once. Every receipt from a quick-link session then reads as none (`downgraded: quick_link_off`), and those sessions' authorizations are dropped. Turning it back on moves the revocation epoch, so those receipts never come back.
 - **`loopback_only`** still wins.
 - **Risk accepted while it is on.** The quick URL is a public internet address: anyone who has it reaches the sign-in page. The barrier is the same as the named link's: a sign-in code sent privately to an allowed account, then that account's Confirm for the session. Cloudflare's quick-tunnel service terminates TLS and sees the traffic, including the session cookie; AgEnD starts the quick tunnel with no front authentication. A stolen cookie of an authorized quick-link session can be replayed from anywhere until one of these ends it:
-  - the 30-minute idle or 4-hour absolute public-session limit;
+  - the configured public-session idle or absolute limit;
   - `max_session_hours`;
   - **Not me** on the notice card;
   - `/web revoke`;

@@ -17,7 +17,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
   <code>你 → Telegram/Discord/網頁 → AgEnD → AI Agent 團隊 → 結果回到你手上</code>
 </p>
 
-[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 預覽（alpha）](docs/whats-new-2.4.zh-TW.md)
+[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](docs/whats-new-2.4.zh-TW.md)
 
 ---
 
@@ -108,6 +108,16 @@ AgEnD 是住在 Discord、Telegram 和你的瀏覽器裡的 AI 個人助理，�
 
 ## 開始用
 
+**用 AI 安裝。** 在要安裝 AgEnD 的電腦上，把這一行貼給 Claude Code（或其他程式 Agent）：
+
+```text
+請閱讀 https://songsid.github.io/AgEnD/agent-install.md ，照著幫我在這台電腦安裝並設定 AgEnD。
+```
+
+Agent 會照一份寫給它的[安裝步驟](https://songsid.github.io/AgEnD/agent-install.md)進行：先檢查已經裝了什麼，執行適合你系統的安裝程式，問你要怎麼使用 AgEnD（只用網頁、Telegram 或 Discord），並在只有你能做的地方停下來請你操作：Windows 的系統管理員核准、重新開機、建立 bot、登入帳號。bot token 由你自己輸入到 AgEnD 的設定頁，不會經過你和 Agent 的對話。
+
+不用 AI：
+
 一行安裝（macOS / Linux — 自動裝 Node.js（經 nvm）+ tmux + agend，完成後跑 quickstart）：
 
 ```bash
@@ -125,7 +135,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://songsid.github.io/AgEnD/insta
 或手動安裝：
 
 ```bash
-npm install -g @songsid/agend    # 1. 安裝
+npm install -g --allow-scripts=@songsid/agend @songsid/agend    # 1. 安裝
 agend quickstart                # 2. 設定 — 預設只用網頁（bot 可選）：backend、第一個 agent，搞定
 agend start                     # 3. 啟動 fleet 🎉（quickstart 已安裝成系統服務就不用）
 ```

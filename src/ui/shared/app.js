@@ -8,7 +8,7 @@
 // #1665 first: the host's preferences go into this browser's cache before any module below reads its key.
 import { bootPrefs } from "./app-prefs.js";
 import { html, render } from "./app-html.js";
-import { Shell, handleKey, handleSearchKey, showDialog, closeDrawer, openDrawer, shellStore, retryable, setNewInstanceOpener, isMacLike } from "./app-shell.js";
+import { Shell, Outlet, handleKey, handleSearchKey, showDialog, closeDrawer, openDrawer, shellStore, retryable, setNewInstanceOpener, isMacLike } from "./app-shell.js";
 import { installSwipe } from "./app-swipe.js";
 import { installTextUndo } from "./text-undo.js";
 import { startRouter, navStore, navigate } from "./app-nav.js";
@@ -17,8 +17,10 @@ import { createStream } from "./app-stream.js";
 import { appStore, applyStatus, applyActivity, guestPage, guestTrusted, addNotice, createNoticesSync } from "./app-store.js";
 import { chatPath } from "./app-route.js";
 import { startNeedsNotifier } from "./app-needs.js";
+import { startInstall } from "./app-install.js";
 import { toast } from "./ui-toast.js";
 import { t } from "./app-i18n.js";
+import { SessionLoading } from "./ui-states.js";
 import { initTextSize, initUsageRail } from "./header-tools.js";
 import { installOwnerCss } from "./owner-css.js";
 import { startThemes } from "./app-themes.js";
@@ -42,6 +44,8 @@ const guest = guestPage();
 // Needs you, notices, preferences, themes or owner CSS — none of the fleet's endpoints exist at the Hub's origin, and
 // who is signed in is the Hub's own session (/hub/v1/session), read by its pages.
 const hubPage = mode === "full" && !guest && String(boot.hub || "").split(/\s+/).includes("hub");
+// S-255: install as an app (the dashboard and the Hub, signed in; never a guest's or a reader's page).
+if (mode === "full" && !guest) startInstall();
 
 // A failed load can be retried (the panel's Retry): each retry asks for a fresh URL, since a browser may keep a failed
 // module import cached under the first one. boot() runs once, whichever attempt succeeds.
@@ -51,10 +55,18 @@ const retryUrl = (path, attempt) => (attempt ? `${path}?retry=${attempt}` : (war
 const loadView = retryable((a) => import(retryUrl("/assets/panel-view.js", a)));
 const panels = new Map([["view", { load: () => loadView().then((m) => m.ViewPanel) }]]);
 let onNewInstance = null;
+const hubStartup = new Map();
 
 if (hubPage) {
   const loadHub = retryable((a) => import(retryUrl("/ui/js/panel-hub.js", a)));
   panels.set("hub", { load: () => loadHub().then((m) => m.HubPanel) });
+  // Resolve the Hub session before mounting the workspace, including its sidebar.
+  // The same lazy import serves both startup and the signed-in panel.
+  hubStartup.set("hub", { load: () => loadHub().then((m) => {
+    if (typeof m.HubWorkspace !== "function") throw new SyntaxError("Hub module does not provide the HubWorkspace export");
+    panels.get("hub").Component = m.HubPanel;
+    return () => html`<${m.HubWorkspace}><${Shell} panels=${panels} onNewInstance=${onNewInstance} /></${m.HubWorkspace}>`;
+  }) });
   appStore.set({ connection: "none" });
   if (!location.pathname.startsWith("/ui/hub")) history.replaceState(history.state, "", "/ui/hub");
 } else if (mode === "full") {
@@ -73,6 +85,7 @@ if (hubPage) {
   appStore.set({ retryHydration: () => stream.catchUp() });
   appStore.set({ needsLoaded: false });
   stream.on("needs", (d) => appStore.set({ needsLoaded: true, needs: Array.isArray(d && d.items) ? d.items : [] }));
+  stream.on("request-context-control", (d) => appStore.set({ requestContextCutover: d }));
   // #1218: a panel's way to hear one stream event (the Log's steps_tick), unsubscribed by its lease.
   appStore.set({ streamOn: (name, fn) => stream.on(name, fn) });
   appStore.set({ connection: stream.connection() });
@@ -139,6 +152,9 @@ if (hubPage) {
     startNeedsNotifier({ open: (instance) => navigate(chatPath(instance)) });
     // #2233: a backend sign-in running anywhere is shown on every admin page (the module lives behind the session gate).
     import("/ui/js/backend-signin.js").then((m) => m.installSignIn(), () => {});
+    // The task board's unread for this person (a card someone answered, named them on, or handed them): the sidebar's number, the
+    // board's marks (docs/design/task-board.md, "Unread"). A read-only session is told there is none.
+    import("/ui/js/task-unread.js").then((m) => m.installTaskUnread(), () => {});
     // alpha.2 (M-2300): an agent's Windows request waiting for a web-only fleet's owner — counted in Needs you everywhere.
     import("/ui/js/agent-proposals.js").then((m) => m.installProposals(), () => {});
   }
@@ -204,4 +220,8 @@ installSwipe({
   isOpen: () => shellStore.get().drawer, open: openDrawer, close: closeDrawer,
 });
 
-render(html`<${Shell} panels=${panels} onNewInstance=${onNewInstance} viewOnly=${mode === "view-only"} />`, document.getElementById("app"));
+// Replace only the Hub's static boot placeholder in this same synchronous mount.
+if (hubPage) document.getElementById("app")?.replaceChildren();
+render(hubPage
+  ? html`<${Outlet} route=${{ panel: "hub" }} seq=${0} panels=${hubStartup} loading=${html`<${SessionLoading} />`} />`
+  : html`<${Shell} panels=${panels} onNewInstance=${onNewInstance} viewOnly=${mode === "view-only"} />`, document.getElementById("app"));

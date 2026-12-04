@@ -24,22 +24,31 @@ import { backendLabel, modelText, namesOf } from "/assets/instance-nav.js";
 import { badgeText, fixedOf, tierOf, titleOf, tokens, xpOf } from "./fleet-office-levels.js";
 import { CARD_ROWS, CARD_SECTIONS, contrastRatio, relativeLuminance } from "./fleet-office-pack.js";
 import { nineSlice } from "./fleet-office-dialogue.js";
+import { RENAME_LEN } from "./fleet-office-store.js";
 
 register("ocard", {
   en: {
     card: "{0}'s card", level: "Lv {0}", work: "{0} work tokens", estimated: "estimated", toNext: "{0} to Lv {1}", office: "Office", model: "Model", backend: "Backend",
     today: "Today", todayN: "{0} work tokens · {1} requests", firstSeen: "First seen", day: "Day {0}", now: "Now", nowLabel: "Now: ", find: "Find in office", chat: "Chat", pat: "Pat", feed: "Feed", tell: "Tell {0} (with their next message)", tellNote: "Off: only you see it. On: a line like “[Office] <your name> patted your head ×3” rides the next message they get anyway — it never wakes them.",
     chatWindow: "Open {0}’s chat in a new window",
-    close: "Close", xp: "Progress to Lv {0}",
+    close: "Close", xp: "Progress to Lv {0}", rename: "Rename (only you see it)", renameField: "Name you see",
+    previewPose: "Preview pose", previewOff: "Off", replay: "Replay", poseOption: "{0} ({1})",
+    pose_idle: "Idle", pose_working: "Working", pose_paused: "Paused", pose_needs: "Needs a person", pose_walkDown: "Walk down", pose_walkUp: "Walk up",
+    pose_walkSide: "Walk sideways", pose_walkLeft: "Walk left", pose_eat: "Eat", pose_pat: "Patted", pose_dragged: "Dragged", pose_stand: "Card pose",
   },
   "zh-TW": {
     card: "{0} 的名片", level: "Lv {0}", work: "{0} 工作 token", estimated: "估算", toNext: "再 {0} 到 Lv {1}", office: "辦公室", model: "模型", backend: "後端",
     today: "今天", todayN: "{0} 工作 token · {1} 次請求", firstSeen: "首次出現", day: "第 {0} 天", now: "現在", nowLabel: "現在：", find: "在辦公室找它", chat: "聊天", pat: "摸頭", feed: "餵點心", tell: "讓 {0} 知道（隨下一則訊息）", tellNote: "關閉：只有你看得到。開啟：下一則本來就會送給它的訊息會附上一行，例如「[Office] <你的名字> patted your head ×3」，不會叫醒它。",
     chatWindow: "在新視窗開啟 {0} 的聊天",
-    close: "關閉", xp: "升到 Lv {0} 的進度",
+    close: "關閉", xp: "升到 Lv {0} 的進度", rename: "改名（只有你看得到）", renameField: "你看到的名字",
+    previewPose: "預覽動作", previewOff: "關閉", replay: "重播", poseOption: "{0}（{1}）",
+    pose_idle: "閒置", pose_working: "工作", pose_paused: "暫停", pose_needs: "呼叫人", pose_walkDown: "向下走", pose_walkUp: "向上走",
+    pose_walkSide: "側著走", pose_walkLeft: "向左走", pose_eat: "吃點心", pose_pat: "被摸頭", pose_dragged: "被拖著", pose_stand: "名片站姿",
   },
 });
 const tc = (k, ...v) => t(`ocard.${k}`, ...v);
+/** #4508 review: a pose's name in the viewer's language, with the strip key a pack author looks for ("Walk up (walkUp)"). */
+export const poseName = (key) => { const k = `pose_${key}`, label = tc(k); return label && label !== `ocard.${k}` ? tc("poseOption", label, key) : key; };
 
 /** The days from `first` (YYYY-MM-DD, the fleet's zone) to today on this device's clock, counting the first as day 1. */
 export function dayOf(first, nowMs = Date.now()) {
@@ -101,7 +110,7 @@ const CARD_CSS_PROPS = [
   "--oo-card-bg", "--oo-card-border", "--oo-card-text", "--oo-card-muted", "--oo-card-accent",
   "--oo-card-bar-track", "--oo-card-bar-fill", "--oo-card-tile-bg", "--oo-card-btn-bg", "--oo-card-btn-text",
   "--oo-card-btn-primary-bg", "--oo-card-btn-primary-text", "--oo-card-radius", "--oo-card-w",
-  "--oo-card-avatar", "--oo-card-frame-pad",
+  "--oo-card-avatar", "--oo-card-frame-pad", "--oo-card-enter-ms",
 ];
 
 function fgFor(bgHex, minRatio = 4.5, light = "#f6f4f0", dark = "#18181b") {
@@ -257,7 +266,9 @@ export function resolveCardSpec(packCard) {
     scrim: s.backgroundImage && bgRef ? scrimRgba(bgRef, dark ? 0.56 : 0.72) : null,
   } : null;
 
-  return { preset, layout, avatarPx, hideSet: new Set(layout.hide), cssVars, backdrop };
+  const motion = packCard.motion && packCard.motion.enter !== "none" ? packCard.motion : null;
+  if (motion) cssVars["--oo-card-enter-ms"] = `${motion.ms}ms`;
+  return { preset, layout, avatarPx, hideSet: new Set(layout.hide), cssVars, backdrop, motion };
 }
 
 /** Ordered visible rows for `model` under `spec`; never restores fields stripped by `cardModel` on share links. */
@@ -328,9 +339,32 @@ function drawPortraitAvatar(cv, im, W) {
  * sheet (a phone); `place(el)`: the page positions the popover (beside the person, following them); `onChat` (none on
  * a share link), `onFind`, `onClose`; M-3293: `onReact(kind)` — Pat and Feed (only where play is on; none on a share
  * link); M-3433: optional `packCard`, `picture` (lazy image loader), `portrait` (src), `packScale`; M-3533: `action`
- * ({ label, title, run }) the card's own main action, from the page (a Hub room's office: "@ it", to ask it in the chat).
+ * ({ label, title, run }) the card's own main action, from the page (a Hub room's office: "@ it", to ask it in the chat);
+ * M-3533 R2b: `photo` (src) the agent's identity-card picture (a Hub room's), drawn as the pack portrait is, in place of
+ * the figure once it loads; the figure while it loads or when it fails.
  */
-export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onClose, onReact = null, tell = null, packCard = null, picture = null, portrait = null, packScale = 2, action = null }) {
+/**
+ * The card's name, and with `rename` ({ value, save }) a pencil beside it: a field for the name this browser shows
+ * (Enter or leaving it keeps it, Escape does not; empty gives back their own).
+ */
+function CardName({ name, rename }) {
+  const [editing, setEditing] = useState(false);
+  const field = useRef(null);
+  // Filled once, as the field appears: a `value` prop would put the name back over what is typed at each redraw.
+  useLayoutEffect(() => { if (editing && field.current) { field.current.value = (rename && rename.value) || name; field.current.focus(); field.current.select(); } }, [editing]);
+  if (!rename) return html`<strong class="oo-card-name">${name}</strong>`;
+  const done = (keep) => { if (!editing) return; setEditing(false); if (keep && field.current) rename.save(field.current.value.trim()); };
+  if (editing) return html`<input ref=${field} class="oo-card-rename" maxlength=${RENAME_LEN} aria-label=${tc("renameField")}
+    onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); done(true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); } }} onBlur=${() => done(true)} />`;
+  return html`<span class="oo-card-name-row"><strong class="oo-card-name">${name}</strong><button type="button" class="icon-btn oo-card-rename-btn"
+    aria-label=${tc("rename")} title=${tc("rename")} onClick=${() => setEditing(true)}>✎</button></span>`;
+}
+
+export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onClose, onReact = null, tell = null, rename = null, preview = null, packCard = null, picture = null, portrait = null, packScale = 2, action = null, photo = null }) {
+  // #4504: a skin pack's pose preview (`preview` = { poses, pose, set, replay }): the person plays the picked pose in place.
+  const previewRow = preview ? html`<div key="preview" class="oo-card-preview"><label>${tc("previewPose")}
+      <select value=${preview.pose} onChange=${(e) => preview.set(e.target.value)}><option value="">${tc("previewOff")}</option>${preview.poses.map((p) => html`<option value=${p}>${poseName(p)}</option>`)}</select></label>
+      <button type="button" class="btn btn-sm oo-card-replay" disabled=${!preview.pose} onClick=${preview.replay}>${tc("replay")}</button></div>` : null;
   // `action`: one, or a list (M-3565: a Hub room's "@ it" and "Chat with it one-to-one"); the first is the primary button.
   const actions = Array.isArray(action) ? action.filter(Boolean) : action ? [action] : [];
   const actionButtons = actions.map((a, i) => html`<button key=${i} type="button" class=${`btn btn-sm ${i === 0 ? "btn-primary " : ""}oo-card-action`} title=${a.title || undefined} aria-label=${a.title || undefined} onClick=${a.run}>${a.label}</button>`);
@@ -339,6 +373,16 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
   const spec = useMemo(() => resolveCardSpec(packCard), [packCard]);
   const avatarPx = spec ? spec.avatarPx : 56;
   const wantPortrait = !!(spec && spec.layout.avatarSource === "portrait" && portrait && typeof picture === "function");
+  const [photoIm, setPhotoIm] = useState(null);
+  useEffect(() => {
+    setPhotoIm(null);
+    if (!photo || typeof Image === "undefined") return undefined;
+    let live = true;
+    const im = new Image();
+    im.onload = () => { if (live) setPhotoIm(im); };
+    im.src = photo;
+    return () => { live = false; };
+  }, [photo]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -358,6 +402,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
   useEffect(() => {
     const cv = canvas.current;
     if (!cv) return;
+    if (photoIm && drawPortraitAvatar(cv, photoIm, avatarPx)) return;
     if (wantPortrait) {
       const im = picture(portrait, () => setPicRev((n) => n + 1));
       if (im && drawPortraitAvatar(cv, im, avatarPx)) return;
@@ -396,8 +441,32 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
   const placeNow = useRef(place);
   placeNow.current = place;
   useEffect(() => () => { if (placeNow.current) placeNow.current(null); }, []);
-  // A bottom sheet closes on a swipe down (60 px or more).
-  const down = (e) => { if (sheet) swipe.current = e.clientY; };
+  // A bottom sheet closes on a swipe down (60 px or more). M-3633 (Prism #4414): a sheet whose content scrolls lets the
+  // browser scroll it (touch-action pan-y — and a browser that takes a touch for scrolling cancels the pointer, so a
+  // swipe there could never finish): it closes from its grip, a handle the browser leaves to the page (touch-action
+  // none, kept at its top). One that fits closes from anywhere, as before. `data-scrolls` says which (the CSS).
+  const scrolls = () => { const t = box.current, sc = t && ((typeof t.querySelector === "function" && t.querySelector(".oo-card-body")) || t); return !!sc && sc.scrollHeight > sc.clientHeight + 1; };
+  // …and (Leader #4414) a card whose content scrolls — a sheet, or a desk card held shorter under an area's name —
+  // says there is more below: `data-more` while it is not scrolled to its end, a fade over the pinned actions (the CSS).
+  useLayoutEffect(() => {
+    const t = box.current;
+    if (!t || typeof t.setAttribute !== "function") return undefined;
+    const sc = (typeof t.querySelector === "function" && t.querySelector(".oo-card-body")) || t;
+    const mark = () => {
+      if (sheet && scrolls()) t.setAttribute("data-scrolls", ""); else t.removeAttribute("data-scrolls");
+      if (sc.scrollHeight - sc.scrollTop - sc.clientHeight > 2) t.setAttribute("data-more", ""); else t.removeAttribute("data-more");
+    };
+    mark();
+    const RO = globalThis.ResizeObserver, ro = typeof RO === "function" ? new RO(mark) : null;
+    if (ro) { ro.observe(t); for (const el of t.querySelectorAll?.(".oo-card-body, .oo-card-body > *, .oo-card > *") ?? []) ro.observe(el); }
+    if (typeof sc.addEventListener === "function") sc.addEventListener("scroll", mark, { passive: true });
+    return () => { if (ro) ro.disconnect(); if (typeof sc.removeEventListener === "function") sc.removeEventListener("scroll", mark); };
+  });
+  const down = (e) => {
+    if (!sheet) return;
+    const onGrip = !!(e.target && typeof e.target.closest === "function" && e.target.closest(".oo-card-grip"));
+    swipe.current = onGrip || !scrolls() ? e.clientY : null;
+  };
   const up = (e) => { if (sheet && swipe.current !== null && e.clientY - swipe.current > 60) onClose(); swipe.current = null; };
 
   // Legacy default path (packs without `card`): preserve exact markup and classes.
@@ -410,7 +479,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
         <div class="oo-card-avatar"><canvas ref=${canvas} width="56" height="56" aria-hidden="true"></canvas>
           ${m.badge ? html`<span class=${`oo-badge tier-${m.badge.tier}${m.badge.mark ? " mark" : ""}`} aria-hidden="true">${m.badge.mark ? "" : m.badge.text}</span>` : null}</div>
         <div class="oo-card-names">
-          <strong class="oo-card-name">${m.name}</strong>
+          <${CardName} name=${m.name} rename=${rename} />
           ${m.instance ? html`<div class="oo-card-instance mono" title=${m.instance}>${m.instance}</div>` : null}
           <div class="oo-card-state">${m.stateLine}</div>
         </div>
@@ -425,6 +494,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
       ${m.now ? html`<div class="oo-card-now"><span class="muted">${tc("nowLabel")}</span>${m.now}</div>` : null}
       ${tell ? html`<label class="check oo-card-tell" title=${tc("tellNote")}><input type="checkbox" checked=${tell.on} onChange=${(e) => tell.set(e.target.checked)} />
         <span>${tc("tell", m.name)}</span></label>` : null}
+      ${previewRow}
       <div class="oo-card-actions">
         ${onReact ? html`<button type="button" class="btn btn-sm btn-ghost oo-card-pat" onClick=${() => onReact("pat")}>${tc("pat")}</button>
           <button type="button" class="btn btn-sm btn-ghost oo-card-feed" onClick=${() => onReact("feed")}>${tc("feed")}</button>` : null}
@@ -454,7 +524,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
         <div class="oo-card-avatar"><canvas ref=${canvas} width=${avatarPx} height=${avatarPx} aria-hidden="true"></canvas>
           ${m.badge && !hide.has("badge") ? html`<span class=${`oo-badge tier-${m.badge.tier}${m.badge.mark ? " mark" : ""}`} aria-hidden="true">${m.badge.mark ? "" : m.badge.text}</span>` : null}</div>
         <div class="oo-card-names">
-          <strong class="oo-card-name">${m.name}</strong>
+          <${CardName} name=${m.name} rename=${rename} />
           ${!hide.has("instance") && m.instance ? html`<div class="oo-card-instance mono" title=${m.instance}>${m.instance}</div>` : null}
           <div class="oo-card-state">${stateLine}</div>
         </div>
@@ -483,7 +553,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
         <span>${tc("tell", m.name)}</span></label>`;
     }
     if (sec === "actions") {
-      return html`<div key="actions" class="oo-card-actions">
+      return html`${previewRow}<div key="actions" class="oo-card-actions">
         ${onReact ? html`<button type="button" class="btn btn-sm btn-ghost oo-card-pat" onClick=${() => onReact("pat")}>${tc("pat")}</button>
           <button type="button" class="btn btn-sm btn-ghost oo-card-feed" onClick=${() => onReact("feed")}>${tc("feed")}</button>` : null}
         ${onFind ? html`<button type="button" class="btn btn-sm btn-ghost oo-card-find" onClick=${onFind}>${tc("find")}</button>` : null}
@@ -494,7 +564,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
     return null;
   };
 
-  return html`<div ref=${box} class=${classes} data-preset=${spec.preset} role="dialog" aria-modal="false" aria-label=${tc("card", m.name)}
+  return html`<div ref=${box} class=${classes} data-preset=${spec.preset} data-enter=${spec.motion ? spec.motion.enter : undefined} role="dialog" aria-modal="false" aria-label=${tc("card", m.name)}
       onPointerDown=${down} onPointerUp=${up} onPointerCancel=${() => { swipe.current = null; }}>
     ${spec.backdrop ? html`<canvas ref=${bgCanvas} class="oo-card-bg" aria-hidden="true"></canvas>` : null}
     <div class="oo-card-body">

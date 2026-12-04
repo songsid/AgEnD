@@ -80,12 +80,13 @@ Links inside a directory or archive are listed as notes and not followed.
 
 - **Compressed or encoded text** inside a native binary is not decoded. Gzip files and archive members are. A CLI whose text is hidden this way shows up as the coverage MAJOR above, never as a silent NONE.
 - **Text forms counted:** each literal as UTF-8, as UTF-16LE (some JS engines store strings that way) and in its JSON-escaped form (minified bundles).
-- **Prompt-like strings** are found in UTF-8 and in UTF-16LE text (including non-ASCII characters between ASCII ones), each placed by its real byte span. They are compared whole; only two differences are not compared, each proven by the bytes:
+- **Prompt-like strings** are found in UTF-8 and in UTF-16LE text (including non-ASCII characters between ASCII ones), each placed by its real byte span. They are compared whole; only three differences are not compared, each proven by the bytes:
   - minified names inside `${…}` (renamed by every build);
-  - a Bun/JSC string table's next-entry length byte when it is printable (the bytes after it are `00 00 80`).
+  - a Bun/JSC string table's next-entry length byte when it is printable (the bytes after it are `00 00 80`);
+  - a sentence on a bundled release-note bullet (M-4125: claude 2.1.335's notes). Two complete bullet lines, in the same 400 decoded characters before the sentence, in UTF-8 and in UTF-16LE alike. Each line starts after an actual line ending: a newline, a CRLF (one ending), or the newline escapes a minified string holds. The first line is `- [Surface] Fixed` (or Added, Improved, …) and holds no quote, backslash or control character; the second is the same shape and holds the sentence, with no quote, backslash or control character between its bullet and the sentence. A NUL or any other control character is no line ending, so a release note followed by a NUL and a separate runtime bullet is still a prompt. A bullet in the middle of a runtime line, or a lone bullet with no bullet above it, is still a prompt too. The known residual: a runtime line in the same shape placed directly under a complete bullet line, with a real line ending between them, is excluded, which bytes alone cannot tell apart from a note.
 
   Nothing else is cut or excused: `connect to OpenAI?` → `connect to GitHub?` beside a detector literal is MAJOR; so is a string in markdown `**bold**`, or an old prompt beside a different neighbour in a native binary (hinted, not excused).
-- **Known false alarms (MAJOR on purpose, for the auditor to dismiss):** a short detector literal found inside the new string itself (`r retry` in "…or retry…"); an old string whose neighbour in a native binary changed with no boundary between them (`…usage response` + `process…`); text the binary embeds for the model or as docs. Each is printed with its bytes' place and nearby literals, so dismissing one takes a minute.
+- **Known false alarms (MAJOR on purpose, for the auditor to dismiss):** a short detector literal found inside the new string itself (`r retry` in "…or retry…"); an old string whose neighbour in a native binary changed with no boundary between them (`…usage response` + `process…`); text the binary embeds for the model or as docs; the first bullet of a bundled release-note list, which has no complete bullet line above it; a note whose line above holds a quote, backslash or control character. Each is printed with its bytes' place and nearby literals, so dismissing one takes a minute.
 - **What this does not cover:** file formats AgEnD reads (session journals, rollouts, databases), and behaviour (when a dialog appears, what a key does). The live audit covers those; this is only a gate for it.
 
 ## The manifest
@@ -97,6 +98,9 @@ Links inside a directory or archive are listed as notes and not followed.
   - the fields of a dialog/error entry that hold AgEnD's own words (`description`, `message`, …), and the `name`/`key`/`description` arguments of the file's own helpers (`claudeConfirmDialogEntries(pattern, "Claude workspace trust dialog", …)`);
   - the arguments of `t()`, logger calls and Error constructors;
   - the declarations `sources.json` excludes (command builders, config writers, CLI help parsers).
+- **What it marks** (`sources.json`, per top-level declaration: a release or place for all of its text, or a map from exact texts to one):
+  - `retired`: text upstream removed after the release named. AgEnD keeps the detector for hosts still on an older release, and the precheck lists the text under `RETIRED UPSTREAM`, not as a finding. kiro-cli 3.6.0 deleted its dead Classic (v1) harness; the 15 texts that went with it are retired after 3.5.0 (M-3752).
+  - `embedded`: text the CLI keeps where this stdlib-only precheck cannot read. kiro-cli carries its TUI (`tui.js`) and its engine as zstd frames inside the binary, and Python's standard library before 3.14 has no zstd. The precheck never takes a third-party decoder, because it parses untrusted downloads. A marked text whose plain copy goes is listed under `EMBEDDED ONLY`, not judged, and every kiro-cli run prints a note that the frames were not read, so the blind spot shows in every report.
 
 When a detector changes in `src/`, rebuild it:
 

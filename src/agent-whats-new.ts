@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TASK_CARD_REF_HINT } from "./dashboard-permissions.js";
+import { TASK_CARD_REF_HINT, TASK_REPORT_HINT } from "./dashboard-permissions.js";
 
 /**
  * #2163: who an entry is for — General, an instance with the coordinator or full tool set, a fleet worker, a ClassicBot
@@ -117,7 +117,7 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   { id: "2.4-classic-room-profile", since: "2.4.0-alpha.2", tools: ["update_instance_config"],
     text: "`update_instance_config` can now switch a ClassicBot room's AI account: on a room it takes only `config.backend_options.<backend>.credential_profile` (a name, or null for the fleet default). Only that room's lines in classicBot.yaml change, the room restarts, and `launched_profile` in the answer is the account it restarted on. Any other key on a room is still refused." },
   { id: "2.4-hub-skill", since: "2.4.0-alpha.3",
-    text: "AgEnD Hub (preview, off by default): load the `hub` skill before answering \"how do I … in the Hub\" — setting a Hub up, company sign-in, the administrator's Let colleagues join card and join codes, connecting a Fleet (`hub.example.com ABCD-EFGH` in the one Hub address box), held or queued connections, sharing agents and who may ask them. It also lists what is not built yet (custom roles, allowing a whole group to ask, sharing ClassicBot rooms)." },
+    text: "AgEnD Hub (preview, off by default): load the `hub` skill before answering \"how do I … in the Hub\" — setting a Hub up, organization sign-in, the administrator's Let members join card and join codes, connecting a Fleet (`hub.example.com ABCD-EFGH` in the one Hub address box), held or queued connections, sharing agents and who may ask them. It also lists what is not built yet (custom roles, allowing a whole group to ask, sharing ClassicBot rooms)." },
   // M-3522: the go-ahead scope is stated positively; `since` is this line's next beta (2.4.0-beta.18 shipped without it).
   { id: "2.4-go-ahead-scope", since: "2.4.0-beta.19",
     text: "What needs a go-ahead is now stated once: only a release or publish, anything destructive or irreversible beyond your own work, spending money or quota beyond normal work, credentials or secrets, and granting or forwarding authority. Reading, querying, analysis, status and logs, and the routine operations of your assigned domain need no receipt, button or verification. The checks for those five are unchanged. An agent may also have an \"Owner and routine operations\" section right after its Role: context about who owns the system and which operations are routine there." },
@@ -132,6 +132,36 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // (2.4.0-beta.19 is published without it).
   { id: "2.4-card-refs", since: "2.4.0-beta.20", tools: ["task"],
     text: `Task cards: ${TASK_CARD_REF_HINT}` },
+  // M-3716: a held agent did not learn its request was approved; the notice and this lookup are new in the next beta.
+  { id: "2.4-held-requests", since: "2.4.0-beta.23", tools: ["delivery_status"],
+    text: "Held messages: you now get a notice when one is approved (by whom, when, delivered or not), as well as declined or expired. To check your own held messages, call `delivery_status` with `held_requests: true`. Never resend a held message." },
+  // M-3651: a guest's private /web code verifies who it is; `since` is this line's next beta (it merges after beta.22).
+  { id: "2.4-web-guest-verified", since: "2.4.0-beta.23",
+    text: "A web guest (`@web:g`) who signed in with the /web code sent privately to their own account now has a verified identity: their receipt says `authority.kind: web-guest` with their `authority.actor`. That tells you who they are; it is never a go-ahead or an admin's authority (the cross-instance-messaging skill's web-chat section)." },
+  // M-3733 (#4459 1A): beta.23 shipped without it. Creating an agent may set tool_set up to the creator's profile. Changing an existing agent stays General-only.
+  { id: "2.4-tool-set-cap", since: "2.4.0-beta.24", tools: ["create_instance", "deploy_template"],
+    text: "`create_instance` and `deploy_template` may set a new agent's `tool_set` up to your own profile. Highest privilege first: full, general, coordinator, worker, standard, minimal. You cannot set full or general, or anything above your own profile; the refusal names the cap. General may still set a writable profile (not the role-derived general). Changing an existing agent's `tool_set` through `update_instance_config` stays General-only. `skipPermissions` stays refused for everyone. No confirmation card and no reload: a new agent starts on that profile." },
+  // An agent finished with "design document: /data/workspaces/…" and the person could open nothing. `since` is this line's next beta
+  // (2.4.0-beta.23 is published without it); the sentence is TASK_REPORT_HINT.
+  { id: "2.4-task-card-files", since: "2.4.0-beta.24", tools: ["task"],
+    text: `Task cards: ${TASK_REPORT_HINT} \`task\` takes \`attach: ["./survivor.html"]\` on \`update\` and \`move\` (and the action \`attach\`): a file from your working directory goes on the card under that write's comment. Attach the finished thing, not your working files: usually one file, at most three, never source, logs or drafts; a web prototype is ONE .html with its CSS and JS inline (source stays in your workspace or branch; link the PR or repo in the comment); short text goes in the comment, not a file. Pass it even if your copy of the tool does not list it.` },
+  // M-3749: a credential-profile switch dropped agents' own MCP servers silently. `since` is this line's next beta.
+  { id: "2.4-profile-switch-mcp", since: "2.4.0-beta.24",
+    text: "Claude account switch: your own MCP servers (`claude mcp add`, user scope and local scope for your folder) now go along to the new account. If any are still missing at launch you get a notice naming them; add one back with `claude mcp add -s local …` and ask the user for any key (the credential-profiles skill)." },
+  // M-3770 Phase 1 (design #4480): the one update card; a topic line, the details in the web-dashboard skill. `since` is
+  // this line's next beta (2.4.0-beta.26 is published without it).
+  { id: "2.4-update-card", since: "2.4.0-beta.27", audience: ["general"],
+    text: "AgEnD updates: one update card per fleet, in your chat topic, on the web's top line and in Settings → Advanced → Version and update, with Update when idle, Pick a time and Not now; and \"Updates on this machine\" says whether AgEnD can update itself here, with Keep AgEnD running after sign-out and Install as a service where AgEnD can fix that. Load the `web-dashboard` skill's Updating AgEnD section before answering an update question." },
+  // M-3973: agents were not told what changed for them in beta.28–35 (General said list_instances could not show an agent's
+  // account, without trying it). Topic lines naming the skill; `since` is this line's next beta (beta.35 is published without them).
+  { id: "2.4-instance-profile", since: "2.4.0-beta.36", tools: ["list_instances", "describe_instance"],
+    text: "Credential profiles: `list_instances` and `describe_instance` return each agent's `credential_profile` (`default` = the backend's shared login, null where the backend has none), and `list_instances({ credential_profile })` lists the agents on one account. Call the tool before saying which account an agent uses; the `credential-profiles` skill (or `concepts`) has the details." },
+  { id: "2.4-update-chat-card", since: "2.4.0-beta.36", audience: ["general"],
+    text: "AgEnD updates: `/update` in a chat now shows the update card with its buttons (Update now, Update when idle, Tonight, Not now); Update now asks once, naming the agents at work, and a wait names who it waits for, with Update now and Cancel. `/update now` updates at once. Load the `web-dashboard` skill's Updating AgEnD section before answering an update question." },
+  { id: "2.4-hub-question-turn", since: "2.4.0-beta.36",
+    text: "Hub questions to a shared agent: one reaches you only when you are idle, as a turn of its own (other messages wait for it). If that turn ends without your answer, one reminder names the question (its `correlation_id` and how it begins): answer with `report_result` to `agend-hub`; `reply` does not reach the asker. The `hub` skill has the details." },
+  { id: "2.4-task-comment-threads", since: "2.4.0-beta.36", tools: ["task"],
+    text: "Task cards: answer a particular comment with `update` + `comment` + `reply_to: \"c12\"`, and fix your own with `edit_comment`. A main task that finishes by itself with its last sub task needs a wrap-up `update` (`check` the met definition-of-done items, a `result`, a `comment`); its owner gets a notice for it. The `task-board` skill has the details." },
 ];
 
 /** #2799: the entries as every session is told them (Canvas Worker effects were removed: their guidance is gone). */

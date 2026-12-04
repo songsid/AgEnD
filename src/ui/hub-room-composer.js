@@ -1,3 +1,4 @@
+import { closedChatText } from "./hub-closed-chat-strings.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
 // M-3092 PR 2 (Hub rooms, track U): a room's composer — the Fleet chat's own ComposerInput, its palette (`cmd-palette`)
@@ -157,11 +158,35 @@ export function allBar(detail) {
 }
 
 const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMember", archived: "errArchived" };
-/** A refusal in words (spec §4); the network's own failure as the Fleet chat says it. */
+/**
+ * A refusal in words (spec §4); the network's own failure as the Fleet chat says it. M-3604: only a send that never got an
+ * answer says "check the connection"; a Hub refusal says why (before, every refusal read as a network problem).
+ */
 export function refusalText(r) {
   if (!r || r.ok) return "";
   if (REFUSALS[r.code]) return hroom(REFUSALS[r.code]);
-  return hroom("notSentBecause", hroom("sendNoConnection"));
+  const status = Number(r.status) || 0, code = typeof r.code === "string" ? r.code : "";
+  const why = !status || code === "unreachable" ? "sendNoConnection"
+    : status === 401 ? "sendSignedOut"
+    : code === "csrf" || code === "cross-site" ? "sendSession"
+    : status === 429 || code === "backpressure" ? "sendBusy"
+    : code === "denied" || code === "revoked" || code === "forbidden" ? "sendDenied"
+    : code === "invalid" ? "sendInvalid"
+    : status >= 500 || code === "unavailable" ? "sendUnavailable" : "";
+  return hroom("notSentBecause", why ? hroom(why) : hroom("sendRefused", code || String(status)));
+}
+/** M-4027: a new post's idempotency key (the Hub takes a UUID). */
+export function newPostKey() {
+  if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const b = new Uint8Array(16); globalThis.crypto.getRandomValues(b); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+/** M-3604: 「重試傳送」 only where sending the same thing again can work (no answer, busy, unavailable). */
+export function retryable(r) {
+  if (!r || r.ok || REFUSALS[r.code]) return false;
+  const status = Number(r.status) || 0;
+  return !status || r.code === "unreachable" || status === 429 || r.code === "backpressure" || status >= 500;
 }
 
 /**
@@ -171,12 +196,16 @@ export function refusalText(r) {
  * M-3117 (for M-3125's files): `attach` is ComposerInput's own ({ title, onFiles } — the Fleet's ＋ left of the box), `pending`
  * the files waiting, drawn first in the box (where the 1:1 chat puts its PendingFiles). Neither given: no Attach.
  */
-export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, inputRef, insertRef, attach = null, pending = null, canSendEmpty = false }) {
+export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
   const [value, setValue] = useState(""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
   // range (editRange: the selection when it began, the caret after), never by guessing from the text.
   const bindings = useRef([]), edit = useRef({ input: null, key: null, ime: null, composing: false });
   const own = useRef(null), input = inputRef || own;
+  // M-4027: the key of a send whose outcome is unknown (no answer, busy, unavailable), with exactly what it sent. Retrying
+  // that same draft sends the same key, so a post the Hub stored before its answer was lost is not stored twice; a changed
+  // draft is a new post with a new key.
+  const retryOf = useRef(null);
   const [caret, setCaret] = useState(0);
   const at = mentionAt(value, caret), options = at ? mentionOptions(detail, at.query) : [];
   const palette = at && options.length ? options : null, chosen = palette ? palette[Math.min(pick, palette.length - 1)] : null;
@@ -195,6 +224,9 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
     });
     setTimeout(() => input.current?.focus(), 0);
   };
+  // M-3591: the preview panel's "Reply about this page" / Point at it — a line put after what is in the box (`edit`: the
+  // box's text → the next; a line only ever goes after the end, so no bound mention moves).
+  if (editRef) editRef.current = (edit) => setValue((v) => edit(v));
   // Where the box's selection was when this edit began: the edit's own beforeinput (each one, so a caret moved since is
   // never stale); an IME's, where its composition started (kept to its end: the text arrives once, at compositionend);
   // the latest key's (each keydown, an arrow too, replaces it) only where no beforeinput came. Spent by each edit.
@@ -221,11 +253,27 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
     // M-3125: `canSendEmpty` — files are ready to go, so a post may be the files alone (the server takes it).
     const text = value.trim(); if ((!text && !canSendEmpty) || busy || closed) return;
     setBusy(true); setMsg(null);
-    const r = await store.send(text, { mentions: boundMentions(value, detail, bindings.current), ...(reply ? { replyTo: reply.roomMessage } : {}) });
+    // M-3951: the box empties at once, as the Fleet chat's does (the message is already drawn); a refusal puts it back
+    // unless something new was typed meanwhile.
+    const was = { value, bindings: bindings.current, reply };
+    setValue(""); bindings.current = []; onReply(null);
+    const mentions = boundMentions(was.value, detail, was.bindings), replyTo = was.reply ? was.reply.roomMessage : undefined;
+    const draft = JSON.stringify([text, mentions, replyTo ?? null]);
+    const idempotencyKey = retryOf.current?.draft === draft ? retryOf.current.key : newPostKey();
+    const r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey });
     setBusy(false);
-    if (r.ok) { setValue(""); bindings.current = []; onReply(null); } else setMsg({ text: refusalText(r), retry: !REFUSALS[r.code] });
+    // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
+    retryOf.current = !r.ok && retryable(r) ? { draft, key: typeof r.sentKey === "string" ? r.sentKey : idempotencyKey } : null;
+    if (!r.ok) {
+      if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
+      setMsg({ text: refusalText(r), retry: retryable(r) });
+    }
   };
   const onKeyDown = (e) => {
+    // M-4037: while an IME is composing (Chinese, Japanese…), its keys are its own: ArrowDown/Up move its candidates and
+    // Enter commits one — the @ menu must not pick or send on them. Some engines report the commit's Enter as keyCode 229
+    // with isComposing already false; the shared guard (chat-render composerKey) checks both, and so does this.
+    if (e.isComposing || e.keyCode === 229 || edit.current.composing) return;
     if (palette && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setPick((i) => (i + (e.key === "ArrowDown" ? 1 : palette.length - 1)) % palette.length); return; }
     if (palette && (e.key === "Enter" || e.key === "Tab") && !e.isComposing) { e.preventDefault(); complete(chosen); return; }
     if (palette && e.key === "Escape") { e.preventDefault(); setCaret(-1); return; }
@@ -244,7 +292,9 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
   const onPaste = (e) => { if (!closed) pasteToAttach(e, attach); };
   const paletteId = `hubMention-${room.id || "room"}`, optId = (o) => `${paletteId}-${o.key}`;
   // M-3117: as the Fleet chat's dock has it — the box, then a failed send, then the line under it (its .composer-row).
-  if (closed) return html`<p class="hub-banner warn" role="status">${hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
+  if (closed) return html`<p class="hub-banner warn" role="status">${detail?.room?.kind === "direct" && detail.room.state === "closed" ? closedChatText("closed") : hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
+  // M-4052: no box while the shared agent is paused; why, in its place (the caller's words).
+  if (blockedNote) return html`<p class="hub-banner warn hub-share-paused" role="status">${blockedNote}</p>`;
   return html`<div class="composer-box hub-room-composer">
     ${pending}
     ${palette ? html`<ul data-trust="palette" class="cmd-palette" id=${paletteId} role="listbox" aria-label=${hroom("mentionAll")}>

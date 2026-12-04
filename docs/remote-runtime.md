@@ -1,6 +1,9 @@
 # Paired Windows runtimes
 
-繁體中文：[連接電腦與一行安裝](remote-runtime.zh-TW.md)（連接流程與 Windows 一行安裝；其餘章節目前只有英文）。
+[Run an agent on Windows](windows-runtime.md)
+
+
+繁體中文：[配對 Windows Runtime](remote-runtime.zh-TW.md)
 
 The default adapter remains per-turn **exec**. For the 2.3.5 alpha line's opt-in persistent Codex/Claude panes, see [Persistent Windows agents](windows-persistent-panes.md) ([繁體中文](windows-persistent-panes.zh-TW.md)). Its disconnect/stop/revocation rules replace the exec-only lifecycle below; ordinary runtime-client exit preserves those resident panes.
 
@@ -26,7 +29,7 @@ AgEnD needs a Runtime that speaks a protocol AgEnD speaks (today: protocol 1) an
 - The Runtime's own window stops with a non-zero exit and says: AgEnD refused it because its version is not compatible, **re-run the install command** shown in Settings → Runtime → Connect a computer, then start it again with `agend-runtime run`. The pairing is kept; no new code is needed.
 - Running the install command again installs this AgEnD's Runtime **next to** the old one. It never deletes or replaces a version folder, so a Runtime that is running keeps working, and `agend-runtime` is repointed only after the new version is whole (see below). If you installed from the ZIP, download the ZIP from the same page instead.
 
-A Runtime that reports nothing at all (installed before reports existed) is not refused: it is shown as legacy, with a hint to run the install command again. There is no automatic update or remote installation.
+A Runtime that reports nothing at all (installed before reports existed) is not refused: it is shown as legacy, with a hint to run the install command again. For eligible managed installations, see [Automatic Runtime updates](#automatic-runtime-updates).
 
 ## CLI diagnostics on a selected computer
 
@@ -434,6 +437,8 @@ With the **install** switch on (`agend-runtime remote-setup install on --for 2h`
 The default local profile is `%USERPROFILE%\.agend-runtime`; `--profile DIRECTORY` or `AGEND_RUNTIME_HOME` selects another private profile. `connection.json` contains the permanent machine credential, and `jobs.json` contains bounded result snapshots and argument hashes. The runtime does not save a separate input-prompt field or provider login credentials in that journal. A CLI result can quote its input, so treat result snapshots as private too. The CLI itself may retain its ordinary local conversation history.
 
 Windows checks the profile before reading its state, including a custom `--profile` / `AGEND_RUNTIME_HOME` directory. POSIX mode bits do not enforce Windows privacy. A new directory is created with an ACL for the current Windows user and SYSTEM only. An existing profile is checked without changing any existing ACL: its owner and its files’ and subdirectories’ access grants must be limited to that user, SYSTEM or local administrators. Windows may use Administrators as the default owner of files written by an elevated process; this uses the same trusted-principal set, without allowing another ordinary user or service account. Reparse points, broadly shared children, an unreadable ACL, or an ancestor that another ordinary Windows account can replace cause a refusal before state is read. Parent ACLs and unrelated files are never rewritten.
+
+When the check reports a Windows ancestor ACL, it names the directory and the rights granted there. Ask IT to review those grants and any inheritance along the profile path. If the grants must stay, choose a private profile location on a volume with restricted ancestors and select it with `--profile`. Creating a child and deleting or redirecting an existing directory are separate Windows operations. [File and directory rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants) · [Reparse point access](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/4aeefef8-92c3-4abc-af7a-a610caf8a165)
 
 The check visits at most 20,000 entries and takes at most 25 seconds (the PowerShell process has a 30-second deadline). A large or slow profile can therefore be refused too. Use a new dedicated directory, or have its owner review and restrict the existing profile's permissions; do not point `--profile` at a whole home directory or shared work folder. An older shared profile is refused rather than silently hardened or copied. These checks do not isolate the Runtime from the same Windows user, SYSTEM or local administrators. **The machine credential is not encrypted.** Do not share or synchronize the profile. Existing CLI authentication files and profile ownership/removal markers are not modified.
 

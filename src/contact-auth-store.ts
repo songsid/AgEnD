@@ -1,9 +1,18 @@
+import { requestContextDigest } from "./request-context-store.js";
+import { RETIRABLE_LEGACY_DISPOSITIONS, legacyTicketDigest } from "./request-context-migration.js";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import type { ContactGrant, ContactHistoryRow, ContactOrigin, ContactOriginClear, ContactPerson, ContactPermissionsWrite, ContactRoomTools, ContactTicket, ContactTicketDecision, ContactVerb } from "./contact-auth-types.js";
 
 export const CONTACT_APPLICATION_TTL_MS = 30 * 60_000;
+/** M-3716: an approved message still queued this long after the decision is announced as approved and queued. */
+export const CONTACT_APPROVAL_NOTICE_WAIT_MS = 2 * 60_000;
+/** M-3716: outbox states of a delivery still on its way to the target. */
+export const CONTACT_DELIVERY_IN_FLIGHT: readonly string[] = ["queued", "delivering", "submission_started", "retry_wait"];
+/** M-3716: what the requester is told about one held request. */
+export type ContactOutcome = "declined" | "expired" | "delivered" | "unconfirmed" | "queued";
 export interface ContactRequest {
+  requestContext?: import("./request-context-protocol.js").RequestContextRefV1;
   operationId: string;
   source: string;
   target: string;
@@ -19,6 +28,8 @@ export interface ContactRequest {
   forwards?: readonly string[];
 }
 export interface ContactDecisionAuthority {
+  requestContextVersion?: 1;
+  rootApprovalTicketId?: string;
   canDecide(target: string, actor: ContactPerson): boolean;
   /** Checks generations, current policy and prior Hub contact restriction. */
   current(request: ContactRequest): boolean;
@@ -34,20 +45,48 @@ export interface ContactStoredPolicy {
   roomTools: ContactRoomTools;
 }
 export function contactPersonKey(person: ContactPerson): string {
-  return JSON.stringify([person.platform, person.adapterId, person.userId]);
+  return JSON.stringify([person.platform, person.userId]);
 }
 function unique<T>(values: T[], key: (value: T) => string): T[] {
   return [...new Map(values.map(value => [key(value), value])).values()];
 }
+/** A bot adapter records the route/proof, not a different human on the same platform. */
+export function normalizeContactPersonKey(value: string): string | undefined {
+  try {
+    const parts: unknown = JSON.parse(value);
+    if (!Array.isArray(parts) || ![2, 3].includes(parts.length) || !["discord", "telegram", "host"].includes(parts[0])
+      || !parts.every(part => typeof part === "string" && part.length > 0)) return;
+    return JSON.stringify([parts[0], parts[parts.length - 1]]);
+  } catch { return; }
+}
+export function normalizeContactOrigin(origin: ContactOrigin): ContactOrigin {
+  const people = unique(origin.people, contactPersonKey);
+  // Only collapse a known duplicate-person union. Explicit unknown and a mixed single-person marker stay restricted.
+  const duplicatePerson = origin.kind === "mixed" && origin.people.length > 1 && people.length === 1;
+  const kind = origin.kind === "unknown" || people.length > 16 ? "unknown"
+    : origin.kind === "mixed" && !duplicatePerson ? "mixed" : people.length === 1 ? "human" : "mixed";
+  return { kind, people: people.slice(0, 16), receiptIds: [...new Set(origin.receiptIds)].slice(-64), chain: [...new Set(origin.chain)].slice(-32) };
+}
 export function mergeContactOrigins(before: ContactOrigin | undefined, next: ContactOrigin): ContactOrigin {
-  before ??= { kind: next.kind, people: [], receiptIds: [], chain: [] };
+  next = normalizeContactOrigin(next);
+  if (!before) return next;
+  before = normalizeContactOrigin(before);
   const people = unique([...before.people, ...next.people], contactPersonKey);
-  const receipts = [...new Set([...before.receiptIds, ...next.receiptIds])];
-  const chain = [...new Set([...before.chain, ...next.chain])];
-  // Receipt/hop history is diagnostic. Trimming it must not change the known people's authority.
   const unknown = before.kind === "unknown" || next.kind === "unknown" || people.length > 16;
   return { kind: unknown ? "unknown" : people.length === 1 && before.kind !== "mixed" && next.kind !== "mixed" ? "human" : "mixed",
-    people: people.slice(0, 16), receiptIds: receipts.slice(-64), chain: chain.slice(-32) };
+    people: people.slice(0, 16), receiptIds: [...new Set([...before.receiptIds, ...next.receiptIds])].slice(-64),
+    chain: [...new Set([...before.chain, ...next.chain])].slice(-32) };
+}
+
+/**
+ * M-3897 (Sentinel's Go back contract): a read-only image of every owner retirement of an earlier ticket, for the Go back
+ * guard to compare a snapshot's outbox with the current one. A Go back must never undo a retirement: a snapshot whose image
+ * differs from the current one (a retirement since) is not restored. "none" when the table does not exist (older homes).
+ */
+export function contactRetirementImage(db: Database.Database): string {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_auth_retirements'").get()) return "none";
+  const rows = db.prepare("SELECT ticket_id,ticket_sha256,disposition FROM contact_auth_retirements ORDER BY ticket_id,ticket_sha256").all();
+  return rows.length ? createHash("sha256").update(JSON.stringify(rows)).digest("hex") : "none";
 }
 
 /** Server-private data, on the durable outbox connection so approval and admission commit together. */
@@ -60,6 +99,9 @@ export class ContactAuthStore {
       CREATE TABLE IF NOT EXISTS contact_auth_policies (instance TEXT PRIMARY KEY, revision INTEGER NOT NULL, policy_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS contact_auth_history (id TEXT PRIMARY KEY, instance TEXT NOT NULL, at INTEGER NOT NULL, row_json TEXT NOT NULL);`);
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_suggestions (instance TEXT PRIMARY KEY, dismissed_at INTEGER NOT NULL)");
+    // M-3897: an owner's retirement of an earlier ticket nothing can settle (no readable delivery record). Append-only,
+    // bound to the ticket's exact stored image: the ticket row itself is kept as it is (outcome unknown, history kept).
+    db.exec("CREATE TABLE IF NOT EXISTS contact_auth_retirements (ticket_id TEXT NOT NULL, ticket_sha256 TEXT NOT NULL, disposition TEXT NOT NULL, retired_at INTEGER NOT NULL, actor_json TEXT NOT NULL, PRIMARY KEY (ticket_id, ticket_sha256))");
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_origin_revisions (instance TEXT PRIMARY KEY, revision INTEGER NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS contact_auth_room_context (instance TEXT PRIMARY KEY, context_json TEXT NOT NULL)");
     // M-3381: when the restricted-mode suggestion was first raised for a room (its age counts from here, not from the room).
@@ -69,6 +111,10 @@ export class ContactAuthStore {
       db.exec("CREATE TABLE IF NOT EXISTS contact_auth_outcome_notices (ticket_id TEXT PRIMARY KEY)");
       // Do not re-announce decisions already terminal before this feature was installed.
       if (!existed) db.exec("INSERT INTO contact_auth_outcome_notices SELECT id FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state') IN ('declined','expired')");
+      // M-3716: approvals are announced too; approvals from before this table are not.
+      const approvals = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_auth_approval_notices'").get();
+      db.exec("CREATE TABLE IF NOT EXISTS contact_auth_approval_notices (ticket_id TEXT PRIMARY KEY)");
+      if (!approvals) db.exec("INSERT INTO contact_auth_approval_notices SELECT id FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state')='approved'");
     })();
   }
   roomContext(instance: string, generation?: string): { threadId?: string; fileIds: string[] } {
@@ -131,15 +177,17 @@ export class ContactAuthStore {
   }
   origin(instance: string): ContactOrigin | undefined {
     const row = this.db.prepare("SELECT origin_json FROM contact_auth_origins WHERE instance=?").get(instance) as { origin_json: string } | undefined;
-    return row ? JSON.parse(row.origin_json) as ContactOrigin : undefined;
+    return row ? normalizeContactOrigin(JSON.parse(row.origin_json) as ContactOrigin) : undefined;
   }
-  policy(instance: string, generation?: string): ContactStoredPolicy {
+  policy(instance: string, generation?: string): ContactStoredPolicy {return this.readPolicy(instance,generation,true);}
+  policySnapshot(instance:string,generation?:string):ContactStoredPolicy {return this.readPolicy(instance,generation,false);}
+  private readPolicy(instance: string, generation: string|undefined, persist:boolean): ContactStoredPolicy {
     const row = this.db.prepare("SELECT policy_json FROM contact_auth_policies WHERE instance=?").get(instance) as { policy_json: string } | undefined;
     const previous = row ? JSON.parse(row.policy_json) as ContactStoredPolicy : undefined;
     if (previous && (!generation || previous.generation === generation)) return previous;
     const fresh: ContactStoredPolicy = { revision: previous ? previous.revision + 1 : 0,
       ...(generation ? { generation } : {}), grants: [], roomTools: { publicRead: true, allowedMcpTools: [], wouldDisable: [] } };
-    if (previous && generation) this.db.prepare("UPDATE contact_auth_policies SET revision=?,policy_json=? WHERE instance=?")
+    if (persist && previous && generation) this.db.prepare("UPDATE contact_auth_policies SET revision=?,policy_json=? WHERE instance=?")
       .run(fresh.revision, JSON.stringify(fresh), instance);
     return fresh;
   }
@@ -183,6 +231,7 @@ export class ContactAuthStore {
   }
   /** Every known originating person needs an exact row; an unknown origin never matches. */
   matchingGrants(request: ContactRequest): ContactGrant[] {
+    request = { ...request, origin: normalizeContactOrigin(request.origin) };
     if (request.origin.kind === "unknown" || request.origin.people.length === 0) return [];
     const table = this.policy(request.target, request.targetGeneration).grants;
     const matched = request.origin.people.map(person => table.find(grant => grant.target === request.target && grant.source === request.source
@@ -192,12 +241,52 @@ export class ContactAuthStore {
       && (grant.remainingUses === null || grant.remainingUses > 0)));
     return matched.every((grant): grant is ContactGrant => !!grant) ? unique(matched, grant => grant.id) : [];
   }
+  /** M-3897: the ticket's current stored image, digested as the migration shadow does; null when absent or oversized. */
+  private legacyImage(id: string): string | null {
+    const row = this.db.prepare("SELECT id,request_json,ticket_json,operation_key,request_hash,created_at FROM contact_auth_tickets WHERE id=? "
+      + "AND length(CAST(request_json AS BLOB))+length(CAST(ticket_json AS BLOB))<=262144").get(id) as
+      { id: string; request_json: string; ticket_json: string; operation_key: string; request_hash: string; created_at: number } | undefined;
+    return row ? legacyTicketDigest(row) : null;
+  }
+  /** M-3897: retired by an owner, and still the exact image that was retired (a changed row is not covered). */
+  retired(id: string): boolean {
+    const image = this.legacyImage(id);
+    return !!image && !!this.db.prepare("SELECT 1 FROM contact_auth_retirements WHERE ticket_id=? AND ticket_sha256=?").get(id, image);
+  }
+  /**
+   * M-3897: an owner stops waiting for an earlier ticket nothing can settle (its shadow disposition is retirable). Exactly
+   * the image the page showed (`expectedSha256`), in one transaction; appends the retirement and changes nothing else.
+   * It never says the request happened or didn't, never grants a receipt, and fences its replay (hold, approvedReturn).
+   */
+  retireLegacy(id: string, expectedSha256: string, disposition: string, actor: ContactPerson, current: () => boolean,
+    acknowledge?: (deliveryId: string, by: string) => boolean): void {
+    this.db.transaction(() => {
+      if (!RETIRABLE_LEGACY_DISPOSITIONS.includes(disposition)) throw Error("invalid-request");
+      if (this.legacyImage(id) !== expectedSha256 || current() !== true) throw Error("stale");
+      // Fable #4600 (with Sentinel): an unconfirmed ticket's own delivery ended uncertain. The same owner acknowledges
+      // exactly that delivery, re-matched as the shadow matches it, in this transaction (the outbox's own CAS); the
+      // inventory leaves acknowledged ones out. A row that moved since the page showed it refuses the whole retirement.
+      if (disposition === "legacy-unconfirmed") {
+        const row = this.db.prepare("SELECT request_json,ticket_json FROM contact_auth_tickets WHERE id=?").get(id) as { request_json: string; ticket_json: string };
+        const request = JSON.parse(row.request_json), ticket = JSON.parse(row.ticket_json);
+        const delivery = typeof ticket.deliveryId === "string" && ticket.deliveryId ? this.db.prepare("SELECT state,source_instance,target_instance,operation_id,acknowledged_at FROM deliveries WHERE delivery_id=?").get(ticket.deliveryId) as
+          { state: string; source_instance: string; target_instance: string; operation_id: string; acknowledged_at: string | null } | undefined : undefined;
+        if (!delivery || delivery.source_instance !== request.source || delivery.target_instance !== request.target || delivery.operation_id !== request.operationId) throw Error("stale");
+        // Only an unscoped (pre-L) delivery: one bound to a request is never acknowledged from here.
+        if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_context_operations_v1'").get()
+          && this.db.prepare("SELECT 1 FROM request_context_operations_v1 WHERE delivery_id=?").get(ticket.deliveryId)) throw Error("stale");
+        if (delivery.state === "uncertain" && !delivery.acknowledged_at && acknowledge?.(ticket.deliveryId, actor.label || actor.userId) !== true) throw Error("stale");
+      }
+      this.db.prepare("INSERT OR IGNORE INTO contact_auth_retirements VALUES (?,?,?,?,?)")
+        .run(id, expectedSha256, disposition, this.now(), JSON.stringify(actor));
+    })();
+  }
   approvedReturn(source: string, target: string, correlationId: string): ContactTicket[] {
     const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.target')=? "
       + "AND json_extract(ticket_json,'$.resultRecipient')=? AND json_extract(ticket_json,'$.correlationId')=? "
       + "AND json_extract(ticket_json,'$.state') IN ('approved','delivered') AND created_at>? LIMIT 16")
       .all(source, target, correlationId, this.now() - 24 * 60 * 60_000) as TicketRow[];
-    return rows.map(row => this.read(row));
+    return rows.filter(row => !this.retired(row.id)).map(row => this.read(row));   // M-3897: a retired request allows no reply
   }
   hold(input: ContactRequest): ContactTicket {
     if (!input.operationId || !input.source || !input.target || !input.sourceGeneration || !input.targetGeneration
@@ -208,7 +297,7 @@ export class ContactAuthStore {
       sourceGeneration: input.sourceGeneration, targetGeneration: input.targetGeneration,
       verb: input.verb, message: input.message, resultRecipient: input.resultRecipient,
       correlationId: input.correlationExplicit === false ? undefined : input.correlationId,
-      forwards: input.forwards ?? [], targetSession: input.payload.targetSession, type: input.payload.type,
+      forwards: input.forwards ?? [], requestContext: input.requestContext, targetSession: input.payload.targetSession, type: input.payload.type,
       metadata: Object.fromEntries(Object.entries((input.payload.meta ?? {}) as Record<string, unknown>)
         .filter(([key]) => !["message_id", "correlation_id", "ts"].includes(key))) };
     const hash = createHash("sha256").update(JSON.stringify(stable)).digest("hex");
@@ -217,6 +306,8 @@ export class ContactAuthStore {
       const previous = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE operation_key=?").get(key) as TicketRow | undefined;
       if (previous) {
         if (previous.request_hash !== hash) throw Error("operation-conflict");
+        // M-3897: an owner retired this earlier request (outcome unknown): it is never replayed under its old decision.
+        if (this.retired(previous.id)) throw Error("operation-retired");
         return this.read(previous);
       }
       const now = this.now();
@@ -228,11 +319,13 @@ export class ContactAuthStore {
       const total = this.db.prepare("SELECT count(*) AS n FROM contact_auth_tickets WHERE created_at>? "
         + "AND json_extract(ticket_json,'$.state')='pending'").get(now - CONTACT_APPLICATION_TTL_MS) as { n: number };
       if (total.n >= 512) throw Error("application-capacity");
-      this.db.prepare("DELETE FROM contact_auth_tickets WHERE created_at<?")
+      const scoped = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_context_contacts_v1'").get();
+      this.db.prepare("DELETE FROM contact_auth_tickets WHERE created_at<?" + (scoped ? " AND id NOT IN (SELECT ticket_id FROM request_context_contacts_v1)" : ""))
         .run(now - 30 * 24 * 60 * 60_000);
       this.db.exec("DELETE FROM contact_auth_outcome_notices WHERE ticket_id NOT IN (SELECT id FROM contact_auth_tickets)");
+      this.db.exec("DELETE FROM contact_auth_approval_notices WHERE ticket_id NOT IN (SELECT id FROM contact_auth_tickets)");
       this.db.prepare("DELETE FROM contact_auth_history WHERE at<?").run(now - 90 * 24 * 60 * 60_000);
-      const ticket: ContactTicket = { id: `R${randomUUID()}`, revision: 1, scope: "peer.dispatch", state: "pending",
+      const ticket: ContactTicket = { ...(input.requestContext ? { requestContext: input.requestContext } : {}), id: `R${randomUUID()}`, revision: 1, scope: "peer.dispatch", state: "pending",
         source: input.source, target: input.target, sourceGeneration: input.sourceGeneration, targetGeneration: input.targetGeneration,
         verb: input.verb, origin: structuredClone(input.origin), message: input.message, requestHash: hash,
         correlationId: input.correlationId, resultRecipient: input.resultRecipient,
@@ -247,11 +340,12 @@ export class ContactAuthStore {
       .get(JSON.stringify([source, operationId, target, verb])) as TicketRow | undefined;
     return row ? this.read(row) : undefined;
   }
-  private read(row: TicketRow): ContactTicket {
+  private read(row: TicketRow,persist=true): ContactTicket {
     const ticket = JSON.parse(row.ticket_json) as ContactTicket;
+    ticket.origin = normalizeContactOrigin(ticket.origin);
     if (ticket.state === "pending" && Date.parse(ticket.expiresAt) <= this.now()) {
       ticket.state = "expired"; ticket.revision++;
-      this.write(ticket);
+      if(persist)this.write(ticket);
     }
     return ticket;
   }
@@ -262,14 +356,60 @@ export class ContactAuthStore {
     const row = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE id=?").get(id) as TicketRow | undefined;
     return row ? this.read(row) : undefined;
   }
+  /** Read-only card snapshot; logical expiry is not persisted by a pre-verification read. */
+  peek(id:string):ContactTicket|undefined {
+    const row=this.db.prepare("SELECT * FROM contact_auth_tickets WHERE id=?").get(id) as TicketRow|undefined;
+    return row?this.read(row,false):undefined;
+  }
+  requestSnapshot(id:string):{ticket:ContactTicket;request:ContactRequest;imageSha256:string}|null {
+    const row=this.db.prepare("SELECT * FROM contact_auth_tickets WHERE id=?").get(id) as (TicketRow&{operation_key:string})|undefined;
+    if(!row)return null;
+    const ticket=this.read(row,false),request=JSON.parse(row.request_json) as ContactRequest;
+    if(ticket.id!==row.id||!request.operationId||request.source!==ticket.source||request.target!==ticket.target||request.verb!==ticket.verb||request.sourceGeneration!==ticket.sourceGeneration||request.targetGeneration!==ticket.targetGeneration||request.message!==ticket.message||!!request.requestContext!==!!ticket.requestContext||requestContextDigest(normalizeContactOrigin(request.origin))!==requestContextDigest(ticket.origin)||row.operation_key!==JSON.stringify([request.source,request.operationId,request.target,request.verb]))throw Error("operation-conflict");
+    return {ticket,request,imageSha256:createHash("sha256").update(row.request_json).digest("hex")};
+  }
+  /** Legacy-only CAS on the same connection/transaction as the existing decision writer. */
+  decideExpected(id:string,input:ContactTicketDecision,actor:ContactPerson,authority:ContactDecisionAuthority,expected:{policyRevision:number;imageSha256:string}):ContactTicket {
+    return this.db.transaction(()=>{
+      if(authority.requestContextVersion!==undefined)throw Error("request-context legacy decision required");
+      this.assertDecisionScope(id,authority);
+      const snapshot=this.requestSnapshot(id);if(!snapshot)throw Error("not-found");
+      if(snapshot.imageSha256!==expected.imageSha256)throw Error("operation-conflict");
+      if(this.policy(snapshot.ticket.target,snapshot.ticket.targetGeneration).revision!==expected.policyRevision)throw Error("policy-conflict");
+      return this.decide(id,input,actor,authority);
+    })();
+  }
+  /**
+   * M-3693: pending tickets as they stand, WITHOUT the expiry write the other reads do (General's contact_state is
+   * read-only). A ticket past its expiry or the application TTL is left out, exactly as those reads would mark it.
+   * `limit` rows at most; `truncated` says more were pending.
+   */
+  pendingSnapshot(limit = 1000): { items: ContactTicket[]; truncated: boolean } {
+    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state')='pending' AND created_at>? ORDER BY created_at DESC,id LIMIT ?")
+      .all(this.now() - CONTACT_APPLICATION_TTL_MS, limit + 1) as TicketRow[];
+    const items = rows.slice(0, limit).map(row => JSON.parse(row.ticket_json) as ContactTicket).filter(t => Date.parse(t.expiresAt) > this.now());
+    return { items, truncated: rows.length > limit };
+  }
+  /** M-3693: up to two live pending tickets whose id starts with `prefix` (no write); [] for a prefix that is not an id's. */
+  pendingByPrefix(prefix: string): ContactTicket[] {
+    if (!/^[A-Za-z0-9-]+$/.test(prefix)) return [];
+    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE substr(id,1,?)=? AND json_extract(ticket_json,'$.state')='pending' AND created_at>?")
+      .all(prefix.length, prefix, this.now() - CONTACT_APPLICATION_TTL_MS) as TicketRow[];
+    return rows.map(row => JSON.parse(row.ticket_json) as ContactTicket).filter(t => Date.parse(t.expiresAt) > this.now()).slice(0, 2);
+  }
   pending(): ContactTicket[] {
     this.db.prepare("UPDATE contact_auth_tickets SET ticket_json=json_set(ticket_json,'$.state','expired','$.revision',json_extract(ticket_json,'$.revision')+1) "
       + "WHERE created_at<=? AND json_extract(ticket_json,'$.state')='pending'").run(this.now() - CONTACT_APPLICATION_TTL_MS);
     return (this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.state')='pending' ORDER BY created_at,id LIMIT 512")
       .all() as TicketRow[]).map(row => this.read(row));
   }
-  /** M-3372: the callback admits a system notice on this same outbox connection. */
-  notifyOutcomes(admit: (ticket: ContactTicket) => void): number {
+  /**
+   * M-3372: the callback admits a system notice on this same outbox connection. M-3716: a person's approval is
+   * announced too, once its delivery to the target settles (`delivery` reads the outbox row): delivered, still in flight
+   * after CONTACT_APPROVAL_NOTICE_WAIT_MS (queued), or anything else, a missing or pruned row included (not confirmed). A standing rule's approval is not: the send itself returned it.
+   */
+  notifyOutcomes(admit: (ticket: ContactTicket, outcome: ContactOutcome) => void,
+    delivery: (ticket: ContactTicket) => string | undefined = () => undefined): number {
     return this.db.transaction(() => {
       // A timer calls this even if no person opens the web page.
       this.pending();
@@ -277,11 +417,42 @@ export class ContactAuthStore {
         + "WHERE n.ticket_id IS NULL AND json_extract(t.ticket_json,'$.state') IN ('declined','expired') ORDER BY t.created_at,t.id LIMIT 64")
         .all() as TicketRow[];
       for (const row of rows) {
-        admit(this.read(row));
+        const ticket = this.read(row);
+        admit(ticket, ticket.state === "declined" ? "declined" : "expired");
         this.db.prepare("INSERT INTO contact_auth_outcome_notices VALUES (?)").run(row.id);
       }
-      return rows.length;
+      const approved = this.db.prepare("SELECT t.* FROM contact_auth_tickets t LEFT JOIN contact_auth_approval_notices n ON n.ticket_id=t.id "
+        + "WHERE n.ticket_id IS NULL AND json_extract(t.ticket_json,'$.state')='approved' ORDER BY t.created_at,t.id LIMIT 256")
+        .all() as TicketRow[];
+      let sent = rows.length;
+      for (const row of approved) {
+        const ticket = this.read(row);
+        if (ticket.grantId) { this.db.prepare("INSERT INTO contact_auth_approval_notices VALUES (?)").run(row.id); continue; }
+        const state = delivery(ticket);
+        // Prism #4452 P2-2: "queued" only for a row really still in flight; a missing or pruned row is not confirmed.
+        const outcome: ContactOutcome | undefined = state === "delivered" ? "delivered"
+          : !CONTACT_DELIVERY_IN_FLIGHT.includes(state ?? "") ? "unconfirmed"
+          : this.now() - Date.parse(ticket.decidedAt ?? ticket.createdAt) >= CONTACT_APPROVAL_NOTICE_WAIT_MS ? "queued" : undefined;
+        if (!outcome) continue;
+        admit(ticket, outcome);
+        this.db.prepare("INSERT INTO contact_auth_approval_notices VALUES (?)").run(row.id);
+        sent++;
+      }
+      return sent;
     })();
+  }
+  /**
+   * M-3716: the requests one agent sent that were held, newest first, for that agent's own delivery_status. No write:
+   * a pending request past its expiry reads as expired, exactly as the sweep will mark it.
+   */
+  requestsBy(source: string, limit = 20): ContactTicket[] {
+    const rows = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE json_extract(ticket_json,'$.source')=? ORDER BY created_at DESC,id LIMIT ?")
+      .all(source, limit) as Array<TicketRow & { created_at: number }>;
+    return rows.map(row => {
+      const ticket = JSON.parse(row.ticket_json) as ContactTicket;
+      return ticket.state === "pending" && (Date.parse(ticket.expiresAt) <= this.now() || row.created_at <= this.now() - CONTACT_APPLICATION_TTL_MS)
+        ? { ...ticket, state: "expired" as const } : ticket;
+    });
   }
   list(filter: { agent?: string; status?: string; cursor?: string } = {}): { items: ContactTicket[]; nextCursor: string | null } {
     const offset = filter.cursor ? Number(filter.cursor) : 0;
@@ -293,13 +464,22 @@ export class ContactAuthStore {
         && (!filter.status || ticket.state === filter.status));
     return { items, nextCursor: rows.length > 50 ? String(offset + 50) : null };
   }
+  private assertDecisionScope(id: string, authority: ContactDecisionAuthority): void {
+    const table = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_context_contacts_v1'").get();
+    const scoped = !!table && !!this.db.prepare("SELECT 1 FROM request_context_contacts_v1 WHERE ticket_id=?").get(id);
+    const row = this.db.prepare("SELECT request_json FROM contact_auth_tickets WHERE id=?").get(id) as {request_json:string}|undefined;
+    if (scoped !== (authority.requestContextVersion === 1) || !!(row && JSON.parse(row.request_json).requestContext) !== scoped) throw Error("request-context scoped-ticket mismatch");
+  }
   decide(id: string, decision: ContactTicketDecision, actor: ContactPerson, authority: ContactDecisionAuthority, automatic = false): ContactTicket {
+    this.db.transaction(() => this.assertDecisionScope(id, authority))();
     // Expiry is persisted outside the decision transaction, even when deciding throws.
     this.get(id);
     return this.db.transaction(() => {
+      this.assertDecisionScope(id, authority);
       const row = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE id=?").get(id) as TicketRow | undefined;
       if (!row) throw Error("not-found");
       const ticket = this.read(row), request = JSON.parse(row.request_json) as ContactRequest;
+      request.origin = normalizeContactOrigin(request.origin);
       if (!authority.canDecide(ticket.target, actor)) throw Error("forbidden");
       if (ticket.state === "expired") throw Error("expired");
       if (ticket.state !== "pending") throw Error("already-decided");
@@ -315,7 +495,7 @@ export class ContactAuthStore {
           const choice = decision.grant;
           if (!["human", "mixed"].includes(request.origin.kind) || !request.origin.people.length || request.origin.people.length > 16
             || (!choice.personKeys && (request.origin.kind !== "human" || request.origin.people.length !== 1))) throw Error("invalid-grant-origin");
-          const keys = choice.personKeys ?? [contactPersonKey(request.origin.people[0]!)];
+          const keys = choice.personKeys ? choice.personKeys.map(key => normalizeContactPersonKey(key) ?? "") : [contactPersonKey(request.origin.people[0]!)];
           if (!keys.length || keys.length > 16 || new Set(keys).size !== keys.length
             || keys.some(key => !request.origin.people.some(person => contactPersonKey(person) === key))) throw Error("invalid-grant-origin");
           if (!Number.isFinite(Date.parse(choice.expiresAt)) || Date.parse(choice.expiresAt) <= this.now()
@@ -334,19 +514,22 @@ export class ContactAuthStore {
         }
         ticket.deliveryId = authority.admit(request, ticket.id);
         ticket.state = "approved";
+        if (authority.rootApprovalTicketId) ticket.rootApprovalTicketId = authority.rootApprovalTicketId;
       }
       this.write(ticket);
-      this.history(ticket.target, actor, automatic ? "grant-use" : decision.decision === "decline" ? "decline" : "approve", automatic ? "Standing contact grant used" : decision.decision, ticket.id);
+      this.history(ticket.target, actor, automatic ? "grant-use" : decision.decision === "decline" ? "decline" : "approve", authority.rootApprovalTicketId ? `Request approval ${authority.rootApprovalTicketId} continued` : automatic ? "Standing contact grant used" : decision.decision, ticket.id);
       return ticket;
     })();
   }
   applyStandingGrant(id: string, authority: ContactDecisionAuthority): ContactTicket | undefined {
     return this.db.transaction(() => {
+      this.assertDecisionScope(id, authority);
       const row = this.db.prepare("SELECT * FROM contact_auth_tickets WHERE id=?").get(id) as TicketRow | undefined;
       if (!row) return undefined;
       const ticket = this.read(row);
       if (ticket.state !== "pending") return ticket;
       const request = JSON.parse(row.request_json) as ContactRequest;
+      request.origin = normalizeContactOrigin(request.origin);
       const grants = this.matchingGrants(request), grant = grants[0];
       if (!grant || !grants.every(row => authority.canDecide(request.target, row.createdBy))) return undefined;
       const next = this.decide(id, { revision: ticket.revision, decision: "approve-once" }, grant.createdBy,
