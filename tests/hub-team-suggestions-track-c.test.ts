@@ -30,7 +30,7 @@ async function world() {
 }
 function suggestions(teams: HubTeams, ctx: HubRequestContext, input: unknown): Promise<readonly { kind: string; id: string; name: string }[]> {
   const method = Reflect.get(teams, "suggestions"); expect(method).toBeTypeOf("function");
-  return Reflect.apply(method, teams, [ctx, input]);
+  return Reflect.apply(method, teams, [ctx, input]) as unknown as Promise<readonly { kind: string; id: string; name: string }[]>;
 }
 
 it("offers feedback to an admin or the current Team lead, including optional department search for leads or writing people", async () => {

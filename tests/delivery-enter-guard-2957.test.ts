@@ -318,3 +318,17 @@ it('Enter exhaustion logs its last refused operation and retry count in one warn
  expect(warn).toHaveBeenCalledExactlyOnceWith({...details,phase:'initial-submit',reason:'output_changed'},'Native delivery Enter withheld by its safety check');
  expect(f.tmux.sendSpecialKey.mock.calls.map(call=>(call as any)[2].retryCount)).toEqual([0,1,2,3,4]);
 });
+
+
+it("M3938 a tmux recovery invalidated after paste cannot send Enter", async () => {
+  const f = fixture(idle, false); let current = true;
+  const pasteBuffer = vi.fn(async () => {
+    setTimeout(() => { current = false; }, 0); // An ACK/cancel while the real paste-settle wait is pending.
+    return true;
+  });
+  Object.assign(f.tmux, { pasteBuffer });
+  expect(await f.daemon.writeMessageToPane("A Hub reminder", "@owned", false, undefined, undefined,
+    { reached: false }, undefined, false, () => current, undefined, undefined, undefined, undefined, true)).toBe(false);
+  expect(pasteBuffer).toHaveBeenCalledOnce();
+  expect(f.tmux.sendSpecialKey).not.toHaveBeenCalled();
+});

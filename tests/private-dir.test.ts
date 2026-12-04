@@ -8,6 +8,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { writePausedMarker } from "../src/pause-marker.js";
 import { writeLastInboundAt } from "../src/daemon.js";
 import { writeMuseUsageSnapshot } from "../src/muse-usage-relay.js";
+import { settleFleetWrites } from "./helpers/fleet-scratch-dir.js";
 
 /**
  * <dataDir>/instances/<name> holds agent.token and channel.sock. Created with the process umask it was 0775 —
@@ -266,8 +267,10 @@ describe("FleetManager runs the repair at startup and says so once", () => {
     for (const name of ["announceToolPermissionsChange", "scheduleReconcile", "sweepOrphanedCancelButtons", "checkStartupSignatureConsistency"]) {
       if (typeof internals[name] === "function") internals[name] = () => undefined;
     }
-    (internals.finishStartup as () => void).call(manager);
-    expect([a, root].map(mode)).toEqual([0o700, 0o700]);
+    try {
+      (internals.finishStartup as () => void).call(manager);
+      expect([a, root].map(mode)).toEqual([0o700, 0o700]);
+    } finally { await settleFleetWrites(manager); }   // M-4102: finishStartup leaves a write in flight; the teardown removes the dir
   });
 
   it.skipIf(process.getuid?.() === 0)("an instances directory it cannot open is warned about once, with the remedy", () => {

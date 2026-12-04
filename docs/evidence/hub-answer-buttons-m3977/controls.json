@@ -1,0 +1,46 @@
+{
+  "baseline": "5c28af0ca302af51f734c852a01b0cd821946ece",
+  "baselineAssertionRed": 2,
+  "focusedFiles": 5,
+  "focusedTestsPassed": 176,
+  "mutants": [
+    {
+      "mutant": "drop-direct-view",
+      "assertionRed": true,
+      "control": "tests/hub-direct-event-selection-m3915.test.ts / M3977"
+    },
+    {
+      "mutant": "hide-direct-widget",
+      "assertionRed": true,
+      "control": "tests/hub-room-thread-3092.test.ts / M3977"
+    },
+    {
+      "mutant": "deny-direct-click",
+      "assertionRed": true,
+      "control": "tests/hub-room-thread-3092.test.ts / M3977"
+    },
+    {
+      "mutant": "ignore-direct-capability",
+      "assertionRed": true,
+      "control": "tests/hub-room-thread-3092.test.ts / M3977"
+    }
+  ],
+  "restoredSourceSha256": {
+    "src/hub/rooms/direct-view.ts": "0aec1c4d449673e03977440d5f1a09cb8166f1645a4f42694eae1d18a1107afb",
+    "src/ui/hub-room-thread.js": "5a5e0a475f5a190b168ebe7a78a9403fd2558dc870339ff3381690ea063c5748"
+  },
+  "typesExit": 0,
+  "captureCases": 32,
+  "captureChecks": 237,
+  "captureHashesVerified": true,
+  "captureCleanup": true,
+  "visualFramesInspected": 32,
+  "strengthenedMemberFrameControl": "One targeted test passes after the176-test run; overlaps counts. It checks exact [button] Revise on the actual member-facing question frame, once after click replay.",
+  "reviewDelta": {
+    "testsPassed": 66,
+    "files": 3,
+    "overlapsOriginal": true,
+    "wrongAskerMutantAssertionRed": true,
+    "capturesUnchanged": true
+  }
+}

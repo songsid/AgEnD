@@ -31,7 +31,7 @@ describe("the sender's record of a policy refusal", () => {
   });
   it("the member's receive hands the error frame's requestId and code to it", async () => {
     const refused = vi.fn();
-    const receive = createMemberReceive({ admission: { admit: vi.fn(), fence: vi.fn() }, journal: { acknowledge: vi.fn() }, live: () => true, log: vi.fn(), publicationRefused: refused });
+    const receive = createMemberReceive({ admission: { admit: vi.fn(), fence: vi.fn(), rejectAdmission: vi.fn() }, journal: { acknowledge: vi.fn() }, live: () => true, log: vi.fn(), publicationRefused: refused });
     const requestId = randomUUID();
     await receive({ v: 1, type: "error", requestId, linkEpoch: 1, payload: { code: "denied", retryable: false } } as any, { current: () => true } as any);
     expect(refused).toHaveBeenCalledExactlyOnceWith(requestId, "denied");

@@ -1,0 +1,12 @@
+{
+  "baseline": "e0eb8ca5a24262370a2fef55f242f59fc50d5c9c",
+  "sha256": {
+    "src/hub/settings-member-address-decision.ts": "0d3fb5151daefc6fb319aff70323487eff1f8769777fa1a0385b61de38531bed",
+    "src/hub/settings-web-address-decision.ts": "9d55a56ebff4cb70a510819d1981866848a9621988fb14810b0538ff921a3c88",
+    "src/hub/read-statement.ts": "a3707f0a77bfd29f04aafb7531d6dde9d7608f3d5d18cfda91c861d5fe6cc8ec",
+    "tests/hub-member-address-decision-3429.test.ts": "fe9f1e95aea82901ec26850756879aa89c33e77a01e04e1633846cd0ae3770ed",
+    "tests/hub-web-address-decision-3428.test.ts": "56d29442e6e26c2c7ae83ac944be365b9ad4306e29e89566375d6f4acea514d1",
+    "tests/hub-prepared-reads-m3878.test.ts": "4a0e25c4c77eda304b0213612ff9f32a616ae8427f263975c1ef7bf2a4f175ee"
+  },
+  "productionChanges": "Only the two settings decision files; read-statement helper unchanged."
+}

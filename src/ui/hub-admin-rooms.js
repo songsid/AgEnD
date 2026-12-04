@@ -4,6 +4,7 @@
 // - 「所有房間」: every group room's name, people, agents, managers, last activity and status, never its content. Each
 //   row's menu: 加入自己成為房間管理 (the room then shows a line saying so) and 封存 (after a confirmation).
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
 import { Menu } from "/assets/ui-menu.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { chatTime } from "/assets/chat-time.js";
@@ -11,12 +12,18 @@ import { hubClient } from "./hub-client.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha } from "./hub-admin-rooms-strings.js";
 import { RoomPicker } from "./hub-room-new.js";
+import { pasteText } from "./hub-people-paste.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 
+register("hubRoomCreation", {
+  en: { everyone: "Everyone who can chat on this Hub" },
+  "zh-TW": { everyone: "所有能在 Hub 上對話的人" },
+});
 linkRoomsU2Css();
 
 export function AdminRooms({ client = hubClient() } = {}) {
   const [creators, setCreators] = useState(null), [rooms, setRooms] = useState(null), [failed, setFailed] = useState(false);
+  const [everyone, setEveryone] = useState(null);
   const [error, setError] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const live = useRef(true);
   const load = async () => {
@@ -24,6 +31,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
     if (!live.current) return;
     if (!c?.ok || !r?.ok) { setFailed(true); return; }
     setFailed(false);
+    setEveryone(typeof c.everyone === "boolean" ? c.everyone : null);
     setCreators([...(c.people ?? []).map(x => ({ kind: "person", ...named(x) })), ...(c.teams ?? []).map(x => ({ kind: "team", ...named(x) }))]);
     setRooms(Array.isArray(r.rooms) ? r.rooms : []);
   };
@@ -34,9 +42,10 @@ export function AdminRooms({ client = hubClient() } = {}) {
     const before = creators;
     setCreators(next); setBusy(true); setError(""); setNote("");
     const r = await client.saveRoomCreators({ people: next.filter(x => x.kind === "person").map(x => x.id), teams: next.filter(x => x.kind === "team").map(x => x.id) });
-    if (!live.current) return;
+    if (!live.current) return false;
     setBusy(false);
-    if (!r?.ok) { setCreators(before); setError(ha("saveFailed")); }
+    if (!r?.ok) { setCreators(before); setError(ha("saveFailed")); return false; }
+    return true;
   };
   const act = async (send, after) => {
     setBusy(true); setError(""); setNote("");
@@ -46,6 +55,14 @@ export function AdminRooms({ client = hubClient() } = {}) {
     if (!r?.ok) { setError(ha("saveFailed")); return; }
     after?.(); void load();
   };
+  const saveEveryone = async (value) => {
+    setBusy(true); setError(""); setNote("");
+    const result = await client.saveRoomCreators({ everyone: value });
+    if (!live.current) return;
+    setBusy(false);
+    if (result?.ok) setEveryone(result.everyone);
+    else { setEveryone(everyone); setError(ha("saveFailed")); }
+  };
   const archive = async (room) => {
     if (!await confirmDialog({ title: hroom("archiveRoom"), message: ha("archiveAsk", room.name), confirmLabel: hroom("archive"), danger: true })) return;
     await act(() => client.archiveRoomAsAdmin(room.id, true));
@@ -54,10 +71,13 @@ export function AdminRooms({ client = hubClient() } = {}) {
     ${error ? html`<p class="note" role="alert">${error}</p>` : null}
     ${note ? html`<p class="note" role="status">${note}</p>` : null}
     <section class="form hub-admin-creators"><h3>${hroom("whoCanCreate")}</h3>
+      ${everyone !== null ? html`<label class="check"><input type="checkbox" checked=${everyone} disabled=${busy}
+        onChange=${(e) => { const value = e.currentTarget.checked; setEveryone(value); void saveEveryone(value); }}
+        /><span>${t("hubRoomCreation.everyone")}</span></label>` : null}
       <p class="note">${ha("roleCreators")}</p>
-      <${RoomPicker} client=${client} id="hubRoomCreators" kinds=${["person", "team"]} label=${hroom("addPeopleOrTeams")} placeholder=${hroom("addPeopleOrTeams")}
-        picked=${creators} onChange=${(next) => { if (!busy) void saveCreators(next); }} />
-      ${creators.length ? null : html`<p class="note">${ha("adminOnly")}</p>`}
+      <${RoomPicker} client=${client} id="hubRoomCreators" alreadyLabel=${pasteText("alreadyListed")} kinds=${["person", "team"]} label=${hroom("addPeopleOrTeams")} placeholder=${hroom("addPeopleOrTeams")}
+        picked=${creators} onChange=${(next) => busy ? false : saveCreators(next)} />
+      ${creators.length || everyone ? null : html`<p class="note">${ha("adminOnly")}</p>`}
       <p class="note">${ha("independentGrants")}</p>
       <p class="note">${hroom("everyoneDirect")}</p>
     </section>
@@ -65,10 +85,10 @@ export function AdminRooms({ client = hubClient() } = {}) {
       <p class="note">${hroom("noContent")}</p>
       ${rooms.length ? html`<table class="hub-admin-rooms-table"><thead><tr><th>${hroom("name")}</th><th>${ha("colPeople")}</th><th>${ha("colAgents")}</th><th>${hroom("roomManager")}</th><th>${ha("colLast")}</th><th>${ha("colState")}</th><th></th></tr></thead>
         <tbody>${rooms.map(room => html`<tr key=${room.id} data-room=${room.id}>
-          <td>${room.name}</td><td>${Number(room.people) || 0}</td><td>${Number(room.agents) || 0}</td>
-          <td>${Array.isArray(room.managers) ? room.managers.join("、") : ""}</td>
-          <td>${room.lastAt ? chatTime(room.lastAt) : ""}</td>
-          <td>${room.archived ? hroom("archived") : hroom("active")}</td>
+          <td>${room.name}</td><td data-label=${ha("colPeople")}>${Number(room.people) || 0}</td><td data-label=${ha("colAgents")}>${Number(room.agents) || 0}</td>
+          <td data-label=${hroom("roomManager")}>${Array.isArray(room.managers) ? room.managers.join("、") : ""}</td>
+          <td data-label=${ha("colLast")}>${room.lastAt ? chatTime(room.lastAt) : ""}</td>
+          <td data-label=${ha("colState")}>${room.archived ? hroom("archived") : hroom("active")}</td>
           <td><${Menu} cls="hub-admin-row-menu" fit=${true} topLayer=${true} label=${ha("rowMenu", room.name)} disabled=${busy} items=${[
             { key: "join", label: hroom("joinAsManager"), onSelect: () => { void act(() => client.joinRoomAsAdmin(room.id), () => setNote(ha("joined", room.name))); } },
             room.archived ? null : { key: "archive", label: hroom("archive"), danger: true, onSelect: () => { void archive(room); } },

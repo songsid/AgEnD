@@ -8,7 +8,7 @@
 // compositionstart and compositionend nothing here writes it, re-renders it or grows it — each one moved the box, and iOS
 // redrew the candidate bar on every keystroke — and what it holds is handed over once, at compositionend (or a blur that
 // ends one that never ended). It grows with the text up to 240px, through the CSSOM (#1300: never a style attribute).
-import { html, useLayoutEffect, useRef } from "./app-html.js";
+import { html, useEffect, useLayoutEffect, useRef } from "./app-html.js";
 import { Icon } from "./ui-icons.js";
 import { focusComposerPadding } from "./composer-focus.js";
 
@@ -33,6 +33,52 @@ export function fitComposerHeight(el, value, before) {
   set(Math.min(el.scrollHeight, cap));
 }
 
+/**
+ * M-4055 (the user, iPhone: a long draft could not be scrolled — a swipe in the box moved the whole page): with the keyboard
+ * up the page can be panned by iOS (the view is shorter than the page), and a drag the box cannot take — it does not
+ * overflow, or it is already at its start or end in that direction — went to that pan, so the draft's earlier lines stayed
+ * out of reach and the page moved instead. While the box has the focus, such a drag is cancelled; one the box can scroll is
+ * left to the browser. (The box's own overscroll is contained too: app.css.)
+ */
+export function guardComposerDrag(el) {
+  if (!el?.addEventListener) return () => {};
+  // Prism #4689: a gesture's axis is decided once it has moved SLOP px; a horizontal one (a caret or selection drag) and the
+  // first jitter are the browser's. Only a vertical drag the box cannot scroll is cancelled.
+  const SLOP = 6;
+  let x0 = 0, y0 = 0, y = null, axis = "";
+  const start = (e) => {
+    if (!e.touches || e.touches.length !== 1) { y = null; return; }
+    x0 = e.touches[0].clientX ?? 0; y0 = y = e.touches[0].clientY; axis = "";
+  };
+  const move = (e) => {
+    if (y == null || !e.cancelable || !e.touches || e.touches.length !== 1 || el.ownerDocument?.activeElement !== el) return;
+    const tx = e.touches[0].clientX ?? x0, ty = e.touches[0].clientY;
+    if (!axis) {
+      const ax = Math.abs(tx - x0), ay = Math.abs(ty - y0);
+      if (Math.max(ax, ay) < SLOP) return;                         // jitter: not a drag yet
+      axis = ay > ax ? "y" : "x";
+    }
+    if (axis !== "y") return;
+    const dy = ty - y;
+    y = ty;
+    if (!dy) return;
+    const room = el.scrollHeight - el.clientHeight;
+    // dy > 0: the finger moves down — the text moves toward its start (scrollTop goes down).
+    if (room <= 1 || (dy > 0 && el.scrollTop <= 0) || (dy < 0 && el.scrollTop >= room - 1)) e.preventDefault();
+  };
+  const end = () => { y = null; };
+  el.addEventListener("touchstart", start, { passive: true });
+  el.addEventListener("touchmove", move, { passive: false });
+  el.addEventListener("touchend", end, { passive: true });
+  el.addEventListener("touchcancel", end, { passive: true });
+  return () => {
+    el.removeEventListener("touchstart", start, { passive: true });
+    el.removeEventListener("touchmove", move, { passive: false });
+    el.removeEventListener("touchend", end, { passive: true });
+    el.removeEventListener("touchcancel", end, { passive: true });
+  };
+}
+
 /** A coarse pointer (a phone, a tablet): Enter makes a new line there and the box says "enter" to the keyboard. */
 export const touchScreen = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
@@ -54,6 +100,7 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
     const el = input.current; if (!el || composing.current) return;
     fitComposerHeight(el, value, fitted.current); fitted.current = value;
   }, [value]);
+  useEffect(() => guardComposerDrag(input.current), []);   // M-4055
   const onInput = (e) => { if (composing.current || e.isComposing) return; onValue(e.target.value); };
   const onCompositionStart = () => { composing.current = true; };
   // The composed text is the draft now (some engines send no input after it); a blur ends one that never ended.

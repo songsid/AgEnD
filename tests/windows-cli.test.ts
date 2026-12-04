@@ -51,6 +51,19 @@ let child: FakeChild;
 beforeEach(() => { vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never); });
 async function launched() { await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1)); }
 
+describe("a transport's cwd (the daemon's own was deleted) reaches the worker spawn",()=>{
+  const fromRoot=async()=>({executable:"/native/node.exe",args:["C:\\AgEnD\\worker.js"],cwd:"/"});
+  it("a task's worker starts from it",async()=>{
+    const service=new WindowsCliBridge(fromRoot,DETECTED);service.start(input);await launched();
+    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],cwd:"/"});
+    child.send({type:"finished",code:1});child.close();
+  });
+  it("a detection / workspace worker starts from it",async()=>{
+    const service=new WindowsCliBridge(fromRoot),pending=service.prepareWorkspace(input.requestId).catch(()=>null);await launched();
+    expect(spawn).toHaveBeenCalledWith("/native/node.exe",["C:\\AgEnD\\worker.js"],{stdio:["pipe","pipe","pipe"],cwd:"/"});
+    child.close();await pending;
+  });
+});
 describe("trusted native execution metadata",()=>{
   it("forwards a scoped MCP capability and task context only to the worker pipe",async()=>{
     const service=new WindowsCliBridge(launcher,DETECTED),mcp={endpoint:"http://127.0.0.1:19280/agent",token:"a".repeat(64),tools:["query_task"]},context="trusted task context";
@@ -431,4 +444,13 @@ describe.each(providerCases)("$cli task orchestration", ({ cli, model, output, s
     child.send({ type: "stdout", text: wire.slice(19) }); finish();
     expect(service.get(input.requestId)).toMatchObject({ status: "completed", threadId: conversationId, output });
   });
+});
+
+describe("S-230 physical native factory retirement",()=>{
+ it("a worker's terminal line does not retire its factory before actual child close",async()=>{
+  const service=new WindowsCliBridge(launcher,DETECTED);service.start(input);await launched();
+  child.send({type:"finished",code:1});expect(()=>service.retireForRequestContext()).toThrow("not physically idle");
+  child.close();await vi.waitFor(()=>expect(service.idleForRequestContext()).toBe(true));service.retireForRequestContext();
+  expect(()=>service.start({...input,requestId:conversationId})).toThrow("factory is retired");await expect(service.probe({force:true})).rejects.toThrow("factory is retired");expect(spawn).toHaveBeenCalledOnce();
+ });
 });

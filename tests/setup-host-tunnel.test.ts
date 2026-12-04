@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolvePort, SetupHost } from "../src/setup-host.js";
 import { leasePath, readLease, writeLease } from "../src/tunnel/lease.js";
 import { TunnelStartError, type TunnelHandle, type TunnelProvider, type TunnelStartContext, type TunnelStopResult } from "../src/tunnel/types.js";
+import { removeScratchDirSync } from "./helpers/fleet-scratch-dir.js";
 
 const dirs: string[] = [];
 const hosts: SetupHost[] = [];
@@ -21,7 +22,7 @@ function tempDir(): string {
 
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.shutdown(false, "test cleanup").catch(() => {});
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeScratchDirSync(dir);   // M-4102: finishStartup leaves a write in flight
   vi.restoreAllMocks();
 });
 

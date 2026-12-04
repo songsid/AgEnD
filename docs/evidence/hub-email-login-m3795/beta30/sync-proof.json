@@ -1,0 +1,22 @@
+{
+  "oldHead": "05ee1355dbe98fc70fc0ac3db71c863aceb0bb4b",
+  "release": "64f0d02b2edbeb89fa42ab897c7ba5055770db69",
+  "base": "ac0bc5ed538d4f048d2ef582c5239417f09693a7",
+  "normalizedAuthorSrcTestIdentical": true,
+  "oldLines": 361,
+  "newLines": 361,
+  "sha256": "2178a2fa0ee6bd0abd110c1fd2c58933cdf45ca2b31102d45ff50f8c273fa5d7",
+  "conflicts": [
+    "src/web-api.ts"
+  ],
+  "shared": [
+    "src/hub/compose/server.ts",
+    "src/hub/http/compose.ts",
+    "src/ui/panel-hub.js",
+    "src/web-api.ts"
+  ],
+  "ownOnly": 51,
+  "incomingOnly": 888,
+  "ownOnlyMismatches": [],
+  "incomingOnlyMismatches": []
+}

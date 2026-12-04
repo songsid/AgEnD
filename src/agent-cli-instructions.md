@@ -31,7 +31,7 @@ agend-agent send TARGET "message" [--forward ID…]  # Explicit original-referen
 agend-agent delegate TARGET "task" [--forward ID…] # Assign work; every hop needs a grant
 agend-agent report TARGET "summary" [CORRELATION_ID]  # Report results (echo the request's correlation_id)
 agend-agent ask TARGET "question"                 # Request info
-agend-agent broadcast "message"                   # Message all agents
+agend-agent broadcast "message" (TEAM | --all)    # Message a team, or every running agent (message first)
 agend-agent delivery-status --operation-id ID      # Check a previously accepted delivery
 agend-agent skill [NAME]                          # List AgEnD's bundled skills, or print one (when a notice names a skill)
 
@@ -49,8 +49,9 @@ agend-agent task done ID "result"                 # Complete task
 agend-agent task mine                             # Your work on the board (start here after a reset)
 agend-agent task get M-3 --detail                 # Full card, with comments new to you
 agend-agent task move M-3 STATUS ["text"] [--comment TXT] [--attach FILE …] [--version N]   # claimed (from blocked: "the answer"); blocked "who must answer what"; review/done "result" (a short Markdown summary); --comment/--attach put the content and the files on the card in the same write
-agend-agent task update M-3 [STATUS [priority]] [--title T] [--description D] [--priority P] [--assignee A] [--scope S] [--context C] [--state S] [--log L] [--comment C] [--acceptance ITEM] [--check N,…] [--uncheck N,…] [--needs-review|--no-needs-review] [--size S|M|L] [--dispatcher NAME|none] [--project ID|none] [--depends-on ID,…] [--result R] [--attach FILE …] [--version N]   # one write: all the flags together; --version N: the version you read, refused if the card moved on
+agend-agent task update M-3 [STATUS [priority]] [--title T] [--description D] [--priority P] [--assignee A] [--scope S] [--context C] [--state S] [--log L] [--comment C] [--acceptance ITEM] [--check N,…] [--uncheck N,…] [--needs-review|--no-needs-review] [--size S|M|L] [--dispatcher NAME|none] [--project ID|none] [--depends-on ID,…] [--result R] [--reply-to C12] [--attach FILE …] [--version N]   # one write: all the flags together; --version N: the version you read, refused if the card moved on; --reply-to answers a comment (its number is the c12 `get --detail` shows beside it) and tells its author
 agend-agent task comment M-3 "text" [--version N]   # Comment on a card (Markdown, up to 4000 characters); @<instance> in it wakes that instance
+agend-agent task edit-comment M-3 C12 "new words"   # Change a comment of your own (its number is the c12 `get --detail` shows); nobody is woken for it, except an @<instance> the new words add
 agend-agent task attach M-3 FILE [FILE …] [--comment TXT] [--version N]   # Attach the FINISHED thing the person will open (usually 1 file, at most 3; never source, logs or drafts; a web prototype is one .html with CSS and JS inline), under a comment saying what it is and how to open it. A path in your text is not delivery
 agend-agent task projects                         # Projects (with their ids)
 agend-agent task create-project "name" ["description"]   # A project you may add cards to; renaming and archiving are a person's

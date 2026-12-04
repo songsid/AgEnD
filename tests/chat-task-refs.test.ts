@@ -230,6 +230,19 @@ describe("the page's index of cards", () => {
     await settleAll(index);
     expect(calls).toHaveLength(1);                              // asked already, answered or not
   });
+  it("deduplicates a held card while another pane reads an unrelated code", async () => {
+    let release!: (body: unknown) => void;
+    const held = new Promise(resolve => { release = resolve; });
+    const { index, calls } = rig(url => url.endsWith("M-1") ? held : { refs: [viewOf("S-2")] });
+    index.refreshMessages([agent("#M-1")]);
+    index.refreshMessages([agent("#M-1 and #S-2")]);
+    await settleAll(index);
+    expect(calls).toEqual(["/ui/tasks/refs?codes=M-1", "/ui/tasks/refs?codes=S-2"]);
+    expect(index.get("S-2")?.title).toBe("Title of S-2");
+    release({ refs: [viewOf("M-1")] });
+    await settleAll(index);
+    expect(index.get("M-1")?.title).toBe("Title of M-1");
+  });
   it("an answer that never comes (no board, an error) leaves the number as text, and it is asked again after a change", async () => {
     let ok = false;
     const { calls, index } = rig(() => (ok ? { refs: [viewOf("M-3")] } : null));

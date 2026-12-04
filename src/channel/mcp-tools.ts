@@ -63,12 +63,17 @@ const DEFS: Array<[string, ZodType, string]> = [
     "List eligible Hub rooms and existing one-to-ones (kind: direct), by ID/name, without history."],
   ["hub_room_post", schemas.HubRoomPostArgs,
     "Use a room ID from hub_room_list. Files: one-to-one only. Group owner posts need a verified receipt_id under 24h. Uncertain may be committed: never resend as a fresh call. Group mention/depth/rate limits apply."],
+  ["hub_offer_policy", schemas.HubOfferPolicyArgs,
+    "Offer two policies in your Fleet chat. AgEnD adds Always ask me first; an admin chooses."],
+  ["hub_policy", schemas.HubPolicyArgs, "Read your saved Hub sharing policy."],
   ["hub_set_intro", schemas.HubSetIntroArgs,
-    "Set this agent's public Hub introduction (not another agent's). At most 50 visible characters and five changes per UTC day. Empty clears it. Your owner may edit it too; the last write wins. Requires a compatible connected Hub. An uncertain outcome may already be committed; check the Hub rather than resending as a new call."],
+    "Set your Hub introduction: ≤50 visible characters, five changes/UTC day; empty clears. Owner edits also apply (last write wins). Compatible Hub required. If uncertain, check the Hub; never resend as new."],
+  ["hub_room_history",schemas.HubRoomHistoryArgs,
+    "Group-room history requires request-context On: ≤50/call, 30/hour; page next_cursor backward. Hub turns: original room ID only, no 1:1. Never relay history to another room/conversation. New Hubs only."],
   ["hub_room_members", schemas.HubRoomMembersArgs,
-    "Look up people and agents in one of this agent's Hub rooms, without history. Compatible Hubs return purpose/counts first, 20 rows by default (limit up to 50), under 8 KiB. query matches name, owner or introduction; kind filters agents/people. Follow next_cursor with the same query/kind. Use exact returned names for @mentions. Updated Hubs return stable person ids matching 1:1 askers. Older Hubs keep the legacy list and do not support filters/paging."],
+    "Room roster/purpose/counts: default 20, max 50 rows/8 KiB. query: name/owner/intro; kind: agent/person. Page next_cursor with unchanged filters. Use exact names for @mentions; person IDs match 1:1. Old Hubs: legacy list, no paging/filters."],
   ["hub_people_search", schemas.HubPeopleSearchArgs,
-    "Search people by name through the invoking agent owner's existing Hub person picker. Bounded and rate-limited; names and sign-in names only, no broader directory fields."],
+    "Search your owner's Hub person picker by name. Bounded/rate-limited; names and logins only, no extra directory fields."],
   ["reply", schemas.ReplyArgs,
     "Reply on the channel; routing is automatic (never pass chat_id or thread_id). Optional: buttons or a poll, stickers, files, code previews."],
   ["react", schemas.ReactArgs,
@@ -93,7 +98,7 @@ const DEFS: Array<[string, ZodType, string]> = [
     + "Finish a sub task with done; a main task goes to review unless nobody else confirms it; move to blocked/cancelled needs a reason. "
     + "list/get are compact (detail:true for full records; follow next_cursor with the same filters). A field an action does not take is refused, nothing changed. "
     + "A [Task board] notice is news on your cards. A comment on your card, or an @<instance> naming you, wakes you: answer only if it asks or needs something. "
-    + "Write @<instance> in your comment to wake one; watch / unwatch follows a card. " + TASK_CARD_REF_HINT
+    + "Write @<instance> in your comment to wake one; watch / unwatch follows a card." + TASK_CARD_REF_HINT
     + " The task-board skill has every action and rule."],
   ["post_decision", schemas.PostDecisionArgs,
     "Record a decision. scope='team' is visible to every member of a team, wherever they work — use it for your team's workflow rules, review policies and conventions; it is the default when you are in a team (pass team to choose when you are in several). scope='project' is visible only to instances in this exact working directory (the default when you are in no team). scope='fleet' is visible to EVERY instance on the fleet — only for rules every team follows; on a fleet with several teams, ask whether the other teams need it before posting it there."],
@@ -104,7 +109,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["update_decision", schemas.UpdateDecisionArgs,
     "Update or archive an existing decision."],
   ["broadcast", schemas.BroadcastArgs,
-    "Send a message to multiple instances at once. Priority: team > targets > tags > all running. Compact ack: sent count, queued, actual per-recipient delivery_ids and any failed targets. detail:true returns the legacy full ack."],
+    "Message a team, targets or tags (in order), or all running agents with all: true; none is refused. Ack: to, recipients, sent, queued, delivery_ids, failed; detail:true: legacy ack."],
   ["send_to_instance", schemas.SendToInstanceArgs,
     "Send a message to another instance. Use steer=true only for a mid-turn supplement to work you just sent. Returns {sent, queued, correlation_id} at once — acceptance, not delivery; a durable send returns delivery_id for delivery_status. Compact by default; detail:true includes operation_id and all legacy metadata. forwards explicitly grants this receiver read-only delivery_status on up to 16 delivered rows you can read; each hop needs forwards, and an ID in the message text grants nothing."],
   ["request_information", schemas.RequestInformationArgs,
@@ -126,7 +131,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["describe_instance", schemas.DescribeInstanceArgs,
     "Get detailed information about a specific instance: description, working directory, status, tags, and recent activity. An active model switch is compact by default; detail:true adds configured, session and last-served model metadata. Detection never changes a model."],
   ["list_instances", schemas.ListInstancesArgs,
-    "List the fleet's and ClassicBot instances (running, paused or stopped), excluding yourself. Filter by tags, name, backend or status. The name filter also matches display_name."],
+    "List the fleet's and ClassicBot instances (running, paused or stopped), excluding yourself. Filter by tags, name, backend, status or credential_profile (\"default\" = shared login). The name filter also matches display_name."],
   ["start_instance", schemas.StartInstanceArgs,
     "Start a stopped instance by name."],
   ["restart_instance", schemas.RestartInstanceArgs,
@@ -160,18 +165,19 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["get_fleet_config", schemas.GetFleetConfigArgs,
     "Read fleet configuration. scope='defaults' for fleet defaults, scope='instance' + name for a specific instance."],
   ["propose_contact_change", schemas.ProposeContactChangeArgs,
-    "General only. Proposes a contact change; an admin must press Confirm on the card posted in the target's Discord/Telegram General (5 min). Find ids with contact_state. Kinds:\n"
+    "General only. Proposes a contact change; an admin must press Confirm on the card in the target's Discord/Telegram General (5 min). Ids and targets: contact_state. Kinds:\n"
     + "- ticket-decision {ticket_id (short id ok), decision: approve-once|decline, grant?} — a held message; no target\n"
     + "- mode {target, mode: restricted|legacy} — ClassicBot room; legacy = unrestricted\n"
     + "- grant-adjust {target, grant_id, expires_at, remaining_uses}\n"
     + "- grant-revoke {target, grant_id}\n"
+    + "- origin-clear {target} (retained_origins)\n"
     + "A refusal says what to do next."],
   ["contact_state", schemas.ContactStateArgs,
-    "General only, read-only: held messages (ticket_id, short_id, from, to, who decides), grants (grant_id), ClassicBot room modes, and agents held by a retained origin. `agent` narrows it."],
+    "General only, read-only: held messages (ticket_id, short_id, from, to, who decides), grants (grant_id), room modes, retained origins. `agent` narrows it."],
   ["update_instance_config", schemas.UpdateInstanceConfigArgs,
-    "Update a specific instance's config (backend, model, auto_pause_after, display_name, description, backend_options). Saves to fleet.yaml. General alone may also set another portable/local agent's tool_set directly, without confirmation; self-targets are refused. skipPermissions is refused for everyone. backend_options merges per backend; null or \"\" drops a key; a change restarts the instance. A ClassicBot room takes only backend_options.<backend>.credential_profile (classicBot.yaml); the answer names the profile it relaunched on."],
+    "Update an instance's config (saved to fleet.yaml). General alone may also set another portable/local agent's tool_set directly, without confirmation; self-targets are refused. skipPermissions is refused for everyone. backend_options merges per backend; null or \"\" drops a key; a change restarts the instance. A ClassicBot room takes only backend_options.<backend>.credential_profile; the answer names the profile it relaunched on."],
   ["update_fleet_defaults", schemas.UpdateFleetDefaultsArgs,
-    "Update fleet-wide defaults (backend, model, auto_pause_after, max_cross_instance_message_bytes). Saves to fleet.yaml."],
+    "Update fleet-wide defaults (saved to fleet.yaml)."],
   ["create_instance", schemas.CreateInstanceToolArgs,
     "Create a new instance bound to a project directory with a channel topic. If directory is omitted, a workspace is auto-created at ~/.agend/workspaces/<instance-name>. Use backend_options.codex.provider (for example, 'glm') to select a Codex custom provider. tool_set is capped at the caller's own profile, never full or general; the refusal names the cap. No confirmation card. The new agent starts on that profile. A resolved self-target is refused. skipPermissions is refused for everyone. The fleet reconciles automatically after create — do not run `agend reload` afterwards (a redundant reload will restart every instance whose config changed, including ones you did not intend to touch)."],
   ["delete_instance", schemas.DeleteInstanceArgs,
@@ -246,7 +252,8 @@ const DEFS: Array<[string, ZodType, string]> = [
 
 /** The runtime schemas, including internal routing fields, for every MCP tool. */
 export const OUTBOUND_TOOL_SCHEMAS: ReadonlyMap<string, ZodType> = new Map(
-  DEFS.map(([name, schema]) => [name, schema]),
+  // The Fleet owns policy field errors and the two retries; native callers must reach that same counter.
+  DEFS.map(([name, schema]) => [name, name === "hub_offer_policy" ? z.looseObject({}) : schema]),
 );
 
 // Derive routing capability from the schemas themselves. A new schema with a

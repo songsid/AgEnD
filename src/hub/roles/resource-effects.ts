@@ -1,4 +1,6 @@
 /** Production consequences reuse the existing retained-resource ledger; no policy flattening or snapshot restore. */
+import {readNestedImpact} from "../group-policy/nested-impact.js";
+import type {HubDirectory} from "../directory/types.js";
 import type Database from "better-sqlite3";
 import type {PersonKey} from "../types.js";
 import type {HubTransportStore} from "../store.js";
@@ -12,7 +14,7 @@ import {readHubOperationalPolicy,type HubGroupPolicyStore} from "../group-policy
 import {parseRolePolicy} from "./model.js";
 import type {RoleWriteEffects} from "./writer.js";
 export interface RoleResourceOptions {
- db:Database.Database;root:PersonKey;transport:Pick<HubTransportStore,"read">;policy:HubGroupPolicyStore;
+ directory?:HubDirectory; db:Database.Database;root:PersonKey;transport:Pick<HubTransportStore,"read">;policy:HubGroupPolicyStore;
  audit:Pick<HubAuditStore,"appendInTransaction">;current():boolean;now():number;
 }
 export function createHubRoleResourceEffects(options:RoleResourceOptions):RoleWriteEffects{
@@ -21,17 +23,20 @@ export function createHubRoleResourceEffects(options:RoleResourceOptions):RoleWr
  const inventory=createHubGroupAdminInventory({db,transport,realm:root.realm});
  const observations=createHubGroupImpactInventory({db,transport,administrator:root,inventory,current,now});
  const read=()=>{live();return parseRolePolicy(readHubOperationalPolicy(policy));};
- const snapshot=(policies?:readonly import("./model.js").HubRolePolicy[])=>{const currentPolicy=read(),s=observations.snapshot(policies??[currentPolicy]);return{fingerprint:s.fingerprint,ordinaryFingerprint:s.ordinaryFingerprint,people:s.people.map(p=>p.key)};};
+ const snapshot=(policies?:readonly import("./model.js").HubRolePolicy[])=>{const currentPolicy=read(),s=observations.snapshot(policies??[currentPolicy]);return{fingerprint:s.fingerprint,ordinaryFingerprint:s.ordinaryFingerprint,people:s.people.map(p=>p.key),
+  nestedAskGroupIds:s.nestedAskGroupIds};};
  return{snapshot,async prepare(plan,facts,assertCurrent,context){
   assertCurrent();live();if(!context||context.actor.realm!==root.realm)throw new HubProtocolError("unavailable");
   const before=observations.snapshot([plan.before,plan.next]);
   const impact=buildHubRoleImpact({before:plan.before,next:plan.next,administrator:root,...before,facts,at:now()});
+  const nestedMembership=context.allowedList ? await readNestedImpact(plan.before,plan.next,{directory:options.directory,administrator:root,now,deadline:now()+20_000,
+   assertCurrent,teams:before.teamMemberships,withDirectoryRead:work=>policy.withDirectoryRead(context.actor,work)}) : undefined;
   const ctx={requestId:context.requestId,current:()=>current()===true};
   const resources=createHubGroupResources({db,policy,audit,current,now});
   const row=(resource:Parameters<typeof inventory.ledger>[0])=>{const r=inventory.ledger(resource);return r?{source:r.source,state:r.state,revision:r.revision}:null;};
   const prove=()=>{assertCurrent();live();if(observations.snapshot([plan.before,plan.next]).fingerprint!==before.fingerprint)throw new HubProtocolError("conflict");};
   const transaction=(tx:Database.Database)=>{live();if(tx!==db||!db.inTransaction)throw new HubProtocolError("unavailable");};
-  return{fingerprint:before.fingerprint,changed:impact.capture.length>0||impact.suspend.length>0,impact:impact.impact,
+  return{fingerprint:before.fingerprint,changed:impact.capture.length>0||impact.suspend.length>0,impact:nestedMembership?{...impact.impact,nestedMembership}:impact.impact,
    assertCurrent:prove,
    commit(tx){transaction(tx);prove();for(const r of impact.capture){if(row(r)!==null)throw new HubProtocolError("conflict");resources.captureManual(r,ctx,context.actor);}},
    afterPolicyWrite(tx){transaction(tx);for(const r of impact.suspend){

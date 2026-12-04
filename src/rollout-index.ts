@@ -1,5 +1,5 @@
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /**
  * One cached listing of Codex's date-sharded rollout files, shared by every instance
@@ -151,6 +151,7 @@ let sharedTtlMs = DEFAULT_ROLLOUT_TTL_MS;
 
 /** The listing every source following `root` shares. */
 export function sharedRolloutIndex(root: string): RolloutIndex {
+  try { root = realpathSync(root); } catch { root = resolve(root); }
   let index = shared.get(root);
   if (!index) { index = new RolloutIndex(root, { ttlMs: sharedTtlMs }); shared.set(root, index); }
   return index;

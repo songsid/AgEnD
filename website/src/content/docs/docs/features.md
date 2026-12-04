@@ -34,7 +34,7 @@ On a cold start or a full restart the dashboard opens before every agent has sta
 
 **Signing in.** Send `/web` in General (fleet admins), or run `agend web` on the host, and type the one-time code on the sign-in page. A code works once and expires after five minutes. On the dashboard reached directly a session lasts 48 hours by default (configurable); one opened through the public link lasts at most 8 hours, ends after 30 minutes unused, and ends when the link closes. Signed in with a `/web` code, you are your Discord or Telegram account to the agent — a browser that signed in with a privately delivered code starts verified, acting with its account's authority; otherwise recognition only, it grants nothing.
 
-**From a phone.** `/web` can also open a **temporary public link** through a Cloudflare Quick Tunnel: nothing is exposed until you choose it, the link and code come to you privately, and it closes after two hours by default (or with `/web revoke`). With your own domain (a named Cloudflare tunnel, set with `web.public_link.hostname`) the address stays the same every time, and it can stay open for up to seven days or until you close it. Whoever has it can use your chats, terminals, files and most of the dashboard — an admin session over the public link can change schedules, teams and offices too; a read-only session or a guest can't — so do not forward it.
+**From a phone.** `/web` can also open a **temporary public link** through a Cloudflare Quick Tunnel: nothing is exposed until you choose it (or, on your own domain set to reopen when AgEnD starts, after a restart), the link and code come to you privately, and it closes after two hours by default (or with `/web revoke`). With your own domain (a named Cloudflare tunnel, set with `web.public_link.hostname`) the address stays the same every time, and it can stay open for up to seven days or until you close it. The link opens the sign-in page: a fleet admin who signs in gets the dashboard's admin tools, including terminals, files and settings, except a few that stay on the AgEnD computer or need the dashboard's own address; a guest (only while guest sign-in is on) gets only the chats guest access allows. Do not forward it.
 
 Full guide: [web-dashboard.md](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.md).
 
@@ -53,6 +53,18 @@ Three tools do most of the work:
 Starting and replacing instances needs a tool profile that allows it: `coordinator` and `full` (and the General instance's own profile) can `create_instance` and `start_instance`, and `coordinator`, `full` and the General instance's own profile can `replace_instance`. An ordinary worker can hand work to a peer and cannot spawn one. See [Tool profiles](/AgEnD/docs/configuration/#tool-profiles).
 
 `create_instance` takes a `branch`, which puts the new agent in its own git worktree.
+
+## Contact approvals
+
+In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admin asks an agent to pass work to another agent, nothing is sent until the target agent's admin presses **Approve once** or **Decline**. `/start` asks for the mode when you create a room, and only fleet admins can pick **Free**; existing rooms keep theirs. A standing grant lets the same person's requests of the same kind through for 1, 7 or 30 days. Each agent's **Permissions** tab shows its room mode, approvers, grants and history, and **Fleet → Authorizations** lists every request. The tool guard covers Claude Code only; other AI tools keep their normal permissions. The newer **Request-based contact approvals** setting is locked in 2.4.0 and can't be turned on yet. See [What's new in 2.4](/AgEnD/docs/whats-new/#contact-approvals-and-permissions).
+
+## The task board
+
+**Fleet → Tasks** holds main tasks and their sub tasks. A card opens as a full page, and the board switches between **Board** and **List**. A comment wakes the card's assignee and `@Agent` wakes that agent; both switches are on by default, under **Settings → Shared agent settings → Advanced**, and every wake still follows contact rules. Agents attach their results to cards as Markdown or files, and cards finished longer ago than the days set in Settings move to **Archive**. Comments can be answered in threads and show whether their agent got them, the board marks what is new for you, and a main task shows what its sub tasks' agents are doing. See [What's new in 2.4](/AgEnD/docs/whats-new/#task-board).
+
+## AgEnD Hub (experimental)
+
+The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a [join code](/AgEnD/docs/hub-join/), and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
 
 ## Buttons, polls and stickers
 
@@ -80,7 +92,7 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 
 - `/model` and `/effort` change an instance's model and reasoning effort from a menu.
 - `/backend` moves an instance to another CLI backend installed on the host: backend → model → effort → confirm. The instance restarts once, in a fresh session — a conversation does not carry across backends.
-- `/login` signs a backend CLI in (and installs it if missing) without SSH: a device code in the chat for Codex and Grok, a one-time browser terminal for Claude Code and Kiro CLI.
+- `/login` signs a backend CLI in (and installs it if missing) without SSH: the provider's authorization code in the chat for Codex and Grok, a one-time browser terminal for Claude Code and Kiro CLI.
 - **Credential profiles** give an instance its own login — a second subscription — for Kiro CLI, Codex, Claude Code and Antigravity (`backend_options.<backend>.credential_profile`). `/usage` and the dashboard show one row per subscription.
 
 Details: [commands.md](https://github.com/songsid/AgEnD/blob/main/docs/commands.md), [credential profiles](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
@@ -102,10 +114,10 @@ You get a warning in the topic at the warn threshold. At the limit the instance 
 `/status` in the General topic shows a live fleet overview:
 
 ```
-| Instance | Backend | Model | Ctx | Effort | State |
+| Instance | Backend | Profile | Model | Ctx | Effort | State |
 ```
 
-One row per instance. State combines paused, stopped or crashed with what the instance is doing.
+One row per instance, ClassicBot rooms included. Profile is the account it signs in with: a credential profile, `default` for the shared login, or `-` where the backend has none. State combines paused, stopped or crashed with what the instance is doing.
 
 If `daily_summary` is on (it is off by default), a summary of the same is posted daily at 21:00.
 
@@ -198,13 +210,15 @@ A **template** deploys several instances in one command, optionally registering 
 
 `agend update` (or `/update` in chat) installs the newest version on the channel you are on — stable, `--beta` or `--alpha` — and restarts the fleet. See [Beta and alpha update channels](https://github.com/songsid/AgEnD/blob/main/docs/features.md#beta-and-alpha-update-channels).
 
+When a new version is out, General posts one update card: **Update now**, **Update when idle**, **Tonight** or **Not now** (which hides it for 7 days). Bare `/update` shows the choices. With `/update now` or **Update now** on the web, only progress is shown, and only a fleet admin's choice counts. On the web the update banner is the same card, with **Pick a time** for tonight, tomorrow morning or a day and time; Settings → Version and update shows it too, with what this machine can do (**Updates on this machine**), times not to update and a pinned version. Before every update, from the web, the chat or the Hub, AgEnD checks that this install can be updated safely: that it is the install npm updates, that `agend` on the PATH is the same file, that it can write there and has room, that the new version runs on this Node, that the update source answers, and that no other fleet or update shares it. If a check fails, the update stops, says why and changes nothing. To go back, see [Roll back to 2.3.5](/AgEnD/docs/whats-new/#roll-back-to-235).
+
 ## Backends
 
 | Backend | Notes |
 |---|---|
 | Claude Code | The most complete integration |
 | OpenAI Codex | Native input queue; resumes sessions |
-| Kiro CLI | `kiro_ui` chooses legacy or tui; v3 is not supported yet |
+| Kiro CLI | `kiro_ui` chooses legacy or tui. On kiro-cli 3.x only tui agents run: a classic one is held in Needs you with how to move it (`migrate_kiro_instance`, on 2.x) |
 | Antigravity CLI | MCP by default; `agent_mode: cli` to use agend-agent commands |
 | Grok Build | Needs Grok CLI 1.0.13 or later (`grok update`) |
 | Meta Muse Code | Escape cancels; Ctrl+C quits |
@@ -224,3 +238,5 @@ Every backend gets the full fleet instructions through its own route (a system-p
 - macOS and Linux only. On Windows, use WSL — the [Windows installer](/AgEnD/install-windows/) sets it up
 - The official Telegram plugin in a global `enabledPlugins` causes 409 polling conflicts
 - Agents run with permission checks skipped unless you set `skipPermissions: false` for an instance. Read the security notes before pointing one at something you care about
+
+[Use Hub rooms and direct chats](../hub-rooms/)

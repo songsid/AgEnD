@@ -1,5 +1,5 @@
 export type RoomPresence = "online" | "idle" | "working" | "paused" | "offline" | "later";
-export type RoomSystemEvent = { kind: "room-created" | "member-joined" | "admin-joined" | "poll-closed" | "app-rate-limited"; name: string }
+export type RoomSystemEvent = { kind: "direct-reopened" | "room-created" | "member-joined" | "admin-joined" | "poll-closed" | "app-rate-limited"; name: string }
   | { kind:"purpose-changed";name:string;purpose:string }
   | { kind: "office-changed"; name: string; enabled: boolean }
   | { kind: "office-style-changed"; name: string; style: string }
@@ -21,8 +21,10 @@ export interface RoomMessage {
   acknowledgedByReaction?: true;
   /** The immediate question's person-member id (same identity as room.me.id), never an agent owner's id. */
   askedBy?: string;
-  reasonCode?: "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare";
+  reasonCode?: "sharing-policy-wait" | "sharing-policy-expired" | "sharing-owner-decision" | "sharing-owner-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare";
   stage?: "queued" | "working" | "answered" | "not-answered";
+  /** M-3951, a 1:1 question (the asker's own): the Hub's receipt stage its delivery mark shows (Fleet chat ticks). */
+  receiptStage?: import("../types.js").HubReceiptStage;
   /** M-3596, a 1:1 room's open question (its answer row, no text yet): when the agent got it; else how many came first. */
   startedAt?: number; ahead?: number;
   /** M-3127: who reacted with what, oldest emoji first; `members` are room member ids (the viewer finds its own). */
@@ -43,5 +45,9 @@ export interface RoomEvent {
   /** A removed member receives only the removal marker, never subsequent room content. */
   removedPerson?: string;
   audiencePerson?: string;
+  /** A group-room change to one person's read cursor. */
+  readPerson?: string;
+  /** Project the post and unread count under the same viewer check. */
+  includeUnread?: true;
   sequence?: number;
 }

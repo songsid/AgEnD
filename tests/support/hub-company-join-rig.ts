@@ -86,7 +86,12 @@ export async function companyJoinRig(directoryListening: (port: number) => void,
     await initializer.commit(plan, confirmation.reference);
     const config = (yaml.load(readFileSync(join(home, "fleet.yaml"), "utf8")) as { hub: Record<string, unknown> }).hub;
     let deps!: HubHttpDeps, directory!: ReturnType<typeof createHubDirectory>;
+    let memberAddressDecision: import("../../src/hub/settings-member-address-decision.js").HubMemberAddressDecision | undefined;
     const create = createHubServerFactory({ home,
+      memberAddressReady(decision) {
+        memberAddressDecision = decision;
+        return () => { memberAddressDecision = undefined; };
+      },
       components: { http: async () => ({ migrations: httpEntry.migrations, createHubHttp(value) {
         deps = value; return httpEntry.createHubHttp(value, hubTxDatabase);
       } }) },
@@ -136,7 +141,7 @@ export async function companyJoinRig(directoryListening: (port: number) => void,
       const saved = await call(admin, "PUT", policyPath, { policy, previewDigest: preview.body.previewDigest });
       if (saved.status !== 200) throw Error("Fixture policy save refused");
     };
-    return { home, config, webOrigin, memberOrigin, certs, dcCerts, wire, people, get deps() { return deps; }, get directory() { return directory; }, db, call, signIn, enable,
+    return { home, config, webOrigin, memberOrigin, get memberAddressDecision() { return memberAddressDecision ?? null; }, certs, dcCerts, wire, people, get deps() { return deps; }, get directory() { return directory; }, db, call, signIn, enable,
       stopService: () => service.close(), async restartService() {
         if (closed) throw Error("Owned fixture is closed");
         await service.close(); service = await create(config, () => !closed); await service.start();

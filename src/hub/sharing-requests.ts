@@ -149,7 +149,7 @@ export class HubSharingRequests {
           closed.direct.push(...retired.direct); closed.group.push(...retired.group);
           // A coalesced stop is still a restriction, even when its omitted snapshot never reached the Hub.
           db.prepare("UPDATE hub_grants SET state='revoked',revision=revision+1 WHERE exposure_id=? AND exposure_revision<=? AND state='active'").run(plan.target, plan.pointer.revision);
-          db.prepare("UPDATE hub_rooms SET state='closed' WHERE grant_id IN (SELECT id FROM hub_grants WHERE exposure_id=? AND exposure_revision<=?)").run(plan.target, plan.pointer.revision);
+          db.prepare("UPDATE hub_rooms SET state='closed' WHERE (grant_id IS NULL AND exposure_id=? AND exposure_id IN (SELECT id FROM hub_exposures WHERE revision<=?)) OR grant_id IN (SELECT id FROM hub_grants WHERE exposure_id=? AND exposure_revision<=?)").run(plan.target, plan.pointer.revision, plan.target, plan.pointer.revision);
         }
       });
       const bytes = canonicalArguments(result);

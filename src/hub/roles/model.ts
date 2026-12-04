@@ -23,7 +23,7 @@ const roleSchema = z.strictObject({ id: identifier, name: label, kind: z.enum(["
   permissions, defaultMaxFleets: limit });
 export type HubRole = z.infer<typeof roleSchema>;
 const assignmentSchema = z.strictObject({ id: identifier, roleId: identifier,
-  subject: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("person"), person }), z.strictObject({ kind: z.literal("group"), group: person, dn })]),
+  subject: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("person"), person }), z.strictObject({ kind: z.literal("group"), group: person, dn, includeNested: z.boolean().optional() })]),
   scope: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("hub") }), z.strictObject({ kind: z.literal("group"), group: person, dn })]),
   maxFleets: limit.nullable(), startsAt: epoch, expiresAt: epoch.nullable(), assignedBy: person, assignedAt: epoch,
 }).refine(a => a.expiresAt === null || a.expiresAt > a.startsAt);
@@ -70,6 +70,9 @@ export function parseRolePolicy(input: unknown): HubRolePolicy {
   for (const a of p.assignments) {
     const role = roles.get(a.roleId), subject = a.subject.kind === "person" ? a.subject.person : a.subject.group;
     if (!role || subject.realm !== p.realm || a.assignedBy.realm !== p.realm || (a.scope.kind === "group" && a.scope.group.realm !== p.realm)) invalid();
+    if (a.subject.kind === "group" && a.subject.includeNested &&
+      (a.id !== `legacy:group:${a.subject.group.objectId}` || a.scope.kind !== "hub" || a.startsAt !== 0 || a.expiresAt !== null ||
+       role.permissions.some(cap => !(SELF_PERMISSIONS as readonly string[]).includes(cap)))) invalid();
     // Validate the entire graph: editing an already group-assigned role cannot grant management indirectly.
     if (role.permissions.some(c => (MANAGEMENT_PERMISSIONS as readonly string[]).includes(c))
       && (a.subject.kind !== "person" || a.scope.kind !== "hub")) invalid();
