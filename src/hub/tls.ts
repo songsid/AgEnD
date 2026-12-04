@@ -4,7 +4,7 @@ import { generateKeyPairSync, randomUUID, X509Certificate, createPublicKey, crea
 import { execFile } from "../child-process.js";
 import { promisify } from "node:util";
 import { isIP } from "node:net";
-import { existsSync, mkdirSync, openSync, writeFileSync, closeSync, fsyncSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, writeFileSync, closeSync, fsyncSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ensurePrivateDirectory, privatePath, readPrivateFile } from "./private-files.js";
@@ -47,6 +47,9 @@ export function verifyHubCertificateBinding(pem: string | Buffer, origin: string
 /** Fixed executable and argv; no caller-selected command, shell, trust-store edit or overwrite. */
 export async function provisionHubIdentity(input: { home: string; memberOrigin: string }): Promise<HubProvisionedIdentity> {
   const origin = hubOrigin(input.memberOrigin), name = host(origin);
+  const ip = isIP(name);
+  // Restrict the SAN value to characters that cannot change the req config or add another SAN.
+  if (!ip && !/^[a-z0-9_.-]+$/i.test(name)) throw Error("Invalid Hub origin");
   ensurePrivateDirectory(input.home, "hub");
   const keys = join(input.home, "hub/keys");
   if (existsSync(keys)) throw Error("Hub identity already exists");
@@ -59,9 +62,17 @@ export async function provisionHubIdentity(input: { home: string; memberOrigin: 
   // openssl writes only inside our new private directory; no key bytes are command-line arguments or logs.
   const certFile = join(keys, "tls-cert.pem");
   privateWrite(certFile, "");
-  await promisify(execFile)("/usr/bin/openssl", ["req", "-new", "-x509", "-sha256", "-days", "365", "-key", join(keys, "tls-key.pem"), "-out", certFile,
-    "-subj", "/CN=AgEnD Hub", "-addext", `subjectAltName=${isIP(name) ? "IP" : "DNS"}:${name}`], { timeout: 10_000, maxBuffer: 16 * 1024, env: { PATH: "/usr/bin:/bin", LANG: "C" } })
-    .catch(() => { throw Error("Hub certificate provisioning failed"); });
+  // The system LibreSSL on macOS 11 accepts req config extensions but has no -addext flag.
+  const configFile = join(keys, "openssl.cnf");
+  writeFileSync(configFile, `[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=server\n[dn]\nCN=AgEnD Hub\n[server]\nsubjectAltName=${ip ? "IP" : "DNS"}:${name}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n`, { flag: "wx", mode: 0o600 });
+  try {
+    await promisify(execFile)("/usr/bin/openssl", ["req", "-new", "-x509", "-sha256", "-days", "365", "-config", configFile,
+      "-key", join(keys, "tls-key.pem"), "-out", certFile], { timeout: 10_000, maxBuffer: 16 * 1024, env: { PATH: "/usr/bin:/bin", LANG: "C" } });
+  } catch {
+    throw Error("Hub certificate provisioning failed");
+  } finally {
+    unlinkSync(configFile);
+  }
   const cert = verifyHubCertificate(readPrivateFile(input.home, "hub/keys/tls-cert.pem"), origin, undefined);
   const metadata = { v: 1 as const, hubId: randomUUID(), memberOrigin: origin,
     spkiSha256: sha256(cert.publicKey.export({ type: "spki", format: "der" })), issuerKeyId: issuerKeyId(issuer.publicKey), issuerPublicKey };
