@@ -3335,9 +3335,19 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-palette li.on, .cmd-palette li:hover { background: var(--surface-2); }
 .cmd-palette .cmd-name { flex-shrink: 0; white-space: nowrap; }
 .cmd-palette .cmd-desc { color: var(--text-3); font-size: var(--fs-xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* M-4159: the @ menu — a long agent or person name gives way (ellipsis) before the @name beside it does. */
-.mention-menu .cmd-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.mention-menu .cmd-name .dot { vertical-align: middle; }
+/* M-4159: the @ menu. One line per row on every screen (more rows in the 280px box, a half row showing that it scrolls): the
+   name keeps up to 65% of the row, then the @name gives way (ellipsis). The dot column is kept on a person's row too, so every
+   name starts at the same place; a small heading starts each group. */
+.cmd-palette.mention-menu li { align-items: center; flex-wrap: nowrap; }
+.cmd-palette.mention-menu .cmd-name { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; max-width: 65%; min-width: 0; }
+.mention-menu .men-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-menu .cmd-name .dot { flex-shrink: 0; }
+.mention-menu .dot.hollow { box-sizing: border-box; }
+.mention-menu .men-nodot { visibility: hidden; }
+.cmd-palette.mention-menu .cmd-desc { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+.cmd-palette.mention-menu li.men-head { min-height: 0; padding: var(--s-1) var(--s-3) 0; cursor: default; background: none;
+  color: var(--text-3); font-size: var(--fs-3xs); font-weight: var(--fw-semibold); letter-spacing: .02em; }
+.cmd-palette.mention-menu li:not(.men-head) + li.men-head { margin-top: var(--s-1); border-top: 1px solid var(--border); padding-top: var(--s-2); }
 .cmd-palette .cmd-arg { color: var(--text-3); }
 .cmd-palette .cmd-none { color: var(--text-3); cursor: default; }
 .cmd-card { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface); font-size: var(--fs-sm); }

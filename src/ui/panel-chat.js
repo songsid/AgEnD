@@ -19,7 +19,7 @@ import { appStore, createStore, guestPage, guestTrusted, useStore } from "/asset
 import { ComposerAuth, useWebAuthorization } from "/assets/web-authorize.js";
 import { useLease } from "/assets/app-ctx.js";
 import * as paneContext from "/assets/app-ctx.js";
-import { backendLabel, modelText, namesOf, namesStore, navStore as instanceNavStore, supportsInstanceFeature } from "/assets/instance-nav.js";
+import { backendLabel, dotLabel, dotState, modelText, namesOf, namesStore, navStore as instanceNavStore, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { machineName } from "/assets/machine-name.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
 import { chatPath, detailsPath, textLinkSegments, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
@@ -222,7 +222,7 @@ import { createTaskRefIndex, insertTaskRef, taskRefAt } from "./chat-task-refs.j
 import { setPanelFeedback } from "./preview-panel-actions.js";
 import { PreviewPanel, claimPanel, openMarkdown, openPanel, openWorkspace, panelClaims, panelStore, panelVersion, shownKey } from "./preview-panel.js";
 import { isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
-import { chatMentionAt, createPeopleIndex, insertChatMention, mentionRows } from "./chat-mention-menu.js";
+import { chatMentionAt, createPeopleIndex, insertChatMention, mentionDotClass, mentionRows } from "./chat-mention-menu.js";
 import { installTour, refreshTourSpot } from "./chat-tour.js";
 import { LightboxHost, openLightbox } from "./image-lightbox.js";
 import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient.js";
@@ -1582,12 +1582,14 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
           <span class=${`tb-pill st-${v.status}`}>${t(`taskref.s.${v.status}`)}</span></li>`)}
     </ul>` : null}
     ${menOpen ? html`<ul data-trust="palette" class="cmd-palette mention-menu" id=${menListId} role="listbox" aria-label=${t("mention.list")}>
-      ${menRows.map((row, i) => html`<li key=${row.key} id=${menOptId(row)} role="option" tabindex="-1" aria-selected=${i === menPick ? "true" : "false"}
+      ${menRows.map((row, i) => html`${i === 0 || menRows[i - 1].kind !== row.kind
+          ? html`<li key=${`h:${row.kind}`} class="men-head" role="presentation" aria-hidden="true">${t(row.kind === "agent" ? "mention.agents" : "mention.people")}</li>` : null}
+        <li key=${row.key} id=${menOptId(row)} role="option" tabindex="-1" aria-selected=${i === menPick ? "true" : "false"}
           class=${i === menPick ? "on" : ""} onMouseDown=${(e) => { e.preventDefault(); chooseMention(row); }}>
           ${row.kind === "agent"
-            ? html`<span class="cmd-name"><span class=${`dot ${statusClass(row.inst, s.exec[row.insert], null)}`} aria-hidden="true"></span> ${row.label}</span>
-              <span class="cmd-desc"><span class="mono">@${row.insert}</span><span class="sr-only"> · ${t("mention.agent")} · ${statusLabel(row.inst, s.exec[row.insert], null)}</span></span>`
-            : html`<span class="cmd-name">${row.label}</span><span class="cmd-desc">${t("mention.person")}</span>`}</li>`)}
+            ? html`<span class="cmd-name"><span class=${`dot ${mentionDotClass(dotState(row.inst, s.exec[row.insert], null))}`} aria-hidden="true"></span><span class="men-label">${row.label}</span></span>
+              <span class="cmd-desc"><span class="mono">@${row.insert}</span><span class="sr-only"> · ${t("mention.agent")} · ${dotLabel(dotState(row.inst, s.exec[row.insert], null))}</span></span>`
+            : html`<span class="cmd-name"><span class="dot men-nodot" aria-hidden="true"></span><span class="men-label">${row.label}</span></span><span class="cmd-desc">${t("mention.person")}</span>`}</li>`)}
     </ul>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status">
       <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender)}</span>

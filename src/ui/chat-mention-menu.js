@@ -59,6 +59,17 @@ export function mentionRows({ instances = [], people = [], query = "", limit = M
 }
 
 /**
+ * The sidebar's dot for a status (instance-nav.js `dotState` → its DOT table): the same colour and shape the person sees beside
+ * the agent there — paused an empty ring, stopped a solid grey dot. Kept here, not imported: a tab opened before an upgrade
+ * keeps its old instance-nav.js, which does not export the table (tests pin the two together).
+ */
+export const MENTION_DOT_CLASS = Object.freeze({
+  queued: "off", starting: "busy", needs: "warn", crashed: "bad", paused: "off hollow",
+  stopped: "off", stuck: "warn", working: "busy", idle: "ok",
+});
+export const mentionDotClass = (state) => (Object.hasOwn(MENTION_DOT_CLASS, state) ? MENTION_DOT_CLASS[state] : MENTION_DOT_CLASS.stopped);
+
+/**
  * The text with the `@query` at `at` replaced by `@<row.insert> ` and where the caret goes (the shared rule: one space after,
  * unless one is already there or a line break follows). `names`: every name the menu can offer, so a shorter one is not run
  * on into a longer one by the text after the caret.

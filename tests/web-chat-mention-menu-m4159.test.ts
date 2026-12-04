@@ -21,7 +21,8 @@ import { SeenUsers, WEB_PEOPLE_MAX } from "../src/web-mentions.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
 import { FleetManager } from "../src/fleet-manager.js";
 // @ts-expect-error — a JS module of the app, with no types
-import { MENTION_ROWS_MAX, PEOPLE_TTL_MS, chatMentionAt, createPeopleIndex, insertChatMention, mentionRows } from "../src/ui/chat-mention-menu.js";
+import { MENTION_DOT_CLASS, MENTION_ROWS_MAX, PEOPLE_TTL_MS, chatMentionAt, createPeopleIndex, insertChatMention, mentionDotClass, mentionRows } from "../src/ui/chat-mention-menu.js";
+import { readFileSync } from "node:fs";
 
 const INSTANCES = [
   { name: "general", display_name: "General", status: "running" },
@@ -30,6 +31,14 @@ const INSTANCES = [
 ];
 
 describe("what the menu offers (pure)", () => {
+  it("the dots are the sidebar's: its DOT table state for state (paused an empty ring, stopped a solid grey dot)", () => {
+    const src = readFileSync(new URL("../src/ui/shared/instance-nav.js", import.meta.url), "utf8");
+    const table = src.slice(src.indexOf("const DOT = {"), src.indexOf("};", src.indexOf("const DOT = {")));
+    const sidebar = Object.fromEntries([...table.matchAll(/(\w+): \["([^"]+)"/g)].map((m) => [m[1], m[2]]));
+    expect(Object.keys(sidebar).length).toBeGreaterThanOrEqual(9);
+    expect({ ...MENTION_DOT_CLASS }).toEqual(sidebar);
+    expect([mentionDotClass("paused"), mentionDotClass("stopped"), mentionDotClass("nope"), mentionDotClass("__proto__")]).toEqual(["off hollow", "off", "off", "off"]);
+  });
   it("agents first (roster order), then people; an empty query offers everything up to the cap", () => {
     const rows = mentionRows({ instances: INSTANCES, people: ["Alex", "Bea"], query: "" });
     expect(rows.map((r: any) => [r.kind, r.insert, r.label])).toEqual([
@@ -221,6 +230,19 @@ describe("the page: the composer's @ menu", () => {
   it("no menu in an address, in code, or on a command line", async () => {
     const p = await open();
     for (const [text, caret] of [["mail han@gen", 12], ["see `@gen` ok", 9], ["/model @gen", 11]] as const) { await p.type(text, caret); expect(p.menu(), text).toBeNull(); }
+  });
+  it("each group has a small heading (not an option); a person's row keeps the dot column; a paused agent is an empty ring", async () => {
+    const p = await open();
+    appStore.set({ instances: INSTANCES.map((i) => ({ ...i, state: "idle", backend: "claude-code", status: i.name === "reviewer" ? "paused" : i.status })) });
+    await p.type("找 @");
+    const heads = [...p.root.querySelectorAll(".mention-menu li.men-head")] as any[];
+    expect(heads.map((h) => [h.textContent.trim(), h.getAttribute("role"), h.getAttribute("aria-hidden")])).toEqual([["Agents", "presentation", "true"], ["People", "presentation", "true"]]);
+    const items = [...p.root.querySelectorAll(".mention-menu li")] as any[];
+    expect(items.map((li) => (li.classList.contains("men-head") ? "#" : li.querySelector(".men-label").textContent))).toEqual(["#", "General", "Claude Dev", "稜鏡 Prism", "#", "Alex", "Bea"]);
+    expect(p.options()[2].querySelector(".dot").className).toBe("dot off hollow");
+    expect(p.options()[3].querySelector(".dot").className).toBe("dot men-nodot");
+    await p.type("找 @be");
+    expect([...p.root.querySelectorAll(".mention-menu li.men-head")].map((h: any) => h.textContent.trim())).toEqual(["People"]);
   });
   it("a guest's menu is its agents only: no people row, and the page never asks for them", async () => {
     guest = true;

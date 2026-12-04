@@ -6,10 +6,14 @@ register("mention", {
     list: "Agents and people — press Enter or Tab to put one in",
     agent: "Agent",
     person: "Person",
+    agents: "Agents",
+    people: "People",
   },
   "zh-TW": {
     list: "Agent 與成員 — 按 Enter 或 Tab 插入",
     agent: "Agent",
     person: "成員",
+    agents: "Agent",
+    people: "成員",
   },
 });
