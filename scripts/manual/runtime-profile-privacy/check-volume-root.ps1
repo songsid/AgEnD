@@ -21,20 +21,21 @@ function Set-FixtureAcl($path,[string]$extra,[Security.Principal.SecurityIdentif
  $acl.SetSecurityDescriptorSddlForm(('O:' + $owner.Value + 'D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;' + $user.Value + ')' + $extra))
  ([IO.DirectoryInfo]::new($path)).SetAccessControl($acl)
 }
-function Assert-ProfileRefused([string]$profile,[string]$expected,[string]$marker) {
+function Assert-ProfileRefused([string]$fixturePath,[string]$expected,[string]$marker) {
  $outcome = & {
   $ErrorActionPreference = 'Continue'
   $priorNativeExitCode = $global:LASTEXITCODE
   try {
-   $output = & powershell.exe -NoProfile -NonInteractive -File $PrivacyScript -Directory $profile -RuntimeProfile 2>&1
+   $output = & powershell.exe -NoProfile -NonInteractive -File $PrivacyScript -Directory $fixturePath -RuntimeProfile 2>&1
    @{exitCode=$LASTEXITCODE; output=($output -join [Environment]::NewLine)}
   } finally { $global:LASTEXITCODE = $priorNativeExitCode }
  }
- Assert-RootFixture ($outcome.exitCode -eq 1 -and $outcome.output -like $expected) 'Wrong refusal for volume fixture'
+ Write-Host "Volume fixture $fixturePath expected $expected; exit=$($outcome.exitCode)"
+ Assert-RootFixture ($outcome.exitCode -eq 1 -and $outcome.output -like $expected) "Wrong refusal for volume fixture: $($outcome.output)"
  if ($marker) {
   Assert-RootFixture ($marker -cin ($outcome.output -split '\r?\n')) 'Unexpected ancestor or rights in fixture refusal'
  }
- Assert-RootFixture (-not (Test-Path -LiteralPath $profile)) 'A refused fixture created a Runtime profile'
+ Assert-RootFixture (-not (Test-Path -LiteralPath $fixturePath)) 'A refused fixture created a Runtime profile'
 }
 Assert-RootFixture (-not (Test-Path -LiteralPath $image)) 'The scratch image already exists'
 Assert-RootFixture ($image -match '^[ -!#-~]+$') 'DiskPart requires a plain ASCII scratch path'
@@ -70,6 +71,7 @@ try {
  Assert-RootFixture ((Sddl-RootFixture $protectedChild) -ceq $childBefore) 'The protected child DACL changed'
  Assert-RootFixture ((Sddl-RootFixture $root) -ceq $rootBefore) 'The admitted root DACL changed'
  $cases++
+ Write-Host 'Volume fixture protected child admitted for creation and reuse; DACLs unchanged'
 
  $inherited = (Get-Item -LiteralPath $inheritingChild).GetAccessControl().GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
  Assert-RootFixture (@($inherited | Where-Object {
