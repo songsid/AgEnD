@@ -18,8 +18,8 @@ import { QuickPairingGuide } from "./hub-quick-pairing.js";
 import { displayHost, joinSentence, otherWaysLabel, pasteLeadLabel } from "./hub-join-steps.js";
 
 register("hubChatAccess", {
-  en: { missing: "Your group permissions do not include Chat with agents. " },
-  "zh-TW": { missing: "你的群組權限未包含「和 Agent 聊天」。" },
+  en: { missing: "Your permissions do not include Chat with agents. " },
+  "zh-TW": { missing: "你的權限未包含「和 Agent 聊天」。" },
 });
 
 const FLEET_STATUS = { active: "fleetActive", suspended: "fleetPaused", revoked: "fleetRevoked", unknown: "fleetUnknown" };

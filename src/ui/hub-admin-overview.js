@@ -31,7 +31,7 @@ register("hubOverview", {
     rmPosts: "Messages", rmP: "People", rmA: "Agents", rmH: "Room assistant", rmActive: "Active rooms", rmActiveSub: "of {0} rooms · {1} created this week",
     rmAsk: "Agent questions in rooms", rmAskSub: "@mentions that asked an agent", rmAuto: "Agent-to-agent chains stopped", rmAutoSub: "hit the depth or rate limit",
     rmNote: "Counts across all rooms. Room names and members are not listed here: an administrator is not a member of every room.",
-    emptyLine: "Nobody has signed in yet. Let members connect Fleets to see activity here.", emptyButton: "Let members connect Fleets",
+    emptyLine: "Nobody has signed in with an organization account yet. Let members connect Fleets to see activity here.", emptyButton: "Let members connect Fleets",
     sec: "{0} s", min: "{0} min", hour: "{0} h",
   },
   "zh-TW": {
@@ -54,7 +54,7 @@ register("hubOverview", {
     rmPosts: "訊息數", rmP: "人", rmA: "Agent", rmH: "房間助理", rmActive: "有活動的房間", rmActiveSub: "共 {0} 個房間 · 這週新增 {1} 個",
     rmAsk: "在房間裡問 Agent", rmAskSub: "用 @ 提及來問 Agent 的次數", rmAuto: "Agent 互問被停止", rmAutoSub: "達到層數或頻率上限",
     rmNote: "所有房間的合計。這裡不列出房間名稱與成員：管理員不一定是每個房間的成員。",
-    emptyLine: "還沒有人登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。", emptyButton: "讓成員連接 Fleet",
+    emptyLine: "還沒有人用組織帳號登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。", emptyButton: "讓成員連接 Fleet",
     sec: "{0} 秒", min: "{0} 分鐘", hour: "{0} 小時",
   },
 });

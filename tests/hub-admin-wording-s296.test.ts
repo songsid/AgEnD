@@ -19,7 +19,7 @@ describe("the new words, en and zh-TW", () => {
   const has: Array<[string, string[]]> = [
     ["hub-join-steps.js", ['title: "Let members connect Fleets"', 'title: "讓成員連接 Fleet"', 'step2: "Who can connect a Fleet"', 'step2: "誰可以連接 Fleet"',
       'step3: "Tell members how to connect"', 'step3: "告訴成員怎麼連接"', 'groupsPage: "Edit the allowed list"', 'groupsPage: "編輯允許清單"', "under This Hub → Edit AD connection", "「這個 Hub」分頁的「編輯 AD 連線」"]],
-    ["hub-admin-overview.js", ['"Nobody has signed in yet. Let members connect Fleets to see activity here."', '"還沒有人登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。"',
+    ["hub-admin-overview.js", ['"Nobody has signed in with an organization account yet. Let members connect Fleets to see activity here."', '"還沒有人用組織帳號登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。"',
       'pTodaySubOne: "of 1 person who has signed in"', 'pTodaySub: "登入過的 {0} 人當中"']],
     ["hub-admin-rooms.js", ['everyone: "Everyone who can chat with agents"', 'everyone: "所有可以和 Agent 聊天的人"']],
     ["hub-admin-rooms-strings.js", ['adminOnly: "Nobody is on this list yet."', 'adminOnly: "名單上還沒有人。"', 'noneGo: "到聊天頁按「{0}」開房間"']],
@@ -28,7 +28,7 @@ describe("the new words, en and zh-TW", () => {
     ["hub-room-strings.js", ['newChat: "＋ 新聊天"', 'noChats: "還沒有聊天"', 'chat: "聊天", room: "房間"', 'addPeopleOrTeams: "新增人員或團隊"',
       'everyoneDirect: "Everyone who can chat with agents can start a one-to-one chat."', 'everyoneDirect: "所有可以和 Agent 聊天的人，都能開始一對一聊天。"', "on the computer that runs the Hub", "執行 Hub 的那台電腦"]],
     ["hub-session-limits.js", ['title: "How long a sign-in lasts"', 'title: "登入多久有效"']],
-    ["hub-teams-strings.js", ['adminOnly: "Hub administrators only (everyone with the Administrator role)"', 'adminOnly: "只有 Hub 管理員（所有拿到管理員角色的人）"', 'usedRooms: "creating rooms"', 'creators: "可以開房間"']],
+    ["hub-teams-strings.js", ['adminOnly: "Hub administrators only"', 'adminOnly: "只有 Hub 管理員"', 'usedRooms: "creating rooms"', 'creators: "可以開房間"']],
     ["hub-enrolment-code-strings.js", ['group: "One AD group"', 'group: "一個 AD 群組"', 'groupLabel: "AD 群組"', 'used: "已連接']],
     ["hub-company-join-strings.js", ["People allowed by the allowed list or a role, or holding a join code or invitation", "允許清單或角色允許的人，以及拿到加入碼或邀請的人"]],
     ["hub-group-strings.js", ["只要符合清單上任一個 AD 群組、團隊或人員就允許；被排除的人一律不允許。", "create a join code to invite members", "建立加入碼邀請成員", 'capAsk: "和 Agent 聊天"']],

@@ -227,8 +227,8 @@ describe("M-3190: the launcher's catalog read", () => {
   });
 
   it.each([
-    ["en", "Your group permissions do not include Chat with agents. Contact your Hub administrator."],
-    ["zh-TW", "你的群組權限未包含「和 Agent 聊天」。請聯絡你的 Hub 管理員。"],
+    ["en", "Your permissions do not include Chat with agents. Contact your Hub administrator."],
+    ["zh-TW", "你的權限未包含「和 Agent 聊天」。請聯絡你的 Hub 管理員。"],
   ])("explains missing Chat with agents permission in %s instead of asking for another share", async (language, expected) => {
     i18n.setLang(language, { store: false });
     const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: true });

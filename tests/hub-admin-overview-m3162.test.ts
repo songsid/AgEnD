@@ -68,7 +68,7 @@ describe("the Overview", () => {
 
   it("a Hub nobody has signed in to: one line and Let members connect Fleets (Manage at that card); the Fleets still shown", async () => {
     const { p, onOpen, text } = await overview({ data: sample({ people: { total: 0, activeToday: 0, active7d: 0, joined7d: 0, signedInNow: 0 } }) });
-    expect(text()).toContain("Nobody has signed in yet. Let members connect Fleets to see activity here.");
+    expect(text()).toContain("Nobody has signed in with an organization account yet. Let members connect Fleets to see activity here.");
     expect([text().includes("Questions per day"), text().includes("Connected now")]).toEqual([false, true]);
     fire(p.root.querySelector(".hub-ov-empty button"), "click");
     expect(onOpen).toHaveBeenCalledWith("manage", "join");
