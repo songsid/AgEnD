@@ -555,7 +555,7 @@ export const UpdateFleetDefaultsArgs = z.object({
     auto_pause_after: z.number().optional().describe("Auto-pause minutes (0: off)"),
     max_cross_instance_message_bytes: z.number().int().positive().optional()
       .describe("Max bytes of one cross-instance message (default 12288)"),
-    task_board_on: z.boolean().optional().describe("Task board for all agents"),
+    task_board_on: z.boolean().optional().describe("Fleet default task board (agents without their own setting)"),
     task_board_leader: z.string().min(1).nullable().optional().describe("Leader of cards with no project lead; null: none"),
   }).describe("Fields to merge-patch"),
 });
