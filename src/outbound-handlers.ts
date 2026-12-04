@@ -1984,8 +1984,6 @@ const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
     const dashboard = { ...((defaults as any).dashboard ?? {}) } as Record<string, unknown>;
     if (patch.task_board_on) delete dashboard.task_board; else dashboard.task_board = false;
     if (Object.keys(dashboard).length) (defaults as any).dashboard = dashboard; else delete (defaults as any).dashboard;
-    const ownOff = Object.entries(ctx.fleetConfig.instances ?? {}).filter(([, inst]) => (inst as { dashboard?: { task_board?: unknown } })?.dashboard?.task_board === false).map(([name]) => name);
-    if (patch.task_board_on && ownOff.length) notes.push(`These keep it off by their own setting: ${ownOff.join(", ")}.`);
     notes.push("Each agent's tool menu shows the change from its next start; the board itself follows at once.");
   }
   if (patch.task_board_leader !== undefined) {
@@ -1996,6 +1994,12 @@ const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
   (ctx.fleetConfig as any).defaults = defaults;
   try {
     ctx.saveFleetConfig();
+    // After the save: the instance map is defaults-expanded and re-resolved from the YAML by it, so an agent still
+    // off once the defaults say on is off by its own setting (before it, every agent still showed the old default).
+    if (patch.task_board_on === true) {
+      const ownOff = Object.entries(ctx.fleetConfig.instances ?? {}).filter(([, inst]) => (inst as { dashboard?: { task_board?: unknown } })?.dashboard?.task_board === false).map(([name]) => name);
+      if (ownOff.length) notes.unshift(`These keep it off by their own setting: ${ownOff.join(", ")}.`);
+    }
     respond({ success: true, applied: patch, ...(notes.length ? { notes } : {}) });
   } catch (err) {
     respond(null, `Failed to save config: ${(err as Error).message}`);
