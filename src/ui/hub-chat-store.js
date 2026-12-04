@@ -162,8 +162,9 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       try { r = await client.ask(st.room.id, newKey(), q, extras); } catch { r = { ok: false, code: "unreachable" }; }
       if (!r.ok && r.code === "sharing-paused" && st.live) { st.availabilityEpoch++; st.room = { ...st.room, exposureState: "paused" }; emit(); schedule(0); return r; }
       if (!r.ok) { if (r.code === "denied" && st.live) { st.accessDenied = true; st.accessEpoch++; emit(); } if (r.code === "revoked") { st.closed = true; emit(); } return r; }
-      // Prism (#4811): the files go with the pending row (an image alone would otherwise show as an empty row).
-      st.pending.push({ messageId: r.receipt.messageId, text: q, at: r.receipt.at || Date.now(), ...(Array.isArray(extras.shown) && extras.shown.length ? { files: extras.shown } : {}) });
+      // Prism (#4811): the files go with the pending row (an image alone would otherwise show as an empty row). A history
+      // read can bring this message back before the POST's answer arrives: then its row is there already, and no second one.
+      if (!st.entries.some((e) => e.messageId === r.receipt.messageId)) st.pending.push({ messageId: r.receipt.messageId, text: q, at: r.receipt.at || Date.now(), ...(Array.isArray(extras.shown) && extras.shown.length ? { files: extras.shown } : {}) });
       emit();
       return r;
     },

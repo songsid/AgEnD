@@ -135,8 +135,10 @@ describe("Hub chat attachments (D2)", () => {
     await until(() => pg.root.querySelector(`.thread .msg img[src*="${url}/inline"]`));
     const interim = [...pg.root.querySelectorAll(".thread .msg")].filter((m: any) => m.querySelector(`img[src*="${url}/inline"]`));
     expect(interim).toHaveLength(1);                                     // the image, not an empty row
-    entries.push({ messageId: "m1", sequence: 1, askedAt: 1, receipt: { stage: "queued", at: 1 }, question: "",
+    // The history row differs from the pending one (it is answered), so its being drawn is seen, not only the image count.
+    entries.push({ messageId: "m1", sequence: 1, askedAt: 1, receipt: { stage: "answered", at: 2 }, question: "", answer: "Week 4 is the highest.",
       questionFiles: [{ id: FILE, name: "chart 1.png", size: 3, mime: "image/png", url }] });
+    expect(pg.root.querySelector(".thread")!.textContent).not.toContain("Week 4 is the highest.");
     const posted = api.calls.findIndex(c => c.method === "POST" && c.path.endsWith("/messages"));
     fire(pg.document as any, "visibilitychange");                         // the page's next history read now (it polls otherwise)
     await until(() => api.calls.slice(posted).some(c => c.method === "GET" && c.path.startsWith(`/hub/v1/rooms/${R1}/messages`)));
@@ -145,6 +147,33 @@ describe("Hub chat attachments (D2)", () => {
     await settle(50);
     const after = [...pg.root.querySelectorAll(".thread .msg")].filter((m: any) => m.querySelector(`img[src*="${url}/inline"]`));
     expect(after).toHaveLength(1);                                       // the history row replaced it: one image message
+    expect(pg.root.querySelector(".thread")!.textContent).toContain("Week 4 is the highest.");   // and it is the history row
+  });
+
+  it("M-4144 (Prism, #4811): history that brings the question back before the POST's answer leaves one image, not two", async () => {
+    const url = `/hub/v1/rooms/${R1}/files/${FILE}`, entries: unknown[] = [];
+    const ack = held<[number, unknown]>();
+    const api = hubApi(["attachments-v1", "quota-band-v1"], undefined, entries, { ask: () => ack.p });
+    const pg = await openRoom();
+    await choose(pg, [new File([new Uint8Array([1, 2, 3])], "chart 1.png", { type: "image/png" })]);
+    await until(() => pg.root.querySelector(".hub-pending-files .file-chip[data-state=ready]"));
+    (pg.root.querySelector("#sendBtn") as any).click();
+    await until(() => asks(api.calls).length === 1);
+    expect(asks(api.calls)).toHaveLength(1);
+    // The Hub has the question; a history read brings it back while the POST's answer is still on its way.
+    entries.push({ messageId: "m1", sequence: 1, askedAt: 1, receipt: { stage: "queued", at: 1 }, question: "",
+      questionFiles: [{ id: FILE, name: "chart 1.png", size: 3, mime: "image/png", url }] });
+    const posted = api.calls.length;
+    fire(pg.document as any, "visibilitychange");
+    await until(() => pg.root.querySelector(`.thread .msg img[src*="${url}/inline"]`));
+    expect(api.calls.slice(posted).some(c => c.method === "GET" && c.path.startsWith(`/hub/v1/rooms/${R1}/messages`))).toBe(true);
+    const reads = api.calls.filter(c => c.method === "GET" && c.path.startsWith(`/hub/v1/rooms/${R1}/messages`)).length;
+    ack.release([200, { receipt: { messageId: "m1", contentDigest: "d", stage: "queued", sequence: 1, at: 1 } }]);
+    await until(() => !pg.root.querySelector(".hub-pending-files")); await settle(50);
+    // No read after the answer: the thread is what the send left it.
+    expect(api.calls.filter(c => c.method === "GET" && c.path.startsWith(`/hub/v1/rooms/${R1}/messages`)).length).toBe(reads);
+    const rows = [...pg.root.querySelectorAll(".thread .msg")].filter((m: any) => m.querySelector(`img[src*="${url}/inline"]`));
+    expect(rows).toHaveLength(1);
   });
 
   it("a refused file says why and is not listed; nothing is sent with it", async () => {

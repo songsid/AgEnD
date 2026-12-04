@@ -215,6 +215,14 @@ export function roomButtons(b, meId = "") {
 /** How many answers of one question show when they are folded, and from how many they fold (Lumen: all up to 5). */
 export const ANSWERS_SHOWN = 3, FOLD_FROM = 6;
 
+// M-4144: a quoted message of files alone (no words, or only spaces) reads [Photo] / [File] in the quote, never an empty
+// line: its words are cleared, so the thread draws the media label instead.
+const quoteWords = (quoted) => {
+  const text = quoted ? String(quoted.text || "") : "";
+  if (quoted && !text.trim() && Array.isArray(quoted.files) && quoted.files.length)
+    return { text: "", media: hubFileAttachment(quoted.files[0])?.kind === "photo" ? "photo" : "document" };
+  return { text: text.slice(0, 120) };
+};
 /**
  * Seam-1 messages (newest last) → the thread's messages. `ids`: a Map from a message id to its number in this thread
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
@@ -276,9 +284,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
-      ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", text: quoted ? String(quoted.text || "").slice(0, 120) : "",
-        // M-4144: a quoted message of files alone reads [Photo] / [File] in the quote, never an empty line.
-        ...(quoted && !String(quoted.text || "").trim() && Array.isArray(quoted.files) && quoted.files.length ? { media: hubFileAttachment(quoted.files[0])?.kind === "photo" ? "photo" : "document" } : {}) } } : {}),
+      ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", ...quoteWords(quoted) } } : {}),
       ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired"].includes(m.reasonCode)) ? { text: m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "access-ended")
       out.push({ boot: BOOT, id: num(`access-ended:${m.id}`), role: "status", sender: "", text: regrantText("ended"), bare: true, wrap: true });
