@@ -1040,7 +1040,8 @@ function HubRoomView({ room: given }) {
     const chosen = filesRef.current.filter((f) => f.state === "ready");
     if (chosen.length && !takesFiles) { setMsg(hf("held")); return; }
     setSending(true); setMsg(null);
-    const r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id) } : {});
+    // Prism (#4811): `shown` keeps the sent files on the question's own row until the history read brings it back.
+    const r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id), shown: chosen.map(({ id, name, size, mime, url }) => ({ id, name, size, mime, url })) } : {});
     setSending(false);
     if (!r.ok) { setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.

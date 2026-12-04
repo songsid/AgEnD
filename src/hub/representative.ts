@@ -29,7 +29,7 @@ import type { HubExecutionAttentionInput } from "../needs-you.js";
 
 /** M-4144: a question may be files alone; where only its words are shown (the owner's card, the reply reminder), say so. */
 const questionWords = (q: { text: string; attachments?: readonly unknown[] }) =>
-  q.text.trim() || (q.attachments?.length ? `[${q.attachments.length} file(s)]` : q.text);
+  q.text.trim() || (q.attachments?.length ? (q.attachments.length === 1 ? "[1 file]" : `[${q.attachments.length} files]`) : q.text);
 
 /** The S3 agent tuple (one copy, S3c's): routing, readiness and the store can never disagree. */
 export { HUB_AGENT_MODE as HUB_AGENT_PROVIDER, agentPolicyDigest, isAgentDescriptor as isAgentTuple } from "./member/agent-mode.js";

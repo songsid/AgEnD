@@ -715,7 +715,15 @@ describe("Hub representative files (attachments-v1, #3226 D)", () => {
     const pngPath = join(fs.inbox, `hub-${q.identity.messageId}-1.png`);
     expect(readFileSync(pngPath).equals(PNG)).toBe(true);
     expect(f.deliveries[0]!.text).toContain(`[📷 Image: ${pngPath}]`);
-    expect(f.deliveries[0]!.replyQuestionBeginning).toBe("[1 file(s)]");
+    expect(f.deliveries[0]!.replyQuestionBeginning).toBe("[1 file]");
+  });
+  it("M-4144: two files and no words read \"[2 files]\" in the reply reminder", async () => {
+    const fs = files(), png = ref("chart.png", PNG, "image/png"), txt = ref("notes.txt", TXT, "text/plain");
+    const f = fixture({ files: fs.service, features: ["attachments-v1"], hubFiles: new Map([[png.id, PNG], [txt.id, TXT]]) });
+    f.publish();
+    await f.admission.admit(f.question("", [png, txt]));
+    await vi.waitFor(() => expect(f.deliveries).toHaveLength(1));
+    expect(f.deliveries[0]!.replyQuestionBeginning).toBe("[2 files]");
   });
 
   it("stored names are opaque and bounded: two messages sharing an 8-character id prefix never collide; a 255-byte display name is fine; a retry rewrites its own file", async () => {

@@ -33,14 +33,14 @@ const R1 = "11111111-2222-4333-8444-555555555555", FILE = "aaaaaaaa-bbbb-4ccc-8d
 const SIGNED = { signedIn: true, displayName: "Alex", login: "alex", admin: false, csrf: "c".repeat(64), hub: { name: "Team Hub" } };
 type Reply = [number, unknown] | Promise<[number, unknown]>;
 function hubApi(features: string[], upload: (init: any) => Reply = () => [200, { file: { id: FILE, name: "chart 1.png", size: 3, mime: "image/png", url: `/hub/v1/rooms/${R1}/files/${FILE}` } }],
-  entries: unknown[] = [], { ask }: { ask?: () => Reply } = {}) {
+  entries: unknown[] = [], { ask, history }: { ask?: () => Reply; history?: () => Reply } = {}) {
   const calls: { method: string; path: string; body: any; headers: any }[] = [];
   const room = { id: R1, exposureId: "e1", grantId: "g1", state: "active", exposureName: "Sales numbers", ownerName: "Olivia", exposureState: "published", grantExpiresAt: 2_000_000_000_000, lastAt: 1, waiting: false, features };
   const routes: Record<string, (body: any, init: any) => Reply> = {
     "GET /hub/v1/session": () => [200, SIGNED],
     "GET /hub/v1/exposures": () => [200, { mine: [], askable: [] }],
     "GET /hub/v1/rooms": () => [200, { rooms: [room] }],
-    [`GET /hub/v1/rooms/${R1}/messages`]: () => [200, { entries, room }],
+    [`GET /hub/v1/rooms/${R1}/messages`]: () => (history ? history() : [200, { entries, room }]),
     [`POST /hub/v1/rooms/${R1}/messages`]: () => (ask ? ask() : [200, { receipt: { messageId: "m1", contentDigest: "d", stage: "queued", sequence: 0, at: 1 } }]),
     [`POST /hub/v1/rooms/${R1}/files`]: (_b, init) => upload(init),
   };
@@ -121,6 +121,30 @@ describe("Hub chat attachments (D2)", () => {
     await until(() => calls.some(c => c.method === "POST" && c.path.endsWith("/messages")));
     expect(calls.find(c => c.method === "POST" && c.path.endsWith("/messages"))!.body).toMatchObject({ text: "", files: [FILE] });
     await until(() => !pg.root.querySelector(".hub-pending-files"));
+  });
+  it("M-4144 (Prism, #4811): until the history read brings it back, the sent image shows on the question's own row, then once", async () => {
+    const url = `/hub/v1/rooms/${R1}/files/${FILE}`, entries: unknown[] = [];
+    let gate: ReturnType<typeof held<[number, unknown]>> | null = null;
+    const api = hubApi(["attachments-v1", "quota-band-v1"], undefined, entries, { history: () => (gate ? gate.p : [200, { entries, room: api.room }]) });
+    const pg = await openRoom();
+    await choose(pg, [new File([new Uint8Array([1, 2, 3])], "chart 1.png", { type: "image/png" })]);
+    await until(() => pg.root.querySelector(".hub-pending-files .file-chip[data-state=ready]"));
+    gate = held<[number, unknown]>();                                    // the next history reads wait
+    (pg.root.querySelector("#sendBtn") as any).click();
+    await until(() => asks(api.calls).length === 1 && !pg.root.querySelector(".hub-pending-files"));
+    await until(() => pg.root.querySelector(`.thread .msg img[src*="${url}/inline"]`));
+    const interim = [...pg.root.querySelectorAll(".thread .msg")].filter((m: any) => m.querySelector(`img[src*="${url}/inline"]`));
+    expect(interim).toHaveLength(1);                                     // the image, not an empty row
+    entries.push({ messageId: "m1", sequence: 1, askedAt: 1, receipt: { stage: "queued", at: 1 }, question: "",
+      questionFiles: [{ id: FILE, name: "chart 1.png", size: 3, mime: "image/png", url }] });
+    const posted = api.calls.findIndex(c => c.method === "POST" && c.path.endsWith("/messages"));
+    fire(pg.document as any, "visibilitychange");                         // the page's next history read now (it polls otherwise)
+    await until(() => api.calls.slice(posted).some(c => c.method === "GET" && c.path.startsWith(`/hub/v1/rooms/${R1}/messages`)));
+    expect(api.calls.slice(posted).some(c => c.method === "GET" && c.path.startsWith(`/hub/v1/rooms/${R1}/messages`))).toBe(true);   // a read is held
+    const g = gate as ReturnType<typeof held<[number, unknown]>>; gate = null; g.release([200, { entries, room: api.room }]);
+    await settle(50);
+    const after = [...pg.root.querySelectorAll(".thread .msg")].filter((m: any) => m.querySelector(`img[src*="${url}/inline"]`));
+    expect(after).toHaveLength(1);                                       // the history row replaced it: one image message
   });
 
   it("a refused file says why and is not listed; nothing is sent with it", async () => {

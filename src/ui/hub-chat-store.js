@@ -142,7 +142,7 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       const shown = st.entries.flatMap((e) => hubEntryToMessages(e, st.room, { me, reason, progress }));
       // A question just sent shows at once (the next read brings its entry and replaces it).
       const last = st.entries.length ? st.entries[st.entries.length - 1].sequence : 0;
-      const pend = st.pending.flatMap((p, i) => hubEntryToMessages({ messageId: p.messageId, sequence: last + 1 + i, askedAt: p.at, receipt: { stage: "queued", at: p.at }, question: p.text }, st.room, { me, reason, progress }));
+      const pend = st.pending.flatMap((p, i) => hubEntryToMessages({ messageId: p.messageId, sequence: last + 1 + i, askedAt: p.at, receipt: { stage: "queued", at: p.at }, question: p.text, ...(p.files ? { questionFiles: p.files } : {}) }, st.room, { me, reason, progress }));
       return [...shown, ...pend];
     },
     /** The question the agent is working on now (the oldest "consumed" one), with when it started; null when none. */
@@ -162,7 +162,8 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       try { r = await client.ask(st.room.id, newKey(), q, extras); } catch { r = { ok: false, code: "unreachable" }; }
       if (!r.ok && r.code === "sharing-paused" && st.live) { st.availabilityEpoch++; st.room = { ...st.room, exposureState: "paused" }; emit(); schedule(0); return r; }
       if (!r.ok) { if (r.code === "denied" && st.live) { st.accessDenied = true; st.accessEpoch++; emit(); } if (r.code === "revoked") { st.closed = true; emit(); } return r; }
-      st.pending.push({ messageId: r.receipt.messageId, text: q, at: r.receipt.at || Date.now() });
+      // Prism (#4811): the files go with the pending row (an image alone would otherwise show as an empty row).
+      st.pending.push({ messageId: r.receipt.messageId, text: q, at: r.receipt.at || Date.now(), ...(Array.isArray(extras.shown) && extras.shown.length ? { files: extras.shown } : {}) });
       emit();
       return r;
     },
