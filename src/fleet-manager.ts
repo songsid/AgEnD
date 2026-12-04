@@ -16331,9 +16331,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * Prism #3073: no estimate rather than a wrong one —
    * - a window is measured only where the ledger has its hours: kept (31 days) and scanned (`days.coverage`) for every
    *   instance of the account's backend, and every instance whose hours count for it; the quota history goes back 12 weeks;
-   * - a profile literally named "default", "unknown" or "unrecorded" (configured, on disk, or in the quota history) makes
-   *   those hours ambiguous: neither the host
-   *   account nor the named one is estimated (each would be credited the other's use, or lose its own);
+   * - a named profile with a ledger tag as its name ("default", "unknown" or "unrecorded") makes those hours ambiguous.
+   *   The "default" selector is the shared account; only evidence of an old named account on disk or in history makes
+   *   "default" ambiguous. With ambiguous hours, estimate neither account (each could be credited the other's use);
    * - only a metric the vendor marks per-model (`scope: "model"`) is filtered by model; another named weekly pool
    *   ("Luna Reserve (weekly)", Antigravity pools) is no model name and is not estimated.
    */
