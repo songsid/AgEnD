@@ -19,6 +19,9 @@ import { hubClient } from "./hub-client.js";
 import { navigate } from "/assets/app-nav.js";
 import { pasteText } from "./hub-people-paste.js";
 export const joinStepsV1 = true;
+// S-294: this copy takes `admitted` (no read before admission) and `groupScope`. A tab's older copy ignores both, so
+// hub-company-join.js mounts it only for the Hub administrator and gives anyone else its own card.
+export const joinAdmissionV1 = true;
 register("hubJoinSteps", {
   en: {
     step3: "Tell members how to join", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
@@ -77,10 +80,10 @@ export function EnrolmentCodeSlot({ features = [], client = hubClient(), enabled
   const offered = Array.isArray(features) && features.includes("enrolment-code-v1");
   const [Code, setCode] = useState(null);
   useEffect(() => {
-    let live = true;
-    if (offered) Promise.resolve().then(load).then(m => { if (live && m && m.enrolmentCodeV1 === true && typeof m.HubEnrolmentCode === "function") setCode(() => m.HubEnrolmentCode); }, () => {});
+    let live = true; setCode(null);
+    if (offered) Promise.resolve().then(load).then(m => { if (live && m && m.enrolmentCodeV1 === true && typeof m.HubEnrolmentCode === "function" && (groupScope === true || m.enrolmentScopeGateV1 === true)) setCode(() => m.HubEnrolmentCode); }, () => {});
     return () => { live = false; };
-  }, [offered]);
+  }, [offered, groupScope]);
   return html`<div id="hubEnrolmentCodeSlot">${offered && Code ? html`<${Code} client=${client} enabled=${enabled} host=${host} onChanged=${onChanged} groupScope=${groupScope} />` : null}</div>`;
 }
 /** Step 3: the one sentence colleagues need, its copy button (only once steps 1 and 2 are done), and the join-code slot. */

@@ -58,10 +58,12 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     expect(f.p.root.textContent).not.toContain("Manage joining");
     expect(f.p.root.querySelector(".hub-join-card .err")).toBeNull();
     expect(f.p.root.textContent).not.toContain("Could not refresh the Hub settings");
-    // Join codes are theirs: step 3's code list is read and its Create button is live (step 1 is on).
+    // Join codes are theirs: step 3's code list is read and its Create button is live (step 1 is on). The code module loads
+    // lazily, so wait for it (under a loaded machine it can land after the switch).
+    const create = () => [...f.p.root.querySelectorAll('li[data-step="3"] button')].find((b: any) => b.textContent === "Create join code") as any;
+    await until(() => create());
     expect(f.c.enrolmentCodes).toHaveBeenCalled();
-    const create = [...f.p.root.querySelectorAll('li[data-step="3"] button')].find((b: any) => b.textContent === "Create join code") as any;
-    expect(create?.disabled).toBe(false);
+    expect(create().disabled).toBe(false);
   });
   it("admin: step 2 is the allowed-list editor (its read is the administrator's)", async () => {
     const f = await mount("admin");
@@ -116,6 +118,17 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     await until(() => p.root.querySelector(".hub-join-card .err"));
     expect(p.root.querySelector(".hub-join-card .err").textContent).toContain("needs the Hub administrator or a role with “Manage joining”");
     expect(p.root.textContent).not.toContain("permission to connect this Fleet");
+  });
+});
+
+describe("the join-code slot beside an older hub-enrolment-code copy (no enrolmentScopeGateV1)", () => {
+  // The release HubEnrolmentCode ignores groupScope and always offers the AD-group scope: only the administrator gets it.
+  const older = { enrolmentCodeV1: true, HubEnrolmentCode: () => h("p", { "data-older-codes": "" }, "older") };
+  const fresh = { ...older, enrolmentScopeGateV1: true };
+  it.each([[false, false, false], [true, false, true], [false, true, true], [true, true, true]] as const)("groupScope=%s, scope-gated module=%s: mounted=%s", async (groupScope, gated, mounted) => {
+    const m = gated ? fresh : older, p = page(); pages.push(p); const steps: any = await import("/ui/js/hub-join-steps.js");
+    await p.mount(h(steps.EnrolmentCodeSlot, { features: ["enrolment-code-v1"], groupScope, load: async () => m })); await settle(20);
+    expect(!!p.root.querySelector("[data-older-codes]")).toBe(mounted);
   });
 });
 

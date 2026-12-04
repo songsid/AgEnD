@@ -7,6 +7,9 @@ import { he } from "./hub-enrolment-code-strings.js";
 import { jf } from "./hub-joincode-flow-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 export const enrolmentCodeV1 = true;
+// S-294: this copy takes `groupScope` (no AD-group scope unless true). A tab's older copy does not: a caller that must not
+// offer the group (a join.manage holder) mounts the slot only with this flag.
+export const enrolmentScopeGateV1 = true;
 const time = value => dateTimeText(value);
 const supported = client => client?.enrolmentCodeV1 === true && ["enrolmentCodes", "createEnrolmentCode", "revokeEnrolmentCode"].every(key => typeof client[key] === "function");
 const integer = (value, max) => Number.isSafeInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max;
