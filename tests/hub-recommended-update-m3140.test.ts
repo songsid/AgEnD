@@ -68,6 +68,7 @@ async function fleet(advice: typeof ADVICE | null = ADVICE) {
   fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
   fm.fleetConfig = { instances: { general: { working_directory: "/tmp", topic_id: 7 } }, defaults: {} };
   vi.spyOn(fm, "runningAgendVersion").mockReturnValue("2.3.5-beta.2");
+  fm.checkUpdateNow = async () => ({ ok: true });   // M-3964: Update now looks again first; here no check offers anything (never the real registry)
   let current = advice;
   fm.hubRecommendationRead = () => current;
   fm.initializeWebAuthTokens(); fm.startHealthServer(0);

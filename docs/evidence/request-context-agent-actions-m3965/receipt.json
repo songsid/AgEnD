@@ -1,0 +1,930 @@
+{
+  "sourceHead": "183b1b17a0851edeb8a7615f5630f8db239d1d8a",
+  "scope": "Real server status (four held agents: replying, paused, stopped unexpectedly, unconfirmed end; and a stopped ClassicBot room) rendered by the real web UI; lifecycle and changes refused, confirms dismissed or withdrawn.",
+  "checks": [
+    {
+      "label": "the real server offers each held agent its way out",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Wake Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Stop Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Start Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Stop Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Restart Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: Restart Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: locked shows no list and no buttons",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 喚醒 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 停止 Ember",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 啟動 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 停止 Flint",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 重新啟動 Harbor",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: 重新啟動 Cove Room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no Start, Stop or Wake for the room",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: the room's line",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no button for Drift; its own line says to wait for the connected computer",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no button for the agent that is replying",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: the buttons show the verb only (user 12/2)",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: nothing runs past the card or window",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: restart-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: stop-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: room-confirm says what it ends",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: withdrawn closes the confirm and says why",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: the reason is shown whole (not cut off)",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: a dismissed confirm calls nothing",
+      "ok": true
+    },
+    {
+      "label": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "label": "No lifecycle or change port called",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "file": "desk-light-en-locked.png",
+      "sha256": "7665d99e4f047173ebb328acf00f9722b1ad48889bf25e41e3820c0ab029594d"
+    },
+    {
+      "file": "desk-light-en-settings.png",
+      "sha256": "e1b7bb9f36b288b40c685627d469edaab4e3318d0a0052ee45533e32853cbac1"
+    },
+    {
+      "file": "desk-light-en-restart-confirm.png",
+      "sha256": "9d6ae817ab6dae54796c78a2a469f49cf9f5e1e3bd604df4560b84dfa151e074"
+    },
+    {
+      "file": "desk-light-en-stop-confirm.png",
+      "sha256": "7aa008c6087d07f37421d0392d65c28a786ee63143e86af64f561cd4d0bb909e"
+    },
+    {
+      "file": "desk-light-en-room-confirm.png",
+      "sha256": "1687c8aad131857dc855dddd967b3de859aafcbe3d1ca596b934c5c65c55f090"
+    },
+    {
+      "file": "desk-light-en-withdrawn.png",
+      "sha256": "f8c34b996dff414e83e2eebdce4fbddf8aa2b6eb4df692969f2456b54d86f6f7"
+    },
+    {
+      "file": "desk-light-zh-TW-locked.png",
+      "sha256": "c58e45b77351c2f7d57363fdfcb7e857e34a9e0da8a1a5953ae43d03b441a1d7"
+    },
+    {
+      "file": "desk-light-zh-TW-settings.png",
+      "sha256": "4d7679519bdb284e92e84e2579cd92c176316ff909003f58a1112d1c1f115544"
+    },
+    {
+      "file": "desk-light-zh-TW-restart-confirm.png",
+      "sha256": "7c8b58ae858d3d4e2383e3120eed9853555a64ba32fcd3100ca53ce9a3a839f8"
+    },
+    {
+      "file": "desk-light-zh-TW-stop-confirm.png",
+      "sha256": "a5b1cb8d375db7bd5fc8c7042e92e14033ab48f76e81b79b7ee097170aaea70c"
+    },
+    {
+      "file": "desk-light-zh-TW-room-confirm.png",
+      "sha256": "9a6848b23097c22ad80d5c9f92b96608a82a00adfe2f0b91c6b4b7d64b9a9789"
+    },
+    {
+      "file": "desk-light-zh-TW-withdrawn.png",
+      "sha256": "780a80d3984c3b47f5b758b951d1daf2719ba995fb3262f0d7c5732ce4340cba"
+    },
+    {
+      "file": "desk-dark-en-locked.png",
+      "sha256": "67b90c0c9b54a93430a3fd5816b09514c45cc9df7e84a70f2fd11ada8bdd998f"
+    },
+    {
+      "file": "desk-dark-en-settings.png",
+      "sha256": "bc0910e69218c22f64fee55de71d442ffa4a4afc1771531b62039664ba11dbd4"
+    },
+    {
+      "file": "desk-dark-en-restart-confirm.png",
+      "sha256": "6785ccca9a05f2da9ab89fda9e62058e4ae7aea52cb2dedf5e54793e7f5d4c67"
+    },
+    {
+      "file": "desk-dark-en-stop-confirm.png",
+      "sha256": "1f809357546773eaaf015329b9af78de501048a0a7982fae037cbd71c8b5a70b"
+    },
+    {
+      "file": "desk-dark-en-room-confirm.png",
+      "sha256": "aad74ac39fd8e3506897c2d382c32d4ff1d99512879050c5652642cfd44137cf"
+    },
+    {
+      "file": "desk-dark-en-withdrawn.png",
+      "sha256": "14a072fd2e03229d90345ae7014e49b0a0cb6616422694d04c71fb46358800aa"
+    },
+    {
+      "file": "desk-dark-zh-TW-locked.png",
+      "sha256": "c5c6f987c7bdb5279a1f2c85620124bd46df7e87cc03b0d81f6b9922c3e5abf0"
+    },
+    {
+      "file": "desk-dark-zh-TW-settings.png",
+      "sha256": "9bc5295b71c10045f6e7322be9531124e70ceeaaf312647b8cea43c2476e3720"
+    },
+    {
+      "file": "desk-dark-zh-TW-restart-confirm.png",
+      "sha256": "a5b8c391badca180659f2f477b7ff5274bad625264b61a55573114b0a3c57189"
+    },
+    {
+      "file": "desk-dark-zh-TW-stop-confirm.png",
+      "sha256": "3d1041f148dedd553a2384dab403abe34d22ad0da45033f8a60fea949b3ce2bd"
+    },
+    {
+      "file": "desk-dark-zh-TW-room-confirm.png",
+      "sha256": "8e93d1d9d7fa8d37a3042653a54d06aa6e0b5a34963ea05cafc2887afda35c7d"
+    },
+    {
+      "file": "desk-dark-zh-TW-withdrawn.png",
+      "sha256": "87712faca62e924827024547abd477028c39039092624664ca5a62cc8becc74e"
+    },
+    {
+      "file": "phone-light-en-locked.png",
+      "sha256": "6f4b4b706b06a255a89f33a447799759a7f816f15cd859a60af842e848540670"
+    },
+    {
+      "file": "phone-light-en-settings.png",
+      "sha256": "aedfdbb7d04c5c9ff05791851b0216b4e0ab2eb52231eeaf98d7220822b24e4d"
+    },
+    {
+      "file": "phone-light-en-restart-confirm.png",
+      "sha256": "7f901be71dccd6c2c83e597511b96581ed8a138b9fba2a0c0e3d1d2402e9303f"
+    },
+    {
+      "file": "phone-light-en-stop-confirm.png",
+      "sha256": "798c4c2ad520004f740e9d3938e9680d2fff44946e0c90695a170ba73ade9b85"
+    },
+    {
+      "file": "phone-light-en-room-confirm.png",
+      "sha256": "50806c30450a0b5018844ae1d1540a1732e29d49a65aa20213d1d684f5556138"
+    },
+    {
+      "file": "phone-light-en-withdrawn.png",
+      "sha256": "f6f162f872aad4fac59aef71e4b54080d06e3f49d55fdde0fbfb44db33bf39f4"
+    },
+    {
+      "file": "phone-light-zh-TW-locked.png",
+      "sha256": "234e198594e087221834c782c7d687a60ea491f760385f9ea4ce4812ad115931"
+    },
+    {
+      "file": "phone-light-zh-TW-settings.png",
+      "sha256": "10de9fc4b993187d272ea1d193d9fbae50129183e67aea6e63bbdc816117ca9d"
+    },
+    {
+      "file": "phone-light-zh-TW-restart-confirm.png",
+      "sha256": "c9ad863013c1a8b4dce230d3a692a080880081bd03471916951df32ec4e53244"
+    },
+    {
+      "file": "phone-light-zh-TW-stop-confirm.png",
+      "sha256": "578dbb05c2a92b49698fb72e1ec3f513d0af9324dd35dae8a45122e9f43c1415"
+    },
+    {
+      "file": "phone-light-zh-TW-room-confirm.png",
+      "sha256": "f017e1e5340318dec7ec7a6e585e171fcfb1086f9d8818aa644eb742219c73ea"
+    },
+    {
+      "file": "phone-light-zh-TW-withdrawn.png",
+      "sha256": "f11058e0c211ce393e5b424af605b69e98e5201f56a769ffe670826ae651de45"
+    },
+    {
+      "file": "phone-dark-en-locked.png",
+      "sha256": "22c427e334fd9eb97097e9303652ac05e3ed4b5249be5d22497ddb73396ae595"
+    },
+    {
+      "file": "phone-dark-en-settings.png",
+      "sha256": "d9f2cff0afb166348e604f4da5d778984e5ceaaa749f6e84588a426a7e8c78dc"
+    },
+    {
+      "file": "phone-dark-en-restart-confirm.png",
+      "sha256": "3d580729211e2bfd30795aaea738a31053bcdabb3d34c1fa7a115dd452f9e36c"
+    },
+    {
+      "file": "phone-dark-en-stop-confirm.png",
+      "sha256": "78fd7ff81a31d5c126e9218185a92602a31b7acefdcd2e95a424625b717ffb24"
+    },
+    {
+      "file": "phone-dark-en-room-confirm.png",
+      "sha256": "42da11a94c362fca5e6a523bf75e3578985fb7000556464e369768e841adb0dc"
+    },
+    {
+      "file": "phone-dark-en-withdrawn.png",
+      "sha256": "fdf98789c41f684bfb3faec14afd0dc0ba6839fce2931b83f3686940b645070f"
+    },
+    {
+      "file": "phone-dark-zh-TW-locked.png",
+      "sha256": "90a1089d909b1f5e52ed5b5783733f7b76c26256db3bb3a4a8597566fc4101a6"
+    },
+    {
+      "file": "phone-dark-zh-TW-settings.png",
+      "sha256": "04378c20e005b06c1fc104c916e9cf8f2cb67e15946fc348a9073226fb8351c0"
+    },
+    {
+      "file": "phone-dark-zh-TW-restart-confirm.png",
+      "sha256": "90d0a8654267fd11a22e2c4163d7589b978e972595f991a94a5f2c1a048ee4a9"
+    },
+    {
+      "file": "phone-dark-zh-TW-stop-confirm.png",
+      "sha256": "a6090a5ecce8666bf6f0a383095fe56acfac49e0c7553cfe0c9b5074fdb80499"
+    },
+    {
+      "file": "phone-dark-zh-TW-room-confirm.png",
+      "sha256": "0d159e0531dbdfc7c3234d45b1978cb9f585821b1b8da1efc7e6715aca6f30f8"
+    },
+    {
+      "file": "phone-dark-zh-TW-withdrawn.png",
+      "sha256": "4bcd319328d374a4f6938e816744016542e5dbd5dd02d61d4b45eb6cdc7f192d"
+    }
+  ],
+  "sourceClean": true,
+  "sourceFiles": [
+    {
+      "file": "src/ui/request-context-control.js",
+      "sha256": "287d4e1cc9ed1a7effd661e03d86f500992e8817e2705c5d62018a9bc4346033"
+    },
+    {
+      "file": "src/ui/shared/app.css",
+      "sha256": "8b77898708d063cc63708e8d1676e35273ce550fe1a349ebd326dddb60968719"
+    },
+    {
+      "file": "src/fleet-manager.ts",
+      "sha256": "46afeaaa9c5131641d96649c71e65f216397c4f94564379c6313d04d92f9496f"
+    },
+    {
+      "file": "src/daemon.ts",
+      "sha256": "1c4541e2447eefc162508f9e00a66e58a5247dae5599e5abb75bdb809162838a"
+    },
+    {
+      "file": "src/request-context-control-api.ts",
+      "sha256": "a3cac5d8f03c9e60a030f6588bf078123fe7be2d069169001c612eef4ed3a795"
+    }
+  ],
+  "view": {
+    "phase": "blocked",
+    "canChange": true,
+    "busy": [
+      {
+        "id": "atlas",
+        "reasons": [
+          "turn"
+        ],
+        "actions": []
+      },
+      {
+        "id": "ember",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": [
+          "wake",
+          "stop"
+        ]
+      },
+      {
+        "id": "flint",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": [
+          "start",
+          "stop"
+        ]
+      },
+      {
+        "id": "harbor",
+        "reasons": [
+          "unconfirmed-end"
+        ],
+        "actions": [
+          "restart"
+        ]
+      },
+      {
+        "id": "cove",
+        "reasons": [
+          "not-running"
+        ],
+        "actions": [
+          "restart"
+        ]
+      },
+      {
+        "id": "drift",
+        "reasons": [
+          "not-running",
+          "connected-computer"
+        ],
+        "actions": []
+      }
+    ]
+  }
+}

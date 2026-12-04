@@ -19,6 +19,8 @@ export interface RoleAdminControl {
   presentation(ctx:HubRequestContext):Promise<{admin:boolean;management:readonly string[]}>;
   read(ctx:HubRequestContext):Promise<RoleAdminView>;
   search(ctx:HubRequestContext,input:unknown):Promise<readonly RoleDirectoryCandidate[]>;
+  /** M-3975: a pasted list of people (roles.assign). */
+  resolve(ctx:HubRequestContext,input:unknown):Promise<import("../people-resolve.js").HubResolved<RoleDirectoryCandidate>>;
   preview(ctx:HubRequestContext,input:unknown):Promise<RoleAdminPreviewResponse>;
   apply(ctx:HubRequestContext,input:unknown):Promise<RoleApplyResponse>;
   previewRootSelf(ctx:HubRequestContext):Promise<RolePreviewResponse>;

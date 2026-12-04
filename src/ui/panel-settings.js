@@ -1,4 +1,5 @@
 import { HostMonitoringSettings } from "./settings-host-monitoring.js";
+import { RequestContextSettings } from "./request-context-control.js";
 import { SettingsBuildVersion } from "./settings-build-version.js";
 // #1408 step 3: the Settings panel (/settings[/<section>]) — agents, connections, ClassicBot rooms, general defaults,
 // the developer YAML. Behind the session gate (/ui/js/), loaded the first time it is opened.
@@ -43,6 +44,8 @@ import {
   hasOwn, impactOf, defaultsImpact, requestImpact, nonNegative, positive, replyGuardSupported, sameValue, shortName, STATUS_ORDER, toYaml,
   visibilityDefault, worstImpact,
 } from "./settings-model.js";
+import { stagedChangeCount } from "./settings-change-count.js";
+import "./settings-filter-strings.js";
 import {
   AgentDialog, BackendSelect, BotDialog, ChipList, ClassicDialog, DefaultMark, Feedback, Impact, InEffect, Inherited, Label,
   NewBotDialog, Override, Select, ask, impactText, inAgentDefaults, valueText,
@@ -227,7 +230,7 @@ export function SettingsPanel({ route, navKey }) {
     // Leaving with staged changes asks in the app's dialog; the navigation waits, and goes on (past the guard) on a yes.
     let asking = false;
     mount.hold(setLeaveGuard((to, path) => {
-      const n = stagedRef.current.size;
+      const n = stagedChangeCount(stagedRef.current);
       if (!n || (to && to.panel === "settings")) return true;
       if (!asking) {
         asking = true;
@@ -460,12 +463,12 @@ export function SettingsPanel({ route, navKey }) {
     : section === "accounts" ? accountsCard()
     : section === "agent-defaults" ? html`<${GeneralLocation} /><${YamlLock} staged=${staged}><${General} key=${formKey} ctx=${ctx} part="fleet" />${!SETTINGS_SECTIONS.includes("notifications") ? html`<${QuotaNoticeSettings} key=${`quota:${formKey}`} ctx=${ctx} />` : null}</${YamlLock}>`
     : section === "notifications" ? html`<${YamlLock} staged=${staged}><${HostMonitoringSettings} key=${`monitoring:${formKey}`} ctx=${ctx} /><${QuotaNoticeSettings} key=${formKey} ctx=${ctx} /></${YamlLock}>`
-    : section === "chat" ? html`<${SettingsConnector} /><${YamlLock} staged=${staged}><${Bots} ctx=${ctx} search=${search} openDialog=${toDialog} /></${YamlLock}>
+    : section === "chat" ? html`<${SettingsConnector} /><${YamlLock} staged=${staged}><${Bots} ctx=${ctx} search=${search} clearSearch=${() => setSearch("")} openDialog=${toDialog} /></${YamlLock}>
         <${WebSection} key=${formKey} ctx=${ctx} staged=${staged} part="chat" />
-        <div id="classicbot" class="s-anchor s-classic-area"><section class="card s-chat-classic"><h2 class="s-ap-group">ClassicBot</h2><${Classic} ctx=${ctx} search=${search} openDialog=${toDialog} /></section>
+        <div id="classicbot" class="s-anchor s-classic-area"><section class="card s-chat-classic"><h2 class="s-ap-group">ClassicBot</h2><${Classic} ctx=${ctx} search=${search} clearSearch=${() => setSearch("")} openDialog=${toDialog} /></section>
           <details class="s-ui-disclosure s-classic-defaults"><summary>${layoutText("classicDefaults")}</summary><div class="s-disclosure-body"><${General} key=${formKey} ctx=${ctx} part="classic" /></div></details></div>`
     : section === "web-dashboard" ? html`<${WebSection} key=${formKey} ctx=${ctx} staged=${staged} part="dashboard" /><${AppearanceSection} ...${you} part="dashboard" />`
-    : section === "access" ? html`<${WebSection} key=${formKey} ctx=${ctx} staged=${staged} part="access" />`
+    : section === "access" ? html`<${RequestContextSettings} /><${WebSection} key=${formKey} ctx=${ctx} staged=${staged} part="access" />`
     // alpha.6 feedback (#2): the Hub cards have their own section (they were under Access & security, unfound by search).
     : section === "hub" ? html`<${HubSection} hubHost=${!!ctx.fleet.hub?.hubId} hubOrigin=${ctx.fleet.hub?.webOrigin} />`
     : html`<${UpdateSection} /><${AdvancedSettings} ctx=${ctx} staged=${staged} formKey=${formKey} draftEpoch=${draftEpoch} />`;
@@ -494,6 +497,8 @@ export function SettingsPanel({ route, navKey }) {
       if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", inline: "nearest" });
       const field = el.matches && el.matches("input, select, textarea, button") ? el : el.querySelector && el.querySelector("input, select, textarea, button");
       if (field && typeof field.focus === "function") field.focus({ preventScroll: true });
+      // M-4051: a setting not drawn yet (its prerequisite missing) is found by the note saying so; that note takes focus.
+      else if (!field && el.getAttribute && el.getAttribute("tabindex") === "-1" && typeof el.focus === "function") el.focus({ preventScroll: true });
       const row = (el.closest && el.closest(".field, label.check, .card")) || el;
       row.classList.add("s-flash");
       setTimeout(() => row.classList.remove("s-flash"), 2000);
@@ -556,8 +561,8 @@ export function SettingsPanel({ route, navKey }) {
         aria-current=${k === section ? "page" : undefined}><${Icon} name=${ICONS[k]} size=${16} /><span>${tn(`sec_${k}`)}</span></a>`)}</div>`)}</div></nav>
     <div data-trust="panel-content" class="panel-body"><div class="col" data-settings-section=${section}>
       ${section !== "runtimes" ? html`<${SettingsPageHead} section=${section}>${section === "agents" && ctx ? html`<button type="button" id="newAgentBtn" class="btn btn-primary" disabled=${yamlStaged(staged)} onClick=${() => toDialog({ kind: "create" })}><${Icon} name="plus" size=${16} />${tn("newAgent")}</button>` : null}</${SettingsPageHead}>` : null}
-      ${searchable ? html`<div class="s-toolbar"><label class="s-search"><${Icon} name="search" size=${14} /><span class="sr-only">${tn("searchAll")}</span>
-        <input type="search" value=${search} placeholder=${tn("searchAll")} onInput=${(e) => setSearch(e.target.value)} /></label></div>` : null}
+      ${searchable ? html`<div class="s-toolbar"><label class="s-search"><${Icon} name="search" size=${14} /><span class="sr-only">${tn(section === "agents" ? "searchAgents" : "searchChat")}</span>
+        <input type="search" value=${search} placeholder=${tn(section === "agents" ? "searchAgents" : "searchChat")} onInput=${(e) => setSearch(e.target.value)} /></label></div>` : null}
       ${op ? html`<${OperationCard} op=${op} schema=${data && data.schema} fleet=${data && data.fleet} classic=${data && data.classic} live=${data && data.live} />` : null}
       <${PendingChanges} inline=${true} />
       ${ctx && (section === "agents" || section === "chat") ? html`<${FirstRunCard} onConnect=${openWizard} />` : null}
@@ -952,14 +957,16 @@ function ConnectionRetry({ id, ctx }) {
   return html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${retry}>${tn("connRetryNow")}</button>`;
 }
 
-function Bots({ ctx, search, openDialog }) {
+function Bots({ ctx, search, clearSearch, openDialog }) {
   const all = channelsOf(ctx.fleet);
   const needle = search.trim().toLowerCase();
   const rows = all.map((ch, i) => ({ ch, i })).filter(({ ch }) => !needle || [ch.id, ch.type, ch.group_id, ch.bot_token_env].some((v) => String(v ?? "").toLowerCase().includes(needle)));
   const head = html`<div class="list-head s-list-toolbar"><span>${all.length === 1 ? tn("countBot") : tn("countBots", all.length)}</span>
     <button type="button" id="newBotBtn" class="btn btn-primary" onClick=${() => openDialog({ kind: "newBot" })}><${Icon} name="plus" size=${16} />${tn("newBot")}</button></div>`;
   return html`<section class="card s-chat-connections"><div class="s-chat-section-head"><h3>${layoutText("chatConnections")}</h3>${head}</div>
-    ${!rows.length ? html`<div class="s-chat-empty"><${Icon} name="plug" size=${22} /><p>${needle ? tn("noAgentMatch", search.trim()) : tn("noBots")}</p></div>` : html`<div class="s-list s-connections-list"><div class="s-list-columns s-connection-columns" aria-hidden="true"><span>${tn("uiConnectionColumnService")}</span><span>${tn("uiConnectionColumnInfo")}</span><span>${tn("uiListColumnActions")}</span></div>${rows.map(({ ch, i }) => {
+    ${!rows.length ? html`<div class="s-chat-empty"><${Icon} name="plug" size=${22} /><p>${needle ? tn("noConnectionMatch", search.trim()) : tn("noBots")}</p>${needle
+      ? html`<button type="button" class="btn btn-sm" onClick=${clearSearch}>${tn("clearFilter")}</button>`
+      : html`<button type="button" class="btn btn-sm" onClick=${() => openDialog({ kind: "newBot" })}><${Icon} name="plus" size=${14} />${tn("newBot")}</button>`}</div>` : html`<div class="s-list s-connections-list"><div class="s-list-columns s-connection-columns" aria-hidden="true"><span>${tn("uiConnectionColumnService")}</span><span>${tn("uiConnectionColumnInfo")}</span><span>${tn("uiListColumnActions")}</span></div>${rows.map(({ ch, i }) => {
       const users = (ch.access && ch.access.allowed_users) || [];
       const meta = ctx.connections.find((c, j) => channelId(c, j) === channelId(ch, i)) || {};
       const token = meta.token_present;
@@ -1050,14 +1057,14 @@ function ProviderKeys({ ctx }) {
   </section>`;
 }
 
-function Classic({ ctx, search, openDialog }) {
+function Classic({ ctx, search, clearSearch, openDialog }) {
   const rooms = Object.entries((ctx.classic && ctx.classic.channels) || {}).map(([key, ch]) => ({ key, ...ch }));
   if (!rooms.length) return html`<div class="s-chat-empty"><${Icon} name="room" size=${22} /><p>${tn("noClassic")}</p></div>`;
   const needle = search.trim().toLowerCase();
   const list = rooms.filter((c) => !needle || String(c.name || "").toLowerCase().includes(needle) || String(c.instanceName || "").toLowerCase().includes(needle))
     .sort((a, b) => ((STATUS_ORDER[ctx.classicRuntime(a.instanceName).status] ?? 9) - (STATUS_ORDER[ctx.classicRuntime(b.instanceName).status] ?? 9))
       || String(a.name || "").localeCompare(String(b.name || "")));
-  if (!list.length) return html`<div class="s-chat-empty"><${Icon} name="search" size=${22} /><p>${tn("noAgentMatch", search.trim())}</p></div>`;
+  if (!list.length) return html`<div class="s-chat-empty"><${Icon} name="search" size=${22} /><p>${tn("noRoomMatch", search.trim())}</p><button type="button" class="btn btn-sm" onClick=${clearSearch}>${tn("clearFilter")}</button></div>`;
   return html`<div class="list-head s-list-toolbar"><span>${rooms.length === 1 ? tn("countRoom") : tn("countRooms", rooms.length)}</span></div><div class="s-list s-classic-list"><div class="s-list-columns s-classic-columns" aria-hidden="true"><span>${tn("uiClassicColumnRoom")}</span><span>${tn("uiAgentColumnCli")}</span><span>${tn("uiListColumnState")}</span><span>${tn("uiListColumnActions")}</span></div>${list.map((c) => {
     const rt = ctx.classicRuntime(c.instanceName);
     const sum = effectiveSummary(ctx.live[c.instanceName] || {}, c, ctx.fleet.defaults || {}, (ctx.classic && ctx.classic.defaults) || {});
@@ -1103,9 +1110,15 @@ function taskBoardDefaults(d, f) {
     if (w[field] === false || hasOwn(tb, key)) out[key] = w[field]; else delete out[key];
   }
   if (w.wakeLeader !== saved.wakeLeader) { if (w.wakeLeader) out.leader = w.wakeLeader; else delete out.leader; }
+  // Telling the person of their main tasks: kept as saved unless changed (on is the default: off writes false, back on the key goes).
+  const news = f ? f.personNews : newsForm(d).personNews;
+  if (news !== newsForm(d).personNews) { if (news) delete out.person_news; else out.person_news = false; }
   // M-3668: the archive age is kept as saved unless changed (nothing saved stays absent: the form shows the default).
   const days = f ? f.archiveDays : archiveForm(d).archiveDays;
   if (Number(days) !== Number(archiveForm(d).archiveDays)) out.archive_after_days = Number(days);
+  // The person confirms the main tasks an agent opens: kept as saved unless changed (off is the default: the key goes).
+  const confirm = f ? f.confirmMain : confirmForm(d).confirmMain;
+  if (confirm !== confirmForm(d).confirmMain) { if (confirm) out.person_confirms_main = true; else delete out.person_confirms_main; }
   return out;
 }
 /**
@@ -1116,11 +1129,19 @@ function wakesForm(d) {
   const tb = d.task_board || {};
   return { wakeComment: tb.comment_wakes !== false, wakeProgress: tb.progress_wakes !== false, wakeLeader: typeof tb.leader === "string" ? tb.leader.trim() : "" };
 }
+/** `defaults.task_board.person_news` as the form holds it: on unless the file says false. */
+function newsForm(d) {
+  return { personNews: (d.task_board || {}).person_news !== false };
+}
 /** M-3668: `defaults.task_board.archive_after_days` as the form holds it (unset or not a whole number 0–3650: the default, 3). */
 const ARCHIVE_DAYS_DEFAULT = 3;
 function archiveForm(d) {
   const v = (d.task_board || {}).archive_after_days;
   return { archiveDays: String(Number.isInteger(v) && v >= 0 && v <= 3650 ? v : ARCHIVE_DAYS_DEFAULT) };
+}
+/** `defaults.task_board.person_confirms_main` as the form holds it: only an explicit true is on. */
+function confirmForm(d) {
+  return { confirmMain: (d.task_board || {}).person_confirms_main === true };
 }
 const daysInRange = (v) => { const n = Number(v); return String(v).trim() !== "" && Number.isInteger(n) && n >= 0 && n <= 3650 ? "" : "archiveRange"; };
 const minutesInRange = (v) => { const n = Number(v); return String(v).trim() !== "" && Number.isFinite(n) && n >= 1 && n <= 1440 ? "" : "livenessRange"; };
@@ -1140,8 +1161,12 @@ function generalForm(d, c, fleet = {}, schema = {}) {
     ...livenessForm(d),
     // Which task board news wakes an agent.
     ...wakesForm(d),
+    // Whether the person is told when a main task finishes by itself or waits for them.
+    ...newsForm(d),
     // M-3668: when a finished card leaves the board.
     ...archiveForm(d),
+    // Whether the person confirms the main tasks an agent opens.
+    ...confirmForm(d),
     // #2347 §10 review: unset startup concurrency is automatic (deriveSpawnConcurrency: 2–10 by free memory and cores),
     // not 10 — an empty field, and a save that leaves it unset (the defaults merge replaces `startup` whole).
     concurrency: startup.concurrency == null ? "" : String(startup.concurrency), stagger: String(startup.stagger_delay_ms ?? 500),
@@ -1263,6 +1288,8 @@ function General({ ctx, part = "all" }) {
     // Each wake switch nobody set is the built-in default (on; no leader).
     wakeComment: !hasOwn(d.task_board || {}, "comment_wakes"), wakeProgress: !hasOwn(d.task_board || {}, "progress_wakes"), wakeLeader: !hasOwn(d.task_board || {}, "leader"),
     archiveDays: !hasOwn(d.task_board || {}, "archive_after_days"),
+    personNews: !hasOwn(d.task_board || {}, "person_news"),
+    confirmMain: !hasOwn(d.task_board || {}, "person_confirms_main"),
   };
   const fromDefaults = (k, value, target) => ({ text: valueText(value, k), builtin: !hasOwn(d, k), from: inAgentDefaults(target) });
   const L = (text, field, id) => html`<${Label} text=${text} schema=${schema} field=${field} htmlFor=${id} />`;
@@ -1595,7 +1622,7 @@ function WebSection({ ctx, staged, part = "all" }) {
       </div>
       <p class="note">${tn("namedTunnelHint")} <a href="https://github.com/songsid/AgEnD/blob/main/docs/named-tunnel.md" target="_blank" rel="noopener noreferrer">${tn("namedTunnelSetup")}</a></p>
       ${String(f.hostname || "").trim() ? html`<${NamedLinkTest} hostname=${f.hostname} port=${f.originPort} protocol=${f.protocol} />` : null}
-      ${!named && !String(f.previewHost || "").trim() ? html`<p class="fixed-preview-needs lbar" id="publicPreviewNeedsFixed" role="note">${tn("previewNeedsFixedHost")}</p>` : null}
+      ${!named && !String(f.previewHost || "").trim() ? html`<p class="fixed-preview-needs lbar" id="publicPreviewNeedsFixed" role="note" tabindex="-1">${tn("previewNeedsFixedHost")}</p>` : null}
       ${named || String(f.previewHost || "").trim() ? html`<${FixedPreviewAddress} field=${html`<div class=${fc("field", "previewHost")}><label for="publicWebPreviewHostname">${tn("previewHostname")}<${Impact} schema=${schema} field="web.public_link.preview_hostname" /></label><input id="publicWebPreviewHostname" type="text" value=${f.previewHost} placeholder=${previewHostPlaceholder(f.hostname)} class=${errors.previewHost ? "invalid" : ""} onInput=${(e) => set("previewHost")(e.target.value)} /><${Feedback} error=${errors.previewHost} /></div>`}
         hostname=${String(f.previewHost || "").trim()} placeholder=${previewHostPlaceholder(f.hostname)} originPort=${f.originPort} saved=${bareHost(f.previewHost) !== "" && bareHost(f.previewHost) === bareHost(web.public_link && web.public_link.preview_hostname)} port=${previewPortOf(ctx.fleet)} />` : null}
       <div class="grid2">
@@ -1720,7 +1747,7 @@ export function PendingBar({ staged, busy, onApply, onDiscard, section }) {
   // #2382 review: a field to fix in another section is named, and the message goes there (its field focused).
   const elsewhere = changes.find((c) => c.invalid && c.section && c.section !== section);
   const problem = elsewhere || changes.find((c) => c.invalid && c.target);
-  const count = changes.reduce((n, c) => n + (Number.isInteger(c.count) && c.count > 0 ? c.count : 1), 0);
+  const count = stagedChangeCount(staged);
   return html`<div data-trust="panel-controls" class="s-pending" role="region" aria-label=${tn("pendingRegion")}>
     <strong>${tn("changesPending", count)}</strong>
     <span class="note">${costs.join(" · ")}</span>

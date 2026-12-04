@@ -83,10 +83,13 @@ it("accepts late frozen evidence after expiry, refuses altered outcomes and fore
   if (foreignFrame.type === "hello") throw Error("invalid fixture");
   await expect(w.r.http.receive(foreignFrame, foreign)).rejects.toMatchObject({ code: "denied" });
 });
-it.each([false, true])("restores the stopped list only on explicit Undo, preserving expiry and closing old history (coalesced=%s)", async coalesced => {
+it.each([[false, false], [true, false], [true, true]])(
+  "restores the stopped list only on explicit Undo, preserving expiry and membership mode (coalesced=%s, nested=%s)", async (coalesced, nested) => {
   const w = await world(); await w.snapshot([w.exposure(1)], 1);
   const granted = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "reader", days: 7 });
   expect(granted.status).toBe(200); const grant = granted.json.grant;
+  const group = "corp/" + randomUUID();
+  if (nested) w.r.db.prepare("UPDATE hub_grants SET subject_kind='group', subject=?, include_nested=1 WHERE id=?").run(group, grant.id);
   const report = await w.catalog("published"), { input, response } = await w.request([], [w.exposureId], report.revision); expect(response.status).toBe(200);
   const at = w.now();
   if (!coalesced) await w.snapshot([], 2);
@@ -98,6 +101,7 @@ it.each([false, true])("restores the stopped list only on explicit Undo, preserv
   await w.snapshot([w.exposure(3)], 3);
   const restored = w.r.db.prepare("SELECT * FROM hub_grants WHERE exposure_id=? AND state='active'").all(w.exposureId) as { id: string; exposure_revision: number; expires_at: number }[];
   expect(restored).toHaveLength(1); expect(restored[0]).toMatchObject({ exposure_revision: 3, expires_at: grant.expiresAt }); expect(restored[0].id).not.toBe(grant.id);
+  if (nested) expect(restored[0]).toMatchObject({ subject_kind: "group", subject: group, include_nested: 1 });
   expect(w.r.db.prepare("SELECT state FROM hub_grants WHERE id=?").get(grant.id)).toEqual({ state: "revoked" });
   await w.undo(undoId, input.idempotencyKey, [{ index: 0, ok: true, before: { id: w.exposureId, revision: 2, state: "withdrawn" }, after: { id: w.exposureId, revision: 3, state: "published" } }], at);
   await w.snapshot([w.exposure(3)], 3);

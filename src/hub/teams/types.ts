@@ -62,7 +62,8 @@ export interface HubTeams extends HubTeamReader {
   saveSettings(ctx: HubRequestContext, input: unknown): Promise<TeamCreationSettings>;
   candidates(db: Database.Database, prefix: string): readonly { readonly id: string; readonly name: string; readonly people: number }[];
   /** Directory feedback only; the selected people/group are re-proved by create/update. */
-  suggestions(ctx: HubRequestContext, input: unknown): Promise<readonly { readonly kind: "person" | "group"; readonly id: string; readonly name: string; readonly login?: string }[]>;
+  suggestions(ctx: HubRequestContext, input: unknown): Promise<readonly { readonly kind: "person" | "group"; readonly id: string; readonly name: string; readonly login?: string }[]
+    | import("../people-resolve.js").HubResolved<{ readonly kind: "person"; readonly id: string; readonly name: string; readonly login: string; readonly department?: string }>>;
   list(ctx: HubRequestContext): Promise<readonly HubTeamView[]>;
   get(ctx: HubRequestContext, id: string): Promise<HubTeamView>;
   create(ctx: HubRequestContext, input: unknown): Promise<HubTeamView>;

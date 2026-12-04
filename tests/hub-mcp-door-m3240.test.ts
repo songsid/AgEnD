@@ -42,6 +42,28 @@ async function world(enabled=true,attachments=false,realAudit=false) {
     const grant=await rig!.call(admin,"POST","/hub/v1/grants",{exposureId:e.id,exposureRevision:1,login:"member",days:7});expect(grant.status).toBe(200);return {e,link,grant:grant.json.grant};};
   return {admin,browser,outsider,member,other,roomId,settings,registered,pending,form,app,exposure,advance:(ms:number)=>{now+=ms;}};
 }
+it("lists and asks the signed-in owner's published agent without a grant", async () => {
+  const w = await world();
+  const link = rig!.link(randomUUID(), w.member);
+  const exposure: HubExposure = { id: randomUUID(), fleetId: link.fleetId, owner: w.member,
+    displayName: "Owner's helper", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
+  await rig!.http.receive(rig!.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
+  const owner = await w.app(["agents:ask"]), outsider = await w.app(["agents:ask"], w.outsider);
+  expect((await outsider.call("hub_agent_list")).data.agents).toEqual([]);
+  expect(await outsider.call("hub_ask", { agent: exposure.id, text: "Hello" })).toMatchObject({ok:false, code:"denied"});
+  const listed = (await owner.call("hub_agent_list")).data.agents;
+  expect(listed).toMatchObject([{ id: exposure.id, name: exposure.displayName }]);
+  expect(listed[0]).not.toHaveProperty("expiresAt");
+  expect(await owner.call("hub_ask", { agent: exposure.id, text: "Hello" })).toMatchObject({ok:true, status:"still-working"});
+  expect(rig!.db.prepare("SELECT grant_id FROM hub_rooms WHERE exposure_id=?").all(exposure.id)).toEqual([{grant_id:null}]);
+  expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_grants").get()).toEqual({n:0});
+  const grant = await rig!.call(w.browser, "POST", "/hub/v1/grants", {exposureId:exposure.id, exposureRevision:1, login:"member", days:7});
+  expect(grant.status).toBe(200);
+  expect((await owner.call("hub_agent_list")).data.agents).toMatchObject([{ id: exposure.id, expiresAt: grant.json.grant.expiresAt }]);
+  expect((await rig!.call(w.browser, "POST", `/hub/v1/exposures/${exposure.id}/freeze`, { revision: 1 })).status).toBe(200);
+  expect((await owner.call("hub_agent_list")).data.agents).toEqual([]);
+  expect(await owner.call("hub_ask", { agent: exposure.id, text: "Hello again" })).toMatchObject({ok:false, code:"denied"});
+});
 it("advertises direct Hub OAuth resource discovery without installing a local connector",async()=>{
   rig=await s3bRig();
   const response=await fetch(rig.base+"/.well-known/oauth-protected-resource/mcp");

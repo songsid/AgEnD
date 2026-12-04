@@ -72,10 +72,11 @@ describe("M-3526: shorter words, the same schemas", () => {
   });
   it("the default worker menu stays inside its budget (13.9k o200k before; about 9.9k after)", () => {
     expect(Buffer.byteLength(JSON.stringify(menu("worker")))).toBeLessThan(46_000);   // 43.4 KB now; 59.9 KB before
-    // 80.9 KB before; M-3693 adds 0.8 KB (contact_state and a propose_contact_change description General can use — Lumen's admin audit).
-    // M-3694 S-265 (propose_update, about 0.3 KB) raises it to 67,400 — the leader's call (11-27): trimming other
-    // teams' pinned tool texts to make room was rejected. #4555/#4556/#4559 fit under 67,000 by trimming their own tools.
-    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(67_400);
+    // 80.9 KB before; M-3693 adds 0.8 KB (contact_state and a propose_contact_change description General can use — Lumen's admin audit);
+    // the task comment threads add 0.2 KB (the task tool's edit_comment action and its reply_to / comment_id fields);
+    // M-3943 adds 0.1 KB (list_instances' credential_profile filter and its "default" hint).
+    // M-3694 S-265 (propose_update) fits under it: 67,209 bytes measured at the 2.3.5 merge-sync.
+    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(67_300);
   });
   it("the task tool tells an agent how to point at a card (#M-3, not a URL) in one sentence — what it costs: tests/task-card-ref-hint.test.ts", () => {
     const description = TOOLS.find(t => t.name === "task")!.description!;

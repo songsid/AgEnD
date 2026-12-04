@@ -1,0 +1,140 @@
+[
+  {
+    "chat_id": -1001234567890,
+    "text": "🆕 AgEnD 1.22.1 is ready.\nYour work continues; if the new version won't start, AgEnD tries to roll back to 1.22.0.",
+    "message_thread_id": 7,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "Update now",
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:now"
+          },
+          {
+            "text": "Update when idle",
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:when-idle"
+          },
+          {
+            "text": "Tonight",
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:tonight"
+          },
+          {
+            "text": "Not now",
+            "callback_data": "update-card:20046fba23f1b284ddaa6d6191bb7d7c:not-now"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "🆕 AgEnD 1.22.1 is ready.\nYour work continues; if the new version won't start, AgEnD tries to roll back to 1.22.0.",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "Update now",
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:now"
+          },
+          {
+            "text": "Update when idle",
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:when-idle"
+          },
+          {
+            "text": "Tonight",
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:tonight"
+          },
+          {
+            "text": "Not now",
+            "callback_data": "update-card:4e24a2406196327ef16f9458c9f07c03:not-now"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "Update AgEnD to 1.22.1 now?\n3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "Update now",
+            "callback_data": "update-now:68b1529642f9dad1f14235734e5f7ceb:go"
+          },
+          {
+            "text": "Cancel",
+            "callback_data": "update-now:68b1529642f9dad1f14235734e5f7ceb:keep"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "🆕 AgEnD 1.22.1 is ready.\nYour work continues; if the new version won't start, AgEnD tries to roll back to 1.22.0.",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "Update now",
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:now"
+          },
+          {
+            "text": "Update when idle",
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:when-idle"
+          },
+          {
+            "text": "Tonight",
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:tonight"
+          },
+          {
+            "text": "Not now",
+            "callback_data": "update-card:f916370e0dfebbbeece07c17b30d7b7e:not-now"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "Updating to 1.22.1 as soon as your agents are idle.\nWaiting for: Example helper, Sample writer and 1 more",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "Update now",
+            "callback_data": "update-card:1db83fbd079b9409a45e78547d762e7f:now"
+          },
+          {
+            "text": "Cancel",
+            "callback_data": "update-card:1db83fbd079b9409a45e78547d762e7f:cancel"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "chat_id": -1001234567890,
+    "text": "Update AgEnD to 1.22.1 now?\n3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.",
+    "message_thread_id": 42,
+    "reply_markup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "Update now",
+            "callback_data": "update-now:195d390ca9fb0865a584cc2eec3b0034:go"
+          },
+          {
+            "text": "Cancel",
+            "callback_data": "update-now:195d390ca9fb0865a584cc2eec3b0034:keep"
+          }
+        ]
+      ]
+    }
+  }
+]

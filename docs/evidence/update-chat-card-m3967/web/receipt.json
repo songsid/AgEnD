@@ -1,0 +1,277 @@
+{
+  "sourceHead": "01e53da5757ee324523ffc29800b36563850203f",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: the card's words and its buttons, Update now first (the user's ask)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: every button whole on screen",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 3: Cancel brings the card back; nothing started",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: the card's words and its buttons, Update now first (the user's ask)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: every button whole on screen",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 3: Cancel brings the card back; nothing started",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: the card's words and its buttons, Update now first (the user's ask)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: 44 px buttons",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: every button whole on screen",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 3: Cancel brings the card back; nothing started",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: /update opened the card in a dialog, after a fresh check",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: the card's words and its buttons, Update now first (the user's ask)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: the composer is empty (nothing sent to General)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: 44 px buttons",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: every button whole on screen",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: words and buttons share a left edge; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: waiting on the server; the dialog names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: words and buttons share a left edge past the spinner; buttons under the words",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: one dialog at a time (the card's stepped aside)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: Update now asks once in the chat card's words, naming the version and who works",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 3: Cancel brings the card back; nothing started",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "nothing was installed: no launch reached",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m3967-desk-light-en-1-card.png",
+      "sha256": "5f32939c66f3a4ee473049be8e83fbd296f62ffabe33ff7cbae03415255b02ee"
+    },
+    {
+      "path": "m3967-desk-light-en-2-waiting.png",
+      "sha256": "9a93169b39093c2dba7abaf5e40c8fdde758ce5f2734054d695bb3b5a29a66aa"
+    },
+    {
+      "path": "m3967-desk-light-en-3-update-now.png",
+      "sha256": "554f5d0a52495c6c373cf97eb9e4aa2709fe290cc55d0a34122cda98d637a45d"
+    },
+    {
+      "path": "m3967-desk-dark-zh-TW-1-card.png",
+      "sha256": "b044833827d83bfc7b5ee27125832344fc4d235a8c356c790008a7bec26b00ec"
+    },
+    {
+      "path": "m3967-desk-dark-zh-TW-2-waiting.png",
+      "sha256": "afcc7fe3cf62cd077f9236ad2245bc56ffb58937148ba0e3a23b592fc82e05c8"
+    },
+    {
+      "path": "m3967-desk-dark-zh-TW-3-update-now.png",
+      "sha256": "32c2b4336e4cd85b6b5097443c99ed16f5587a10d961186cc4fdf6b45f9091aa"
+    },
+    {
+      "path": "m3967-phone-light-en-1-card.png",
+      "sha256": "2b7a41552a0da9a7ff5a0dbe31c5ec24751c899bc9f32dab7281204b192150ae"
+    },
+    {
+      "path": "m3967-phone-light-en-2-waiting.png",
+      "sha256": "f91086ba4de2fe30717af5b0bc80d9dc0d70384c00177440dcffc95d4af7f68f"
+    },
+    {
+      "path": "m3967-phone-light-en-3-update-now.png",
+      "sha256": "25d824461d85ec96c9c83888d8f7d13901073f79aa19c1315875b16eff57330e"
+    },
+    {
+      "path": "m3967-phone-dark-zh-TW-1-card.png",
+      "sha256": "0afca37c214ce05971ea0922db41a9ec16cbe984c0cddf7341903dcf0c764c1f"
+    },
+    {
+      "path": "m3967-phone-dark-zh-TW-2-waiting.png",
+      "sha256": "0fa4b1609c754a5b73ee25759495a246b0b8f601d01464f45cc363ec3dfe5954"
+    },
+    {
+      "path": "m3967-phone-dark-zh-TW-3-update-now.png",
+      "sha256": "7655d3ea47d57b9b2c1d57cd344d9bdaee8276f0c82a4d142b669df6f3cc487e"
+    }
+  ],
+  "summary": "55/55"
+}

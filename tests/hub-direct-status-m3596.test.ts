@@ -45,6 +45,24 @@ const pending = (p: any, id: string) => p.messages.find((m: any) => m.id === `${
 const begin = (link: any, messageId: string) => r!.http.receive(r!.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "begin" }, link) as never, link) as any;
 
 describe("the 1:1 projection", () => {
+  it("projects only the bound question's policy status, clears it on release, and explains expiry", async () => {
+    const w = await world(), id = await ask(w.a, w.ra, "A policy question");
+    const progress = async (waiting: boolean, exposureId = w.e.id) => r!.http.receive(r!.frame("sharing-policy.wait",
+      {scope:"direct", exposureId, messageId:id, waiting}, w.link) as never, w.link);
+    const projected = async () => (await page(w.a, w.ra)).messages.find((m:any) => m.id === id);
+    (w.link.features as Set<string>).add("sharing-policy-wait-v1");
+    await progress(true, randomUUID());
+    expect((await projected()).reasonCode).toBeUndefined();
+    await progress(true);
+    expect(await projected()).toMatchObject({reasonCode:"sharing-policy-wait", text:"A policy question"});
+    expect(JSON.stringify(await page(w.b, w.rb))).not.toContain(id);
+    await progress(false);
+    expect((await projected()).reasonCode).toBeUndefined();
+    await progress(true);
+    w.advance(86_400_000);
+    w.a = await r!.signIn("alex");
+    expect(await projected()).toMatchObject({reasonCode:"sharing-policy-expired", stage:"not-answered"});
+  });
   it("an open question's answer row: queued with how many came first (a count, never whose); working once handed; the answer replaces it", async () => {
     const w = await world();
     const q1 = await ask(w.a, w.ra, "Alex asks first"); w.advance(1000);
