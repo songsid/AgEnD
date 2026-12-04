@@ -1518,11 +1518,16 @@ function HubAdmin({ admin }) {
     ${emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} />` : null}
     ${view === "email" ? html`<${ScrollToCard} selector="#hub-admin-email" />` : null}</div></div>`}`;
   if (current === "features") return html`${bar}<${HubAdminFeatures} session=${s} />`;
-  // Permissions: the roles page where roles are on (its allowed list at ?view=allowed-list), else the allowed list.
+  // Permissions (S-299): a Hub administrator sees "Who can do what" first; then the Roles and Allowed list sub-tabs where
+  // both are offered (?view=allowed-list or the older ?view=groups opens the allowed list), else the one page there is.
   if (current === "permissions") {
-    if (roles && canRole) return view === "allowed-list" && admin && groups ? html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true,directory,ownTitle:false}} />`
-      : html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
-    return html`${bar}<${LazyGroups} pick=${(m) => m.HubGroupPolicyPage} props=${{directory,ownTitle:false}} />`;
+    const roleTab = roles && canRole, listTab = admin && groups, onList = listTab && (!roleTab || view === "allowed-list" || view === "groups");
+    const summary = (part, props = {}) => html`<${LazyRoomPart} load=${() => import("./hub-permissions-summary.js")} name=${part} props=${props} />`;
+    const top = admin ? html`<div class="col hub-owner hub-admin-col hub-perm-top"><div class="s-section-layout">${summary("PermissionsSummary", { client: hubClient(), scope: s?.csrf ?? null,
+      features: { rooms: roomsLive(), apps: !!s?.features?.includes("mcp-apps-v1"), personal: !!s?.features?.includes("personal-agents-v1") } })}
+      ${roleTab && listTab ? summary("PermissionSubTabs", { current: onList ? "allowed-list" : "roles" }) : null}</div></div>` : null;
+    if (onList) return html`${bar}${top}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:roleTab,directory,ownTitle:false}} />`;
+    return html`${bar}${top}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
   }
   if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
   // Reached from a fleet's Settings link on a Hub (or a tab) without group permissions: say so instead of a silent admin page.

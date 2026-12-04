@@ -19,8 +19,12 @@ import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
 
 import { hr } from "./hub-read-strings.js";
 import { pasteText } from "./hub-people-paste.js";
+import { AdGroupsNote } from "./hub-ad-groups-note.js";
 
 export const CAPS = [["ask_agents", "capAsk"], ["publish_agents", "capPublish"], ["pair_fleet", "capPair"]];
+// S-299 (S-293 §9, leader Q1): every new entry starts with chat and connect, one Fleet each — what most people are added
+// for; the administrator sees the row before Save and can change both. Saved rows are never changed.
+export const NEW_ROW = Object.freeze(["ask_agents", "pair_fleet"]);
 const PREVIEW_DELAY_MS = 400;
 const READ_BUSY = "busy";
 // M-2724: the step that failed, when the Hub says which (an older Hub doesn't: the plain "didn't answer").
@@ -38,6 +42,15 @@ register("hubGroupDirectoryFix", {
     failServiceSignIn: "目錄拒絕了 Hub 的服務帳號。可能是密碼已變更，或帳號被鎖定或停用：請到「這個 Hub」分頁按「編輯 AD 連線」檢查。",
   },
 });
+// S-299 (leader): saving the first time turns the list on, which limits everyone, not only who the preview names. Said
+// once in the preview, only for never-on → on. When on, a person is allowed by a list entry or a current role assignment
+// with that permission (src/hub/roles/evaluate.ts), hence the role clause.
+register("hubGroupTurnOn", {
+  en: { everyone: "After you save, people who match no entry, and have no role that allows it, can no longer chat with agents, share agents or connect a Fleet." },
+  "zh-TW": { everyone: "儲存後，不符合任何項目、也沒有角色允許的人，將不能再和 Agent 聊天、分享 Agent 或連接 Fleet。" },
+});
+// S-299 (Prism): a saved change tells Permissions' "Who can do what" to read again (same tab, no reload).
+const permissionsChanged = () => { try { globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed")); } catch { /* no window */ } };
 const failureText = (key, directory) => directory && (key === "failCertificate" || key === "failServiceSignIn") ? t(`hubGroupDirectoryFix.${key}`) : hg(key);
 const RESOLVE_REASON = { "not-found": "notFound", "not-security-group": "notSecurity", invalid: "invalidDn", unsupported: "unsupported", unknown: "unknownGroup" };
 
@@ -116,15 +129,18 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
     if (r.ok && r.reason) { setAddError(r.reason === "unknown" && Object.hasOwn(FAILURE, r.failure ?? "") ? failureText(FAILURE[r.failure], directory) : hg(RESOLVE_REASON[r.reason] || "unknownGroup")); return; }
     const key = { realm: r.realm, objectId: r.objectId };
     if (groups.some((g) => subjectKind(g) === "group" && subjectId(g) === key.objectId)) { setAddError(hg("duplicate")); return; }
-    // A newly allowed group starts with chat only and one fleet (#3298 decision 2); more is the admin's explicit choice.
-    setGroups([...groups, { group: key, dn: r.dn, allow: ["ask_agents"], maxFleets: 1 }]); setDn("");
+    addRow({ group: key, dn: r.dn, allow: [...NEW_ROW], maxFleets: 1 }); setDn("");
   };
   const addPicked = async (kind, value) => {
     if (kind === "group") return add(null, value.dn);
-    const row = pickedPolicyRow(kind, value, ["ask_agents"]);
+    const row = pickedPolicyRow(kind, value, [...NEW_ROW]);
     if (groups.some(old => subjectKey(old) === subjectKey(row))) { setAddError(hg("duplicate")); return; }
-    setAddError(""); setGroups(old => [...old, row]);
+    setAddError(""); addRow(row);
   };
+  // S-299: a list that was never on starts limiting with its first entry (shown as "Turns on when you save" until Save);
+  // removing that entry again before Save leaves it off.
+  const addRow = (row) => { setGroups(old => [...old, row]); if (policy?.state === "never-enabled") setState("enabled"); };
+  const removeRow = (i) => { const rest = groups.filter((_, j) => j !== i); setGroups(rest); if (policy?.state === "never-enabled" && !rest.length) setState("never-enabled"); };
   const setCap = (i, cap, on) => setGroups(groups.map((g, j) => j !== i ? g : { ...g, allow: on ? [...g.allow, cap] : g.allow.filter((x) => x !== cap),
     // Connecting a fleet needs at least one slot.
     maxFleets: on && cap === "pair_fleet" && g.maxFleets === 0 ? 1 : g.maxFleets }));
@@ -140,7 +156,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
     const r = await c.saveGroupPolicy(draft, preview.previewDigest);
     if (!live.current) return;
     setSaving(false);
-    if (r.ok) { setMsg({ ok: true, text: hg("saved") }); await load(); return; }
+    if (r.ok) { setMsg({ ok: true, text: hg("saved") }); permissionsChanged(); await load(); return; }
     setMsg({ ok: false, text: hg(r.code === "conflict" ? "conflict" : r.code === "stale-preview" ? "previewStale" : r.code === "expired" ? "previewExpired" : "failed") });
     // A preview the server no longer holds is checked again (the person sees the fresh effect before saving).
     if (r.code === "stale-preview" || r.code === "expired") setAgain((n) => n + 1);
@@ -150,6 +166,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
     const r = await c.resumeGroupResource(row.resource, policy.revision, row.lifecycleRevision);      // the resource carries its own revision
     if (!live.current) return;
     setMsg(r.ok ? { ok: true, text: hg("resumed") } : { ok: false, text: hg(r.code === "conflict" ? "conflict" : "failed") });
+    if (r.ok) permissionsChanged();
     await load();
   };
   // Back to Administration first, as a sub-page's crumb (My shared agents → an agent draws it the same way), then the page's
@@ -180,14 +197,14 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
           ? html`<button type="button" class="btn btn-sm" onClick=${() => setState("suspended")}>${hg("turnOff")}</button>`
           : html`<button type="button" class="btn btn-sm" onClick=${() => setState("enabled")}>${hg("turnOn")}</button>`}</div>` : null}
       </section>
-      <section class="card hub-groups-list"><h3>${hg("groupsTitle")}</h3>
+      <section class="card hub-groups-list"><h3>${hg("groupsTitle")}</h3>${view.supported ? html`<${AdGroupsNote} />` : null}
         ${groups.length ? html`<div class="hub-rows">${groups.map((g, i) => html`<div key=${subjectKey(g)} class="s-row hub-row hub-group-row" data-group=${subjectKind(g) === "group" ? subjectId(g) : undefined} data-subject=${subjectKey(g)}>
           <span class="hub-row-text"><${PolicySubjectLabel} row=${g} teams=${teamSummaries} /></span>
           ${CAPS.map(([cap, word]) => html`<label key=${cap} class="hub-group-cap"><input type="checkbox" checked=${g.allow.includes(cap)} disabled=${!editable} onChange=${(e) => setCap(i, cap, e.target.checked)} /> ${hg(word)}</label>`)}
           ${subjectKind(g) === "group" && view.supported ? html`<${NestedMembershipCheckbox} checked=${g.includeNested} disabled=${!editable} onChange=${includeNested =>
             setGroups(rows => rows.map((row, j) => j === i ? { ...row, includeNested } : row))} />` : null}
           <label class="field hub-group-fleets" title=${hg("fleetsHint")}><span>${hg("fleets")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable || !g.allow.includes("pair_fleet")} onInput=${(e) => setFleets(i, e.target.value)} /></label>
-          ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => setGroups(groups.filter((_, j) => j !== i))}>${hg("remove")}</button>` : null}
+          ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => removeRow(i)}>${hg("remove")}</button>` : null}
         </div>`)}</div>` : html`<p class="note">${hg("noGroups")}</p>`}
         ${editable ? html`<${SubjectPicker} client=${c} disabled=${adding || saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked}
           already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}
@@ -204,7 +221,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
           : !preview.ok && preview.code !== "conflict" && (draft.groups.some(row => row.includeNested) || policy.groups.some(row => row.includeNested))
             ? html`<${NestedPreviewUnavailable} retry=${() => setAgain(n => n + 1)} />`
           : !preview.ok ? html`<p class="note" role="status">${preview.code === "unavailable" || preview.code === "not-found" ? hg("enableLater") : preview.code === "conflict" ? hg("conflict") : hg("failed")}</p>`
-          : html`${gatesEveryone ? html`<p class="err" role="alert" data-reason="no-groups">${hg("noGroupsOn")}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${hg("adminLosesChat")}</p>` : null}
+          : html`${state === "enabled" && policy.state === "never-enabled" ? html`<p class="note" data-reason="turns-on">${t("hubGroupTurnOn.everyone")}</p>` : null}${gatesEveryone ? html`<p class="err" role="alert" data-reason="no-groups">${hg("noGroupsOn")}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${hg("adminLosesChat")}</p>` : null}
             <${NestedMembershipImpact} value=${pv.nestedMembership} />
             ${pv.teamMembers !== undefined ? html`<p class="note">${subjectText("teamChecked", pv.teamMembers)}</p>` : null}
             ${list(pv.losingActions, hg("losingActions"))}${pv.held && pv.held.length ? html`<div class="hub-groups-impact hub-groups-held" data-held=${pv.held.length}><b>${hg("held", pv.held.length)}</b><p class="note">${hg("heldHint")}</p>
