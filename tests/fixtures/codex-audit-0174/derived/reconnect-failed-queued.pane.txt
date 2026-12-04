@@ -1,0 +1,17 @@
+› hello
+
+• ok
+
+  Worked for <1s • 21:26
+
+■ Automatic reconnect failed. Check the server and press Ctrl+R to retry. Your draft is still editable. Copy it
+  before quitting with Ctrl+C.
+
+• Queued follow-up inputs
+  ↳ x
+    shift+← edit last queued message
+
+› describe
+
+  GPT-5.6-Sol default · /tmp/project
+  ^r reconnect · ^c quit
