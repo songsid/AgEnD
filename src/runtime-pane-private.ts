@@ -53,7 +53,7 @@ export function protectRuntimeProfileDirectorySync(directory: string): void {
   if (before && (!before.isDirectory() || before.isSymbolicLink())) throw Error("Runtime profile privacy requires a real directory");
   try {
     execFileSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
-      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./runtime-pane-private.ps1", import.meta.url)), "-Directory", directory, "-RuntimeProfile",
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./runtime-pane-private.ps1", import.meta.url)), "-Directory", resolve(directory), "-RuntimeProfile",
     ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     throw Error(ancestorAclDiagnostic(error, directory) ?? "Runtime profile privacy could not be confirmed within the bounded check. Choose a new dedicated directory with --profile, or have the owner review the existing profile's size and Windows permissions before trying again. No existing ACL was changed.");
