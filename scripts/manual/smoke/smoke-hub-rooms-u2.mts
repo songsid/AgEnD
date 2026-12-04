@@ -88,7 +88,7 @@ try {
         settings: zh ? ["房間設定", "基本", "成員可以 @所有 Agent", "成員與 Agent", "audit-helper（周小明）· 已邀請，等擁有者同意", "old-audit（林小華）· 邀請已過期", "重新邀請", "封存房間"] : ["Room settings", "Invite again", "Archive room"],
         members: zh ? ["成員 · 3（線上 2）", "Agent · 12（線上 7）", "… 其餘 4 個", "房間助理", "誰看得到", "在這裡 @ 它"] : ["Members · 3 (online 2)", "Agents · 12 (online 7)", "@ it here"],
         invitations: zh ? ["邀請", "被 @ 時，它會讀到房間最近的訊息。", "陳主任 邀請你的 Agent「my-notes」加入房間「產品規劃」", "同意", "不要", "在這些房間裡", "退出這個房間"] : ["Invitations", "When @-ed, it reads the room's recent messages.", "Agree", "Leave this room"],
-        admin: zh ? ["誰可以開房間", "每個人都可以開一對一對話。", "所有房間", "這裡看不到任何房間的內容。", "每週主管會議", "已封存"] : ["Who can start rooms", "All rooms", "Archived"],
+        admin: zh ? ["誰可以開房間", "所有可以和 Agent 聊天的人，都能開始一對一聊天。", "所有房間", "這裡看不到任何房間的內容。", "每週主管會議", "已封存"] : ["Who can create rooms", "All rooms", "Archived"],
       };
       const missing = want[view]!.filter(w => !facts.text.toLowerCase().includes(w.toLowerCase()));   // headings may be drawn upper-case
       if (missing.length || errors.length || facts.scroll) fail.push(`${tag}-${view}: missing ${JSON.stringify(missing)} errors ${JSON.stringify(errors)} scroll ${facts.scroll}`);

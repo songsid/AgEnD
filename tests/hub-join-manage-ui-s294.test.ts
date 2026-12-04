@@ -78,8 +78,8 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     // In place of the editor's instructions (add, save): who sets it, and what counts instead. No editor, no other note.
     const step2 = f.p.root.querySelector('li[data-step="2"]');
     expect(step2.querySelector("small.note").textContent).toBe(lang === "en"
-      ? "The Hub administrator sets who may join. A live join code you make in step 3 counts for this step."
-      : "誰可以加入由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。");
+      ? "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step."
+      : "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。");
     expect(step2.textContent).not.toContain(lang === "en" ? "then save" : "然後儲存");
     expect(step2.querySelector('.note[role="status"]')).toBeNull();
   });
@@ -88,8 +88,8 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     await until(() => f.p.root.querySelector(".hub-join-card .err"));
     expect(f.calls.filter((x) => x.path === "/hub/v1/admin/company-join")).toEqual([]);
     expect(f.p.root.querySelector(".hub-join-card .err").textContent).toContain(lang === "en"
-      ? "Changing how members join needs the Hub administrator or a role with “Manage joining”."
-      : "變更成員加入方式需要 Hub 管理員，或有「管理加入方式」權限的角色。");
+      ? "Changing how members connect Fleets needs a Hub administrator or a role with “Manage joining”."
+      : "變更成員連接 Fleet 的方式需要 Hub 管理員，或有「管理加入方式」權限的角色。");
     expect(f.p.root.querySelector('li[data-step="1"] input[role="switch"]')).toBeNull();
     expect(f.c.groupPolicy).not.toHaveBeenCalled();
     expect(f.c.enrolmentCodes).not.toHaveBeenCalled();                         // nothing of the Hub's is read before admission
@@ -116,7 +116,7 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ ok: false, code: "denied" }) })));
     await p.mount(h(company.CompanyJoinAdminCard, { entry: true, groups: false })); await settle(30);
     await until(() => p.root.querySelector(".hub-join-card .err"));
-    expect(p.root.querySelector(".hub-join-card .err").textContent).toContain("needs the Hub administrator or a role with “Manage joining”");
+    expect(p.root.querySelector(".hub-join-card .err").textContent).toContain("needs a Hub administrator or a role with “Manage joining”");
     expect(p.root.textContent).not.toContain("permission to connect this Fleet");
   });
 });
@@ -148,7 +148,7 @@ describe("the join-code slot beside an older hub-enrolment-code copy (no enrolme
 });
 
 describe("the join-code refusal names who may", () => {
-  it.each([["en", "Managing join codes needs the Hub administrator or a role with “Manage joining”."], ["zh-TW", "管理加入碼需要 Hub 管理員，或有「管理加入方式」權限的角色。"]])("%s", (lang, text) => {
+  it.each([["en", "Managing join codes needs a Hub administrator or a role with “Manage joining”."], ["zh-TW", "管理加入碼需要 Hub 管理員，或有「管理加入方式」權限的角色。"]])("%s", (lang, text) => {
     words.setLang(lang);
     expect(enrol.he("denied")).toBe(text);
     words.setLang("en");

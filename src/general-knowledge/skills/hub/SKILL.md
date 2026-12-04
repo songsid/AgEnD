@@ -1,6 +1,6 @@
 ---
 name: hub
-description: How the AgEnD Hub works from the user's side (preview, off by default) — what a Hub is, setting one up, organization sign-in, the administrator's Let members join card and join codes, connecting a Fleet with the one Hub address box, held or queued connections, sharing agents and who may ask them, group permissions, limits and troubleshooting. Use it to answer "how do I … in the Hub".
+description: How the AgEnD Hub works from the user's side (preview, off by default) — what a Hub is, setting one up, organization sign-in, the administrator's Let members connect Fleets card and join codes, connecting a Fleet with the one Hub address box, held or queued connections, sharing agents and who may ask them, group permissions, limits and troubleshooting. Use it to answer "how do I … in the Hub".
 roles: [general, worker, classic]
 ---
 
@@ -24,7 +24,7 @@ For signing in to a person's *own* dashboard (`/web`, codes, the authenticator a
 | Fleet connection address (Fleet 連接位址), the address Fleets connect to, Fleets that move | [Changing the Fleet connection address](#changing-the-fleet-connection-address) |
 | the Hub's sign-in page, which account, wrong password | [Signing in to the Hub](#signing-in-to-the-hub) |
 | My AI apps, 我的 AI App, Claude Code or Codex without AgEnD, remote MCP consent | [Connecting your own AI app](#connecting-your-own-ai-app) |
-| Let members join, 讓成員加入, which groups, the sentence to send | [Letting members join](#letting-members-join) |
+| Let members connect Fleets, 讓成員連接 Fleet, which groups, the sentence to send | [Letting members join](#letting-members-join) |
 | join codes, 加入碼, create, end, used up, limits | [Join codes](#join-codes) |
 | Settings → Hub, Hub address, "address space code", Join code included | [Connecting a Fleet](#connecting-a-fleet) |
 | needs attention, Recover this connection, queue, timed out, cancel | [Held, refused and queued connections](#held-refused-and-queued-connections) |
@@ -96,7 +96,7 @@ this Hub**. Only that computer's own sign-in sees it, as with **Set up a Hub**.
   my own certificate** (paste the certificate and private key as PEM).
 - After the change everyone, the administrator too, signs in to the Hub's pages again, and the old address stops
   working. Connected Fleets stay connected. Tell members the new address: it's the one they type in Settings → Hub,
-  and **Tell members how to join** shows it.
+  and **Tell members how to connect** shows it.
 - Messages: "Another program on this computer is using that port." → another port under **Advanced**; "That address or
   port is the one Fleets connect to." → another port; "Another settings change is still in progress." → try again in a
   moment; "Saved, but the Hub doesn't answer at the new address yet…" → free that port, then
@@ -134,7 +134,7 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   again later." → the Hub cannot reach the organization directory; nothing the user typed is wrong.
 - When the page was opened from a Fleet that is connecting, the button reads **Sign in and connect Fleet**: that one
   press signs in and approves the connection.
-- **How long a sign-in lasts** is the administrator's choice (Administration → **Sign-in** / 登入時間). By default a
+- **How long a sign-in lasts** is the administrator's choice (Administration → **How long a sign-in lasts** / 登入多久有效). By default a
   sign-in ends 8 hours after signing in, or after 1 hour with no Hub page open. An open Hub page, even in a
   background tab, counts as using the Hub, so only closing every Hub page starts the idle clock. When it ends, the page
   asks the person to sign in again.
@@ -149,9 +149,10 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
   roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
   shown in results), so a surname alone works
-  (one Chinese character is enough; Latin text needs two). The Hub keeps a list of the people who can join: the direct
+  (one Chinese character is enough; Latin text needs two). The Hub keeps a search index, a snapshot of eligible people: the direct
   members of the AD groups the Hub allows, or, while it names no group and was never turned on, everyone in the
-  directory's user filter, plus people the Hub already lists. Only names, accounts, emails and departments are kept,
+  directory's user filter, plus people the Hub already lists. Only names, accounts, emails, departments and directory IDs
+  are kept,
   at most 20,000 people; a larger set fails the refresh and the card says so. It refreshes every night and when the
   allowed groups change; **Refresh now** (立即更新) runs one at once, and the card shows the last refresh and the
   count. Turning it off deletes the list, and search goes back to matching the start of a name or account in the
@@ -226,24 +227,24 @@ Limits are five posts per person per minute and thirty direct agent questions pe
 
 ## Letting members join
 
-For the Hub administrator. **Administration** opens with the **Let members join** card (讓成員加入); while no Fleet is
+For the Hub administrator. **Administration** opens with the **Let members connect Fleets** card (讓成員連接 Fleet); while no Fleet is
 connected, the same card is also on the administrator's welcome page. Three steps; steps 1 and 2 show **Done** from
 what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account** — turn on **Allow organization-account Fleet connections**.
-2. **Who can join** — choose an **AD group**, **Team**, or **Person** in the shared picker and add them. Search group/person names; choose an existing team. For
+2. **Who can connect a Fleet** — choose an **AD group**, **Team**, or **Person** in the shared picker and add them. Search group/person names; choose an existing team. For
    each row set **Each person up to** *N* **Fleets**, and whether its members may also **Chat with agents** and
    **Share agents**. The card shows what the change does before **Save**. A group the search does not find goes under
    **Add by distinguished name**. A live join code also completes this step.
    - Group search needs Active Directory over LDAPS. If the directory cannot list groups the card says so: check it
      with **Edit AD connection** on the Administration page, or use individual invitations or a join code.
-3. **Tell members how to join** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
+3. **Tell members how to connect** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
    AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account.") and **Copy these
    instructions**. Before that the button is off: "Finish steps 1 and 2 first." Join codes are created here too.
 
 Under the card: **Individual invitations** (see [Administration](#administration)) and **Link with key fingerprint
 (Advanced)**, a long link that also carries the Hub's identity, for a member who must check the fingerprint by
-hand. Step 2's **All group permissions** opens the full group editor, described under
+hand. Step 2's **Edit the allowed list** opens the full group editor, described under
 [Group permissions](#group-permissions).
 
 ## Join codes
@@ -254,7 +255,7 @@ Only the configured Hub administrator can manage them.
 **Create.** In step 3 of the card, **Create join code**:
 - **Valid until:** In 1 hour, End of today (the default), or In 7 days. A code cannot be extended.
 - **Maximum Fleets:** 1–200, 30 by default.
-- **Who can use it:** Anyone in the organization directory, or One organization group (search, or **Use the group's
+- **Who can use it:** Anyone in the organization directory, or One AD group (search, or **Use the group's
   distinguished name** → **Find group**).
 - Under **More**, **Fleets per person:** 1–8, 1 by default.
 
@@ -416,7 +417,7 @@ Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is 
 
 - From the Fleet row, **Allow someone to ask…** opens the Hub at the agent's page; or on the Hub: **My agents**
   → the agent → **Who may ask** → **Allow…**.
-- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning), **A team** when Teams is offered, and — for a Hub admin only — **An AD security group** (the same group-search control as Let members join). Anyone else picks people or teams; the Hub refuses a group from them. Group grants made earlier keep working, stay listed and can be revoked by their owner. Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
+- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning), **A team** when Teams is offered, and — for a Hub admin only — **An AD security group** (the same group-search control as Let members connect Fleets). Anyone else picks people or teams; the Hub refuses a group from them. Group grants made earlier keep working, stay listed and can be revoked by their owner. Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
 - An older tab or unsupported directory retains the dialog **Allow someone to ask** *agent*: **Their sign-in name**, by exact login, and **For** 1, 7, 30 or 90 days.
@@ -622,7 +623,7 @@ after an upgrade. Do not offer an assistant when the Hub has no enabled assistan
 ## Teams
 
 These controls appear only when the Hub offers Teams. The Hub administrator opens **Administration → Teams**
-(管理 → 團隊), between Let members join and Rooms. **Who can create teams** defaults to administrators only.
+(管理 → 團隊), between Let members connect Fleets and Rooms. **Who can create teams** defaults to **Hub administrators only**.
 Administrators may also select named organization members and AD groups; they retain their own creation permission.
 **New team** needs a name; the creator becomes its first lead. **Department (optional)** is a label, never an implicit roster.
 
@@ -651,9 +652,9 @@ Administrators may also select named organization members and AD groups; they re
 
 ## Group permissions
 
-Optional, for the Hub administrator; needs Active Directory over LDAPS (port 636). Step 2 of **Let members join**
+Optional, for the Hub administrator; needs Active Directory over LDAPS (port 636). Step 2 of **Let members connect Fleets**
 covers the everyday case. The full editor (turn off, **Paused**, **People excluded**) is a separate page: on
-**Administration**, step 2 of **Let members join** has **All group permissions** (所有群組權限), which opens it;
+**Administration**, step 2 of **Let members connect Fleets** has **Edit the allowed list** (編輯允許清單), which opens it;
 from the dashboard of the Fleet that hosts the Hub, **Settings → Hub**, card **Group permissions** → **Open on the Hub**;
 or, signed in as the administrator, the address `https://<hub address>/ui/hub/admin?view=groups`. Until group permissions
 are turned on, the Hub behaves as before: everyone who signs in can chat, and connecting needs the administrator's
@@ -773,7 +774,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
   listed there too and need **Acknowledge**.
 - **This Hub** shows the Hub's name (**Hub name**, up to 64 characters) and what identifies it; **Edit AD connection**
   opens the directory settings.
-- **Sign-in** (登入時間) sets how long a sign-in lasts.
+- **How long a sign-in lasts** (登入多久有效) sets it.
   - **Sign people out after** (登入多久後要重新登入): from 1 hour to 7 days, default 8 hours.
   - **Or after this long without using the Hub** (或多久沒使用 Hub 就登出): from 15 minutes to 24 hours, default 1 hour.
     It can't be longer than the first.
@@ -789,7 +790,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Tabs** (M-3162): Administration opens on **Overview** (總覽) where the Hub serves it. The tabs are **Overview**,
   **Manage** (管理項目, everything above on one page), **Teams**, **Groups** and **This Hub** (這個 Hub); a tab whose
   feature is off isn't shown. Overview has **Today** / **7 days**, refreshes every minute, and its line under the
-  range says it shows counts only. On a Hub nobody has joined yet it shows **Let members join** instead of numbers.
+  range says it shows counts only. On a Hub nobody has signed in to yet it shows **Let members connect Fleets** instead of numbers.
   **See Connected Fleets** opens Manage at that card.
 
 ## Fleet versions

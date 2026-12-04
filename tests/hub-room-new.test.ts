@@ -193,7 +193,7 @@ describe("Hub New room dialog (section 6)", () => {
     expect(member.client.hubAdmin()).toBe(false);
     await member.pg.mount(h(dlg.NewRoomDialog, { client: member.client, assistant: false })); await settle(10);
     const input = member.pg.root.querySelector("#hubRoomPeople");
-    expect(input.getAttribute("placeholder")).toBe(lang === "en" ? "Add people or teams: type a name to search" : "加入人或團隊：輸入名稱搜尋");
+    expect(input.getAttribute("placeholder")).toBe(lang === "en" ? "Add people or teams: type a name to search" : "新增人員或團隊：輸入名稱搜尋");
     await search(member.pg, "hubRoomPeople", "研");
     expect(member.calls.filter(c => c.path.startsWith("/hub/v1/rooms/candidates")).map(c => new URL(c.path, "http://x").searchParams.get("kind")).sort()).toEqual(["person", "team"]);
     expect(results(member.pg, "hubRoomPeople").join("|")).not.toMatch(/研發一部|研發二部/);   // the fixture's AD groups

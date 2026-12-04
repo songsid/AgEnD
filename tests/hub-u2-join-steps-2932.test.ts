@@ -150,6 +150,15 @@ describe("step 2: who can join", () => {
     const i = d.querySelector("input"); i.value = owners.dn; fire(i, "input"); await settle(4); fire(d.querySelector("form"), "submit"); await settle(10);
     expect(c.resolveGroup).toHaveBeenCalledWith(owners.dn); expect(p.root.querySelector(`li[data-group="${owners.objectId}"]`)).toBeTruthy();
   });
+  it.each([
+    ["offered", ["directory-editor-v1"], true, /Edit AD connection.*individual invitations/],
+    ["not on this Hub", [], true, /^(?!.*Edit AD connection).*individual invitations/],
+    ["not in this tab", ["directory-editor-v1"], false, /^(?!.*Edit AD connection).*individual invitations/],
+  ])("S-296: a directory that cannot list groups names This Hub → Edit AD connection only where the editor is %s", async (_why, features, tab, want) => {
+    const c = { ...client({ supported: false }), ...(tab ? { directoryEditorV1: true } : {}) };
+    const p = await mount(js.JoinStep2, { client: c, features }); await settle(10);
+    expect(p.root.querySelector("p.note[role=status]").textContent).toMatch(want);
+  });
   it("A-L11: step 2 is done only from saved state — on with a connecting group, or a live join code; off (suspended) un-ticks it", () => {
     const joining = [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }];
     expect(js.step2Done(policy({ state: "enabled", groups: joining }), null)).toBe(true);
@@ -158,6 +167,25 @@ describe("step 2: who can join", () => {
     expect(js.step2Done(policy({ state: "enabled", groups: [{ ...joining[0], allow: ["ask_agents"] }] }), null)).toBe(false);
     expect(js.step2Done(null, [{ state: "expired" }])).toBe(false);
     expect(js.step2Done(null, [{ state: "live" }])).toBe(true);
+  });
+  it.each([
+    ["en", "Done because a join code is live: anyone it covers can connect.", "No group, team or person yet."],
+    ["zh-TW", "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", "還沒有群組、團隊或人員。"],
+  ])("S-296 (Prism #4819 P3): an empty list with a live AD-group join code — the reason stands where the empty line was (%s)", async (lang, reason, empty) => {
+    const c = client({ codes: [{ id: "c1", state: "live", scope: { kind: "group", dn: owners.dn }, perPersonFleets: 1 }] });
+    const p = await mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" }, lang);
+    await settle(10);
+    expect(p.root.querySelector("li[data-step='2'] .tag.ok")).toBeTruthy();
+    const said = [...p.root.querySelectorAll("[data-step2-by-code]")].map((n: any) => n.textContent);
+    expect(said).toEqual([reason]);
+    expect(p.root.querySelector("li[data-step='2']").textContent).not.toContain(empty);
+  });
+  it("S-296: with no live code the empty list still says so, and no reason is shown", async () => {
+    const c = client({ codes: [] });
+    const p = await mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" });
+    await settle(10);
+    expect(p.root.querySelector("[data-step2-by-code]")).toBeNull();
+    expect(p.root.querySelector("li[data-step='2']").textContent).toContain("No group, team or person yet.");
   });
   it("the card: step 3 unlocks once step 1 is on and a saved group lets members join", async () => {
     const c = client({ policy: { state: "enabled", groups: [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }] } });

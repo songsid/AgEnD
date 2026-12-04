@@ -41,6 +41,8 @@
 .hub-invitation p { margin: 0; overflow-wrap: anywhere; }
 .hub-admin-rooms { display: flex; flex-direction: column; gap: var(--s-4); }
 .hub-admin-all-rooms { overflow-x: auto; }
+/* S-296: the empty list's link to the chat page is a full touch target on a phone. */
+@media (max-width: 899px), (pointer: coarse) { .hub-admin-all-rooms [data-rooms-none] a.link { display: inline-flex; align-items: center; min-height: var(--tap); } }
 .hub-admin-rooms-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .hub-admin-rooms-table th, .hub-admin-rooms-table td { text-align: start; padding: var(--s-2); border-bottom: 1px solid var(--border); white-space: nowrap; }
 .hub-admin-rooms-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 8em; }

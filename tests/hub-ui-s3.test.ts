@@ -167,7 +167,7 @@ describe("the shell", () => {
       (pg.root.querySelector(".side-foot .hub-session-row button") as any).click(); await settle(5);
       expect([...pg.root.querySelectorAll(".side-foot [role=menuitem]")].map((b: any) => b.textContent.trim())).toEqual(["Alex (alex)", "Sign out"]);   // Argon #10: the nav's rows aren't repeated in the menu
       i18n.setLang("zh-TW", { store: false }); await settle(5);
-      expect(pg.root.querySelector("#sidebar .hub-side-rooms .side-new")!.textContent).toBe("新對話");
+      expect(pg.root.querySelector("#sidebar .hub-side-rooms .side-new")!.textContent).toBe("新聊天");
     } finally { g.fetch = realFetch; }
   });
 });

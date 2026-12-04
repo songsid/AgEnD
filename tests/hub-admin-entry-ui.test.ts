@@ -27,7 +27,7 @@ describe("Administration leads with existing group and individual connection con
  it.each(["en","zh-TW"])("one leading card with three steps, individual invitations folded; manual pairing under Advanced (%s)",async lang=>{
   const f=await fixture({lang});await until(()=>f.p.root.querySelector(".hub-join-card"));
   const first=f.p.root.querySelector(".hub-admin .s-section-layout").firstElementChild;expect(first.getAttribute("data-entry")).toBe("let-colleagues-join");
-  expect(first.querySelector("h3").textContent).toBe(lang==="en"?"Let members join":"讓成員加入");
+  expect(first.querySelector("h3").textContent).toBe(lang==="en"?"Let members connect Fleets":"讓成員連接 Fleet");
   expect([...first.querySelectorAll("li[data-step]")].map((li:any)=>li.getAttribute("data-step"))).toEqual(["1","2","3"]);
   expect(first.querySelector("details.hub-admin-individual")).toBeTruthy();expect(first.querySelector("details.hub-admin-individual").open).toBeFalsy();
   const advanced=f.p.root.querySelector("details.hub-admin-manual");expect(advanced).toBeTruthy();expect(advanced.open).toBe(false);expect(advanced.querySelector("#hubOwnerLogin")).toBeTruthy();
@@ -84,24 +84,24 @@ describe("Administration leads with existing group and individual connection con
  });
  it("a non-admin gets no controls or company lookup",async()=>{const f=await fixture({admin:false});expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();expect(f.calls).toEqual([]);});
  it("old panels using the default component retain its existing company card",async()=>{
-  const f=await fixture();await f.p.unmount();await f.p.mount(h(company.CompanyJoinAdminCard));await settle(20);expect(f.p.root.textContent).toContain("Organization sign-in joining");expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();
+  const f=await fixture();await f.p.unmount();await f.p.mount(h(company.CompanyJoinAdminCard));await settle(20);expect(f.p.root.textContent).toContain("Organization sign-in connections");expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();
  });
 });
 
 // Lumen's hub skill (#3773): once Let colleagues join shows, the full group-permissions editor (turn group permissions
-// off, resume paused items, People excluded) is reachable from it — "All group permissions", in step 2.
+// off, resume paused items, People excluded) is reachable from it — "Edit the allowed list", in step 2.
 describe("the card links to the full group-permissions editor",()=>{
  it.each(["en","zh-TW"])("present with the card (%s) and it opens the editor",async lang=>{
   const f=await fixture({lang});await until(()=>f.p.root.querySelector(".hub-join-card"));
   const link=f.p.root.querySelector('.hub-join-card li[data-step="2"] .hub-join-groups-link a');
   expect(link).toBeTruthy();
-  expect(link.textContent).toBe(lang==="en"?"All group permissions":"所有群組權限");
-  expect(link.getAttribute("href")).toBe("/ui/hub/admin?view=groups");
+  expect(link.textContent).toBe(lang==="en"?"Edit the allowed list":"編輯允許清單");
+  expect(link.getAttribute("href")).toBe("/ui/hub/admin?view=allowed-list");
   for(let el=link;el&&el!==f.p.root;el=el.parentNode){expect(el.hasAttribute?.("hidden")).toBeFalsy();if(el.tagName==="DETAILS")expect(el.open).toBe(true);}   // visible: nothing hides or folds it
   const nav=await import("/assets/app-nav.js");nav.startRouter((globalThis as any).window ?? globalThis);   // as the app shell does at boot
   fire(link,"click");await settle(10);
   const w=(globalThis as any).window ?? globalThis;
-  expect(w.location.pathname+w.location.search).toBe("/ui/hub/admin?view=groups");
+  expect(w.location.pathname+w.location.search).toBe("/ui/hub/admin?view=allowed-list");
  });
  it("absent when this Hub has no group permissions (nothing to open)",async()=>{
   const f=await fixture({groups:false});await settle(20);

@@ -93,7 +93,7 @@ describe("the welcome's projection: 我的 Fleet and the launcher's frame, shape
   });
   it("no actions: the launcher says so ('Contact your Hub administrator'); 我的 Fleet says connecting isn't available", async () => {
     const f = fake(); const pg = await mountWith(f.c, h(welcome.ChatLauncherFrame, {}));
-    expect(text(pg.root.querySelector('[data-welcome="chat-off"]'))).toBe("Your group permissions do not include Chat with agents. Contact your Hub administrator.");
+    expect(text(pg.root.querySelector('[data-welcome="chat-off"]'))).toBe("Your permissions do not include Chat with agents. Contact your Hub administrator.");
     const card = await mountWith(f.c, h(welcome.MyFleetsCard, {}));
     expect(text(card.root.querySelector(".hub-my-fleets"))).toContain("Contact your Hub administrator.");
     expect(card.root.querySelector(".hub-pair-steps, .hub-pair-more")).toBe(null);
@@ -187,7 +187,7 @@ describe("the welcome's projection: 我的 Fleet and the launcher's frame, shape
     const fresh = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: true, features }));
     await settle(10);
     const line = fresh.root.querySelector('[data-welcome="ready"]');
-    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a pairing code to invite members, or set up the room assistant → Open Administration", "/ui/hub/admin?view=manage"]);
+    expect([text(line), line.querySelector("a").getAttribute("href")]).toEqual(["Your Hub is ready: create a join code to invite members, or set up the room assistant → Open Administration", "/ui/hub/admin?view=manage"]);
     fire(line.querySelector("button"), "click"); await settle(5);
     expect([fresh.root.querySelector('[data-welcome="ready"]'), g.localStorage.getItem("agend_hub_ready_dismissed")]).toEqual([null, "1"]);
     const person = await mountWith(fake().c, h(welcome.ChatLauncherFrame, { admin: false, features }));
@@ -380,6 +380,25 @@ describe("discovery and gating", () => {
     }
     expect(checked).toBe(3);
   });
+  // S-296 (S-292 #25): the join card's "Edit the allowed list" opens ?view=allowed-list. With roles off (group mode) that
+  // address opens the allowed list too, as ?view=groups does, not the first tab.
+  it.each(["groups", "allowed-list"])("S-296: ?view=%s opens the allowed list in group mode", async (view) => {
+    const f = fake();
+    const pg = await mountWith(f.c, h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } }), `http://127.0.0.1:19290/ui/hub/admin?view=${view}`);
+    await until(() => pg.root.querySelector(".hub-groups-state"), 200);
+    expect(pg.root.querySelector(".hub-groups-state")).toBeTruthy();
+    expect(f.calls.some(x => x[0] === "groupPolicy")).toBe(true);
+  });
+  it.each([[true, true], [false, false]] as const)("S-296: the Administration page tells the allowed list whether This Hub offers Edit AD connection (offered=%s)", async (offered, named) => {
+    const base = fake({ resolveGroup: async () => ({ ok: true, reason: "unknown", failure: "certificate" }) });
+    const c = { ...base.c, ...(offered ? { directoryEditorV1: true, directorySettings: async () => ({ ok: false }) } : {}),
+      session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x", features: offered ? ["group-policy-v1", "directory-editor-v1"] : ["group-policy-v1"] }) };
+    const pg = await mountWith(c, h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } }), "http://127.0.0.1:19290/ui/hub/admin?view=allowed-list");
+    await until(() => pg.root.querySelector(".hub-step-form input"), 200);
+    const input = pg.root.querySelector(".hub-step-form input"); input.value = DN2; fire(input, "input"); await settle(4);
+    fire(pg.root.querySelector(".hub-step-form"), "submit"); await settle(20);
+    expect(text(pg.root.querySelector(".hub-groups-list [role=alert]")).includes("Edit AD connection")).toBe(named);
+  });
   it("the editor's address on a Hub without group permissions says so (the fleet's Settings link may arrive before the Hub is updated)", async () => {
     const base = fake();
     const c = { ...base.c, session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) };
@@ -457,6 +476,46 @@ describe("M-2724: the group add says what failed; on with no group asks first", 
   ])("failure %s: its own sentence, nothing added", async (failure, words) => {
     const r = await addWith({ ok: true, reason: "unknown", failure });
     expect(r.text).toContain(words); expect(r.text).not.toMatch(/agend |\$ |sudo|terminal/i); expect(r.rows).toBe(1);
+  });
+  it.each([
+    ["certificate", true, "update it under This Hub → Edit AD connection."], ["certificate", false, "the Hub's directory settings need the new one: ask whoever set up this Hub."],
+    ["service-sign-in", true, "check it under This Hub → Edit AD connection."], ["service-sign-in", false, "ask whoever set up this Hub to check it."],
+  ])("S-296: failure %s names This Hub → Edit AD connection only where it is offered (directory=%s)", async (failure, directory, end) => {
+    const f = fake({ resolveGroup: async () => ({ ok: true, reason: "unknown", failure }) });
+    const pg = await mountWith(f.c, h(editor.HubGroupPolicyPage, { directory }));
+    await until(() => pg.root.querySelector(".hub-step-form input"));
+    const input = pg.root.querySelector(".hub-step-form input"); input.value = DN2; fire(input, "input"); await settle(4);
+    fire(pg.root.querySelector(".hub-step-form"), "submit"); await settle(20);
+    const said = text(pg.root.querySelector(".hub-groups-list [role=alert]"));
+    expect(said.endsWith(end)).toBe(true);
+    if (!directory) expect(said).not.toContain("Edit AD connection");
+  });
+  // Prism #4819 P2 (SKEW): a tab can keep the release hub-group-strings.js (hub-welcome.js loads it before Administration),
+  // so this page must never ask that dictionary for a key the release lacks. The release words stand without the editor;
+  // the editor's words are the page's own. Simulated by putting the release sentences back into the dictionary.
+  it.each(["en", "zh-TW"])("S-296: with the release dictionary retained, both failures read in full (%s)", async (lang) => {
+    const i18n: any = await import("/assets/app-i18n.js");
+    const keys = ["failCertificate", "failServiceSignIn"], saved: Record<string, string> = {};
+    i18n.setLang(lang, { store: false });
+    for (const k of keys) saved[k] = i18n.t(`hubGroups.${k}`);
+    i18n.register("hubGroups", { [lang]: { failCertificate: "RELEASE certificate sentence.", failServiceSignIn: "RELEASE service-account sentence." } });
+    try {
+      for (const [failure, release] of [["certificate", "RELEASE certificate sentence."], ["service-sign-in", "RELEASE service-account sentence."]] as const) {
+        for (const directory of [false, true]) {
+          const f = fake({ resolveGroup: async () => ({ ok: true, reason: "unknown", failure }) });
+          const pg = await mountWith(f.c, h(editor.HubGroupPolicyPage, { directory }));
+          i18n.setLang(lang, { store: false }); await settle(10);
+          await until(() => pg.root.querySelector(".hub-step-form input"));
+          const input = pg.root.querySelector(".hub-step-form input"); input.value = DN2; fire(input, "input"); await settle(4);
+          fire(pg.root.querySelector(".hub-step-form"), "submit"); await settle(20);
+          const said = text(pg.root.querySelector(".hub-groups-list [role=alert]"));
+          expect(said, `${failure}/${directory}`).not.toMatch(/hubGroups\.|hubGroupDirectoryFix\.|NoEditor/);
+          if (directory) expect(said).toMatch(lang === "en" ? /This Hub → Edit AD connection\.$/ : /「這個 Hub」分頁按「編輯 AD 連線」(更新|檢查)。$/);
+          else expect(said).toBe(release);
+          for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+        }
+      }
+    } finally { i18n.register("hubGroups", { [lang]: saved }); i18n.setLang("en", { store: false }); }
   });
   it("an older Hub (no failure) or an unknown failure name: the plain sentence", async () => {
     for (const answer of [{ ok: true, reason: "unknown" }, { ok: true, reason: "unknown", failure: "__proto__" }, { ok: true, reason: "unknown", failure: "toString" }]) {

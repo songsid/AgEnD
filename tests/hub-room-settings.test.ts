@@ -191,7 +191,7 @@ describe("Hub Room settings (section 7)", () => {
       ? { status: 200, body: { signedIn: true, csrf: "fixture-csrf", person: { id: "person-me", name: "你" }, displayName: "你", login: "me", admin: false, features: ["rooms-v1", "teams-v1"] } } : null);
     expect(client.hubAdmin()).toBe(false);
     await mountSettings(pg, client);
-    expect(pg.root.querySelector("#hubRoomAddPeople").getAttribute("placeholder")).toBe(lang === "en" ? "Add people or teams: type a name to search" : "加入人或團隊：輸入名稱搜尋");
+    expect(pg.root.querySelector("#hubRoomAddPeople").getAttribute("placeholder")).toBe(lang === "en" ? "Add people or teams: type a name to search" : "新增人員或團隊：輸入名稱搜尋");
     await search(pg, "hubRoomAddPeople", "研");
     const kinds = calls.filter(c => c.path.startsWith("/hub/v1/rooms/candidates")).map(c => new URL(c.path, "http://x").searchParams.get("kind"));
     expect(kinds.length).toBeGreaterThan(0); expect(kinds).not.toContain("group");

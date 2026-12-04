@@ -16,7 +16,7 @@ register("hubPeopleChoices", {
   },
   "zh-TW": {
     addPeople: "加入人、團隊或 AD 群組：輸入名稱搜尋",
-    addPeopleTeams: "加入人或團隊：輸入名稱搜尋",
+    addPeopleTeams: "新增人員或團隊：輸入名稱搜尋",
     peopleLimit: "這個房間會有 {0} 人，超過上限 {1} 人。請改選較小的 AD 群組或團隊。",
     peopleLimitTeams: "這個房間會有 {0} 人，超過上限 {1} 人。請改選較小的團隊。",
     adGroupTag: "AD 群組",

@@ -2,7 +2,10 @@
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Icon } from "/assets/ui-icons.js";
 import { navigate } from "/assets/app-nav.js";
+import { register, t } from "/assets/app-i18n.js";
 import { ht } from "./hub-teams-strings.js";
+// S-296: the list separator lives with its consumer, so a tab that kept the release hub-teams-strings.js still has it.
+register("hubTeamsList", { en: { sep: ", " }, "zh-TW": { sep: "、" } });
 import { assetUrl } from "/assets/asset-url.js";
 import { searchablePeopleQuery } from "./hub-people-query.js";
 import { PeoplePaste, pasteText } from "./hub-people-paste.js";
@@ -158,7 +161,7 @@ function TeamEditor({ client, id, mode, onSaved, onBack }) {
       ${html`<label class="field"><span>${ht("name")}</span><input data-team-name maxlength="100" required value=${draft.name} disabled=${busy || !allowed} onInput=${e => { setDraft(old => ({ ...old, name: e.target.value })); setSaved(false); }} /></label>`}
       <div class="hub-team-head"><p class="note">${ht("departmentLine", draft.departmentName || ht("chooseDepartment"))}</p>${html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed} onClick=${() => setPicker("department")}>${ht("change")}</button>${draft.department ? html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed} onClick=${() => setDraft(old => ({...old,department:"",departmentName:""}))}>${ht("clearDepartment")}</button>` : null}`}</div>
       ${view?.leadEligible === false ? html`<p class="warn" role="status">${ht("disabledLead")}</p>` : null}
-      <div class="hub-team-head"><p>${ht("leadPerson")}: <strong>${draft.leads.map(id => draft.members.find(row => row.id === id)?.name || id).join(", ") || ht("creatorLead")}</strong></p>${id ? html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed || draft.leads.length >= 5} onClick=${() => setPicker("lead")}>${ht("chooseLead")}</button>` : null}</div>
+      <div class="hub-team-head"><p>${ht("leadPerson")}: <strong>${draft.leads.map(id => draft.members.find(row => row.id === id)?.name || id).join(t("hubTeamsList.sep")) || ht("creatorLead")}</strong></p>${id ? html`<button type="button" class="btn hub-team-button" disabled=${busy || !allowed || draft.leads.length >= 5} onClick=${() => setPicker("lead")}>${ht("chooseLead")}</button>` : null}</div>
       ${picker ? html`<div class="hub-team-picker"><${TeamSuggestions} key=${picker} client=${client} kind=${picker === "department" ? "group" : "person"} teamId=${id || undefined} disabled=${busy || !allowed} onPick=${pick}
         onPickMany=${picker === "member" ? pickMany : undefined} already=${row => draft.members.some(member => member.id === row.id) ? pasteText("alreadyTeam") : null} /><button type="button" class="btn hub-team-button" onClick=${() => setPicker(null)}>${ht("cancel")}</button></div>` : null}
       <div class="hub-team-head"><h4>${ht("members")} · ${draft.members.length}</h4><button type="button" class="btn hub-team-button" disabled=${busy || !allowed || draft.members.length >= 200} onClick=${() => setPicker("member")}>${ht("add")}</button></div>
@@ -186,7 +189,7 @@ export function HubTeamsPage({ client, mode = "lead", person }) {
       ${selected !== null ? html`<${TeamEditor} key=${selected} client=${client} id=${selected || null} mode=${mode} onBack=${() => { setSelected(null); refresh(); }} onSaved=${team => { setSelected(team.id); refresh(); }} />`
         : html`<section class="card"><div class="hub-team-head"><h3>${ht("title")}</h3>${settings?.canCreate || mode === "admin" && !settings ? html`<button type="button" class="btn btn-primary hub-team-button" onClick=${() => setSelected("")}>${ht("create")}</button>` : null}</div>
           ${error ? html`<p class="err" role="alert">${error}</p><button type="button" class="btn hub-team-button" onClick=${refresh}>${ht("retry")}</button>` : null}
-          ${rows === null ? html`<p role="status">${ht("loading")}</p>` : shown.length ? html`<ul class="hub-team-list">${shown.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong><small class="note hub-team-detail">${row.leadNames?.join(", ") || row.leadName} · ${row.departmentName ? ht("departmentLine", row.departmentName) + " · " : ""} ${ht("count", row.memberCount ?? row.members.length)}</small></span>${row.canManage || row.members?.length ? html`<button type="button" class="btn hub-team-button" aria-label=${ht("edit", row.name)} onClick=${() => setSelected(row.id)}>${ht(row.canManage ? "manage" : "view")}</button>` : null}</li>`)}</ul>` : html`<p class="note">${ht(mode === "admin" ? "empty" : "noMine")}</p>`}
+          ${rows === null ? html`<p role="status">${ht("loading")}</p>` : shown.length ? html`<ul class="hub-team-list">${shown.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong><small class="note hub-team-detail">${row.leadNames?.join(t("hubTeamsList.sep")) || row.leadName} · ${row.departmentName ? ht("departmentLine", row.departmentName) + " · " : ""} ${ht("count", row.memberCount ?? row.members.length)}</small></span>${row.canManage || row.members?.length ? html`<button type="button" class="btn hub-team-button" aria-label=${ht("edit", row.name)} onClick=${() => setSelected(row.id)}>${ht(row.canManage ? "manage" : "view")}</button>` : null}</li>`)}</ul>` : html`<p class="note">${ht(mode === "admin" ? "empty" : "noMine")}</p>`}
         </section>`}
     </div>`}</div>`;
 }

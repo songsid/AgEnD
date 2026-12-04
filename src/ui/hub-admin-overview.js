@@ -16,8 +16,8 @@ register("hubOverview", {
     updated: "Updated {0} · refreshes every minute",
     privacy: "Counts only. This page never shows what anyone asked or what an agent answered, and never counts by person.",
     hPeople: "People", hAsk: "Questions", hFleet: "Fleets", hRoom: "Rooms",
-    pToday: "Active today", pTodaySub: "of {0} people who have joined", pWeek: "Active in 7 days", pWeekSub: "{0} have not signed in this week",
-    pWeekAll: "everyone who has joined", pJoin: "Joined this week", pJoinSub: "{0} in total", pNow: "Signed in now", pNowSub: "active in the last 5 minutes",
+    pToday: "Active today", pTodaySub: "of {0} people who have signed in", pTodaySubOne: "of 1 person who has signed in", pWeek: "Active in 7 days", pWeekSub: "{0} have not signed in this week",
+    pWeekAll: "everyone who has signed in", pJoin: "Joined this week", pJoinSub: "{0} in total", pNow: "Signed in now", pNowSub: "active in the last 5 minutes",
     qPerDay: "Questions per day", qRange_today: "today", qRange_7d: "7 days", qHint: "Each agent asked counts once.", qToday: "Today",
     aTime: "Answer time", aMed: "Typical (median)", aSlow: "Slowest 1 in 10", aWait: "Waiting now", aWaitOld: "Longest wait now",
     notEnough: "Not enough answers yet", none: "—",
@@ -31,7 +31,7 @@ register("hubOverview", {
     rmPosts: "Messages", rmP: "People", rmA: "Agents", rmH: "Room assistant", rmActive: "Active rooms", rmActiveSub: "of {0} rooms · {1} created this week",
     rmAsk: "Agent questions in rooms", rmAskSub: "@mentions that asked an agent", rmAuto: "Agent-to-agent chains stopped", rmAutoSub: "hit the depth or rate limit",
     rmNote: "Counts across all rooms. Room names and members are not listed here: an administrator is not a member of every room.",
-    emptyLine: "Nobody has joined yet. Let members join to see activity here.", emptyButton: "Let members join",
+    emptyLine: "Nobody has signed in with an organization account yet. Let members connect Fleets to see activity here.", emptyButton: "Let members connect Fleets",
     sec: "{0} s", min: "{0} min", hour: "{0} h",
   },
   "zh-TW": {
@@ -39,8 +39,8 @@ register("hubOverview", {
     updated: "更新於 {0} · 每分鐘更新一次",
     privacy: "這裡只有數字。不會顯示任何人問了什麼、Agent 答了什麼，也不會按人統計。",
     hPeople: "使用的人", hAsk: "提問", hFleet: "Fleet", hRoom: "房間",
-    pToday: "今天使用", pTodaySub: "已加入的 {0} 人當中", pWeek: "7 天內使用", pWeekSub: "有 {0} 人這週沒有登入",
-    pWeekAll: "已加入的人都有使用", pJoin: "這週加入", pJoinSub: "總共 {0} 人", pNow: "目前登入中", pNowSub: "最近 5 分鐘內有操作",
+    pToday: "今天使用", pTodaySub: "登入過的 {0} 人當中", pTodaySubOne: "登入過的 1 人當中", pWeek: "7 天內使用", pWeekSub: "有 {0} 人這週沒有登入",
+    pWeekAll: "登入過的人都有使用", pJoin: "這週加入", pJoinSub: "總共 {0} 人", pNow: "目前登入中", pNowSub: "最近 5 分鐘內有操作",
     qPerDay: "每天的提問數", qRange_today: "今天", qRange_7d: "7 天", qHint: "每問一個 Agent 算一次。", qToday: "今天",
     aTime: "回答時間", aMed: "一般（中位數）", aSlow: "最慢的十分之一", aWait: "正在等回答", aWaitOld: "目前等最久",
     notEnough: "回答數還不夠", none: "—",
@@ -54,7 +54,7 @@ register("hubOverview", {
     rmPosts: "訊息數", rmP: "人", rmA: "Agent", rmH: "房間助理", rmActive: "有活動的房間", rmActiveSub: "共 {0} 個房間 · 這週新增 {1} 個",
     rmAsk: "在房間裡問 Agent", rmAskSub: "用 @ 提及來問 Agent 的次數", rmAuto: "Agent 互問被停止", rmAutoSub: "達到層數或頻率上限",
     rmNote: "所有房間的合計。這裡不列出房間名稱與成員：管理員不一定是每個房間的成員。",
-    emptyLine: "還沒有人加入。開放成員加入之後，這裡會顯示使用情形。", emptyButton: "讓成員加入",
+    emptyLine: "還沒有人用組織帳號登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。", emptyButton: "讓成員連接 Fleet",
     sec: "{0} 秒", min: "{0} 分鐘", hour: "{0} 小時",
   },
 });
@@ -124,7 +124,7 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
       <${Card} title=${ho("flUnk")} big=${num(f.unknownVersion)} sub=${ho("flUnkSub")} cls=${f.unknownVersion ? "warn" : ""} />
     </div>
     <a class="hub-ov-link" href="/ui/hub/admin?view=manage#fleets" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); onOpen("manage", "fleets"); }}>${ho("flLink")} ›</a></section>`;
-  // A Hub nobody has joined yet: one line and the way to change that, instead of a page of zeros (Lumen, M-3162).
+  // A Hub nobody has signed in to yet (people are counted at their first sign-in): one line and the way to change that, instead of a page of zeros (Lumen, M-3162).
   if (!people.total) return html`<div class="hub-ov">${head}
     <section class="hub-ov-empty card"><p>${ho("emptyLine")}</p><button type="button" class="btn btn-primary" onClick=${() => onOpen("manage", "join")}>${ho("emptyButton")}</button></section>
     ${fleetsSection}</div>`;
@@ -139,7 +139,7 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
   return html`<div class="hub-ov">${head}
     <section class="hub-ov-section"><h3>${ho("hPeople")}</h3>
       <div class="hub-ov-grid4">
-        <${Card} title=${ho("pToday")} big=${num(people.activeToday)} sub=${ho("pTodaySub", num(people.total))} />
+        <${Card} title=${ho("pToday")} big=${num(people.activeToday)} sub=${people.total === 1 ? ho("pTodaySubOne") : ho("pTodaySub", num(people.total))} />
         <${Card} title=${ho("pWeek")} big=${num(people.active7d)} sub=${people.total > people.active7d ? ho("pWeekSub", num(people.total - people.active7d)) : ho("pWeekAll")} />
         <${Card} title=${ho("pJoin")} big=${num(people.joined7d)} sub=${ho("pJoinSub", num(people.total))} />
         <${Card} title=${ho("pNow")} big=${num(people.signedInNow)} sub=${ho("pNowSub")} />

@@ -12,6 +12,7 @@ import { navigate } from "/assets/app-nav.js";
 import { Icon } from "/assets/ui-icons.js";
 import { setTitle } from "/assets/app-shell.js";
 import { hubClient } from "./hub-client.js";
+import { register, t } from "/assets/app-i18n.js";
 import { hg } from "./hub-group-strings.js";
 import { policyRows, draftPolicySubjects, pickedPolicyRow, subjectKind, subjectId, subjectKey, useAllowedTeams, PolicySubjectLabel, NestedMembershipCheckbox, NestedMembershipImpact, NestedPreviewUnavailable } from "./hub-policy-subjects.js";
 import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
@@ -24,6 +25,20 @@ const PREVIEW_DELAY_MS = 400;
 const READ_BUSY = "busy";
 // M-2724: the step that failed, when the Hub says which (an older Hub doesn't: the plain "didn't answer").
 const FAILURE = { unreachable: "failUnreachable", certificate: "failCertificate", "service-sign-in": "failServiceSignIn", lookup: "failLookup" };
+// S-296: where This Hub offers Edit AD connection, the certificate and service-account failures name it. The words live
+// with this consumer, not in hub-group-strings.js, so a tab that kept the release dictionary still has them (and without
+// the editor the release sentences stand).
+register("hubGroupDirectoryFix", {
+  en: {
+    failCertificate: "The Hub didn't trust the directory server's certificate, so it didn't connect. If the server's certificate was renewed or replaced, the Hub's directory settings need the new one: update it under This Hub → Edit AD connection.",
+    failServiceSignIn: "The directory refused the Hub's service account. Its password may have changed, or the account may be locked or disabled: check it under This Hub → Edit AD connection.",
+  },
+  "zh-TW": {
+    failCertificate: "Hub 不信任目錄伺服器的憑證，所以沒有連接。如果伺服器的憑證已更新或更換，Hub 的目錄設定需要新的憑證：請到「這個 Hub」分頁按「編輯 AD 連線」更新。",
+    failServiceSignIn: "目錄拒絕了 Hub 的服務帳號。可能是密碼已變更，或帳號被鎖定或停用：請到「這個 Hub」分頁按「編輯 AD 連線」檢查。",
+  },
+});
+const failureText = (key, directory) => directory && (key === "failCertificate" || key === "failServiceSignIn") ? t(`hubGroupDirectoryFix.${key}`) : hg(key);
 const RESOLVE_REASON = { "not-found": "notFound", "not-security-group": "notSecurity", invalid: "invalidDn", unsupported: "unsupported", unknown: "unknownGroup" };
 
 /** The draft as the server receives it: the saved policy with this page's state and groups, its revision as the compare-and-set. */
@@ -40,7 +55,7 @@ export function GroupPermissionsCard() {
     <div class="hub-groups-actions"><a class="btn btn-primary" href="/ui/hub/admin?view=groups" onClick=${go}>${hg("entryOpen")}</a></div></section>`;
 }
 
-export function HubGroupPolicyPage({roleShortcut=false}={}) {
+export function HubGroupPolicyPage({roleShortcut=false,directory=false}={}) {
   const title=hg(roleShortcut?"allowedListTitle":"title");
   const c = hubClient();
   const teamSummaries = useAllowedTeams(c);
@@ -95,7 +110,7 @@ export function HubGroupPolicyPage({roleShortcut=false}={}) {
     if (!live.current) return;
     setAdding(false);
     if (!r.ok) { setAddError(hg(r.code === "unsupported" ? "unsupported" : "unknownGroup")); return; }
-    if (r.ok && r.reason) { setAddError(hg((r.reason === "unknown" && Object.hasOwn(FAILURE, r.failure ?? "") && FAILURE[r.failure]) || RESOLVE_REASON[r.reason] || "unknownGroup")); return; }
+    if (r.ok && r.reason) { setAddError(r.reason === "unknown" && Object.hasOwn(FAILURE, r.failure ?? "") ? failureText(FAILURE[r.failure], directory) : hg(RESOLVE_REASON[r.reason] || "unknownGroup")); return; }
     const key = { realm: r.realm, objectId: r.objectId };
     if (groups.some((g) => subjectKind(g) === "group" && subjectId(g) === key.objectId)) { setAddError(hg("duplicate")); return; }
     // A newly allowed group starts with chat only and one fleet (#3298 decision 2); more is the admin's explicit choice.

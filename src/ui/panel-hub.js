@@ -80,7 +80,7 @@ register("hubAdminTabs", {
 const hat = (key) => t(`hubAdminTabs.${key}`);
 register("hubGrantStatus", {
   en: { grantNeverSignedIn: "Hasn't signed in to Hub yet", grantADGroup: "AD group", grantADNested: "AD group, including nested groups", grantTeam: "Team", grantSubjects: "People, groups and teams allowed: {0}" },
-  "zh-TW": { grantNeverSignedIn: "還沒登入過 Hub", grantADGroup: "AD 群組", grantADNested: "AD 群組（包含子群組）", grantTeam: "團隊", grantSubjects: "已允許的個人、群組與團隊：{0}" },
+  "zh-TW": { grantNeverSignedIn: "還沒登入過 Hub", grantADGroup: "AD 群組", grantADNested: "AD 群組（包含子群組）", grantTeam: "團隊", grantSubjects: "已允許的人員、群組與團隊：{0}" },
 });
 
 // These words travel with the renderer; retained dictionaries need no new exports.
@@ -387,7 +387,7 @@ function directChatChoices(catalog) {
   return [...granted, ...own.map(exposure => ({ exposure, ownerName: hc("you") }))];
 }
 /**
- * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新對話
+ * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新聊天
  * starts it (their grant for that agent, from the catalog). Resolves to whether it opened; says why not when it did not.
  */
 export async function openDirectChat(member, rooms = []) {
@@ -677,7 +677,7 @@ export function HubSide({ onPick } = {}) {
         openHit: (h) => { if (onPick) onPick(); navigate(`${roomPath(h.roomId)}&m=${encodeURIComponent(h.messageId)}`); } }} />` : null}
     </nav>
 
-    ${/* M-3190 (Argon): 新對話 and 新房間 head the conversation list, not the primary rows. */ ""}
+    ${/* M-3190 (Argon): 新聊天 and 新房間 head the conversation list, not the primary rows. */ ""}
     <${HubRoomList} rs=${rs} q=${q} setQ=${setQ} filtering=${filtering} setFiltering=${setFiltering} filterRef=${filter} onPick=${onPick} quietEmpty=${home} foot=${roomsLive()}
       onNew=${() => { if (onPick) onPick(); navigate(NEW_CHAT_PATH); }} onNewRoom=${roomsLive() && rs.me?.canCreateRooms ? () => setNewRoom(true) : null} />
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
@@ -755,7 +755,7 @@ export function HubFoot() {
     trigger=${html`<span class="dot ok" aria-hidden="true"></span><span class="grow">${hc("signedIn")}</span><span class="meta" title=${s.displayName}>${s.displayName}</span>`} /></div>`;
 }
 
-/** M-3190: 新對話 is the launcher's own address (the sidebar's and the phone list's 新對話 open it). */
+/** M-3190: 新聊天 is the launcher's own address (the sidebar's and the phone list's 新聊天 open it). */
 const NEW_CHAT_PATH = "/ui/hub?view=new";
 /**
  * Once per page load (this window): 對話 opens the most recent room or 1:1 chat, by when it last moved; back on 對話 later shows
@@ -770,7 +770,7 @@ const recentRoom = (rooms) => rooms.filter((r) => !r.hiddenFromList && !r.archiv
 
 /**
  * The Ask tab: the chosen room; else (M-3190, Argon's chat-first review) the most recent room once per visit, and otherwise the
- * launcher — beside the sidebar's list on a wide screen; on a phone the list, or the launcher on 新對話 or with nothing to list.
+ * launcher — beside the sidebar's list on a wide screen; on a phone the list, or the launcher on 新聊天 or with nothing to list.
  */
 function HubChats() {
   useStore(navStore);                               // ?room= changes without a new route
@@ -797,7 +797,7 @@ function HubChats() {
   if (id && room) return html`<${HubRoomView} key=${id} room=${room} />`;
   if (id) return html`<${HubRoomLoading} error=${rs.error} />`;
   if (opening && (!rs.loaded || recentRoom(rs.rooms))) return html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><div class="hub-home-pick center"><${Skeleton} variant="rows" lines=${4} /></div></div>`;
-  // On a phone the launcher takes the page on 新對話 and when there is nothing to list; otherwise the list does.
+  // On a phone the launcher takes the page on 新聊天 and when there is nothing to list; otherwise the list does.
   const emptyList = rs.rooms.every(r => r.hiddenFromList);
   const alone = launch || (rs.loaded && !rs.error && emptyList);
   return html`<${PanelHeader} title=${launch ? hc("newChat") : hc("chats")}><span class="hub-head-tools"><${InstallAppButton} /></span></${PanelHeader}>
@@ -1455,7 +1455,8 @@ function LegacyAllowDialog({ x, act, onClose }) {
  * (today's long page, unchanged), Teams, Groups and This Hub (with its directory page); a tab whose feature is off is not
  * drawn. The tab is the address's ?view=, so a reload or a shared link lands on it. On a phone the row scrolls sideways.
  */
-const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub", email: "email" };
+// S-296: "allowed-list" opens the allowed list in both modes (roles mode maps it to its own route below).
+const ADMIN_TAB_VIEWS = { overview: "overview", manage: "manage", teams: "teams", groups: "groups", "allowed-list": "groups", roles: "roles", "this-hub": "this-hub", directory: "this-hub", email: "email" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
@@ -1499,9 +1500,9 @@ function HubAdmin({ admin }) {
   if (current === "email") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} key=${s.csrf}
     load=${() => import("./hub-email.js")} name="HubEmailAdmin" props=${{client:hubClient(),scope:s.csrf}} /></div></div>`;
   if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyThisHub} directory=${directory} />${s?.features?.includes("mcp-apps-v1")?html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>`:null}</div></div>`}`;
-  if(current==="roles"&&view==="allowed-list"&&admin&&groups)return html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true}} />`;
+  if(current==="roles"&&view==="allowed-list"&&admin&&groups)return html`${bar}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:true,directory}} />`;
   if (current === "roles") return html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
-  if (current === "groups") return html`${bar}<${LazyGroups} pick=${(m) => m.HubGroupPolicyPage} props=${{}} />`;
+  if (current === "groups") return html`${bar}<${LazyGroups} pick=${(m) => m.HubGroupPolicyPage} props=${{directory}} />`;
   if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
   // Reached from a fleet's Settings link on a Hub (or a tab) without group permissions: say so instead of a silent admin page.
   const unavailable = view === "groups" && !groups;

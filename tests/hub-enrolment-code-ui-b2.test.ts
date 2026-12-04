@@ -199,7 +199,7 @@ describe("B2 code management: explicit configured-admin actions", () => {
   });
   it("zh-TW uses the specified join-code vocabulary", async () => {
     const p = await mount(fake({ enrolmentCodes: async () => ({ ok: true, codes: [liveCode()] }) }), {}, "zh-TW");
-    expect(text(p)).toContain("建立加入碼"); expect(text(p)).toContain("已加入 2 / 30"); expect(text(p)).toContain("立即停用這組碼");
+    expect(text(p)).toContain("建立加入碼"); expect(text(p)).toContain("已連接 2 / 30"); expect(text(p)).toContain("立即停用這組碼");
     expect(text(p)).not.toMatch(/配對|連線|公開|組織帳號/);
   });
   it("a code notice states its actual approval source, without calling it group permission", async () => {

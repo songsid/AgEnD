@@ -6,12 +6,12 @@ import { register, t } from "/assets/app-i18n.js";
 register("settingsHubSection", {
   en: {
     relatedTitle: "Hub", relatedHint: "Connect this fleet to a team Hub and choose which agents to share.",
-    groupsTitle: "Group permissions", groupsHint: "Let members of chosen directory groups chat with agents, share agents or connect their fleet. Set on the Hub, signed in as its administrator.",
+    groupsTitle: "Group permissions", groupsHint: "Let members of chosen AD groups chat with agents, share agents or connect their fleet. Set on the Hub, signed in as its administrator.",
     groupsOpen: "Open on the Hub", experimental: "Preview", setupLink: "Set up a Hub",
   },
   "zh-TW": {
     relatedTitle: "Hub", relatedHint: "將這個 Fleet 連接到團隊 Hub，並選擇要分享的 Agent。",
-    groupsTitle: "群組權限", groupsHint: "讓指定目錄群組的成員與 Agent 對話、分享 Agent 或連接自己的 Fleet。在 Hub 上以管理員身分登入後設定。",
+    groupsTitle: "群組權限", groupsHint: "讓指定 AD 群組的成員和 Agent 聊天、分享 Agent 或連接自己的 Fleet。在 Hub 上以管理員身分登入後設定。",
     groupsOpen: "在 Hub 上開啟", experimental: "預覽版", setupLink: "設定 Hub",
   },
 });

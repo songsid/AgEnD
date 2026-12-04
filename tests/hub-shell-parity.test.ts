@@ -199,7 +199,7 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     // Elsewhere (My agents) the sidebar's list says it, in one line.
     const other = await hub({ lang: "zh-TW", path: "/ui/hub/exposures" });
     await until(() => other.root.querySelector("#sidebar .side-empty"));
-    expect(other.root.querySelector("#sidebar .side-empty")!.textContent).toBe("還沒有對話");
+    expect(other.root.querySelector("#sidebar .side-empty")!.textContent).toBe("還沒有聊天");
   });
   it("the foot: Settings (this device's theme and language) and the session row — Signed in, its menu naming the person first", async () => {
     const pg = await hub({ admin: true });

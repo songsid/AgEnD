@@ -99,7 +99,7 @@ it.each(["en", "zh-TW"])("the hidden assistant alone leaves the phone launcher a
     await until(() => pg.root.querySelector('[data-launch="removed"]'));
     expect(pg.root.querySelector(".hub-home.is-launch")).toBeTruthy();
     expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeNull();
-    expect(pg.root.querySelector('[data-launch="removed"]')?.textContent).toContain(lang === "en" ? "New chat" : "新對話");
+    expect(pg.root.querySelector('[data-launch="removed"]')?.textContent).toContain(lang === "en" ? "New chat" : "新聊天");
     expect(rows(pg)).toHaveLength(1);
     const removed = pg.root.querySelector('[data-launch="removed"]')!;
     expect(removed.querySelector(".hub-launch-share")?.getAttribute("href")).toBe("/ui/hub/exposures");
@@ -227,8 +227,8 @@ describe("M-3190: the launcher's catalog read", () => {
   });
 
   it.each([
-    ["en", "Your group permissions do not include Chat with agents. Contact your Hub administrator."],
-    ["zh-TW", "你的群組權限未包含「與 Agent 對話」。請聯絡你的 Hub 管理員。"],
+    ["en", "Your permissions do not include Chat with agents. Contact your Hub administrator."],
+    ["zh-TW", "你的權限未包含「和 Agent 聊天」。請聯絡你的 Hub 管理員。"],
   ])("explains missing Chat with agents permission in %s instead of asking for another share", async (language, expected) => {
     i18n.setLang(language, { store: false });
     const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: true });

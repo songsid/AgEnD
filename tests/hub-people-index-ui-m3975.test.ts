@@ -39,7 +39,7 @@ it("Refresh now asks the Hub and shows the new count", async () => {
 });
 it("a failed refresh keeps the old list and says why", async () => {
   const failed = await mount("en", { peopleIndex: vi.fn(async () => status({ enabled: true, state: "ready", count: 2, refreshedAt: 1, failure: "too-many", missingGroups: 1 })) });
-  expect(text(failed.p)).toContain("The last refresh failed: more than 20,000 people can join. Allow smaller groups. Searches still use the list from");
+  expect(text(failed.p)).toContain("The last refresh failed: the search list would hold more than 20,000 people. Allow smaller groups. Searches still use the list from");
   expect(text(failed.p)).toContain("1 of the allowed groups are no longer in the directory.");
 });
 it("draws nothing when the Hub can't say (an older Hub, or not an administrator)", async () => {
