@@ -28,17 +28,33 @@ export function createRoomStreamAuthority(options: {
   const enrolledVersion = options.dataVersion();
   if (!Number.isSafeInteger(enrolledVersion)) throw Error("Invalid SQLite data version");
   const streams = new Set<Stream>();
+  const closing = new Set<Stream>();
+  let closeScheduled = false;
   let epoch = Symbol();
   let retired = false;
   let lastTime = options.now();
 
+  function scheduleClose(): void {
+    if (closeScheduled || !closing.size) return;
+    closeScheduled = true;
+    setImmediate(() => {
+      closeScheduled = false;
+      for (let i = 0; i < 8; i++) {
+        const stream = closing.values().next().value;
+        if (!stream) break;
+        closing.delete(stream);
+        try { stream.disconnect(); } catch { /* The stream is already fenced. */ }
+      }
+      scheduleClose();
+    });
+  }
+
   function drop(stream: Stream): void {
     if (!stream.valid) return;
     stream.valid = false;
-    queueMicrotask(() => {
-      if (!streams.delete(stream)) return;
-      try { stream.disconnect(); } catch { /* The stream is already fenced. */ }
-    });
+    streams.delete(stream);
+    closing.add(stream);
+    scheduleClose();
   }
 
   function invalidate(scope: Scope, id?: string): void {
@@ -90,6 +106,7 @@ export function createRoomStreamAuthority(options: {
         release() {
           stream.valid = false;
           streams.delete(stream);
+          closing.delete(stream);
         },
       };
     },

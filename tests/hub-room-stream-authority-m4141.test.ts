@@ -26,7 +26,7 @@ describe("mounted room stream authority", () => {
     expect(bob.current()).toBe(true);
     expect(disconnect).not.toHaveBeenCalled();
     expect(authority.enroll(before, proof, disconnect)).toBeNull();
-    await Promise.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(disconnect).toHaveBeenCalledOnce();
     expect(authority.enroll(authority.beginProof()!, proof, vi.fn())?.current()).toBe(true);
   });

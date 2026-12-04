@@ -1065,13 +1065,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
               try {
                 if (!event.audiencePerson) {
                   const member = membership && membership.get(event.roomId);
-                  if (fast && member && unread && !event.removedPerson &&
-                    (event.type === "unread.changed" || event.type === "message.added" && event.includeUnread)) {
-                    if (!fast.current()) return close();
-                    writeProjection(event, groupRooms.streamEvent(member, event, unread), true);
-                    return;
-                  }
-                  await withGroupProjection(projectionLife.signal, () => groupRooms.event(ctx, event, unread, data => writeProjection(event, data)));
+                  // Even a fast stream must yield between batches: hundreds of ready
+                  // promise continuations can otherwise delay socket polling together.
+                  await withGroupProjection(projectionLife.signal, async () => {
+                    if (fast && member && unread && !event.removedPerson &&
+                      (event.type === "unread.changed" || event.type === "message.added" && event.includeUnread)) {
+                      if (!fast.current()) return close();
+                      writeProjection(event, groupRooms.streamEvent(member, event, unread), true);
+                    } else await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
+                  });
                   return;
                 }
                 if (event.type === "invitation.changed") {
