@@ -528,7 +528,8 @@ export class HubCompanyJoin {
   private async resourcePermit(r: JoinRecord, current: () => boolean = () => this.live(r)): Promise<HubGroupPermit> {
     if (!this.live(r)) throw new HubProtocolError("revoked");
     let permit;
-    try { permit = await this.options.groups.check(this.resource(r), { requestId: r.binding.requestId, current }); }
+    // M-4150 B: a join delivers a credential; the owner's AD facts are read now, not the kept ones.
+    try { permit = await this.options.groups.check(this.resource(r), { requestId: r.binding.requestId, current, fresh: true }); }
     catch (error) {
       if (error instanceof HubGroupAuthorizationError && ["denied", "resume-required"].includes(error.reason)) {
         this.atomic(() => {

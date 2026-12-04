@@ -55,6 +55,7 @@ import type { HubMemberFrame, HubServerFrame, PersonKey } from "../types.js";
 import type { HubLinkContext } from "../server.js";
 import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.js";
 import type { Eligibility } from "../directory/types.js";
+import type { PolicyGroupFacts } from "../directory/groups.js";
 import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
 import { HubCatalogService } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
@@ -147,6 +148,8 @@ export interface HubHttp {
   recordIneligible?(person: PersonKey): void;
   /** M-4150: the person's kept directory answer (HubCore.keptEligibility), for checks outside this mount. */
   keptEligibility?(person: PersonKey): Promise<Eligibility>;
+  /** M-4150 B: the person's kept AD group facts (HubCore.keptGroups), for checks outside this mount. */
+  keptGroups?(person: PersonKey, nestedIds?: readonly string[]): Promise<PolicyGroupFacts>;
   memberClosed?(fleetId: string): void;
   memberConnected?(link: HubLinkContext): void;
   memberReady?(link: HubLinkContext): void;
@@ -926,6 +929,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }));
       if (!audited) throw new HubProtocolError("unavailable");          // no answer was written (cannot happen: unavailable throws)
       const eligible = answer !== null;
+      // M-4150 B (the leader): their kept AD group facts go and are read again now (not eligible: they went with the row).
+      if (eligible) await guard(() => core.recheckGroups(target));
       return send(res, 200, { eligible, sessionsEnded });
     }
     if (path === "/hub/v1/admin/rooms/creators") {
@@ -1730,6 +1735,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
     keptEligibility: (person) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptEligibility(person); },
+    keptGroups: (person, nestedIds) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptGroups(person, nestedIds); },
     directorySessions: Object.freeze({
       recentAuthentication: (actor, permit) => sessions.recentAuthentication(actor, permit),
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),

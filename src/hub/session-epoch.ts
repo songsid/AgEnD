@@ -46,5 +46,7 @@ export function advanceHubSessionEpoch(db: Database.Database, expected: number):
   // filter or base) may leave out someone the Hub kept as eligible, and owner-side checks are not tied to that person's own
   // session: every kept answer goes, so each person's next check reads the directory again (HubCore.current).
   db.prepare("UPDATE hub_people SET status='unknown' WHERE status<>'unknown'").run();
+  // M-4150 B: kept AD group facts go too (a Hub mounted before that table existed has none to drop).
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_people_groups'").get()) db.prepare("DELETE FROM hub_people_groups").run();
   return next;
 }

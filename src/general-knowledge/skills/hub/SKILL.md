@@ -141,7 +141,10 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
 - **Who may use the Hub** is checked with the directory at sign-in. The Hub keeps that answer and re-checks everyone
   every 12 hours in the background; it does not ask the directory on each page load. Someone the directory has disabled
   or removed is signed out at the next re-check, or at once with **Check with directory now** (below). If the directory
-  can't be reached, nobody is signed out. Saving new directory settings re-checks everyone.
+  can't be reached, nobody is signed out. Saving new directory settings re-checks everyone. **AD group membership**
+  (group permissions, group roles, sharing with an AD group, AI-app group rules) is kept the same way: someone removed
+  from a group keeps that group's access for up to 12 hours (13 at most), unless an administrator uses **Check with
+  directory now**, which applies at once; someone added gets it at the next check.
 - **People search** (人員搜尋) is the administrator's switch in Administration, off by default. When it is on
   (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
   roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never

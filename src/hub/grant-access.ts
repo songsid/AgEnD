@@ -1,4 +1,5 @@
-/** One operation's owner-grant subject proof. No ambient membership cache or browser-session dependency in durable phases. */
+/** One operation's owner-grant subject proof. No browser-session dependency in durable phases. Group facts are the asker's kept
+ * ones (M-4150 B, HubCore.keptGroups: at most 13 h old), read from the directory when missing or older. */
 import { personKeyString } from "./identity.js";
 import { HubProtocolError, person, uuid, validated } from "./validation.js";
 import type { HubGrant, PersonKey } from "./types.js";
@@ -6,6 +7,7 @@ import type { GroupCheckContext } from "./group-policy/store.js";
 import { MAX_POLICY_MEMBERSHIPS, type PolicyGroupFacts } from "./directory/groups.js";
 import type { HubCore, HubOperationPermit } from "./http/core.js";
 import { grantOf, readDirectAccess } from "./catalog.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
 
 export interface HubGrantSubjectProof extends HubOperationPermit {
   readonly expiresAt: number;
@@ -45,10 +47,13 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
   if (groupNeeded) {
     if (directory.groupPolicy !== "ad-direct-guid" || !read || directory.realm !== asker.realm) throw new HubProtocolError("unavailable");
     const started = time();
-    const observed = await core.grantDirectoryRead(asker, ctx, () => nestedIds.length ? read.call(directory, asker, nestedIds) : read.call(directory, asker));
+    // M-4150 B: the asker's kept group facts (HubCore.keptGroups), read live only when missing or older than 13 h.
+    const observed = await core.grantDirectoryRead(asker, ctx, () => core.keptGroups(asker, nestedIds), false);
     physical = observed.permit; const value = observed.value, finished = time();
+    // Deliberate change (called out for review): a kept answer is accepted while younger than 13 h, not only when it was
+    // observed during this operation.
     if (value.kind === "unknown" || !same(validated(person, value.person), asker) || !Number.isSafeInteger(value.observedAt)
-      || value.observedAt < started || value.observedAt > finished) throw new HubProtocolError("unavailable");
+      || value.observedAt < started - HUB_ELIGIBILITY_STALE_MS || value.observedAt > finished) throw new HubProtocolError("unavailable");
     if (value.kind === "ineligible") {
       if (value.reason !== "gone" && value.reason !== "disabled") throw new HubProtocolError("unavailable");
       throw new HubProtocolError("revoked");
@@ -63,7 +68,8 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
   const subjectMatches = (g: HubGrant) => g.subject.kind === "person" ? same(g.subject.person, asker)
     : g.subject.kind === "team" ? teamObservations.get(g.subject.teamId)?.member === true
     : facts.kind === "complete" && g.subject.group.realm === asker.realm && (g.subject.includeNested ? facts.nestedGroups ?? [] : facts.groups).includes(g.subject.group.objectId);
-  let deadline = Math.min(created + 5_000, facts.kind === "complete" ? facts.observedAt + 5_000 : Infinity);
+  // M-4150 B: the proof lives 5 s from now, and never past the kept answer's 13-hour bound.
+  let deadline = Math.min(created + 5_000, facts.kind === "complete" ? facts.observedAt + HUB_ELIGIBILITY_STALE_MS : Infinity);
   for (const g of grants.values()) if (g && g.state === "active" && g.startsAt <= created && created < g.expiresAt
     && subjectMatches(g)) deadline = Math.min(deadline, g.expiresAt);
   if (facts.kind === "complete" && facts.observedAt > created) throw new HubProtocolError("unavailable");
