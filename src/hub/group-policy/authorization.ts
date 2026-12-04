@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import type { HubAuditStore } from "../audit/index.js";
 import type { HubActor, PersonKey } from "../types.js";
 import { enrolmentScope, type EnrolmentScope } from "../enrolment-code.js";
-import type { HubDirectory } from "../directory/types.js";
+import type { Eligibility, HubDirectory } from "../directory/types.js";
 import { personKeyString } from "../identity.js";
 import { identifier, person, uuid, validated } from "../validation.js";
 import type { HubManagementAuthority, HubJoinIssuerPermit } from "../roles/authority.js";
@@ -46,6 +46,8 @@ export interface HubGroupAuthorizationOptions {
   directory?: Pick<HubDirectory, "checkEligibility">;
   /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
   onIneligible?(person: PersonKey): void;
+  /** M-4150: the owner's kept directory answer (HubCore.keptEligibility); read instead of the directory, with no directory slot. */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
   /** Current issuer permission before first issuance; exact committed redelivery is checked by its owning service first. */
   management?: Pick<HubManagementAuthority, "requireJoinIssuer">;
   /** The mounted role shortcut supplies a fresh hub.admin callback; legacy callers remain root-only. */
@@ -139,7 +141,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
       if (version() !== epoch) throw new HubGroupPolicyError("conflict");
     }
     let invalidated = false;
-    const resources = createHubGroupResources({ db, policy, audit, current: alive, now, directory: options.directory, onIneligible: options.onIneligible, invalidate(tx, changed) {
+    const resources = createHubGroupResources({ db, policy, audit, current: alive, now, directory: options.directory, onIneligible: options.onIneligible, keptEligibility: options.keptEligibility, invalidate(tx, changed) {
       if (tx !== db || !db.inTransaction) throw new HubGroupPolicyError("invalid");
       const previous = version();
       // A resume may advance only its captured epoch. This check is inside the lifecycle
@@ -194,6 +196,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
         if (policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== image || JSON.stringify(bindingOf()) !== binding || version() !== epoch)
           throw new HubGroupPolicyError("conflict");
       };
+      // M-4150: issuance stays a fresh directory read (not the kept answer): it creates a credential, rarely.
       const result = await policy.withDirectoryRead(owner, () => options.directory!.checkEligibility(Object.freeze({ ...owner })));
       if (!result.eligible && result.reason !== "unavailable") { try { options.onIneligible?.(owner); } catch { /* denied either way */ } }
       assertCurrent();

@@ -37,7 +37,7 @@ function call(port: number, ca: string, origin: string, method: string, path: st
         Origin: origin, Host: new URL(origin).host,
         ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {}),
         ...(opts.cookie ? { Cookie: opts.cookie } : {}),
-        ...(opts.csrf ? { "X-CSRF-Token": opts.csrf } : {}),
+        ...(opts.csrf ? { "X-AgEnD-Hub-CSRF": opts.csrf } : {}),
       },
     }, (res) => {
       let text = "";
@@ -79,7 +79,7 @@ describe.skipIf(rig.AGEND_HUB_RIG !== "1" || process.platform === "win32")("Hub 
     finally { await admin?.unbind(); }
   });
 
-  it("init → mount → directory sign-in → admin → disabled in the directory = refused at the next request", async () => {
+  it("init → mount → directory sign-in → admin → disabled in the directory = kept until the Hub checks, then refused", async () => {
     mkdirSync(".artifacts", { recursive: true });
     const home = mkdtempSync(join(process.cwd(), ".artifacts/hub-flow-"));
     chmodSync(home, 0o700);
@@ -122,10 +122,16 @@ describe.skipIf(rig.AGEND_HUB_RIG !== "1" || process.platform === "win32")("Hub 
       expect(overview.status).toBe(200);
       expect(overview.body).toMatchObject({ fleets: [], pairings: [] });
 
-      // Disable only this suite’s administrator: its next request is refused without affecting the shared seed.
+      // Disable only this suite’s administrator (the shared seed is untouched). M-4143/M-4150 (the user, 12-04): the Hub
+      // keeps the directory's answer, so the next request is still served; the Hub's check (here the administrator's own
+      // "Check with directory now"; otherwise the 12-hour refresh) finds them disabled and ends their session at once.
       await admin.modify(ownerDn, new Change({ operation: "add", modification: new Attribute({ type: "pwdAccountLockedTime", values: ["000001010000Z"] }) }));
       const control = createHubDirectory(plan.directory, { bindPassword: rig.AGEND_HUB_RIG_BIND_PASSWORD! });
       try {
+        expect((await call(webPort, ca, webOrigin, "GET", "/hub/v1/admin/overview", { cookie: signIn.cookie! })).status).toBe(200);
+        const checked = await call(webPort, ca, webOrigin, "POST", "/hub/v1/admin/people/check",
+          { cookie: signIn.cookie!, csrf: signIn.body.csrf, body: { person: `rig/${ownerUuid}` } });
+        expect([checked.status, checked.body]).toEqual([200, { eligible: false, sessionsEnded: 1 }]);
         const after = await call(webPort, ca, webOrigin, "GET", "/hub/v1/admin/overview", { cookie: signIn.cookie! });
         expect(after.status).toBeGreaterThanOrEqual(400);
         // Other concurrent suites read the seed account; this flow must not disable their positive control.

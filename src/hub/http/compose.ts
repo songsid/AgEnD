@@ -54,6 +54,7 @@ import { HubEnrolmentCodeLimit } from "../enrolment-code.js";
 import type { HubMemberFrame, HubServerFrame, PersonKey } from "../types.js";
 import type { HubLinkContext } from "../server.js";
 import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.js";
+import type { Eligibility } from "../directory/types.js";
 import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
 import { HubCatalogService } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
@@ -144,6 +145,8 @@ export interface HubHttp {
   checkPerson?(person: PersonKey): Promise<boolean>;
   /** M-4143: a definitive "not eligible" another Hub path got from the directory (marks the person; ends their sessions). Never throws. */
   recordIneligible?(person: PersonKey): void;
+  /** M-4150: the person's kept directory answer (HubCore.keptEligibility), for checks outside this mount. */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
   memberClosed?(fleetId: string): void;
   memberConnected?(link: HubLinkContext): void;
   memberReady?(link: HubLinkContext): void;
@@ -906,15 +909,23 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "person" || typeof (input as { person: unknown }).person !== "string") throw new HubProtocolError("invalid");
       let target: PersonKey; try { target = personFromString((input as { person: string }).person); } catch { throw new HubProtocolError("invalid"); }
       permit.assertCurrent();
-      const id = personKeyString(target), active = () => core.atomic((db) => (db.prepare("SELECT COUNT(*) AS n FROM hub_sessions WHERE person=? AND state='active'").get(id) as { n: number }).n);
-      const before = active();
-      const answer = await guard(() => core.readEligibility(target, true, false));
-      const eligible = answer !== null, sessionsEnded = eligible ? 0 : Math.max(0, before - active());
-      core.atomic((_db, tx) => {
-        core.check(); permit.assertCurrent();
-        core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
-          action: "person.directory-checked", result: "completed", reasonCode: `${eligible ? "eligible" : "not-eligible"}:${id}` });
-      });
+      const id = personKeyString(target), active = (db: { prepare(sql: string): { get(...a: unknown[]): unknown } }) =>
+        (db.prepare("SELECT COUNT(*) AS n FROM hub_sessions WHERE person=? AND state='active'").get(id) as { n: number }).n;
+      const before = core.atomic((db) => active(db));
+      // Prism (#4802): the administrator's authority is checked after the directory answers and before anything is written;
+      // the answer, any session ending and this audit commit together. An administrator checking themselves can thus end
+      // their own session and still get the committed answer.
+      let sessionsEnded = 0, audited = false;
+      const answer = await guard(() => core.readEligibility(target, true, false, {
+        before: () => { core.check(); permit.assertCurrent(); },
+        after: (db, tx, to) => {
+          sessionsEnded = to === "active" ? 0 : Math.max(0, before - active(db)); audited = true;
+          core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
+            action: "person.directory-checked", result: "completed", reasonCode: `${to === "active" ? "eligible" : "not-eligible"}:${id}` });
+        },
+      }));
+      if (!audited) throw new HubProtocolError("unavailable");          // no answer was written (cannot happen: unavailable throws)
+      const eligible = answer !== null;
       return send(res, 200, { eligible, sessionsEnded });
     }
     if (path === "/hub/v1/admin/rooms/creators") {
@@ -1718,6 +1729,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
+    keptEligibility: (person) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptEligibility(person); },
     directorySessions: Object.freeze({
       recentAuthentication: (actor, permit) => sessions.recentAuthentication(actor, permit),
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),
