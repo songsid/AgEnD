@@ -42,11 +42,12 @@ it.each([
 });
 
 it.each([
-  ["en", { ok: true, eligible: true, sessionsEnded: 0 }, "eligible", "Dana Example is still eligible."],
-  ["en", { ok: true, eligible: false, sessionsEnded: 2 }, "not-eligible", "Dana Example is no longer eligible. Their sessions have ended."],
-  ["en", { ok: true, eligible: false, sessionsEnded: 0 }, "not-eligible", "Dana Example is no longer eligible. They weren’t signed in."],
-  ["zh-TW", { ok: true, eligible: true, sessionsEnded: 0 }, "eligible", "Dana Example 仍符合資格。"],
-  ["zh-TW", { ok: true, eligible: false, sessionsEnded: 1 }, "not-eligible", "Dana Example 已不符合資格，已將其登出。"],
+  ["en", { ok: true, eligible: true, sessionsEnded: 0 }, "eligible", "Dana Example can still use the Hub."],
+  ["en", { ok: true, eligible: false, sessionsEnded: 2 }, "not-eligible", "Dana Example can no longer use the Hub and has been signed out."],
+  ["en", { ok: true, eligible: false, sessionsEnded: 0 }, "not-eligible", "Dana Example can no longer use the Hub; they weren’t signed in."],
+  ["zh-TW", { ok: true, eligible: true, sessionsEnded: 0 }, "eligible", "Dana Example 仍可使用 Hub。"],
+  ["zh-TW", { ok: true, eligible: false, sessionsEnded: 1 }, "not-eligible", "Dana Example 已不能使用 Hub，已將其登出。"],
+  ["zh-TW", { ok: true, eligible: false, sessionsEnded: 0 }, "not-eligible", "Dana Example 已不能使用 Hub；目前沒有登入。"],
   ["en", { ok: false, status: 503, code: "unavailable" }, "error", "The directory didn’t answer. Nothing changed; try again later."],
   ["en", { ok: false, status: 403, code: "forbidden" }, "error", "Only an administrator can do this."],
   ["zh-TW", { ok: false, status: 429, code: "backpressure" }, "error", "組織目錄忙碌中，請稍後再試。"],

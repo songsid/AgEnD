@@ -12,9 +12,9 @@ register("hubDirectoryCheck", {
     title: "Check a person with the directory",
     lead: "Use when someone left or was disabled in the directory; otherwise the Hub re-checks everyone every 12 hours.",
     check: "Check with directory now", checking: "Checking…",
-    eligible: "{0} is still eligible.",
-    ended: "{0} is no longer eligible. Their sessions have ended.",
-    notSignedIn: "{0} is no longer eligible. They weren’t signed in.",
+    eligible: "{0} can still use the Hub.",
+    ended: "{0} can no longer use the Hub and has been signed out.",
+    notSignedIn: "{0} can no longer use the Hub; they weren’t signed in.",
     unavailable: "The directory didn’t answer. Nothing changed; try again later.",
     busy: "The directory is busy. Try again in a moment.",
     denied: "Only an administrator can do this.",
@@ -24,9 +24,9 @@ register("hubDirectoryCheck", {
     title: "向組織目錄確認人員",
     lead: "有人離職或在組織目錄被停用時使用；平常 Hub 每 12 小時會自動重新確認所有人。",
     check: "立即向組織目錄確認", checking: "確認中…",
-    eligible: "{0} 仍符合資格。",
-    ended: "{0} 已不符合資格，已將其登出。",
-    notSignedIn: "{0} 已不符合資格；目前沒有登入。",
+    eligible: "{0} 仍可使用 Hub。",
+    ended: "{0} 已不能使用 Hub，已將其登出。",
+    notSignedIn: "{0} 已不能使用 Hub；目前沒有登入。",
     unavailable: "組織目錄沒有回應，沒有任何變更，請稍後再試。",
     busy: "組織目錄忙碌中，請稍後再試。",
     denied: "只有管理員可以執行這項操作。",
@@ -62,7 +62,7 @@ export function HubDirectoryCheckCard({ client }) {
     ${picked ? html`<div class="hub-directory-check-person" data-picked="1"><p><strong>${nameOf(picked)}</strong>
         ${picked.login && picked.login !== nameOf(picked) ? html` <small class="note"><code>${picked.login}</code></small>` : null}</p>
       <button type="button" class="btn btn-sm btn-primary hub-directory-check-go" disabled=${busy} onClick=${check}>${td(busy ? "checking" : "check")}</button></div>` : null}
-    ${/* The answer in body text (not the muted hint style): "no longer eligible" is news, not a hint. */ ""}
+    ${/* The answer in body text (not the muted hint style): "can no longer use the Hub" is news, not a hint. */ ""}
     ${msg ? html`<p class=${msg.ok ? "hub-directory-check-result" : "err"} role=${msg.ok ? "status" : "alert"} data-result=${msg.ok ? (msg.eligible ? "eligible" : "not-eligible") : "error"}>${msg.text}</p>` : null}
   </section>`;
 }
