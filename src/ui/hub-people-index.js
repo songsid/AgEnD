@@ -10,7 +10,7 @@ import { dateTimeText, zhClock } from "/assets/clock-text.js";
 register("hubPeopleIndex", {
   en: {
     title: "People search",
-    lead: "When this is on, people are found by any part of their name, account or email everywhere people are added in the Hub. For this, the Hub keeps a search index: a snapshot of eligible people and of people already active on the Hub. It keeps only names, accounts, emails, departments and directory IDs, and uses them only to find people. Matches are suggestions: the Hub checks eligibility before adding someone.",
+    lead: "When this is on, people are found by any part of their name, account or email everywhere people are added in the Hub. For this, the Hub keeps a search list: a snapshot of eligible people and of people already active on the Hub. It keeps only names, accounts, emails, departments and directory IDs, and uses them only to find people. Matches are suggestions: the Hub checks eligibility before adding someone.",
     toggle: "Keep a people list for search",
     ready: "Last refreshed {0} · {1} people", refreshing: "Refreshing…", empty: "Not refreshed yet.",
     failedKept: "The last refresh failed: {0}. Searches still use the list from {1}.", failed: "The refresh failed: {0}.",
@@ -22,7 +22,7 @@ register("hubPeopleIndex", {
   },
   "zh-TW": {
     title: "人員搜尋",
-    lead: "開啟後，在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份搜尋索引，收錄符合資格的人員，以及已在 Hub 活動的人員。索引只保存姓名、帳號、Email、部門和目錄 ID，只用來找人。搜尋結果僅供選擇，實際新增前 Hub 會確認對方的資格。",
+    lead: "開啟後，在 Hub 裡任何新增人員的地方，都能用姓名、帳號或 Email 的任何一部分找人。為此，Hub 會保存一份搜尋名單，收錄符合資格的人員，以及已在 Hub 活動的人員。索引只保存姓名、帳號、Email、部門和目錄 ID，只用來找人。搜尋結果僅供選擇，實際新增前 Hub 會確認對方的資格。",
     toggle: "儲存人員名單以便搜尋",
     ready: "上次更新：{0} · {1} 人", refreshing: "更新中…", empty: "尚未更新。",
     failedKept: "上次更新失敗：{0}。搜尋仍使用 {1} 的名單。", failed: "更新失敗：{0}。",

@@ -135,7 +135,7 @@ describe("#12 / #16: the Hub administrator's approve and revoke", () => {
       await until(() => pg.root.querySelector('[data-fleet="a1"] [role=menuitem]'));
       fire(pg.root.querySelector('[data-fleet="a1"] [role=menuitem]') as any, "click");
       await until(() => c.revokeFleet.mock.calls.length);
-      expect(said.mock.calls.map(x => x[0]).at(-1)).toBe("Revoke Dave's fleet? It disconnects and everything it shares is withdrawn.");
+      expect(said.mock.calls.map(x => x[0]).at(-1)).toBe("Revoke Dave's Fleet? It disconnects and everything it shares is withdrawn.");
     } finally { i18n.register("hub", saved); }
   });
   it.each([["en", "Online now", "No connection recorded", "Joined"], ["zh-TW", "目前在線", "沒有連接紀錄", "加入時間"]])("distinguishes same-name active Fleets through revoke confirmation (%s)", async (lang, online, unseen, joined) => {
@@ -176,8 +176,8 @@ describe("#12 / #16: the Hub administrator's approve and revoke", () => {
     await until(() => c.revokeFleet.mock.calls.length);
     expect(c.revokeFleet).toHaveBeenCalledExactlyOnceWith(second.id);
   });
-  it.each([["a1", "Revoke Dave's fleet “build-box”? It disconnects and everything it shares is withdrawn."],
-    ["a2", "Revoke Erin's fleet? It disconnects and everything it shares is withdrawn."]])("revoking %s names the Fleet as its row does", async (fleet, words) => {
+  it.each([["a1", "Revoke Dave's Fleet “build-box”? It disconnects and everything it shares is withdrawn."],
+    ["a2", "Revoke Erin's Fleet? It disconnects and everything it shares is withdrawn."]])("revoking %s names the Fleet as its row does", async (fleet, words) => {
     const { pg, c } = await admin(); const said = asked();
     fire(pg.root.querySelector(`[data-fleet="${fleet}"] button[aria-haspopup=menu]`) as any, "click");
     await until(() => pg.root.querySelector(`[data-fleet="${fleet}"] [role=menuitem]`));
@@ -194,7 +194,7 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
     expect([T("zh-TW", "hub.freeze"), T("zh-TW", "hubOwner.pauseTitle"), T("zh-TW", "hubOwner.pauseGo")]).toEqual(["停止分享", "停止分享", "停止分享…"]);
     for (const lang of ["en", "zh-TW"]) for (const key of ["hub.freezeAsk", "hubOwner.pauseLead"]) {
       const s = T(lang, key, "Atlas");
-      expect(s).toMatch(lang === "en" ? /shared again from its fleet/ : /回到它的 Fleet 重新分享/);
+      expect(s).toMatch(lang === "en" ? /shared again from its Fleet/ : /回到它的 Fleet 重新分享/);
       expect(s).toMatch(lang === "en" ? /everyone has to be allowed to ask again/ : /每個人都要重新允許/);
     }
     for (const lang of ["en", "zh-TW"]) for (const key of ["hub.freeze", "hub.freezeAsk", "hub.frozen", "hub.state_frozen", "hubOwner.pauseGo", "hubOwner.pauseTitle", "hubOwner.pauseLead", "hubOwner.statePaused"])

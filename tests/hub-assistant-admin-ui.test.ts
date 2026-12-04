@@ -191,7 +191,8 @@ describe("Hub room-assistant administration with the real shared UI", () => {
   });
 
   it.each([[false, true], [true, false], [true, true]])("mounts the lazy admin cards only with server feature=%s and client capability=%s", async (offered, capable) => {
-    const p = page({ url: "http://127.0.0.1:19290/ui/hub/admin" }); pages.push(p); p.document.body.setAttribute("data-hub", "hub"); words.setLang("en", { store: false });
+    // S-297: rooms and the room assistant are on Administration → Features.
+    const p = page({ url: "http://127.0.0.1:19290/ui/hub/admin?view=features" }); pages.push(p); p.document.body.setAttribute("data-hub", "hub"); words.setLang("en", { store: false });
     const read = vi.fn(async () => ({ ok: true, ...view() }));
     clients.setHubClient({ roomsLive: () => true, roomCreators: async () => ({ ok: true, people: [], teams: [] }), adminRooms: async () => ({ ok: true, rooms: [] }), assistantAdminV1: capable, assistantSettings: read, assistantUsage: async () => ({ ok: true, ...usage() }),
       rooms: async () => ({ ok: true, rooms: [] }), onSignedOut: () => () => {}, session: async () => ({ ok: true, signedIn: true, admin: true, displayName: "Admin", features: offered ? ["room-assistant-v1"] : [] }),
@@ -204,7 +205,7 @@ describe("Hub room-assistant administration with the real shared UI", () => {
     if (offered && capable) {
       expect(p.root.querySelector(".hub-admin-rooms")).toBeTruthy();
       expect(p.root.textContent.indexOf(p.root.querySelector(".hub-admin-rooms").textContent)).toBeLessThan(p.root.textContent.indexOf("Room assistant"));
-      expect(p.root.textContent.indexOf("Room assistant")).toBeLessThan(p.root.textContent.indexOf(p.root.querySelector(".hub-fleet-list").textContent));
+      expect(p.root.querySelector(".hub-fleet-list")).toBeNull();          // Connected Fleets stay on People and Fleets
     }
   });
 });

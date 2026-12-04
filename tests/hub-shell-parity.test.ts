@@ -127,7 +127,9 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     expect(limited.root.querySelector("[data-personal-admin]")).toBeNull();
     expect(calls).not.toContain("GET /hub/v1/admin/personal-agents");
     await limited.unmount(); mounted.splice(mounted.indexOf(limited), 1); limited.restore();
-    const administrator = await hub({ ...options, admin: true });
+    // S-297: personal agents are on Administration → Features (Hub administrators only); a Fleet manager has no such tab.
+    expect(limited.root.querySelector('.hub-admin-tab[href="/ui/hub/admin?view=features"]')).toBeNull();
+    const administrator = await hub({ ...options, admin: true, path: "/ui/hub/admin?view=features" });
     await until(() => administrator.root.querySelector("[data-personal-admin]"));
     expect(administrator.root.querySelector("[data-personal-admin]")).toBeTruthy();
     await until(() => calls.includes("GET /hub/v1/admin/personal-agents"));

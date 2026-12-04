@@ -6,6 +6,8 @@ import { register, t } from "/assets/app-i18n.js";
 import { ht } from "./hub-teams-strings.js";
 // S-296: the list separator lives with its consumer, so a tab that kept the release hub-teams-strings.js still has it.
 register("hubTeamsList", { en: { sep: ", " }, "zh-TW": { sep: "、" } });
+// S-297: one team's button says "Manage", not "Manage teams" (registered here, with its consumer).
+register("hubTeamsRow", { en: { manage: "Manage" }, "zh-TW": { manage: "管理" } });
 import { assetUrl } from "/assets/asset-url.js";
 import { searchablePeopleQuery } from "./hub-people-query.js";
 import { PeoplePaste, pasteText } from "./hub-people-paste.js";
@@ -189,7 +191,7 @@ export function HubTeamsPage({ client, mode = "lead", person }) {
       ${selected !== null ? html`<${TeamEditor} key=${selected} client=${client} id=${selected || null} mode=${mode} onBack=${() => { setSelected(null); refresh(); }} onSaved=${team => { setSelected(team.id); refresh(); }} />`
         : html`<section class="card"><div class="hub-team-head"><h3>${ht("title")}</h3>${settings?.canCreate || mode === "admin" && !settings ? html`<button type="button" class="btn btn-primary hub-team-button" onClick=${() => setSelected("")}>${ht("create")}</button>` : null}</div>
           ${error ? html`<p class="err" role="alert">${error}</p><button type="button" class="btn hub-team-button" onClick=${refresh}>${ht("retry")}</button>` : null}
-          ${rows === null ? html`<p role="status">${ht("loading")}</p>` : shown.length ? html`<ul class="hub-team-list">${shown.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong><small class="note hub-team-detail">${row.leadNames?.join(t("hubTeamsList.sep")) || row.leadName} · ${row.departmentName ? ht("departmentLine", row.departmentName) + " · " : ""} ${ht("count", row.memberCount ?? row.members.length)}</small></span>${row.canManage || row.members?.length ? html`<button type="button" class="btn hub-team-button" aria-label=${ht("edit", row.name)} onClick=${() => setSelected(row.id)}>${ht(row.canManage ? "manage" : "view")}</button>` : null}</li>`)}</ul>` : html`<p class="note">${ht(mode === "admin" ? "empty" : "noMine")}</p>`}
+          ${rows === null ? html`<p role="status">${ht("loading")}</p>` : shown.length ? html`<ul class="hub-team-list">${shown.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong><small class="note hub-team-detail">${row.leadNames?.join(t("hubTeamsList.sep")) || row.leadName} · ${row.departmentName ? ht("departmentLine", row.departmentName) + " · " : ""} ${ht("count", row.memberCount ?? row.members.length)}</small></span>${row.canManage || row.members?.length ? html`<button type="button" class="btn hub-team-button" aria-label=${ht("edit", row.name)} onClick=${() => setSelected(row.id)}>${row.canManage ? t("hubTeamsRow.manage") : ht("view")}</button>` : null}</li>`)}</ul>` : html`<p class="note">${ht(mode === "admin" ? "empty" : "noMine")}</p>`}
         </section>`}
     </div>`}</div>`;
 }

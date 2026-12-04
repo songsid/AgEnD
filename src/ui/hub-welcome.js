@@ -98,7 +98,7 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
   const fleets = Array.isArray(connect.fleets) ? connect.fleets.filter((f) => f.status !== "revoked") : [];
   return html`${admin && fresh && !dismissed ? html`<div class="hub-launch-banner" role="status" data-welcome="ready"><${Icon} name="info" size=${16} />
-      <span>${hg("readyBanner")} <a href="/ui/hub/admin?view=manage">${hg("readyGo")}</a></span>
+      <span>${hg("readyBanner")} <a href="/ui/hub/admin?view=people">${hg("readyGo")}</a></span>
       <button type="button" class="icon-btn" aria-label=${hg("readyDismiss")} title=${hg("readyDismiss")} onClick=${dismiss}><${Icon} name="close" size=${16} /></button></div>` : null}
     ${error === "busy" ? html`<p class="note" role="status" data-welcome="busy">${hr("busy")}</p>` : null}
     ${error === "unknown" || chat.state === "unknown" ? html`<p class="note" role="status" data-welcome="unknown">${hg("unknown")} <button type="button" class="btn btn-sm" onClick=${load}>${hg("retry")}</button></p>` : null}

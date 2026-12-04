@@ -55,11 +55,12 @@ export function GroupPermissionsCard() {
     <div class="hub-groups-actions"><a class="btn btn-primary" href="/ui/hub/admin?view=groups" onClick=${go}>${hg("entryOpen")}</a></div></section>`;
 }
 
-export function HubGroupPolicyPage({roleShortcut=false,directory=false}={}) {
+export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=true}={}) {
   const title=hg(roleShortcut?"allowedListTitle":"title");
   const c = hubClient();
   const teamSummaries = useAllowedTeams(c);
-  useEffect(() => { setTitle(title); }, [title]);           // the tab names this page (Argon #17)
+  // The tab names this page (Argon #17); under Administration's tabs (S-297) the page title stays "Administration".
+  useEffect(() => { if (ownTitle) setTitle(title); }, [title, ownTitle]);
   const [view, setView] = useState(null), [error, setError] = useState(""), [msg, setMsg] = useState(null);
   const [state, setState] = useState("never-enabled"), [groups, setGroups] = useState([]);
   const [dn, setDn] = useState(""), [adding, setAdding] = useState(false), [addError, setAddError] = useState("");

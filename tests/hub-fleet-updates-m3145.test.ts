@@ -1,5 +1,5 @@
 /**
- * M-3145 (docs/design/hub-fleet-versions.md §4.2, §4.5; API M-3144): on Administration → Connected fleets, a Fleet that
+ * M-3145 (docs/design/hub-fleet-versions.md §4.2, §4.5; API M-3144): on Administration → Connected Fleets, a Fleet that
  * is behind and whose owner allows it has **Update**; one whose owner does not, "Owner updates it"; above the list,
  * "Update {n} Fleets that allow it". Each asks first (the administrator's press is the Hub side's consent); the target is
  * always the saved recommendation, guarded by its revision. While a request is open, its one status line (and Cancel /

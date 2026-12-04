@@ -1,5 +1,5 @@
 /**
- * M-3975: Administration → People search through the real Hub HTTP server: admin-only status, switch and Refresh now;
+ * M-3975: Administration → People and Fleets → People search through the real Hub HTTP server: admin-only status, switch and Refresh now;
  * a member or a signed-out browser is refused; the session offers people-index-v1 only on a Hub that has the index.
  */
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ async function world(withIndex = true) {
   return { r, admin: await r.signIn("admin"), member: await r.signIn("member"), peopleIndex, reads: () => reads };
 }
 
-describe("M-3975 Administration → People search", () => {
+describe("M-3975 Administration → People and Fleets → People search", () => {
   it("is off by default; the administrator turns it on (a refresh starts), refreshes, and turns it off", async () => {
     const w = await world();
     expect((await w.r.call(w.admin, "GET", PATH)).json).toMatchObject({ enabled: false, state: "off", count: 0 });

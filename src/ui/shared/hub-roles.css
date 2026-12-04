@@ -15,7 +15,9 @@
 .hub-role-list tr { cursor:pointer; }
 .hub-role-list tr:hover { background:var(--surface-2); }
 .hub-role-list td:first-child { min-width:0; }
-.hub-role-list td:first-child .tag { display:table; margin-top:var(--s-1); }
+/* S-297: the badge is as wide as its word; the admin column's overflow-wrap:anywhere had shrunk it to one CJK character, so
+   「內建」 ran over its own padding. */
+.hub-role-list td:first-child .tag { display:table; margin-top:var(--s-1); width:max-content; overflow-wrap:normal; }
 .hub-role-list .hub-role-purpose { max-width:24rem; color:var(--text-2); }
 .hub-role-assigned-count { font-size:var(--fs-sm); }
 .hub-roles .s-actions { flex-wrap:nowrap; }
