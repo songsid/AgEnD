@@ -45,6 +45,16 @@ describe("S-303: a team row's separators stay with the part after them", () => {
   });
 });
 
+describe("S-303: the numbered steps keep their spacing", () => {
+  it("ol.hub-steps outranks hub.css's .hub-steps status list, whichever loads last; step 2's notes are spaced", () => {
+    const owner = read("src/ui/shared/hub-owner.css");
+    expect(owner).toContain("ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); counter-reset: hub-step; }");
+    expect(owner).not.toMatch(/^\.hub-steps \{/m);
+    expect(read("src/ui/shared/hub.css")).toMatch(/^\.hub-steps \{ [^}]*gap: var\(--s-1\)/m);   // the status list it must outrank
+    expect(owner).toContain(".hub-join-step2 > * + .note { margin-top: var(--s-2); }");
+  });
+});
+
 describe("S-303: step 2 says \"too\" once", () => {
   it("en and zh-TW", () => {
     const src = read("src/ui/hub-join-steps.js");
