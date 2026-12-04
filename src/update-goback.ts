@@ -24,7 +24,8 @@ import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest } from "./update-snapshot-manifest.js";
 import { walkScope } from "./update-snapshot.js";
-import { hasHubServerState, isHubServerStatePath } from "./hub/compose/storage.js";
+import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
+import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 
 /** The lowest transaction protocol a version Go back returns to must speak (handoff takeover, the fleet's hand-back). */
@@ -236,7 +237,7 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");
       mkdirSync(work, { recursive: true, mode: 0o700 });
-      const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone }, { snapshotFrom: kept.snapshotDir });
+      const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease ?? takeHubOwnerLease }, { snapshotFrom: kept.snapshotDir });
       if (!h.ok) return { ok: false, reason: `the home from before ${kept.version} can't be restored: ${h.reason}` };
       const record = readAttemptRecord(home, goBackId, io);
       const id = record && identityOf(record);

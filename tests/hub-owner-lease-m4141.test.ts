@@ -104,6 +104,9 @@ describe.skipIf(process.platform === "win32")("Hub owner lease", () => {
     const lease = takeHubOwnerLease(home);
     try {
       expect(restoreHome(home, attempt, { proveWritersGone })).toMatchObject({
+        ok: false, manual: true, reason: expect.stringContaining("owner lease"),
+      });
+      expect(restoreHome(home, attempt, { proveWritersGone, takeHubRestoreLease: takeHubOwnerLease })).toMatchObject({
         ok: false, manual: false, reason: expect.stringContaining("already in use"),
       });
       expect(existsSync(join(attempt, "restore.log"))).toBe(false);

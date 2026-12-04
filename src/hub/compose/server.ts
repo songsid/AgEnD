@@ -478,6 +478,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       teardown.add("directory security notices", () => directoryNotices.close());
       const mountedDirectory: HubMountedDirectory = Object.freeze({
         decision: directoryDecision,
+        hostNotices: Object.freeze({ forHost: directoryNotices.forHost, acknowledgeHost: directoryNotices.acknowledgeHost }),
         current: live,
         source: () => db.transaction(() => {
           const stamp = directoryBarrier.capture();

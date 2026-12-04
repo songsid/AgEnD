@@ -22,6 +22,7 @@ const inventory = {
   "hub/initialization.ts": "Reads sealed identity material",
   "hub/owner-lease.ts": "Creates and owns the lock inode",
   "hub/owner-protocol.ts": "Writes the protocol row only under a verified native server DB lease",
+  "hub/server-state-paths.ts": "Built-in-only authority path and presence checks",
   "hub/settings-commit.ts": "Borrows the same-process lease or takes an offline lease for the synchronous commit",
   "hub/settings-directory-recovery.ts": "Cold participant takes the lease before opening another connection",
   "hub/settings-member-address.ts": "Journaled writer behind settings-commit",

@@ -4,10 +4,16 @@ import { HUB_HTTP_MIGRATIONS } from "./http/schema.js";
 import { withHubDirectoryNoticeRecovery } from "./settings-directory-recovery.js";
 import { HUB_DIRECTORY_HOST_NOTICE_SINK, parseHubDirectoryNoticeQuery, type HubDirectoryNoticeQuery,
   type HubDirectoryNotices, type HubDirectoryNoticeHostContext } from "./settings-directory-notices.js";
+import type { HubMountedDirectory } from "./settings-directory-runtime.js";
 import type { HubInitHostOwner } from "./init/types.js";
 import { HubProtocolError, identifier, uuid, validated } from "./validation.js";
 
-export function createHubDirectoryHostNotices(options: { home: string; readHub(): unknown; current(): boolean }) {
+export function createHubDirectoryHostNotices(options: {
+  home: string;
+  readHub(): unknown;
+  current(): boolean;
+  mounted?(): HubMountedDirectory | null;
+}) {
   const home = options.home, readHub = options.readHub.bind(options), hostCurrent = options.current.bind(options);
   function run<T>(owner: HubInitHostOwner, work: (notices: Readonly<Pick<HubDirectoryNotices, "forHost" | "acknowledgeHost">>,
     ctx: HubDirectoryNoticeHostContext) => T): T {
@@ -22,6 +28,11 @@ export function createHubDirectoryHostNotices(options: { home: string; readHub()
       return latest?.hubId === settings.hubId && latest?.memberOrigin === settings.memberOrigin;
     };
     if (!current()) throw new HubProtocolError("revoked");
+    const mounted = options.mounted?.();
+    if (mounted?.hostNotices) {
+      if (mounted.decision.hubId !== settings.hubId || !mounted.current()) throw new HubProtocolError("unavailable");
+      return work(mounted.hostNotices, { requestId, current: () => current() && mounted.current() });
+    }
     return withHubDirectoryNoticeRecovery({ home, hubId: settings.hubId, memberOrigin: settings.memberOrigin,
       migrations, hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, current }, notices => work(notices, { requestId, current }));
   }

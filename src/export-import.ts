@@ -1,5 +1,5 @@
 import { ensureAgendHome } from "./agend-home.js";
-import { hasHubServerState } from "./hub/compose/storage.js";
+import { hasHubServerState } from "./hub/server-state-paths.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { STATE_LEASE_FILE, takeSharedLease } from "./state-lease.js";
 import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
