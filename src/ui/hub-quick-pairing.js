@@ -96,22 +96,22 @@ export function QuickPairingGuide({ allowed = false, publishAllowed = false, onC
 }
 
 function Notice({ notice, admin = false, memberOrigin = null, after = () => {}, onReview = null }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false), [errorKey, setErrorKey] = useState(null);
   const live = useRef(true); useEffect(() => () => { live.current = false; }, []);
   const revoke = async () => {
     if (busy || notice.revoked) return;
     if (!(await confirmDialog({ message: hq("revokeAsk", notice.label), confirmLabel: hq("revoke"), danger: true })) || !live.current) return;
-    setBusy(true); setError(false); const c = hubClient();
+    setBusy(true); setErrorKey(null); const c = hubClient();
     const r = await (admin ? c.revokeFleet(notice.fleetId) : c.revokeOwnFleet(notice.fleetId, notice.generation));
     if (!live.current) return;
-    setBusy(false); if (!r.ok) setError("revokeFailed"); else after();
+    setBusy(false); if (!r.ok) setErrorKey("revokeFailed"); else after();
   };
   const review = async () => {
     if (busy || !onReview) return;
-    setBusy(true); setError(false);
+    setBusy(true); setErrorKey(null);
     let ok = false;
     try { ok = (await onReview(notice.id))?.ok === true; } catch { /* keep the notice prominent on failure */ }
-    if (live.current) { setBusy(false); if (!ok) setError("reviewFailed"); }
+    if (live.current) { setBusy(false); if (!ok) setErrorKey("reviewFailed"); }
   };
   const reviewButton = onReview && !notice.reviewed
     ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${review}>${hq("markReviewed")}</button>` : null;
@@ -130,7 +130,7 @@ function Notice({ notice, admin = false, memberOrigin = null, after = () => {}, 
       ${reviewButton}
     </div>` : null}
     ${notice.reviewed ? html`<span class="tag">${hq("reviewed")}</span>` : null}
-    ${error ? html`<p class="err" role="alert">${hq(error)}</p>` : null}</div>`;
+    ${errorKey ? html`<p class="err" role="alert">${hq(errorKey)}</p>` : null}</div>`;
 }
 
 /** Narrowing remains available when current connect permission is denied or unknown. */

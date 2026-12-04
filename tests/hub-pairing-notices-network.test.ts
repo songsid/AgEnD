@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { hubRig } from "./helpers/hub-rig.js";
 import { HubSocket } from "../src/hub/socket.js";
+import { hubWelcomeCapabilities } from "../src/hub/server.js";
 import { createHubPairingNoticeInbox, HUB_PAIRING_INBOX_MIGRATION } from "../src/hub/member/pairing-notices.js";
 import { HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../src/hub/protocol.js";
 import type { HubPairingNotice } from "../src/hub/types.js";
@@ -45,6 +46,15 @@ describe("pairing notices negotiate before any new wire frame", () => {
     await expect(c.value.authorize({ messageId: randomUUID(), operationId, exposureRevision: 1, phase: "begin" })).resolves.toMatchObject({ operationId });
     expect(sent.filter((f: any) => f.type === "pairing.notice" || f.type === "pairing.notice-ack")).toEqual([]);
   });
+});
+
+it("keeps notice review out of a legacy welcome even when the Hub offers it", () => {
+  const review = HUB_PAIRING_NOTICE_REVIEW_CAPABILITY;
+  const legacy = ["welcome-caps-v1", "pairing-notices-v1"];
+  const configured = [...legacy, review];
+  expect(hubWelcomeCapabilities(configured, legacy)).toEqual(legacy);
+  expect(hubWelcomeCapabilities(configured, [legacy[0]!, review])).toEqual(legacy);
+  expect(hubWelcomeCapabilities(configured, [...legacy, review])).toEqual(configured);
 });
 
 it("delivers a review over a negotiated TLS link and acks it only after inbox persistence", async () => {
