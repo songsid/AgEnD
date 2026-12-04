@@ -26,6 +26,33 @@ async function teams(lang: string) {
   return [...p.document.querySelectorAll(".hub-team-detail")].map((e: any) => (e.textContent || "").replace(/\s+/g, " ").trim());
 }
 
+// S-303: the parts after the lead names carry their own "·" + no-break space and do not wrap inside, so a wrapped phone
+// line starts with "· 3 members" and never ends in a dangling " ·".
+describe("S-303: a team row's separators stay with the part after them", () => {
+  it.each(["en", "zh-TW"])("%s", async lang => {
+    await teams(lang);
+    const p = pages.at(-1)!, rows = [...p.document.querySelectorAll(".hub-team-detail")] as any[];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      const parts = [...row.querySelectorAll(".hub-team-part")].map((e: any) => e.textContent);
+      expect(parts.length, row.textContent).toBe(1);
+      expect(parts[0]!.startsWith("·\u00a0"), parts[0]).toBe(true);
+      expect(row.textContent).not.toMatch(/ · /);
+    }
+  });
+  it("the part does not wrap inside", () => {
+    expect(read("src/ui/shared/hub-teams.css")).toContain(".hub-team-detail .hub-team-part { white-space: nowrap; }");
+  });
+});
+
+describe("S-303: step 2 says \"too\" once", () => {
+  it("en and zh-TW", () => {
+    const src = read("src/ui/hub-join-steps.js");
+    for (const s of ['step2Code: " A live join code also completes this step."', 'step2Code: "有一組有效的加入碼，這一步就算完成。"']) expect(src).toContain(s);
+    for (const s of ["A live join code counts too.", "有效的加入碼也算完成。"]) expect(src).not.toContain(s);
+  });
+});
+
 describe("one member, one room", () => {
   it.each([["en", ["1 member", "2 members", "1 member"]], ["zh-TW", ["1 位成員", "2 位成員", "1 位成員"]]])("Teams rows (%s)", async (lang, counts) => {
     const rows = await teams(lang);
