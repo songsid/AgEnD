@@ -1005,6 +1005,28 @@ describe.skipIf(process.platform === "win32")("Hub owner lease serving lifecycle
     try { expect(owner.held()).toBe(true); }
     finally { owner.release(); }
   });
+
+  it("restarts a role-enabled Hub after native streams have recorded the owner marker", async () => {
+    const r = await directoryRuntimeRig();
+    await r.runtime.close();
+    const owner = takeHubOwnerLease(r.hub.home);
+    try {
+      const db = new Database(join(r.hub.home, SERVER_SET.database), { fileMustExist: true });
+      try {
+        // Seed the durable result of stream activation while stopped so the test also
+        // runs on CI filesystems where native stream ownership cannot be enabled.
+        db.exec("INSERT INTO hub_schema(component,version) VALUES ('s5-owner-lease',1)");
+      } finally { db.close(); }
+    } finally { owner.release(); }
+
+    const restarted = r.build();
+    try {
+      await restarted.apply(r.hub.config);
+      expect(restarted.serverHealth(r.hub.config.hub), JSON.stringify(restarted.currentHolds())).toBe("ready");
+      const session = await directoryBrowser(r.hub, undefined, { login: ADMIN.login, password: "Dummy-browser-only" });
+      expect(session).toMatchObject({ status: 200, json: { signedIn: true, admin: true } });
+    } finally { await restarted.close(); }
+  });
 });
 
 describe.skipIf(process.platform === "win32")("initial directory fixture port allocation", () => {

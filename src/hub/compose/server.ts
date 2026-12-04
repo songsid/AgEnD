@@ -482,7 +482,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       // A never-enabled directory binding awaiting repair keeps its existing root repair path.
       const rolesMounted=httpEntry.roleSettingsV1===true&&inspectHubGroupPolicyBinding(db,settings.hubId,resolvedDirectory.realm,groupGeneration).kind==="ready";
       if(rolesMounted){
-        const cutover=createHubRoleCutover({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,transport:store,migrations,current:live,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
+        const cutover=createHubRoleCutover({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,transport:store,migrations:hubMigrationsWithOwner(db,migrations,ownerLease),current:live,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
         teardown.add("role migration",()=>cutover.close());const result=cutover.migrate();
         if(!result.ok)throw new HubStateError("hub-state-mismatch",`role migration is held (${result.code})`);
       }
