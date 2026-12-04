@@ -73,11 +73,12 @@ describe("step 2: who can join", () => {
   }
   // S-299 (leader Q4): one editor. Step 2 shows the allowed list's saved entry count and opens the list; it edits nothing.
   const card = (c: any, lang?: string) => mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: [], client: c, webOrigin: "https://hub.example.com" }, lang);
-  const row = (n: number) => ({ group: { realm: "example", objectId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}` }, dn: `CN=G${n},DC=example,DC=test`, allow: ["ask_agents"], maxFleets: 0 });
+  // Leader: the count is the entries that let people connect (step2Done's groupLetsJoin), the total only as context. Entry 1 connects.
+  const row = (n: number, join = n === 1) => ({ group: { realm: "example", objectId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}` }, dn: `CN=G${n},DC=example,DC=test`, allow: join ? ["ask_agents", "pair_fleet"] : ["ask_agents"], maxFleets: join ? 1 : 0 });
   it.each([
-    ["en", 0, "No entries in the allowed list yet"], ["en", 1, "1 entry in the allowed list"], ["en", 3, "3 entries in the allowed list"],
-    ["zh-TW", 0, "允許清單還沒有項目"], ["zh-TW", 1, "允許清單有 1 個項目"], ["zh-TW", 3, "允許清單有 3 個項目"],
-  ])("S-299: step 2 counts the saved entries from the server (%s, %i) and opens the one editor", async (lang, n, said) => {
+    ["en", 0, "No entries in the allowed list yet"], ["en", 1, "1 allowed-list entry lets people connect a Fleet."], ["en", 3, "1 of 3 allowed-list entries lets people connect a Fleet."],
+    ["zh-TW", 0, "允許清單還沒有項目"], ["zh-TW", 1, "允許清單有 1 個項目可以連接 Fleet。"], ["zh-TW", 3, "允許清單有 3 個項目，其中 1 個可以連接 Fleet。"],
+  ])("S-299: step 2 counts the saved entries that let people connect (%s, %i) and opens the one editor", async (lang, n, said) => {
     const c = client({ policy: { state: n ? "enabled" : "never-enabled", groups: Array.from({ length: n }, (_, i) => row(i + 1)) } });
     const p = await card(c, lang); await settle(10);
     const step = p.root.querySelector("li[data-step='2']");
@@ -90,13 +91,22 @@ describe("step 2: who can join", () => {
     expect(c.previewGroupPolicy).not.toHaveBeenCalled(); expect(c.saveGroupPolicy).not.toHaveBeenCalled();
     expect(js.JoinStep2).toBeUndefined();
   });
+  it.each([
+    ["en", [true, true, true], "3 allowed-list entries let people connect a Fleet."], ["zh-TW", [true, true, true], "允許清單有 3 個項目可以連接 Fleet。"],
+    ["en", [false, true, true], "2 of 3 allowed-list entries let people connect a Fleet."], ["zh-TW", [false, true, true], "允許清單有 3 個項目，其中 2 個可以連接 Fleet。"],
+    ["en", [false], "0 of 1 allowed-list entries let people connect a Fleet."],
+  ])("Leader: all connecting says the short form; otherwise n of total (%s, %j)", async (lang, joins, said) => {
+    const c = client({ policy: { state: "enabled", groups: (joins as boolean[]).map((j, i) => row(i + 1, j)) } });
+    const p = await card(c, lang as string); await settle(10);
+    expect(p.root.querySelector("[data-step2-count]").textContent).toBe(said);
+  });
   it("S-299: teams and people count as entries too", async () => {
-    const c = client({ policy: { state: "enabled", groups: [row(1)], teams: [{ teamId: "11111111-1111-4111-8111-111111111111", allow: ["ask_agents"], maxFleets: 0 }],
+    const c = client({ policy: { state: "enabled", groups: [row(1, false)], teams: [{ teamId: "11111111-1111-4111-8111-111111111111", allow: ["ask_agents"], maxFleets: 0 }],
       people: [{ person: { realm: "example", objectId: "22222222-2222-4222-8222-222222222222" }, allow: ["pair_fleet"], maxFleets: 1 }] } });
     const p = await card(c); await settle(10);
-    expect(p.root.querySelector("[data-step2-count]").textContent).toBe("3 entries in the allowed list");
+    expect(p.root.querySelector("[data-step2-count]").textContent).toBe("1 of 3 allowed-list entries lets people connect a Fleet.");
   });
-  it.each([["en", "Who may connect a Fleet is set in the allowed list."], ["zh-TW", "誰可以連接 Fleet 由允許清單決定。"]])("S-299: step 2's hint names the allowed list (%s)", async (lang, hint) => {
+  it.each([["en", "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too."], ["zh-TW", "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。"]])("S-299: step 2's hint names the allowed list, and roles (Lumen) (%s)", async (lang, hint) => {
     const p = await card(client(), lang); await settle(10);
     expect(p.root.querySelector("li[data-step='2'] small.note").textContent).toBe(hint);
   });

@@ -134,7 +134,7 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     await off.p.unmount(); off.p.restore(); pages.splice(pages.indexOf(off.p), 1); panel.resetHubSession();
     const on = await admin({ view: "roles", roles: true });
     await until(() => on.p.root.querySelector("[data-perm-subtabs] [aria-current=page]"));
-    expect(on.p.root.querySelector("[data-perm-subtabs] [aria-current=page]").textContent).toBe("Roles");
+    expect(on.p.root.querySelector("[data-perm-subtabs] [aria-current=page]").textContent).toBe("Roles and assignments");
     expect(on.p.root.querySelector(".hub-groups")).toBeNull();
     await on.p.unmount(); on.p.restore(); pages.splice(pages.indexOf(on.p), 1); panel.resetHubSession();
     const list = await admin({ view: "allowed-list", roles: true });

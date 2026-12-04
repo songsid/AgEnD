@@ -87,7 +87,7 @@ Under **Other ways** there is the older **pairing code** method, for a Hub that 
 On the Hub, **Administration** opens with the **Let members connect Fleets** card. While no Fleet is connected yet, the same card is also on your welcome page. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account.** Turn on **Allow organization-account Fleet connections**.
-2. **Who can connect a Fleet.** This is set in the allowed list. The step shows how many entries it has (for example "3 entries in the allowed list") and **Edit the allowed list**, which opens **Permissions → Allowed list**, the one place the list is edited. A live join code also completes this step. More about the list: [Hub group permissions](../hub-group-permissions/).
+2. **Who can connect a Fleet.** The allowed list and roles decide this; the step counts the allowed-list entries that let people connect a Fleet (for example "1 of 3 allowed-list entries lets people connect a Fleet.") and shows **Edit the allowed list**, which opens **Permissions → Allowed list**, the one place the list is edited. A live join code also completes this step. More about the list: [Hub group permissions](../hub-group-permissions/).
 3. **Tell members how to connect.** Once steps 1 and 2 are done, the card shows one sentence with your Hub's address: "In AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account." **Copy these instructions** and send it to your members. They follow [the steps above](#for-everyone-connect-your-fleet). Step 3 is also where you create a [join code](#join-codes).
 
 Under the card:

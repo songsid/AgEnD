@@ -46,7 +46,7 @@ const ASSIGNMENTS = [
   as("a5", "custom:rooms"),
   as("a6", "custom:chat"),                                                                     // connect with no Fleet: not a connect source
 ];
-const rolesView = (o: any = {}) => ({ ok: true, view: { root: P(1), rootSelfUsed: o.rootSelfUsed ?? true, personLabels: [], actor: P(1), management: [], permissions: [],
+const rolesView = (o: any = {}) => ({ ok: true, view: { root: P(1), rootSelfUsed: o.rootSelfUsed ?? true, personLabels: [], actor: "actor" in o ? o.actor : P(1), management: [], permissions: [],
   policy: { realm: "example", generation: "g", revision: 3, rolesActive: o.rolesActive ?? true, state: o.state ?? "enabled", everEnabled: true, roles: ROLES, assignments: o.assignments ?? ASSIGNMENTS, denies: [] } } });
 const LIST = { realm: "example", generation: "g", revision: 3, state: "enabled",
   groups: [{ group: P(50), dn: "CN=All,DC=example", allow: [...SELF], maxFleets: 1 }, { group: P(51), dn: "CN=Chat,DC=example", allow: ["ask_agents"], maxFleets: 0 }],
@@ -60,9 +60,9 @@ const rowsFor = (lang: string, data: any) => { words.setLang(lang); return sum.p
 
 describe("S-299 who can do what: each ability's sources, as the server decides", () => {
   it.each([
-    ["en", ["No limits yet: everyone who can sign in, with agents whose owners allowed them"], ["No limits yet: everyone who can sign in, from their own Fleet"],
+    ["en", ["No limits yet: everyone who can sign in (the agent’s owner must still allow them)"], ["No limits yet: everyone who can sign in, from their own Fleet"],
       ["A join code, an invitation or a Hub administrator’s approval", "Join codes: 2 live"]],
-    ["zh-TW", ["目前沒有限制：所有可以登入的人，限擁有者允許他使用的 Agent"], ["目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent"], ["加入碼、邀請或 Hub 管理員核准", "加入碼：2 組有效"]],
+    ["zh-TW", ["目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）"], ["目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent"], ["加入碼、邀請或 Hub 管理員核准", "加入碼：2 組有效"]],
   ])("never turned on (legacy, %s): the short forms of the leader's sentence, and live join codes", (lang, chat, share, connect) => {
     const rows = rowsFor(lang, { roles: rolesView({ state: "never-enabled" }), list: list({ state: "never-enabled", groups: [], teams: [], people: [], denies: [] }), codes: CODES });
     expect(rows.map((r: any) => r.key)).toEqual(["chat", "share", "connect"]);
@@ -122,8 +122,13 @@ describe("S-299 who can do what: each ability's sources, as the server decides",
   });
   it("the notes: the leader's full sentence when never on, the paused sentence, and the first administrator's own access", () => {
     expect(sum.permissionNotes({ roles: rolesView({ state: "never-enabled", rootSelfUsed: false }), list: list({ state: "never-enabled" }) })).toEqual(["legacyNote"]);
-    expect(sum.permissionNotes({ roles: rolesView({ state: "suspended", rootSelfUsed: false }), list: list({ state: "suspended" }) })).toEqual(["pausedNote", "rootNote"]);
+    // Prism: paused, the root defaults would give the first administrator nothing — no promise then.
+    expect(sum.permissionNotes({ roles: rolesView({ state: "suspended", rootSelfUsed: false }), list: list({ state: "suspended" }) })).toEqual(["pausedNote"]);
     expect(sum.permissionNotes({ roles: rolesView({ rootSelfUsed: false }), list: list() })).toEqual(["rootNote"]);
+    // Prism: a delegated Hub administrator can't press the first administrator's own button — no note for them.
+    expect(sum.permissionNotes({ roles: rolesView({ rootSelfUsed: false, actor: P(2) }), list: list() })).toEqual([]);
+    expect(sum.permissionNotes({ roles: rolesView({ rootSelfUsed: false, actor: { realm: "other", objectId: P(1).objectId } }), list: list() })).toEqual([]);
+    expect(sum.permissionNotes({ roles: rolesView({ rootSelfUsed: false, actor: null }), list: list() })).toEqual([]);
     expect(sum.permissionNotes({ roles: rolesView({ rootSelfUsed: true }), list: list() })).toEqual([]);
     expect(sum.permissionNotes({ roles: { ok: false }, list: list() })).toEqual([]);
   });
@@ -137,27 +142,32 @@ describe("S-299 the words (pinned)", () => {
       chat: "Chat with agents", share: "Share agents", connect: "Connect a Fleet", rooms: "Create rooms", apps: "Use their own AI app", personal: "Personal agents",
       legacyNote: "No limits yet: everyone who can sign in can chat with agents whose owners allowed them, and share agents from their own Fleet. Connecting a Fleet still needs a join code, an invitation or a Hub administrator’s approval. The limits start when you add the first entry.",
       pausedNote: "The allowed list is paused: nobody can chat with agents, share agents or connect a Fleet until it is turned back on.",
-      sub: "Permission settings", subRoles: "Roles", subAllowed: "Allowed list",
+      sub: "Permission settings", subRoles: "Roles and assignments", subAllowed: "Allowed list",
     }],
     ["zh-TW", {
       title: "誰可以做什麼", lead: "每一種能力列出所有給它的地方。任何一個來源允許，就算允許。", ability: "能力", sources: "從哪裡來",
       chat: "和 Agent 聊天", share: "分享 Agent", connect: "連接 Fleet", rooms: "開房間", apps: "用自己的 AI App", personal: "個人 Agent",
       legacyNote: "目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。",
       pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天、分享 Agent 或連接 Fleet。",
-      sub: "權限設定", subRoles: "角色", subAllowed: "允許清單",
+      sub: "權限設定", subRoles: "角色與指派", subAllowed: "允許清單",
     }],
   ])("the table's words (%s)", (lang, pins) => { for (const [k, v] of Object.entries(pins)) expect(T(lang, `hubPermSummary.${k}`), k).toBe(v); });
-  it("the first administrator's note quotes the Roles page's own button", () => {
-    expect(T("en", "hubPermSummary.rootNote", T("en", "hubRole.rootDefaults"))).toBe("The first administrator runs this Hub because the Hub host names them, not through the Administrator role, so the roles above don’t give them chat, share or connect a Fleet. “Apply new defaults for myself” under Roles gives them all three.");
-    expect(T("zh-TW", "hubPermSummary.rootNote", T("zh-TW", "hubRole.rootDefaults"))).toBe("第一位管理員能管理這個 Hub，是因為 Hub 主機指定了他，不是靠「管理員」角色；所以上面的角色不會給他聊天、分享 Agent、連接 Fleet。到「角色」按「為自己套用新的預設」就能一次拿到這三項。");
+  it("the first administrator's note quotes the Roles page's own button and the sub-tab's name (Lumen: one sentence)", () => {
+    expect(T("en", "hubPermSummary.rootNote", T("en", "hubRole.rootDefaults"), T("en", "hubPermSummary.subRoles"))).toBe("The first administrator isn’t counted in the Administrator role; “Apply new defaults for myself” under Roles and assignments gives them chat, share and connect a Fleet.");
+    expect(T("zh-TW", "hubPermSummary.rootNote", T("zh-TW", "hubRole.rootDefaults"), T("zh-TW", "hubPermSummary.subRoles"))).toBe("第一位管理員不算在「管理員」角色裡；到「角色與指派」按「為自己套用新的預設」才有前三項。");
+    expect(src("hub-permissions-summary.js")).toContain('hps(k, hr("rootDefaults"), hps("subRoles"))');
   });
   it("the allowed list's off state says the leader's sentence; the AD-group line; step 2's count and hint", () => {
     expect(T("en", "hubGroups.stateNeverHint")).toBe(T("en", "hubPermSummary.legacyNote")); expect(T("zh-TW", "hubGroups.stateNeverHint")).toBe(T("zh-TW", "hubPermSummary.legacyNote"));
     expect(T("en", "hubAdGroupsNote.text")).toBe("Members of an AD group are managed in your organization’s directory, not here.");
     expect(T("zh-TW", "hubAdGroupsNote.text")).toBe("AD 群組的成員由組織目錄維護，這裡不能改。");
-    expect([T("en", "hubJoinSteps.step2CountNone"), T("en", "hubJoinSteps.step2CountOne"), T("en", "hubJoinSteps.step2Count", 4)]).toEqual(["No entries in the allowed list yet", "1 entry in the allowed list", "4 entries in the allowed list"]);
-    expect([T("zh-TW", "hubJoinSteps.step2CountNone"), T("zh-TW", "hubJoinSteps.step2CountOne"), T("zh-TW", "hubJoinSteps.step2Count", 4)]).toEqual(["允許清單還沒有項目", "允許清單有 1 個項目", "允許清單有 4 個項目"]);
-    expect([T("en", "hubJoinSteps.step2Hint"), T("zh-TW", "hubJoinSteps.step2Hint")]).toEqual(["Who may connect a Fleet is set in the allowed list.", "誰可以連接 Fleet 由允許清單決定。"]);
+    // Lumen: the count is about connecting (k of n), and the hint doesn't say the list alone decides (roles can allow it too).
+    const counts = (lang: string) => [T(lang, "hubJoinSteps.step2CountNone"), T(lang, "hubJoinSteps.step2CountAllOne"), T(lang, "hubJoinSteps.step2CountAll", 3), T(lang, "hubJoinSteps.step2CountOne", 3), T(lang, "hubJoinSteps.step2Count", 2, 4)];
+    expect(counts("en")).toEqual(["No entries in the allowed list yet", "1 allowed-list entry lets people connect a Fleet.", "3 allowed-list entries let people connect a Fleet.", "1 of 3 allowed-list entries lets people connect a Fleet.", "2 of 4 allowed-list entries let people connect a Fleet."]);
+    expect(counts("zh-TW")).toEqual(["允許清單還沒有項目", "允許清單有 1 個項目可以連接 Fleet。", "允許清單有 3 個項目可以連接 Fleet。", "允許清單有 3 個項目，其中 1 個可以連接 Fleet。", "允許清單有 4 個項目，其中 2 個可以連接 Fleet。"]);
+    expect([T("en", "hubJoinSteps.step2Hint"), T("zh-TW", "hubJoinSteps.step2Hint")]).toEqual(["This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too.", "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。"]);
+    // Lumen: the first-entry preview says entry / 項目, not row / 列.
+    expect([T("en", "hubGroups.adminLosesChat"), T("zh-TW", "hubGroups.adminLosesChat")]).toEqual(["After saving, you won't be able to chat with agents: no entry applies to you.", "儲存後，你將無法和 Agent 聊天：沒有適用於你的項目。"]);
   });
   it("the turn-on line (zh), registered with the editor", () => {
     expect(T("zh-TW", "hubGroupTurnOn.everyone")).toBe("儲存後，不符合任何項目、也沒有角色允許的人，將不能再和 Agent 聊天、分享 Agent 或連接 Fleet。");
@@ -254,8 +264,8 @@ describe("S-299 the Permissions tab", () => {
     expect([...table.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => [a.textContent, a.getAttribute("href")]))
       .toEqual([["Roles: Administrator, Chat only", "/ui/hub/admin?view=permissions"], ["Allowed list: 3 entries", "/ui/hub/admin?view=allowed-list"], ["Excluded: 1 person", "/ui/hub/admin?view=allowed-list"]]);
     expect(table.querySelector('tr[data-ability="apps"] a').getAttribute("href")).toBe("/ui/hub/admin?view=features");
-    expect([...p.root.querySelectorAll("[data-perm-subtabs] a")].map((a: any) => [a.textContent, a.getAttribute("href")])).toEqual([["Roles", "/ui/hub/admin?view=permissions"], ["Allowed list", "/ui/hub/admin?view=allowed-list"]]);
-    expect(current(p)).toBe("Roles");
+    expect([...p.root.querySelectorAll("[data-perm-subtabs] a")].map((a: any) => [a.textContent, a.getAttribute("href")])).toEqual([["Roles and assignments", "/ui/hub/admin?view=permissions"], ["Allowed list", "/ui/hub/admin?view=allowed-list"]]);
+    expect(current(p)).toBe("Roles and assignments");
     // The table comes before the sub-tabs, and both before the page under them.
     const order = [...p.root.querySelectorAll("[data-perm-summary], [data-perm-subtabs]")].map((n: any) => n.hasAttribute("data-perm-summary") ? "table" : "tabs");
     expect(order).toEqual(["table", "tabs"]);
@@ -272,9 +282,9 @@ describe("S-299 the Permissions tab", () => {
     const { p } = await admin({ view: "permissions", lang: "zh-TW", state: "never-enabled" });
     await until(() => p.root.querySelector("[data-perm-note]") && p.root.querySelector("[data-perm-subtabs]"));
     expect(p.root.querySelector("[data-perm-summary] h3").textContent).toBe("誰可以做什麼");
-    expect(p.root.querySelector('tr[data-ability="chat"] a').textContent).toBe("目前沒有限制：所有可以登入的人，限擁有者允許他使用的 Agent");
+    expect(p.root.querySelector('tr[data-ability="chat"] a').textContent).toBe("目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）");
     expect(p.root.querySelector("[data-perm-note]").textContent).toBe("目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。");
-    expect([...p.root.querySelectorAll("[data-perm-subtabs] a")].map((a: any) => a.textContent)).toEqual(["角色", "允許清單"]);
+    expect([...p.root.querySelectorAll("[data-perm-subtabs] a")].map((a: any) => a.textContent)).toEqual(["角色與指派", "允許清單"]);
   });
   it("a roles.assign holder who isn't a Hub administrator: the Roles page without the table or the sub-tabs (leader Q3)", async () => {
     const { p, c } = await admin({ view: "permissions", admin: false, management: ["roles.assign"] });
@@ -283,6 +293,39 @@ describe("S-299 the Permissions tab", () => {
     expect(p.root.querySelector("[data-perm-summary]")).toBeNull();
     expect(p.root.querySelector("[data-perm-subtabs]")).toBeNull();
     expect(c.groupPolicy).not.toHaveBeenCalled();
+  });
+  it("Prism: a mounted allowed-list Save redraws the table in place — no reload, no tab change", async () => {
+    const { p, c } = await admin({ view: "allowed-list" });
+    const chatList = () => [...p.root.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => a.textContent).find((x: string) => x.startsWith("Allowed list"));
+    await until(() => chatList() === "Allowed list: 3 entries" && p.root.querySelector(".hub-groups-list button"));
+    c.previewGroupPolicy = vi.fn(async () => ({ ok: true, previewDigest: "d".repeat(64), impact: { losingActions: [], losingPublication: [], grandfathered: [], suspendedOnSave: [], adminLosesChat: false, held: [] } }));
+    c.saveGroupPolicy = vi.fn(async (draft: any) => { c.groupPolicy.mockImplementation(async () => list({ groups: draft.groups, teams: draft.teams, people: draft.people })); return { ok: true }; });
+    const reads = c.groupPolicy.mock.calls.length, roleReads = c.roles.mock.calls.length, url = (globalThis as any).location?.href;
+    fire([...p.root.querySelectorAll(".hub-groups-list button")].find((b: any) => b.textContent === "Remove"), "click");
+    await until(() => p.root.querySelector(".hub-groups-preview .btn-primary"));
+    fire(p.root.querySelector(".hub-groups-preview .btn-primary"), "click");
+    await until(() => c.saveGroupPolicy.mock.calls.length);
+    await until(() => chatList() === "Allowed list: 2 entries");
+    expect(c.groupPolicy.mock.calls.length).toBeGreaterThan(reads + 1);   // the editor's own reload, and the table's
+    expect(c.roles.mock.calls.length).toBeGreaterThan(roleReads);
+    expect((globalThis as any).location?.href).toBe(url);
+    expect(current(p)).toBe("Allowed list");
+  });
+  it("Prism: a Roles apply's announcement (root defaults too) redraws the table", async () => {
+    const { p, c } = await admin({ view: "permissions" });
+    const chatRoles = () => p.root.querySelector('tr[data-ability="chat"] a')?.textContent;
+    await until(() => chatRoles() === "Roles: Administrator, Chat only");
+    c.roles.mockImplementation(async () => rolesView({ assignments: ASSIGNMENTS.filter((x: any) => x.id !== "a6") }));
+    (globalThis as any).window.dispatchEvent(new Event(sum.PERMISSIONS_CHANGED));
+    await until(() => chatRoles() === "Roles: Administrator");
+  });
+  it("Prism: the allowed list's Save and Resume and every Roles apply (root defaults too) announce the change", () => {
+    expect(sum.PERMISSIONS_CHANGED).toBe("agend:hub-permissions-changed");
+    const gp = src("hub-group-policy.js"), roles = src("hub-roles.js");
+    expect(gp).toContain('new Event("agend:hub-permissions-changed")'); expect(roles).toContain('new Event("agend:hub-permissions-changed")');
+    expect(gp).toContain('if (r.ok) { setMsg({ ok: true, text: hg("saved") }); permissionsChanged(); await load(); return; }');
+    expect(gp).toMatch(/hg\("resumed"\)[^\n]*\n\s*if \(r\.ok\) permissionsChanged\(\);/);
+    expect(roles).toContain("if(out.ok){permissionsChanged();");
   });
   it("roles not offered: the allowed list alone, no sub-tab row, the table above it", async () => {
     const { p } = await admin({ view: "permissions", roles: false });

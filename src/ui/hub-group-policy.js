@@ -49,6 +49,8 @@ register("hubGroupTurnOn", {
   en: { everyone: "After you save, people who match no entry, and have no role that allows it, can no longer chat with agents, share agents or connect a Fleet." },
   "zh-TW": { everyone: "儲存後，不符合任何項目、也沒有角色允許的人，將不能再和 Agent 聊天、分享 Agent 或連接 Fleet。" },
 });
+// S-299 (Prism): a saved change tells Permissions' "Who can do what" to read again (same tab, no reload).
+const permissionsChanged = () => { try { globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed")); } catch { /* no window */ } };
 const failureText = (key, directory) => directory && (key === "failCertificate" || key === "failServiceSignIn") ? t(`hubGroupDirectoryFix.${key}`) : hg(key);
 const RESOLVE_REASON = { "not-found": "notFound", "not-security-group": "notSecurity", invalid: "invalidDn", unsupported: "unsupported", unknown: "unknownGroup" };
 
@@ -154,7 +156,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
     const r = await c.saveGroupPolicy(draft, preview.previewDigest);
     if (!live.current) return;
     setSaving(false);
-    if (r.ok) { setMsg({ ok: true, text: hg("saved") }); await load(); return; }
+    if (r.ok) { setMsg({ ok: true, text: hg("saved") }); permissionsChanged(); await load(); return; }
     setMsg({ ok: false, text: hg(r.code === "conflict" ? "conflict" : r.code === "stale-preview" ? "previewStale" : r.code === "expired" ? "previewExpired" : "failed") });
     // A preview the server no longer holds is checked again (the person sees the fresh effect before saving).
     if (r.code === "stale-preview" || r.code === "expired") setAgain((n) => n + 1);
@@ -164,6 +166,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
     const r = await c.resumeGroupResource(row.resource, policy.revision, row.lifecycleRevision);      // the resource carries its own revision
     if (!live.current) return;
     setMsg(r.ok ? { ok: true, text: hg("resumed") } : { ok: false, text: hg(r.code === "conflict" ? "conflict" : "failed") });
+    if (r.ok) permissionsChanged();
     await load();
   };
   // Back to Administration first, as a sub-page's crumb (My shared agents → an agent draws it the same way), then the page's

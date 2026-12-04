@@ -207,6 +207,6 @@ describe("mounted Administration", () => {
     // S-299: step 2 counts the list (its one editor is the allowed-list page); the card's read retry brings the count.
     const p = await mount(h(steps.HubJoinCard, { view: { enabled: true }, groups: true, client: c })); await settle(10);
     expect(p.root.textContent).toContain("Try again"); expect(p.root.textContent).not.toContain("Could not save");
-    fail = false; fire(button(p, "Try again"), "click"); await settle(10); expect(p.root.querySelector("[data-step2-count]").textContent).toBe("1 entry in the allowed list");
+    fail = false; fire(button(p, "Try again"), "click"); await settle(10); expect(p.root.querySelector("[data-step2-count]").textContent).toBe("1 allowed-list entry lets people connect a Fleet.");
   });
 });

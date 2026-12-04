@@ -232,8 +232,9 @@ connected, the same card is also on the administrator's welcome page. Three step
 what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account** — turn on **Allow organization-account Fleet connections**.
-2. **Who can connect a Fleet** — set in the allowed list. The step shows how many entries it has ("3 entries in the
-   allowed list", 「允許清單有 3 個項目」) and **Edit the allowed list**, which opens Permissions → **Allowed list** (the one
+2. **Who can connect a Fleet** — the allowed list and roles decide it. The step counts the allowed-list entries that let
+   people connect a Fleet ("1 of 3 allowed-list entries lets people connect a Fleet.", 「允許清單有 3 個項目，其中 1 個可以連接
+   Fleet。」) and shows **Edit the allowed list**, which opens Permissions → **Allowed list** (the one
    editor, see [Group permissions](#group-permissions)). A live join code also completes this step.
    - Group search needs Active Directory over LDAPS. If the directory cannot list groups the card says so: check it
      with **Edit AD connection** on the Administration page, or use individual invitations or a join code.
@@ -681,8 +682,8 @@ Adding the first entry turns the list on when you save ("Turns on when you save.
 On a Hub that offers roles, open **Administration → Permissions** (管理 → 權限). Hub administrators see **Who can do what**
 (誰可以做什麼) first: a read-only table of each ability (chat, share, connect a Fleet, create rooms, AI apps, personal agents)
 and every source that grants it (roles, allowed list entries, people excluded, live join codes, room creators, Hub
-administrators), each a link to where it is edited; any one source is enough. Under it, the **Roles** and **Allowed list**
-sub-tabs (角色 / 允許清單). In **Roles**, use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
+administrators), each a link to where it is edited; any one source is enough. Under it, the **Roles and assignments** and **Allowed list**
+sub-tabs (角色與指派 / 允許清單). In **Roles and assignments**, use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
 
 - **Roles** lists built-in Administrator, Manager and Member (Fleet defaults 8, 2 and 1), role purposes and assigned counts. Open a role for its **People / Permissions** pages. Manager/Member names and purposes can be customized; the Administrator definition is fixed.
 - **Create new role** has three steps: **Role info → Permissions → Review**. You can start from Member, Manager or an existing custom role. Nine permissions can be chosen. `hub.admin` is read-only on Administrator; the two approval permissions are not available. Team roster/usage choices are saved but take effect only when team views open.
@@ -794,7 +795,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Tabs**: Administration opens on **Overview** (總覽) where the Hub serves it. The six tabs are **Overview**,
   **People and Fleets** (成員與 Fleet: who can sign in, Let members connect Fleets with join codes and invitations, checking a
   person, People search, the recommended version, Connected Fleets and manual pairing), **Teams** (團隊), **Permissions**
-  (權限: Who can do what, then Roles and Allowed list), **Features** (功能: Rooms, Room assistant, Personal agents,
+  (權限: Who can do what, then Roles and assignments and Allowed list), **Features** (功能: Rooms, Room assistant, Personal agents,
   AI apps) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
   to show isn't shown. Older addresses (`?view=manage`, `groups`, `roles`, `allowed-list`, `email`) open the tab that now
   holds that card. The page title is **Administration** (管理) on every tab. Overview has **Today** / **7 days**, refreshes every minute, and its line under the

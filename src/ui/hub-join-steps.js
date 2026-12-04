@@ -31,8 +31,8 @@ register("hubJoinSteps", {
     step3Off: "Finish steps 1 and 2 first.", reading: "Checking the saved Hub settings…", readFailed: "Could not refresh the Hub settings. Try again.", retry: "Try again",
     title: "Let members connect Fleets", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
     step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
-    step2: "Who can connect a Fleet", step2Hint: "Who may connect a Fleet is set in the allowed list.", step2CountOne: "1 entry in the allowed list", step2Count: "{0} entries in the allowed list", step2CountNone: "No entries in the allowed list yet",
-    step2Code: " A live join code counts too.", step2Admin: "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step.", step2ByCode: "Done because a join code is live: anyone it covers can connect.", 
+    step2: "Who can connect a Fleet", step2Hint: "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too.", step2CountAllOne: "1 allowed-list entry lets people connect a Fleet.", step2CountAll: "{0} allowed-list entries let people connect a Fleet.", step2CountOne: "1 of {0} allowed-list entries lets people connect a Fleet.", step2Count: "{0} of {1} allowed-list entries let people connect a Fleet.", step2CountNone: "No entries in the allowed list yet",
+    step2Code: " A live join code counts too.", step2Admin: "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step.", step2ByCode: "Done because a join code is live: anyone it covers can connect.",
     unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it under This Hub → Edit AD connection, or send individual invitations instead.", unsupportedNoEditor: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
     groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
@@ -45,8 +45,8 @@ register("hubJoinSteps", {
     step3Off: "請先完成步驟 1 和 2。", reading: "正在確認 Hub 已儲存的設定…", readFailed: "目前無法更新 Hub 設定，請再試一次。", retry: "再試一次",
     title: "讓成員連接 Fleet", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
-    step2: "誰可以連接 Fleet", step2Hint: "誰可以連接 Fleet 由允許清單決定。", step2CountOne: "允許清單有 1 個項目", step2Count: "允許清單有 {0} 個項目", step2CountNone: "允許清單還沒有項目",
-    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", 
+    step2: "誰可以連接 Fleet", step2Hint: "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。", step2CountAllOne: "允許清單有 1 個項目可以連接 Fleet。", step2CountAll: "允許清單有 {0} 個項目可以連接 Fleet。", step2CountOne: "允許清單有 {0} 個項目，其中 1 個可以連接 Fleet。", step2Count: "允許清單有 {1} 個項目，其中 {0} 個可以連接 Fleet。", step2CountNone: "允許清單還沒有項目",
+    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。",
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
@@ -55,7 +55,9 @@ register("hubJoinSteps", {
 const sw = (key, ...args) => t(`hubJoinSteps.${key}`, ...args);
 // S-299: step 2 counts the allowed list's saved entries (the server's); the list is edited on its own page.
 // Done by a live join code alone with an empty list, the reason stands instead (S-296, Prism #4819 P3).
-const entries = (n) => n === 0 ? sw("step2CountNone") : n === 1 ? sw("step2CountOne") : sw("step2Count", n);
+// Leader/Lumen: the count is about connecting — the entries that allow it (groupLetsJoin, as step2Done counts them), the total as context.
+const entries = (rows) => { const n = rows.length, k = rows.filter(groupLetsJoin).length;
+  return n === 0 ? sw("step2CountNone") : k === n ? (n === 1 ? sw("step2CountAllOne") : sw("step2CountAll", n)) : k === 1 ? sw("step2CountOne", n) : sw("step2Count", k, n); };
 /** The web origin as people see it (spec 1.2): no https://, no :443. */
 /** S-296: This Hub → Edit AD connection exists only when the Hub offers the directory editor and this tab's client has it. */
 export const directoryEditorOffered = (features, client) => Array.isArray(features) && features.includes("directory-editor-v1") && client?.directoryEditorV1 === true;
@@ -153,7 +155,7 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
       <li class=${s1 ? "done" : "now"} data-step="1"><div class="hub-step-body"><span><b>${sw("step1")}${mark(s1)}</b></span>
         ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled} disabled=${busy || !!error} onChange=${(e) => onToggle?.(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}</div></li>
       <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${byCode ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
-        ${groups ? html`${policy && !(byCode && !policyRows(policy).length) ? html`<p class="note" data-step2-count=${String(policyRows(policy).length)}>${entries(policyRows(policy).length)}</p>` : null}
+        ${groups ? html`${policy && !(byCode && !policyRows(policy).length) ? html`<p class="note" data-step2-count=${String(policyRows(policy).length)}>${entries(policyRows(policy))}</p>` : null}
           <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=allowed-list"
             onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=allowed-list"); }}>${sw("groupsPage")}</a></div>`
           : listElsewhere === true ? null : html`<p class="note" role="status">${sw(listElsewhere === "pending" ? "reading" : directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor")}</p>`}</div></li>
