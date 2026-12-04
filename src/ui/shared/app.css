@@ -3342,7 +3342,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .cmd-palette.mention-menu .cmd-name { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; max-width: 65%; min-width: 0; }
 .mention-menu .men-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-menu .cmd-name .dot { flex-shrink: 0; }
-.mention-menu .dot.hollow { box-sizing: border-box; }
+.mention-menu .dot.hollow { box-sizing: border-box; background: transparent; border: 1.5px solid var(--text-3); }
+/* Taller than the other lists, up to what the view leaves above the box (the keyboard up included), so 8 rows and both headings
+   show without scrolling where there is room. */
+.cmd-palette.mention-menu { max-height: min(420px, calc(var(--view-h, 100dvh) - 160px)); }
 .mention-menu .men-nodot { visibility: hidden; }
 .cmd-palette.mention-menu .cmd-desc { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 .cmd-palette.mention-menu li.men-head { min-height: 0; padding: var(--s-1) var(--s-3) 0; cursor: default; background: none;

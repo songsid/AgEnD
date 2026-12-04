@@ -39,6 +39,13 @@ describe("what the menu offers (pure)", () => {
     expect({ ...MENTION_DOT_CLASS }).toEqual(sidebar);
     expect([mentionDotClass("paused"), mentionDotClass("stopped"), mentionDotClass("nope"), mentionDotClass("__proto__")]).toEqual(["off hollow", "off", "off", "off"]);
   });
+  it("the ring stays empty in the menu: `.dot.off` comes after `.dot.hollow` in app.css, so the menu's own rule clears the fill", () => {
+    const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
+    const rule = css.match(/\.mention-menu \.dot\.hollow \{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toMatch(/background:\s*transparent/);
+    expect(rule).toMatch(/border:\s*1\.5px solid var\(--text-3\)/);
+    expect(css.indexOf(".mention-menu .dot.hollow")).toBeGreaterThan(css.indexOf(".dot.off {"));
+  });
   it("agents first (roster order), then people; an empty query offers everything up to the cap", () => {
     const rows = mentionRows({ instances: INSTANCES, people: ["Alex", "Bea"], query: "" });
     expect(rows.map((r: any) => [r.kind, r.insert, r.label])).toEqual([
