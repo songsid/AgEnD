@@ -116,6 +116,7 @@ describe("Hub chat attachments (D2)", () => {
     await choose(pg, [new File([new Uint8Array([1, 2, 3])], "chart 1.png", { type: "image/png" })]);
     await until(() => pg.root.querySelector(".hub-pending-files .file-chip[data-state=ready]"));
     await until(() => (pg.root.querySelector("#sendBtn") as any).disabled === false);
+    expect((pg.root.querySelector("#sendBtn") as any).disabled).toBe(false);   // `until` never fails, and click() fires on a disabled button here
     (pg.root.querySelector("#sendBtn") as any).click();
     await until(() => calls.some(c => c.method === "POST" && c.path.endsWith("/messages")));
     expect(calls.find(c => c.method === "POST" && c.path.endsWith("/messages"))!.body).toMatchObject({ text: "", files: [FILE] });
