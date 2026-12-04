@@ -75,8 +75,24 @@ export function mentionListHasMore(list) {
   return Number.isFinite(rest) && rest > 1;
 }
 
+/**
+ * The list's height when more rows than fit remain: its bottom edge cut through the middle of the last row it can reach, so a
+ * cut row (under the fade) says "more below" — a whole row, dimmed by the fade, read as a disabled one. null: everything fits
+ * (no snap). `cap`: the most the stylesheet allows (border box, px); `rows`: the options' offsetTop/offsetHeight (from the
+ * list's padding edge); `inset`: the top border; `full`: the border-box height everything would need.
+ */
+export function mentionSnapHeight({ cap, rows, inset = 0, full }) {
+  if (!(cap > 0) || !(full > cap + 1)) return null;
+  let best = null;
+  for (const { top, height } of rows) {
+    const cut = inset + top + height / 2;
+    if (height > 0 && cut <= cap) best = Math.floor(cut);
+  }
+  return best;
+}
+
 /** Scroll the list (only the list, never the page) so the row is in view — clear of the fade when more rows follow it. */
-export function keepMentionInView(list, row, fade = 32) {
+export function keepMentionInView(list, row, fade = 24) {   // app.css: .men-more::after's height
   const top = Number(row.offsetTop), bottom = top + Number(row.offsetHeight), view = Number(list.clientHeight);
   if (!Number.isFinite(top) || !Number.isFinite(bottom) || !(view > 0)) return;
   const below = row.nextElementSibling ? fade : 0;
