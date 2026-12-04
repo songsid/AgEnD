@@ -56,7 +56,9 @@ export function GroupPermissionsCard() {
 }
 
 export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=true}={}) {
-  const title=hg(roleShortcut?"allowedListTitle":"title");
+  // S-297 (Lumen): under Administration's Permissions tab (ownTitle false) the page is "Allowed list" in both role modes,
+  // and the tab bar is the way back, so it draws no crumb of its own.
+  const title=hg(roleShortcut||!ownTitle?"allowedListTitle":"title");
   const c = hubClient();
   const teamSummaries = useAllowedTeams(c);
   // The tab names this page (Argon #17); under Administration's tabs (S-297) the page title stays "Administration".
@@ -152,7 +154,7 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
   };
   // Back to Administration first, as a sub-page's crumb (My shared agents → an agent draws it the same way), then the page's
   // head (Argon #14: the link sat below the head, a raw "←").
-  const head = html`<a class="hub-crumb" href="/ui/hub/admin" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin"); }}><${Icon} name="back" size=${14} />${hg("back")}</a>
+  const head = html`${ownTitle ? html`<a class="hub-crumb" href="/ui/hub/admin" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin"); }}><${Icon} name="back" size=${14} />${hg("back")}</a>` : null}
     <${PageHead} title=${title} scope=${hg("experimental")} lead=${hg("lead")} />`;
   if (error) return html`<div class="col hub-owner hub-groups">${head}<div class="s-section-layout">${error === READ_BUSY
     ? html`<p class="note" role="status" data-groups="busy">${hr("busy")}</p>`

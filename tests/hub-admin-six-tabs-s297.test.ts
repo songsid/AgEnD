@@ -119,6 +119,13 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     expect(a.tabs().find(([, on]) => on)).toEqual(["People and Fleets", true]);
     expect(a.c.personalAgentSettings).not.toHaveBeenCalled();
   });
+  it.each([["permissions", false], ["allowed-list", true]])("under the Permissions tab (?view=%s, roles %s) the page is headed Allowed list and draws no back link", async (view, roles) => {
+    const a = await admin({ view: view as string, roles: roles as boolean });
+    await until(() => a.p.root.querySelector(".hub-groups h1, .hub-groups h2"));
+    expect(a.p.root.querySelector(".hub-groups :is(h1, h2)").textContent).toBe("Allowed list");
+    expect(a.p.root.querySelector(".hub-groups .hub-crumb")).toBeNull();
+    expect(a.p.root.textContent).not.toContain("Group permissions");
+  });
   it("roles off: Permissions is the allowed list; roles on: the roles page, with its allowed list at ?view=allowed-list", async () => {
     const off = await admin({ view: "permissions" });
     await until(() => off.c.groupPolicy.mock.calls.length);
