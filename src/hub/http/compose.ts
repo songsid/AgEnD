@@ -912,20 +912,25 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "person" || typeof (input as { person: unknown }).person !== "string") throw new HubProtocolError("invalid");
       let target: PersonKey; try { target = personFromString((input as { person: string }).person); } catch { throw new HubProtocolError("invalid"); }
       permit.assertCurrent();
-      const id = personKeyString(target), active = () => core.atomic((db) => (db.prepare("SELECT COUNT(*) AS n FROM hub_sessions WHERE person=? AND state='active'").get(id) as { n: number }).n);
-      const before = active();
-      const answer = await guard(() => core.readEligibility(target, true, false));
-      const eligible = answer !== null, sessionsEnded = eligible ? 0 : Math.max(0, before - active());
+      const id = personKeyString(target), active = (db: { prepare(sql: string): { get(...a: unknown[]): unknown } }) =>
+        (db.prepare("SELECT COUNT(*) AS n FROM hub_sessions WHERE person=? AND state='active'").get(id) as { n: number }).n;
+      const before = core.atomic((db) => active(db));
+      // Prism (#4802): the administrator's authority is checked after the directory answers and before anything is written;
+      // the answer, any session ending and this audit commit together. An administrator checking themselves can thus end
+      // their own session and still get the committed answer.
+      let sessionsEnded = 0, audited = false;
+      const answer = await guard(() => core.readEligibility(target, true, false, {
+        before: () => { core.check(); permit.assertCurrent(); },
+        after: (db, tx, to) => {
+          sessionsEnded = to === "active" ? 0 : Math.max(0, before - active(db)); audited = true;
+          core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
+            action: "person.directory-checked", result: "completed", reasonCode: `${to === "active" ? "eligible" : "not-eligible"}:${id}` });
+        },
+      }));
+      if (!audited) throw new HubProtocolError("unavailable");          // no answer was written (cannot happen: unavailable throws)
+      const eligible = answer !== null;
       // M-4150 B (the leader): their kept AD group facts go and are read again now (not eligible: they went with the row).
       if (eligible) await guard(() => core.recheckGroups(target));
-      // An administrator who checks themselves and is found no longer eligible has just ended their own session here: that
-      // is this check's own result, not a revocation racing it, so it is still audited and answered (#4802 rig test).
-      const self = permit.actor.kind === "directory" && personKeyString(permit.actor.person) === id;
-      core.atomic((_db, tx) => {
-        core.check(); if (!(self && !eligible)) permit.assertCurrent();
-        core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
-          action: "person.directory-checked", result: "completed", reasonCode: `${eligible ? "eligible" : "not-eligible"}:${id}` });
-      });
       return send(res, 200, { eligible, sessionsEnded });
     }
     if (path === "/hub/v1/admin/rooms/creators") {
