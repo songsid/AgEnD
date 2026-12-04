@@ -17,8 +17,8 @@ register("hubPermSummary", {
     legacyChat: "No limits yet: everyone who can sign in (the agent’s owner must still allow them)", legacyShare: "No limits yet: everyone who can sign in, from their own Fleet",
     legacyConnect: "A join code, an invitation or a Hub administrator’s approval",
     legacyNote: "No limits yet: everyone who can sign in can chat with agents whose owners allowed them, and share agents from their own Fleet. Connecting a Fleet still needs a join code, an invitation or a Hub administrator’s approval. The limits start when you add the first entry.",
-    paused: "Nobody: the allowed list is paused",
-    pausedNote: "The allowed list is paused: nobody can chat with agents, share agents or connect a Fleet until it is turned back on.",
+    paused: "Nobody: the allowed list is paused", pausedConnect: "Only a join code, an invitation or a Hub administrator’s approval: the allowed list is paused",
+    pausedNote: "The allowed list is paused: until it is turned back on, nobody can chat with agents or share agents, and a Fleet connects only with a join code, an invitation or a Hub administrator’s approval (not for excluded people).",
     listOne: "Allowed list: 1 entry", listN: "Allowed list: {0} entries", roles: "Roles: {0}", noRoles: "Roles: none",
     excludedOne: "Excluded: 1 person", excludedN: "Excluded: {0} people", codesOne: "Join codes: 1 live", codesN: "Join codes: {0} live",
     admins: "Hub administrators: always", everyone: "Everyone who can chat with agents: {0}", on: "on", off: "off",
@@ -34,8 +34,8 @@ register("hubPermSummary", {
     legacyChat: "目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
     legacyConnect: "加入碼、邀請或 Hub 管理員核准",
     legacyNote: "目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。",
-    paused: "沒有人：允許清單已暫停",
-    pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天、分享 Agent 或連接 Fleet。",
+    paused: "沒有人：允許清單已暫停", pausedConnect: "只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停",
+    pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天或分享 Agent；連接 Fleet 只能靠加入碼、邀請或 Hub 管理員核准（已排除的人除外）。",
     listOne: "允許清單：1 個", listN: "允許清單：{0} 個", roles: "角色：{0}", noRoles: "角色：沒有",
     excludedOne: "已排除：1 人", excludedN: "已排除：{0} 人", codesOne: "加入碼：1 組有效", codesN: "加入碼：{0} 組有效",
     admins: "Hub 管理員：一定可以", everyone: "所有可以和 Agent 聊天的人：{0}", on: "開", off: "關",
@@ -83,7 +83,13 @@ export function permissionRows({ roles = null, list = null, codes = null, rooms,
     let sources;
     if (state === null) sources = [failed()];
     else if (state === "never-enabled") sources = [{ text: hps(legacy), to: SOURCE_VIEWS.list }];
-    else if (state === "suspended") sources = [{ text: hps("paused"), to: SOURCE_VIEWS.list }];
+    // Prism: paused stops the list's and roles' self-service, but a join code or an administrator's approval still connects a
+    // Fleet (prepareCodeRegistration / prepareManualRegistration), unless the owner is excluded.
+    else if (state === "suspended") {
+      const denied = cap === "pair_fleet" && policy ? (policy.denies ?? []).filter((d) => d.deny?.includes(cap)).length : 0;
+      sources = [{ text: hps(cap === "pair_fleet" ? "pausedConnect" : "paused"), to: SOURCE_VIEWS.list },
+        denied ? { text: count(denied, "excludedOne", "excludedN"), to: SOURCE_VIEWS.list } : null].filter(Boolean);
+    }
     else {
       const fleet = cap === "pair_fleet";
       const entries = policy ? policyRows(policy).filter((r) => r.allow?.includes(cap) && (!fleet || r.maxFleets >= 1)).length : null;
@@ -92,7 +98,7 @@ export function permissionRows({ roles = null, list = null, codes = null, rooms,
         entries === null ? failed() : { text: count(entries, "listOne", "listN"), to: SOURCE_VIEWS.list },
         denied ? { text: count(denied, "excludedOne", "excludedN"), to: SOURCE_VIEWS.list } : null].filter(Boolean);
     }
-    if (key === "connect" && state !== "suspended" && codes) {
+    if (key === "connect" && codes) {
       const live = codes.ok && Array.isArray(codes.codes) ? codes.codes.filter((c) => c?.state === "live").length : null;
       if (live === null) sources.push(failed()); else if (live) sources.push({ text: count(live, "codesOne", "codesN"), to: SOURCE_VIEWS.codes });
     }

@@ -100,6 +100,15 @@ describe("step 2: who can join", () => {
     const p = await card(c, lang as string); await settle(10);
     expect(p.root.querySelector("[data-step2-count]").textContent).toBe(said);
   });
+  it.each([["en", "The allowed list is paused: its entries let no one connect a Fleet until it is turned back on."], ["zh-TW", "允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。"]])("Prism: a paused list that keeps connecting entries says they connect no one, and step 2 isn't done by them (%s)", async (lang, said) => {
+    const c = client({ policy: { state: "suspended", groups: [row(1), row(2, true)] } });
+    const p = await card(c, lang); await settle(10);
+    const step = p.root.querySelector("li[data-step='2']");
+    expect(step.querySelector("[data-step2-count]").textContent).toBe(said);
+    expect(step.querySelector(".tag.ok")).toBeNull();
+    expect(js.step2Done({ state: "suspended", groups: [row(1)] }, null)).toBe(false);
+    expect(js.step2Done({ state: "suspended", groups: [row(1)] }, [{ state: "live" }])).toBe(true);
+  });
   it("S-299: teams and people count as entries too", async () => {
     const c = client({ policy: { state: "enabled", groups: [row(1, false)], teams: [{ teamId: "11111111-1111-4111-8111-111111111111", allow: ["ask_agents"], maxFleets: 0 }],
       people: [{ person: { realm: "example", objectId: "22222222-2222-4222-8222-222222222222" }, allow: ["pair_fleet"], maxFleets: 1 }] } });

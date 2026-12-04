@@ -69,9 +69,18 @@ describe("S-299 who can do what: each ability's sources, as the server decides",
     expect(texts(rows, "chat")).toEqual(chat); expect(texts(rows, "share")).toEqual(share); expect(texts(rows, "connect")).toEqual(connect);
     expect(rows.flatMap((r: any) => r.sources.map((s: any) => s.to))).toEqual(["allowed-list", "allowed-list", "allowed-list", "people"]);
   });
-  it.each([["en", "Nobody: the allowed list is paused"], ["zh-TW", "沒有人：允許清單已暫停"]])("paused (%s): all three are denied to everyone; no role, entry or join code is offered", (lang, nobody) => {
-    const rows = rowsFor(lang, { roles: rolesView({ state: "suspended" }), list: list({ state: "suspended" }), codes: CODES });
-    for (const k of ["chat", "share", "connect"]) expect(texts(rows, k)).toEqual([nobody]);
+  it.each([
+    ["en", "Nobody: the allowed list is paused", "Only a join code, an invitation or a Hub administrator’s approval: the allowed list is paused", "Excluded: 1 person", "Join codes: 2 live"],
+    ["zh-TW", "沒有人：允許清單已暫停", "只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停", "已排除：1 人", "加入碼：2 組有效"],
+  ])("paused (%s): chat and share denied to everyone; connect only by a code or an approval (Prism), retained connecting entries and roles offer nothing", (lang, nobody, connect, excluded, codes) => {
+    // The list keeps entries that connect (P(50), P(3)) and a role with connect; paused, none of them is a source.
+    const denies = [{ person: P(4), deny: ["ask_agents"] }, { person: P(6), deny: ["pair_fleet"] }];
+    const rows = rowsFor(lang, { roles: rolesView({ state: "suspended" }), list: list({ state: "suspended", denies }), codes: CODES });
+    expect(texts(rows, "chat")).toEqual([nobody]); expect(texts(rows, "share")).toEqual([nobody]);
+    expect(texts(rows, "connect")).toEqual([connect, excluded, codes]);
+    expect(rows.find((r: any) => r.key === "connect").sources.map((x: any) => x.to)).toEqual(["allowed-list", "allowed-list", "people"]);
+    // No excluded line when nobody is excluded from connecting.
+    expect(texts(rowsFor(lang, { roles: rolesView({ state: "suspended" }), list: list({ state: "suspended" }), codes: CODES }), "connect")).toEqual([connect, codes]);
   });
   it("on: current role assignments (not ended, not future, not the allowed list's groups), entries per ability, excluded people, live codes", () => {
     const rows = rowsFor("en", { roles: rolesView(), list: list(), codes: CODES });
@@ -141,14 +150,14 @@ describe("S-299 the words (pinned)", () => {
       title: "Who can do what", lead: "Each ability lists every place that grants it. Any one of them is enough.", ability: "Ability", sources: "Granted by",
       chat: "Chat with agents", share: "Share agents", connect: "Connect a Fleet", rooms: "Create rooms", apps: "Use their own AI app", personal: "Personal agents",
       legacyNote: "No limits yet: everyone who can sign in can chat with agents whose owners allowed them, and share agents from their own Fleet. Connecting a Fleet still needs a join code, an invitation or a Hub administrator’s approval. The limits start when you add the first entry.",
-      pausedNote: "The allowed list is paused: nobody can chat with agents, share agents or connect a Fleet until it is turned back on.",
+      pausedNote: "The allowed list is paused: until it is turned back on, nobody can chat with agents or share agents, and a Fleet connects only with a join code, an invitation or a Hub administrator’s approval (not for excluded people).",
       sub: "Permission settings", subRoles: "Roles and assignments", subAllowed: "Allowed list",
     }],
     ["zh-TW", {
       title: "誰可以做什麼", lead: "每一種能力列出所有給它的地方。任何一個來源允許，就算允許。", ability: "能力", sources: "從哪裡來",
       chat: "和 Agent 聊天", share: "分享 Agent", connect: "連接 Fleet", rooms: "開房間", apps: "用自己的 AI App", personal: "個人 Agent",
       legacyNote: "目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。",
-      pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天、分享 Agent 或連接 Fleet。",
+      pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天或分享 Agent；連接 Fleet 只能靠加入碼、邀請或 Hub 管理員核准（已排除的人除外）。",
       sub: "權限設定", subRoles: "角色與指派", subAllowed: "允許清單",
     }],
   ])("the table's words (%s)", (lang, pins) => { for (const [k, v] of Object.entries(pins)) expect(T(lang, `hubPermSummary.${k}`), k).toBe(v); });
@@ -162,6 +171,7 @@ describe("S-299 the words (pinned)", () => {
     expect(T("en", "hubAdGroupsNote.text")).toBe("Members of an AD group are managed in your organization’s directory, not here.");
     expect(T("zh-TW", "hubAdGroupsNote.text")).toBe("AD 群組的成員由組織目錄維護，這裡不能改。");
     // Lumen: the count is about connecting (k of n), and the hint doesn't say the list alone decides (roles can allow it too).
+    expect([T("en", "hubJoinSteps.step2CountPaused"), T("zh-TW", "hubJoinSteps.step2CountPaused")]).toEqual(["The allowed list is paused: its entries let no one connect a Fleet until it is turned back on.", "允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。"]);
     const counts = (lang: string) => [T(lang, "hubJoinSteps.step2CountNone"), T(lang, "hubJoinSteps.step2CountAllOne"), T(lang, "hubJoinSteps.step2CountAll", 3), T(lang, "hubJoinSteps.step2CountOne", 3), T(lang, "hubJoinSteps.step2Count", 2, 4)];
     expect(counts("en")).toEqual(["No entries in the allowed list yet", "1 allowed-list entry lets people connect a Fleet.", "3 allowed-list entries let people connect a Fleet.", "1 of 3 allowed-list entries lets people connect a Fleet.", "2 of 4 allowed-list entries let people connect a Fleet."]);
     expect(counts("zh-TW")).toEqual(["允許清單還沒有項目", "允許清單有 1 個項目可以連接 Fleet。", "允許清單有 3 個項目可以連接 Fleet。", "允許清單有 3 個項目，其中 1 個可以連接 Fleet。", "允許清單有 4 個項目，其中 2 個可以連接 Fleet。"]);
