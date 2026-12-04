@@ -138,14 +138,13 @@ namespace AgEnD {
        ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -or
        $rule.IdentityReference.Value -in $ancestorAllowed) { continue }
    $matched = $rule.FileSystemRights -band $namespaceWrite
-   if (-not $matched) { continue }
-   if ($null -eq $firstBlockedMask) { $firstBlockedMask = $matched }
-   if (-not $eligibleRoot) { break }
-   if (($matched -band $rootControl) -or ($rule.FileSystemRights -band (-bnot [int]$standardModify))) {
-    $firstBlockedMask = $matched
+   if ($eligibleRoot -and (($matched -band $rootControl) -or
+       ($rule.FileSystemRights -band (-bnot [int]$standardModify)))) {
     $eligibleRoot = $false
-    break
+    if ($matched) { $firstBlockedMask = $matched }
    }
+   if ($matched -and $null -eq $firstBlockedMask) { $firstBlockedMask = $matched }
+   if ($firstBlockedMask -and -not $eligibleRoot) { break }
   }
   if ($null -eq $firstBlockedMask) { return }
   if ($eligibleRoot) {
