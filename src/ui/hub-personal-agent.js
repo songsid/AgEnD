@@ -2,7 +2,7 @@ import { hi, introCount, introPreview } from "./hub-agent-intro.js";
 import {html,useEffect,useLayoutEffect,useRef,useState} from "/assets/app-html.js";
 import {ErrorState,Skeleton} from "/assets/ui-states.js";
 import {confirmDialog} from "/assets/ui-confirm.js";
-import {runtimeEnrollCommand} from "./runtime-commands.js";
+import {runtimeEnrollCommand,runtimePersonalFolderEnrollCommand} from "./runtime-commands.js";
 import {hp} from "./hub-personal-agent-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { searchablePeopleQuery } from "./hub-people-query.js";
@@ -49,13 +49,19 @@ export function HubPersonalAgent({client,scope,isAdmin=false,onSaved=()=>{}}){
  const disclosure=(title,body)=>html`<details class="runtime-more-details"><summary>${title}</summary><div class="form">${body}</div></details>`;
  const choices=computer?.clis.filter(cli=>cli.available||cli.id==="codex"&&cli.answerOnlyAvailable===true)??[];
  const cliReasons=computer?.clis.map(cli=>html`<div key=${cli.id} class="hub-personal-cli"><strong>${cli.id==="codex"?"Codex":"Claude"}</strong><p class="note">${hp(personalCliReason(cli))}</p>${cli.reason&&!cli.available&&personalCliReason(cli)!=="answerOnlyFailed"?html`<p class="note">${cli.reason}</p>`:null}</div>`);
- const copyCommand=async()=>{try{const mine=generation.current;await navigator.clipboard.writeText(command);if(mine===generation.current)setCopied(true);}catch{setCopied(false);}};
- const commandCard=command?html`<p class="note">${hp("pasteHint")}</p><div class="field-row"><button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${copied?refresh:copyCommand}>${hp(copied?"checkConnection":"copy")}</button>${copied?html`<button type="button" class="btn btn-sm btn-ghost" onClick=${copyCommand}>${hp("copy")}</button>`:null}</div>
+ const copyCommand=async(alternate=false)=>{
+  if(!command||issued.expiresAt<=Date.now())return;
+  const text=alternate?runtimePersonalFolderEnrollCommand(issued.server,issued.installer?.scriptSha256,issued.token,issued.fingerprint,hp("alternateFolderPrompt")):command;
+  const mine=generation.current;
+  try{await navigator.clipboard.writeText(text);if(mine===generation.current)setCopied(true);}catch{if(mine===generation.current)setCopied(false);}
+ };
+ const copyDefault=()=>copyCommand(),copyAlternate=()=>copyCommand(true);
+ const commandCard=command?html`<p class="note">${hp("pasteHint")}</p><div class="field-row"><button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${copied?refresh:copyDefault}>${hp(copied?"checkConnection":"copy")}</button>${copied?html`<button type="button" class="btn btn-sm btn-ghost" onClick=${copyDefault}>${hp("copy")}</button>`:null}</div>
   ${waiting?html`<p class="note" role="status">${hp("notConnectedYet")}</p>`:null}
   ${disclosure(hp("showCommand"),html`<pre class="runtime-command-text"><code>${command}</code></pre>`)}
   <button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${enroll}>${hp("newCommand")}</button>
   ${disclosure(hp("giveToAgent"),html`<p class="note">${hp("agentCommandHint")}</p>`)}
-  ${disclosure(hp("needHelp"),html`<p class="note">${hp("folderHint")}</p><p class="note">${hp("certificateFailure")}</p><p class="note">${hp("nodeFailure")}</p><p class="note">${hp("expiredHelp")}</p>`)}
+  ${disclosure(hp("needHelp"),html`<p class="note">${hp("alternateFolderHint")}</p><div class="field-row"><button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${copyAlternate}>${hp("copyAlternateFolder")}</button></div><p class="note">${hp("folderHint")}</p><p class="note">${hp("certificateFailure")}</p><p class="note">${hp("nodeFailure")}</p><p class="note">${hp("expiredHelp")}</p>`)}
   `:html`<p class="note">${hp("expired")}</p><div class="field-row"><button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${enroll}>${hp("newCommand")}</button></div>`;
  const answerOnlyChoice=selected?.id==="codex"&&(!selected.available&&selected.answerOnlyAvailable===true||form?.answerOnly)?html`<div class="form" data-answer-only-option><label class="check"><input type="checkbox" disabled=${busy} checked=${form?.answerOnly===true} onChange=${e=>edit({answerOnly:e.target.checked,model:""})} /><span>${hp("answerOnlyTick")}</span></label><p class="note">${hp("answerOnlyDisclosure")}</p><p class="note">${hp("answerOnlyPays")}</p></div>`:null;
  const configure=choices.length?html`<form onSubmit=${save} class="form"><label class="field"><span>${hp("cli")}</span><select required disabled=${busy} value=${form?.cli||""} onChange=${e=>edit({cli:e.target.value,model:"",answerOnly:e.target.value==="codex"&&form.answerOnly})}><option value=""></option>${choices.map(c=>html`<option value=${c.id}>${c.id==="codex"?"Codex":"Claude"}</option>`)}</select></label>
