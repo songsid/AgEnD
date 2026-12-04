@@ -76,7 +76,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
   const capture = (incoming: GroupCheckContext) => {
     const caller = incoming.current.bind(incoming);
     return { requestId: validated(identifier, incoming.requestId), current: () => alive() && caller() === true,
-      ...(incoming.resource ? { resource: { ...incoming.resource } } : {}) };
+      ...(incoming.resource ? { resource: { ...incoming.resource } } : {}), ...(incoming.fresh === true ? { fresh: true as const } : {}) };
   };
   const issuer = async (who: PersonKey, ctx: GroupCheckContext): Promise<HubJoinIssuerPermit> => {
     if (options.management) return options.management.requireJoinIssuer(who, ctx);

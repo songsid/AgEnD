@@ -46,7 +46,7 @@ export function createHubEligibilityRefresh(core: HubCore, log?: Log) {
           db.prepare("DELETE FROM hub_people_groups WHERE last_used_at<=?").run(now - HUB_GROUPS_UNUSED_MS);
           return (db.prepare("SELECT COUNT(*) AS n FROM hub_people_groups WHERE observed_at<=?").get(now - HUB_ELIGIBILITY_STALE_MS) as { n: number }).n;
         });
-        if (overdue + overdueGroups > 0) warn("warn", "Hub eligibility refresh is behind", { overdue, overdueGroups }, "behind");
+        if (overdue + overdueGroups > 0) warn("warn", "Hub eligibility refresh is behind", { overdue, ...(overdueGroups ? { overdueGroups } : {}) }, "behind");
         let read = 0;
         for (const row of due) {
           if (read >= HUB_ELIGIBILITY_PER_TICK) break;
