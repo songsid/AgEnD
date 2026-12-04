@@ -10,6 +10,7 @@ import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HubPersonalOwnerHost } from "../src/hub/personal/owner-host.js";
+import type { HubGroupAuthorization } from "../src/hub/group-policy/authorization.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import type { HubActor, HubRequestContext, PersonKey } from "../src/hub/types.js";
 const close:(()=>Promise<void>)[]=[];
@@ -27,6 +28,22 @@ async function fixture(){
   const enroll=(token:string,name="Computer")=>runtime.enroll({token,fingerprint:runtime.serverFingerprint(),name,platform:"win32"});
   return {r,runtime,core,host,a,b,ctx,allow,enroll,stale:()=>{current=false;}};
 }
+async function roleOwnerFixture() {
+  const w=await roleAuthorityWorld();
+  Object.assign(w.core.deps,{management:w.authority});
+  const directory=mkdtempSync(join(tmpdir(),"hub-personal-role-admin-")),runtime=new RuntimeCoordinator(directory);
+  const host=new HubPersonalOwnerHost(w.core,runtime);
+  close.push(async()=>{host.close();runtime.close();rmSync(directory,{recursive:true});});
+  const connect=async()=>{
+    const token=await host.enrollment(w.ctx.ctx);
+    const joined=runtime.enroll({token:token.token,fingerprint:runtime.serverFingerprint(),name:"Admin computer",platform:"win32"});
+    const machine={...runtime.machine(joined.machineId)!,status:"online" as const,runtimeInfo:{...readRuntimeInfo(),capabilities:["exec","personal-agent-v1"]},
+      inventory:{home:"C:\\User",personalFolder:"C:\\Shared",probedAt:1,clis:[{id:"codex" as const,path:"C:\\codex.exe",version:"1",authenticated:true,runnable:true,
+        supports:{execution:true,resume:false,model:true,mcp:false},readOnlySupport:true,permissionNote:"",models:[],personalStatus:"ready" as const}]}};
+    vi.spyOn(runtime,"machine").mockImplementation(id=>id===machine.id?structuredClone(machine):null);
+  };
+  return {w,host,connect};
+}
 describe("company-owned personal computer enrollment",()=>{
   it("refuses a session that expires while its person lookup completes, before issuing a token",async()=>{
     const f=await fixture();await f.allow();const ctx=f.ctx(f.a);
@@ -41,11 +58,7 @@ describe("company-owned personal computer enrollment",()=>{
     expect(f.runtime.listEnrollments()).toHaveLength(0);
   });
   it("lets current Hub administrators enroll and publish while the feature is enabled",async()=>{
-    const w=await roleAuthorityWorld();
-    Object.assign(w.core.deps,{management:w.authority});
-    const directory=mkdtempSync(join(tmpdir(),"hub-personal-role-admin-")),runtime=new RuntimeCoordinator(directory);
-    const host=new HubPersonalOwnerHost(w.core,runtime);
-    close.push(async()=>{host.close();runtime.close();rmSync(directory,{recursive:true});});
+    const {w,host,connect}=await roleOwnerFixture();
     const admin=w.ctx.ctx,root=(await w.browser(w.root)).ctx,member=(await w.browser(w.other)).ctx;
     expect((await host.view(admin)).canAdd).toBe(false);
     await expect(host.enrollment(admin)).rejects.toMatchObject({code:"denied"});
@@ -54,12 +67,7 @@ describe("company-owned personal computer enrollment",()=>{
     expect((await host.view(root)).canAdd).toBe(true);
     expect((await host.view(member)).canAdd).toBe(false);
     await expect(host.enrollment(member)).rejects.toMatchObject({code:"denied"});
-    const token=await host.enrollment(admin);
-    const joined=runtime.enroll({token:token.token,fingerprint:runtime.serverFingerprint(),name:"Admin computer",platform:"win32"});
-    const machine={...runtime.machine(joined.machineId)!,status:"online" as const,runtimeInfo:{...readRuntimeInfo(),capabilities:["exec","personal-agent-v1"]},
-      inventory:{home:"C:\\User",personalFolder:"C:\\Shared",probedAt:1,clis:[{id:"codex" as const,path:"C:\\codex.exe",version:"1",authenticated:true,runnable:true,
-        supports:{execution:true,resume:false,model:true,mcp:false},readOnlySupport:true,permissionNote:"",models:[],personalStatus:"ready" as const}]}};
-    vi.spyOn(runtime,"machine").mockImplementation(id=>id===machine.id?structuredClone(machine):null);
+    await connect();
     const input={name:"Admin agent",description:"Shared notes",cli:"codex",ifRevision:0};
     await expect(host.publish(admin,input)).resolves.toMatchObject({owner:w.admin,revision:1});
     w.policy.assignments=[];w.save(w.policy);
@@ -67,6 +75,28 @@ describe("company-owned personal computer enrollment",()=>{
     await expect(host.enrollment(admin)).rejects.toMatchObject({code:"denied"});
     await expect(host.publish(admin,{...input,ifRevision:1})).rejects.toMatchObject({code:"denied"});
     await expect(host.enrollment(root)).resolves.toMatchObject({id:expect.any(String)});
+  });
+  it("refuses an in-flight personal-agent publish after the administrator is demoted",async()=>{
+    const {w,host,connect}=await roleOwnerFixture(),admin=w.ctx.ctx;
+    await host.settings(admin,{enabled:true,people:[],teams:[]});
+    await connect();
+    const commit=vi.fn();
+    // Keep the separate publication permission current while the administrator allowance is lost.
+    const prepareEnrollment=vi.fn<HubGroupAuthorization["prepareEnrollment"]>(async()=>{
+      await Promise.resolve();
+      w.policy.assignments=[];
+      w.save(w.policy);
+      expect(admin.isCurrent?.()).toBe(true);
+      return {source:"legacy",maxFleets:0,assertCurrent(){},commit};
+    });
+    Object.assign(w.core.deps,{groups:{prepareEnrollment}});
+    await expect(host.publish(admin,{name:"Admin agent",description:"Shared notes",cli:"codex",ifRevision:0}))
+      .rejects.toMatchObject({code:"unavailable"});
+    expect(prepareEnrollment).toHaveBeenCalledOnce();
+    expect(commit).not.toHaveBeenCalled();
+    expect(w.db.prepare("SELECT COUNT(*) AS n FROM hub_personal_agents").get()).toEqual({n:0});
+    expect(w.db.prepare("SELECT COUNT(*) AS n FROM hub_exposures").get()).toEqual({n:0});
+    expect(w.db.prepare("SELECT COUNT(*) AS n FROM hub_audit WHERE action='personal.published'").get()).toEqual({n:0});
   });
   it("binds the actual consumed enrollment to its company person, never another owner's computer",async()=>{
     const f=await fixture();await f.allow();
