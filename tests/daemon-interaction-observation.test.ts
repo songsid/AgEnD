@@ -40,6 +40,8 @@ import { setLocale } from "../src/locale.js";
 
 const PERMISSION = readFileSync(new URL("./fixtures/claude-2.1.287-bash-permission-prompt.pane.txt", import.meta.url), "utf8");
 const DANGER = readFileSync(new URL("./fixtures/claude-2.1.288-bypass-bash-c-dangerous-rm-prompt.pane.txt", import.meta.url), "utf8");
+// M-4130: the same menu, not proven a shell command's card (a "Tool use" row in it, #4745): held for a person.
+const DANGER_UNPROVEN = DANGER.replace("\n cleanup\n", "\n Tool use\n");
 const CODEX_PICKER = readFileSync(new URL("./fixtures/codex-0157-resume-cwd-picker.pane.txt", import.meta.url), "utf8");
 const READY = "READY";
 const dirs: string[] = [];
@@ -151,17 +153,40 @@ describe("native prompt observation through real Daemon / PaneStateMachine", () 
     expect(h.d.getInteractionSnapshot().kind).not.toBe("permission");
     expect(h.d.inputBlockedDialogKey).toBeNull();
   });
-  it("existing two-option safety handling still declines, while the observer itself writes nothing", async () => {
-    const h = harness(DANGER); await confirm(h); expect(hooks.forbidden).not.toHaveBeenCalled();
+  it("M-4130: a dangerous command AgEnD declines is nobody's interaction while it does: never awaiting_input, never Needs you", async () => {
+    const h = harness(DANGER); await h.capture(); await vi.advanceTimersByTimeAsync(500);
+    expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "clear", kind: null });
+    expect(presentationState(h.d.getInstanceState(), h.d.getInteractionSnapshot())).not.toBe("awaiting_input");
+    expect(hooks.forbidden).not.toHaveBeenCalled();
     const keys: string[] = [];
     h.d.tmux.sendSpecialKey = vi.fn(async (key: string) => { keys.push(key); if (key === "Enter") h.screen.pane = READY; return true; });
     h.d.submitSystemPaste = vi.fn(async () => true);
     h.d.startErrorMonitor(); await vi.advanceTimersByTimeAsync(5600);
     expect(keys).toEqual(["Down", "Enter"]);
     expect(h.d.getInteractionSnapshot().phase).toBe("clear");
+    expect(h.messages.filter(m => m.type === "instance_interaction" && m.interaction?.kind === "dangerous_command")).toEqual([]);
+  });
+  it("M-4130: a dangerous command still on screen after AgEnD's grace (its keys did not take) is a person's again", async () => {
+    const h = harness(DANGER);
+    h.d.tmux.sendSpecialKey = vi.fn(async () => true); h.d.submitSystemPaste = vi.fn(async () => true);   // keys swallowed
+    h.d.startErrorMonitor(); await vi.advanceTimersByTimeAsync(5_000); await h.capture();
+    expect(h.d.getInteractionSnapshot().kind).toBeNull();
+    await vi.advanceTimersByTimeAsync(20_000); await h.capture(); await vi.advanceTimersByTimeAsync(500);
+    expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "waiting", kind: "dangerous_command" });
+  });
+  it.each([
+    ["not proven a shell command's card", DANGER_UNPROVEN],
+    ["no cursor", DANGER.replace("❯ 1. Yes", "  1. Yes")],
+  ])("M-4130: a dangerous-command prompt AgEnD holds (%s) reaches Needs you at once, and no key is sent", async (_label, pane) => {
+    const h = harness(pane); await confirm(h);
+    expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "waiting", kind: "dangerous_command" });
+    const keys: string[] = []; h.d.tmux.sendSpecialKey = vi.fn(async (key: string) => { keys.push(key); return true; });
+    h.d.startErrorMonitor(); await vi.advanceTimersByTimeAsync(5600);
+    expect(keys).toEqual([]);
+    expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "waiting", kind: "dangerous_command" });
   });
   it("an old after-keys clear cannot release a newer permission hold", async () => {
-    const h = harness(DANGER); await confirm(h);
+    const h = harness(DANGER); await h.capture();
     const gate = deferred<string>(); let reads = 0;
     h.d.tmux.capturePane.mockImplementation(async () => ++reads === 3 ? gate.promise : h.screen.pane);
     h.d.tmux.sendSpecialKey = vi.fn(async () => true); h.d.submitSystemPaste = vi.fn(async () => true);
@@ -236,8 +261,9 @@ describe("native prompt observation through real Daemon / PaneStateMachine", () 
     expect(h.d.inputBlockedDialogKey).toBeNull();
   });
   it("danger countdown/cursor redraw keeps request identity, while command change starts a new episode", async () => {
-    const h = harness(DANGER); await h.capture(); const episode = h.d.getInteractionSnapshot().episode;
-    h.screen.pane = DANGER.replace(/request in \d+:\d\d/, "request in 1:01").replace("❯ 1. Yes", "  1. Yes").replace("  2. No", "❯ 2. No");
+    // M-4130: observed on a held one (a declined one is nobody's interaction while AgEnD answers it).
+    const h = harness(DANGER_UNPROVEN); await h.capture(); const episode = h.d.getInteractionSnapshot().episode;
+    h.screen.pane = DANGER_UNPROVEN.replace(/request in \d+:\d\d/, "request in 1:01").replace("❯ 1. Yes", "  1. Yes").replace("  2. No", "❯ 2. No");
     await vi.advanceTimersByTimeAsync(500);
     expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "waiting", kind: "dangerous_command", episode });
     h.screen.pane = h.screen.pane.replaceAll("agend-safe-probe", "different-request"); await vi.advanceTimersByTimeAsync(1); await h.capture();

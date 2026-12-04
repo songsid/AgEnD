@@ -390,11 +390,17 @@ describe("Hub contact window at the Fleet handoff", () => {
     try {
       (fm as any).fleetConfig = { instances: { worker: {} } };
       let hook: (() => Promise<boolean>) | undefined;
+      let beforeWrite: (() => Promise<() => boolean>) | undefined;
+      (fm.daemons as Map<string, unknown>).set("worker", {
+        registerHubContactAdmission: (_id: string, _body: string, admit: () => Promise<() => boolean>) => { beforeWrite = admit; },
+        releaseHubContactAdmission() {},
+      });
       vi.spyOn(fm, "deliverToInstance").mockImplementation(async (_name, _payload, options) => { hook = options?.beforeInput; return true; });
-      await (fm as any).deliverHubQuestion({ agent: "worker", correlationId: "hub-first", text: "Q", stillCurrent: () => true, beforeInput: async () => true });
+      await (fm as any).deliverHubQuestion({ agent: "worker", correlationId: "hub-first", text: "Q", stillCurrent: () => true, inputCurrent: () => true, beforeInput: async () => true });
       expect(fm.hubContactRestricted("worker")).toBe(false); // queued/waiting delivery is not input
       expect(await hook!()).toBe(true);
       expect(fm.hubContactRestricted("worker")).toBe(false); // M-3660: handed to the daemon, still waiting for the idle pane
+      expect((await beforeWrite!())()).toBe(true);
       (fm as any).hubQuestionInput("worker", "hub-first");    // the daemon's hub_question_input, just before its write
       expect(restored.hubContactRestricted("worker")).toBe(true);
       (fm as any).hubReports = () => Promise.resolve({ ok: false });
@@ -404,11 +410,13 @@ describe("Hub contact window at the Fleet handoff", () => {
       await fm.hubReport({ caller: "worker", correlationId: "hub-first", text: "answer", callerCurrent: () => true });
       expect(fm.hubContactRestricted("worker")).toBe(true);   // M-3660: inside its own running turn the answer lifts nothing
       (fm as any).hubQuestionTurnEnded("worker", "hub-first");
+      await (fm as any).contactWindows().drain();
       expect(fm.hubContactRestricted("worker")).toBe(false);
-      (fm as any).hubAnswerTurns.set("worker", null); (fm as any).contactWindows().begin("worker", "hub-late");   // a window outside any turn (the daemon said none runs)
+      (fm as any).hubAnswerTurns.set("worker", null); await (fm as any).contactWindows().begin("worker", "hub-late");   // a window outside any turn (the daemon said none runs)
       await fm.hubReport({ caller: "worker", correlationId: "hub-late", text: "answer", callerCurrent: () => true });
+      await (fm as any).contactWindows().drain();
       expect(fm.hubContactRestricted("worker")).toBe(false);  // …a successful matching report still closes it
-    } finally { fm.stormWindow.shutdown(); restored.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); restored.stormWindow.shutdown(); rmSync(dir, { recursive: true, force: true }); }
   });
   it("does not open a window for a declined input or an opted-out share", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-contact-fleet-")), fm = new FleetManager(dir);
@@ -431,7 +439,7 @@ describe("S-230 accepted Hub input admission",()=>{
    fm.fleetConfig={instances:{worker:{working_directory:home,backend:"claude-code"}}};fm.requestContextPolicy={installedMode:()=>"active"};
    const order:string[]=[],capture=vi.fn(()=>({inputId:"hub-input:00000000-0000-4000-8000-000000000001",waitBeforeInput:async()=>{order.push("owned turn clear");return true;}}));fm.requestContextHubAdmission=capture;
    vi.spyOn(fm,"deliverToInstance").mockImplementation(async(_name:any,payload:any,options:any)=>{expect(payload.request_context_input_id).toBe("hub-input:00000000-0000-4000-8000-000000000001");const ready=await options.beforeInput();if(ready)order.push("send");return ready;});
-   const input={agent:"worker",correlationId:"hub-fixture",text:"Q",stillCurrent:()=>true,beforeInput:async()=>{order.push("begin");return true;}};
+   const input={agent:"worker",correlationId:"hub-fixture",text:"Q",contactLimit:false,stillCurrent:()=>true,beforeInput:async()=>{order.push("begin");return true;}};
    await expect(fm.deliverHubQuestion(input)).resolves.toBe(true);expect(capture).toHaveBeenCalledWith(input);expect(order).toEqual(["owned turn clear","begin","send"]);
    fm.requestContextHubAdmission=undefined;await expect(fm.deliverHubQuestion(input)).rejects.toThrow(/admission is unavailable/);
   }finally{fm.stormWindow.shutdown();rmSync(home,{recursive:true,force:true});}
