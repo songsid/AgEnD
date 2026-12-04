@@ -122,12 +122,14 @@ function Notice({ notice, admin = false, memberOrigin = null, after = () => {}, 
     <p class="note">${hq("revokeHint")}</p>
     ${/* M-3217 (the user, beta.6): the link to the Hub is the notice's action button, in the same row as the in-place Revoke
         (it was a bare link styled as a button, flush under the text); the notice is a column with even gaps (hub.css). */ ""}
-    <div class="field-row hub-notice-actions">
-      ${notice.revoked ? html`<span class="tag">${hq("revoked")}</span>` : href
+    ${notice.revoked ? html`<span class="tag">${hq("revoked")}</span>` : null}
+    ${!notice.revoked || reviewButton ? html`<div class="field-row hub-notice-actions">
+      ${notice.revoked ? null : href
         ? html`<a class="btn btn-primary" target="_blank" rel="noopener noreferrer" href=${href}>${hq("review")}<${Icon} name="external" size=${14} /></a>`
         : html`<button type="button" class="btn btn-danger" disabled=${busy} onClick=${revoke}>${hq("revoke")}</button>`}
-      ${reviewButton}${notice.reviewed ? html`<span class="tag">${hq("reviewed")}</span>` : null}
-    </div>
+      ${reviewButton}
+    </div>` : null}
+    ${notice.reviewed ? html`<span class="tag">${hq("reviewed")}</span>` : null}
     ${error ? html`<p class="err" role="alert">${hq(error)}</p>` : null}</div>`;
 }
 

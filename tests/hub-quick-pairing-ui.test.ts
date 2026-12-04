@@ -210,6 +210,14 @@ describe("security notices and exact owner narrowing", () => {
     expect(p.root.querySelector("a.btn-primary")?.getAttribute("href"))
       .toBe(`https://hub.example.test/ui/hub?view=notices&securityNotice=${ID}`);
   });
+  it("keeps the revoked status in the notice column alongside the new review action", async () => {
+    const p = await mount(fake(), ui.PairingNotices, {
+      memberNotices: [{ ...notice, revoked: true }], reviewMember: vi.fn(),
+    });
+    expect(p.root.querySelector("[data-pairing-notice] > .tag")?.textContent).toBe("Revoked");
+    expect(button(p, "Mark as reviewed")).toBeDefined();
+    expect(button(p, "Revoke this fleet")).toBeUndefined();
+  });
   it("uses the existing admin revoke route only for the admin notice", async () => {
     const c = fake(), p = await mount(c, ui.PairingNotices, { admin: true });
     fire(button(p, "Revoke this fleet"), "click"); await settle(20);
