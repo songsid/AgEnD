@@ -140,6 +140,17 @@ it("'Check with directory now' drops the person's group rows and reads each kept
   expect(w.reads).toHaveBeenCalledTimes(2);
 });
 
+it("'Check with directory now' with the directory unable to answer still drops the old group rows: nothing old is used after it", async () => {
+  const w = await world();
+  await w.core.keptGroups(w.admin); await w.core.keptGroups(w.admin, [G2]);
+  expect(w.rows()).toHaveLength(2);
+  w.reads.mockClear(); w.setGroups(null);
+  await w.core.recheckGroups(w.admin);
+  expect(w.rows()).toEqual([]);
+  expect(await w.core.keptGroups(w.admin)).toEqual({ kind: "unknown" });
+  expect(await w.core.keptGroups(w.admin, [G2])).toEqual({ kind: "unknown" });
+});
+
 it("a directory-settings save drops every kept group row", async () => {
   const w = await world();
   await w.core.keptGroups(w.admin); await w.core.keptGroups(w.admin, [G1]);
