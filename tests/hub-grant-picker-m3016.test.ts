@@ -101,7 +101,9 @@ it.each(["person", "group"])("posts the selected immutable %s and exact revision
   if (kind === "group") { const s = p.root.querySelector("[data-grant-kind]") as any; s.value = "group"; fire(s, "change"); await settle(5); }
   const q = p.root.querySelector(".hub-grant input[type=search]") as any; q.value = kind === "group" ? "En" : "Al"; fire(q, "input");
   await until(() => p.root.querySelector(".hub-group-hits button"));
+  if (kind === "group") expect(p.root.querySelector(".hub-group-hits strong")?.textContent).toBe("Engineering AD group");   // M-4147: tagged in the results
   (p.root.querySelector(".hub-group-hits button") as any).click(); await settle(5);
+  if (kind === "group") expect(p.root.querySelector(".hub-subject-picker .s-row strong")?.textContent).toBe("Engineering AD group");   // and once chosen
   const days = p.root.querySelector("[data-grant-days]") as any; days.value = "90"; fire(days, "change"); await settle(5);
   fire(p.root.querySelector(".hub-grant")!, "submit"); fire(p.root.querySelector(".hub-grant")!, "submit");
   await until(() => calls.some(c => c.path === "/hub/v1/grants"));
