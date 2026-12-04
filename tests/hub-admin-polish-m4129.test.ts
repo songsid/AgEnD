@@ -97,6 +97,11 @@ describe("M-4129 stylesheet", () => {
     const desk = "@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {";
     expect(css.split(desk).length - 1).toBeGreaterThanOrEqual(4);
     expect(css).not.toContain("(not (pointer: coarse))");
+    // A touch tablet matches the desk query too: the touch block comes after every desk block and gives back the fingertip size.
+    const touch = css.lastIndexOf("@media (max-width: 899px), (pointer: coarse) {");
+    expect(touch).toBeGreaterThan(css.lastIndexOf(desk));
+    expect(css.slice(touch)).toContain(".hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: var(--tap); min-width: var(--tap); }");
+    expect(css.slice(touch)).toContain(".hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); margin-bottom: 0; }");
     // One button size on these pages: a small button is drawn full size; a desktop gives it the full height too.
     expect(css).toContain(".hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }");
   });

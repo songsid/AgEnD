@@ -345,3 +345,16 @@
 .hub-admin-col .hub-admin-rooms > section { display: flex; flex-direction: column; gap: var(--s-3); }
 /* An empty state inside a step (尚無加入碼) starts at the step's edge like the step's own words, not centred in the step. */
 .hub-admin-col .hub-step-body > .empty { align-items: flex-start; text-align: start; padding: var(--s-2) 0; }
+/* M-4129: a touch screen keeps the fingertip size on every admin button and field. A touch tablet (wider than a phone, taller
+   than 500 px) matches the desk query above as well; this block comes after the desk blocks and wins there. A phone already
+   has these sizes. */
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-admin-col .btn, .hub-admin-col .btn-sm, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
+  .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: var(--tap); min-width: var(--tap); }
+  .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"], .check, summary), .hub-admin-col .hub-team-editor :is(input, select) { min-height: var(--tap); }
+  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open, .hub-admin-col .hub-ov-range-item { min-height: var(--tap); }
+  .hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); margin-bottom: 0; }
+  .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
+  .hub-admin-col .chip-btn { position: relative; }
+  .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
+}
