@@ -111,10 +111,10 @@ export function explainPersonPermissions(o: { core: HubCore; who: PersonKey; sto
     everyone: !!db.prepare("SELECT 1 FROM hub_room_creation_everyone WHERE enabled=1").get(),
     roles: described ? roomRoleSources(described.policy, who, facts, core.now(), core.deps.config.administrator) : null,
   })) : null;
-  let apps: ReturnType<typeof aiAppSources> | null = null;
+  let apps: (ReturnType<typeof aiAppSources> & { enabled: boolean }) | null = null;
   if (o.mcp) {
     const s = o.mcp.read(), facts = s.subjects.some((x) => x.kind === "group") ? core.peekKeptGroups(who) : null;
-    apps = aiAppSources(s, s.subjects, key, member, facts?.kind === "complete" ? facts.groups : null);
+    apps = { ...aiAppSources(s, s.subjects, key, member, facts?.kind === "complete" ? facts.groups : null), enabled: s.enabled };
   }
   const personal = o.personal ? core.atomic((db) => o.personal!.creatorSources(db, key)) : null;
   return { facts: described?.facts ?? "unknown", chat: self?.ask_agents ?? null, share: self?.publish_agents ?? null, connect: self?.pair_fleet ?? null, rooms, apps, personal };

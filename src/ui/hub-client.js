@@ -712,6 +712,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     saveSessionLimits(input) { return call("PUT", "/hub/v1/admin/session-limits", input); },
     /** M-4143: ask the directory about one person now ("realm/objectId"); { eligible, sessionsEnded }. */
     checkPersonWithDirectory(person) { return call("POST", "/hub/v1/admin/people/check", { person }); },
+    /** S-300: what one person can do and from where ("realm/objectId"); read only, kept directory answers only. */
+    personPermissions(person) { return call("POST", "/hub/v1/admin/people/permissions", { person }); },
     // M-4143: people the Hub knows (its own rows, no directory read), so a disabled or removed person is still found.
     searchKnownPeople(q, signal) { return call("POST", "/hub/v1/admin/people/known", { q }, signal); },
     recommendedVersion() { return call("GET", "/hub/v1/admin/recommended-version"); },
