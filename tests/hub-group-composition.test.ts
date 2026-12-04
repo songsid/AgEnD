@@ -439,3 +439,50 @@ it.each(["group","team"] as const)("M3259 fresh role Hub root enables own %s ove
  expect(permit.maxFleets).toBe(2);expect(()=>permit.assertCurrent()).not.toThrow();
  expect((await r.call(browser,"POST","/hub/v1/quick-pairing",{label:"Synthetic laptop"})).status).toBe(200);
 });
+
+// S-300 (leader 12/5): what one person can do, and from where — read-only, admin-only, kept answers only.
+describe("S-300 one person's permissions on the actual Hub HTTPS factory", () => {
+  const PERMS = "/hub/v1/admin/people/permissions", id = (k: { realm: string; objectId: string }) => `${k.realm}/${k.objectId}`;
+  const state = (r: Awaited<ReturnType<typeof rig>>) => JSON.stringify(["hub_audit", "hub_sessions", "hub_people", "hub_people_groups", "hub_group_policy"]
+    .map(t => r.db!.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()));
+  it("names the allowed-list group behind each self-service ability, from the kept answer; an outsider gets none", async () => {
+    const r = await rig(); await r.save(await r.proposal());
+    expect((await r.call(r.admin, "GET", "/hub/v1/me/welcome")).json.chat.state).toBe("allow");   // keeps the admin's groups
+    const me = await r.call(r.admin, "POST", PERMS, { person: id(ADMIN.key) });
+    expect(me.status).toBe(200);
+    expect(me.json).toMatchObject({ ok: true, facts: "complete",
+      chat: { outcome: "allow", sources: [{ kind: "list-group", objectId: r.group, dn: "CN=Hub Members,DC=example,DC=test" }] },
+      share: { outcome: "allow" }, connect: { outcome: "allow", maxFleets: 2 } });
+    const other = await r.signIn(r.colleague.login);
+    expect((await r.call(other, "GET", "/hub/v1/me/welcome")).status).toBe(200);
+    const them = await r.call(r.admin, "POST", PERMS, { person: id(r.colleague.key) });
+    expect(them.json).toMatchObject({ facts: "complete", chat: { outcome: "deny", sources: [] }, connect: { outcome: "deny", sources: [] } });
+  });
+  it("no kept answer: can't tell (unknown), and it never reads the directory to find out", async () => {
+    const r = await rig(); await r.save(await r.proposal()); r.forget(r.colleague.key); r.read.mockClear();
+    const them = await r.call(r.admin, "POST", PERMS, { person: id(r.colleague.key) });
+    expect(them.json).toMatchObject({ facts: "unknown", chat: { outcome: "unknown", sources: [] } });
+    expect(r.read).not.toHaveBeenCalled();
+  });
+  it("never writes, signs anyone out or reads the directory (sessions, people, kept groups, audit and policy unchanged)", async () => {
+    const r = await rig(); await r.save(await r.proposal());
+    const other = await r.signIn(r.colleague.login); await r.call(r.admin, "GET", "/hub/v1/me/welcome"); await r.call(other, "GET", "/hub/v1/me/welcome");
+    let eligibility = 0; const original = r.eligible; r.setEligibility(async key => { eligibility++; return original(key); });
+    r.read.mockClear(); const before = state(r);
+    for (const who of [ADMIN.key, r.colleague.key, { realm: "corp", objectId: randomUUID() }])
+      expect((await r.call(r.admin, "POST", PERMS, { person: id(who) })).status).toBe(200);
+    expect(state(r)).toBe(before);
+    expect(r.read).not.toHaveBeenCalled(); expect(eligibility).toBe(0);
+    expect((await r.call(other, "GET", "/hub/v1/session")).json.signedIn).toBe(true);
+  });
+  it("refuses a member, a signed-out caller, a wrong CSRF token, another origin, GET and a malformed body", async () => {
+    const r = await rig(), other = await r.signIn(r.colleague.login), body = { person: id(ADMIN.key) };
+    expect((await r.call(other, "POST", PERMS, body)).status).toBe(403);
+    expect((await r.call(null, "POST", PERMS, body)).status).toBe(401);
+    expect((await r.call(r.admin, "POST", PERMS, body, { "X-AgEnD-Hub-CSRF": "wrong" })).status).toBe(403);
+    expect((await r.call(r.admin, "POST", PERMS, body, { Origin: "https://other.example.test" })).status).toBe(403);
+    expect((await r.call(r.admin, "GET", PERMS)).status).toBe(405);
+    for (const bad of [{}, { person: 1 }, { person: id(ADMIN.key), extra: 1 }, { person: "not-a-person" }])
+      expect((await r.call(r.admin, "POST", PERMS, bad)).status).toBe(400);
+  });
+});
