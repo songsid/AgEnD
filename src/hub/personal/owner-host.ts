@@ -34,10 +34,29 @@ export class HubPersonalOwnerHost {
     const selected=db.prepare("SELECT kind,subject FROM hub_personal_creators ORDER BY kind,subject").all() as {kind:"person"|"team";subject:string}[];
     return {enabled:row.enabled===1,people:selected.filter(r=>r.kind==="person").map(r=>r.subject),teams:selected.filter(r=>r.kind==="team").map(r=>r.subject)};
   }
-  private canAdd(db:DB,owner:string):boolean {
-    const policy=this.policy(db);
-    return policy.enabled&&(owner===personKeyString(this.core.deps.config.administrator)||policy.people.includes(owner)
-      ||policy.teams.some(id=>this.core.deps.roomTeams?.isMember(db,id,owner)?.member===true));
+  private allowedCreator(db:DB,owner:string,policy=this.policy(db)):boolean {
+    return owner===personKeyString(this.core.deps.config.administrator)||policy.people.includes(owner)
+      ||policy.teams.some(id=>this.core.deps.roomTeams?.isMember(db,id,owner)?.member===true);
+  }
+  private async prepareCreator(ctx:HubRequestContext,owner:string) {
+    const needsAdmin=this.core.atomic(db=>{
+      const policy=this.policy(db);
+      return policy.enabled&&!this.allowedCreator(db,owner,policy);
+    });
+    let admin:Awaited<ReturnType<HubCore["management"]>>|undefined;
+    if(needsAdmin) {
+      try { admin=await this.core.management(ctx,"hub.admin"); }
+      catch(error) { if(!(error instanceof HubProtocolError&&error.code==="denied"))throw error; }
+      if(admin&&(admin.actor.kind!=="directory"||personKeyString(admin.actor.person)!==owner))throw new HubProtocolError("denied");
+    }
+    const request=this.fence(ctx);
+    return {
+      canAdd:(db:DB)=>{
+        const policy=this.policy(db);
+        return policy.enabled&&(this.allowedCreator(db,owner,policy)||admin!==undefined);
+      },
+      assertCurrent:()=>{request.assertCurrent();admin?.assertCurrent();},
+    };
   }
   async settings(ctx:HubRequestContext,input?:unknown) {
     const authority=await this.core.management(ctx,"hub.admin"),request=this.fence(ctx);
@@ -64,15 +83,16 @@ export class HubPersonalOwnerHost {
   }
   async enrollment(ctx:HubRequestContext,input:unknown={}) {
     validated(z.strictObject({}),input);
-    const key=await ctx.requirePerson(),owner=personKeyString(key),permit=this.fence(ctx);
+    const key=await ctx.requirePerson(),owner=personKeyString(key);
+    const permit=await this.prepareCreator(ctx,owner);
     this.refresh();
-    this.core.atomic(db=>{if(!this.canAdd(db,owner))throw new HubProtocolError("denied");},permit);
+    this.core.atomic(db=>{if(!permit.canAdd(db))throw new HubProtocolError("denied");},permit);
     // The actor is an opaque stable handle; directory keys and display names never become Runtime authority.
     const actor=createHash("sha256").update(owner).digest("hex");
     const issued=this.runtime.createEnrollment(actor,{supersede:"actor"});
     try {
       this.core.atomic((db,tx)=>{
-        if(!this.canAdd(db,owner))throw new HubProtocolError("denied");
+        if(!permit.canAdd(db))throw new HubProtocolError("denied");
         db.prepare("INSERT INTO hub_personal_enrollments(id,owner,created_at,expires_at) VALUES(?,?,?,?)").run(issued.id,owner,issued.createdAt,issued.expiresAt);
         db.prepare("DELETE FROM hub_personal_enrollments WHERE owner=? AND id NOT IN(SELECT id FROM hub_personal_enrollments WHERE owner=? ORDER BY rowid DESC LIMIT 8) AND id NOT IN(SELECT enrollment_id FROM hub_personal_computers)").run(owner,owner);
         this.core.audit(tx,{requestId:ctx.requestId,actor:{kind:"person",person:key},action:"personal.enrollment",result:"completed",ownerAtEvent:key});
@@ -142,7 +162,8 @@ export class HubPersonalOwnerHost {
     return this.view(ctx);
   }
   async view(ctx:HubRequestContext) {
-    const key=await ctx.requirePerson(),owner=personKeyString(key),permit=this.fence(ctx);
+    const key=await ctx.requirePerson(),owner=personKeyString(key);
+    const permit=await this.prepareCreator(ctx,owner);
     this.refresh();
     return this.core.atomic(db=>{
       const policy=this.policy(db),binding=db.prepare("SELECT * FROM hub_personal_computers WHERE owner=?").get(owner) as Computer|undefined;
@@ -151,7 +172,7 @@ export class HubPersonalOwnerHost {
       const now=this.core.now(),shared=definition?.state==="published"&&(
         !!db.prepare("SELECT 1 FROM hub_grants WHERE exposure_id=? AND exposure_revision=? AND owner=? AND state='active' AND starts_at<=? AND expires_at>? AND EXISTS(SELECT 1 FROM json_each(permissions) WHERE value='ask') LIMIT 1").get(definition.exposure_id,definition.revision,owner,now,now)
         ||!!db.prepare("SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id WHERE m.kind='agent' AND m.subject=? AND r.archived=0 AND EXISTS(SELECT 1 FROM hub_room_members p WHERE p.room_id=r.id AND p.kind='person') LIMIT 1").get(definition.exposure_id));
-      return {agent:definition?{shared:shared===true,id:definition.id,exposureId:definition.exposure_id,name:definition.display_name,description:definition.description,...agentIntro(db,definition.exposure_id),cli:definition.cli,model:definition.model,...(definition.answer_only===1?{answerOnly:true}:{}),revision:definition.revision,state:definition.state}:null,enabled:policy.enabled,canAdd:this.canAdd(db,owner),computer:machine?{
+      return {agent:definition?{shared:shared===true,id:definition.id,exposureId:definition.exposure_id,name:definition.display_name,description:definition.description,...agentIntro(db,definition.exposure_id),cli:definition.cli,model:definition.model,...(definition.answer_only===1?{answerOnly:true}:{}),revision:definition.revision,state:definition.state}:null,enabled:policy.enabled,canAdd:permit.canAdd(db),computer:machine?{
         id:machine.id,name:machine.name,connected:machine.status==="online",compatible:machine.platform==="win32"&&machine.runtimeInfo?.capabilities.includes(PERSONAL_AGENT_PROFILE)===true,
         folder:machine.inventory?.personalFolder??null,working:!!db.prepare("SELECT 1 FROM hub_personal_jobs WHERE machine_id=? AND state='working'").get(machine.id),clis:(machine.inventory?.clis??[]).filter(cli=>isPersonalAgentCli(cli.id)).map(cli=>({...cli,
           available:machine.platform==="win32"&&machine.runtimeInfo?.capabilities.includes(PERSONAL_AGENT_PROFILE)===true&&cli.personalStatus==="ready"&&cli.runnable&&cli.authenticated===true,
@@ -190,10 +211,11 @@ export class HubPersonalOwnerHost {
       enrolledVia:machine.enrolledVia,personalFolder:machine.inventory?.personalFolder??null}};
   }
   async publish(ctx:HubRequestContext,input:unknown):Promise<HubPersonalExposure> {
-    const value=validated(agentInput,input),key=await ctx.requirePerson(),owner=personKeyString(key),request=this.fence(ctx);
+    const value=validated(agentInput,input),key=await ctx.requirePerson(),owner=personKeyString(key);
+    const request=await this.prepareCreator(ctx,owner);
     this.refresh();
     const before=this.core.atomic(db=>{
-      if(!this.canAdd(db,owner))throw new HubProtocolError("denied");
+      if(!request.canAdd(db))throw new HubProtocolError("denied");
       const binding=db.prepare("SELECT machine_id FROM hub_personal_computers WHERE owner=?").get(owner) as {machine_id:string}|undefined;
       const machine=binding&&this.runtime.machine(binding.machine_id),cli=machine?.inventory?.clis.find(c=>c.id===value.cli);
       if(!machine||machine.platform!=="win32"||machine.status!=="online"||!machine.runtimeInfo?.capabilities.includes(PERSONAL_AGENT_PROFILE)
@@ -208,7 +230,7 @@ export class HubPersonalOwnerHost {
     const enrollment=groups?await groups.prepareEnrollment({kind:"exposure",id:before.id,revision:before.revision,owner:key},context):undefined;
     const permit={assertCurrent:()=>{request.assertCurrent();enrollment?.assertCurrent();if(this.core.deps.groups!==groups)throw new HubProtocolError("stale");}};
     return this.core.atomic((db,tx)=>{
-      if(!this.canAdd(db,owner))throw new HubProtocolError("denied");
+      if(!request.canAdd(db))throw new HubProtocolError("denied");
       const machine=this.runtime.machine(before.machine),binding=db.prepare("SELECT machine_id FROM hub_personal_computers WHERE owner=?").get(owner) as {machine_id:string}|undefined;
       const cli=machine?.inventory?.clis.find(c=>c.id===value.cli);
       if(binding?.machine_id!==before.machine||machine?.generation!==before.generation||machine.status!=="online"||!this.ready(machine,value.cli,value.answerOnly===true)||before.model!==null&&!cli?.models.some(m=>m.id===before.model))throw new HubProtocolError("stale");

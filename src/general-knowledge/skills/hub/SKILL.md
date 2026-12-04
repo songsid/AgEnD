@@ -598,8 +598,9 @@ These controls need the matching invitation service and room UI. Do not invent t
 These controls require the rooms UI and its matching server. An older page may still show direct chats only; reload
 after an upgrade. Do not offer an assistant when the Hub has no enabled assistant provider.
 
-- The Hub administrator chooses the people or Teams who may create rooms. Team-based creation follows the current
-  roster. Removing that permission prevents new rooms; existing room managers keep their rooms.
+- Hub administrators can create rooms. They can also allow people or Teams to create rooms, and a role can grant
+  **Create rooms** separately. Team-based permission follows the current roster. Losing creation permission prevents
+  new rooms. Existing room managers keep their rooms.
 - People expanded from a Team when a room is created stay room members if the Team later changes or is deleted.
 - Only a Hub admin is offered **AD groups** when creating a room or adding people (others pick people or Teams; the Hub refuses a group from them).
   An AD group adds its currently eligible direct members, including people who have not signed in to the Hub yet;
@@ -875,7 +876,7 @@ Say plainly that these are not in the product yet:
 ## Personal-agent questions (preview)
 
 - On a Hub that offers it, an administrator opens **Administration → Manage → Personal agents**, turns it on, and
-  selects the people or teams allowed to add one. It starts off. The administrator is included while it is on.
+  selects the people or teams allowed to add one. It starts off. All Hub administrators can add one while it is on.
 - If personal agents are off, an administrator uses **Open the setting** / **前往設定** to open the exact
   **Administration → Manage → Personal agents** card. Other members ask their Hub administrator.
   If enabled but the person is not allowed to add one, the administrator must allow that person or team.

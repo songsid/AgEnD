@@ -4,26 +4,31 @@ import { createHubGroupAdminSearch } from "../src/hub/group-policy/admin-search.
 import { initialGroupPolicy } from "../src/hub/group-policy/model.js";
 import type { HubGroupPolicyStore } from "../src/hub/group-policy/store.js";
 import type { HubActor, HubDirectory } from "../src/hub/types.js";
+import { HubProtocolError } from "../src/hub/validation.js";
 const admin = { realm: "example", objectId: "11111111-1111-4111-8111-111111111111" };
+const secondAdmin = { ...admin, objectId: "33333333-3333-4333-8333-333333333333" };
 const selected = { person: { ...admin, objectId: "22222222-2222-4222-8222-222222222222" }, displayName: "Alex", login: "alex" };
-function world() {
+function world(actor = admin) {
   let session = "session-1", allowed = true, image = initialGroupPolicy("example", "generation-1");
   const lookup = vi.fn(async () => ({ ok: true as const, people: [selected], truncated: false }));
   const groups = vi.fn(async () => ({ ok: true as const, groups: [], truncated: false }));
   const directory = { realm: "example", groupPolicy: "ad-direct-guid", searchGrantPeople: lookup, searchPolicyGroups: groups } as unknown as HubDirectory;
   const policy = { read: () => image, withDirectoryRead: async <T>(_who: unknown, work: () => Promise<T>) => work() } as HubGroupPolicyStore;
   const service = createHubGroupAdminSearch({ administrator: admin, directory, current: () => true, binding: () => ({ kind: "ready" }), policy: () => policy, now: () => 100 });
-  const auth = vi.fn(async (): Promise<HubActor> => ({ kind: "directory", person: allowed ? admin : selected.person, sessionId: session }));
+  const auth = vi.fn(async (): Promise<HubActor> => {
+    if (!allowed) throw new HubProtocolError("denied");
+    return { kind: "directory", person: actor, sessionId: session };
+  });
   const ctx = { requestId: "request-1", current: () => true, requireAdmin: auth };
   return { service, lookup, groups, ctx, auth, deny: () => { allowed = false; }, change: () => { session = "session-2"; }, mutate: () => { image = { ...image, revision: 2 }; } };
 }
 describe("T1 allowed-list person picker", () => {
-  it("projects only bounded directory people and authenticates the exact admin again", async () => {
-    const w = world(); expect(await w.service.searchPeople({ q: " alex " }, w.ctx)).toEqual({ ok: true, people: [selected], truncated: false });
+  it.each([admin, secondAdmin])("projects bounded directory people and reauthenticates administrator $objectId", async actor => {
+    const w = world(actor); expect(await w.service.searchPeople({ q: " alex " }, w.ctx)).toEqual({ ok: true, people: [selected], truncated: false });
     expect(w.lookup).toHaveBeenCalledWith("alex"); expect(w.auth).toHaveBeenCalledTimes(2);
   });
   it("refuses a nonadmin before any directory read", async () => {
-    const w = world(); w.deny(); await expect(w.service.searchPeople({ q: "alex" }, w.ctx)).rejects.toThrow(); expect(w.lookup).not.toHaveBeenCalled();
+    const w = world(); w.deny(); await expect(w.service.searchPeople({ q: "alex" }, w.ctx)).rejects.toMatchObject({ code: "denied" }); expect(w.lookup).not.toHaveBeenCalled();
   });
   it("withholds a foreign-realm suggestion", async () => {
     const w = world(); w.lookup.mockResolvedValue({ ok: true, people: [{ ...selected, person: { ...selected.person, realm: "other" } }], truncated: false });
@@ -47,11 +52,11 @@ describe("M-3975 allowed-list pasted list", () => {
     return createHubGroupAdminSearch({ administrator: admin, directory: { realm: "example", groupPolicy: "ad-direct-guid", searchGrantPeople: w.lookup, searchPolicyGroups: w.groups, resolveGrantPeople } as unknown as HubDirectory,
       current: () => true, binding: () => ({ kind: "ready" }), policy: () => store, now: () => 100 });
   };
-  it("resolves under the same admin boundary; a nonadmin is refused before any read", async () => {
-    const w = world(), resolve = vi.fn(async (entries: readonly string[]) => rows(entries)), service = make(w, resolve);
+  it.each([admin, secondAdmin])("resolves for administrator $objectId and refuses a nonadmin before another read", async actor => {
+    const w = world(actor), resolve = vi.fn(async (entries: readonly string[]) => rows(entries)), service = make(w, resolve);
     expect(await service.resolvePeople({ entries: ["alex"] }, w.ctx)).toEqual({ ok: true, resolved: [{ entry: "alex", match: "exact", candidates: [selected] }] });
     expect(resolve).toHaveBeenCalledWith(["alex"]);
-    w.deny(); await expect(service.resolvePeople({ entries: ["alex"] }, w.ctx)).rejects.toThrow(); expect(resolve).toHaveBeenCalledTimes(1);
+    w.deny(); await expect(service.resolvePeople({ entries: ["alex"] }, w.ctx)).rejects.toMatchObject({ code: "denied" }); expect(resolve).toHaveBeenCalledTimes(1);
   });
   it("answers resolved:null while People search is off, and counts against the shared bucket", async () => {
     const w = world(), service = make(w, async () => ({ ok: false, reason: "unsupported" }));

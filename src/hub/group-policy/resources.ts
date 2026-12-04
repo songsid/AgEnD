@@ -241,7 +241,7 @@ export function createHubGroupResources(options: {
       } };
     },
     check(input: HubGroupResource, incoming: GroupCheckContext) { return check(input, incoming); },
-    /** Caller must freshly authenticate the configured administrator and confirm the exact resource. */
+    /** Caller must freshly authenticate a Hub administrator and confirm the exact resource. */
     resume(input: HubGroupResource, actor: PersonKey, incoming: GroupCheckContext) { return check(input, incoming, actor); },
     /** Exact confirmed batch narrowing. Caller owns the outer same-DB policy/version transaction and administrator check. */
     suspend(input: HubGroupResource, actor: PersonKey, incoming: GroupCheckContext): void {

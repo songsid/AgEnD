@@ -119,7 +119,7 @@ export function createHubGroupAdminControl(options: {
       teams: snapshot.teamMemberships, assertCurrent: assertPolicy,
       withDirectoryRead: work => options.directoryReads ? options.directoryReads.withDirectoryRead(actor.person, work) : work()});
     const fresh = await boundary.authenticate(ctx);
-    if (fresh.sessionId !== actor.sessionId) throw new Refusal("conflict");
+    if (fresh.sessionId !== actor.sessionId || personKeyString(fresh.person) !== personKeyString(actor.person)) throw new Refusal("conflict");
     assertSnapshot();
     const plan = buildHubGroupImpact({ before, next: canonical, administrator, ...snapshot, facts: observed.facts });
     if (nestedMembership) plan.impact = {...plan.impact, nestedMembership};
