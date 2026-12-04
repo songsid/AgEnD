@@ -376,7 +376,8 @@
 .hub-perm-sources a:hover { text-decoration-color: currentColor; }
 .hub-perm-summary > .note + .note { margin-top: var(--s-2); }
 .hub-perm-subtabs { margin-top: var(--s-2); }
-.hub-perm-top + .hub-admin-col, .hub-perm-top + .hub-groups { padding-top: 0; }
+.hub-perm-top + .hub-admin-col { padding-top: 0; }
+.hub-perm-top + .hub-groups { padding-top: var(--s-4); }   /* the Allowed list heading clears the sub-tab underline */
 @media (max-width: 599px) {
   .hub-perm-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .hub-perm-table, .hub-perm-table tbody, .hub-perm-table tr, .hub-perm-table :is(th, td) { display: block; width: auto; }

@@ -159,6 +159,12 @@ describe("S-299 the words (pinned)", () => {
     expect([T("zh-TW", "hubJoinSteps.step2CountNone"), T("zh-TW", "hubJoinSteps.step2CountOne"), T("zh-TW", "hubJoinSteps.step2Count", 4)]).toEqual(["允許清單還沒有項目", "允許清單有 1 個項目", "允許清單有 4 個項目"]);
     expect([T("en", "hubJoinSteps.step2Hint"), T("zh-TW", "hubJoinSteps.step2Hint")]).toEqual(["Who may connect a Fleet is set in the allowed list.", "誰可以連接 Fleet 由允許清單決定。"]);
   });
+  it("a one-member team row says 1 member (en), and the sub-tab page clears the sub-tab underline", () => {
+    expect(T("en", "hubSubjectPicker.teamRowOne", "Design", 1, "Ada")).toBe("Design · Team · 1 member · Lead: Ada");
+    expect(T("zh-TW", "hubSubjectPicker.teamRowOne", "Design", 1, "Ada")).toBe("Design · 團隊 · 1 位成員 · 負責人：Ada");
+    expect(src("hub-policy-subjects.js")).toContain('subjectText(count === 1 ? "teamRowOne" : "teamRow"');
+    expect(src("shared/hub-owner.css")).toContain(".hub-perm-top + .hub-groups { padding-top: var(--s-4); }");
+  });
   it("new words live with the modules that show them (a tab keeping an older shared dictionary still has them)", () => {
     expect(src("hub-permissions-summary.js")).toContain('register("hubPermSummary"'); expect(src("hub-ad-groups-note.js")).toContain('register("hubAdGroupsNote"');
     for (const f of ["hub-group-strings.js", "hub-roles-strings.js", "hub-admin-rooms-strings.js"]) expect(src(f)).not.toMatch(/hubPermSummary|hubAdGroupsNote|step2Count/);
