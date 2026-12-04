@@ -149,13 +149,14 @@ export function createHubGroupPolicyStore(options: {
         && p.roles.find(r => r.id === a.roleId)!.permissions.some(c => caps.includes(c as GroupCapability)) ? [a.subject] : [])
     : p.groups.filter(rule => rule.allow.some(cap => caps.includes(cap)));
   const needsGroupsFor = (p: HubOperationalPolicy, selected: readonly unknown[]) => selected.length > 0 || !("rolesActive" in p) && !eligibilityMethod;
-  /** M-4150: only a check that will read the directory itself takes a directory slot; the kept answer needs none. */
-  const readsLive = (p: HubOperationalPolicy, caps: readonly GroupCapability[]) =>
-    p.state === "enabled" && (needsGroupsFor(p, groupRules(p, caps, now())) || !options.keptEligibility);
-  const observe = async (p: HubOperationalPolicy, who: PersonKey, caps: readonly GroupCapability[]): Promise<RolePersonFacts> => {
+  /** M-4150: only a check that will read the directory itself takes a directory slot; the kept answer needs none. `at` is
+   * the same instant observe() selects its rules at (Fable, #4802), so a slot decision and the read always agree. */
+  const readsLive = (p: HubOperationalPolicy, caps: readonly GroupCapability[], at: number) =>
+    p.state === "enabled" && (needsGroupsFor(p, groupRules(p, caps, at)) || !options.keptEligibility);
+  const observe = async (p: HubOperationalPolicy, who: PersonKey, caps: readonly GroupCapability[], at: number): Promise<RolePersonFacts> => {
     if (p.state !== "enabled") return { kind: "unknown" };
     const started = now(); let facts: RolePersonFacts = { kind: "unknown" };
-    const selected = groupRules(p, caps, started);
+    const selected = groupRules(p, caps, at);
     const needsGroups = needsGroupsFor(p, selected);
     try {
       if (needsGroups && directory.groupPolicy === "ad-direct-guid" && groupsMethod) {
@@ -240,9 +241,9 @@ export function createHubGroupPolicyStore(options: {
     const who = validated(person, subject), cap = parseGroupCapability(capability), ctx = context(incoming);
     assert(ctx.current); const before = operational(), image = JSON.stringify(before);
     if (before.state === "never-enabled") return evaluate(before, who, cap, { kind: "unknown" });
-    const observed = (work: () => Promise<HubSelfUseDecision>) => readsLive(before, [cap]) ? this.withDirectoryRead(who, work) : work();
+    const at = now(), observed = (work: () => Promise<HubSelfUseDecision>) => readsLive(before, [cap], at) ? this.withDirectoryRead(who, work) : work();
     return observed(async () => {
-      const facts = await observe(before, who, [cap]); assert(ctx.current);
+      const facts = await observe(before, who, [cap], at); assert(ctx.current);
       return db.transaction(() => {
         assert(ctx.current); const p = operational();
         if (JSON.stringify(p) !== image) throw new HubGroupPolicyError("conflict");
@@ -258,9 +259,9 @@ export function createHubGroupPolicyStore(options: {
     assert(ctx.current); const before = operational();
     const all = (p: HubOperationalPolicy, facts: RolePersonFacts) => Object.freeze(Object.fromEntries(GROUP_CAPABILITIES.map(cap => [cap, evaluate(p, who, cap, facts)]))) as Readonly<Record<GroupCapability, HubSelfUseDecision>>;
     if (before.state === "never-enabled") return Object.freeze({ policy: before, decisions: all(before, { kind: "unknown" }) });
-    const observed = <T>(work: () => Promise<T>) => readsLive(before, GROUP_CAPABILITIES) ? this.withDirectoryRead(who, work) : work();
+    const at = now(), observed = <T>(work: () => Promise<T>) => readsLive(before, GROUP_CAPABILITIES, at) ? this.withDirectoryRead(who, work) : work();
     return observed(async () => {
-      const facts = await observe(before, who, GROUP_CAPABILITIES); assert(ctx.current);
+      const facts = await observe(before, who, GROUP_CAPABILITIES, at); assert(ctx.current);
       const p = operational();
       return Object.freeze({ policy: p, decisions: all(p, JSON.stringify(p) === JSON.stringify(before) ? facts : { kind: "unknown" }) });
     });

@@ -356,7 +356,10 @@ export class HubCore {
     try {
       const id = personKeyString(validated(personSchema, person));
       this.check();
-      this.recordEligibility(id, "disabled", "directory-answer");
+      // Fable R1 (#4802): a row already 'disabled' is left as it is. A check that read the kept answer (keptEligibility)
+      // reports it here too, and that is no new directory answer: stamping it would keep the 12-hour refresh from ever
+      // reading the person again, so a person the directory re-enables would stay refused until they sign in.
+      this.recordEligibility(id, "disabled", "directory-answer", undefined, true);
     } catch { /* the caller's own refusal stands either way */ }
   }
   /**
@@ -365,10 +368,10 @@ export class HubCore {
    * is audited as `person.eligibility-changed` (the audit log is admin-only), unless `audit` is false (the admin check
    * audits itself). A person with no row is not created here: sign-in does that.
    */
-  private recordEligibility(id: string, to: "active" | "disabled" | "unknown", audit: string | false, login?: string): void {
+  private recordEligibility(id: string, to: "active" | "disabled" | "unknown", audit: string | false, login?: string, keepDisabled = false): void {
     this.atomic((db, tx) => {
       const before = db.prepare("SELECT status FROM hub_people WHERE person=?").get(id) as { status: string } | undefined;
-      if (!before) return;
+      if (!before || (keepDisabled && before.status === "disabled")) return;
       db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);
       if (login) db.prepare("UPDATE hub_people SET login_label=? WHERE person=?").run(login.slice(0, 256), id);
       if (to !== "active") db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=? AND state='active'").run(id);
