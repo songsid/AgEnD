@@ -126,6 +126,9 @@ try {
   Assert (-not (Test-Path -LiteralPath $negative)) 'A profile was created under the shared hosted namespace'
   Assert ((Sddl $SharedScratchParent) -ceq $before) 'The hosted shared parent ACL changed'; $cases++
  }
+ if ($SharedScratchParent -and $env:GITHUB_ACTIONS -eq 'true') {
+  & (Join-Path $PSScriptRoot 'check-volume-root.ps1') -PrivacyScript $script -Work $work
+ }
  Assert ((Sddl $parent) -ceq $parentBefore) 'Parent ACL changed after a refusal'
  @{cases=$cases;result='pass';scope='owned NTFS ACL only; no provider or Runtime'} | ConvertTo-Json -Compress
 } finally {
