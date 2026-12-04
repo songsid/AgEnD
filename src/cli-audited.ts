@@ -24,7 +24,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.333: no detector change; the new session-owner send refusal was not reached by a cross-organization carry, file login or CLAUDE_CODE_OAUTH_TOKEN, flag on (rig, M-4043, tests/claude-2.1.333-screens.test.ts).
   // 2.1.334: the trust dialog for a whole git repository is held for a person, at every width (M-4089, #4735, #4738); no other detector change (tests/claude-2.1.334-screens.test.ts).
   // 2.1.335: December 3 watch, audited on the maintainer ledger (M-4125). The watch's one hard hit was its bundled release notes ("- [VSCode] Fixed the usage limit banner …"), which are not screen text; precheck now skips them.
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335"]),
+  // 2.1.336: December 4 watch, audited on the maintainer ledger (M-4157); no detector change: the watch's one hard hit was claude-api skill prose ("rate limit header names and C# exception classes"), not screen text.
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -38,7 +39,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 3.7.0: audited on the maintainer ledger (2026-11-28 watch; static precheck against 3.6.2 MINOR, hard=0: two existing literals counted once more), mirrored in M-3930
   // (docs/evidence/cli-audited-m3930/). 3.7.1: audited on the maintainer ledger (2026-11-29 watch; static precheck against 3.7.0 NONE, hard=0), same evidence folder.
   // 3.8.0: December 1 watch, precheck NONE. 3.8.1: December 2 watch, audited on the maintainer ledger (M-4091).
-  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1"]),
+  // 3.8.2: December 4 watch, precheck NONE; audited on the maintainer ledger (M-4157).
+  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2"]),
   // tests/fixtures/agy-1.3.5-audit, agy-1.3.6-audit; 1.5.3, 1.5.9, 1.5.12 and 1.5.13 on the maintainer's ledger (1.5.12/1.5.13 shipped in M-3477; 1.5.14 in M-3500; 1.5.15 in M-3550: static precheck against 1.5.14 MINOR, one more "esc to cancel" literal).
   // 1.5.17 / 1.5.18: both audited on the maintainer ledger, mirrored in M-3815.
   // 1.5.19: audited on the maintainer ledger (2026-11-28 watch; static precheck against 1.5.18 MINOR, hard=0: one renamed approval-panel label; its
@@ -46,8 +48,9 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.5.20: audited on the maintainer ledger (2026-11-29 watch; static precheck against 1.5.19 MINOR, hard=0); its new error-retry prompt is held
   // for a person, never answered (M-3933, #4618). Same evidence folder.
   // 1.5.21: December 1 watch, precheck MINOR. 1.5.22: December 2 watch, audited on the maintainer ledger (M-4091). Windows x64 installs pin the newest one's download.
-  // 1.5.23: December 3 watch, precheck MINOR; audited on the maintainer ledger (M-4125). Windows x64 installs pin this one's download.
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23"]),
+  // 1.5.23: December 3 watch, precheck MINOR; audited on the maintainer ledger (M-4125). Windows x64 installs pinned its download.
+  // 1.5.24: December 4 watch, precheck MINOR; audited on the maintainer ledger (M-4157). Windows x64 installs pin this one's download.
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   grok: Object.freeze(["1.0.52", "1.0.60", "1.0.67", "1.0.70", "1.0.77", "1.0.88", "1.0.89", "1.0.92", "1.0.97", "1.0.98", "1.0.100"]),
