@@ -30,11 +30,30 @@ const ancestorAclRights = [
 ] as const;
 const ancestorAclMask = ancestorAclRights.reduce((mask, [bit]) => mask | bit, 0);
 
-function ancestorAclDiagnostic(error: unknown, directory: string): string | undefined {
+function aclPrincipal(encoded: string | undefined): string | undefined {
+  if (!encoded) return;
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.toString("base64") !== encoded) return;
+  const account = bytes.toString("utf8");
+  if (account.length === 0 || account.length > 256 || /[\p{C}\uFFFD]/u.test(account)) return;
+  return account;
+}
+
+function profileAclDiagnostic(error: unknown, directory: string): string | undefined {
   const failure = error as { status?: number; stdout?: Buffer } | null;
   if (failure?.status !== 1 || !Buffer.isBuffer(failure.stdout)) return;
-  const match = /^AGEND_RUNTIME_ANCESTOR_ACL (\d{1,4}) (\d{1,10})$/.exec(failure.stdout.toString("utf8").trim());
+  const line = failure.stdout.toString("utf8").trim();
+  const nextStep = "Retry with --profile pointing to a new private folder.\n請使用 --profile 指定新的私人資料夾，再試一次。";
+  const profile = /^AGEND_RUNTIME_PROFILE_PRINCIPAL ([A-Za-z0-9+/=]{4,1024})$/.exec(line);
+  if (profile) {
+    const account = aclPrincipal(profile[1]);
+    if (!account) return;
+    return `Windows account "${account}" has permissions that prevent a private Runtime profile.\nWindows 帳號「${account}」的權限使 Runtime 無法使用私人設定檔。\n${nextStep}`;
+  }
+  const match = /^AGEND_RUNTIME_ANCESTOR_ACL (\d{1,4}) (\d{1,10})(?: ([A-Za-z0-9+/=]{4,1024}))?$/.exec(line);
   if (!match) return;
+  const account = aclPrincipal(match[3]);
+  if (match[3] && !account) return;
   const mask = Number(match[2]);
   if (mask === 0 || mask > ancestorAclMask || (mask & ancestorAclMask) !== mask) return;
   let ancestor = resolve(directory);
@@ -44,7 +63,8 @@ function ancestorAclDiagnostic(error: unknown, directory: string): string | unde
     ancestor = parent;
   }
   const rights = ancestorAclRights.filter(([bit]) => mask & bit).map(([, name]) => name).join(", ");
-  return `Runtime profile privacy could not be confirmed. Windows ACL at "${ancestor}" grants ${rights} to another principal. Ask IT to restrict those rights on this directory and review inherited grants along the profile path, or choose a private location on a volume with restricted ancestors and pass it with --profile. No existing ACL was changed.`;
+  const principal = account ? `"${account}"` : "another Windows account";
+  return `Windows ACL at "${ancestor}" grants ${rights} to ${principal}.\nWindows 資料夾「${ancestor}」的權限允許${account ? `「${account}」` : "其他帳號"}修改此位置。\n${nextStep}`;
 }
 /** Verify existing profiles without rewriting their ACLs; Windows creates new directories private from the outset. */
 export function protectRuntimeProfileDirectorySync(directory: string): void {
@@ -56,7 +76,7 @@ export function protectRuntimeProfileDirectorySync(directory: string): void {
       "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./runtime-pane-private.ps1", import.meta.url)), "-Directory", resolve(directory), "-RuntimeProfile",
     ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
-    throw Error(ancestorAclDiagnostic(error, directory) ?? "Runtime profile privacy could not be confirmed within the bounded check. Choose a new dedicated directory with --profile, or have the owner review the existing profile's size and Windows permissions before trying again. No existing ACL was changed.");
+    throw Error(profileAclDiagnostic(error, directory) ?? "Runtime profile privacy could not be confirmed within the bounded check. Retry with --profile pointing to a new private folder.\n無法確認 Runtime 設定檔的隱私權限。請使用 --profile 指定新的私人資料夾，再試一次。");
   }
   const after = lstatSync(directory);
   if (!after.isDirectory() || after.isSymbolicLink() || before && (before.dev !== after.dev || before.ino !== after.ino || before.ctimeMs !== after.ctimeMs)) throw Error("Runtime profile directory changed during the privacy check; no state was read");

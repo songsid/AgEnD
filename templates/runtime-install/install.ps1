@@ -53,6 +53,7 @@
 #   $env:AGEND_RUNTIME_REPAIR = '1'               keep PATH unchanged; print run with an existing profile, never pairing steps or a connection
 #   $env:AGEND_RUNTIME_NO_PATH = '1'              leave PATH alone (the final message then shows the full path to run)
 #   $env:AGEND_RUNTIME_INSTALL_DIR = 'D:\agend'   install somewhere other than %LOCALAPPDATA%\agend-runtime
+#   $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR      choose a dedicated private location for a Hub Personal Runtime
 # If it fails it says why, leaves what was installed before untouched, and sets $LASTEXITCODE to 1.
 & {
     $ErrorActionPreference = 'Stop'
@@ -66,6 +67,20 @@
 
     function Write-Step([string]$text) { Write-Host ('AgEnD Runtime: ' + $text) }
     function Write-Problem([string]$text) { Write-Host ('AgEnD Runtime: ' + $text) -ForegroundColor Red }
+
+    # The already hash-checked installer carries the same privacy script as the CLI.
+    # Check the complete install tree before writing or starting code from it.
+    function Initialize-PersonalInstall([string]$Root) {
+        $stream = [IO.MemoryStream]::new([Convert]::FromBase64String('@@AGEND_RUNTIME_PRIVACY@@'))
+        $reader = [IO.StreamReader]::new([IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionMode]::Decompress))
+        try { $payload = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        try { & ([ScriptBlock]::Create($payload.script)) -Directory $Root -RuntimeProfile -Installer }
+        catch {
+            $principal = $_.Exception.Data['AgEnDAclPrincipal']
+            if ($principal) { throw ($payload.refused -f $principal) }
+            throw $payload.unverified
+        }
+    }
 
     # Only an origin: https, or http for this computer itself (an SSH-forwarded port). No path, credentials, query or fragment.
     function Resolve-AgendOrigin($value) {
@@ -435,9 +450,8 @@
         $root = [string]$env:AGEND_RUNTIME_INSTALL_DIR
         if ($personalMode) {
             if (-not $env:LOCALAPPDATA -or -not $env:USERPROFILE) { throw 'LOCALAPPDATA and USERPROFILE are required for a personal Runtime.' }
-            $root = Join-Path $env:LOCALAPPDATA 'agend-personal-runtime'
-            $personalFolder = Join-Path $env:USERPROFILE 'Hub agent'
-            $null = New-Item -ItemType Directory -Path $personalFolder -Force; Assert-AgendDirectory $personalFolder
+            $root = [string]$env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR
+            if (-not $root) { $root = Join-Path $env:LOCALAPPDATA 'agend-personal-runtime' }
         }
         if ($root -ne '') {
             # A folder you chose: it must be a full path on a drive, never a relative, UNC or control-character path.
@@ -453,8 +467,17 @@
         $target = Join-Path $root $folder
         $bin = Join-Path $root 'bin'
         $marker = Join-Path $target '.agend-install-sha256'
-        $createdRoot = -not (Test-Path -LiteralPath $root)
-        $null = New-Item -ItemType Directory -Path $root -Force
+        $rootWasMissing = -not (Test-Path -LiteralPath $root)
+        if ($personalMode) {
+            if ($root -match '^[A-Za-z]:$' -or $root -ieq [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') -or
+                $root -ieq [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')) { throw 'Choose a dedicated folder with AGEND_PERSONAL_RUNTIME_INSTALL_DIR.' }
+            Initialize-PersonalInstall $root
+            $personalFolder = Join-Path $env:USERPROFILE 'Hub agent'
+            $null = New-Item -ItemType Directory -Path $personalFolder -Force; Assert-AgendDirectory $personalFolder
+        } else {
+            $null = New-Item -ItemType Directory -Path $root -Force
+        }
+        $createdRoot = $rootWasMissing
         $installLock = Enter-AgendInstallLock $root
         $freshReceipt = $createdRoot -and @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -cne '.agend-runtime-install.lock' }).Count -eq 0
         $current = Join-Path $bin 'current.txt'

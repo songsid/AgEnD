@@ -104,7 +104,7 @@ try {
     }
    }
    Assert ($result.exitCode -eq 1) "Fixture $($fixture.name) unexpectedly passed"
-   Assert (($result.output -join "`n") -ceq "AGEND_RUNTIME_ANCESTOR_ACL 1 $($fixture.mask)") "Fixture $($fixture.name) reported the wrong ancestor or rights"
+   Assert (($result.output -join "`n") -cmatch "^AGEND_RUNTIME_ANCESTOR_ACL 1 $($fixture.mask) [A-Za-z0-9+/=]+$") "Fixture $($fixture.name) reported the wrong ancestor or rights"
    Assert (-not (Test-Path -LiteralPath $fixtureProfile)) "Fixture $($fixture.name) created a profile before refusal"
   }
   Assert ((Sddl $rootFixture) -ceq $before) "Fixture $($fixture.name) changed an ancestor ACL"
@@ -119,6 +119,52 @@ try {
   Assert (-not (Test-Path -LiteralPath (Join-Path $unsafeGeneric 'new-profile'))) 'A generic-write/all ancestor was admitted'
   Assert ((Sddl $unsafeGeneric) -ceq $before) 'A generic ancestor ACL changed'; $cases++
  }
+ # Use fixture SIDs with the reported ACE shapes. Only the named group is resolvable.
+ $codexGrants = @(
+  @{sid='S-1-5-32-545'; rights='0x1301bf'},
+  @{sid='S-1-15-3-10001-10002-10003'; rights='FA'},
+  @{sid='S-1-5-21-10001-10002-10003-1234'; rights='0x1301bf'},
+  @{sid='S-1-5-21-20001-20002-20003-1234'; rights='0x1301bf'}
+ )
+ $scratchLocal = Join-Path $work 'scratch-local'; [IO.Directory]::CreateDirectory($scratchLocal) | Out-Null
+ foreach ($grant in $codexGrants) {
+  $fixtureAcl = [Security.AccessControl.DirectorySecurity]::new()
+  $fixtureAcl.SetSecurityDescriptorSddlForm(('O:' + $user.Value + 'D:P(A;OICI;FA;;;' + $user.Value + ')(A;OICI;FA;;;SY)(A;OICI;' + $grant.rights + ';;;' + $grant.sid + ')'))
+  ([IO.DirectoryInfo]::new($scratchLocal)).SetAccessControl($fixtureAcl)
+  $before = Sddl $scratchLocal
+  $proposed = Join-Path $scratchLocal 'agend-personal-runtime'
+  $inherited = Join-Path $scratchLocal 'existing'
+  [IO.Directory]::CreateDirectory($inherited) | Out-Null
+  Assert (@((Get-Item -LiteralPath $inherited).GetAccessControl().GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object {
+    $_.IsInherited -and $_.IdentityReference.Value -eq $grant.sid
+  }).Count -eq 1) 'Fixture did not inherit the intended ACE'
+  $expected = $grant.sid
+  try { $expected = [Security.Principal.SecurityIdentifier]::new($grant.sid).Translate([Security.Principal.NTAccount]).Value } catch { }
+  $reported = $null
+  try { & $script -Directory $proposed -RuntimeProfile -Installer } catch { $reported = $_.Exception.Data['AgEnDAclPrincipal'] }
+  Assert ($reported -ceq $expected) 'Installer did not name the blocking account or SID'
+  Refused $inherited
+  Assert (-not (Test-Path -LiteralPath $proposed)) 'Installer created a profile before proving the namespace'
+  Assert ((Sddl $scratchLocal) -ceq $before) 'Installer changed the fixture parent ACL'
+  Remove-Item -LiteralPath $inherited
+  $cases++
+ }
+ $combinedAcl = [Security.AccessControl.DirectorySecurity]::new()
+ $combinedGrants = ($codexGrants | ForEach-Object { '(A;OICI;' + $_.rights + ';;;' + $_.sid + ')' }) -join ''
+ $combinedAcl.SetSecurityDescriptorSddlForm(('O:' + $user.Value + 'D:P(A;OICI;FA;;;' + $user.Value + ')(A;OICI;FA;;;SY)' + $combinedGrants))
+ ([IO.DirectoryInfo]::new($scratchLocal)).SetAccessControl($combinedAcl)
+ $before = Sddl $scratchLocal
+ $combined = Join-Path $scratchLocal 'agend-personal-runtime'
+ Refused $combined
+ Assert (-not (Test-Path -LiteralPath $combined)) 'Combined ACL fixture created an unsafe profile'
+ Assert ((Sddl $scratchLocal) -ceq $before) 'Combined fixture parent ACL changed'
+ $cases++
+ $alternate = Join-Path $work 'private-install'
+ & $script -Directory $alternate -RuntimeProfile -Installer
+ $alternateAcl = (Get-Item -LiteralPath $alternate).GetAccessControl()
+ Assert ($alternateAcl.AreAccessRulesProtected -and @($alternateAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])).Count -eq 2) 'Alternate install did not get a private DACL'
+ Write-Host 'Protected install and four inherited ACL shapes passed'
+ $cases++
  if ($SharedScratchParent) {
   # Hosted RUNNER_TEMP is genuinely shared; refusal here is a separate negative, not the positive fixture's precondition.
   $negative = Join-Path $SharedScratchParent ('agend-n7-shared-' + [Guid]::NewGuid().ToString('N'))

@@ -33,7 +33,7 @@ function Assert-ProfileRefused([string]$fixturePath,[string]$expected,[string]$m
  Write-Host "Volume fixture $fixturePath expected $expected; exit=$($outcome.exitCode)"
  Assert-RootFixture ($outcome.exitCode -eq 1 -and $outcome.output -like $expected) "Wrong refusal for volume fixture: $($outcome.output)"
  if ($marker) {
-  Assert-RootFixture ($marker -cin ($outcome.output -split '\r?\n')) 'Unexpected ancestor or rights in fixture refusal'
+  Assert-RootFixture (@($outcome.output -split '\r?\n' | Where-Object { $_ -cmatch ('^' + [regex]::Escape($marker) + ' [A-Za-z0-9+/=]+$') }).Count -eq 1) 'Unexpected ancestor or rights in fixture refusal'
  }
  Assert-RootFixture (-not (Test-Path -LiteralPath $fixturePath)) 'A refused fixture created a Runtime profile'
 }
