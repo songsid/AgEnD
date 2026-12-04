@@ -147,7 +147,7 @@ async function handler(platform: "discord" | "telegram", admin = () => true) {
   const failed = vi.fn();
   if (platform === "discord") {
     const fm = new FleetManager(scratch()); managers.push(fm);
-    Object.assign(fm, { fleetAdminGate: () => admin() ? "ok" : "denied", failUpdateProgress: failed });
+    Object.assign(fm, { fleetAdminGate: () => admin() ? "ok" : "denied", failUpdateProgress: failed, refreshUpdateOffer: async () => {} });   // M-3964: Update now looks again first; never the real npm here
     await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
   } else {
     const adapter = { id: "telegram-main", type: "telegram", sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
@@ -226,6 +226,7 @@ function deferred<T>() {
 /** Actual FleetManager context, handlers and admin gate; no fleet or adapter is started. */
 function fleetHandler(platform: "discord" | "telegram") {
   const fm = new FleetManager(scratch()); managers.push(fm);
+  (fm as any).refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   const adapter = { id: `${platform}-main`, type: platform, sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
   const config = { channel: { id: adapter.id, type: platform, group_id: "group", access: { allowed_users: ["admin"] } }, instances: {} };
   const failed = vi.fn();

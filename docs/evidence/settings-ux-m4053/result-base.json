@@ -1,0 +1,103 @@
+{
+ "label": "base",
+ "desk-light-en": {
+  "bar": "2 unsaved change(s)",
+  "question": "Discard 1 unsaved change(s)?",
+  "barAfterCancel": "2 unsaved change(s)",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "In effect: On · 35% · weekly",
+  "after": null,
+  "effectiveAfterDiscard": "In effect: On · 10% · weekly",
+  "help": [
+   "Agents: each agent's settings, Start/Stop, Pause/Wake, and New agent.",
+   "Connections: who may use each bot, its binding, its status emojis, a new token; and provider API keys.",
+   "ClassicBot: each room's backend, model and options.",
+   "General: shared agent settings and ClassicBot defaults. Web: the dashboard's sign-in sessions, browser terminal, web echo, Log and public link. Review changes stages them.",
+   "Changes are staged, then applied together with Apply changes. Each shows what it costs: immediately, an agent restart, or an AgEnD restart.",
+   "A change to access, secrets or connections waits for a fleet admin to confirm it in chat before it applies."
+  ],
+  "accountsLead": null,
+  "placeholder": "Search agents, bots, channels…",
+  "empties": [
+   "No agents match \"absent-example\".",
+   "No agents match \"absent-example\"."
+  ]
+ },
+ "desk-light-en:no-errors": "PASS",
+ "desk-dark-zh-TW": {
+  "bar": "2 項變更未儲存",
+  "question": "要捨棄 1 項未儲存的變更嗎？",
+  "barAfterCancel": "2 項變更未儲存",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "目前生效：開啟 · 35% · 每週",
+  "after": null,
+  "effectiveAfterDiscard": "目前生效：開啟 · 10% · 每週",
+  "help": [
+   "Agent：每個 agent 的設定、啟動/停止、暫停/喚醒，以及新增 agent。",
+   "連線：誰可以使用各個 bot、它的綁定、狀態表情、新的 token；以及供應商 API key。",
+   "ClassicBot：每個房間的後端、模型與選項。",
+   "一般：Agent 共用設定與 ClassicBot 預設值。網頁：儀表板的登入工作階段、瀏覽器終端機、網頁轉發、紀錄與公開連結。「檢查變更」會把它們暫存。",
+   "變更會先暫存，再用「套用變更」一起套用。每項都會標示代價：立即生效、重新啟動 agent，或重新啟動 AgEnD。",
+   "存取、密鑰或連線的變更，要等 fleet 管理員在聊天中確認後才會套用。"
+  ],
+  "accountsLead": null,
+  "placeholder": "搜尋 agent、機器人、頻道…",
+  "empties": [
+   "沒有符合「absent-example」的 Agent。",
+   "沒有符合「absent-example」的 Agent。"
+  ]
+ },
+ "desk-dark-zh-TW:no-errors": "PASS",
+ "phone-light-en": {
+  "bar": "2 unsaved change(s)",
+  "question": "Discard 1 unsaved change(s)?",
+  "barAfterCancel": "2 unsaved change(s)",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "In effect: On · 35% · weekly",
+  "after": null,
+  "effectiveAfterDiscard": "In effect: On · 10% · weekly",
+  "help": [
+   "Agents: each agent's settings, Start/Stop, Pause/Wake, and New agent.",
+   "Connections: who may use each bot, its binding, its status emojis, a new token; and provider API keys.",
+   "ClassicBot: each room's backend, model and options.",
+   "General: shared agent settings and ClassicBot defaults. Web: the dashboard's sign-in sessions, browser terminal, web echo, Log and public link. Review changes stages them.",
+   "Changes are staged, then applied together with Apply changes. Each shows what it costs: immediately, an agent restart, or an AgEnD restart.",
+   "A change to access, secrets or connections waits for a fleet admin to confirm it in chat before it applies."
+  ],
+  "accountsLead": null,
+  "placeholder": "Search agents, bots, channels…",
+  "empties": [
+   "No agents match \"absent-example\".",
+   "No agents match \"absent-example\"."
+  ]
+ },
+ "phone-light-en:no-errors": "PASS",
+ "phone-dark-zh-TW": {
+  "bar": "2 項變更未儲存",
+  "question": "要捨棄 1 項未儲存的變更嗎？",
+  "barAfterCancel": "2 項變更未儲存",
+  "heldAfterCancel": 2,
+  "heldAfterDiscard": 0,
+  "effective": "目前生效：開啟 · 35% · 每週",
+  "after": null,
+  "effectiveAfterDiscard": "目前生效：開啟 · 10% · 每週",
+  "help": [
+   "Agent：每個 agent 的設定、啟動/停止、暫停/喚醒，以及新增 agent。",
+   "連線：誰可以使用各個 bot、它的綁定、狀態表情、新的 token；以及供應商 API key。",
+   "ClassicBot：每個房間的後端、模型與選項。",
+   "一般：Agent 共用設定與 ClassicBot 預設值。網頁：儀表板的登入工作階段、瀏覽器終端機、網頁轉發、紀錄與公開連結。「檢查變更」會把它們暫存。",
+   "變更會先暫存，再用「套用變更」一起套用。每項都會標示代價：立即生效、重新啟動 agent，或重新啟動 AgEnD。",
+   "存取、密鑰或連線的變更，要等 fleet 管理員在聊天中確認後才會套用。"
+  ],
+  "accountsLead": null,
+  "placeholder": "搜尋 agent、機器人、頻道…",
+  "empties": [
+   "沒有符合「absent-example」的 Agent。",
+   "沒有符合「absent-example」的 Agent。"
+  ]
+ },
+ "phone-dark-zh-TW:no-errors": "PASS"
+}

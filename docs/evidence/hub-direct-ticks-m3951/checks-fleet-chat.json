@@ -1,0 +1,86 @@
+[
+  {
+    "case": "desk-light-en",
+    "where": [
+      {
+        "mark": "tick tick-delivered",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      },
+      {
+        "mark": "tick tick-processing",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      }
+    ],
+    "composerGutter": {
+      "left": 477,
+      "right": 296
+    }
+  },
+  {
+    "case": "desk-dark-zh-TW",
+    "where": [
+      {
+        "mark": "tick tick-delivered",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      },
+      {
+        "mark": "tick tick-processing",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      }
+    ],
+    "composerGutter": {
+      "left": 477,
+      "right": 296
+    }
+  },
+  {
+    "case": "phone-light-zh-TW",
+    "where": [
+      {
+        "mark": "tick tick-delivered",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      },
+      {
+        "mark": "tick tick-processing",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      }
+    ],
+    "composerGutter": {
+      "left": 65,
+      "right": 65
+    }
+  },
+  {
+    "case": "phone-dark-en",
+    "where": [
+      {
+        "mark": "tick tick-delivered",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      },
+      {
+        "mark": "tick tick-processing",
+        "inMeta": true,
+        "afterTime": true,
+        "aboveBody": true
+      }
+    ],
+    "composerGutter": {
+      "left": 65,
+      "right": 65
+    }
+  }
+]

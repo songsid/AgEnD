@@ -140,11 +140,17 @@ export function createHubGroupPolicyStore(options: {
   const observe = async (p: HubOperationalPolicy, who: PersonKey, caps: readonly GroupCapability[]): Promise<RolePersonFacts> => {
     if (p.state !== "enabled") return { kind: "unknown" };
     const started = now(); let facts: RolePersonFacts = { kind: "unknown" };
-    const needsGroups = !("rolesActive" in p) ? p.groups.some(r => r.allow.some(cap => caps.includes(cap))) || !eligibilityMethod : p.assignments.some(a => a.subject.kind === "group"
-      && a.startsAt <= started && (a.expiresAt === null || a.expiresAt > started)
-      && p.roles.find(r => r.id === a.roleId)!.permissions.some(c => caps.includes(c as GroupCapability)));
+    const selected = "rolesActive" in p
+      ? p.assignments.flatMap(a => a.subject.kind === "group" && a.startsAt <= started && (a.expiresAt === null || a.expiresAt > started)
+          && p.roles.find(r => r.id === a.roleId)!.permissions.some(c => caps.includes(c as GroupCapability)) ? [a.subject] : [])
+      : p.groups.filter(rule => rule.allow.some(cap => caps.includes(cap)));
+    const needsGroups = selected.length > 0 || !("rolesActive" in p) && !eligibilityMethod;
     try {
-      if (needsGroups && directory.groupPolicy === "ad-direct-guid") facts = await groupsMethod?.call(directory, Object.freeze({ ...who })) ?? { kind: "unknown" };
+      if (needsGroups && directory.groupPolicy === "ad-direct-guid" && groupsMethod) {
+        const nested = selected.filter(rule => rule.includeNested).map(rule => rule.group.objectId);
+        const key = Object.freeze({ ...who });
+        facts = nested.length ? await groupsMethod.call(directory, key, nested) : await groupsMethod.call(directory, key);
+      }
       else if (!needsGroups && eligibilityMethod) {
         const result = await eligibilityMethod.call(directory, Object.freeze({ ...who }));
         facts = result.eligible === true ? { kind: "eligible", person: validated(person, result.person.key), observedAt: now() }

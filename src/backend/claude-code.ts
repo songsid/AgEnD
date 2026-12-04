@@ -3,7 +3,7 @@ import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
-import { selectionCard } from "../selection-card.js";
+import { SELECTION_REQUEST_MAX, SHELL_TITLE, selectionCard } from "../selection-card.js";
 import { flagEffort } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
@@ -17,7 +17,7 @@ import { t } from "../locale.js";
 import { selectedGeneralHostSession } from "../general-binding.js";
 import { ResumeBlockedError, UnsupportedCliError } from "./types.js";
 import { claudeOneMillionOffered } from "./claude-context.js";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, CLI_PROBE_LONGEST_LEAF_MS, promptCacheTtl, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 
 /** Mirror Claude Code's ~/.claude/projects key for a working directory. Exported for the detection-signal seam. */
 export function claudeProjectKey(cwd: string): string {
@@ -143,6 +143,32 @@ export function claudeProfileConfigDir(backendOptions: Record<string, unknown> |
  */
 export function claudeConfigDirFor(profileDir: string | null | undefined): string {
   return profileDir || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+}
+
+/**
+ * M-4112: the permission mode an agent that asks before acting starts in. A person's own Claude settings may choose a
+ * manual-family mode for it: `default` (or its 2.1.333+ alias `manual`), `acceptEdits` or `plan`. Anything else (no
+ * defaultMode, `auto`, `dontAsk`, `bypassPermissions`, a value this table does not know) starts in `default`, so Auto
+ * mode's classifier never decides instead of a person (M-4111).
+ *
+ * Read as Claude Code 2.1.335 reads them, highest first, and the first file that sets `permissions.defaultMode` decides:
+ * `<cwd>/.claude/settings.local.json`, `<cwd>/.claude/settings.json` (the working directory only: a parent folder's
+ * is not read), then the config dir's `settings.json`. Managed policy is not read: the launch then keeps `default`.
+ * A file that is missing, too large or not JSON sets nothing.
+ */
+const CLAUDE_MANUAL_FAMILY_MODES: ReadonlyMap<string, string> = new Map([["default", "default"], ["manual", "default"], ["acceptEdits", "acceptEdits"], ["plan", "plan"]]);
+export function claudeLaunchPermissionMode(configDir: string, workingDirectory: string): string {
+  for (const file of [join(workingDirectory, ".claude", "settings.local.json"), join(workingDirectory, ".claude", "settings.json"), join(configDir, "settings.json")]) {
+    let mode: unknown;
+    try {
+      if (statSync(file).size > 1_048_576) continue;
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as { permissions?: { defaultMode?: unknown } } | null;
+      mode = parsed && typeof parsed === "object" && parsed.permissions && typeof parsed.permissions === "object" ? parsed.permissions.defaultMode : undefined;
+    } catch { continue; }
+    if (mode === undefined) continue;
+    return (typeof mode === "string" && CLAUDE_MANUAL_FAMILY_MODES.get(mode)) || "default";
+  }
+  return "default";
 }
 
 /**
@@ -683,9 +709,23 @@ const TRUST_TITLE = /Accessing workspace:|Quick safety check: Is this a project 
 // "No, exit" normally; "No, continue without these permissions" when the folder
 // was already trusted but its repo config still asks for confirmation (backstop).
 const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without these permissions)[ \t]*$/;
-const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder[ \t]*$/;
+// 2.1.334 (M-4089): launched in a subfolder of a git repository (its root is not the launch folder; flag tengu_quiet_zebra,
+// default on), the row reads "Yes, I trust this folder and its repository" when it fits the width, else the short label.
+const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder(?: and its repository)?[ \t]*$/;
 export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
   claudeChoiceDialogState(pane, TRUST_TITLE, TRUST_DECLINE_ROW, TRUST_ACCEPT_ROW);
+// #4735 review: that dialog trusts the WHOLE repository ("Saying yes trusts that whole repository, including anything added
+// there later, and its settings can run commands"), at every width — narrow, it keeps the short label. preTrust() records
+// only the launch folder, so AgEnD never accepts that scope on its own: held for a person. (A launch folder or repository
+// root already trusted shows no dialog at all — captured on 2.1.334 — so there is no approved case to auto-answer.)
+// Read from the last dialog title down, with line wraps folded, so a narrow pane still matches and a quote above does not.
+const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository/;
+export const claudeTrustRepositoryScope = (pane: string): boolean => {
+  const lines = pane.split("\n");
+  let title = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (TRUST_TITLE.test(lines[i]!)) { title = i; break; }
+  return title >= 0 && TRUST_REPO_SCOPE.test(lines.slice(title).join(" ").replace(/\s+/g, " "));
+};
 
 const BYPASS_TITLE = /WARNING: Claude Code running in Bypass Permissions mode/;
 const BYPASS_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit)[ \t]*$/;
@@ -695,15 +735,157 @@ export const claudeBypassDialogState = (pane: string): ClaudeChoiceDialogState =
 
 // Down+Enter lands on the accepting row ONLY from the declining row; with the
 // cursor already on the accepting row a Down would wrap it back to "No, exit".
-const trustOnDecline = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "decline" && s.declineLabel === "No, exit"; };
+// Folder scope only: a repository-scope dialog is held (trustRepository below).
+const trustFolder = (pane: string): ClaudeChoiceDialogState | null => { const s = claudeTrustDialogState(pane); return s.active && !claudeTrustRepositoryScope(pane) ? s : null; };
+const trustOnDecline = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "decline" && s.declineLabel === "No, exit"; };
 // "No, continue without these permissions" keeps the existing trust and just
 // moves on — it is the safe, non-exiting answer, so a bare Enter is right.
-const trustOnContinue = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "decline" && s.declineLabel !== "No, exit"; };
-const trustOnAccept = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "accept"; };
+const trustOnContinue = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "decline" && s.declineLabel !== "No, exit"; };
+const trustOnAccept = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "accept"; };
+const trustRepository = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor !== "unknown" && claudeTrustRepositoryScope(pane); };
 const trustUnknown = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "unknown"; };
 const bypassOnDecline = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "decline"; };
 const bypassOnAccept = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "accept"; };
 const bypassUnknown = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "unknown"; };
+
+/**
+ * M-4101: 2.1.334's start-up nudge in manual (default) permission mode, captured at AgEnD's 120 columns:
+ *
+ *    ────────────────────────────────
+ *      Make auto mode your default permission mode?
+ *
+ *      Auto mode lets Claude handle permission prompts automatically. …
+ *
+ *      ❯ Yes, set auto mode as my default permission mode
+ *        No, keep manual mode
+ *      Not answered yet · ↑/↓ to choose · Esc to cancel           (the footer is not always painted)
+ *
+ * Its `❯` passed for the ready prompt, so a launch was declared ready at it and the first delivery typed into it. AgEnD
+ * answers "No, keep manual mode" (M-4112: or "No, keep plan mode" / "No, keep accept edits", when the person's user
+ * settings chose that mode): the permission mode stays the one the agent was launched with (Claude records
+ * `hasSeenAutoDefaultNudge` and does not ask again). Down only from the Yes row (no wrap-around), Enter only on the No
+ * row; any other shape of it is held for a person.
+ */
+export interface ClaudeAutoModeNudgeState { active: boolean; cursor: "yes" | "no" | "unknown" }
+const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ \t]*$/;
+const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
+// M-4112: the No row names the mode the person's user settings chose ("manual mode", "plan mode", "accept edits").
+const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep (?:manual mode|plan mode|accept edits)[ \t]*$/;
+const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · Esc to cancel[ \t]*$/;
+const DIALOG_TOP_RULE = /^[ \t]*─{20,}[ \t]*$/;
+/** A composer below a dialog's title means the title is a quote, not the live dialog. */
+const composerRow = (row: string): boolean => /^[ \t]*[─━╌]{20,}[ \t]*$/.test(row) || /^[ \t]*❯[ \t]*$/.test(row);
+/** The last row at or above `from` matching `title`, directly under a dialog's top rule; -1 when none. */
+function claudeDialogTitleAt(rows: readonly string[], title: RegExp, from: number): number {
+  for (let i = from; i >= 1; i--) if (title.test(rows[i]!)) return DIALOG_TOP_RULE.test(rows[i - 1]!) ? i : -1;
+  return -1;
+}
+export function claudeAutoModeNudgeState(pane: string): ClaudeAutoModeNudgeState {
+  const none: ClaudeAutoModeNudgeState = { active: false, cursor: "unknown" };
+  const rows = claudeRows(pane);
+  let end = rows.length - 1;
+  if (end >= 0 && AUTO_NUDGE_FOOTER.test(rows[end]!)) { end--; while (end >= 0 && rows[end]!.trim() === "") end--; }
+  if (end < 3) return none;
+  const yes = AUTO_NUDGE_YES.exec(rows[end - 1]!), no = AUTO_NUDGE_NO.exec(rows[end]!);
+  if (!yes || !no) return none;
+  const title = claudeDialogTitleAt(rows, AUTO_NUDGE_TITLE, end - 2);
+  if (title < 0 || end - 1 - title > 12) return none;
+  // Between the title and the options: only the dialog's own prose (or blank rows) — no option, cursor or composer.
+  if (rows.slice(title + 1, end - 1).some(row => /^[ \t]*[❯›]/.test(row) || composerRow(row))) return none;
+  const onYes = yes[1] !== undefined, onNo = no[1] !== undefined;
+  return { active: true, cursor: onYes === onNo ? "unknown" : onYes ? "yes" : "no" };
+}
+const autoNudgeOnYes = (pane: string): boolean => { const s = claudeAutoModeNudgeState(pane); return s.active && s.cursor === "yes"; };
+const autoNudgeOnNo = (pane: string): boolean => { const s = claudeAutoModeNudgeState(pane); return s.active && s.cursor === "no"; };
+/** The nudge's title live at the bottom (under its top rule, no composer below) in any shape the strict reader does not answer. */
+const autoNudgeHeld = (pane: string): boolean => {
+  const rows = claudeRows(pane);
+  const title = claudeDialogTitleAt(rows, AUTO_NUDGE_TITLE, rows.length - 1);
+  if (title < 0 || rows.length - title > 24 || rows.slice(title + 1).some(composerRow)) return false;
+  return !autoNudgeOnYes(pane) && !autoNudgeOnNo(pane);
+};
+export const CLAUDE_AUTO_MODE_NUDGE_PATTERN = /Make auto mode your default permission mode\?/;
+// Each entry stands on its own (#4753 review N2): Down is active only on the Yes cursor and Enter only on the No cursor,
+// whatever the order the tables read them in.
+const CLAUDE_AUTO_MODE_NUDGE_ENTRIES: StartupDialog[] = [
+  { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnYes, keys: ["Down"], blocksDelivery: true, inputBlocked: true,
+    description: "Claude auto-mode nudge — move the cursor to 'No, keep <mode>'" },
+  { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeOnNo, keys: ["Enter"], blocksDelivery: true, inputBlocked: true,
+    description: "Claude auto-mode nudge — confirm 'No, keep <mode>' (the permission mode stays as launched)" },
+  { pattern: CLAUDE_AUTO_MODE_NUDGE_PATTERN, isActive: autoNudgeHeld, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+    description: "Claude auto-mode nudge (unrecognised shape) — holding for a person, never auto-selecting" },
+];
+
+/**
+ * M-4101: 2.1.334 in Auto mode behind ANTHROPIC_BASE_URL (a gateway), when a tool call needs the server-side safety check:
+ *
+ *    ────────────────────────────────
+ *      Auto mode can't check actions in this session
+ *      Auto mode's safety check runs on the server. Your requests go through <host>, and the check isn't getting through.
+ *      … (stay and approve each action yourself, or leave for accept edits mode, which has no safety check)
+ *      Enter to stay in auto mode · shift+Tab to leave for accept edits mode and stop · Esc to cancel
+ *
+ * Every key here changes how the agent's actions are approved (shift+Tab drops the safety check altogether), so AgEnD
+ * never answers it: held for a person (Needs you), and no delivery types into it. Recognised by its title under the
+ * dialog's top rule near the bottom of the pane, with no composer below it (a quote is followed by the real composer).
+ */
+const AUTO_GATEWAY_TITLE = /^[ \t]*Auto mode can't check actions in this session[ \t]*$/;
+export const CLAUDE_AUTO_MODE_GATEWAY_PATTERN = /Auto mode can't check actions in this session/;
+export function claudeAutoModeGatewayActive(pane: string): boolean {
+  const rows = claudeRows(pane);
+  const title = claudeDialogTitleAt(rows, AUTO_GATEWAY_TITLE, rows.length - 1);
+  return title >= 0 && rows.length - title <= 30 && !rows.slice(title + 1).some(composerRow);
+}
+
+/**
+ * M-4111: 2.1.335 in Auto mode, at the first tool call its classifier checks, when the session cannot have the unbilled
+ * server-side check (API billing; behind ANTHROPIC_BASE_URL the gateway's host is named):
+ *
+ *    ────────────────────────────────
+ *      We're changing auto mode to no longer charge for classifier requests in Claude Code.
+ *      However, this session isn't eligible[ because your requests go through <host>, which isn't compatible …].
+ *      Auto mode works for now, and its classifier requests are billed as before. An upcoming release removes …
+ *      To fix it … / If this keeps happening, contact support …: <url>
+ *      Enter to continue · Esc to cancel
+ *
+ * (A desktop-managed gateway gets the same screen titled "Auto mode switched to its built-in safety check for this
+ * session".) Enter accepts billed classifier requests (Claude records that for a day); Esc stops the turn. AgEnD never
+ * answers it: held for a person (Needs you), who gets both choices as buttons, each answered by its own key.
+ */
+const CLASSIFIER_BILLING_TITLE = /^[ \t]*(?:We're changing auto mode to no longer charge for classifier requests in Claude Code\.|Auto mode switched to its built-in safety check for this session)[ \t]*$/;
+const CLASSIFIER_BILLING_FOOTER = /^[ \t]*Enter to continue · Esc to cancel[ \t]*$/;
+export const CLAUDE_CLASSIFIER_BILLING_PATTERN = /no longer charge for classifier requests|Auto mode switched to its built-in safety check/;
+function claudeClassifierBillingTitle(rows: readonly string[]): number {
+  const title = claudeDialogTitleAt(rows, CLASSIFIER_BILLING_TITLE, rows.length - 1);
+  return title >= 0 && rows.length - title <= 30 && !rows.slice(title + 1).some(composerRow) ? title : -1;
+}
+export function claudeClassifierBillingActive(pane: string): boolean {
+  return claudeClassifierBillingTitle(claudeRows(pane)) >= 0;
+}
+/** The screen as a card: its words (wrapped rows joined into paragraphs), and Continue (Enter) / Cancel (Esc). */
+export function claudeClassifierBillingCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const rows = claudeRows(pane);
+  const title = claudeClassifierBillingTitle(rows);
+  if (title < 0 || !CLASSIFIER_BILLING_FOOTER.test(rows[rows.length - 1]!)) return null;
+  const body = rows.slice(title, -1);
+  if (body.some(row => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(row))) return null;
+  const paragraphs: string[] = [];
+  let open = false;
+  for (const row of body) {
+    const text = row.trim();
+    if (!text) { open = false; continue; }
+    if (open) paragraphs[paragraphs.length - 1] += ` ${text}`; else paragraphs.push(text);
+    open = true;
+  }
+  const question = paragraphs.join("\n");
+  const option = (n: number, text: string, submitKey: "Enter" | "Escape"): RemoteCardOption => ({ n, title: text, recommended: false, description: null, submitKey });
+  return {
+    kind: "question", identity: `claude-classifier-billing\n${question}`, title: "Claude Code", question, page: "options",
+    options: [option(1, "Continue", "Enter"), option(2, "Cancel", "Escape")],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
 
 /**
  * A trust / Bypass Permissions screen the strict predicates above do NOT
@@ -941,9 +1123,10 @@ export function claudeBashPermissionActive(pane: string): boolean {
   for (let i = rows.length - 1; i >= 0; i--) {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
   }
-  if (question < 0 || !/^[ \t]*Esc to cancel · Tab to amend[ \t]*$/.test(rows[rows.length - 1])) return false;
+  // M-4130: while background agents run, the footer adds their hint ("· ctrl+x ctrl+k twice to stop background agents").
+  if (question < 0 || !/^[ \t]*Esc to cancel · Tab to amend(?: · \S.*)?$/.test(rows[rows.length - 1])) return false;
   const before = rows.slice(Math.max(0, question - 20), question);
-  if (!before.some(row => /^[ \t]*Bash command[ \t]*$/.test(row))) return false;
+  if (!before.some(row => SHELL_TITLE.test(row))) return false;                                    // M-4130: a subagent's too
   // An option too long for the pane wraps onto indented rows below it (#1239):
   // option 2 names the working directory, so a long path wraps it. A row that
   // does not start a numbered option continues the one above.
@@ -1004,7 +1187,8 @@ function claudeCommandRequestIdentity(pane: string): string {
   }
   let start = question;
   for (let i = question - 1; i >= 0; i--) {
-    if (/^[ \t]*Bash command[ \t]*$/.test(rows[i])) { start = i; break; }
+    // M-4130: any shell card title, a subagent's included; else every subagent's request read as the same one.
+    if (SHELL_TITLE.test(rows[i])) { start = i; break; }
   }
   return rows.slice(Math.max(0, start), question + 1)
     // The countdown ticks every second: never part of the request. 2.1.314 says "block … to avoid holding up an
@@ -1076,23 +1260,230 @@ export function claudeFileSendCardActive(pane: string): boolean {
       if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) break;
       card.push(rows[i]);
     }
-    if (card.some(row => /^[ \t]*Bash command[ \t]*$/.test(row))) return false;
+    if (card.some(row => SHELL_TITLE.test(row))) return false;                                        // M-4130: any shell card
     return refusalOnly || card.some(row => FILE_SEND_MARK.test(row));
   }
   return false;
 }
 
-const dangerPromptOnYes = (pane: string): boolean => {
+/**
+ * M-4095: Claude Code's MCP tool permission card (2.1.334, captured live and in a private rig):
+ *
+ *    ────────────────────────────────
+ *     Tool use
+ *     claude-artifacts — Delete this artifact Tool: (MCP)     (a narrow pane truncates it: "… Delete this arti… (MCP)")
+ *    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ *     slug: "<uuid>"                                          (the call's arguments)
+ *    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ *     About the claude-artifacts — Delete this artifact Tool:
+ *     │ Permanently delete an artifact the user owns. …
+ *     (ctrl+o to expand description)
+ *
+ *     Permanently delete https://claude.ai/artifact/<id>?     (the tool's own permission note, when it sets one)
+ *     Do you want to proceed?
+ *     ❯ No                                                    (unnumbered, cursor on No: a tool that always asks,
+ *       Yes                                                    even under bypass permissions)
+ *
+ *     Esc to cancel · Tab to amend
+ *
+ * Or numbered, in default permission mode: `1. Yes / 2. Yes, and don't ask again for … / 3. No`, which a pane too
+ * narrow for option 2 shows as `1. Yes / 2. No` — the same two rows as the dangerous-command menu, which AgEnD answers
+ * Down, Enter (No): that silently refused the agent's tool call. Never answered by AgEnD in any shape: an Enter picks
+ * whichever row has the cursor (No here, Yes there), and Down, Enter can approve a delete. Held for a person.
+ *
+ * Recognised only as a whole, at the bottom of the pane: the card's top rule, "Tool use" as its first row and the
+ * `(MCP)` tool row under it, "Do you want to proceed?", then only its Yes/No options and the "Esc to cancel" footer.
+ */
+export interface ClaudeMcpToolPrompt {
+  /** The tool row as shown ("<server> — <title> Tool: (MCP)"; truncated with "…" on a narrow pane). */
+  tool: string;
+  /** The tool's own note right above the question ("Permanently delete <url>?"), wrapped rows joined; null without one. */
+  note: string | null;
+  /** The call's arguments as shown between the dashed rules (each row trimmed). */
+  args: string[];
+  /** Option labels in screen order (numbers dropped). */
+  options: string[];
+  numbered: boolean;
+  /** The option row holding `❯`; null when no row or more than one row has it. */
+  cursor: number | null;
+  /** The card from its top rule to its last option, the option rows' selector blanked, hashed: stable while the cursor moves. */
+  identity: string;
+  /** The card's rows between its top rule and the question, as shown (for the card reader's every-row check). */
+  rows: string[];
+}
+const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
+const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
+/** Pre-filter only (anywhere in the pane, wrap-tolerant); claudeMcpToolPrompt decides. */
+export const CLAUDE_MCP_TOOL_PROMPT_PATTERN = /Do\s+you\s+want\s+to\s+proceed\?/;
+export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
+  const rows = claudeRows(pane);
+  const footer = rows.length - 1;
+  if (footer < 4 || !/^[ \t]*Esc(?:ape)? to cancel\b/.test(rows[footer])) return null;
+  let question = -1;
+  for (let i = footer - 1; i >= Math.max(0, footer - 16); i--) {
+    if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
+  }
+  if (question < 0) return null;
+  // The options: every non-blank row between the question and the footer. Numbered rows may wrap (option 2 names
+  // the working directory): a deeper-indented row with no number continues the option above.
+  const optionRows = rows.slice(question + 1, footer).filter(row => row.trim() !== "");
+  const options: string[] = [];
+  const cursors: number[] = [];
+  const numbered = optionRows.length > 0 && MCP_OPTION_NUMBERED.test(optionRows[0]);
+  for (const row of optionRows) {
+    const m = numbered ? MCP_OPTION_NUMBERED.exec(row) : MCP_OPTION_PLAIN.exec(row);
+    if (m) {
+      if (numbered && Number(m[2]) !== options.length + 1) return null;
+      if (m[1]) cursors.push(options.length);
+      options.push(numbered ? m[3] : m[2]);
+    } else if (numbered && options.length && /^[ \t]{4,}\S/.test(row)) {
+      options[options.length - 1] += ` ${row.trim()}`;
+    } else return null;
+  }
+  if (numbered) {
+    if (options.length < 2 || options.length > 3 || !/^Yes\b/.test(options[0]) || options[options.length - 1] !== "No") return null;
+  } else if (options.length !== 2 || !options.includes("Yes") || !options.includes("No")) return null;
+  // The card: up from the question to its top rule, "Tool use" its first row, the (MCP) tool row next.
+  let top = -1;
+  for (let i = question - 1; i >= 0; i--) {
+    if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
+  }
+  if (top < 0) return null;
+  const card = rows.slice(top + 1, question);
+  if (card.some(row => SHELL_TITLE.test(row))) return null;                                          // M-4130: any shell card
+  const filled = card.map((row, index) => ({ row, index })).filter(r => r.row.trim() !== "");
+  if (filled.length < 2 || !/^[ \t]*Tool use[ \t]*$/.test(filled[0].row) || !/\(MCP\)[ \t]*$/.test(filled[1].row)) return null;
+  const dashed = card.flatMap((row, index) => /^[ \t]*╌{8,}[ \t]*$/.test(row) ? [index] : []);
+  const args = dashed.length >= 2 ? card.slice(dashed[0] + 1, dashed[1]).map(row => row.trim()).filter(Boolean) : [];
+  // The note: the rows right above the question, with no blank row between (the description block above it ends with
+  // "(ctrl+o to expand description)" or a `│` row, and a blank row).
+  const noteRows: string[] = [];
+  for (let i = card.length - 1; i >= 0 && card[i].trim() !== ""; i--) noteRows.unshift(card[i].trim());
+  const isNote = noteRows.length > 0 && !noteRows.some(row => /^[│┃]|^\(ctrl\+o to expand|^About the |^╌/.test(row));
+  // A wrapped URL is cut mid-word: join wrapped rows with a space only where the row above ends a word.
+  const note = isNote ? noteRows.reduce((text, row) => text === "" ? row : (/\s$/.test(text) || /^https?:\/\/\S*$/.test(text.split(" ").pop()!) ? text + row : `${text} ${row}`), "") : null;
+  // The footer is left out: its hint changes with the cursor ("Esc to cancel · Tab to amend" on option 1 only).
+  // #4745 review P3: only the option rows' selector is blanked — a ❯ or › inside an argument or the note is the request.
+  const body = rows.slice(top, footer).map((row, i) => (top + i > question ? row.replace(/^([ \t]*)[❯›]/, "$1 ") : row).trimEnd());
+  return {
+    tool: filled[1].row.trim(),
+    note,
+    args,
+    rows: card,
+    options,
+    numbered,
+    cursor: cursors.length === 1 ? cursors[0] : null,
+    identity: `mcp-tool:${createHash("sha256").update(JSON.stringify(body)).digest("hex")}`,
+  };
+}
+const claudeMcpToolPromptActive = (pane: string): boolean => claudeMcpToolPrompt(pane) !== null;
+
+/**
+ * #4748 review (F1–F3): every non-blank row of the card above the question is one the card shows or one it may leave out,
+ * in this order, or there is no card: "Tool use"; the tool row; one clean pair of dashed rules around the arguments
+ * (shown); the description block ("About the …", its `│` rows, "(ctrl+o to expand description)": the tool's own help,
+ * left out); then, after a blank row, the note right above the question (shown), never clipped. Another row anywhere
+ * (an argument outside the rules, a second dashed section, an extra paragraph), more or fewer than two rules, or a note
+ * with `…`, `+N lines` or `ctrl+o` leaves the hold terminal-only. A tool with no arguments (no dashed block) has no
+ * captured shape yet, so it has no card either.
+ */
+function claudeMcpToolCardRowsAccounted(card: string[]): boolean {
+  const rows = card.map(row => row.trim());
+  const filled = rows.map((row, index) => ({ row, index })).filter(r => r.row !== "");
+  if (filled.length < 4 || filled[0].row !== "Tool use" || !/\(MCP\)$/.test(filled[1].row)) return false;
+  const dashed = filled.filter(r => /^╌{8,}$/.test(r.row));
+  if (dashed.length !== 2 || dashed[0] !== filled[2]) return false;
+  // After the second rule: the description block, then (after a blank row) the note, then the question.
+  let i = filled.indexOf(dashed[1]) + 1;
+  if (i < filled.length && /^About the .+ Tool:$/.test(filled[i].row)) {
+    i++;
+    while (i < filled.length && /^[│┃]/.test(filled[i].row)) i++;
+    if (i < filled.length && filled[i].row === "(ctrl+o to expand description)") i++;
+  }
+  const rest = filled.slice(i);
+  if (rest.length === 0) return true;
+  // The rest is the note: one run of rows, right above the question, after a blank row.
+  const first = rest[0].index, last = rest[rest.length - 1].index;
+  if (last !== rows.length - 1 || rows.slice(first, last + 1).some(row => row === "")) return false;
+  if (first === 0 || rows[first - 1] !== "") return false;
+  return !rest.some(r => /…|\+\d+ lines?\b|ctrl\+o/i.test(r.row));
+}
+
+/**
+ * M-4095 part 2: the MCP tool permission card as a Needs-you / chat card, its own options as buttons (No / Yes, or the
+ * numbered card's), keyed in by remote-card-answer.ts on a verified cursor. The question names the tool and its target:
+ * the tool row, the call's arguments, the tool's own note, then "Do you want to proceed?".
+ *
+ * #2968: a person must approve the complete request. The card's identity hashes every row from its top rule to its last
+ * option (cursor and footer aside), and the card is refused — the hold stays, answered at the terminal — when any part of
+ * the request is not shown whole: a truncated tool row (`… (MCP)` on a narrow pane), an argument row clipped (`…`) or
+ * folded (`+N lines`, `ctrl+o`), no cursor or more than one, control characters, or an oversized pane. Never an Esc
+ * (`noSkip`); answered only by a signed-in person (`humanOnly`; in chat, fleet-admin authority: `webOnly`).
+ */
+export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const prompt = claudeMcpToolPrompt(pane);
+  if (!prompt || prompt.cursor === null) return null;
+  const shown = [prompt.tool, ...prompt.args, prompt.note ?? "", ...prompt.options];
+  if (shown.some(text => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(text))) return null;
+  if (/…[ \t]*\(MCP\)$/.test(prompt.tool) || !/ Tool: \(MCP\)$/.test(prompt.tool)) return null;
+  if (prompt.args.some(row => /…[ \t]*$|^…|\+\d+ lines?\b|ctrl\+o/i.test(row))) return null;
+  // M-4101: the numbered card's option 2 names the launch folder ("Yes, and don't ask again for … commands in <cwd>"), and
+  // at 120 columns a folder longer than about 30 characters cuts it with "…". Only rows shown whole are offered: that row
+  // is left out, and Yes (row 1) and No (row 3) keep their own screen rows. Any other cut option leaves no card.
+  const cutRow2 = prompt.numbered && prompt.options.length === 3 && prompt.options[0] === "Yes" && prompt.options[2] === "No"
+    && /^Yes, and don't ask again for .*…$/.test(prompt.options[1]!);
+  if (prompt.options.some((option, index) => /…$/.test(option) && !(cutRow2 && index === 1))) return null;
+  if (!claudeMcpToolCardRowsAccounted(prompt.rows)) return null;
+  const question = [prompt.tool.replace(/ Tool: \(MCP\)$/, " (MCP)"), ...prompt.args, ...(prompt.note ? [prompt.note] : []), "Do you want to proceed?"].join("\n");
+  const shownRows = prompt.options.flatMap((title, row) => cutRow2 && row === 1 ? [] : [{ title, row }]);
+  return {
+    kind: "question", identity: prompt.identity, title: "Claude Code", question, page: "options",
+    // `row` is the option's screen row (the cursor counts screen rows): with row 2 left out, No is button 2 on row 3.
+    options: shownRows.map(({ title, row }, index) => ({ n: index + 1, title, recommended: false, description: null, ...(cutRow2 ? { row } : {}) })),
+    freeText: false, cursor: prompt.cursor, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
+
+/**
+ * #4745 review P2: the dangerous-command menu is answered (Down, Enter → No) only on positive evidence that it is a shell
+ * command's card: its top rule above the question, with "Bash command" (or "PowerShell command") as the card's first row,
+ * and no MCP tool row in it. The two-row Yes/No footer alone is shared with other cards (an MCP tool's, whose header a
+ * long argument list or a clipped capture can push out of sight): without that proof the menu is held for a person.
+ */
+export function claudeShellCommandCardProven(pane: string): boolean {
+  const rows = claudeRows(pane);
+  let question = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
+  }
+  if (question < 0) return false;
+  let top = -1;
+  for (let i = question - 1; i >= 0; i--) {
+    if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
+  }
+  if (top < 0) return false;
+  const card = rows.slice(top + 1, question).filter(row => row.trim() !== "");
+  // M-4130: the title as Claude builds it, a subagent's "· from the <name> agent" included (selection-card's SHELL_TITLE).
+  return card.length > 0 && SHELL_TITLE.test(card[0])
+    && !card.some(row => /^[ \t]*Tool use[ \t]*$/.test(row) || /\(MCP\)[ \t]*$/.test(row));
+}
+const dangerPromptCandidate = (pane: string): ClaudeDangerousCommandPromptState | null => {
   const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "yes" && !claudeFileSendCardActive(pane);
+  return state.active && !claudeFileSendCardActive(pane) && !claudeMcpToolPromptActive(pane) ? state : null;
+};
+const dangerPromptOnYes = (pane: string): boolean => {
+  const state = dangerPromptCandidate(pane);
+  return state?.cursor === "yes" && claudeShellCommandCardProven(pane);
 };
 const dangerPromptOnNo = (pane: string): boolean => {
-  const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "no" && !claudeFileSendCardActive(pane);
+  const state = dangerPromptCandidate(pane);
+  return state?.cursor === "no" && claudeShellCommandCardProven(pane);
 };
+/** An unknown cursor, or a menu not proven a shell command's card: held for a person, never a key. */
 const dangerPromptUnknown = (pane: string): boolean => {
-  const state = claudeDangerousCommandPromptState(pane);
-  return state.active && state.cursor === "unknown" && !claudeFileSendCardActive(pane);
+  const state = dangerPromptCandidate(pane);
+  return state !== null && (state.cursor === "unknown" || !claudeShellCommandCardProven(pane));
 };
 
 /** This text is code-owned and intentionally never includes the command. */
@@ -1122,7 +1513,7 @@ const claudeSelectionCard = (pane: string) => selectionCard(pane, "Claude Code")
 function claudeConfirmDialogEntries(
   pattern: RegExp,
   name: string,
-  known: Array<{ isActive: (pane: string) => boolean; keys: string[]; what: string }>,
+  known: Array<{ isActive: (pane: string) => boolean; keys: string[]; what: string; hold?: "claude-repo-trust" }>,
   unknown: (pane: string) => boolean,
 ): StartupDialog[] {
   return [
@@ -1133,6 +1524,7 @@ function claudeConfirmDialogEntries(
       description: `${name} — ${k.what}`,
       blocksDelivery: true,
       inputBlocked: true,
+      ...(k.hold ? { holdOnly: true, parkedAdvice: k.hold } : {}),
     })),
     {
       pattern,
@@ -1147,11 +1539,45 @@ function claudeConfirmDialogEntries(
   ];
 }
 
-const CLAUDE_TRUST_ENTRIES = [
-  { isActive: trustOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
-  { isActive: trustOnContinue, keys: ["Enter"], what: "continue without the folder's extra permissions" },
-  { isActive: trustOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
-];
+/**
+ * M-4094 (defence in depth after #4735): the trust dialog's scope also comes from the filesystem. When this launch's
+ * folder is inside a git repository whose root is another folder (`fsRepositoryScope`, set by preTrust), every trust
+ * dialog of the launch is held as repository scope, whatever its wording — a Claude build or width that shows the
+ * short label without the repository text is never auto-accepted there. A plain folder or the repository root keeps the
+ * folder-scope answers.
+ */
+function claudeTrustEntries(fsRepositoryScope: () => boolean) {
+  const folder = (answer: (pane: string) => boolean) => (pane: string) => fsRepositoryScope() !== true && answer(pane);
+  const repository = (pane: string): boolean => {
+    if (trustRepository(pane)) return true;
+    const s = claudeTrustDialogState(pane);
+    return fsRepositoryScope() === true && s.active && s.cursor !== "unknown";
+  };
+  return [
+    { isActive: folder(trustOnDecline), keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
+    { isActive: folder(trustOnContinue), keys: ["Enter"], what: "continue without the folder's extra permissions" },
+    { isActive: folder(trustOnAccept), keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
+    // Terminal-only: its rows are unnumbered, so no dashboard question card can offer it (selectionCard needs numbered
+    // options); the parked notice says what accepting means and where to choose (parkedAdvice).
+    { isActive: repository, keys: [], hold: "claude-repo-trust" as const, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
+  ];
+}
+
+/**
+ * M-4094: the git repository root above `dir` when it is not `dir` itself (the folder holding the nearest `.git`, a
+ * directory or a worktree's file, walking up from the real path), else null. Filesystem only: no `git` process.
+ */
+export function claudeEnclosingRepositoryRoot(dir: string): string | null {
+  let at: string;
+  try { at = realpathSync(resolve(dir)); } catch { return null; }
+  const start = at;
+  for (;;) {
+    if (existsSync(join(at, ".git"))) return at === start ? null : at;
+    const up = dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
 const CLAUDE_BYPASS_ENTRIES = [
   { isActive: bypassOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I accept'" },
   { isActive: bypassOnAccept, keys: ["Enter"], what: "confirm 'Yes, I accept'" },
@@ -1164,6 +1590,12 @@ export const CLAUDE_RESUME_STARTUP_BUDGET_MS = 60_000;
 export class ClaudePaneDetectors {
   readonly binaryName = "claude";
   readonly replyCompletionGuard = true;
+  /**
+   * M-4094: this launch's folder is inside a git repository whose root is another folder (preTrust reads it from the
+   * filesystem): its trust dialog is held as repository scope whatever the pane says. False where no launch folder is
+   * known here (a native pane's detectors).
+   */
+  protected launchRepositoryScope = false;
 
   /**
    * Resuming needs the conversation back from the backend before anything
@@ -1376,6 +1808,8 @@ export class ClaudePaneDetectors {
     ];
   }
 
+  // The tables are also read without an instance (`getStartupDialogs.call(null)` in the tests and the native pane's
+  // parity reader): the launch scope is then unknown, read as false (`this?.`), never a throw.
   getStartupDialogs(): StartupDialog[] {
     return [
       // A corrupt claude.json shows a modal whose only options are "1. Exit and
@@ -1413,12 +1847,14 @@ export class ClaudePaneDetectors {
       { pattern: /Choose the text style that looks best with your terminal/, isActive: claudeThemePickerActive, keys: ["Enter"], description: "Claude onboarding theme picker — accept the highlighted theme" },
       { pattern: /Press Enter to continue/, isActive: claudeSecurityNotesActive, keys: ["Enter"], description: "Claude onboarding security notes — continue" },
       { pattern: /Use Claude Code's terminal setup\?/, isActive: claudeTerminalSetupActive, keys: ["Escape"], description: "Claude onboarding terminal-setup offer — skip" },
+      // M-4101: 2.1.334's auto-mode nudge in manual mode (its `❯` passed for ready): "No, keep manual mode".
+      ...CLAUDE_AUTO_MODE_NUDGE_ENTRIES,
       // The Bypass Permissions warning has the same `❯ No, exit` / Yes shape as
       // the trust dialog (cursor on the exiting option). Own entries, ahead of the
       // trust pattern below, so it is named for what it is and a cursor that is
       // not on "No, exit" is never blindly navigated.
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
-      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", CLAUDE_TRUST_ENTRIES, trustUnknown),
+      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this?.launchRepositoryScope === true), trustUnknown),
       // No loose trust/accept fallbacks: a bare /No, exit/ or /I trust/ cannot tell
       // a live dialog from a quote, and sends a key without seeing the cursor — a
       // blind Enter on "No, exit" quits the CLI. Whatever the strict entries above
@@ -1489,6 +1925,21 @@ export class ClaudePaneDetectors {
         remoteCard: claudeSelectionCard,
         description: "Claude connector file-send approval — waiting for a human choice, never auto-approving",
       },
+      // M-4095: an MCP tool's permission card, numbered or not — ahead of the dangerous-command entries, whose two-row
+      // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD; a person
+      // answers on its card (claudeMcpToolCard), keyed in on a verified cursor.
+      {
+        pattern: CLAUDE_MCP_TOOL_PROMPT_PATTERN,
+        isActive: claudeMcpToolPromptActive,
+        requestIdentity: pane => claudeMcpToolPrompt(pane)?.identity ?? null,
+        interactionKind: "permission",
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        remoteCard: claudeMcpToolCard,
+        description: "Claude MCP tool permission — waiting for a person, never auto-answered",
+      },
       // Claude's shell-command safety menu is the one runtime prompt AgEnD is
       // allowed to answer automatically. Keep cursor-known entries ahead of
       // the hold-only guard; unknown shapes are always held for a human.
@@ -1504,6 +1955,10 @@ export class ClaudePaneDetectors {
         verifyAfterKeys: true,
         postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked" },
         autoResolutionKey: "claude-dangerous-command-yes",
+        // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
+        // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
+        // ignored, it is a person's again. The hold-only entry below (unknown cursor, unproven card) is a person's at once.
+        answeredByAgend: true,
       },
       {
         pattern: CLAUDE_DANGEROUS_COMMAND_PROMPT,
@@ -1517,6 +1972,10 @@ export class ClaudePaneDetectors {
         verifyAfterKeys: true,
         postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked" },
         autoResolutionKey: "claude-dangerous-command-no",
+        // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
+        // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
+        // ignored, it is a person's again. The hold-only entry below (unknown cursor, unproven card) is a person's at once.
+        answeredByAgend: true,
       },
       {
         pattern: CLAUDE_DANGEROUS_COMMAND_PROMPT,
@@ -1527,8 +1986,11 @@ export class ClaudePaneDetectors {
         holdOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
-        description: "Claude dangerous-command prompt (unknown cursor) — holding for a human, never auto-selecting",
+        description: "Claude dangerous-command prompt (unknown cursor, or not proven a shell command's card) — holding for a human, never auto-selecting",
         autoResolutionKey: "claude-dangerous-command",
+        // M-4130: a held card offers its own options to a person (the whole command shown, keyed on a verified cursor,
+        // never an Esc), as every other Claude hold does; before, Needs you showed only "Open chat".
+        remoteCard: claudeSelectionCard,
       },
       {
         // #1217: never answered here. A delivery's Enter would pick "Exit and
@@ -1560,8 +2022,17 @@ export class ClaudePaneDetectors {
       // entry is bottom-anchored (see claudeChoiceDialogState): a transcript
       // quoting the screen never receives keys; answered stepwise (see
       // claudeConfirmDialogEntries).
-      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", CLAUDE_TRUST_ENTRIES, trustUnknown),
+      ...claudeConfirmDialogEntries(CLAUDE_TRUST_DIALOG_PATTERN, "Claude workspace trust dialog", claudeTrustEntries(() => this?.launchRepositoryScope === true), trustUnknown),
       ...claudeConfirmDialogEntries(CLAUDE_BYPASS_DIALOG_PATTERN, "Claude Bypass Permissions warning", CLAUDE_BYPASS_ENTRIES, bypassUnknown),
+      // M-4101: the auto-mode nudge can come after the startup scan ended too (same answers); the Auto-mode gateway
+      // screen comes at a tool call. Never answered: every key there changes how actions are approved.
+      ...CLAUDE_AUTO_MODE_NUDGE_ENTRIES,
+      { pattern: CLAUDE_AUTO_MODE_GATEWAY_PATTERN, isActive: claudeAutoModeGatewayActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+        description: "Claude Auto mode can't check actions (gateway) — waiting for a person, never auto-answered" },
+      // M-4111: 2.1.335's classifier-billing notice at a checked tool call. A person answers it from the card's buttons.
+      { pattern: CLAUDE_CLASSIFIER_BILLING_PATTERN, isActive: claudeClassifierBillingActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+        remoteCard: claudeClassifierBillingCard,
+        description: "Claude Auto mode classifier-billing notice — waiting for a person, never auto-answered" },
       { pattern: CLAUDE_CONFIRM_IDENTITY_PATTERN, isActive: claudeUnrecognisedConfirmActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: claudeSelectionCard, description: "Claude trust/Bypass Permissions screen (unrecognised shape) — holding for a human, never auto-selecting" },
       // The sign-in screen can arrive after the startup scan ended too (theme →
       // login on a first run). No key answers it: hold delivery; the daemon's
@@ -1717,6 +2188,11 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       cmd += ` --strict-mcp-config --setting-sources '' --disable-slash-commands --no-chrome --permission-mode dontAsk --tools ${shellQuote(guard.tools.join(","))}`;
       args.push("--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--permission-mode", "dontAsk", "--tools", guard.tools.join(","));
     } else if (config.skipPermissions !== false) { cmd += " --dangerously-skip-permissions"; args.push("--dangerously-skip-permissions"); }
+    // M-4111: an agent that asks before acting starts in manual approvals. Claude Code 2.1.335 starts in Auto mode when no
+    // mode is given (no nudge, no setting), where its classifier decides instead of a person. `default` is the CLI's own
+    // name for manual mode (2.1.333+ also accept `manual`, an alias for it), so older versions take the same flag.
+    // M-4112: a manual-family defaultMode in the person's own Claude settings (acceptEdits, plan) is kept.
+    else { const mode = claudeLaunchPermissionMode(claudeConfigDirFor(profileDir), config.workingDirectory); cmd += ` --permission-mode ${mode}`; args.push("--permission-mode", mode); }
 
     const sessionIdFile = join(this.instanceDir, "session-id");
     // `session-id` belongs to the instance, not the backend. A ClassicBot can
@@ -1949,6 +2425,24 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     };
   }
 
+  /**
+   * M-4087: every launch writes its own `claude-credential-<uuid>.json` launch spec (references only, no credential
+   * value), and only a full stop removed the current one, so each wake or respawn left one behind. Once the new launch's
+   * window is up (the previous CLI is gone: killed by respawn-window -k, or a crashed pane), every other spec in the
+   * instance folder goes, leftovers from earlier daemons included (and a write's `.tmp`); this launch's own spec stays.
+   */
+  launchSpawned(): void {
+    const keep = this.managedLaunch?.path;
+    let names: string[];
+    try { names = readdirSync(this.instanceDir); } catch { return; }
+    for (const name of names) {
+      if (!/^claude-credential-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json(?:\.tmp)?$/.test(name)) continue;
+      const path = join(this.instanceDir, name);
+      if (path === keep) continue;
+      try { unlinkSync(path); } catch { /* gone, or not ours to remove: the next launch tries again */ }
+    }
+  }
+
   cleanup(_config: CliBackendConfig): void {
     // The CLI is gone before cleanup, so its helper reference can no longer be used.
     if (this.managedLaunch) { try { unlinkSync(this.managedLaunch.path); } catch { /* metadata-only orphan */ } this.managedLaunch = undefined; }
@@ -1966,6 +2460,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
    */
   preTrust(workingDirectory: string, config?: CliBackendConfig): void {
     const cwd = workingDirectory?.trim();
+    this.launchRepositoryScope = !!cwd && claudeEnclosingRepositoryRoot(cwd) !== null;
     if (!cwd) return;
     // #1699: trust and onboarding are per config dir — a profile's own `.claude.json`, never the shared one.
     const profileDir = claudeProfileConfigDir(config?.backendOptions);

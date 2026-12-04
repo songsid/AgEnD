@@ -1,0 +1,283 @@
+{
+  "sourceHead": "1c9f59bad8f5839403ff6438db8d8cb44103ae76",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-en: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-zh-TW: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: mounted",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: the failed read says so",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 1: no form — only Try again",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW 2: Try again read the real settings (two windows, the pin, 12 hours)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no sideways scroll",
+      "ok": true
+    },
+    {
+      "name": "nothing was installed: no launch reached",
+      "ok": true
+    },
+    {
+      "name": "nothing was saved: the fleet's settings are as seeded",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "m4032-desk-light-en-1-read-failed.png",
+      "sha256": "db8251a2edf97208527b59050129ef3e0c9f0a000510a0bf86440462332f231f"
+    },
+    {
+      "path": "m4032-desk-light-en-2-recovered.png",
+      "sha256": "417faf7a4ae1d1c0672d011b1836c857be4eb2ff103d62a54d106d525578d9a6"
+    },
+    {
+      "path": "m4032-desk-light-zh-TW-1-read-failed.png",
+      "sha256": "186b0ba7d5d598e37944f147ec692f558fb025dee5b7ceaab1243c2015d5c187"
+    },
+    {
+      "path": "m4032-desk-light-zh-TW-2-recovered.png",
+      "sha256": "3ac0aff09d3630f8ed43cac7d17fe963d0ac6c8c3dfb7f3f3fe0cf1ead062742"
+    },
+    {
+      "path": "m4032-desk-dark-en-1-read-failed.png",
+      "sha256": "bcf0201d2fa9c0f011d487f6e0da54c9ae6f0955dabde9fd0bbcb80bdbb8e880"
+    },
+    {
+      "path": "m4032-desk-dark-en-2-recovered.png",
+      "sha256": "87f09af19209b9b6cbe5bdd201ff07c530c3d3ddb9c3914ce6b4a98b0528a815"
+    },
+    {
+      "path": "m4032-desk-dark-zh-TW-1-read-failed.png",
+      "sha256": "cb11b798c118bcfc354700ff4dbf18dd8960ab9923857bc1a9e8373e69f3d2c6"
+    },
+    {
+      "path": "m4032-desk-dark-zh-TW-2-recovered.png",
+      "sha256": "d69dd844351cedcab70e1920c8047e17dc501c2159406ead647c3cf743bad7de"
+    },
+    {
+      "path": "m4032-phone-light-en-1-read-failed.png",
+      "sha256": "528a6d005ea05dda306ad2ab045cc5e3fd7efa3ab2135182458e70735f36ca9e"
+    },
+    {
+      "path": "m4032-phone-light-en-2-recovered.png",
+      "sha256": "4e203874ff8e89d34611164c9fc3f28c8d8e2f7295be122797bbb056fc4987ca"
+    },
+    {
+      "path": "m4032-phone-light-zh-TW-1-read-failed.png",
+      "sha256": "13656152f30fe4f85c5bdb75e0828ba90c6f792faa8e29ecde05fa69ff3e2577"
+    },
+    {
+      "path": "m4032-phone-light-zh-TW-2-recovered.png",
+      "sha256": "8591bcacba4f51aaa587b8d98ae562d63b05d4af56e9daf9b5116f70cbe4b2ce"
+    },
+    {
+      "path": "m4032-phone-dark-en-1-read-failed.png",
+      "sha256": "f3f11252f56debd0409aff19e0ceb7fb3187e0f4742dde56c06e37a54119e99f"
+    },
+    {
+      "path": "m4032-phone-dark-en-2-recovered.png",
+      "sha256": "ab56b9fef18ca28d00de795afc606b119b8c28f185c56ca7b34a232e6b82e1df"
+    },
+    {
+      "path": "m4032-phone-dark-zh-TW-1-read-failed.png",
+      "sha256": "fabec642dd4fe224ef80144473e2907801c7a2f7ccc8e819d4199b31d4eaec05"
+    },
+    {
+      "path": "m4032-phone-dark-zh-TW-2-recovered.png",
+      "sha256": "9478a157c3439954f36357af347e1f929a1016203d1191a50e7e015d3d858871"
+    }
+  ],
+  "sources": [
+    {
+      "file": "src/ui/shared/update-card-ui.js",
+      "sha256": "1cf47f05fd708b808a983ffd5d51b2ef9f95876181cb480154d49c85171d2b41"
+    },
+    {
+      "file": "scripts/manual/update-settings-read-m4032/web.mts",
+      "sha256": "54cc9a775556c6c77ef469f58af17606d81897da9759cc13ba956471af64bffe"
+    }
+  ],
+  "summary": "50/50"
+}

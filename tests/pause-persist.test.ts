@@ -64,6 +64,8 @@ describe("persisted pause markers", () => {
     const config = { working_directory: join(dataDir, "work") } as any;
     fm.fleetConfig = { defaults: {}, instances: { worker: config } };
     const instanceDir = fm.getInstanceDir("worker");
+    const insert = vi.fn();
+    fm.eventLog = { insert } as unknown as NonNullable<typeof fm.eventLog>;
     writePausedMarker(instanceDir, 2_000);
     const start = vi.spyOn(fm, "startInstance").mockRejectedValueOnce(new Error("boom"));
 
@@ -72,8 +74,10 @@ describe("persisted pause markers", () => {
     expect(start).toHaveBeenCalledWith("worker", config, true, "fleet-topic", false, expect.objectContaining({ name: "worker" }));
     expect(hasPausedMarker(instanceDir)).toBe(true);
 
+    expect(insert).not.toHaveBeenCalledWith("worker", "instance_resumed", expect.anything());
     start.mockResolvedValueOnce(undefined);
     await fm.lifecycle.wake("worker");
+    expect(insert).toHaveBeenCalledWith("worker", "instance_resumed", { reason: "operator", duration_ms: expect.any(Number) });
     expect(hasPausedMarker(instanceDir)).toBe(false);
   });
 

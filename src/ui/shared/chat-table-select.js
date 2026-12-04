@@ -57,9 +57,9 @@ export function rectCells(table, a, b) {
   return out;
 }
 
-/** A cell's text for TSV: its words on one line (a tab or a line break inside becomes a space), ends trimmed. */
+/** A cell's text for TSV: its words on one line (a tab, a line break or a non-breaking space inside becomes a space), ends trimmed. */
 export function cellText(cell) {
-  return String(cell?.textContent ?? "").replace(/[\t\r\n]+/g, " ").replace(/ /g, " ").trim();
+  return String(cell?.textContent ?? "").replace(/[\t\r\n]+/g, " ").replace(/\u00a0/g, " ").trim();
 }
 
 /**

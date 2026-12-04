@@ -57,29 +57,29 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 describe("durable independent Hub-question windows", () => {
-  it("survives restart, closes only the answered question and expires at the exact boundary", () => {
+  it("survives restart, closes only the answered question and expires at the exact boundary", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-contact-")); let now = 10;
     try {
       const file = join(dir, "windows.json"), first = new HubContactWindows(file, () => now);
       expect(first.restricted("worker")).toBe(false);
-      first.begin("worker", "hub-one"); now += 100; first.begin("worker", "hub-two");
+      await first.begin("worker", "hub-one"); now += 100; await first.begin("worker", "hub-two");
       const restored = new HubContactWindows(file, () => now);
-      restored.answered("someone-else", "hub-two"); restored.answered("worker", "hub-one");
+      await restored.answered("someone-else", "hub-two"); await restored.answered("worker", "hub-one");
       expect(restored.restricted("worker")).toBe(true); expect(restored.restricted("peer")).toBe(false);
       now = 110 + HUB_CONTACT_WINDOW_MS - 1; expect(restored.restricted("worker")).toBe(true);
       now++; expect(restored.restricted("worker")).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
-  it("a retry does not renew the deadline; corrupt storage refuses contact and new input", () => {
+  it("a retry does not renew the deadline; corrupt storage refuses contact and new input", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-contact-")); let now = 0;
     try {
       const file = join(dir, "windows.json"), windows = new HubContactWindows(file, () => now);
-      windows.begin("worker", "hub-one"); now = HUB_CONTACT_WINDOW_MS - 1; windows.begin("worker", "hub-one");
+      await windows.begin("worker", "hub-one"); now = HUB_CONTACT_WINDOW_MS - 1; await windows.begin("worker", "hub-one");
       now++; expect(windows.restricted("worker")).toBe(false);
-      windows.begin("worker", "hub-two"); expect(windows.restrictingQuestion("worker")).toBe("hub-two");   // M-3660: the refusal names it
+      await windows.begin("worker", "hub-two"); expect(windows.restrictingQuestion("worker")).toBe("hub-two");   // M-3660: the refusal names it
       expect(windows.restrictingQuestion("worker", (_a, cid) => cid === "hub-two")).toBeNull(); expect(windows.restrictingQuestion("peer")).toBeNull();
       writeFileSync(file, "bad"); const broken = new HubContactWindows(file, () => now);
-      expect(broken.restricted("worker")).toBe(true); expect(() => broken.begin("worker", "hub-two")).toThrow();
+      expect(broken.restricted("worker")).toBe(true); await expect(broken.begin("worker", "hub-two")).rejects.toThrow();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

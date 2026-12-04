@@ -35,6 +35,25 @@ it("offers person and AD group selection inside the current owner grant dialog",
   expect(p.root.textContent).toContain("Find an AD group"); expect(p.root.textContent).toContain("Direct members");
   expect(p.root.textContent).toContain("90 days");
 });
+it("keeps Allow disabled until the selected group has a complete preview and posts its digest", async () => {
+  let available = false;
+  const { p, calls } = await mount(true, true, { "/hub/v1/grants/preview": () => available
+    ? { digest: "f".repeat(64), gained: [{ name: "Alex", id: "alex" }], lost: [] } : { __status: 503 } });
+  const kind = p.root.querySelector("[data-grant-kind]") as any;
+  kind.value = "group"; fire(kind, "change"); await settle(5);
+  const q = p.root.querySelector("input[type=search]") as any;
+  q.value = "En"; fire(q, "input"); await until(() => p.root.querySelector(".hub-group-hits button"));
+  (p.root.querySelector(".hub-group-hits button") as any).click(); await settle(5);
+  const checkbox = p.root.querySelector("[data-grant-nested]") as any;
+  expect(!!checkbox.checked).toBe(false); checkbox.checked = true; fire(checkbox, "change");
+  await until(() => p.root.textContent.includes("Check again")); fire(p.root.querySelector(".hub-grant")!, "submit");
+  expect(calls.some(c => c.path === "/hub/v1/grants")).toBe(false);
+  available = true; (p.root.querySelector(".hub-grant [role=status] button") as any).click();
+  await until(() => p.root.textContent.includes("Gain access (1)"));
+  expect(p.root.textContent).toContain("Alex"); fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.some(c => c.path === "/hub/v1/grants"));
+  expect(calls.find(c => c.path === "/hub/v1/grants").body).toMatchObject({ subject: { includeNested: true }, previewDigest: "f".repeat(64) });
+});
 it("loads the picker's own served stylesheet once, without depending on the shell's cached app.css", async () => {
   const { p } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
   const selector = 'link[data-hub-grant-picker-css="1"]';
@@ -44,6 +63,24 @@ it("loads the picker's own served stylesheet once, without depending on the shel
   kind.value = "group"; fire(kind, "change"); await settle(5);
   const picker = await import("/ui/js/hub-grant-picker.js"); picker.linkHubGrantPickerCss(p.document);
   expect(p.document.querySelectorAll(selector)).toHaveLength(1);
+});
+it("marks the owner by directory identity and allows selecting that exact person", async () => {
+  const owner = { realm: "corp", objectId: id };
+  const { p, calls } = await mount(true, true, {
+    [`/hub/v1/exposures/${id}/grant-subjects/search`]: () => ({ ok: true, people: [
+      { person, login: "alex-other", displayName: "Alex" },
+      { person: owner, login: "alex-owner", displayName: "Alex" },
+    ] }),
+  });
+  const q = p.root.querySelector("input[type=search]") as any;
+  q.value = "Al"; fire(q, "input");
+  await until(() => p.root.querySelector(".hub-group-hits button"));
+  const choices: import("./helpers/mini-dom.js").MiniElement[] = p.root.querySelectorAll(".hub-group-hits button");
+  expect(choices.map(button => button.getAttribute("aria-label"))).toEqual(["Choose Alex", "Choose Alex (you)"]);
+  (choices[1] as any).click(); await settle(5);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.some(call => call.path === "/hub/v1/grants"));
+  expect(calls.find(call => call.path === "/hub/v1/grants").body).toMatchObject({ subject: { kind: "person", person: owner }, login: "alex-owner" });
 });
 it.each(["person", "group"])("posts the selected immutable %s and exact revision once, with the chosen expiry", async kind => {
   const { p, calls } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
@@ -95,4 +132,92 @@ it("offers a live Team subject with the same explicit expiry, only when Teams is
   const days = p.root.querySelector("[data-grant-days]") as any; days.value = "90"; fire(days, "change"); await settle(5); fire(p.root.querySelector("form")!, "submit");
   await until(() => calls.some(c => c.path === "/hub/v1/grants"));
   expect(calls.find(c => c.path === "/hub/v1/grants").body).toEqual({ exposureId: id, exposureRevision: 3, days: 90, subject: { kind: "team", teamId: group } });
+});
+it("M-3975: a pasted list of people is allowed together, each through the existing grant route, by the one Allow button", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "alex", match: "exact", candidates: [{ person, login: "alex", displayName: "Alex Chen" }] },
+      { entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] }
+    : { ok: true, people: [], truncated: false }, "/hub/v1/grants": () => ({ ok: true, grant: {} }) });
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "alex\ndana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  expect(calls.find(c => c.path.endsWith("/grant-subjects/search"))?.body).toEqual({ exposureRevision: 3, kind: "person", entries: ["alex", "dana"] });
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  expect(calls.filter(c => c.path === "/hub/v1/grants")).toHaveLength(0);                       // nothing before Allow
+  expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Alex Chen", "Dana Lee"]);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2);
+  expect(calls.filter(c => c.path === "/hub/v1/grants").map(c => c.body)).toEqual([
+    { exposureId: id, exposureRevision: 3, days: 7, subject: { kind: "person", person }, login: "alex" },
+    { exposureId: id, exposureRevision: 3, days: 7, subject: { kind: "person", person: second }, login: "dana" }]);
+});
+it("M-3975: a pasted person whose grant fails stays in the list with the error; the dialog stays open", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "alex", match: "exact", candidates: [{ person, login: "alex", displayName: "Alex Chen" }] },
+      { entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] }
+    : { ok: true, people: [], truncated: false }, "/hub/v1/grants": (body: any) => body.login === "dana" ? { __status: 409, code: "conflict" } : { ok: true, grant: {} } });
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "alex\ndana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2 && p.root.querySelector(".hub-grant .err"));
+  expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Dana Lee"]);
+  expect(p.root.querySelector(".hub-grant .err")?.textContent).toContain("Not allowed: Dana Lee.");
+});
+it("M-3975 (Prism): pasted chips and a later ordinary search pick are allowed together; none is dropped", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] }
+    : { ok: true, people: [{ person, login: "alex", displayName: "Alex Chen" }], truncated: false }, "/hub/v1/grants": () => ({ ok: true, grant: {} }) });
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "dana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  const q = p.root.querySelector(".hub-grant input[type=search]") as any; q.value = "Al"; fire(q, "input");
+  await until(() => p.root.querySelector(".hub-group-hits button")); (p.root.querySelector(".hub-group-hits button") as any).click(); await settle(5);
+  expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Dana Lee", "Alex Chen"]);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2);
+  expect(calls.filter(c => c.path === "/hub/v1/grants").map(c => c.body.login)).toEqual(["dana", "alex"]);
+});
+it("M-3975 (Prism round 2): pasted people and an AD group selected afterwards are all allowed; none is dropped", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] }
+    : body.kind === "group" ? { ok: true, groups: [{ objectId: group, cn: "Engineering", dn }], truncated: false } : { ok: true, people: [], truncated: false },
+    "/hub/v1/grants": () => ({ ok: true, grant: {} }) });
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "dana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  const s = p.root.querySelector("[data-grant-kind]") as any; s.value = "group"; fire(s, "change"); await settle(5);
+  const q = p.root.querySelector(".hub-grant input[type=search]") as any; q.value = "En"; fire(q, "input");
+  await until(() => p.root.querySelector(".hub-group-hits button")); (p.root.querySelector(".hub-group-hits button") as any).click(); await settle(5);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2);
+  expect(calls.filter(c => c.path === "/hub/v1/grants").map(c => c.body.subject.kind)).toEqual(["person", "group"]);
+  expect(calls.filter(c => c.path === "/hub/v1/grants")[1].body.subject).toEqual({ kind: "group", group: { realm: "corp", objectId: group }, dn });
+});
+it("M-3975 (Prism round 2): pasted people and a team selected afterwards are all allowed", async () => {
+  const second = { realm: "corp", objectId: "dddddddd-1111-4222-8333-444444444444" };
+  const { p, calls } = await mount(true, true, { [`/hub/v1/exposures/${id}/grant-subjects/search`]: (body: any) => body.entries
+    ? { ok: true, resolved: [{ entry: "dana", match: "exact", candidates: [{ person: second, login: "dana", displayName: "Dana Lee" }] }] } : { ok: true, people: [], truncated: false },
+    "/hub/v1/grants": () => ({ ok: true, grant: {} }) }, true);
+  await until(() => p.root.querySelector("[data-grant-picker] .hub-paste-open"));
+  (p.root.querySelector(".hub-paste-open") as any).click(); await settle(5);
+  const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "dana"; fire(box, "input"); await settle(5);
+  (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
+  (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  const kind = p.root.querySelector("[data-grant-kind]") as any; kind.value = "team"; fire(kind, "change"); await until(() => p.root.querySelector("[data-grant-team]"));
+  const select = p.root.querySelector("[data-grant-team]") as any; select.value = group; fire(select, "change"); await settle(5);
+  fire(p.root.querySelector(".hub-grant")!, "submit");
+  await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2);
+  expect(calls.filter(c => c.path === "/hub/v1/grants").map(c => c.body.subject)).toEqual([{ kind: "person", person: second }, { kind: "team", teamId: group }]);
 });

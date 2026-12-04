@@ -132,6 +132,7 @@ export interface HubRevocation {
 }
 
 export type HubMemberFrame =
+  | HubFrame<"sharing-policy.wait", import("./sharing-wait-model.js").HubSharingWait>
   | HubFrame<"question.close", import("./question-close-model.js").HubQuestionClose>
   | HubFrame<"agent.intro", import("./agent-intro-model.js").HubAgentIntro>
   | HubFrame<"agent.pictures", import("./agent-pictures-model.js").HubAgentPictures>
@@ -143,6 +144,7 @@ export type HubMemberFrame =
   | HubFrame<"room.context-input", import("./room-context-model.js").HubRoomContextInput>
   | HubFrame<"room.list", HubRoomListRequest>
   | HubFrame<"room.post", HubRoomPost>
+  | HubFrame<"room.history", import("./room-history-model.js").HubRoomHistory>
   | HubFrame<"room.members", HubRoomMembersRequest>
   | HubFrame<"people.search", HubPeopleSearch>
   | HubFrame<"room.post-answer-ack", HubRoomPostAnswerAck>
@@ -183,6 +185,7 @@ export type HubServerFrame =
   | HubFrame<"room.context-input-result", import("./room-context-model.js").HubRoomContextInputResult>
   | HubFrame<"room.list-result", HubRoomListResult>
   | HubFrame<"room.post-result", HubRoomPostResult>
+  | HubFrame<"room.history-result", import("./room-history-model.js").HubRoomHistoryResult>
   | HubFrame<"room.members-result", HubRoomMembersResult>
   | HubFrame<"people.search-result", HubPeopleSearchResult>
   | HubFrame<"room.post-answer", HubRoomPostAnswer>
@@ -260,7 +263,7 @@ export type HubExposure=HubFleetExposure|HubPersonalExposure;
 export interface HubGrant {
   id: GrantId; revision: Epoch; owner: PersonKey; exposureId: ExposureId;
   exposureRevision: Epoch; approvedBy: PersonKey; approvedAt: Millis;
-  subject: { kind: "person"; person: PersonKey } | { kind: "group"; group: PersonKey } | { kind: "team"; teamId: string };
+  subject: { kind: "person"; person: PersonKey } | { kind: "group"; group: PersonKey; includeNested?: boolean } | { kind: "team"; teamId: string };
   /** Presentation only; the immutable subject key, never this label, determines access. */
   subjectLabel?: string;
   permissions: readonly ("ask" | "read-own-room")[];

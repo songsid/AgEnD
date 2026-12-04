@@ -1,3 +1,5 @@
+import { ownerQuestionFinalText, type OwnerQuestionGate } from "./owner-question-decision.js";
+import { SHARING_POLICY_WAIT_MS } from "./sharing-policy.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import { RoomReactionAcks } from "./room-reaction-acks.js";
 import {requestHubQuestionMatches} from "../../request-hub-output.js";
@@ -61,6 +63,10 @@ export interface RoomAskLink {
   contextInput?(value: HubRoomContextInput): Promise<HubRoomContextInputResult>;
 }
 export interface RoomAskOptions {
+  ownerGate?: OwnerQuestionGate;
+  sharingPolicyMissing?(exposureId: string): boolean;
+  policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt?: number): void;
+  endPolicyWait?(messageId: string): void;
   hubId?:string;
   db: Database.Database;
   /** Optional separately encrypted provenance; never changes the strict legacy row. */
@@ -103,7 +109,7 @@ const askSchema = z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uu
   contextState: roomContextStateSchema.optional(),
   brief:roomBriefSchema.optional(),
 });
-const savedSchema = z.strictObject({ ask: askSchema,
+const savedSchema = z.strictObject({ ask: askSchema, admittedAt: epoch.optional(),
   local: z.strictObject({ agent: z.string().min(1), consentId: z.string().min(1), revision: epoch, token: z.string().min(1) }),
   cid: z.string().regex(/^hub-room-[a-f0-9-]{36}$/),
   inputAt:epoch.optional(),owed:z.strictObject({lastTurn:z.string().max(256),phase:z.union([z.literal(1),z.literal(2)]),reminderInput:z.literal(true).optional(),markerId:uuid.optional(),markerAcked:z.literal(true).optional()}).optional(),
@@ -276,6 +282,15 @@ export class HubRoomAskAdapter {
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
+      if (old.state === "queued" && saved.admittedAt !== undefined && (this.options.now ?? Date.now)() >= saved.admittedAt + SHARING_POLICY_WAIT_MS) {
+        this.expirePolicyWait(ask.messageId);
+        return "duplicate";
+      }
+      if (old.state === "queued" && this.options.sharingPolicyMissing?.(ask.exposureId)) {
+        this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId, saved.admittedAt);
+        return "duplicate";
+      }
+      this.options.endPolicyWait?.(ask.messageId);
       this.admitted.set(ask.messageId, source);
       if (old.state === "queued") this.kick(ask.messageId);
       return "duplicate";
@@ -287,12 +302,32 @@ export class HubRoomAskAdapter {
     if (ask.contextState && (!generation || ask.contextState.generation!==generation || !source.contextState || !source.contextInput)) throw new HubProtocolError("stale");
     const pending = this.options.db.prepare("SELECT count(*) AS n FROM hub_room_asks WHERE state NOT IN ('acked','held')").get() as { n: number };
     if (pending.n >= 4096) throw new HubProtocolError("backpressure");
-    const saved:Saved={ ask, local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
+    const saved:Saved={ ask, admittedAt: (this.options.now ?? Date.now)(), local: { agent: local.agent, consentId: local.consentId, revision: local.revision, token: local.token }, cid: `hub-room-${randomUUID()}`, ...(generation ? {generation} : {}) };
     if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,false);
-    this.save(ask.messageId,"queued",saved);
+    const waiting = this.options.sharingPolicyMissing?.(ask.exposureId);
+    this.options.db.transaction(() => {
+      this.save(ask.messageId, "queued", saved);
+      if (waiting) this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId, saved.admittedAt);
+    }).immediate();
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
+    if (waiting) return "accepted";
     this.admitted.set(ask.messageId, source); this.kick(ask.messageId);
     return "accepted";
+  }
+  expirePolicyWait(messageId: string): void {
+    const row = this.row(messageId);
+    if (!row || row.state !== "queued") return;
+    const saved = this.read(row);
+    if (saved.admittedAt === undefined || (this.options.now ?? Date.now)() < saved.admittedAt + SHARING_POLICY_WAIT_MS) return;
+    this.options.db.transaction(() => {
+      this.save(messageId, "held", saved);
+      this.options.endPolicyWait?.(messageId);
+    }).immediate();
+  }
+  policyDeadline(messageId: string): number | null {
+    const row = this.row(messageId);
+    const at = row && this.read(row).admittedAt;
+    return at == null ? null : at + SHARING_POLICY_WAIT_MS;
   }
   private kick(id: string): void {
     if (this.running.has(id)) return;
@@ -305,6 +340,13 @@ export class HubRoomAskAdapter {
     if (!row || row.state !== "queued" || !source || !this.usable(source) || this.options.updateHeld?.()) return;
     const saved = this.read(row);
     if (!this.current(saved)||!this.provenanceReady(saved)) return;
+    const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, deadline: this.policyDeadline(id) });
+    if (gate?.outcome === "waiting") return;
+    if (gate && gate.outcome !== "allow") {
+      this.save(id, "input", saved);
+      await this.report({ caller: saved.local.agent, correlationId: saved.cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.current(saved) && this.usable(source) });
+      return;
+    }
     this.save(id, "dispatching", saved);
     const current = () => this.usable(source) && this.admitted.get(id) === source && this.current(saved) && this.provenanceReady(saved);
     try {
@@ -325,11 +367,12 @@ export class HubRoomAskAdapter {
       let acceptedHubRequest:HubRequestSnapshotV1|undefined;
       if(verifiedHubAsker)try{const accepted=this.accepted(saved);acceptedHubRequest=freezeHubRequestSnapshot({version:1,kind:"room",messageId:id,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,
         actor:{...verifiedHubAsker,platform:"hub"},destination:accepted.destination,questionSha256:accepted.journalDigest});}catch{/* no schema-compatible accepted capture */}
-      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false,
+      const delivered = await this.options.deliver({ agent: saved.local.agent, correlationId: saved.cid, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: saved.ask.exposureId, consentId: saved.local.consentId }, contactLimit: this.options.localExposure(saved.ask.exposureId)?.contactLimit !== false, replyQuestionBeginning:saved.ask.text.slice(0,320),
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
         text: formatRoomAskPrompt(saved.ask, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function", reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines }), stillCurrent: current,
+        inputCurrent:()=>{if(this.closed)return false;const latest=this.row(id);return !!latest&&["input","delivered"].includes(latest.state)&&this.read(latest).cid===saved.cid&&this.usable(source)&&this.current(saved)&&this.provenanceReady(saved);},
         beforeInput: async () => {
           if (!current() || this.row(id)?.state !== "dispatching" || this.options.updateHeld?.()) return false;
           // Durable first-input intent BEFORE handing bytes to the ordinary Fleet delivery path.
@@ -349,6 +392,16 @@ export class HubRoomAskAdapter {
       else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
     } finally { this.admitted.delete(id); }
   }
+  ownerQuestionDetails(id: string) {
+    const row = this.row(id);
+    if (!row || row.state !== "queued") return null;
+    const saved = this.read(row);
+    if (!this.current(saved) || !this.provenanceReady(saved)) return null;
+    const asker = this.verifiedAsker(id, this.accepted(saved).destination);
+    return { agent: saved.local.agent, exposureId: saved.ask.exposureId, consentId: saved.local.consentId,
+      asker: asker?.displayName ?? asker?.id ?? saved.ask.asker.name, text: saved.ask.text };
+  }
+  wakeOwnerQuestion(id: string): void { if (this.admitted.has(id)) this.kick(id); }
   async settled(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()]); }
   private ensureContext(link: RoomAskLink, exposureId: string, agent: string, generation: string): Promise<boolean> {
     if (!this.usable(link) || !link.features?.has(HUB_ROOM_CONTEXT_CAPABILITY) || !link.contextState || this.options.generation?.(agent)!==generation) return Promise.resolve(false);
@@ -450,6 +503,13 @@ export class HubRoomAskAdapter {
     }
     await this.flush();
   }
+  async replyGuardEnded(agent:string,cid:string|null):Promise<void>{
+    for(const {row,saved}of this.obligations(agent)){
+      if(cid!==null&&saved.cid!==cid||saved.owed?.phase===2)continue;
+      this.save(row.message_id,row.state,{...saved,owed:{...saved.owed,lastTurn:`reply-guard:${saved.cid}`,phase:2,markerId:saved.owed?.markerId??randomUUID()}});
+    }
+    await this.flush();
+  }
   private readonly reacting=new Set<string>();
   private readonly owedFlights=new Set<string>();
   private async flushOwed(link:RoomAskLink):Promise<void>{
@@ -513,7 +573,7 @@ export class HubRoomAskAdapter {
         if (acknowledge) {
           if(!result?.acknowledged)return {ok:false,message:"Not confirmed: the Hub has not acknowledged this room ask. Answer with report_result if it needs a conclusion."};
           this.reactionAcks.record(saved.ask.messageId,this.accepted(saved).journalDigest,emoji,this.options.now?.()??Date.now());
-          return {ok:true,message:"Acknowledged in the Hub room."};
+          return {ok:true,message:"Acknowledged in the Hub room.",confirmed:{messageId:saved.ask.messageId,correlationId:saved.cid}};
         }
         return {ok:true,message:"Reacted in the Hub room."};
       }, () => ({ ok: false, message: "Not confirmed: the Hub link dropped. Check the room before trying again." })).finally(() => { if (acknowledge) this.reacting.delete(saved.ask.messageId); });
@@ -571,8 +631,7 @@ export class HubRoomAskAdapter {
   private finish(row: Row, saved: Saved, outputCurrent:()=>boolean=()=>true): Promise<HubReportOutcome> {
     const link = this.link;
     const sent = row.state !== "acked" && this.usable(link) ? this.send(saved, link, outputCurrent) : Promise.resolve();
-    return sent.then(() => ({ ok: true, message: !this.closed && this.row(row.message_id)?.state === "acked"
-      ? "Delivered to the Hub room." : "Saved for the Hub room; waiting for acknowledgement." }));
+    return sent.then(() => {const confirmed=!this.closed&&this.row(row.message_id)?.state==="acked";return {ok:true,message:confirmed?"Delivered to the Hub room.":"Saved for the Hub room; waiting for acknowledgement.",...(confirmed?{confirmed:{messageId:row.message_id,correlationId:saved.cid}}:{})};});
   }
   acknowledge(ack: RoomAnswerAck, source: RoomAskLink): boolean {
     if (!this.usable(source)) return false;

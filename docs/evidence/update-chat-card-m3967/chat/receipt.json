@@ -1,0 +1,79 @@
+{
+  "sourceHead": "01e53da5757ee324523ffc29800b36563850203f",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "en: General's card has the four buttons",
+      "ok": true
+    },
+    {
+      "name": "en: /update posts the card where it was typed",
+      "ok": true
+    },
+    {
+      "name": "en: General's card says it was posted again",
+      "ok": true
+    },
+    {
+      "name": "en: a non-admin is told privately; nothing changes",
+      "ok": true
+    },
+    {
+      "name": "en: the question names who works",
+      "ok": true
+    },
+    {
+      "name": "en: Cancel: nothing starts; the card comes back where it was",
+      "ok": true
+    },
+    {
+      "name": "en: the wait's card names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "en: Update now starts the card's update (once), answered by the admin",
+      "ok": true
+    },
+    {
+      "name": "en: Discord's reply carries the card's buttons in one row",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: General's card has the four buttons",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: /update posts the card where it was typed",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: General's card says it was posted again",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: a non-admin is told privately; nothing changes",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: the question names who works",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: Cancel: nothing starts; the card comes back where it was",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: the wait's card names who it waits for, with Update now / Cancel",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: Update now starts the card's update (once), answered by the admin",
+      "ok": true
+    },
+    {
+      "name": "zh-TW: Discord's reply carries the card's buttons in one row",
+      "ok": true
+    }
+  ],
+  "summary": "18/18"
+}

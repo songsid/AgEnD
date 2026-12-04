@@ -1,0 +1,963 @@
+{
+  "baseline": "5c28af0ca302af51f734c852a01b0cd821946ece",
+  "method": "Sequential variants, n5 per 1/3-tab case; full mounted Hub with synthetic directory/member transport and local20s producer plus one supported final answer. Diagnostic profile/counters and memory-only soak excluded from primary timing. Gross process CPU includes background work.",
+  "gate": {
+    "1": {
+      "grossCpuMeanReductionPercent": 32.64967084537512,
+      "conservativeObservedRangeSeparationPercent": 17.876346945123,
+      "mainCpuMeanReductionPercent": 33.21709878244269,
+      "wallMeanReductionPercent": 12.0884307124562,
+      "passes": true
+    },
+    "3": {
+      "grossCpuMeanReductionPercent": 35.94396183883114,
+      "conservativeObservedRangeSeparationPercent": 15.061814283001073,
+      "mainCpuMeanReductionPercent": 36.36734796253652,
+      "wallMeanReductionPercent": 14.378625257127908,
+      "passes": true
+    }
+  },
+  "primaryRounds": {
+    "base": [
+      {
+        "tabs": 1,
+        "round": 0,
+        "processCpuMs": 6846.771,
+        "mainCpuMs": 6647.647999999999,
+        "wallMs": 32605.017859,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 1,
+        "processCpuMs": 6231.514,
+        "mainCpuMs": 6057.712000000001,
+        "wallMs": 29941.956716999994,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 2,
+        "processCpuMs": 5218.197,
+        "mainCpuMs": 5056.421999999999,
+        "wallMs": 29956.604558999985,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 3,
+        "processCpuMs": 5889.893,
+        "mainCpuMs": 5782.614999999998,
+        "wallMs": 30082.674949000007,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 4,
+        "processCpuMs": 5644.134,
+        "mainCpuMs": 5504.338000000003,
+        "wallMs": 30020.00943199999,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 0,
+        "processCpuMs": 15088.61,
+        "mainCpuMs": 14779.991000000002,
+        "wallMs": 44187.40736100002,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 1,
+        "processCpuMs": 13171.71,
+        "mainCpuMs": 12920.108,
+        "wallMs": 39825.70390100003,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 2,
+        "processCpuMs": 13543.259,
+        "mainCpuMs": 13220.236000000004,
+        "wallMs": 39869.16353099997,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 3,
+        "processCpuMs": 11873.065,
+        "mainCpuMs": 11622.869000000006,
+        "wallMs": 35078.31011900003,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 4,
+        "processCpuMs": 16197.526,
+        "mainCpuMs": 15832.131000000008,
+        "wallMs": 40017.59930499998,
+        "finalExact": true
+      }
+    ],
+    "candidate": [
+      {
+        "tabs": 1,
+        "round": 0,
+        "processCpuMs": 4273.424,
+        "mainCpuMs": 4132.406999999999,
+        "wallMs": 29091.127702000005,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 1,
+        "processCpuMs": 3949.136,
+        "mainCpuMs": 3783.241,
+        "wallMs": 25048.640759999995,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 2,
+        "processCpuMs": 3784.341,
+        "mainCpuMs": 3669.9590000000007,
+        "wallMs": 24918.059746999992,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 3,
+        "processCpuMs": 3798.671,
+        "mainCpuMs": 3678.6399999999994,
+        "wallMs": 25027.604817999993,
+        "finalExact": true
+      },
+      {
+        "tabs": 1,
+        "round": 4,
+        "processCpuMs": 4285.374,
+        "mainCpuMs": 4135.341,
+        "wallMs": 30073.128061000025,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 0,
+        "processCpuMs": 10025.383,
+        "mainCpuMs": 9798.249,
+        "wallMs": 35055.241983000014,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 1,
+        "processCpuMs": 7147.677,
+        "mainCpuMs": 6930.346999999994,
+        "wallMs": 29791.46047999998,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 2,
+        "processCpuMs": 8943.228,
+        "mainCpuMs": 8647.784999999996,
+        "wallMs": 35133.880469999975,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 3,
+        "processCpuMs": 8557.571,
+        "mainCpuMs": 8333.216,
+        "wallMs": 35071.28455099999,
+        "finalExact": true
+      },
+      {
+        "tabs": 3,
+        "round": 4,
+        "processCpuMs": 10084.766,
+        "mainCpuMs": 9799.442000000003,
+        "wallMs": 35315.98928099999,
+        "finalExact": true
+      }
+    ]
+  },
+  "cases": {
+    "base": {
+      "1": {
+        "processCpuMs": {
+          "n": 5,
+          "mean": 5966.1018,
+          "p50": 5889.893,
+          "p95": 6846.771,
+          "min": 5218.197,
+          "max": 6846.771,
+          "stdev": 615.3971301189988
+        },
+        "mainCpuMs": {
+          "n": 5,
+          "mean": 5809.747,
+          "p50": 5782.614999999998,
+          "p95": 6647.647999999999,
+          "min": 5056.421999999999,
+          "max": 6647.647999999999,
+          "stdev": 596.8823345844638
+        },
+        "wallMs": {
+          "n": 5,
+          "mean": 30521.252703199996,
+          "p50": 30020.00943199999,
+          "p95": 32605.017859,
+          "min": 29941.956716999994,
+          "max": 32605.017859,
+          "stdev": 1166.1993669935418
+        },
+        "phaseDurationMs": {
+          "audit": {
+            "n": 40,
+            "mean": 0.4374,
+            "p50": 0.302,
+            "p95": 0.982,
+            "min": 0.191,
+            "max": 2.328,
+            "stdev": 0.372605228640523
+          },
+          "authorize.asker-directory": {
+            "n": 25,
+            "mean": 8.55868,
+            "p50": 3.771,
+            "p95": 27.883,
+            "min": 2.41,
+            "max": 32.749,
+            "stdev": 9.293121733841648
+          },
+          "authorize.owner-directory": {
+            "n": 25,
+            "mean": 4.09224,
+            "p50": 3.984,
+            "p95": 6.023,
+            "min": 1.876,
+            "max": 11.167,
+            "stdev": 1.8508465018291855
+          },
+          "authorize.grant": {
+            "n": 25,
+            "mean": 307.00664,
+            "p50": 262.031,
+            "p95": 614.501,
+            "min": 162.091,
+            "max": 845.82,
+            "stdev": 158.3371567333665
+          },
+          "authorize.resolve": {
+            "n": 25,
+            "mean": 352.4318,
+            "p50": 300.497,
+            "p95": 675.971,
+            "min": 223.052,
+            "max": 923.652,
+            "stdev": 164.00166224665733
+          },
+          "relay.sign": {
+            "n": 5,
+            "mean": 4.699999999999999,
+            "p50": 0.354,
+            "p95": 22.208,
+            "min": 0.284,
+            "max": 22.208,
+            "stdev": 9.787346703780345
+          },
+          "submit": {
+            "n": 5,
+            "mean": 1178.5742,
+            "p50": 1007.436,
+            "p95": 1875.688,
+            "min": 938.548,
+            "max": 1875.688,
+            "stdev": 395.9759281916011
+          },
+          "relay": {
+            "n": 5,
+            "mean": 732.2292,
+            "p50": 620.102,
+            "p95": 1082.71,
+            "min": 582.327,
+            "max": 1082.71,
+            "stdev": 208.73463399661304
+          },
+          "sse.project": {
+            "n": 50,
+            "mean": 501.28112,
+            "p50": 392.202,
+            "p95": 876.008,
+            "min": 219.315,
+            "max": 1259.25,
+            "stdev": 235.15147805144926
+          },
+          "authorize.admit": {
+            "n": 5,
+            "mean": 374.6846,
+            "p50": 393.222,
+            "p95": 427.983,
+            "min": 295.094,
+            "max": 427.983,
+            "stdev": 52.77020278812656
+          },
+          "authorize.begin": {
+            "n": 5,
+            "mean": 346.614,
+            "p50": 364.947,
+            "p95": 388.627,
+            "min": 290.4,
+            "max": 388.627,
+            "stdev": 46.01473017958489
+          },
+          "agent.state": {
+            "n": 10,
+            "mean": 8.9262,
+            "p50": 8.604,
+            "p95": 14.779,
+            "min": 5.201,
+            "max": 14.779,
+            "stdev": 2.692694676754537
+          },
+          "receipt": {
+            "n": 10,
+            "mean": 18.1979,
+            "p50": 5.239,
+            "p95": 86.968,
+            "min": 3.649,
+            "max": 86.968,
+            "stdev": 28.023784118534426
+          },
+          "authorize.release-answer": {
+            "n": 5,
+            "mean": 367.7504,
+            "p50": 388.286,
+            "p95": 435.839,
+            "min": 285.851,
+            "max": 435.839,
+            "stdev": 56.91790310877589
+          },
+          "answer": {
+            "n": 5,
+            "mean": 352.956,
+            "p50": 339.706,
+            "p95": 426.68,
+            "min": 287.377,
+            "max": 426.68,
+            "stdev": 60.47404699951871
+          }
+        }
+      },
+      "3": {
+        "processCpuMs": {
+          "n": 5,
+          "mean": 13974.834,
+          "p50": 13543.259,
+          "p95": 16197.526,
+          "min": 11873.065,
+          "max": 16197.526,
+          "stdev": 1690.3812272977063
+        },
+        "mainCpuMs": {
+          "n": 5,
+          "mean": 13675.067000000005,
+          "p50": 13220.236000000004,
+          "p95": 15832.131000000008,
+          "min": 11622.869000000006,
+          "max": 15832.131000000008,
+          "stdev": 1647.8875194713694
+        },
+        "wallMs": {
+          "n": 5,
+          "mean": 39795.6368434,
+          "p50": 39869.16353099997,
+          "p95": 44187.40736100002,
+          "min": 35078.31011900003,
+          "max": 44187.40736100002,
+          "stdev": 3224.76345024331
+        },
+        "phaseDurationMs": {
+          "audit": {
+            "n": 40,
+            "mean": 0.36665,
+            "p50": 0.317,
+            "p95": 0.593,
+            "min": 0.188,
+            "max": 0.725,
+            "stdev": 0.1297732835687112
+          },
+          "authorize.asker-directory": {
+            "n": 25,
+            "mean": 8.15148,
+            "p50": 5.981,
+            "p95": 27.447,
+            "min": 2.972,
+            "max": 28.785,
+            "stdev": 6.820094519872874
+          },
+          "authorize.owner-directory": {
+            "n": 25,
+            "mean": 4.83116,
+            "p50": 4.311,
+            "p95": 8.837,
+            "min": 2.755,
+            "max": 13.412,
+            "stdev": 2.416471733747366
+          },
+          "authorize.grant": {
+            "n": 25,
+            "mean": 353.69212,
+            "p50": 269.592,
+            "p95": 964.744,
+            "min": 186.161,
+            "max": 1113.536,
+            "stdev": 233.4817891027264
+          },
+          "authorize.resolve": {
+            "n": 25,
+            "mean": 400.3488,
+            "p50": 309.41,
+            "p95": 1068.057,
+            "min": 213.969,
+            "max": 1181.211,
+            "stdev": 246.16943424583945
+          },
+          "relay.sign": {
+            "n": 5,
+            "mean": 0.4398,
+            "p50": 0.397,
+            "p95": 0.661,
+            "min": 0.325,
+            "max": 0.661,
+            "stdev": 0.13569340440861524
+          },
+          "submit": {
+            "n": 5,
+            "mean": 1410.9652,
+            "p50": 1203.663,
+            "p95": 2042.526,
+            "min": 888.928,
+            "max": 2042.526,
+            "stdev": 464.42050984393444
+          },
+          "relay": {
+            "n": 5,
+            "mean": 995.7602,
+            "p50": 803.988,
+            "p95": 1618.411,
+            "min": 589.821,
+            "max": 1618.411,
+            "stdev": 421.71477186802457
+          },
+          "sse.project": {
+            "n": 150,
+            "mean": 1558.1928533333332,
+            "p50": 1519.22,
+            "p95": 2679.203,
+            "min": 719.617,
+            "max": 2958.777,
+            "stdev": 706.0695209860583
+          },
+          "authorize.admit": {
+            "n": 5,
+            "mean": 366.0494,
+            "p50": 375.506,
+            "p95": 386.863,
+            "min": 318.569,
+            "max": 386.863,
+            "stdev": 27.876435466178226
+          },
+          "authorize.begin": {
+            "n": 5,
+            "mean": 386.9192,
+            "p50": 393.426,
+            "p95": 445.499,
+            "min": 283.159,
+            "max": 445.499,
+            "stdev": 64.55088544086752
+          },
+          "agent.state": {
+            "n": 10,
+            "mean": 7.3693,
+            "p50": 5.687,
+            "p95": 12.629,
+            "min": 5.361,
+            "max": 12.629,
+            "stdev": 2.708534292031598
+          },
+          "receipt": {
+            "n": 10,
+            "mean": 24.2241,
+            "p50": 8.103,
+            "p95": 128.353,
+            "min": 4.818,
+            "max": 128.353,
+            "stdev": 38.48525363896613
+          },
+          "authorize.release-answer": {
+            "n": 5,
+            "mean": 395.7606,
+            "p50": 403.881,
+            "p95": 423.127,
+            "min": 354.758,
+            "max": 423.127,
+            "stdev": 28.78388593119422
+          },
+          "answer": {
+            "n": 5,
+            "mean": 373.5882,
+            "p50": 406.724,
+            "p95": 421.655,
+            "min": 306.966,
+            "max": 421.655,
+            "stdev": 56.85208951041289
+          }
+        }
+      }
+    },
+    "candidate": {
+      "1": {
+        "processCpuMs": {
+          "n": 5,
+          "mean": 4018.1892,
+          "p50": 3949.136,
+          "p95": 4285.374,
+          "min": 3784.341,
+          "max": 4285.374,
+          "stdev": 247.0698715377899
+        },
+        "mainCpuMs": {
+          "n": 5,
+          "mean": 3879.9175999999998,
+          "p50": 3783.241,
+          "p95": 4135.341,
+          "min": 3669.9590000000007,
+          "max": 4135.341,
+          "stdev": 236.07925647078764
+        },
+        "wallMs": {
+          "n": 5,
+          "mean": 26831.7122176,
+          "p50": 25048.640759999995,
+          "p95": 30073.128061000025,
+          "min": 24918.059746999992,
+          "max": 30073.128061000025,
+          "stdev": 2535.150296896815
+        },
+        "phaseDurationMs": {
+          "audit": {
+            "n": 40,
+            "mean": 0.37785,
+            "p50": 0.313,
+            "p95": 0.704,
+            "min": 0.206,
+            "max": 0.794,
+            "stdev": 0.15804114199822325
+          },
+          "authorize.asker-directory": {
+            "n": 25,
+            "mean": 6.00964,
+            "p50": 3.222,
+            "p95": 22.653,
+            "min": 2.463,
+            "max": 30.698,
+            "stdev": 6.743297949816544
+          },
+          "authorize.owner-directory": {
+            "n": 25,
+            "mean": 4.4272,
+            "p50": 3.043,
+            "p95": 6.288,
+            "min": 1.776,
+            "max": 33.893,
+            "stdev": 6.207172846795874
+          },
+          "authorize.grant": {
+            "n": 25,
+            "mean": 197.4954,
+            "p50": 162.433,
+            "p95": 351.016,
+            "min": 123.347,
+            "max": 371.929,
+            "stdev": 80.94703987690552
+          },
+          "authorize.resolve": {
+            "n": 25,
+            "mean": 231.36892,
+            "p50": 197.667,
+            "p95": 379.222,
+            "min": 153.248,
+            "max": 417.749,
+            "stdev": 80.69525672549369
+          },
+          "relay.sign": {
+            "n": 5,
+            "mean": 0.8099999999999999,
+            "p50": 0.384,
+            "p95": 2.525,
+            "min": 0.359,
+            "max": 2.525,
+            "stdev": 0.9589306544271071
+          },
+          "submit": {
+            "n": 5,
+            "mean": 675.4756,
+            "p50": 681.22,
+            "p95": 717.798,
+            "min": 614.527,
+            "max": 717.798,
+            "stdev": 37.79272238540112
+          },
+          "relay": {
+            "n": 5,
+            "mean": 442.0704,
+            "p50": 431.443,
+            "p95": 492.868,
+            "min": 412.452,
+            "max": 492.868,
+            "stdev": 30.601005576614636
+          },
+          "sse.project": {
+            "n": 50,
+            "mean": 328.32686,
+            "p50": 275.605,
+            "p95": 514.599,
+            "min": 147.174,
+            "max": 579.728,
+            "stdev": 134.08902747436426
+          },
+          "authorize.admit": {
+            "n": 5,
+            "mean": 257.85720000000003,
+            "p50": 246.58,
+            "p95": 332.82,
+            "min": 214.699,
+            "max": 332.82,
+            "stdev": 45.803134911269986
+          },
+          "authorize.begin": {
+            "n": 5,
+            "mean": 260.1884,
+            "p50": 245.827,
+            "p95": 352.382,
+            "min": 212.067,
+            "max": 352.382,
+            "stdev": 53.58306562991707
+          },
+          "agent.state": {
+            "n": 10,
+            "mean": 4.4363,
+            "p50": 3.86,
+            "p95": 6.146,
+            "min": 3.251,
+            "max": 6.146,
+            "stdev": 1.0127503860500102
+          },
+          "receipt": {
+            "n": 10,
+            "mean": 10.5845,
+            "p50": 6.03,
+            "p95": 30.785,
+            "min": 3.639,
+            "max": 30.785,
+            "stdev": 9.896518144725896
+          },
+          "authorize.release-answer": {
+            "n": 5,
+            "mean": 224.0336,
+            "p50": 218.588,
+            "p95": 265.232,
+            "min": 196.205,
+            "max": 265.232,
+            "stdev": 25.82734305537448
+          },
+          "answer": {
+            "n": 5,
+            "mean": 226.88,
+            "p50": 226.686,
+            "p95": 249.126,
+            "min": 211.89,
+            "max": 249.126,
+            "stdev": 15.523913214779325
+          }
+        }
+      },
+      "3": {
+        "processCpuMs": {
+          "n": 5,
+          "mean": 8951.725,
+          "p50": 8943.228,
+          "p95": 10084.766,
+          "min": 7147.677,
+          "max": 10084.766,
+          "stdev": 1208.9812001923356
+        },
+        "mainCpuMs": {
+          "n": 5,
+          "mean": 8701.807799999999,
+          "p50": 8647.784999999996,
+          "p95": 9799.442000000003,
+          "min": 6930.346999999994,
+          "max": 9799.442000000003,
+          "stdev": 1192.0398363677728
+        },
+        "wallMs": {
+          "n": 5,
+          "mean": 34073.57135299999,
+          "p50": 35071.28455099999,
+          "p95": 35315.98928099999,
+          "min": 29791.46047999998,
+          "max": 35315.98928099999,
+          "stdev": 2396.00918776108
+        },
+        "phaseDurationMs": {
+          "audit": {
+            "n": 40,
+            "mean": 0.387775,
+            "p50": 0.393,
+            "p95": 0.531,
+            "min": 0.207,
+            "max": 1.075,
+            "stdev": 0.15292389384165023
+          },
+          "authorize.asker-directory": {
+            "n": 25,
+            "mean": 5.93028,
+            "p50": 3.622,
+            "p95": 13.238,
+            "min": 2.508,
+            "max": 33.61,
+            "stdev": 6.300350621989224
+          },
+          "authorize.owner-directory": {
+            "n": 25,
+            "mean": 4.36548,
+            "p50": 3.479,
+            "p95": 5.634,
+            "min": 1.992,
+            "max": 26.048,
+            "stdev": 4.587174539953761
+          },
+          "authorize.grant": {
+            "n": 25,
+            "mean": 227.07184,
+            "p50": 207.581,
+            "p95": 440.909,
+            "min": 110.955,
+            "max": 457.764,
+            "stdev": 104.37732649530102
+          },
+          "authorize.resolve": {
+            "n": 25,
+            "mean": 266.35088,
+            "p50": 231.524,
+            "p95": 473.886,
+            "min": 136.549,
+            "max": 588.768,
+            "stdev": 119.42299708610008
+          },
+          "relay.sign": {
+            "n": 5,
+            "mean": 0.5054,
+            "p50": 0.413,
+            "p95": 0.871,
+            "min": 0.343,
+            "max": 0.871,
+            "stdev": 0.21806031275773222
+          },
+          "submit": {
+            "n": 5,
+            "mean": 680.2392,
+            "p50": 705.336,
+            "p95": 735.317,
+            "min": 553.4,
+            "max": 735.317,
+            "stdev": 74.235906721074
+          },
+          "relay": {
+            "n": 5,
+            "mean": 473.4536,
+            "p50": 494.271,
+            "p95": 532.565,
+            "min": 345.681,
+            "max": 532.565,
+            "stdev": 75.75099472482195
+          },
+          "sse.project": {
+            "n": 150,
+            "mean": 961.7664866666667,
+            "p50": 903.521,
+            "p95": 1799.792,
+            "min": 400.874,
+            "max": 2198.191,
+            "stdev": 440.01017972307113
+          },
+          "authorize.admit": {
+            "n": 5,
+            "mean": 295.7632,
+            "p50": 320.271,
+            "p95": 377.075,
+            "min": 200.523,
+            "max": 377.075,
+            "stdev": 69.99089500213582
+          },
+          "authorize.begin": {
+            "n": 5,
+            "mean": 354.4746,
+            "p50": 205.957,
+            "p95": 749.857,
+            "min": 196.453,
+            "max": 749.857,
+            "stdev": 239.6313672222399
+          },
+          "agent.state": {
+            "n": 10,
+            "mean": 4.486800000000001,
+            "p50": 3.861,
+            "p95": 6.993,
+            "min": 3.134,
+            "max": 6.993,
+            "stdev": 1.3589655215968097
+          },
+          "receipt": {
+            "n": 10,
+            "mean": 11.081,
+            "p50": 8.357,
+            "p95": 41.422,
+            "min": 3.579,
+            "max": 41.422,
+            "stdev": 11.295622780528747
+          },
+          "authorize.release-answer": {
+            "n": 5,
+            "mean": 229.3902,
+            "p50": 221.478,
+            "p95": 270.298,
+            "min": 194.024,
+            "max": 270.298,
+            "stdev": 29.40378091674606
+          },
+          "answer": {
+            "n": 5,
+            "mean": 283.02,
+            "p50": 299.255,
+            "p95": 318.615,
+            "min": 235.069,
+            "max": 318.615,
+            "stdev": 34.19594285876616
+          }
+        }
+      }
+    }
+  },
+  "diagnostic": {
+    "base": {
+      "decodeParseCounts": {
+        "member": 23182,
+        "web": 23182
+      },
+      "bodySelectCounts": {
+        "member": 23182,
+        "web": 23182
+      },
+      "slots": {
+        "member": {
+          "size": 0
+        },
+        "web": {
+          "size": 0
+        }
+      }
+    },
+    "candidate": {
+      "decodeParseCounts": {
+        "member": 0,
+        "web": 0
+      },
+      "bodySelectCounts": {
+        "member": 23178,
+        "web": 23178
+      },
+      "slots": {
+        "member": {
+          "size": 1,
+          "closed": false
+        },
+        "web": {
+          "size": 1,
+          "closed": false
+        }
+      }
+    }
+  },
+  "profiles": {
+    "base": {
+      "allSamples": 27504,
+      "zodSelfSamples": 648,
+      "sha256": "1ecc0101465791edba10829836c95eaac24523c3b644a43ee70426e343437628"
+    },
+    "candidate": {
+      "allSamples": 24951,
+      "zodSelfSamples": 127,
+      "sha256": "ac76945b208190ff4368909fa79fb923ff2e972365c0f18033e274e2aa37eddc"
+    }
+  },
+  "soak": {
+    "sends": 100,
+    "allFinalsExact": true,
+    "settingsSqlTransitions": 1000,
+    "validatedHeadReads": 20000,
+    "tlsSelectorReads": 1000,
+    "postWarmupHeapMiB": [
+      50.0785,
+      50.3614,
+      50.4347,
+      50.554,
+      50.661,
+      50.8356,
+      50.7693,
+      50.861,
+      50.9404
+    ],
+    "postWarmupGrowthMiB": 0.8619766235351562,
+    "slopeKiBPerSend": 10.0650390625,
+    "maximumDecodeSlotsPerDecision": 1,
+    "maximumMountedCache": 12,
+    "maximumSettingsCache": 5,
+    "passes": true,
+    "scope": "100 supported mounted sends; settings are separate bounded SQL read-fixture row transitions, not sealed settings saves. Memory-only shortened producer, not timing primary."
+  },
+  "resources": {
+    "aggregateCpuQuota": 0.758,
+    "pinnedCpus": [
+      0,
+      2
+    ],
+    "ramMiB": 1024,
+    "nodeHeapMiB": 512,
+    "maximumHostLoad1": 8,
+    "minimumAvailableRamGiB": 8,
+    "oneContainer": true,
+    "peakMiB": {
+      "base": 379.30859375,
+      "candidate": 227.37109375,
+      "soak": 246.14453125
+    }
+  },
+  "teardown": {
+    "allPreparedCachesAfterClose": 0,
+    "allDecodeSlotsAfterClose": 0,
+    "closed": true
+  },
+  "limitations": [
+    "Sequential synthetic n5 cases, not randomized or live capacity.",
+    "Full mounted real HTTP/TLS/SQLite/role/group/settings/floors; fake directory and local member seam, no provider/native CLI/live Hub.",
+    "1000 separate SQL settings transitions seeded from valid operations, not1000 sealed settings saves;20000 decision-head reads and1000 TLS-selector reads.",
+    "Finite post-GC bounded growth is not proof of permanently flat memory.",
+    "One initial soak failed at a fixture plan-object reference after9send rows, was retained/excluded and stopped. Only the fixture reference/failed-setup teardown guard changed before a fresh full soak with identical limits/acceptance.",
+    "Warm diagnostic JSON.parse count0 is limited to exact current operation bodies in head reads; owning/writer paths still parse independently."
+  ]
+}

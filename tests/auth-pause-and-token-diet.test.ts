@@ -79,7 +79,8 @@ describe("general tool profile", () => {
   });
 
   it("is why `standard` could not be used — standard lacks the dispatch verbs", () => {
-    for (const missing of ["delegate_task", "request_information", "report_result",
+    // M-4114: report_result joined standard (a shared agent answers the Hub with it); the dispatch verbs did not.
+    for (const missing of ["delegate_task", "request_information",
       "create_instance", "start_instance", "download_attachment", "list_teams"]) {
       expect(TOOL_SETS.standard).not.toContain(missing);
     }

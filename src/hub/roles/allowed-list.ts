@@ -13,7 +13,7 @@ export function projectRoleAllowedList(input:unknown):HubGroupPolicy{
  return parseGroupPolicy({realm:p.realm,generation:p.generation,revision:p.revision,state:p.state,denies:p.denies,
   ...(p.people?{people:p.people}:{}),...(p.teams?{teams:p.teams}:{}),
   groups:carried(p).map(a=>{if(a.subject.kind!=="group")throw new HubProtocolError("invalid");const role=p.roles.find(r=>r.id===a.roleId)!;
-   return{group:a.subject.group,dn:a.subject.dn,allow:GROUP_CAPABILITIES.filter(c=>role.permissions.includes(c)),maxFleets:a.maxFleets??role.defaultMaxFleets};}),
+   return{group:a.subject.group,dn:a.subject.dn,...(a.subject.includeNested ? {includeNested:true} : {}),allow:GROUP_CAPABILITIES.filter(c=>role.permissions.includes(c)),maxFleets:a.maxFleets??role.defaultMaxFleets};}),
  });
 }
 /** Server adapter input only; the role writer must separately authorize the actor and seal/recheck the proposal. */
@@ -31,7 +31,7 @@ export function mergeRoleAllowedList(input:unknown,shortcut:unknown,rootInput:Pe
    if(existing&&(existing.kind!=="custom"||existing.permissions.length!==rule.allow.length||!rule.allow.every(c=>existing.permissions.includes(c))))throw new HubProtocolError("conflict");
    if(!existing)p.roles.push({id:roleId,name:mask?`Allowed list: ${["Chat","Sharing","Fleet connections"].filter((_,i)=>mask&(1<<i)).join(" + ")}`:"Allowed list (no access)",kind:"custom",permissions:[...rule.allow],defaultMaxFleets:0});
   }
-  kept.push({id,roleId:roleId!,subject:{kind:"group",group:rule.group,dn:rule.dn},scope:{kind:"hub"},startsAt:0,expiresAt:null,
+  kept.push({id,roleId:roleId!,subject:{kind:"group",group:rule.group,dn:rule.dn,...(rule.includeNested ? {includeNested:true} : {})},scope:{kind:"hub"},startsAt:0,expiresAt:null,
    maxFleets:same&&original&&(original.maxFleets??role!.defaultMaxFleets)===rule.maxFleets?original.maxFleets:rule.maxFleets,
    assignedBy:original?.assignedBy??root,assignedAt:original?.assignedAt??0});
  }

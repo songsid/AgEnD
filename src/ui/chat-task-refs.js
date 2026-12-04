@@ -74,6 +74,7 @@ export function createTaskRefIndex(fetchImpl) {
     return changed;
   };
   const listeners = new Set();
+  const pendingByCode = new Map(); // latest request number for each card still being read
   let inFlight = 0;
   let suggestSeq = 0;
 
@@ -86,28 +87,35 @@ export function createTaskRefIndex(fetchImpl) {
       for (const c of batch) asked.add(c);
       inFlight++;
       const seq = ++requests;
+      for (const code of batch) pendingByCode.set(code, seq);
       read(`/ui/tasks/refs?codes=${encodeURIComponent(batch.join(","))}`).then((body) => {
         if (!body || !Array.isArray(body.refs)) return;   // not answered: the numbers stay text (and are asked again after a change)
         let changed = false;
         const got = new Map(body.refs.filter((v) => v && typeof v.code === "string").map((v) => [v.code, v]));
         for (const c of batch) if (take(c, got.get(c) || null, seq)) changed = true;
         if (changed) notify();
-      }).finally(() => { inFlight--; });
+      }).finally(() => {
+        inFlight--;
+        for (const code of batch) if (pendingByCode.get(code) === seq) pendingByCode.delete(code);
+      });
     }
+  }
+
+  function askMessages(msgs, refresh) {
+    const want = new Set();
+    for (const x of msgs || []) {
+      if (!x || (x.role !== "user" && x.role !== "agent") || typeof x.text !== "string" || x.text.length < 3) continue;
+      for (const code of taskRefCodes(x.text)) if (!(refresh ? pendingByCode : asked).has(code)) want.add(code);
+    }
+    if (want.size) ask([...want]);
   }
 
   return {
     /** The card a number is, or null (not asked yet, not a card, or the board cannot be read here). */
     get: (code) => known.get(code) || null,
     /** Ask for the numbers in these messages (a person's words or an agent's reply) that have not been asked about yet. */
-    ensure(msgs) {
-      const want = [];
-      for (const x of msgs || []) {
-        if (!x || (x.role !== "user" && x.role !== "agent") || typeof x.text !== "string" || x.text.length < 3) continue;
-        for (const c of taskRefCodes(x.text)) if (!asked.has(c) && !want.includes(c)) want.push(c);
-      }
-      if (want.length) ask(want);
-    },
+    ensure(msgs) { askMessages(msgs, false); },
+    refreshMessages(msgs) { askMessages(msgs, true); },
     /** The board changed: the numbers asked about are asked again (the status and title in a chip follow the card). */
     refresh() {
       const again = [...asked];
