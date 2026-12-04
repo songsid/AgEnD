@@ -59,6 +59,7 @@ describe("where the shared chat modules are served (#3226 PR A)", () => {
       "hub-session-limits.js",   // M-3592: Administration → Sign-in
       "hub-email.js", "hub-email-strings.js", "hub-email-unsubscribe.js",
       "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js",   // M-3975: Administration → People search; the pickers' search rule
+      "hub-people-choices.js",     // M-4147: the people/team/AD-group choices (AD groups a Hub admin's)
       "hub-directory-check.js"]);   // M-4143: Administration → Check a person with the directory
   });
 });

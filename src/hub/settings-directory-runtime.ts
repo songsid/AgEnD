@@ -1,4 +1,5 @@
 /** Private mounted-generation seam, not an HTTP capability or an authorization proof. */
+import type { HubDirectoryNotices } from "./settings-directory-notices.js";
 import type { HubDirectorySettingsDecision } from "./settings-directory-decision.js";
 import type { HubDirectoryProofSource } from "./settings-directory-proof.js";
 import type { HubSessions } from "./sessions.js";
@@ -8,6 +9,7 @@ export type HubDirectoryBrowserSessions = Pick<HubSessions, "recentAuthenticatio
 
 export interface HubMountedDirectory {
   readonly decision: HubDirectorySettingsDecision;
+  readonly hostNotices?: Readonly<Pick<HubDirectoryNotices, "forHost" | "acknowledgeHost">>;
   /** A headless source cannot certify a running listener; an explicitly stopped Hub may finish Save while off. */
   readonly recoveryMode?: "off" | "held";
   current(): boolean;

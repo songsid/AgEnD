@@ -15,7 +15,7 @@ import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { PUBLIC_TUNNEL_SECRET_ID, PUBLIC_TUNNEL_TOKEN_HINT } from "./public-tunnel-config.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
-import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
+import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
 import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsWrite } from "./settings-request-capability.js";
 import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecution } from "./settings-transaction.js";
 import { readBoundedWebBody } from "./web-body.js";
@@ -536,7 +536,7 @@ export async function switchClassicRoomProfile(ctx: SettingsApiContext, instance
       return { ok: false, error: `On a ClassicBot room only backend_options.${backend}.credential_profile can be changed` };
     }
     const value = options.credential_profile;
-    if (value === null || value === "") continue;
+    if (value === null || value === "" || isSharedCredentialProfile(value)) continue;
     const { problems } = normalizeBackendOptions({ [backend]: { credential_profile: value } });
     if (typeof value !== "string" || problems.length) return { ok: false, error: `backend_options.${backend}.credential_profile: ${problems[0]?.message ?? "must be a profile name"}` };
     if (!existsSync(credentialProfileHome(ctx.dataDir, backend, value))) return { ok: false, error: `No ${backend} account named "${value}" on this host` };

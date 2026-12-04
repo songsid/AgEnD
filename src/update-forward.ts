@@ -31,6 +31,7 @@ import { removeRecoveryRoute, writeRecoveryRoute } from "./update-recovery/route
 import { markRetainedUsed, recordRetained } from "./update-retained.js";
 import { abandonAttempt, journalManual as manual, type UpdateResult } from "./update-abandon.js";
 import { ensureFence, rollBack, startGeneration, type RollbackDeps } from "./update-rollback.js";
+import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { takeSnapshot } from "./update-snapshot.js";
 
 type Check = { ok: true } | { ok: false; reason: string };
@@ -224,7 +225,7 @@ export function resumeCommitting(home: string, attemptId: string, d: Pick<Update
 }
 
 function rollBackAs(home: string, attempt: AttemptRecord, d: UpdateDeps, reason: string, io: JournalIo): UpdateResult {
-  const r = rollBack(home, attempt, d);
+  const r = rollBack(home, attempt, { ...d, takeHubRestoreLease: d.takeHubRestoreLease ?? takeHubOwnerLease });
   if (r.ok) return { ok: false, outcome: "rolled-back", reason, attempt: r.attempt };
   if (r.manual) return manual(home, r.attempt, `${reason}; the rollback needs a person: ${r.reason}`, io);
   return { ok: false, outcome: "retry", reason: `${reason}; the rollback stopped: ${r.reason}`, attempt: r.attempt };

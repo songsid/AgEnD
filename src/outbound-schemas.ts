@@ -545,7 +545,7 @@ export const UpdateInstanceConfigArgs = z.object({
     display_name: z.string().optional().describe("Display name"),
     description: z.string().optional().describe("Role description"),
     backend_options: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe(
-      "Per-backend options, e.g. { \"kiro-cli\": { \"credential_profile\": \"work\" } } moves it to another account (it restarts on the new login).",
+      "Options by backend. Host credential_profile: \"default\" uses the shared login; null inherits.",
     ),
   }).describe("Fields to merge-patch"),
 });
@@ -599,7 +599,7 @@ export const CreateInstanceArgs = z.object({
   backend: z.enum(["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse"]).optional()
     .describe("CLI backend to use. Defaults to claude-code."),
   backend_options: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe(
-    "Backend-specific options keyed by backend name. For a Codex custom provider, use { codex: { provider: \"glm\" } }.",
+    "Options by backend. Host credential_profile: \"default\" uses the shared login. Codex provider: {codex:{provider:\"glm\"}}.",
   ),
   branch: z.string().optional().describe(
     "Git branch name. When specified, creates a git worktree from the directory's repo and uses it as the working directory. If the branch doesn't exist, it will be created.",
