@@ -39,6 +39,13 @@ it("M-4147: an owner who is not a Hub admin is offered people (and teams) only â
   const { p, calls } = await mount(true, true, {}, true, false); await until(() => p.root.querySelector("[data-grant-picker]"));
   const kinds = [...(p.root.querySelector("[data-grant-kind]") as any).querySelectorAll("option")].map((o: any) => o.value);
   expect(kinds).toEqual(["team", "person"]);
+});
+it("M-4147: with people the only choice (not a Hub admin, no Teams) there is no selector â€” the person search directly", async () => {
+  const { p, calls } = await mount(true, true, {}, false, false); await until(() => p.root.querySelector("[data-grant-picker]"));
+  expect(p.root.querySelector("[data-grant-kind]")).toBeNull();
+  expect(p.root.textContent).toContain("Find a person");
+  expect(p.root.querySelector("[data-grant-picker]")!.textContent).not.toMatch(/AD |security group|Find a group/);
+  expect(calls.some(c => c.path.endsWith("/grant-subjects/search") && c.body?.kind === "group")).toBe(false);
   expect(p.root.querySelector("[data-grant-picker]")!.textContent).not.toMatch(/AD |security group|Find a group|Direct members/);
   expect(calls.some(c => c.path.endsWith("/grant-subjects/search") && c.body?.kind === "group")).toBe(false);
 });
@@ -62,7 +69,7 @@ it("keeps Allow disabled until the selected group has a complete preview and pos
   expect(calls.find(c => c.path === "/hub/v1/grants").body).toMatchObject({ subject: { includeNested: true }, previewDigest: "f".repeat(64) });
 });
 it("loads the picker's own served stylesheet once, without depending on the shell's cached app.css", async () => {
-  const { p } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
+  const { p } = await mount(true, true, {}, false, true);   // an admin: the group search is offered await until(() => p.root.querySelector("[data-grant-picker]"));
   const selector = 'link[data-hub-grant-picker-css="1"]';
   expect(p.document.querySelector(selector)?.getAttribute("href")).toBe("/assets/hub-grant-picker.css");
   expect(isServedAsset("hub-grant-picker.css")).toBe(true);
@@ -90,7 +97,7 @@ it("marks the owner by directory identity and allows selecting that exact person
   expect(calls.find(call => call.path === "/hub/v1/grants").body).toMatchObject({ subject: { kind: "person", person: owner }, login: "alex-owner" });
 });
 it.each(["person", "group"])("posts the selected immutable %s and exact revision once, with the chosen expiry", async kind => {
-  const { p, calls } = await mount(true, true, {}, false, kind === "group");   // M-4147: an AD group is a Hub admin's await until(() => p.root.querySelector("[data-grant-picker]"));
+  const { p, calls } = await mount(true, true, {}, false, kind === "group"); await until(() => p.root.querySelector("[data-grant-picker]"));   // M-4147: an AD group is a Hub admin's
   if (kind === "group") { const s = p.root.querySelector("[data-grant-kind]") as any; s.value = "group"; fire(s, "change"); await settle(5); }
   const q = p.root.querySelector(".hub-grant input[type=search]") as any; q.value = kind === "group" ? "En" : "Al"; fire(q, "input");
   await until(() => p.root.querySelector(".hub-group-hits button"));

@@ -56,9 +56,10 @@ export function SubjectPicker({ personLabel = defaultPersonLabel, client, search
  const groups = useMemo(() => ({ searchGroups: q => query("group", q) }), [query]);
  const teamLive = typeof client.teams === "function" && (typeof client.teamsLive !== "function" || client.teamsLive());
  const picked = row => onPick?.(kind, row);
+ // M-4147: a single choice (people only — no AD groups for a non-admin and no Teams) is no choice: no selector, the person search directly.
  return html`<div class="hub-subject-picker">
-  <label class="field"><span>${label || g("kind")}</span><select data-subject-kind data-grant-kind=${inputId === "hubGrant" ? true : undefined} value=${kind} disabled=${disabled} onChange=${e => { setLocal(e.target.value); onKind?.(e.target.value); }}>
-   ${offerGroups ? html`<option value="group">${g("group")}</option>` : null}${teamLive ? html`<option value="team">${g("team")}</option>` : null}<option value="person">${g("person")}</option></select></label>
+  ${!offerGroups && !teamLive ? null : html`<label class="field"><span>${label || g("kind")}</span><select data-subject-kind data-grant-kind=${inputId === "hubGrant" ? true : undefined} value=${kind} disabled=${disabled} onChange=${e => { setLocal(e.target.value); onKind?.(e.target.value); }}>
+   ${offerGroups ? html`<option value="group">${g("group")}</option>` : null}${teamLive ? html`<option value="team">${g("team")}</option>` : null}<option value="person">${g("person")}</option></select></label>`}
   ${selected ? html`<div class="s-row"><span class="hub-row-text"><strong>${kind === "person" ? personLabel(selected) : selected.name || selected.displayName || selected.cn || selected.login}</strong><small class="note"><code>${selected.login || selected.dn || ""}</code></small></span><button type="button" class="btn btn-sm" disabled=${disabled} onClick=${onClear}>${g("change")}</button></div>`
    : kind === "person" ? html`<${PeopleSearch} personLabel=${personLabel} search=${query} disabled=${disabled} id=${`${id}Person`} onPick=${picked}
        resolve=${resolve === undefined && !search && typeof client.resolveAllowedPeople === "function" ? (entries) => client.resolveAllowedPeople(entries) : resolve || undefined}

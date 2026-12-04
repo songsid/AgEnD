@@ -66,9 +66,9 @@ describe("Hub New room dialog (section 6)", () => {
     expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理"]);
     await search(pg, "hubRoomPeople", "陳"); await pick(pg, "hubRoomPeople", "陳主任");
     // A group's count is read when it is chosen (R #3866: GET candidates/group/:id), so the result row has none.
-    await search(pg, "hubRoomPeople", "研"); expect(results(pg, "hubRoomPeople")).toEqual(["研發 · 2 人", "研發一部", "研發二部"]);
+    await search(pg, "hubRoomPeople", "研"); expect(results(pg, "hubRoomPeople")).toEqual(["研發 · 2 人", "研發一部AD 群組", "研發二部AD 群組"]);   // M-4147: an AD group is tagged
     await pick(pg, "hubRoomPeople", "研發"); await search(pg, "hubRoomPeople", "研發"); await pick(pg, "hubRoomPeople", "研發一部");
-    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "陳主任", "研發 · 2 人", "研發一部 · 20 人"]);
+    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "陳主任", "研發 · 2 人", "研發一部 · 20 人 AD 群組"]);
     expect(calls.filter(c => c.path.startsWith("/hub/v1/rooms/candidates/group/")).map(c => c.path)).toEqual(["/hub/v1/rooms/candidates/group/group-tm1"]);
     await search(pg, "hubRoomAgents", "my-"); expect(results(pg, "hubRoomAgents")).toEqual(["my-notes 王經理"]);
     await pick(pg, "hubRoomAgents", "my-notes");
@@ -94,7 +94,7 @@ describe("Hub New room dialog (section 6)", () => {
     expect(pg.root.querySelector(".hub-room-picker-note").textContent).toBe("目前無法讀取「研發二部」的成員，請稍後再試。");
     await search(pg, "hubRoomPeople", "研發一"); await pick(pg, "hubRoomPeople", "研發一部"); await settle(10);   // the next pick clears it
     expect(pg.root.querySelector(".hub-room-picker-note")).toBeNull();
-    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "陳主任", "研發一部 · 20 人"]);
+    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "陳主任", "研發一部 · 20 人 AD 群組"]);
   });
 
   it("over 100 people: no room, nothing invited; under the members field 「這個房間會有 N 人，超過上限 100 人。…」 and every pick stays", async () => {
@@ -104,13 +104,13 @@ describe("Hub New room dialog (section 6)", () => {
     await type(pg, "hubRoomName", "全員");
     await search(pg, "hubRoomPeople", "全"); await pick(pg, "hubRoomPeople", "全公司"); await settle(10);
     await search(pg, "hubRoomAgents", "spec"); await pick(pg, "hubRoomAgents", "spec-writer");
-    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "全公司 · 132 人"]);
+    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "全公司 · 132 人 AD 群組"]);
     fire(button(pg, "建立"), "click"); await settle(30);
     expect(pg.root.querySelector(".hub-room-picker-note").textContent).toBe("這個房間會有 133 人，超過上限 100 人。請改選較小的 AD 群組或團隊。");
     expect(pg.root.querySelector(".hub-room-new-error")).toBeNull();
     expect(opened).toEqual([]);
     expect(calls.filter(c => c.method === "POST").map(c => c.path)).toEqual(["/hub/v1/rooms"]);
-    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "全公司 · 132 人"]);
+    expect(tags(pg, "hubRoomPeople")).toEqual(["你 · 管理", "全公司 · 132 人 AD 群組"]);
     expect(tags(pg, "hubRoomAgents")).toEqual(["spec-writer · 邀請 · 等擁有者同意"]);
     fire([...pg.root.querySelectorAll(".hub-room-tags button")].find((x: any) => x.getAttribute("aria-label") === "移除 全公司 · 132 人"), "click"); await settle(5);
     expect(pg.root.querySelector(".hub-room-picker-note")).toBeNull();                       // changing the members clears it
@@ -126,7 +126,7 @@ describe("Hub New room dialog (section 6)", () => {
     await type(pg, "hubRoomName", "R");
     await search(pg, "hubRoomPeople", "陳"); await pick(pg, "hubRoomPeople", "陳主任");
     await search(pg, "hubRoomPeople", "研發一"); await pick(pg, "hubRoomPeople", "研發一部"); await settle(10);
-    expect(tags(pg, "hubRoomPeople")).toEqual(["You · Manager", "陳主任", "研發一部 · 20 people"]);
+    expect(tags(pg, "hubRoomPeople")).toEqual(["You · Manager", "陳主任", "研發一部 · 20 people AD group"]);
     fire(button(pg, "Create"), "click"); await settle(30);
     expect(pg.root.querySelector(".hub-room-picker-note").textContent).toBe("Can't read the members of “研發一部” right now. Try again later.");
     expect(tags(pg, "hubRoomPeople")).toEqual(["You · Manager", "陳主任"]);
@@ -142,7 +142,7 @@ describe("Hub New room dialog (section 6)", () => {
       const { pg, client } = await fixture(lang, (path) => path === "/hub/v1/rooms/candidates/group/group-tm1" ? { status: 200, body: { kind: "group", id: "group-tm1", name: "Pilot direct group", people: 1 } } : null);
       await pg.mount(h(dlg.NewRoomDialog, { client, assistant: false })); await settle(10);
       await search(pg, "hubRoomPeople", "研發一"); await pick(pg, "hubRoomPeople", "研發一部"); await settle(10);
-      expect(tags(pg, "hubRoomPeople").at(-1)).toBe(lang === "en" ? "Pilot direct group · 1 person" : "Pilot direct group · 1 人");
+      expect(tags(pg, "hubRoomPeople").at(-1)).toBe(lang === "en" ? "Pilot direct group · 1 person AD group" : "Pilot direct group · 1 人 AD 群組");
     }
   });
 
@@ -206,6 +206,15 @@ describe("Hub New room dialog (section 6)", () => {
     expect(admin.pg.root.querySelector("#hubRoomPeople").getAttribute("placeholder")).toBe(lang === "en" ? "Add people, teams, or AD groups: type a name to search" : "加入人、團隊或 AD 群組：輸入名稱搜尋");
     await search(admin.pg, "hubRoomPeople", "研");
     expect(admin.calls.some(c => c.path.startsWith("/hub/v1/rooms/candidates") && c.path.includes("kind=group"))).toBe(true);
+    // The leader (#4796 captures): an AD group is tagged as one — in the results and once picked.
+    const tag = lang === "en" ? "AD group" : "AD 群組";
+    const row = [...admin.pg.root.querySelectorAll(".hub-room-result")].find((b: any) => b.textContent.includes("研發一部")) as any;
+    expect(row.querySelector(".hub-room-kind-tag").textContent).toBe(tag);
+    const person = [...admin.pg.root.querySelectorAll(".hub-room-result")].find((b: any) => !b.textContent.includes("研發")) as any;
+    expect(person?.querySelector(".hub-room-kind-tag") ?? null).toBeNull();
+    await pick(admin.pg, "hubRoomPeople", "研發一部"); await settle(10);
+    const chip = [...admin.pg.root.querySelectorAll(".hub-room-tags .tag")].find((t: any) => t.textContent.includes("研發一部")) as any;
+    expect(chip.querySelector(".hub-room-kind-tag").textContent).toBe(tag);
   });
   it("M-4147: a member's over-limit hint names only a team", async () => {
     const { pg, client } = await fixture("en", (path, init) => memberSession(path, init)

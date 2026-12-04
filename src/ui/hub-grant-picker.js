@@ -3,6 +3,7 @@ import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js"
 import { register, t } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { SubjectPicker } from "./hub-subject-picker.js";
+import { MemberSubjectPicker, groupsOffered } from "./hub-people-choices.js";
 import { hubClient } from "./hub-client.js";
 import { assetUrl } from "/assets/asset-url.js";
 register("hubGrantPicker", {
@@ -150,8 +151,8 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
       ${extra || null}
       ${targets?.length > 1 ? html`<ul>${targets.map(target => html`<li>${target.displayName}${targetResults[target.id] ? ` · ${targetResults[target.id]}` : ""}</li>`)}</ul>` : null}
       ${error ? html`<p class="err" role="alert">${error}</p>` : null}
-      ${legacy ? html`<label class="field"><span>${g("query")}</span><input data-grant-login autocomplete="off" spellcheck=${false} disabled=${busy} value=${login} onInput=${e => setLogin(e.target.value)} /></label>` : html`<${SubjectPicker} personLabel=${personLabel} client=${client} search=${search} kind=${kind} onKind=${next => { change(); setKind(next); }} selected=${selected} onClear=${change}
-        disabled=${busy} id="hubGrant" label=${g("kind")} groups=${client.hubAdmin?.() === true} onUnsupported=${() => setUnsupported(true)} onPick=${(type, row) => type === "person" && many.length ? setMany(old => old.some(o => pid(o) === pid(row)) ? old : [...old, row]) : setSelected(type === "group" ? { ...row, realm: x.owner?.realm || "" } : row)}
+      ${legacy ? html`<label class="field"><span>${g("query")}</span><input data-grant-login autocomplete="off" spellcheck=${false} disabled=${busy} value=${login} onInput=${e => setLogin(e.target.value)} /></label>` : html`<${groupsOffered(client) ? SubjectPicker : MemberSubjectPicker} personLabel=${personLabel} client=${client} search=${search} kind=${kind} onKind=${next => { change(); setKind(next); }} selected=${selected} onClear=${change}
+        disabled=${busy} id="hubGrant" label=${g("kind")} onUnsupported=${() => setUnsupported(true)} onPick=${(type, row) => type === "person" && many.length ? setMany(old => old.some(o => pid(o) === pid(row)) ? old : [...old, row]) : setSelected(type === "group" ? { ...row, realm: x.owner?.realm || "" } : row)}
         resolve=${kind === "person" && typeof client.resolveGrantSubjects === "function" ? (entries) => client.resolveGrantSubjects(x.id, x.revision, entries) : undefined}
         onPickMany=${(rows) => { const first = kind === "person" && selected ? [selected] : []; setSelected(null);
           setMany(old => [...old, ...first, ...rows].filter((r, i, all) => all.findIndex(o => pid(o) === pid(r)) === i)); }} already=${(row) => many.some(o => pid(o) === pid(row))} />`}
