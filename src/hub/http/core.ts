@@ -364,7 +364,7 @@ export class HubCore {
     if (!read || directory.groupPolicy !== "ad-direct-guid" || directory.realm !== who.realm) return { kind: "unknown" };
     // Fable R1 (#4805): the drop generation when this read starts. A drop since (an administrator's check, a sign-in,
     // 'disabled') means this answer may predate a change the drop applied: it is still this read's answer, never kept.
-    const generation = this.atomic((db) => (db.prepare("SELECT groups_generation AS g FROM hub_people WHERE person=?").get(id) as { g: number } | undefined)?.g ?? -1);
+    const generation = this.atomic((db) => (db.prepare("SELECT generation AS g FROM hub_people_groups_generation WHERE person=?").get(id) as { g: number } | undefined)?.g ?? 0);
     let facts: PolicyGroupFacts;
     try { facts = await this.directoryReads.withDirectoryRead(who, () => nested.length ? read.call(directory, who, nested) : read.call(directory, who)); }
     catch (error) {
@@ -384,13 +384,13 @@ export class HubCore {
       // Prism (#4805): the background refresh (not a use) updates a row that still exists, and never inserts one: a row
       // dropped meanwhile (7 days unused, an administrator's check) stays dropped and starts no new idle lifetime.
       if (!use) this.atomic((db) => db.prepare(`UPDATE hub_people_groups SET facts=?, observed_at=? WHERE person=? AND nested=? AND observed_at<?
-        AND EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active' AND groups_generation=?)`)
-        .run(body, complete.observedAt, id, nested.join(","), complete.observedAt, id, generation));
+        AND EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active') AND ${UNCHANGED_GENERATION}`)
+        .run(body, complete.observedAt, id, nested.join(","), complete.observedAt, id, id, generation));
       else this.atomic((db) => db.prepare(`INSERT INTO hub_people_groups(person, nested, facts, observed_at, last_used_at)
-        SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active' AND groups_generation=?)
+        SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active') AND ${UNCHANGED_GENERATION}
         ON CONFLICT(person, nested) DO UPDATE SET facts=excluded.facts, observed_at=excluded.observed_at, last_used_at=excluded.last_used_at
         WHERE excluded.observed_at > hub_people_groups.observed_at`)   // Fable R1: an older answer never replaces a newer one
-        .run(id, nested.join(","), body, complete.observedAt, at, id, generation));
+        .run(id, nested.join(","), body, complete.observedAt, at, id, id, generation));
     } catch { /* not kept (the Hub is closing, or the directory settings changed): the answer is still this read's */ }
     return complete;
   }
@@ -420,7 +420,8 @@ export class HubCore {
    */
   dropKeptGroups(db: Database.Database, id: string): void {
     db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
-    db.prepare("UPDATE hub_people SET groups_generation=groups_generation+1 WHERE person=?").run(id);
+    db.prepare(`INSERT INTO hub_people_groups_generation(person, generation) VALUES(?, 1)
+      ON CONFLICT(person) DO UPDATE SET generation=generation+1`).run(id);
   }
   private keptGroupRow(id: string, who: PersonKey, nested: readonly string[]): (PolicyGroupFacts & { kind: "complete" }) | null {
     const row = this.atomic((db) => db.prepare(`SELECT g.facts, g.observed_at FROM hub_people_groups g JOIN hub_people p ON p.person=g.person
@@ -510,6 +511,8 @@ export const HUB_GROUPS_UNUSED_MS = 7 * 24 * 60 * 60_000;
 export const HUB_GROUPS_TOUCH_MS = 60 * 60_000;
 /** "Check with directory now" reads again at most this many of the person's kept group sets. */
 export const HUB_GROUPS_RECHECK_MAX = 8;
+/** Fable R1 (#4805): the person's group rows were not dropped since the read started (parameters: person, generation). */
+const UNCHANGED_GENERATION = "COALESCE((SELECT generation FROM hub_people_groups_generation WHERE person=?), 0)=?";
 /** A kept group answer, checked as strictly as a live one: the person, ≤ 256 group ids, and only the nested ids asked about. */
 function keptFacts(value: unknown, who: PersonKey, nested: readonly string[], observedAt: number): (PolicyGroupFacts & { kind: "complete" }) | null {
   if (!value || typeof value !== "object" || !Number.isSafeInteger(observedAt) || observedAt < 0) return null;
