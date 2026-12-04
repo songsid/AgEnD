@@ -71,15 +71,15 @@ describe("Hub Administration → Rooms (section 11)", () => {
     const { pg, calls } = await fixture();
     const prior = (globalThis as any).confirm; (globalThis as any).confirm = undefined;
     try {
-      await menu(pg, "room-rd", "加入自己成為房間管理");
-      expect(pg.root.querySelector("[role=status]").textContent).toBe("你現在是「專案例會」的房間管理，房間裡會出現一則說明。");
+      await menu(pg, "room-rd", "加入自己成為房間管理員");
+      expect(pg.root.querySelector("[role=status]").textContent).toBe("你現在是「專案例會」的房間管理員，房間裡會出現一則說明。");
       expect(rows(pg)[1][3]).toBe("王經理、陳主任");
       await menu(pg, "room-rd", "封存");
       expect((pg.document as any).body.textContent).toContain("要封存「專案例會」嗎？房間會變成唯讀，成員仍然看得到內容。");
       fire((pg.document as any).querySelector("[data-confirm=yes]"), "click"); await settle(40);
       expect(rows(pg)[1][5]).toBe("已封存");
       fire(pg.root.querySelector('[data-room="room-archived"] button'), "click"); await settle(10);
-      expect([...(pg.document as any).querySelectorAll("[role=menuitem]")].map((x: any) => x.textContent.trim())).toEqual(["加入自己成為房間管理"]);
+      expect([...(pg.document as any).querySelectorAll("[role=menuitem]")].map((x: any) => x.textContent.trim())).toEqual(["加入自己成為房間管理員"]);
       expect(writes(calls)).toEqual([["POST", "/hub/v1/admin/rooms/room-rd/join", {}], ["PATCH", "/hub/v1/admin/rooms/room-rd", { archived: true }]]);
     } finally { (globalThis as any).confirm = prior; }
   });

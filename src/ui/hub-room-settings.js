@@ -2,7 +2,7 @@ import {RoomPurposeField,purposeCount} from "./hub-room-purpose.js";
 // Hub rooms, Room settings (docs/design/hub-rooms-ux.md section 7), opened from the room's header menu or the members
 // panel's 「房間設定」, for a room manager. Three parts:
 // - 基本: the name, 「成員可以 @所有 Agent」, 「新成員看得到」.
-// - 成員與 Agent: people and agents, each with a menu (設為房間管理 / 改為成員, 從房間移除); adding people, and adding or
+// - 成員與 Agent: people and agents, each with a menu (設為房間管理員 / 改為成員, 從房間移除); adding people, and adding or
 //   inviting agents, with New room's pickers; the room's invitations (pending: 取消邀請; expired after 7 days:
 //   重新邀請); the room assistant's switch when the Hub offers one.
 // - 其他: 封存房間, after a confirmation.

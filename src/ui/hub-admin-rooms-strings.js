@@ -26,7 +26,7 @@ register("hubAdminRooms", {
     saveFailed: "沒有儲存，請再試一次。",
     loadFailed: "無法載入房間。", retry: "再試一次",
     archiveAsk: "要封存「{0}」嗎？房間會變成唯讀，成員仍然看得到內容。",
-    joined: "你現在是「{0}」的房間管理，房間裡會出現一則說明。",
+    joined: "你現在是「{0}」的房間管理員，房間裡會出現一則說明。",
   },
 });
 export const ha = (key, ...args) => t(`hubAdminRooms.${key}`, ...args);

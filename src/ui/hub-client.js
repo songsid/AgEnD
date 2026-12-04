@@ -629,13 +629,13 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
      * directory cannot read the whole list.
      */
     roomGroup(groupId) { return call("GET", `/hub/v1/rooms/candidates/group/${id(groupId)}`); },
-    /** 設為房間管理 / 改為成員. */
+    /** 設為房間管理員 / 改為成員. */
     setRoomMemberRole(roomId, memberId, role) { return call("PATCH", `/hub/v1/rooms/${id(roomId)}/members/${id(memberId)}`, { role }); },
     /** A room manager withdraws a pending (or clears an expired) invitation; 重新邀請 is a new inviteToRoom(). */
     cancelRoomInvitation(roomId, invitationId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/invitations/${id(invitationId)}`); },
     /** The rooms one of my shared agents is in → { ok, rooms: [{ id, name, people, memberId }] }; 退出這個房間 is removeRoomMember(id, memberId). */
     agentRooms(exposureId) { return call("GET", `/hub/v1/exposures/${id(exposureId)}/rooms`); },
-    /** 管理 → 房間: 加入自己成為房間管理 (the room gets a system line). */
+    /** 管理 → 房間: 加入自己成為房間管理員 (the room gets a system line). */
     joinRoomAsAdmin(roomId) { return call("POST", `/hub/v1/admin/rooms/${id(roomId)}/join`, {}); },
     /** 管理 → 房間: 封存. */
     archiveRoomAsAdmin(roomId, archived = true) { return call("PATCH", `/hub/v1/admin/rooms/${id(roomId)}`, { archived }); },
