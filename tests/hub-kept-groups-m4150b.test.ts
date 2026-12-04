@@ -296,7 +296,7 @@ it("a sign-in drops the person's kept group facts; the next check reads them aga
 });
 
 // Prism P2 (#4805): every decision or permit resting on AD group facts ends when those facts reach the 13-hour bound.
-const age = (w: Awaited<ReturnType<typeof world>>, who: PersonKey, left: number) =>
+const age = (w: Pick<Awaited<ReturnType<typeof world>>, "db" | "core">, who: PersonKey, left: number) =>
   w.db.prepare("UPDATE hub_people_groups SET observed_at=? WHERE person=?").run(w.core.now() - HUB_ELIGIBILITY_STALE_MS + left, personKeyString(who));
 it("a group-policy decision from kept group facts carries their 13-hour end", async () => {
   const w = await groupRoles(); w.time(HUB_ELIGIBILITY_STALE_MS);        // a clock far enough from 0 to age facts on
