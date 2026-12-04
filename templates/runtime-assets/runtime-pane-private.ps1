@@ -38,7 +38,8 @@ if ($RuntimeProfile) {
  # A verified volume root with a checked, existing child has no replaceable parent
  # entry and cannot become a reparse point while nonempty. Keep all other checks.
  $rootControl = [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x50000000
- $standardModify = [Security.AccessControl.FileSystemRights]::Modify -bor [Security.AccessControl.FileSystemRights]::Synchronize
+ $modify = [int][Security.AccessControl.FileSystemRights]::Modify
+ $withoutSynchronize = -bnot [int][Security.AccessControl.FileSystemRights]::Synchronize
 
  function Get-VerifiedVolumeDevice([string]$rootPath,[string]$existingPath) {
   if ($rootPath -cnotmatch '^[a-zA-Z]:\\$' -or $existingPath -eq $rootPath) { return $null }
@@ -123,7 +124,15 @@ namespace AgEnD {
   if ($owner -notin $ancestorAllowed) { throw 'Runtime profile ancestor has an untrusted owner' }
   $raw = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(),0)
   if (-not ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $raw.DiscretionaryAcl) { throw 'Runtime profile ancestor has no private namespace ACL' }
-  $firstBlockedMask = $null
+  $blockedMask = $null
+  foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+   if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+       ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -or
+       $rule.IdentityReference.Value -in $ancestorAllowed) { continue }
+   $matched = $rule.FileSystemRights -band $namespaceWrite
+   if ($matched) { $blockedMask = $matched; break }
+  }
+  if ($null -eq $blockedMask) { return }
   $eligibleRoot = $null -eq $entry.Parent -and $owner -ne $user.Value
   if ($eligibleRoot) {
    foreach ($ace in $raw.DiscretionaryAcl) {
@@ -131,28 +140,25 @@ namespace AgEnD {
      $eligibleRoot = $false
      break
     }
+    if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
+        ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) -or
+        $ace.SecurityIdentifier.Value -in $ancestorAllowed) { continue }
+    $matched = $ace.AccessMask -band $namespaceWrite
+    # NTFS can map GenericWrite to concrete Write bits. Require the full
+    # Modify mask on each relevant ACE rather than admitting its subsets.
+    if ($matched -and (($matched -band $rootControl) -or ($ace.AccessMask -band $withoutSynchronize) -ne $modify)) {
+     $blockedMask = $matched
+     $eligibleRoot = $false
+     break
+    }
    }
   }
-  foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-   if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
-       ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -or
-       $rule.IdentityReference.Value -in $ancestorAllowed) { continue }
-   $matched = $rule.FileSystemRights -band $namespaceWrite
-   if ($eligibleRoot -and (($matched -band $rootControl) -or
-       ($rule.FileSystemRights -band (-bnot [int]$standardModify)))) {
-    $eligibleRoot = $false
-    if ($matched) { $firstBlockedMask = $matched }
-   }
-   if ($matched -and $null -eq $firstBlockedMask) { $firstBlockedMask = $matched }
-   if ($firstBlockedMask -and -not $eligibleRoot) { break }
-  }
-  if ($null -eq $firstBlockedMask) { return }
   if ($eligibleRoot) {
    try { $device = Get-VerifiedVolumeDevice $entry.FullName $existingPath } catch { $device = $null }
    if ($device) { return $device }
   }
   # Only numeric diagnostic data crosses the child boundary. The caller derives the path.
-  [Console]::Out.WriteLine(('AGEND_RUNTIME_ANCESTOR_ACL {0} {1}' -f $distance, [int]$firstBlockedMask))
+  [Console]::Out.WriteLine(('AGEND_RUNTIME_ANCESTOR_ACL {0} {1}' -f $distance, [int]$blockedMask))
   throw 'Runtime profile ancestor can be replaced by another principal'
  }
  $full = [IO.Path]::GetFullPath($Directory)
