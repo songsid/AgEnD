@@ -7,6 +7,7 @@ import type { HubCore } from "./http/core.js";
 import type { HubRequestContext } from "./types.js";
 import { HubProtocolError, person, uuid, epoch, validated } from "./validation.js";
 import { personKeyString } from "./identity.js";
+import { teamVisibility } from "./teams/store.js";
 import { exposureOf, readExposure } from "./catalog.js";
 
 const text = z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/);
@@ -38,10 +39,11 @@ export class HubGrantSearch {
     if (query.kind === "team") {
       const candidates = this.core.deps.roomTeamCandidates;
       if (!candidates) return { ok: false as const, reason: "unsupported" as const };
-      const teams = this.core.atomic(db => validated(z.array(z.strictObject({ id: uuid, name: text.max(256), people: z.number().int().min(1).max(200) })).max(20), candidates(db, query.q!)));
+      const viewer = await teamVisibility(ctx, me);
       const fresh = await ctx.current();
       if (fresh.kind !== "directory" || fresh.sessionId !== session || personKeyString(fresh.person) !== me) throw new HubProtocolError("denied");
       if (!context.current() || owned() !== image || this.core.deps.roomTeamCandidates !== candidates) throw new HubProtocolError("unavailable");
+      const teams = this.core.atomic(db => validated(z.array(z.strictObject({ id: uuid, name: text.max(256), people: z.number().int().min(1).max(200) })).max(20), candidates(db, query.q!, viewer)));
       return { ok: true, teams, truncated: teams.length === 20 };
     }
     const groupLookup = directory.searchPolicyGroups, personLookup = directory.searchGrantPeople, resolveLookup = directory.resolveGrantPeople;

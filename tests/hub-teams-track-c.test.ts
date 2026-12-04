@@ -115,7 +115,31 @@ it("200 Teams and 200 selected members are independent from a room's smaller uni
 });
 it("candidate prefixes are literal and stable, and deleted teams disappear from the list", async () => {
   const w = await world(), team = await w.create();
-  expect(w.teams.candidates(r!.db, "Proj")).toEqual([{ id: team.id, name: "Project", people: 2 }]);
-  expect(w.teams.candidates(r!.db, "%")).toEqual([]);
+  expect(w.teams.candidates(r!.db, "Proj", w.otherId)).toEqual([{ id: team.id, name: "Project", people: 2 }]);
+  expect(w.teams.candidates(r!.db, "%", null)).toEqual([]);
   await w.teams.remove(w.l, team.id); expect(await w.teams.list(w.admin)).toEqual([]);
+});
+
+it("lists and searches only active teams the viewer belongs to or leads, before applying the search limit", async () => {
+  const w = await world();
+  const memberTeam = await w.create();
+  const leadTeam = await w.teams.create(w.admin, { name: "Project lead" });
+  await w.teams.update(w.admin, leadTeam.id, { leads: [personKeyString(r!.admin), w.otherId] });
+  // A retained lead record alone still qualifies for discovery.
+  r!.db.prepare("DELETE FROM hub_team_members WHERE team_id=? AND person=?").run(leadTeam.id, w.otherId);
+  for (let index = 0; index < 20; index++) {
+    await w.teams.create(w.admin, { name: `Project 0${index}` });
+  }
+  const deleted = await w.teams.create(w.admin, { name: "Project deleted", members: [w.otherId] });
+  await w.teams.remove(w.admin, deleted.id);
+  const ownIds = [memberTeam.id, leadTeam.id];
+  expect((await w.teams.list(w.o)).map(team => team.id)).toEqual(ownIds);
+  expect((await w.teams.list(w.admin)).map(team => team.id)).toHaveLength(22);
+  expect(await w.teams.list(await w.context("next"))).toEqual([]);
+  expect(w.teams.candidates(r!.db, "Proj", w.otherId).map(team => team.id)).toEqual(ownIds);
+  expect(w.teams.candidates(r!.db, "Proj", null)).toHaveLength(20);
+  // The reader falls back to the legacy primary lead if the normalized lead set is stale.
+  r!.db.prepare("UPDATE hub_teams SET lead=? WHERE id=?").run(w.nextId, leadTeam.id);
+  expect((await w.teams.list(w.o)).map(team => team.id)).toEqual([memberTeam.id]);
+  expect((await w.teams.list(await w.context("next"))).map(team => team.id)).toEqual([leadTeam.id]);
 });

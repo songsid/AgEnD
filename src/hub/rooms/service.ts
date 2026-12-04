@@ -19,6 +19,7 @@ import { HubRoomAssistant } from "./assistant.js";
 import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admin.js";
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
 import { personKeyString } from "../identity.js";
+import { teamInScope, teamVisibility } from "../teams/store.js";
 import { HubCore, personFromString, type HubOperationPermit } from "../http/core.js";
 import { uuid, plain, validated, HubProtocolError } from "../validation.js";
 import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSchema, peopleSearchSchema } from "../protocol.js";
@@ -755,9 +756,15 @@ export class HubGroupRooms {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
       }, this.fence(ctx)));
     }
+    if (kind === "team") {
+      const viewer = await teamVisibility(ctx, me);
+      return this.core.atomic(db => {
+        if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+        return (this.core.deps.roomTeamCandidates?.(db, q.trim(), viewer) ?? []).slice(0, 20).map(row => ({ kind: "team" as const, ...row }));
+      }, this.fence(ctx));
+    }
     const rows = this.core.atomic(db => {
       if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
-      if (kind === "team") return [];
       if (kind !== "person") return [];
       const prefix = `${q.trim().replace(/[\\%_]/g, c => `\\${c}`)}%`;
       return db.prepare("SELECT person,display_name,login_label FROM hub_people WHERE status='active' AND (display_name LIKE ? ESCAPE '\\' OR login_label LIKE ? ESCAPE '\\') ORDER BY display_name,person LIMIT 20")
@@ -766,7 +773,7 @@ export class HubGroupRooms {
     const hits: { id: string; name: string; account: string }[] = [];
     for (const row of rows) if (await this.core.eligible(personFromString(row.person))) hits.push({ id: row.person, name: row.display_name, account: row.login_label });
     return this.core.atomic(db => { if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
-      return kind === "team" ? (this.core.deps.roomTeamCandidates?.(db, q.trim()) ?? []).slice(0, 20).map(row => ({ kind: "team", ...row })) : roomPersonLabels(hits);
+      return roomPersonLabels(hits);
     }, this.fence(ctx));
   }
   private candidateAccess(ctx: HubRequestContext, me: string) {
@@ -790,13 +797,15 @@ export class HubGroupRooms {
   async create(ctx: HubRequestContext, input: unknown) {
     const body = validated(createSchema, input), me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me);
     access.assertCurrent();
+    const viewer = body.teams.length ? await teamVisibility(ctx, me) : me;
     const teams = this.core.deps.roomTeams;
     const expansion = (db: DB) => {
       if (!body.teams.length) return { teams: [], people: [], missing: [] };
       if (!teams || teams !== this.core.deps.roomTeams) throw new HubProtocolError("unavailable");
+      if (body.teams.some(id => !teamInScope(teams, db, id, viewer))) throw new HubProtocolError("invalid");
       const found = teams.expand(db, body.teams); if (found.missing.length) throw new HubProtocolError("invalid"); return found;
     };
-    const selected = this.core.atomic(expansion), image = JSON.stringify(selected);
+    const selected = this.core.atomic(expansion, this.fence(ctx)), image = JSON.stringify(selected);
     const groupPeople: string[] = [];
     for (const group of new Set(body.groups)) groupPeople.push(...(await this.groupSelection(ctx, me, group, access)).people.map(p => p.id));
     const people = [...new Set([me, ...body.people, ...selected.people, ...groupPeople])];
@@ -898,13 +907,15 @@ export class HubGroupRooms {
       this.emit({ type: "member.changed", roomId: id, data: { roomId: id } }); return { ok: true };
     }
     this.core.atomic(db => { this.member(db, id, me, true); }, this.fence(ctx));
+    const viewer = body.kind === "team" ? await teamVisibility(ctx, me) : me;
     const teams = this.core.deps.roomTeams;
     const expansion = (db: DB) => {
       if (body.kind !== "team") return null;
       if (!teams || this.core.deps.roomTeams !== teams) throw new HubProtocolError("unavailable");
+      if (!teamInScope(teams, db, body.id, viewer)) throw new HubProtocolError("invalid");
       const out = teams.expand(db, [body.id]); if (out.missing.length) throw new HubProtocolError("invalid"); return out;
     };
-    const selectedTeam = this.core.atomic(expansion), teamImage = JSON.stringify(selectedTeam);
+    const selectedTeam = this.core.atomic(expansion, this.fence(ctx)), teamImage = JSON.stringify(selectedTeam);
     const people = body.kind === "person" ? [body.id] : body.kind === "team" ? selectedTeam!.people : (await this.groupSelection(ctx, me, body.id)).people.map(p => p.id);
     const ids = [...new Set(people)];
     const assertCount = (db: DB) => {
