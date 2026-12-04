@@ -1,0 +1,8 @@
+HEAD 4ab03518bb906bc66e6cc3883a3d970b90b428af MODE=after DEV=desk LANG=en
+{"mode":"after","dev":"desk","lang":"en","sendDisabledEmpty":true,"boxValue":"","sendDisabledReady":false,"sentBody":{"text":"","files":1},"post":{"status":200,"code":null},"imagesAfterSend":1,"toFleet":{"text":"","attachments":["chart.png image/png 768B"]},"reload":{"navType":"reload","markerGone":true},"answerShownAfterReload":true,"imagesInThread":1}
+HEAD 4ab03518bb906bc66e6cc3883a3d970b90b428af MODE=after DEV=desk LANG=zh-TW
+{"mode":"after","dev":"desk","lang":"zh-TW","sendDisabledEmpty":true,"boxValue":"","sendDisabledReady":false,"sentBody":{"text":"","files":1},"post":{"status":200,"code":null},"imagesAfterSend":1,"toFleet":{"text":"","attachments":["chart.png image/png 768B"]},"reload":{"navType":"reload","markerGone":true},"answerShownAfterReload":true,"imagesInThread":1}
+HEAD 4ab03518bb906bc66e6cc3883a3d970b90b428af MODE=after DEV=phone LANG=en
+{"mode":"after","dev":"phone","lang":"en","sendDisabledEmpty":true,"boxValue":"","sendDisabledReady":false,"sentBody":{"text":"","files":1},"post":{"status":200,"code":null},"imagesAfterSend":1,"toFleet":{"text":"","attachments":["chart.png image/png 768B"]},"reload":{"navType":"reload","markerGone":true},"answerShownAfterReload":true,"imagesInThread":1}
+HEAD 4ab03518bb906bc66e6cc3883a3d970b90b428af MODE=after DEV=phone LANG=zh-TW
+{"mode":"after","dev":"phone","lang":"zh-TW","sendDisabledEmpty":true,"boxValue":"","sendDisabledReady":false,"sentBody":{"text":"","files":1},"post":{"status":200,"code":null},"imagesAfterSend":1,"toFleet":{"text":"","attachments":["chart.png image/png 768B"]},"reload":{"navType":"reload","markerGone":true},"answerShownAfterReload":true,"imagesInThread":1}
