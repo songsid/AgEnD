@@ -1,5 +1,6 @@
 import { prepareGroupGrantChange, replacingNested } from "./grant-change-preview.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
+import { teamInScope, teamVisibility } from "./teams/store.js";
 import { roomDiscoverySupported, roomDiscoverySnapshot, roomFindable } from "./room-agent-discovery-model.js";
 import { carryLapsePermissions, catalogLapse, consumeLapse, hasLapse, HUB_LAPSE_CARRY } from "./lapse-carry.js";
 import { settleSharingWithdrawal, type SharingSettlement } from "./sharing-withdrawal.js";
@@ -441,13 +442,17 @@ export class HubCatalogService {
       if (input.subject?.kind === "team") {
         const reader = this.core.deps.roomTeams, read = reader?.read, teamId = input.subject.teamId;
         if (!reader || !read) throw new HubProtocolError("unavailable");
-        const selected = this.core.atomic(db => read.call(reader, db, teamId));
+        const viewer = await teamVisibility(ctx, me);
+        const selected = this.core.atomic(db => teamInScope(db, teamId, viewer) ? read.call(reader, db, teamId) : null);
         if (!selected) throw new HubProtocolError("not-found");
         const image = JSON.stringify(selected);
         directoryPermit = { assertCurrent: () => {
           this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-          if (this.core.deps.roomTeams !== reader || reader.read !== read
-            || this.core.atomic(db => JSON.stringify(read.call(reader, db, teamId))) !== image) throw new HubProtocolError("conflict");
+          if (this.core.deps.roomTeams !== reader || reader.read !== read) throw new HubProtocolError("conflict");
+          this.core.atomic(db => {
+            if (!teamInScope(db, teamId, viewer)) throw new HubProtocolError("not-found");
+            if (JSON.stringify(read.call(reader, db, teamId)) !== image) throw new HubProtocolError("conflict");
+          });
         } };
         return { subject: { kind: "team", teamId }, label: selected.name };
       }

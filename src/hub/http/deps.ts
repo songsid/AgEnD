@@ -57,7 +57,7 @@ export interface HubHttpDeps {
   roomAgentRequests?(core: import("./core.js").HubCore, host: import("../invitations.js").RoomInvitationHost): import("../room-agent-requests.js").HubRoomAgentRequests;
   roomTeams?: import("../teams/types.js").HubTeamReader;
   /** C-owned Team list projection; suggestions confer no creation/membership authority. */
-  roomTeamCandidates?(db: Database.Database, prefix: string): readonly { id: string; name: string; people: number }[];
+  roomTeamCandidates?(db: Database.Database, prefix: string, viewer: import("../types.js").PersonId | null): readonly { id: string; name: string; people: number }[];
   /** M-3533 R1: offer the room office (room-office-v1); absent until the room page draws it (R1-page). */
   roomOffice?: boolean;
   /** Track A's optional host adapter; absent means the room assistant is disabled. */
