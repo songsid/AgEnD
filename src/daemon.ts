@@ -13994,7 +13994,8 @@ export class Daemon extends EventEmitter {
         type: "fleet_outbound",
         tool,
         args,
-        ...(operationId ? { operationId, sourceDaemonBootId: this.bootId } : {}),
+        // #4775 (Fable): General's contact proposal is fenced to the generation that sent it, request context ON or OFF.
+        ...(operationId ? { operationId, sourceDaemonBootId: this.bootId } : tool === "propose_contact_change" ? { sourceDaemonBootId: this.bootId } : {}),
         fleetRequestId: fleetReqId,
         // Preserve the exact adapter world that supplied the chat context. An
         // instance binding is only a fallback: persisted/runtime context can be

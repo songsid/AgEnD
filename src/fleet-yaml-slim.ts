@@ -21,6 +21,9 @@ export const PRESERVED_INSTANCE_FIELDS = new Set([
   "systemPrompt",
   "worktree_source",
   "profile",
+  // #4559 (Prism): an agent's own dashboard switch is its own choice, not a copy of the fleet's. Stripped when it
+  // equalled the default, a fleet-wide off/on round trip turned that agent's own off into on.
+  "dashboard",
 ]);
 
 export type FleetConfigPath = Array<string | number>;

@@ -291,3 +291,11 @@ it("M-3896 full and duplicate pending scheduling never prevent the real pre-past
  expect(pasted).toBe(131);expect(duplicate.pendingReply).toBeUndefined();expect(await waiting).toBeUndefined();
  expect(d.requestContextTurnSnapshot().token).toBe(snapshot.token);d.requestContextPendingReplies.clear();
 });
+it("OFF: a General's propose_contact_change carries the sending daemon's boot id (Fable #4775 note), still without a call id", () => {
+  const off = rig(false);
+  off.daemon.handleOwnedToolCall({ type: "tool_call", tool: "propose_contact_change", args: { change: { kind: "origin-clear", target: "worker" } }, requestId: 2 }, off.socket);
+  const frame: any = off.frames.at(-1);
+  expect(frame).toMatchObject({ type: "fleet_outbound", tool: "propose_contact_change", sourceDaemonBootId: off.daemon.bootId });
+  expect(frame.requestContextCallId).toBeUndefined();
+  expect(off.fm.captureRequestContextIpcCall("worker", frame, off.ipc)).toBe(true); off.clearTimers();
+});
