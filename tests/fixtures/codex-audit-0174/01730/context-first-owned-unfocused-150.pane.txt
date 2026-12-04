@@ -1,0 +1,45 @@
+                                                                                                   │                                               +
+  >_ OpenAI Codex (v0.173.0)                                                                       │
+     /audit/run-01730/owned-context-first                                     │ Open in sidebar
+  permissions: YOLO mode                                                                           │
+                                                                                                   │ You can start a side chat after your first
+                                                                                                   │ message in the main chat.
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+                                                                                                   │
+›                                                                                                  │
+                                                                                                   │
+  00000000-0000-7000-8000-000000000173 · Context 100% left · mock-model default · ~/.cache/codex-  │
+  audit-0174/l/run-01730/owned-context-first · master                                              │
+                                                                                                   │ esc back · ^x - hide pane

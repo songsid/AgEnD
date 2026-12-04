@@ -1,0 +1,15 @@
+› hello
+
+• ok
+
+  Worked for <1s • 21:26
+
+■ Automatic reconnect could not restore this session. Your draft is still editable. Copy it before quitting with
+  Ctrl+C, then reconnect with the same command.
+
+■ Automatic reconnect timed out while connecting to the server.
+
+› Ask Codex to do anything
+
+  GPT-5.6-Sol default · /tmp/project
+  ^c quit

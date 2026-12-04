@@ -1,0 +1,15 @@
+› hello
+
+• ok
+
+  Worked for <1s • 21:26
+
+■ Automatic reconnect failed. Check the server and press Ctrl+R to retry. Your draft is still editable. Copy it
+  before quitting with Ctrl+C.
+
+■ Automatic reconnect timed out while connecting to the server.
+
+› Ask Codex to do anything
+
+  GPT-5.6-Sol default · /tmp/project
+  ^r reconnect in Insert mode · ^c quit
