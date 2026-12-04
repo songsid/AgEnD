@@ -41,7 +41,7 @@ describe("M-4129 Administration's columns", () => {
   it("Teams, Roles, This Hub (with Email, S-297) and the directory page are scoped too; Roles and This Hub sit in .s-section-layout", () => {
     const src = readFileSync(join(process.cwd(), "src/ui/panel-hub.js"), "utf8");
     expect(src).toContain('if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout">');
-    expect(src).toContain(': html`${bar}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")}');
+    expect(src).toContain('return html`${bar}${top}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")}');
     expect(src).toContain('if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2');
     expect(src).not.toMatch(/\$\{bar\}<div class="col hub-owner">/);
     const dir = readFileSync(join(process.cwd(), "src/ui/hub-directory-editor.js"), "utf8");

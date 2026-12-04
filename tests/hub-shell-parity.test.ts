@@ -89,7 +89,8 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     expect(pg.root.querySelector(".hub-ov")).toBeTruthy();
     router.navigate("/ui/hub/admin?view=roles");
     await import("/ui/js/hub-roles.js");
-    await until(() => calls.includes("GET /hub/v1/roles"));
+    // S-299: Permissions' "Who can do what" reads the roles too, so wait for the roles page itself (its stylesheet link).
+    await until(() => calls.includes("GET /hub/v1/roles") && pg.document.querySelector('[data-hub-roles-css="1"]'));
     expect(calls).toContain("GET /hub/v1/roles");
     expect(pg.root.querySelector(".hub-ov")).toBeNull();
     const styles = pg.document.querySelector('[data-hub-roles-css="1"]'); expect(styles).toBeTruthy();

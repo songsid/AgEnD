@@ -1,0 +1,159 @@
+// S-299 (S-293 §3, batch C): Administration → Permissions opens with "Who can do what" — read-only, for Hub administrators.
+// Each ability lists every place that grants it, read live from the same answers the editors read, and each source is a link
+// to where it is edited. The words follow the server's decisions (src/hub/roles/evaluate.ts, rooms/admin.ts, mcp/policy.ts,
+// personal/owner-host.ts): nothing here decides who may do what. Below it, the Roles and Allowed list sub-tabs.
+import { html, useEffect, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+import { navigate } from "/assets/app-nav.js";
+import { Skeleton } from "/assets/ui-states.js";
+import { roleName } from "./hub-role-view.js";
+import { hr } from "./hub-roles-strings.js";
+import { policyRows } from "./hub-policy-subjects.js";
+
+register("hubPermSummary", {
+  en: {
+    title: "Who can do what", lead: "Each ability lists every place that grants it. Any one of them is enough.", ability: "Ability", sources: "Granted by", sep: ", ",
+    chat: "Chat with agents", share: "Share agents", connect: "Connect a Fleet", rooms: "Create rooms", apps: "Use their own AI app", personal: "Personal agents",
+    legacyChat: "No limits yet: everyone who can sign in, with agents whose owners allowed them", legacyShare: "No limits yet: everyone who can sign in, from their own Fleet",
+    legacyConnect: "A join code, an invitation or a Hub administrator’s approval",
+    legacyNote: "No limits yet: everyone who can sign in can chat with agents whose owners allowed them, and share agents from their own Fleet. Connecting a Fleet still needs a join code, an invitation or a Hub administrator’s approval. The limits start when you add the first entry.",
+    paused: "Nobody: the allowed list is paused",
+    pausedNote: "The allowed list is paused: nobody can chat with agents, share agents or connect a Fleet until it is turned back on.",
+    listOne: "Allowed list: 1 entry", listN: "Allowed list: {0} entries", roles: "Roles: {0}", noRoles: "Roles: none",
+    excludedOne: "Excluded: 1 person", excludedN: "Excluded: {0} people", codesOne: "Join codes: 1 live", codesN: "Join codes: {0} live",
+    admins: "Hub administrators: always", everyone: "Everyone who can chat with agents: {0}", on: "on", off: "off",
+    named: "Named list: {0}, {1}", personOne: "1 person", personN: "{0} people", teamOne: "1 team", teamN: "{0} teams",
+    entriesOne: "Named list: 1 entry", entriesN: "Named list: {0} entries", allSignIn: "Everyone who can sign in", offAll: "Off for everyone",
+    unread: "Couldn’t read this. Reload the page to try again.",
+    rootNote: "The first administrator runs this Hub because the Hub host names them, not through the Administrator role, so the roles above don’t give them chat, share or connect a Fleet. “{0}” under Roles gives them all three.",
+    sub: "Permission settings", subRoles: "Roles", subAllowed: "Allowed list",
+  },
+  "zh-TW": {
+    title: "誰可以做什麼", lead: "每一種能力列出所有給它的地方。任何一個來源允許，就算允許。", ability: "能力", sources: "從哪裡來", sep: "、",
+    chat: "和 Agent 聊天", share: "分享 Agent", connect: "連接 Fleet", rooms: "開房間", apps: "用自己的 AI App", personal: "個人 Agent",
+    legacyChat: "目前沒有限制：所有可以登入的人，限擁有者允許他使用的 Agent", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
+    legacyConnect: "加入碼、邀請或 Hub 管理員核准",
+    legacyNote: "目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。",
+    paused: "沒有人：允許清單已暫停",
+    pausedNote: "允許清單已暫停：重新開啟之前，沒有人能和 Agent 聊天、分享 Agent 或連接 Fleet。",
+    listOne: "允許清單：1 個", listN: "允許清單：{0} 個", roles: "角色：{0}", noRoles: "角色：沒有",
+    excludedOne: "已排除：1 人", excludedN: "已排除：{0} 人", codesOne: "加入碼：1 組有效", codesN: "加入碼：{0} 組有效",
+    admins: "Hub 管理員：一定可以", everyone: "所有可以和 Agent 聊天的人：{0}", on: "開", off: "關",
+    named: "名單：{0}、{1}", personOne: "1 人", personN: "{0} 人", teamOne: "1 個團隊", teamN: "{0} 個團隊",
+    entriesOne: "名單：1 個", entriesN: "名單：{0} 個", allSignIn: "所有可以登入的人", offAll: "全部關閉",
+    unread: "讀不到這一項。請重新整理頁面再試一次。",
+    rootNote: "第一位管理員能管理這個 Hub，是因為 Hub 主機指定了他，不是靠「管理員」角色；所以上面的角色不會給他聊天、分享 Agent、連接 Fleet。到「角色」按「{0}」就能一次拿到這三項。",
+    sub: "權限設定", subRoles: "角色", subAllowed: "允許清單",
+  },
+});
+export const hps = (key, ...a) => t(`hubPermSummary.${key}`, ...a);
+const count = (n, one, many) => n === 1 ? hps(one) : hps(many, n);
+
+/** Where each source is edited: Administration's ?view=. */
+export const SOURCE_VIEWS = Object.freeze({ roles: "permissions", list: "allowed-list", codes: "people", features: "features" });
+const SELF = [["chat", "ask_agents", "legacyChat"], ["share", "publish_agents", "legacyShare"], ["connect", "pair_fleet", "legacyConnect"]];
+const current = (a, now) => a.startsAt <= now && (a.expiresAt === null || a.expiresAt === undefined || a.expiresAt > now);
+// An allowed-list AD group is carried as an assignment (src/hub/roles/convert.ts): it is the allowed list's, not a role's.
+const listAssignment = (a) => String(a.id).startsWith("legacy:group:");
+
+/** Role names that grant `perms` to someone now (a current assignment; connect needs at least one Fleet). */
+function roleNames(view, perms, now, needsFleet = false) {
+  const policy = view?.policy; if (!policy) return null;
+  const roles = new Map(policy.roles.map((r) => [r.id, r])), names = [];
+  for (const a of policy.assignments) {
+    const role = roles.get(a.roleId);
+    if (!role || listAssignment(a) || !current(a, now) || !perms.some((p) => role.permissions.includes(p))) continue;
+    if (needsFleet && !((a.maxFleets ?? role.defaultMaxFleets) > 0)) continue;
+    const name = roleName(role, view); if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+const rolesLine = (names) => names === null ? null : { text: names.length ? hps("roles", names.join(hps("sep"))) : hps("noRoles"), to: SOURCE_VIEWS.roles };
+const failed = () => ({ text: hps("unread"), failed: true });
+
+/**
+ * The table's rows from the answers read (each `{ok:false}` or null when it could not be read; `rooms`/`apps`/`personal`
+ * undefined when this Hub doesn't offer the feature). Pure: the tests pin each row against the server's rules.
+ */
+export function permissionRows({ roles = null, list = null, codes = null, rooms, apps, personal } = {}, now = Date.now()) {
+  const view = roles?.ok ? roles.view : null, policy = list?.ok ? list.policy : null;
+  const state = policy?.state ?? view?.policy?.state ?? null, rolesActive = view?.policy?.rolesActive === true;
+  const rows = [];
+  for (const [key, cap, legacy] of SELF) {
+    let sources;
+    if (state === null) sources = [failed()];
+    else if (state === "never-enabled") sources = [{ text: hps(legacy), to: SOURCE_VIEWS.list }];
+    else if (state === "suspended") sources = [{ text: hps("paused"), to: SOURCE_VIEWS.list }];
+    else {
+      const fleet = cap === "pair_fleet";
+      const entries = policy ? policyRows(policy).filter((r) => r.allow?.includes(cap) && (!fleet || r.maxFleets >= 1)).length : null;
+      const denied = policy ? (policy.denies ?? []).filter((d) => d.deny?.includes(cap)).length : 0;
+      sources = [rolesLine(roleNames(view, [cap], now, fleet)) ?? (roles ? failed() : null),
+        entries === null ? failed() : { text: count(entries, "listOne", "listN"), to: SOURCE_VIEWS.list },
+        denied ? { text: count(denied, "excludedOne", "excludedN"), to: SOURCE_VIEWS.list } : null].filter(Boolean);
+    }
+    if (key === "connect" && state !== "suspended" && codes) {
+      const live = codes.ok && Array.isArray(codes.codes) ? codes.codes.filter((c) => c?.state === "live").length : null;
+      if (live === null) sources.push(failed()); else if (live) sources.push({ text: count(live, "codesOne", "codesN"), to: SOURCE_VIEWS.codes });
+    }
+    rows.push({ key, sources });
+  }
+  if (rooms !== undefined) {
+    const r = rooms?.ok ? rooms : null;
+    rows.push({ key: "rooms", sources: [{ text: hps("admins"), to: SOURCE_VIEWS.features },
+      r ? { text: hps("everyone", hps(r.everyone ? "on" : "off")), to: SOURCE_VIEWS.features } : failed(),
+      r ? { text: hps("named", count((r.people ?? []).length, "personOne", "personN"), count((r.teams ?? []).length, "teamOne", "teamN")), to: SOURCE_VIEWS.features } : null,
+      // Role grants for rooms count only while roles are on (rooms/admin.ts after S-298); the Administrator role is "Hub administrators".
+      rolesActive ? rolesLine(roleNames({ ...view, policy: { ...view.policy, roles: view.policy.roles.filter((x) => x.kind !== "admin") } }, ["rooms.create", "hub.admin"], now)) : null].filter(Boolean) });
+  }
+  if (apps !== undefined) {
+    const a = apps?.ok ? apps : null;
+    rows.push({ key: "apps", sources: [!a ? failed() : { text: !a.enabled ? hps("offAll") : a.everyone ? hps("allSignIn") : count((a.subjects ?? []).length, "entriesOne", "entriesN"), to: SOURCE_VIEWS.features }] });
+  }
+  if (personal !== undefined) {
+    const p = personal?.ok ? personal : null;
+    rows.push({ key: "personal", sources: !p ? [failed()] : !p.enabled ? [{ text: hps("offAll"), to: SOURCE_VIEWS.features }]
+      : [{ text: hps("admins"), to: SOURCE_VIEWS.features }, { text: hps("named", count((p.people ?? []).length, "personOne", "personN"), count((p.teams ?? []).length, "teamOne", "teamN")), to: SOURCE_VIEWS.features }] });
+  }
+  return rows;
+}
+/** The notes under the table: the allowed list's state in full, and the first administrator's own access. */
+export function permissionNotes({ roles = null, list = null } = {}) {
+  const view = roles?.ok ? roles.view : null, state = list?.ok ? list.policy?.state : view?.policy?.state;
+  return [state === "never-enabled" ? "legacyNote" : state === "suspended" ? "pausedNote" : null,
+    state && state !== "never-enabled" && view?.root && view.rootSelfUsed === false ? "rootNote" : null].filter(Boolean);
+}
+
+const open = (view) => (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); navigate(`/ui/hub/admin?view=${view}`); };
+/**
+ * The table. `features`: which feature rows this Hub offers ({rooms, apps, personal}); `scope`: the session's csrf, which the
+ * AI apps and personal agents reads are bound to.
+ */
+export function PermissionsSummary({ client, features = {}, scope = null }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const read = (fn) => Promise.resolve().then(fn).catch(() => ({ ok: false }));
+    const has = (m) => typeof client?.[m] === "function";
+    void Promise.all([has("roles") ? read(() => client.roles()) : null, has("groupPolicy") ? read(() => client.groupPolicy()) : null,
+      has("enrolmentCodes") ? read(() => client.enrolmentCodes()) : null,
+      features.rooms ? read(() => client.roomCreators()) : undefined, features.apps ? read(() => client.aiAppsSettings(client.aiAppsScope?.())) : undefined,
+      features.personal ? read(() => client.personalAgentSettings(scope)) : undefined])
+      .then(([roles, list, codes, rooms, apps, personal]) => { if (live) setData({ roles, list, codes, rooms, apps, personal }); });
+    return () => { live = false; };
+  }, [client, scope, features.rooms, features.apps, features.personal]);
+  if (!data) return html`<section class="card hub-perm-summary" aria-busy="true"><h3>${hps("title")}</h3><${Skeleton} variant="rows" lines=${4} /></section>`;
+  const rows = permissionRows(data), notes = permissionNotes(data);
+  return html`<section class="card hub-perm-summary" data-perm-summary="1"><h3>${hps("title")}</h3><p class="note">${hps("lead")}</p>
+    <table class="hub-perm-table"><thead><tr><th scope="col">${hps("ability")}</th><th scope="col">${hps("sources")}</th></tr></thead><tbody>
+      ${rows.map((r) => html`<tr key=${r.key} data-ability=${r.key}><th scope="row">${hps(r.key)}</th><td><ul class="hub-perm-sources">
+        ${r.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`} onClick=${open(s.to)}>${s.text}</a>` : html`<span class=${s.failed ? "err" : ""}>${s.text}</span>`}</li>`)}</ul></td></tr>`)}
+    </tbody></table>
+    ${notes.map((k) => html`<p key=${k} class="note" data-perm-note=${k}>${k === "rootNote" ? hps(k, hr("rootDefaults")) : hps(k)}</p>`)}</section>`;
+}
+/** Roles and Allowed list, under the table. `current`: "roles" or "allowed-list". */
+export function PermissionSubTabs({ current }) {
+  return html`<nav class="hub-admin-tabs hub-perm-subtabs" aria-label=${hps("sub")} data-perm-subtabs="1">
+    ${[["permissions", "roles", "subRoles"], ["allowed-list", "allowed-list", "subAllowed"]].map(([view, k, word]) => html`<a key=${k} href=${`/ui/hub/admin?view=${view}`}
+      class=${`hub-admin-tab${k === current ? " active" : ""}`} aria-current=${k === current ? "page" : undefined} onClick=${open(view)}>${hps(word)}</a>`)}</nav>`;
+}

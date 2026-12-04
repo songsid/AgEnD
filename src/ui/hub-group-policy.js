@@ -19,8 +19,12 @@ import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
 
 import { hr } from "./hub-read-strings.js";
 import { pasteText } from "./hub-people-paste.js";
+import { AdGroupsNote } from "./hub-ad-groups-note.js";
 
 export const CAPS = [["ask_agents", "capAsk"], ["publish_agents", "capPublish"], ["pair_fleet", "capPair"]];
+// S-299 (S-293 §9, leader Q1): every new entry starts with chat and connect, one Fleet each — what most people are added
+// for; the administrator sees the row before Save and can change both. Saved rows are never changed.
+export const NEW_ROW = Object.freeze(["ask_agents", "pair_fleet"]);
 const PREVIEW_DELAY_MS = 400;
 const READ_BUSY = "busy";
 // M-2724: the step that failed, when the Hub says which (an older Hub doesn't: the plain "didn't answer").
@@ -116,15 +120,18 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
     if (r.ok && r.reason) { setAddError(r.reason === "unknown" && Object.hasOwn(FAILURE, r.failure ?? "") ? failureText(FAILURE[r.failure], directory) : hg(RESOLVE_REASON[r.reason] || "unknownGroup")); return; }
     const key = { realm: r.realm, objectId: r.objectId };
     if (groups.some((g) => subjectKind(g) === "group" && subjectId(g) === key.objectId)) { setAddError(hg("duplicate")); return; }
-    // A newly allowed group starts with chat only and one fleet (#3298 decision 2); more is the admin's explicit choice.
-    setGroups([...groups, { group: key, dn: r.dn, allow: ["ask_agents"], maxFleets: 1 }]); setDn("");
+    addRow({ group: key, dn: r.dn, allow: [...NEW_ROW], maxFleets: 1 }); setDn("");
   };
   const addPicked = async (kind, value) => {
     if (kind === "group") return add(null, value.dn);
-    const row = pickedPolicyRow(kind, value, ["ask_agents"]);
+    const row = pickedPolicyRow(kind, value, [...NEW_ROW]);
     if (groups.some(old => subjectKey(old) === subjectKey(row))) { setAddError(hg("duplicate")); return; }
-    setAddError(""); setGroups(old => [...old, row]);
+    setAddError(""); addRow(row);
   };
+  // S-299: a list that was never on starts limiting with its first entry (shown as "Turns on when you save" until Save);
+  // removing that entry again before Save leaves it off.
+  const addRow = (row) => { setGroups(old => [...old, row]); if (policy?.state === "never-enabled") setState("enabled"); };
+  const removeRow = (i) => { const rest = groups.filter((_, j) => j !== i); setGroups(rest); if (policy?.state === "never-enabled" && !rest.length) setState("never-enabled"); };
   const setCap = (i, cap, on) => setGroups(groups.map((g, j) => j !== i ? g : { ...g, allow: on ? [...g.allow, cap] : g.allow.filter((x) => x !== cap),
     // Connecting a fleet needs at least one slot.
     maxFleets: on && cap === "pair_fleet" && g.maxFleets === 0 ? 1 : g.maxFleets }));
@@ -180,14 +187,14 @@ export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=
           ? html`<button type="button" class="btn btn-sm" onClick=${() => setState("suspended")}>${hg("turnOff")}</button>`
           : html`<button type="button" class="btn btn-sm" onClick=${() => setState("enabled")}>${hg("turnOn")}</button>`}</div>` : null}
       </section>
-      <section class="card hub-groups-list"><h3>${hg("groupsTitle")}</h3>
+      <section class="card hub-groups-list"><h3>${hg("groupsTitle")}</h3>${view.supported ? html`<${AdGroupsNote} />` : null}
         ${groups.length ? html`<div class="hub-rows">${groups.map((g, i) => html`<div key=${subjectKey(g)} class="s-row hub-row hub-group-row" data-group=${subjectKind(g) === "group" ? subjectId(g) : undefined} data-subject=${subjectKey(g)}>
           <span class="hub-row-text"><${PolicySubjectLabel} row=${g} teams=${teamSummaries} /></span>
           ${CAPS.map(([cap, word]) => html`<label key=${cap} class="hub-group-cap"><input type="checkbox" checked=${g.allow.includes(cap)} disabled=${!editable} onChange=${(e) => setCap(i, cap, e.target.checked)} /> ${hg(word)}</label>`)}
           ${subjectKind(g) === "group" && view.supported ? html`<${NestedMembershipCheckbox} checked=${g.includeNested} disabled=${!editable} onChange=${includeNested =>
             setGroups(rows => rows.map((row, j) => j === i ? { ...row, includeNested } : row))} />` : null}
           <label class="field hub-group-fleets" title=${hg("fleetsHint")}><span>${hg("fleets")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable || !g.allow.includes("pair_fleet")} onInput=${(e) => setFleets(i, e.target.value)} /></label>
-          ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => setGroups(groups.filter((_, j) => j !== i))}>${hg("remove")}</button>` : null}
+          ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => removeRow(i)}>${hg("remove")}</button>` : null}
         </div>`)}</div>` : html`<p class="note">${hg("noGroups")}</p>`}
         ${editable ? html`<${SubjectPicker} client=${c} disabled=${adding || saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked}
           already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}

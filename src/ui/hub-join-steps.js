@@ -10,14 +10,12 @@
  *   code then satisfies step 2), `host` = the display host of step 3's sentence, `onChanged()` after create/revoke so this
  *   card reads its steps again. Revoking stays the component's own (it lists retained codes even with creation off).
  */
-import { html, useEffect, useRef, useState } from "/assets/app-html.js";
-import { policyRows, draftPolicySubjects, pickedPolicyRow, subjectKind, subjectId, subjectKey, useAllowedTeams, PolicySubjectLabel, NestedMembershipCheckbox, NestedMembershipImpact, NestedPreviewUnavailable } from "./hub-policy-subjects.js";
-import { SubjectPicker, subjectText } from "./hub-subject-picker.js";
+import { html, useEffect, useState } from "/assets/app-html.js";
+import { policyRows } from "./hub-policy-subjects.js";
 
 import { register, t } from "/assets/app-i18n.js";
 import { hubClient } from "./hub-client.js";
 import { navigate } from "/assets/app-nav.js";
-import { pasteText } from "./hub-people-paste.js";
 export const joinStepsV1 = true;
 // S-294: this copy takes `admitted` (no read before admission) and `groupScope`. A tab's older copy ignores both, so
 // hub-company-join.js mounts it only for the Hub administrator and gives anyone else its own card.
@@ -33,15 +31,9 @@ register("hubJoinSteps", {
     step3Off: "Finish steps 1 and 2 first.", reading: "Checking the saved Hub settings…", readFailed: "Could not refresh the Hub settings. Try again.", retry: "Try again",
     title: "Let members connect Fleets", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
     step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
-    step2: "Who can connect a Fleet", step2Hint: "Add an AD group, team or person who may connect a Fleet, then save.",
-    step2Code: " A live join code counts too.", step2Admin: "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step.", step2ByCode: "Done because a join code is live: anyone it covers can connect.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
-    perPerson: "Each person up to", fleetsUnit: "Fleets", capAsk: "Chat with agents", capPublish: "Share agents", remove: "Remove",
-    noGroups: "No group, team or person yet.", previewing: "Checking what this changes…", noImpact: "Nobody loses anything.",
-    losing: "These people lose an action", suspended: "These are paused when you save", adminLosesChat: "You would no longer be able to chat with agents.",
-    save: "Save", saving: "Saving…", saved: "Saved.", conflict: "Someone else changed this. The page now shows the saved version.",
-    stale: "The check is out of date. It has been run again; look at it and save again.", failed: "Could not save. Try again.",
+    step2: "Who can connect a Fleet", step2Hint: "Who may connect a Fleet is set in the allowed list.", step2CountOne: "1 entry in the allowed list", step2Count: "{0} entries in the allowed list", step2CountNone: "No entries in the allowed list yet",
+    step2Code: " A live join code counts too.", step2Admin: "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step.", step2ByCode: "Done because a join code is live: anyone it covers can connect.", 
     unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it under This Hub → Edit AD connection, or send individual invitations instead.", unsupportedNoEditor: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
-    duplicate: "That group is already on the list.", notFound: "No such group.", notSecurity: "That is not a security group.", invalidDn: "That is not a distinguished name.", unknownGroup: "The group could not be checked. Try again.",
     groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
   },
@@ -53,20 +45,17 @@ register("hubJoinSteps", {
     step3Off: "請先完成步驟 1 和 2。", reading: "正在確認 Hub 已儲存的設定…", readFailed: "目前無法更新 Hub 設定，請再試一次。", retry: "再試一次",
     title: "讓成員連接 Fleet", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
-    step2: "誰可以連接 Fleet", step2Hint: "新增可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
-    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
-    perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 聊天", capPublish: "分享 Agent", remove: "移除",
-    noGroups: "還沒有群組、團隊或人員。", previewing: "正在檢查這次變更的影響…", noImpact: "沒有人會失去任何權限。",
-    losing: "這些人會失去權限", suspended: "儲存後會暫停這些項目", adminLosesChat: "你將無法再和 Agent 聊天。",
-    save: "儲存", saving: "儲存中…", saved: "已儲存。", conflict: "有人剛改過這裡。頁面已顯示目前儲存的版本。",
-    stale: "檢查結果已過期，已重新檢查。請看過後再儲存一次。", failed: "無法儲存，請再試一次。",
+    step2: "誰可以連接 Fleet", step2Hint: "誰可以連接 Fleet 由允許清單決定。", step2CountOne: "允許清單有 1 個項目", step2Count: "允許清單有 {0} 個項目", step2CountNone: "允許清單還沒有項目",
+    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", 
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
-    duplicate: "這個群組已經在清單裡。", notFound: "找不到這個群組。", notSecurity: "這不是安全性群組。", invalidDn: "這不是辨別名稱。", unknownGroup: "目前無法確認這個群組，請再試一次。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
   },
 });
 const sw = (key, ...args) => t(`hubJoinSteps.${key}`, ...args);
+// S-299: step 2 counts the allowed list's saved entries (the server's); the list is edited on its own page.
+// Done by a live join code alone with an empty list, the reason stands instead (S-296, Prism #4819 P3).
+const entries = (n) => n === 0 ? sw("step2CountNone") : n === 1 ? sw("step2CountOne") : sw("step2Count", n);
 /** The web origin as people see it (spec 1.2): no https://, no :443. */
 /** S-296: This Hub → Edit AD connection exists only when the Hub offers the directory editor and this tab's client has it. */
 export const directoryEditorOffered = (features, client) => Array.isArray(features) && features.includes("directory-editor-v1") && client?.directoryEditorV1 === true;
@@ -107,111 +96,11 @@ export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = 
   </div></li>`;
 }
 
-const RESOLVE = { "not-found": "notFound", "not-security-group": "notSecurity", invalid: "invalidDn", unsupported: "unsupported", unknown: "unknownGroup" };
-const CAP_ORDER = ["ask_agents", "publish_agents", "pair_fleet"];
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** A group lets its members join: connect is allowed with at least one Fleet each. */
 export const groupLetsJoin = (g) => !!g && Array.isArray(g.allow) && g.allow.includes("pair_fleet") && g.maxFleets >= 1;
 /** Step 2 is done from saved state: the policy is on and a group lets members join — or a join code is live (B2). */
 export function step2Done(policy, codes) {
   return !!policy && policy.state === "enabled" && policyRows(policy).some(groupLetsJoin) || Array.isArray(codes) && codes.some((c) => c && c.state === "live");
-}
-/** The proposed policy: saved fields, these groups, switched on once it has a group (one 儲存, spec 1.2). */
-export function proposedPolicy(saved, groups) {
-  return draftPolicySubjects(saved, groups.length ? "enabled" : saved.state, groups);
-}
-
-/** Step 2: who can join — search, chips, each person's Fleet limit and the two other permissions; the server's check; one 儲存. */
-export function JoinStep2({ client = hubClient(), features = [], byCode = false, onSaved } = {}) {
-  // S-296: "Edit AD connection" is named only where This Hub offers it.
-  const unsupported = directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor";
-  const teamSummaries = useAllowedTeams(client);
-  const [view, setView] = useState(null), [groups, setGroups] = useState([]), [preview, setPreview] = useState(null);
-  const [msg, setMsg] = useState(null), [saving, setSaving] = useState(false), [dn, setDn] = useState(""), [dnOpen, setDnOpen] = useState(false), [again, setAgain] = useState(0);
-  const live = useRef(true), seq = useRef(0);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const load = async () => {
-    if (typeof client.groupPolicy !== "function") { setView({ supported: false, binding: "ready", policy: null }); return; }   // an older client
-    let r; try { r = await client.groupPolicy(); } catch { r = { ok: false }; }
-    if (!live.current) return;
-    if (!r.ok) { setView(old => ({ ...old, failed: true })); return; }
-    setView(r); setGroups(r.policy ? policyRows(r.policy) : []); setPreview(null);
-  };
-  useEffect(() => { void load(); }, []);
-  const policy = view && view.policy, editable = !!policy && view.supported === true && view.binding === "ready";
-  const draft = policy ? proposedPolicy(policy, groups) : null, changed = !!draft && !same(draft, proposedPolicy(policy, policyRows(policy))) || !!policy && !!groups.length && policy.state !== "enabled";
-  useEffect(() => {
-    if (!editable || !changed) { setPreview(null); return undefined; }
-    const mine = ++seq.current; setPreview({ loading: true });
-    const timer = setTimeout(async () => {
-      let r;
-      try { r = await client.previewGroupPolicy(draft); } catch { r = { ok: false }; }
-      if (live.current && mine === seq.current) setPreview(r.ok ? { ok: true, ...r } : { ok: false, code: r.code });
-    }, 400);
-    return () => { clearTimeout(timer); ++seq.current; };
-  }, [editable, JSON.stringify(draft), changed, again]);
-  const addResolved = async (text) => {
-    setMsg(null);
-    const r = await client.resolveGroup(text);
-    if (!live.current) return false;
-    if (!r.ok || r.reason) { setMsg({ err: true, text: sw(r.ok ? (r.reason === "unsupported" ? unsupported : RESOLVE[r.reason] || "unknownGroup") : r.code === "unsupported" ? unsupported : "unknownGroup") }); return false; }
-    if (groups.some((g) => subjectKind(g) === "group" && subjectId(g) === r.objectId)) { setMsg({ err: true, text: sw("duplicate") }); return false; }
-    // In this card a group is added to let its members join: chat and connect, one Fleet each (the admin can change both).
-    setGroups((gs) => [...gs, { group: { realm: r.realm, objectId: r.objectId }, dn: r.dn, allow: ["ask_agents", "pair_fleet"], maxFleets: 1 }]);
-    return true;
-  };
-  const addPicked = async (kind, value) => {
-    if (kind === "group") return addResolved(value.dn);
-    const row = pickedPolicyRow(kind, value, ["ask_agents", "pair_fleet"]);
-    if (groups.some(old => subjectKey(old) === subjectKey(row))) { setMsg({ err: true, text: sw("duplicate") }); return; }
-    setMsg(null); setGroups(old => [...old, row]);
-  };
-  const setCap = (i, cap, on) => setGroups(groups.map((g, j) => j !== i ? g : { ...g, allow: on ? [...new Set([...g.allow, cap])] : g.allow.filter((x) => x !== cap) }));
-  const setNested = (i, includeNested) => setGroups(rows => rows.map((row, j) => i === j ? { ...row, includeNested } : row));
-  const setFleets = (i, n) => setGroups(groups.map((g, j) => { if (j !== i) return g; const m = Math.max(0, Math.min(8, Math.floor(Number(n)) || 0));
-    return { ...g, maxFleets: m, allow: m > 0 ? [...new Set([...g.allow, "pair_fleet"])] : g.allow.filter((x) => x !== "pair_fleet") }; }));
-  const save = async () => {
-    if (!preview || !preview.ok || saving) return;
-    setSaving(true); setMsg(null);
-    const r = await client.saveGroupPolicy(draft, preview.previewDigest);
-    if (!live.current) return;
-    setSaving(false);
-    if (r.ok) { setMsg({ text: sw("saved") }); await load(); onSaved?.(); return; }
-    setMsg({ err: true, text: sw(r.code === "conflict" ? "conflict" : r.code === "stale-preview" || r.code === "expired" ? "stale" : "failed") });
-    if (r.code === "conflict") await load(); else if (r.code === "stale-preview" || r.code === "expired") setAgain((n) => n + 1);
-  };
-  if (!view) return html`<p class="note" aria-busy="true">${sw("previewing")}</p>`;
-  if (view.failed) return html`<div class="hub-join-read-status"><p class="note" role="status">${sw("readFailed")}</p><button type="button" class="btn" onClick=${load}>${sw("retry")}</button></div>`;
-  const pv = preview && preview.ok ? preview.impact || {} : null;
-  return html`<div class="hub-join-step2">
-    ${view.supported !== true ? html`<p class="note" role="status">${sw(unsupported)}</p>` : null}
-    ${view.binding === "repair-required" ? html`<p class="err" role="alert">${sw("repair")}</p>` : null}
-    ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)}
-      already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}
-    ${byCode ? html`<p class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</p>` : null}
-    ${groups.length ? html`<ul class="hub-join-groups" role="list">${groups.map((g, i) => html`<li key=${subjectKey(g)} class="s-row hub-row" data-group=${subjectKind(g) === "group" ? subjectId(g) : undefined} data-subject=${subjectKey(g)}>
-      <span class="hub-row-text"><${PolicySubjectLabel} row=${g} teams=${teamSummaries} /></span>
-      <label class="field hub-join-fleets"><span>${sw("perPerson")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable} onInput=${(e) => setFleets(i, e.target.value)} /><span>${sw("fleetsUnit")}</span></label>
-      <label class="check"><input type="checkbox" checked=${g.allow.includes("ask_agents")} disabled=${!editable} onChange=${(e) => setCap(i, "ask_agents", e.target.checked)} /> ${sw("capAsk")}</label>
-      <label class="check"><input type="checkbox" checked=${g.allow.includes("publish_agents")} disabled=${!editable} onChange=${(e) => setCap(i, "publish_agents", e.target.checked)} /> ${sw("capPublish")}</label>
-      ${subjectKind(g) === "group" && view.supported ? html`<${NestedMembershipCheckbox} checked=${g.includeNested === true} disabled=${!editable || saving} onChange=${checked => setNested(i, checked)} />` : null}
-      ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => setGroups(groups.filter((_, j) => j !== i))}>${sw("remove")}</button>` : null}</li>`)}</ul>`
-      : byCode ? null : html`<p class="note">${sw("noGroups")}</p>`}
-    ${editable ? html`<details class="s-ui-disclosure hub-join-bydn" open=${dnOpen} onToggle=${(e) => setDnOpen(e.target.open)}><summary>${sw("byDn")}</summary>
-      <form class="hub-step-form" onSubmit=${async (e) => { e.preventDefault(); if (dn.trim() && await addResolved(dn.trim())) setDn(""); }}>
-        <label class="field"><span>${sw("dnLabel")}</span><input value=${dn} autocomplete="off" spellcheck=${false} onInput=${(e) => setDn(e.target.value)} /></label>
-        <button type="submit" class="btn btn-sm" disabled=${!dn.trim()}>${sw("dnAdd")}</button></form></details>` : null}
-    ${msg ? html`<p class=${msg.err ? "err" : "note"} role=${msg.err ? "alert" : "status"}>${msg.text}</p>` : null}
-    ${changed && editable ? html`<div class="hub-join-preview" aria-live="polite">${!preview || preview.loading ? html`<p class="note" aria-busy="true">${sw("previewing")}</p>`
-      : !preview.ok && preview.code !== "conflict" && (draft.groups.some(row => row.includeNested) || policy.groups.some(row => row.includeNested))
-        ? html`<${NestedPreviewUnavailable} retry=${() => setAgain(n => n + 1)} />`
-      : !preview.ok ? html`<p class="note" role="status">${sw(preview.code === "conflict" ? "conflict" : "failed")}</p>`
-      : html`<${NestedMembershipImpact} value=${pv.nestedMembership} />${pv.teamMembers !== undefined ? html`<p class="note">${subjectText("teamChecked", pv.teamMembers)}</p>` : null}${pv.adminLosesChat ? html`<p class="err" role="alert">${sw("adminLosesChat")}</p>` : null}
-        ${(pv.losingActions || []).length ? html`<p class="note"><b>${sw("losing")}</b>: ${pv.losingActions.map((r) => r.name || r.login || r.personId).join(", ")}</p>` : null}
-        ${(pv.suspendedOnSave || []).length ? html`<p class="note"><b>${sw("suspended")}</b>: ${pv.suspendedOnSave.map((r) => r.label || r.id).join(", ")}</p>` : null}
-        ${!pv.nestedMembership && !(pv.losingActions || []).length && !(pv.suspendedOnSave || []).length && !pv.adminLosesChat ? html`<p class="note">${sw("noImpact")}</p>` : null}
-        <div class="field-row"><button type="button" class="btn btn-primary" disabled=${saving} onClick=${save}>${saving ? sw("saving") : sw("save")}</button></div>`}</div>` : null}
-  </div>`;
 }
 
 /**
@@ -263,8 +152,8 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
     <ol class="hub-steps hub-join-steps">
       <li class=${s1 ? "done" : "now"} data-step="1"><div class="hub-step-body"><span><b>${sw("step1")}${mark(s1)}</b></span>
         ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled} disabled=${busy || !!error} onChange=${(e) => onToggle?.(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}</div></li>
-      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${byCode && !groups ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
-        ${groups ? html`<${JoinStep2} client=${client} features=${features} byCode=${byCode} onSaved=${changed} />
+      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${byCode ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
+        ${groups ? html`${policy && !(byCode && !policyRows(policy).length) ? html`<p class="note" data-step2-count=${String(policyRows(policy).length)}>${entries(policyRows(policy).length)}</p>` : null}
           <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=allowed-list"
             onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=allowed-list"); }}>${sw("groupsPage")}</a></div>`
           : listElsewhere === true ? null : html`<p class="note" role="status">${sw(listElsewhere === "pending" ? "reading" : directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor")}</p>`}</div></li>

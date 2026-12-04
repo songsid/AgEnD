@@ -19,14 +19,15 @@ function fake() {
  saveGroupPolicy: vi.fn(async () => ({ ok: true })), teamsLive: () => true, teams: async () => ({ ok: true, teams: [{ id: teamId, name: "Product team", memberCount: 2, leads: ["example/lead"], leadNames: ["Alex"] }] }),
  searchAllowedPeople: async () => ({ ok: true, people: [{ person, displayName: "Riley", login: "riley" }], truncated: false }), resolveGroup: async () => ({ ok: false }), searchGroups: async () => ({ ok: true, groups: [], truncated: false }) };
 }
-it("round-trips teams and people through both editor serializers without display metadata", () => {
+// S-299: the allowed list has one editor (step 2 of Let members connect Fleets only counts and links to it).
+it("round-trips teams and people through the editor's serializer without display metadata", () => {
  const p = policy(), all = rows.policyRows(p);
- expect(editors.draftPolicy(p, p.state, all)).toEqual(p); expect(steps.proposedPolicy(p, all)).toEqual(p);
+ expect(editors.draftPolicy(p, p.state, all)).toEqual(p); expect(steps.proposedPolicy).toBeUndefined();
  expect(steps.step2Done(p, [])).toBe(true);
 });
-it.each(["full", "manage"])("%s editor shows and preserves every selected subject and the server's team count", async which => {
+it("the editor shows and preserves every selected subject and the server's team count", async () => {
  const c = fake(); clients.setHubClient(c); const p = page({ storage: { agend_lang: "en", agend_tour_done: "1" } }); mounted.push(p);
- await p.mount(h(which === "full" ? editors.HubGroupPolicyPage : steps.JoinStep2, { client: c })); await settle(40);
+ await p.mount(h(editors.HubGroupPolicyPage, { client: c })); await settle(40);
  expect(p.document.body.textContent).toContain("Product team"); expect(p.document.body.textContent).toContain("Riley"); expect(p.document.body.textContent).toContain("Alex");
  const number = p.document.querySelector('input[type="number"]') as any; expect(number).toBeTruthy(); number.value = "6"; fire(number, "input");
  await until(() => c.previewGroupPolicy.mock.calls.length > 0);

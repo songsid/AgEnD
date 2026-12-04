@@ -204,7 +204,9 @@ describe("mounted Administration", () => {
   });
   it("an initial group-list failure offers read retry, not the misleading save error", async () => {
     let fail = true; const c = { groupPolicy: vi.fn(async () => fail ? { ok: false, status: 429, code: "backpressure" } : { ok: true, supported: true, binding: "ready", policy }) };
-    const p = await mount(h(steps.JoinStep2, { client: c })); expect(p.root.textContent).toContain("Try again"); expect(p.root.textContent).not.toContain("Could not save");
-    fail = false; fire(button(p, "Try again"), "click"); await settle(10); expect(p.root.textContent).toContain("CN=Colleagues,DC=test");
+    // S-299: step 2 counts the list (its one editor is the allowed-list page); the card's read retry brings the count.
+    const p = await mount(h(steps.HubJoinCard, { view: { enabled: true }, groups: true, client: c })); await settle(10);
+    expect(p.root.textContent).toContain("Try again"); expect(p.root.textContent).not.toContain("Could not save");
+    fail = false; fire(button(p, "Try again"), "click"); await settle(10); expect(p.root.querySelector("[data-step2-count]").textContent).toBe("1 entry in the allowed list");
   });
 });

@@ -37,9 +37,9 @@ Someone who is not the Hub administrator sees *"Only the Hub administrator can s
 
 The group must be a **security group** that exists in the directory. The editor says so plainly if it is not: *"No such group in the directory."*, *"That is not a security group."*, *"That is not a distinguished name."*, or *"That group is already listed."*
 
-A new group starts with **Chat with agents** only, and **Fleets** set to 1. Tick **Share agents** or **Connect a fleet** as needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a fleet** is ticked. **Remove** takes a group off the list.
+A new entry starts with **Chat with agents** and **Connect a fleet**, and **Fleets** set to 1. Change either before you save, and tick **Share agents** if needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a fleet** is ticked. **Remove** takes a group off the list.
 
-Nothing changes until you save.
+Nothing changes until you save. On a list that was never turned on, the first entry turns it on when you save (*"Turns on when you save."*).
 
 ### Check what the change does, then save
 

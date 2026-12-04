@@ -127,16 +127,19 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     expect(a.p.root.textContent).not.toContain("Group permissions");
   });
   it("roles off: Permissions is the allowed list; roles on: the roles page, with its allowed list at ?view=allowed-list", async () => {
+    // S-299: a Hub administrator's "Who can do what" reads both, so the page drawn is what tells the modes apart.
     const off = await admin({ view: "permissions" });
-    await until(() => off.c.groupPolicy.mock.calls.length);
-    expect(off.c.roles).not.toHaveBeenCalled();
+    await until(() => off.p.root.querySelector(".hub-groups"));
+    expect(off.p.root.querySelector("[data-perm-subtabs]")).toBeNull();
     await off.p.unmount(); off.p.restore(); pages.splice(pages.indexOf(off.p), 1); panel.resetHubSession();
     const on = await admin({ view: "roles", roles: true });
-    await until(() => on.c.roles.mock.calls.length);
-    expect(on.c.groupPolicy).not.toHaveBeenCalled();
+    await until(() => on.p.root.querySelector("[data-perm-subtabs] [aria-current=page]"));
+    expect(on.p.root.querySelector("[data-perm-subtabs] [aria-current=page]").textContent).toBe("Roles");
+    expect(on.p.root.querySelector(".hub-groups")).toBeNull();
     await on.p.unmount(); on.p.restore(); pages.splice(pages.indexOf(on.p), 1); panel.resetHubSession();
     const list = await admin({ view: "allowed-list", roles: true });
-    await until(() => list.c.groupPolicy.mock.calls.length);
+    await until(() => list.p.root.querySelector(".hub-groups") && list.p.root.querySelector("[data-perm-subtabs] [aria-current=page]"));
+    expect(list.p.root.querySelector("[data-perm-subtabs] [aria-current=page]").textContent).toBe("Allowed list");
   });
   it.each(["people", "teams", "permissions", "features", "this-hub", "allowed-list"])("the page title is Administration on ?view=%s", async (view) => {
     const a = await admin({ view });
