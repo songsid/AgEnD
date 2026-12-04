@@ -24,9 +24,10 @@ describe("Hub holds in Needs you (S-51)", () => {
         { side: "member", code: "hub-member-pairing", detail: "pair again", since: 20 },
       ],
     });
-    expect(items.filter((i) => i.reason === "hub_unavailable")).toEqual([
+    // M-4142: the member side has its own reason (this Fleet's connection; the Hub may be running).
+    expect(items.filter((i) => i.type === "hub")).toEqual([
       { id: "hub-hold:server:hub-incomplete:10", type: "hub", instance: "", reason: "hub_unavailable", detail: "not every part yet", since: 10 },
-      { id: "hub-hold:member:hub-member-pairing:20", type: "hub", instance: "", reason: "hub_unavailable", detail: "pair again", since: 20 },
+      { id: "hub-hold:member:hub-member-pairing:20", type: "hub", instance: "", reason: "hub_member_unavailable", detail: "pair again", since: 20 },
     ]);
     const before = renderSignature(items, 100);
     const after = renderSignature(deriveNeedsYou({ ...base, hubHolds: [{ side: "server", code: "hub-unsealed", detail: "x", since: 30 }] }), 100);
@@ -37,11 +38,13 @@ describe("Hub holds in Needs you (S-51)", () => {
     for (const locale of ["en", "zh-TW"] as const) {
       setLocale(locale);
       expect(t("needs.reason.hub_unavailable")).not.toBe("needs.reason.hub_unavailable");
+      expect(t("needs.reason.hub_member_unavailable")).not.toBe("needs.reason.hub_member_unavailable");
       for (const code of HUB_HOLD_CODES) expect(t(`hub.hold.${code}`), `${locale} ${code}`).not.toBe(`hub.hold.${code}`);
     }
     setLocale("en");
     for (const file of ["src/ui/shared/app-i18n.js", "src/ui/panel-needs.js"]) {
       expect((readFileSync(file, "utf8").match(/needs_reason_hub_unavailable:/g) ?? []).length, file).toBe(2);
+      expect((readFileSync(file, "utf8").match(/needs_reason_hub_member_unavailable:/g) ?? []).length, file).toBe(2);
     }
   });
 

@@ -98,7 +98,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
   | "tmux_hold";                                                    // M-2457: the bundled tmux's server/window held
 
 /** S-51: the Hub (or this fleet's Hub membership) is held: why, as the composition's reason code and localized text. */
@@ -403,7 +403,8 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // S-51: a held Hub says so once per side, with why; it is display-only (repair is local: settings, init, restart).
   for (const hold of inputs.hubHolds ?? []) items.push({
     id: `hub-hold:${hold.side}:${hold.code}:${hold.since}`, type: "hub", instance: "",
-    reason: "hub_unavailable", detail: hold.detail, since: hold.since,
+    // M-4142: the member side is this Fleet's connection to a Hub (the Hub itself may be running); the server side is the Hub here.
+    reason: hold.side === "member" ? "hub_member_unavailable" : "hub_unavailable", detail: hold.detail, since: hold.since,
   });
   for (const update of inputs.runtimeUpdates ?? []) items.push({
     id: `runtime-update:${update.key}`, type: "runtime", instance: "", owner: update.owner,
