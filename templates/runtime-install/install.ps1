@@ -3,6 +3,8 @@
 # Copy the command shown by AgEnD. It verifies this script's SHA-256 before running it. The command sets
 # the reviewed origin in $agend, and this script pins the archive hash. Neither is inferred from the request.
 # Keep this template ASCII-only for PowerShell 5.1 and safe for iex (no top-level param or exit).
+# It needs no administrator rights and never changes execution policy. Under Constrained Language Mode
+# or AppLocker, the verified-command route can stop before install. Where the page offers a ZIP, use it.
 #
 # The script checks for Node.js 22.14+, then installs the verified archive beside older builds under
 # %LOCALAPPDATA%\agend-runtime. A stable shim follows the atomically replaced bin\current.txt selector.
@@ -73,6 +75,15 @@
         return ''
     }
 
+    function Test-PersonalInstallOwner([string]$Path) {
+        try {
+            $entry = Get-Item -LiteralPath $Path -Force
+            if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            $owner = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier])
+            return $owner.Equals([Security.Principal.WindowsIdentity]::GetCurrent().User)
+        } catch { return $false }
+    }
+
     function Select-PersonalInstall([string]$Override, [string]$LocalAppData, [string]$UserProfile, [string]$VolumeInstallPath) {
         if (-not $LocalAppData -or -not $UserProfile) { throw 'LOCALAPPDATA and USERPROFILE are required for a personal Runtime.' }
         $primaryRefusal = $null
@@ -80,9 +91,10 @@
             $candidate = Get-PersonalInstallPath $Override $LocalAppData $UserProfile
         } else {
             $alternate = if ($VolumeInstallPath) { Get-PersonalInstallPath $VolumeInstallPath $LocalAppData $UserProfile }
-            # The reserved alternate directory is the selection on later runs. Its existence is only a hint:
-            # even a previously installed alternate must pass the same proof again, or setup stops.
-            if ($alternate -and (Test-Path -LiteralPath $alternate)) { $candidate = $alternate }
+            # A folder another account created at the reserved name cannot override a private primary.
+            # An owned alternate is only a selection hint and still needs the full proof.
+            $alternateExists = $alternate -and (Test-Path -LiteralPath $alternate)
+            if ($alternateExists -and (Test-PersonalInstallOwner $alternate)) { $candidate = $alternate }
             else {
                 $primary = Get-PersonalInstallPath (Join-Path $LocalAppData 'agend-personal-runtime') $LocalAppData $UserProfile
                 $missing = -not (Test-Path -LiteralPath $primary)
@@ -90,7 +102,7 @@
                     $null = Initialize-PersonalInstall $primary
                     return @{ root = $primary; created = $missing }
                 } catch {
-                    if (-not $alternate) { throw }
+                    if (-not $alternate -or $alternateExists) { throw }
                     if ($_.Exception.Data['AgEnDAclPrincipal']) { $primaryRefusal = $_ }
                     $candidate = $alternate
                 }

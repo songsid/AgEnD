@@ -169,8 +169,8 @@ try {
  $installerSource = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetDirectoryName($script)) '..\runtime-install\install.ps1'))
  $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerSource,[ref]$null,[ref]$null)
  $selector = $ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-     $node.Name -in 'Get-PersonalInstallPath','Select-PersonalInstall'},$true)
- Assert (@($selector).Count -eq 2) 'Personal installer path functions missing'
+     $node.Name -in 'Get-PersonalInstallPath','Test-PersonalInstallOwner','Select-PersonalInstall'},$true)
+ Assert (@($selector).Count -eq 3) 'Personal installer path functions missing'
  foreach ($fn in $selector) { . ([ScriptBlock]::Create($fn.Extent.Text)) }
  function Initialize-PersonalInstall([string]$Root) { & $script -Directory $Root -RuntimeProfile -Installer }
  function Model-SetupGrant([string]$path) {
@@ -187,7 +187,6 @@ try {
  $fixtureAlternate = [IO.Path]::GetFullPath((Join-Path $work 'AgEnD-Runtime-synthetic-user'))
  [IO.Directory]::CreateDirectory($fixtureDefault) | Out-Null
  [IO.File]::WriteAllText((Join-Path $fixtureDefault 'old-state.txt'),'old fixture')
- $localSafe = Sddl $fixtureLocal
  Model-SetupGrant $fixtureLocal
  $localBefore = Sddl $fixtureLocal
  $defaultBefore = Sddl $fixtureDefault
@@ -200,17 +199,18 @@ try {
  Assert (-not (Test-Path -LiteralPath (Join-Path $fixtureAlternate 'old-state.txt'))) 'Fallback copied refused state'
  Assert ([IO.File]::ReadAllText((Join-Path $fixtureDefault 'old-state.txt')) -ceq 'old fixture') 'Fallback changed refused state'
  $cases++
- $restore = [Security.AccessControl.DirectorySecurity]::new()
- $restore.SetSecurityDescriptorSddlForm($localSafe)
- ([IO.DirectoryInfo]::new($fixtureLocal)).SetAccessControl($restore)
- Assert ((Sddl $fixtureLocal) -ceq $localSafe) 'Could not restore the primary fixture ACL'
- $again = Select-PersonalInstall '' $fixtureLocal $fixtureHome $fixtureAlternate
+ # Supply a separate safe primary to model a corrected location without editing the rejected ACL.
+ $verifiedLocal = Join-Path $fixtureHome 'SafeLocalAppData'
+ [IO.Directory]::CreateDirectory($verifiedLocal) | Out-Null
+ $verifiedPrimary = Join-Path $verifiedLocal 'agend-personal-runtime'
+ & $script -Directory $verifiedPrimary -RuntimeProfile -Installer
+ $again = Select-PersonalInstall '' $verifiedLocal $fixtureHome $fixtureAlternate
  Assert ($again.root -ieq $fixtureAlternate -and -not $again.created) 'Renewal forgot the alternate after the primary became safe'
  $cases++
  Model-SetupGrant $fixtureAlternate
  $afterRefresh = Sddl $fixtureAlternate
  $principal = $null
- try { $null = Select-PersonalInstall '' $fixtureLocal $fixtureHome $fixtureAlternate } catch { $principal = $_.Exception.Data['AgEnDAclPrincipal'] }
+ try { $null = Select-PersonalInstall '' $verifiedLocal $fixtureHome $fixtureAlternate } catch { $principal = $_.Exception.Data['AgEnDAclPrincipal'] }
  Assert ($principal -ceq [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value) 'Later setup grant was not reported at the remembered alternate'
  Refused (Join-Path $fixtureAlternate 'connect\fixture\profile')
  Assert ((Sddl $fixtureAlternate) -ceq $afterRefresh) 'Renewal or reconnect changed a new grant'
@@ -237,7 +237,19 @@ try {
  $unusedAlternate = Join-Path $work 'AgEnD-Runtime-unused'
  $clean = Select-PersonalInstall '' $cleanLocal $cleanHome $unusedAlternate
  Assert ($clean.root -ieq (Join-Path $cleanLocal 'agend-personal-runtime') -and $clean.created) 'A safe default should win on first install'
- Write-Host 'Personal install selection, alternate reuse and later grant refusal passed'
+ $reserved = Join-Path $work 'AgEnD-Runtime-reserved-by-another-account'
+ [IO.Directory]::CreateDirectory($reserved) | Out-Null
+ $savedNativeExit = $global:LASTEXITCODE
+ try {
+  & icacls.exe $reserved /setowner '*S-1-5-32-545' | Out-Null
+  Assert ($LASTEXITCODE -eq 0) 'Could not set the other owner in the scratch fixture'
+ } finally { $global:LASTEXITCODE = $savedNativeExit }
+ $reservedBefore = Sddl $reserved
+ $primary = Select-PersonalInstall '' $cleanLocal $cleanHome $reserved
+ Assert ($primary.root -ieq $clean.root -and -not $primary.created) 'A differently owned alternate blocked the safe primary'
+ Assert ((Sddl $reserved) -ceq $reservedBefore) 'The other account directory ACL changed'
+ $cases++
+ Write-Host 'Personal install selection, alternate reuse, foreign-owner skip and later grant refusal passed'
  $cases++
  if ($SharedScratchParent) {
   # Hosted RUNNER_TEMP is genuinely shared; refusal here is a separate negative, not the positive fixture's precondition.
