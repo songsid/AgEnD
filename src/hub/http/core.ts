@@ -363,7 +363,7 @@ export class HubCore {
     const directory = this.deps.directory, read = directory.readPolicyGroups, id = personKeyString(who);
     if (!read || directory.groupPolicy !== "ad-direct-guid" || directory.realm !== who.realm) return { kind: "unknown" };
     // Fable R1 (#4805): the drop generation when this read starts. A drop since (an administrator's check, a sign-in,
-    // 'disabled') means this answer may predate a change the drop applied: it is still this read's answer, never kept.
+    // 'disabled') means this answer may predate a change the drop applied: it is neither used nor kept (see below).
     const generationNow = () => this.atomic((db) => (db.prepare("SELECT generation AS g FROM hub_people_groups_generation WHERE person=?").get(id) as { g: number } | undefined)?.g ?? 0);
     const generation = generationNow();
     let facts: PolicyGroupFacts;
