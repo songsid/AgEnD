@@ -142,3 +142,16 @@ it("real Hub: the card finds a person the Hub has already marked disabled, and c
   const out = p.root.querySelector("[data-result]") as any;
   expect([out?.getAttribute("data-result"), out?.textContent]).toEqual(["not-eligible", "Dana Lee can no longer use the Hub; they weren’t signed in."]);
 });
+
+// #4802 (the directory rig): an administrator who checks themselves and is found disabled ends their own session in that
+// very check. That is the check's own result: it is audited and answered, and their next request is refused.
+it("real Hub: an administrator's check on themselves that finds them disabled is answered and audited, then they are signed out", async () => {
+  rig = await s3bRig();
+  const admin = await rig.signIn("admin");
+  rig.setEligible("admin", false);
+  expect((await rig.call(admin, "GET", "/hub/v1/admin/overview")).status).toBe(200);                 // kept until the Hub checks
+  const checked = await rig.call(admin, "POST", "/hub/v1/admin/people/check", { person: `${rig.admin.realm}/${rig.admin.objectId}` });
+  expect([checked.status, checked.json]).toEqual([200, { eligible: false, sessionsEnded: 1 }]);
+  expect(rig.audits.filter((a) => a.action === "person.directory-checked").map((a) => a.reasonCode)).toEqual([`not-eligible:${rig.admin.realm}/${rig.admin.objectId}`]);
+  expect((await rig.call(admin, "GET", "/hub/v1/admin/overview")).status).toBe(401);
+});
