@@ -327,8 +327,11 @@ export class HubCore {
       if (error instanceof HubProtocolError && error.code === "unavailable") return { eligible: false, reason: "unavailable" };
       throw error;
     }
-    return found ? { eligible: true, person: Object.freeze({ key, login: found.login, dn: "", groups: Object.freeze([]), ...(found.displayName ? { displayName: found.displayName } : {}) }) }
-      : { eligible: false, reason: "disabled" };
+    if (found) return { eligible: true, person: Object.freeze({ key, login: found.login, dn: "", groups: Object.freeze([]), ...(found.displayName ? { displayName: found.displayName } : {}) }) };
+    // Prism (#4802): "disabled" only when the row says so. An answer HubCore could not trust (it left the row 'unknown')
+    // is no definitive refusal.
+    const status = this.atomic((db) => (db.prepare("SELECT status FROM hub_people WHERE person=?").get(personKeyString(key)) as { status: string } | undefined)?.status);
+    return { eligible: false, reason: status === "disabled" ? "disabled" : "unavailable" };
   }
   /**
    * M-4150 B: the person's AD group facts (PolicyGroupFacts), kept per (person, the sorted nested-group ids asked about),

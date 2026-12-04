@@ -334,8 +334,9 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
     const id = `${r.colleague.key.realm}/${r.colleague.key.objectId}`, due = Date.now() - HUB_ELIGIBILITY_REFRESH_MS - 1_000;
     const row = () => r.db!.prepare("SELECT status, last_checked_at AS at FROM hub_people WHERE person=?").get(id) as { status: string; at: number };
     r.db!.prepare("UPDATE hub_people SET last_checked_at=? WHERE person=?").run(due, id);
+    const reported = vi.spyOn(r.http, "recordIneligible");   // Prism (#4802): a kept refusal is reported by nobody
     for (let i = 0; i < 3; i++) await expect(r.deps.groups!.check(attempt.resource, { requestId: randomUUID(), current: () => true })).rejects.toThrow();
-    expect([row(), calls]).toEqual([{ status: "disabled", at: due }, 1]);
+    expect([row(), calls, reported.mock.calls.length]).toEqual([{ status: "disabled", at: due }, 1, 0]);
     r.setEligibility(async key => { calls++; return original(key); });
     expect(await r.http.refreshEligibility!()).toBe(1);
     expect([row().status, calls]).toEqual(["active", 2]);

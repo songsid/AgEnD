@@ -182,7 +182,9 @@ export function createHubGroupPolicyStore(options: {
       if (error instanceof HubGroupReadOverload) throw error;   // M-4150: a busy directory behind the kept answer is still "busy"
       /* Unknown never supplies negative authority. */
     }
-    if (facts.kind === "ineligible") { try { options.onIneligible?.(who); } catch { /* the decision stands either way */ } }
+    // Prism (#4802): a kept answer is read-only here (HubCore recorded every directory answer it read).
+    const fromKept = !needsGroups && !!options.keptEligibility;
+    if (facts.kind === "ineligible" && !fromKept) { try { options.onIneligible?.(who); } catch { /* the decision stands either way */ } }
     const snapshot = snapshotRolePersonFacts(facts, who, now());
     // M-4150 B (a deliberate change, called out for review): kept group facts carry the time they were read, up to 13 h
     // ago (HubCore.keptGroups reads anything older first). A live read must still be observed after this check started.
