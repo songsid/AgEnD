@@ -35,6 +35,7 @@ roles: [general]
 | Links | open a public link, its lifetime | The person: `/web` → Other device, or Settings → Access & security for a fixed link |
 | Updates | update when idle or at a time | Proposal `propose_update` {at?}; a fleet admin confirms the card in General. Update right now: the person (`/update now`); see fleet-restart |
 | Look, office | themes, colours, cards, effects, office styles | Tool (`set_web_settings`, `web_appearance`, `office_*`); see web-appearance |
+| Any fleet setting (fleet.yaml) | what it is set to now | Tool `get_fleet_config` scope `settings` (read-only; credentials redacted). Look (theme, card size, effects, widgets): `get_web_settings`. Changing it: the tool for it above, else the person in Settings |
 
 ## Contact permissions, step by step
 

@@ -1,4 +1,5 @@
 import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
+import { redactForAgent } from "./settings-redaction.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
 import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
@@ -1537,16 +1538,65 @@ const getInstanceLogs: Handler = async (ctx, rawArgs, respond) => {
   }
 };
 
-const getFleetConfig: Handler = (ctx, rawArgs, respond) => {
+/**
+ * Prism #4561 R2: the Settings controls whose config key the fleet loader does not carry (Settings reads them from the
+ * raw fleet.yaml; settings-registry.js names each control's key). An agent's settings read projects exactly these
+ * leaves; a value that is not a scalar or a list of scalars is left out.
+ */
+export const RAW_SETTINGS_FIELDS: readonly string[] = [
+  "hub_member.enabled", "hub_member.share_from_hub",
+  "startup.concurrency", "startup.stagger_delay_ms",
+  "classic.admin_users", "classic.allowed_guilds",
+  "classic_defaults.backend", "classic_defaults.reply_completion_guard", "classic_defaults.reply_triggers", "classic_defaults.tool_progress",
+];   // Prism R3: Look (card.size, color/fx.show, widget.sidebar) is a web preference, not fleet.yaml — get_web_settings reads it
+const scalar = (v: unknown): boolean => v === null || ["string", "number", "boolean"].includes(typeof v);
+function rawSettingsFields(raw: Record<string, unknown>): Array<[string[], unknown]> {
+  const out: Array<[string[], unknown]> = [];
+  for (const field of RAW_SETTINGS_FIELDS) {
+    const path = field.split(".");
+    let v: unknown = raw;
+    for (const step of path) v = v && typeof v === "object" && !Array.isArray(v) && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined;
+    if (v === undefined || !(scalar(v) || (Array.isArray(v) && v.every(scalar)))) continue;
+    out.push([path, v]);
+  }
+  return out;
+}
+
+const getFleetConfig: Handler = (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(GetFleetConfigArgs, rawArgs, "get_fleet_config");
   if (!v.ok) { respond(null, v.error); return; }
+  // M-3694 (S-266): the Settings page's own read of fleet.yaml (everything but the agents, which `instance` reads),
+  // credentials redacted for an agent (redactForAgent: by name and by shape). General's only: it reads what an administrator sees. Read-only.
+  if (v.data.scope === "settings") {
+    if (!isGeneralInstance(ctx.fleetConfig, meta?.instanceName ?? "")) { respond(null, "scope='settings' is General's; the person sees these in Settings."); return; }
+    // Prism #4561 (R1, R2): what Settings reads — the resolved fleet view (/api/settings/fleet), plus the Settings
+    // controls the loader does not carry, which Settings reads from the raw fleet.yaml (/api/settings/fleet/raw):
+    // only those named fields (RAW_SETTINGS_FIELDS), never a whole raw block — unmodeled vendor or future data stays out.
+    const { instances: _agents, ...rest } = (ctx.fleetConfig ?? {}) as Record<string, unknown>;
+    let raw: Record<string, unknown> = {};
+    try { raw = ((ctx as unknown as { getRawFleetConfig?(): Record<string, unknown> }).getRawFleetConfig?.() ?? {}) as Record<string, unknown>; } catch { raw = {}; }
+    const view: Record<string, unknown> = { ...rest };
+    for (const [field, value] of rawSettingsFields(raw)) {
+      const [top, ...restPath] = field;
+      if (Object.hasOwn(rest, top!)) continue;                                   // the resolved view already carries it
+      let at = view;
+      for (const step of [top!, ...restPath.slice(0, -1)]) {
+        if (!Object.hasOwn(at, step)) Object.defineProperty(at, step, { value: {}, writable: true, enumerable: true, configurable: true });
+        at = at[step] as Record<string, unknown>;
+      }
+      Object.defineProperty(at, restPath.at(-1)!, { value, writable: true, enumerable: true, configurable: true });
+    }
+    respond({ settings: redactForAgent(view), note: "Read-only. Credentials are redacted. A change: a tool that sets it, or the person in Settings (search with /)." });
+    return;
+  }
   if (v.data.scope === "instance") {
     if (!v.data.name) { respond(null, "name is required when scope='instance'"); return; }
     const cfg = ctx.fleetConfig?.instances[v.data.name];
     if (!cfg) { respond(null, `Instance '${v.data.name}' not found`); return; }
-    respond({ name: v.data.name, config: cfg });
+    // #4561 F1: credentials an agent never reads — by name, and by shape (webhooks, headers, URL userinfo and queries).
+    respond({ name: v.data.name, config: redactForAgent(cfg) });
   } else {
-    respond({ defaults: ctx.fleetConfig?.defaults ?? {} });
+    respond({ defaults: redactForAgent(ctx.fleetConfig?.defaults ?? {}) });
   }
 };
 
