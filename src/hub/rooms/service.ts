@@ -1433,6 +1433,20 @@ export class HubGroupRooms {
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }
+  /** Membership and history bounds for this exact person at the final open fence. */
+  streamMembership(ctx: HubRequestContext, person: string): ReadonlyMap<string, MemberRow> {
+    return this.core.atomic(db => new Map((db.prepare(
+      "SELECT * FROM hub_room_members WHERE kind='person' AND subject=?",
+    ).all(person) as MemberRow[]).map(row => [row.room_id, row])), this.fence(ctx));
+  }
+
+  /** Caller holds a current stream proof. Display reads run synchronously and cannot grant membership. */
+  streamEvent(member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined): Record<string, unknown> | null {
+    if (!snapshot || snapshot.subject !== member.subject || snapshot.id !== member.id ||
+      snapshot.joined_sequence !== member.joined_sequence) return null;
+    return this.core.atomic(db => this.projectEvent(db, { ...member, read_sequence: snapshot.read_sequence }, event, snapshot));
+  }
+
   /** Deliver in the same synchronous turn as the fresh membership and history-floor checks. */
   async event(ctx: HubRequestContext, event: RoomEvent, snapshot: UnreadSnapshot | undefined,
     deliver: (data: Record<string, unknown> | null) => void): Promise<void> {
@@ -1440,25 +1454,30 @@ export class HubGroupRooms {
     const data = this.core.atomic(db => {
       if (event.removedPerson) return event.removedPerson === me ? event.data : null;
       const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(event.roomId, me) as MemberRow | undefined;
-      if (!member || event.readPerson && event.readPerson !== me) return null;
-      const unreadData = () => ({
-        roomId: event.roomId,
-        // A captured count is display data for this event. It is usable only under the fresh member's exact read bounds.
-        unread: snapshot && snapshot.subject === me && snapshot.id === member.id &&
-          snapshot.joined_sequence === member.joined_sequence && snapshot.read_sequence === member.read_sequence
-          ? snapshot.count : this.unread(db, event.roomId, member),
-      });
-      if (event.type === "unread.changed") return unreadData();
-      const message = event.data.message as RoomMessage | undefined;
-      if (event.sequence !== undefined && event.sequence < member.joined_sequence ||
-        message && db.prepare("SELECT 1 FROM hub_room_post_lineage WHERE post_id=? AND audience_sequence<?").get(message.id, member.joined_sequence) ||
-        message?.answerTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(message.answerTo, event.roomId, member.joined_sequence)) {
-        return event.includeUnread ? unreadData() : null;
-      }
-      if (event.includeUnread) return { ...event.data, ...unreadData() };
-      if (event.type === "room.changed") return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), member) };
-      return event.data;
+      return member ? this.projectEvent(db, member, event, snapshot) : null;
     }, this.fence(ctx));
     deliver(data);
+  }
+
+  private projectEvent(db: DB, member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined) {
+    const me = member.subject;
+    if (event.roomId !== member.room_id || event.readPerson && event.readPerson !== me) return null;
+    const unreadData = () => ({
+      roomId: event.roomId,
+      // A captured count is display data for this event. It is usable only under the fresh member's exact read bounds.
+      unread: snapshot && snapshot.subject === me && snapshot.id === member.id &&
+        snapshot.joined_sequence === member.joined_sequence && snapshot.read_sequence === member.read_sequence
+        ? snapshot.count : this.unread(db, event.roomId, member),
+    });
+    if (event.type === "unread.changed") return unreadData();
+    const message = event.data.message as RoomMessage | undefined;
+    if (event.sequence !== undefined && event.sequence < member.joined_sequence ||
+      message && db.prepare("SELECT 1 FROM hub_room_post_lineage WHERE post_id=? AND audience_sequence<?").get(message.id, member.joined_sequence) ||
+      message?.answerTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(message.answerTo, event.roomId, member.joined_sequence)) {
+      return event.includeUnread ? unreadData() : null;
+    }
+    if (event.includeUnread) return { ...event.data, ...unreadData() };
+    if (event.type === "room.changed") return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), member) };
+    return event.data;
   }
 }

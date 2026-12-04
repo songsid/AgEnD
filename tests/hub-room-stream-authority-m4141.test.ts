@@ -1,0 +1,485 @@
+import Database from "better-sqlite3";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/http/core.js";
+import { createRoomStreamAuthority, installRoomStreamTriggers, sqliteRoomStreamVersion } from "../src/hub/http/stream-authority.js";
+import { HUB_DIRECTORY_SETTINGS_MIGRATION } from "../src/hub/settings-directory-decision.js";
+import { HUB_WEB_ADDRESS_MIGRATION } from "../src/hub/settings-web-address-decision.js";
+import { HUB_MEMBER_ADDRESS_MIGRATION } from "../src/hub/settings-member-address-decision.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
+import { personKeyString } from "../src/hub/identity.js";
+import { s3bRig } from "./helpers/hub-s3b-rig.js";
+
+function migrateMountHeads(db: Database.Database): void {
+  for (const migration of [HUB_DIRECTORY_SETTINGS_MIGRATION, HUB_WEB_ADDRESS_MIGRATION, HUB_MEMBER_ADDRESS_MIGRATION]) {
+    migration.up(db);
+  }
+}
+
+async function openStream(base: string, cookie: string, signal: AbortSignal) {
+  const response = await fetch(base + "/hub/v1/rooms/events?postUnread=1", { headers: { Cookie: cookie }, signal });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  let wire = "";
+  return {
+    async until(marker: string) {
+      while (!wire.includes(marker)) {
+        const next = await reader.read();
+        if (next.done) throw Error("Stream ended before marker");
+        wire += new TextDecoder().decode(next.value);
+      }
+      return wire;
+    },
+    async remaining() {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) return wire;
+        wire += new TextDecoder().decode(next.value);
+      }
+    },
+  };
+}
+
+async function mountAuthority(hub: Awaited<ReturnType<typeof s3bRig>>, now = Date.now) {
+  migrateMountHeads(hub.db);
+  const authority = createRoomStreamAuthority({ dataVersion: sqliteRoomStreamVersion(hub.db),
+    now, held: () => true, retired: vi.fn() });
+  expect(installRoomStreamTriggers(hub.db, authority)).toBe(true);
+  hub.httpDeps.roomStreamAuthority = () => authority;
+  await hub.restartHttp();
+  return authority;
+}
+
+const proof = { person: "alice", session: "a", rooms: new Set(["room"]), deadline: 200 };
+
+function rig() {
+  let now = 100;
+  const retired = vi.fn(), held = vi.fn(() => true), version = vi.fn<() => unknown>(() => 1);
+  const authority = createRoomStreamAuthority({ dataVersion: version, now: () => now, held, retired });
+  return { authority, retired, held, version, setTime: (value: number) => { now = value; } };
+}
+
+describe("mounted room stream authority", () => {
+  it("fences a queued frame in the invalidating turn and rejects proofs that span it", async () => {
+    const { authority } = rig();
+    const disconnect = vi.fn();
+    const before = authority.beginProof()!;
+    const alice = authority.enroll(before, proof, disconnect)!;
+    const bob = authority.enroll(before, { ...proof, person: "bob", session: "b" }, vi.fn())!;
+    authority.invalidate("person", "alice");
+    expect(alice.current()).toBe(false);
+    expect(bob.current()).toBe(true);
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(authority.enroll(before, proof, disconnect)).toBeNull();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(authority.enroll(authority.beginProof()!, proof, vi.fn())?.current()).toBe(true);
+  });
+
+  it("refuses at the exact deadline and retires all streams after clock setback", () => {
+    const { authority, retired, setTime } = rig();
+    const alice = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    const bob = authority.enroll(authority.beginProof()!, { ...proof, deadline: 300 }, vi.fn())!;
+    setTime(200);
+    expect(alice.current()).toBe(false);
+    expect(bob.current()).toBe(true);
+    setTime(199);
+    expect(bob.current()).toBe(false);
+    expect(authority.beginProof()).toBeNull();
+    expect(retired).toHaveBeenCalledExactlyOnceWith("clock");
+  });
+
+  it("retires an enrolled stream when the owner lease goes away", () => {
+    const { authority, held, retired } = rig();
+    const stream = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    expect(stream.current()).toBe(true);
+    held.mockReturnValue(false);
+    expect(stream.current()).toBe(false);
+    expect(retired).toHaveBeenCalledExactlyOnceWith("owner");
+    held.mockReturnValue(true);
+    expect(authority.beginProof()).toBeNull();
+  });
+
+  it("retires queued work after a bad sample and leaves reconnect on the fresh path", () => {
+    const { authority, version, retired } = rig();
+    const queued = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    version.mockImplementationOnce(() => { throw Error("read failed"); });
+    expect(queued.current()).toBe(false);
+    expect(authority.beginProof()).toBeNull();
+    expect(retired).toHaveBeenCalledExactlyOnceWith("foreign-write");
+  });
+
+  it("keeps the version after an owner commit and drops queued frames after another connection commits", () => {
+    const directory = mkdtempSync(join(tmpdir(), "hub-stream-authority-"));
+    const path = join(directory, "authority.db");
+    const owner = new Database(path);
+    const foreign = new Database(path);
+    try {
+      owner.pragma("journal_mode = WAL");
+      owner.exec("CREATE TABLE authority (id INTEGER PRIMARY KEY)");
+      const sample = sqliteRoomStreamVersion(owner);
+      const enrolled = sample();
+      const retired = vi.fn();
+      const authority = createRoomStreamAuthority({ dataVersion: sample, now: () => 100, held: () => true, retired });
+      const queued = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+      owner.exec("INSERT INTO authority VALUES (1)");
+      expect(sample()).toBe(enrolled);
+      expect(queued.current()).toBe(true);
+      foreign.exec("DELETE FROM authority");
+      expect(sample()).not.toBe(enrolled);
+      expect(queued.current()).toBe(false);
+      expect(retired).toHaveBeenCalledExactlyOnceWith("foreign-write");
+    } finally {
+      foreign.close();
+      owner.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+it("installs only the classified schema and observes both sides of REPLACE", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    const { db } = hub;
+    migrateMountHeads(db);
+    const { authority } = rig();
+    expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
+    expect(installRoomStreamTriggers(db, authority)).toBe(true);
+    db.prepare("INSERT INTO hub_group_rooms(id,name,created_by,created_at) VALUES ('room','R','alice',1)").run();
+    db.prepare(`INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence)
+      VALUES ('row','room','person','alice','member',0)`).run();
+    const alice = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    const bob = authority.enroll(authority.beginProof()!, { ...proof, person: "bob", session: "b" }, vi.fn())!;
+    db.prepare("UPDATE hub_room_members SET read_sequence=1 WHERE id='row'").run();
+    expect(alice.current()).toBe(true);
+    db.prepare(`REPLACE INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence)
+      VALUES ('row','room','person','bob','member',1)`).run();
+    expect(alice.current()).toBe(false);
+    expect(bob.current()).toBe(false);
+  } finally { await hub.close(); }
+});
+
+it("closes a mounted stream on membership removal and reopens at the new history floor", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), 4000);
+  try {
+    await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("viewer", "Viewer"));
+    const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Private", people: [person] })).json.room.id;
+    const post = (text: string) => hub.call(admin, "POST", `/hub/v1/rooms/${room}/messages`, { text, idempotencyKey: randomUUID() });
+    const open = () => openStream(hub.base, viewer.cookie, abort.signal);
+    const stream = await open();
+    expect((await post("visible before removal")).status).toBe(200);
+    expect(await stream.until("visible before removal")).toContain("event: message.added");
+    const member = (await hub.call(viewer, "GET", `/hub/v1/rooms/${room}`)).json.me.id;
+    expect((await hub.call(admin, "DELETE", `/hub/v1/rooms/${room}/members/${member}`)).status).toBe(200);
+    expect((await post("absent private interval")).status).toBe(200);
+    expect(await stream.remaining()).not.toContain("absent private interval");
+    expect((await hub.call(admin, "POST", `/hub/v1/rooms/${room}/members`, { kind: "person", id: person })).status).toBe(200);
+    const reopened = await open();
+    expect((await post("visible after rejoin")).status).toBe(200);
+    expect(await reopened.until("visible after rejoin")).not.toContain("absent private interval");
+    expect(JSON.stringify((await hub.call(viewer, "GET", `/hub/v1/rooms/${room}/messages`)).json)).not.toContain("absent private interval");
+  } finally { abort.abort(); clearTimeout(timeout); await hub.close(); }
+});
+
+it("retires queued work after a second process commits", () => {
+  const directory = mkdtempSync(join(tmpdir(), "hub-stream-child-"));
+  const path = join(directory, "authority.db");
+  const db = new Database(path);
+  try {
+    db.pragma("journal_mode = WAL");
+    db.exec("CREATE TABLE authority (id INTEGER PRIMARY KEY); INSERT INTO authority VALUES (1)");
+    const retired = vi.fn();
+    const authority = createRoomStreamAuthority({ dataVersion: sqliteRoomStreamVersion(db),
+      now: () => 100, held: () => true, retired });
+    const queued = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    const modulePath = createRequire(import.meta.url).resolve("better-sqlite3");
+    const child = spawnSync(process.execPath, ["-e",
+      "const db = new (require(process.argv[1]))(process.argv[2]); db.exec('DELETE FROM authority'); db.close();",
+      modulePath, path], { encoding: "utf8", timeout: 5000 });
+    expect(child.status, child.stderr).toBe(0);
+    expect(queued.current()).toBe(false);
+    expect(retired).toHaveBeenCalledExactlyOnceWith("foreign-write");
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("refuses an unclassified schema and installs a complete TEMP matrix on the next mount", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    migrateMountHeads(hub.db);
+    hub.db.exec("ALTER TABLE hub_sessions ADD COLUMN future_authority TEXT");
+    expect(installRoomStreamTriggers(hub.db, rig().authority)).toBe(false);
+    expect(hub.db.prepare("SELECT name FROM sqlite_temp_master WHERE type='trigger' AND name GLOB 'agend_stream_*'").all()).toEqual([]);
+    hub.db.exec("ALTER TABLE hub_sessions DROP COLUMN future_authority");
+    expect(installRoomStreamTriggers(hub.db, rig().authority)).toBe(true);
+  } finally { await hub.close(); }
+});
+
+it("fences session, directory and content changes with the production table matrix", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    migrateMountHeads(hub.db);
+    const { db } = hub;
+    const { authority } = rig();
+    expect(installRoomStreamTriggers(db, authority)).toBe(true);
+    const person = personKeyString(hub.addPerson("viewer"));
+    expect((await hub.signIn("viewer")).status).toBe(200);
+    const { id: session } = db.prepare("SELECT id FROM hub_sessions WHERE person=?").get(person) as { id: string };
+    const open = () => authority.enroll(authority.beginProof()!, { ...proof, person, session }, vi.fn())!;
+    const current = open();
+    db.prepare("UPDATE hub_people SET last_checked_at=last_checked_at+1 WHERE person=?").run(person);
+    db.prepare("UPDATE hub_sessions SET seen_at=seen_at+1 WHERE id=?").run(session);
+    expect(current.current()).toBe(true);
+    db.prepare("UPDATE hub_sessions SET seen_at=seen_at-1 WHERE id=?").run(session);
+    expect(current.current()).toBe(false);
+    const observed = open();
+    db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(person);
+    expect(observed.current()).toBe(false);
+    const activeAgain = open();
+    db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(session);
+    expect(activeAgain.current()).toBe(false);
+    const afterEpoch = open();
+    db.exec("UPDATE hub_directory_epoch SET epoch=epoch+1");
+    expect(afterEpoch.current()).toBe(false);
+    const expired = open();
+    db.exec("INSERT INTO hub_session_limits VALUES (1,60,15,1,1)");
+    expect(expired.current()).toBe(false);
+    db.exec("INSERT INTO hub_audit_content VALUES ('queued','bound',x'00',x'00',1)");
+    const payload = open();
+    db.exec("DELETE FROM hub_audit_content WHERE ref='queued'");
+    expect(payload.current()).toBe(false);
+    for (const table of ["hub_web_address_head", "hub_member_address_head", "hub_settings_head"]) {
+      const stream = open();
+      db.exec(`DELETE FROM ${table}`);
+      expect(stream.current(), table).toBe(false);
+    }
+  } finally { await hub.close(); }
+});
+
+it("invalidates immediately and yields between batches of socket closes", async () => {
+  const { authority } = rig();
+  const disconnect = vi.fn();
+  const streams = Array.from({ length: 20 }, () => authority.enroll(authority.beginProof()!, proof, disconnect)!);
+  authority.invalidate("all");
+  expect(streams.every(stream => !stream.current())).toBe(true);
+  expect(disconnect).not.toHaveBeenCalled();
+  streams[19]!.release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(disconnect).toHaveBeenCalledTimes(8);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(disconnect).toHaveBeenCalledTimes(16);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(disconnect).toHaveBeenCalledTimes(19);
+});
+
+it("drops a frame queued before its viewer loses eligibility and delivers it to another current viewer", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const signal = AbortSignal.timeout(5000);
+  try {
+    await mountAuthority(hub);
+    const people = ["one", "two"].map(login => personKeyString(hub.addPerson(login)));
+    const [admin, one, two] = await Promise.all(["admin", "one", "two"].map(login => hub.signIn(login)));
+    const room = (await hub.call(admin!, "POST", "/hub/v1/rooms", { name: "Queued", people })).json.room.id;
+    const path = `/hub/v1/rooms/${room}/messages`;
+    const [oneStream, twoStream] = await Promise.all([
+      openStream(hub.base, one!.cookie, signal), openStream(hub.base, two!.cookie, signal),
+    ]);
+    await Promise.all([oneStream.until(": connected"), twoStream.until(": connected")]);
+    hub.server.prependOnceListener("request", (req, res) => {
+      expect(req.url).toBe(path);
+      const end = res.end;
+      res.end = function (...args: unknown[]) {
+        // The route just queued its event. Invalidate before timers run projection.
+        hub.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(people[0]);
+        return Reflect.apply(end, res, args);
+      } as typeof end;
+    });
+    const text = "Not for the revoked stream";
+    expect((await hub.call(admin!, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
+    expect(await twoStream.until(text)).toContain("event: message.added");
+    expect(await oneStream.remaining()).not.toContain(text);
+  } finally { await hub.close(); }
+});
+
+it("retires a stream at socket backpressure and drops its following frames", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const signal = AbortSignal.timeout(5000);
+  try {
+    await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("viewer"));
+    const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Full socket", people: [person] })).json.room.id;
+    let writes = 0;
+    hub.server.prependOnceListener("request", (_req, res) => {
+      const write = res.write;
+      res.write = function (chunk: unknown, ...args: unknown[]) {
+        const accepted = Reflect.apply(write, res, [chunk, ...args]);
+        if (typeof chunk === "string" && chunk.startsWith("event: message.added")) { writes++; return false; }
+        return accepted;
+      } as typeof write;
+    });
+    const stream = await openStream(hub.base, viewer.cookie, signal);
+    await stream.until(": connected");
+    const path = `/hub/v1/rooms/${room}/messages`;
+    for (const text of ["Last accepted frame", "Must never be written"]) {
+      expect((await hub.call(admin, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
+    }
+    const tail = await stream.remaining();
+    expect(tail).toContain("Last accepted frame");
+    expect(tail).not.toContain("Must never be written");
+    expect(writes).toBe(1);
+  } finally { await hub.close(); }
+});
+
+it("drops a fast proof if membership changes while stream-open eligibility awaits", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const signal = AbortSignal.timeout(5000);
+  const check = hub.directory.checkEligibility.bind(hub.directory);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let entered!: () => void;
+  const checking = new Promise<void>(resolve => { entered = resolve; });
+  try {
+    const authority = await mountAuthority(hub);
+    const enrolled = vi.spyOn(authority, "enroll");
+    const viewerKey = hub.addPerson("viewer"), person = personKeyString(viewerKey);
+    const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Private", people: [person] })).json.room.id;
+    hub.forgetEligibility("viewer");
+    hub.directory.checkEligibility = async key => {
+      if (key.objectId === viewerKey.objectId) { entered(); await held; }
+      return check(key);
+    };
+    const pending = openStream(hub.base, viewer.cookie, signal);
+    void pending.catch(() => {});
+    await Promise.race([checking, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(Error("Eligibility read did not start")), { once: true }))]);
+    hub.db.prepare("DELETE FROM hub_room_members WHERE room_id=? AND subject=?").run(room, person);
+    release();
+    const stream = await pending;
+    await stream.until(": connected");
+    expect(enrolled).toHaveReturnedWith(null);
+    expect((await hub.call(viewer, "GET", `/hub/v1/rooms/${room}/messages`)).status).toBe(403);
+  } finally { release(); hub.directory.checkEligibility = check; await hub.close(); }
+});
+
+it("closes a viewer's 64-entry queue on overflow and abort releases its subscription", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const external = AbortSignal.timeout(5000);
+  const browser = new AbortController();
+  const original = HubGroupRooms.prototype.subscribe;
+  const listeners = new Set<Parameters<typeof original>[1]>();
+  const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe").mockImplementation(function (this: HubGroupRooms, person, listener) {
+    listeners.add(listener);
+    const off = original.call(this, person, listener);
+    return () => { listeners.delete(listener); off(); };
+  });
+  try {
+    await mountAuthority(hub);
+    const admin = await hub.signIn("admin");
+    const open = () => openStream(hub.base, admin.cookie, AbortSignal.any([external, browser.signal]));
+    const stream = await open();
+    expect(listeners.size).toBe(1);
+    const send = listeners.values().next().value!;
+    for (let i = 0; i < 64; i++) send({ type: "member.changed", roomId: randomUUID(), data: {} });
+    expect(listeners.size).toBe(1);
+    send({ type: "member.changed", roomId: randomUUID(), data: {} });
+    expect(listeners.size).toBe(0);
+    expect(await stream.remaining()).not.toContain("event: member.changed");
+    const next = await open();
+    await next.until(": connected");
+    browser.abort();
+    await vi.waitFor(() => expect(listeners.size).toBe(0));
+  } finally { browser.abort(); subscribe.mockRestore(); await hub.close(); }
+});
+
+it("projects the same posted and read frames as the fresh path for an admitted viewer", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const signal = AbortSignal.timeout(5000);
+  try {
+    const authority = await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("viewer"));
+    const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Shadow", people: [person] })).json.room.id;
+    const fast = await openStream(hub.base, viewer.cookie, signal);
+    hub.httpDeps.roomStreamAuthority = () => undefined;
+    const fresh = await openStream(hub.base, viewer.cookie, signal);
+    hub.httpDeps.roomStreamAuthority = () => authority;
+    const text = "Same authorized post";
+    const path = `/hub/v1/rooms/${room}`;
+    expect((await hub.call(admin, "POST", path + "/messages", { text, idempotencyKey: randomUUID() })).status).toBe(200);
+    const [fastPost, freshPost] = await Promise.all([fast.until(text), fresh.until(text)]);
+    expect(fastPost).toBe(freshPost);
+    expect((await hub.call(viewer, "POST", path + "/read", {})).status).toBe(200);
+    const [fastRead, freshRead] = await Promise.all([fast.until('"unread":0'), fresh.until('"unread":0')]);
+    expect(fastRead).toBe(freshRead);
+  } finally { await hub.close(); }
+});
+
+it("fences the affected room's proof when a queued post changes content or is deleted", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    const authority = await mountAuthority(hub);
+    const admin = await hub.signIn("admin");
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Affected room" })).json.room.id as string;
+    const otherRoom = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Other room" })).json.room.id as string;
+    const post = await hub.call(admin, "POST", `/hub/v1/rooms/${room}/messages`,
+      { text: "Pending announcement", idempotencyKey: randomUUID() });
+    expect(post.status).toBe(200);
+    const open = (id: string) => authority.enroll(authority.beginProof()!,
+      { ...proof, rooms: new Set([id]), deadline: Date.now() + 5000 }, vi.fn())!;
+    const queued = open(room), unrelated = open(otherRoom);
+    expect(queued.current()).toBe(true);
+    expect(hub.db.prepare("UPDATE hub_room_posts SET content_ref=? WHERE id=?")
+      .run("other-content-reference", post.json.id).changes).toBe(1);
+    expect(queued.current()).toBe(false);
+    expect(unrelated.current()).toBe(true);
+    const pendingRemoval = open(room);
+    expect(pendingRemoval.current()).toBe(true);
+    hub.db.transaction(() => {
+      hub.db.prepare("DELETE FROM hub_room_post_lineage WHERE post_id=?").run(post.json.id);
+      expect(hub.db.prepare("DELETE FROM hub_room_posts WHERE id=?").run(post.json.id).changes).toBe(1);
+    })();
+    expect(pendingRemoval.current()).toBe(false);
+    expect(unrelated.current()).toBe(true);
+  } finally { await hub.close(); }
+});
+
+it("closes a passive stream exactly when its kept directory answer becomes stale", async () => {
+  let now = Date.now();
+  const clock = () => now;
+  const hub = await s3bRig({ realAudit: true, now: clock });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+  try {
+    const authority = await mountAuthority(hub, clock);
+    const enrolled = vi.spyOn(authority, "enroll");
+    hub.db.exec("INSERT INTO hub_session_limits VALUES (1,1440,60,1,1)");
+    const person = personKeyString(hub.addPerson("viewer"));
+    const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Eligibility deadline", people: [person] })).json.room.id;
+    const cutoff = now + 1000;
+    hub.db.prepare("UPDATE hub_people SET last_checked_at=? WHERE person=?").run(cutoff - HUB_ELIGIBILITY_STALE_MS, person);
+    const stream = await openStream(hub.base, viewer.cookie, signal);
+    await stream.until(": connected");
+    expect(enrolled).toHaveBeenCalledWith(expect.any(Symbol), expect.objectContaining({ person, deadline: cutoff }), expect.any(Function));
+    const post = (text: string) => hub.call(admin, "POST", `/hub/v1/rooms/${room}/messages`,
+      { text, idempotencyKey: randomUUID() });
+    now = cutoff - 1;
+    expect((await post("Still eligible")).status).toBe(200);
+    expect(await stream.until("Still eligible")).toContain("event: message.added");
+    now = cutoff;
+    expect((await post("Needs a fresh eligibility answer")).status).toBe(200);
+    expect(await stream.remaining()).not.toContain("Needs a fresh eligibility answer");
+  } finally { stop.abort(); await hub.close(); }
+});
