@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, existsSync, readdirSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 const f = vi.hoisted(() => ({ exec: vi.fn() }));
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(), execFileSync: f.exec }));
 import { RuntimeClientStore } from "../src/runtime-client-store.js";
+import { protectRuntimeProfileDirectorySync } from "../src/runtime-pane-private.js";
 const homes: string[] = []; const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 function scratch() { const p = mkdtempSync(join(tmpdir(), "agend-profile-privacy-2965-")); homes.push(p); return p; }
 beforeEach(() => { f.exec.mockReset(); Object.defineProperty(process, "platform", { value: "win32", configurable: true }); });
@@ -21,7 +22,7 @@ it("a proven private custom profile remains usable with one bounded fixed-script
   expect(store.credentials()?.name).toBe("fixture"); expect(f.exec).toHaveBeenCalledOnce();
   const [exe, args, opts] = f.exec.mock.calls[0]!;
   expect(exe).toContain("WindowsPowerShell"); expect(args).toEqual(expect.arrayContaining(["-File", expect.stringContaining("runtime-pane-private.ps1"), "-Directory", p, "-RuntimeProfile"]));
-  expect(opts).toMatchObject({ timeout: 30000, windowsHide: true }); expect(opts.shell).not.toBe(true);
+  expect(opts).toMatchObject({ timeout: 30000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); expect(opts.shell).not.toBe(true);
 });
 it("a directory swapped during the privacy check is not used", () => {
   const p = scratch(), old = p + "-old"; homes.push(old); const before = statSync(p);
@@ -46,4 +47,56 @@ it("the check cannot expose PowerShell diagnostics or continue when its result i
   expect(message).toMatch(/bounded check|dedicated directory/); expect(message).not.toContain("private child diagnostic");
   f.exec.mockReset(); const absent = join(p, "missing");
   expect(() => new RuntimeClientStore(absent)).toThrow(); expect(existsSync(absent)).toBe(false);
+});
+
+it("names the blocked ancestor and the ACL rights without forwarding child stderr", () => {
+  const ancestor = scratch();
+  const profile = join(ancestor, "missing", "profile");
+  const mask = 0x40 | 0x40000;
+  f.exec.mockImplementation(() => {
+    throw Object.assign(Error("child failure"), {
+      status: 1,
+      stdout: Buffer.from(`AGEND_RUNTIME_ANCESTOR_ACL 2 ${mask}\r\n`),
+      stderr: Buffer.from("private child diagnostic"),
+    });
+  });
+  let message = "";
+  try { new RuntimeClientStore(profile); } catch (error) { message = (error as Error).message; }
+  expect(message).toContain(`"${ancestor}"`);
+  expect(message).toContain("DeleteChild (DC), WriteDac (WDAC)");
+  expect(message).toContain("Ask IT");
+  expect(message).not.toContain("private child diagnostic");
+  expect(existsSync(profile)).toBe(false);
+});
+
+it.each(["AGEND_RUNTIME_ANCESTOR_ACL 9999 64", "AGEND_RUNTIME_ANCESTOR_ACL 0 4", "AGEND_RUNTIME_ANCESTOR_ACL 0 64\r\nextra output"])(
+  "uses the bounded generic error for invalid diagnostic %j",
+  (stdout) => {
+    f.exec.mockImplementation(() => {
+      throw Object.assign(Error("child failure"), { status: 1, stdout: Buffer.from(stdout) });
+    });
+    expect(() => new RuntimeClientStore(scratch())).toThrow(/within the bounded check/);
+  },
+);
+
+
+it("passes the same normalized path to the child for a missing profile with a trailing separator", () => {
+  const ancestor = scratch();
+  const profile = join(ancestor, "missing", "profile");
+  f.exec.mockImplementation((_exe, args: string[]) => {
+    expect(args[args.indexOf("-Directory") + 1]).toBe(profile);
+    throw Object.assign(Error("expected refusal"), {
+      status: 1, stdout: Buffer.from("AGEND_RUNTIME_ANCESTOR_ACL 2 64\r\n"),
+    });
+  });
+  expect(() => protectRuntimeProfileDirectorySync(profile + sep)).toThrow(`Windows ACL at "${ancestor}"`);
+});
+
+it("keeps the generic error for a valid diagnostic line with the wrong exit status", () => {
+  f.exec.mockImplementation(() => {
+    throw Object.assign(Error("child failure"), {
+      status: 2, stdout: Buffer.from("AGEND_RUNTIME_ANCESTOR_ACL 0 64\r\n"),
+    });
+  });
+  expect(() => new RuntimeClientStore(scratch())).toThrow(/within the bounded check/);
 });

@@ -69,6 +69,47 @@ try {
  Refused (Join-Path $unsafe 'new-profile')
  Assert (-not (Test-Path -LiteralPath (Join-Path $unsafe 'new-profile'))) 'A profile was created under a replaceable parent'
  Assert ((Sddl $unsafe) -ceq $before) 'An unsafe ancestor ACL was rewritten'; $cases++
+ # Model root ACEs on owned directories, never on the runner's actual drive roots.
+ $rootFixtures = @(
+  @{name='system-root-style'; ace='(A;OICI;0x1200a9;;;BU)(A;CI;0x4;;;BU)(A;CIIO;0x2;;;BU)'; mask=0},
+  @{name='data-root-modify'; ace='(A;OICI;0x1301bf;;;AU)'; mask=65810},
+  @{name='managed-root-create-file'; ace='(A;;0x2;;;AU)'; mask=2},
+  @{name='managed-root-create-folder'; ace='(A;;0x4;;;AU)'; mask=0},
+  @{name='managed-root-write-attributes'; ace='(A;;0x100;;;AU)'; mask=256},
+  @{name='managed-root-write-dac'; ace='(A;;0x40000;;;AU)'; mask=262144},
+  @{name='managed-root-write-owner'; ace='(A;;0x80000;;;AU)'; mask=524288}
+ )
+ foreach ($fixture in $rootFixtures) {
+  $rootFixture = Join-Path $work $fixture.name
+  [IO.Directory]::CreateDirectory($rootFixture) | Out-Null
+  $fixtureAcl = [Security.AccessControl.DirectorySecurity]::new()
+  $fixtureAcl.SetSecurityDescriptorSddlForm(('O:' + $user.Value + 'D:P(A;;FA;;;' + $user.Value + ')(A;;FA;;;SY)' + $fixture.ace))
+  ([IO.DirectoryInfo]::new($rootFixture)).SetAccessControl($fixtureAcl)
+  $before = Sddl $rootFixture
+  $fixtureProfile = Join-Path $rootFixture 'profile'
+  if ($fixture.mask -eq 0) {
+   & $script -Directory $fixtureProfile -RuntimeProfile
+   Assert (Test-Path -LiteralPath $fixtureProfile -PathType Container) "Fixture $($fixture.name) did not admit the profile"
+  } else {
+   # Test the actual subprocess protocol the CLI parses.
+   $result = & {
+    $ErrorActionPreference = 'Continue'
+    $priorNativeExitCode = $global:LASTEXITCODE
+    try {
+     $output = & powershell.exe -NoProfile -NonInteractive -File $script -Directory $fixtureProfile -RuntimeProfile 2>$null
+     @{output=$output; exitCode=$LASTEXITCODE}
+    } finally {
+     # Actions exits with the shell's last native status. Keep the expected failure local to this assertion.
+     $global:LASTEXITCODE = $priorNativeExitCode
+    }
+   }
+   Assert ($result.exitCode -eq 1) "Fixture $($fixture.name) unexpectedly passed"
+   Assert (($result.output -join "`n") -ceq "AGEND_RUNTIME_ANCESTOR_ACL 1 $($fixture.mask)") "Fixture $($fixture.name) reported the wrong ancestor or rights"
+   Assert (-not (Test-Path -LiteralPath $fixtureProfile)) "Fixture $($fixture.name) created a profile before refusal"
+  }
+  Assert ((Sddl $rootFixture) -ceq $before) "Fixture $($fixture.name) changed an ancestor ACL"
+  $cases++
+ }
  foreach ($generic in @('GA','GW')) {
   $unsafeGeneric = Join-Path $work ('generic-' + $generic); [IO.Directory]::CreateDirectory($unsafeGeneric) | Out-Null
   $genericAcl = [Security.AccessControl.DirectorySecurity]::new()
