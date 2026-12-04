@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubPolicyService } from "../src/hub/policy.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
@@ -17,8 +17,9 @@ type Rig = Awaited<ReturnType<typeof s3bRig>>;
 const rigs: Rig[] = [];
 afterEach(async () => { for (const r of rigs.splice(0)) await r.close(); });
 async function world() {
-  let at = Date.now(); const r = await s3bRig({ now: () => at }); rigs.push(r);
-  const owner = r.addPerson("owner"), asker = r.addPerson("asker"); r.addPerson("stranger");
+  // M-4147: only a Hub admin grants a whole AD group, so the owner here is the Hub's administrator.
+  let at = Date.now(); const ownerKey = person(); const r = await s3bRig({ now: () => at, administrator: ownerKey }); rigs.push(r);
+  const owner = r.addPerson("owner", "owner", ownerKey), asker = r.addPerson("asker"); r.addPerson("stranger");
   const o = await r.signIn("owner"), a = await r.signIn("asker"), outsider = await r.signIn("stranger");
   const link = r.link(randomUUID(), owner), e = { id: randomUUID(), fleetId: link.fleetId, owner, displayName: "Helper", revision: 1,
     state: "published" as const, dataViewId: "agent", allowedTools: [], policyDigest: agentPolicyDigest("helper") };

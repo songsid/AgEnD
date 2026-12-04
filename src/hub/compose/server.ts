@@ -24,6 +24,7 @@ import {createHubRoleWriter} from "../roles/writer.js";
 import {createHubRoleResourceEffects} from "../roles/resource-effects.js";
 import {createHubRoleExpiryEffects} from "../roles/expiry-effects.js";
 import {createHubRoleExpirySettlement} from "../roles/expiry.js";
+import {scheduleHubRoleExpiry} from "../roles/expiry-schedule.js";
 import {createHubRoleAdminControl} from "../roles/admin-control.js";
 import {createHubRoleAllowedListControl} from "../roles/allowed-list-control.js";
 import {parseRolePolicy} from "../roles/model.js";
@@ -71,7 +72,7 @@ import { signAsker, canonicalArguments, sha256, personKeyString } from "../ident
 import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
-import { HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
 import { BIND_SECRET_REL, bindSecretPath } from "../init/layout.js";
 import type { HubMountedService } from "../mount.js";
 import { HubPairingService } from "../pairing.js";
@@ -81,6 +82,8 @@ import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../store.js";
 import { readHubMemberTls, readHubIdentity } from "../tls.js";
 import type { HubMemberFrame, HubMode, HubPerson, HubServerFrame, HubServerTransport, HubUnitOfWork, PersonKey } from "../types.js";
 import { HubFileVersionFloor } from "../version-floor.js";
+import { takeHubServingOwnerLease } from "../owner-lease.js";
+import { hubMigrationsWithOwner } from "../owner-protocol.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
@@ -357,6 +360,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const { settings, resolvedDirectory, groupGeneration, migrations } = hubServerDatabasePlan(cfg, httpEntry.migrations);
       const previewBoot = randomBytes(16).toString("hex");
 
+      // Register first: release only after listeners, background writers and the database close.
+      const ownerLease = takeHubServingOwnerLease(options.home);
+      if (ownerLease) teardown.add("the Hub ownership lease", ownerLease.release);
+
       // 1. The private state set: new (create all), complete (open), anything else refused.
       const state = inspectStateSet(options.home, SERVER_SET);
       const db: Database.Database = openHubDatabase(options.home, SERVER_SET.database, { create: state === "new" });
@@ -366,7 +373,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         floor.initialize();
         createKeyFile(options.home, SERVER_SET.keys[0]!);
       }
-      applyHubMigrations(db, hubRoleMigrationsForState(db,migrations));
+      applyHubMigrations(db, hubMigrationsWithOwner(db, hubRoleMigrationsForState(db, migrations), ownerLease));
       bindHubInstance(db, settings.hubId, state, now());
 
       // 2. Audit + unit of work + S1's transport store (its audit goes through the bridge, same transaction).
@@ -471,6 +478,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       teardown.add("directory security notices", () => directoryNotices.close());
       const mountedDirectory: HubMountedDirectory = Object.freeze({
         decision: directoryDecision,
+        hostNotices: Object.freeze({ forHost: directoryNotices.forHost, acknowledgeHost: directoryNotices.acknowledgeHost }),
         current: live,
         source: () => db.transaction(() => {
           const stamp = directoryBarrier.capture();
@@ -562,6 +570,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       let roleAdmin:ReturnType<typeof createHubRoleAdminControl>|undefined;
       let effectiveGroupControl:import("../group-policy/admin-dto.js").HubGroupAdminControl=groupControl;
       if(rolesMounted){
+        let expirySchedule:ReturnType<typeof scheduleHubRoleExpiry>|undefined;
+        const refreshRoleAuthorization=()=>{memberServer?.refreshAuthorization();expirySchedule?.replan();};
         const advanceAuthorization=(database:Database.Database)=>{
           if(database!==db||!db.inTransaction)throw new HubStateError("service-unavailable","the role policy transaction is unavailable");
           const next=readHubOperationalPolicy(policy());companyJoin.policyUpdated(next);
@@ -571,17 +581,17 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           });
         };
         const shared={db,root:settings.administrator,transport:store,policy:policy(),audit,current:live,now};
-        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
+        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:refreshRoleAuthorization,now});
         teardown.add("role writer",()=>writer.close());
         roleAdmin=createHubRoleAdminControl({db,root:settings.administrator,directory,reads:directoryReads,management,writer,audit,policy:()=>parseRolePolicy(readHubOperationalPolicy(policy())),current:live,now});
         const admin=roleAdmin;teardown.add("role administration",()=>admin.close());
         const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.read().revocationVersion});
         effectiveGroupControl=shortcut;teardown.add("role allowed-list shortcut",()=>shortcut.close());
         const expiry=createHubRoleExpirySettlement({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleExpiryEffects({...shared,directory,reads:directoryReads}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
-        let settling:ReturnType<typeof expiry.settle>|null=null;
-        const settle=()=>{if(settling||!live())return;settling=expiry.settle();void settling.then(result=>{if(!result.ok&&live())options.log("warn","Hub role expiry is held",{code:result.code});},()=>{if(live())options.log("warn","Hub role expiry is held",{code:"unavailable"});}).finally(()=>{settling=null;});};
-        const timer=setInterval(settle,30_000);timer.unref();settle();
-        teardown.add("role expiry",async()=>{clearInterval(timer);expiry.close();await settling;});
+        expirySchedule=scheduleHubRoleExpiry({expiry,current:live,now,
+          held:code=>options.log("warn","Hub role expiry is held",{code}),
+          recovered:()=>options.log("info","Hub role expiry hold cleared")});
+        teardown.add("role expiry",()=>expirySchedule!.close());
       }
 
       const groupWelcome = createHubGroupWelcome({ policy, readiness: () => {
@@ -870,5 +880,5 @@ export type { HubPerson };
 
 /** The member-link features this Hub offers (exported so M-3125's negotiation test uses the real list, Fable #3925). */
 export function hubLinkCapabilities(http: { roomAskerIdentityV1?: true; memberConnected?: unknown; memberReady?: unknown; agentCatalogV1?: true; exposureRequestsV1?: true; agentIntroV1?:true; agentPicturesV1?: true; agentCharactersV1?: true; features?: readonly string[] }): string[] {
-  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.agentCatalogV1 ? [HUB_AGENT_CATALOG_CAPABILITY, ...(http.exposureRequestsV1 ? [HUB_EXPOSURE_REQUEST_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY] : [])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : [])];
+  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.agentCatalogV1 ? [HUB_AGENT_CATALOG_CAPABILITY, ...(http.exposureRequestsV1 ? [HUB_EXPOSURE_REQUEST_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY] : [])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : [])];
 }

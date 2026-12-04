@@ -20,21 +20,21 @@ function withDir(run: (dir: string) => Promise<void> | void) {
 }
 
 describe("HubContactWindows with a settled-question reader (M-3660)", () => {
-  it("a settled question no longer restricts; an open one still does", withDir(dir => {
+  it("a settled question no longer restricts; an open one still does", withDir(async dir => {
     const windows = new HubContactWindows(join(dir, "w.json"), () => 0);
-    windows.begin("worker", "hub-old");
+    await windows.begin("worker", "hub-old");
     const settled = new Set(["hub-old"]);
     const reader = (_agent: string, cid: string) => settled.has(cid);
     expect(windows.restricted("worker", reader)).toBe(false);
-    windows.begin("worker", "hub-new"); // a genuinely open answer turn
+    await windows.begin("worker", "hub-new"); // a genuinely open answer turn
     expect(windows.restricted("worker", reader)).toBe(true);
     settled.add("hub-new");
     expect(windows.restricted("worker", reader)).toBe(false);
   }));
 
-  it("no reader, a reader that throws, or one that cannot say: the window holds (fail closed)", withDir(dir => {
+  it("no reader, a reader that throws, or one that cannot say: the window holds (fail closed)", withDir(async dir => {
     const windows = new HubContactWindows(join(dir, "w.json"), () => 0);
-    windows.begin("worker", "hub-old");
+    await windows.begin("worker", "hub-old");
     expect(windows.restricted("worker")).toBe(true);
     expect(windows.restricted("worker", () => { throw new Error("db closed"); })).toBe(true);
     expect(windows.restricted("worker", () => false)).toBe(true);
@@ -68,7 +68,7 @@ describe("FleetManager: the contact window ends when its question settles, acros
       (fm as any).hubQuestionInput("worker", "hub-2006708e");
       expect(fm.hubContactRestricted("worker")).toBe(true);
       expect(fm.hubContactRestricted("peer")).toBe(false);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 
   it("with no member service attached the window holds until it expires (the question's fate is unknown)", withDir(async dir => {
@@ -80,7 +80,7 @@ describe("FleetManager: the contact window ends when its question settles, acros
       (fm as any).hubQuestionInput("worker", "hub-x");
       expect((fm as any).hubQuestionSettled).toBeNull();
       expect(fm.hubContactRestricted("worker")).toBe(true);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 });
 
@@ -95,8 +95,9 @@ describe("FleetManager: the window covers only the Hub answer turn (M-3660)", ()
       (fm as any).hubQuestionInput("worker", "hub-q1");        // the daemon writes it into the idle pane: its own turn
       expect(fm.hubContactRestricted("worker")).toBe(true);    // inside the answer turn: refused, with the reason
       (fm as any).hubQuestionTurnEnded("worker", "hub-q1");    // the turn is over (it did not even answer)
+      await (fm as any).hubContactWindows.drain();
       expect(fm.hubContactRestricted("worker")).toBe(false);   // the next turn (owner, fleet) may contact agents
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 
   it("an accepted answer inside its own running turn does not lift it; the turn's end does", withDir(async dir => {
@@ -109,7 +110,7 @@ describe("FleetManager: the window covers only the Hub answer turn (M-3660)", ()
       expect(fm.hubContactRestricted("worker")).toBe(true);    // the same turn may still be working on the asker's text
       (fm as any).hubQuestionTurnEnded("worker", "hub-q2");
       expect(fm.hubContactRestricted("worker")).toBe(false);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 
   it("lost signals are made good on reconnect: a dropped end (no turn running) and a dropped input (one running)", withDir(async dir => {
@@ -124,10 +125,12 @@ describe("FleetManager: the window covers only the Hub answer turn (M-3660)", ()
       expect(fm.hubContactQuestion("worker")).toBe("hub-new");
       (fm as any).hubQuestionInput("worker", "hub-stale");     // a window left from before (a fleet restart)…
       (fm as any).hubQuestionTurnState("worker", "hub-new", true);   // …ends when the daemon names another turn
+      await (fm as any).hubContactWindows.drain();
       expect(new HubContactWindows(join(dir, "hub-contact-windows.json")).restrictingQuestion("worker")).toBe("hub-new");
       (fm as any).hubQuestionTurnState("worker", "hub-off", false);  // an opted-out share's turn opens nothing
+      await (fm as any).hubContactWindows.drain();
       expect(fm.hubContactRestricted("worker")).toBe(false);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 
   it("a Classic room opens no window before the write: a question never written (declined, failed) leaves nothing", withDir(async dir => {
@@ -145,7 +148,7 @@ describe("FleetManager: the window covers only the Hub answer turn (M-3660)", ()
       expect(fm.hubContactRestricted("room")).toBe(false);    // handed over, not yet written
       (fm as any).hubTurnSignal("room", { type: "hub_question_input", correlationId: "hub-c2", contactLimit: true });   // Lumen R2-C: written
       expect(fm.hubContactQuestion("room")).toBe("hub-c2");
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 
   it("the opt-out travels in the question's delivery meta (nothing kept in fleet memory)", withDir(async dir => {
@@ -156,14 +159,14 @@ describe("FleetManager: the window covers only the Hub answer turn (M-3660)", ()
       vi.spyOn(fm, "deliverToInstance").mockImplementation(async (_name, payload, options) => { payloads.push(payload); await options?.beforeInput?.(); return true; });
       for (const limit of [false, true, undefined]) await (fm as any).deliverHubQuestion({ agent: "worker", correlationId: "hub-o", text: "Q", contactLimit: limit, stillCurrent: () => true, beforeInput: async () => true });
       expect(payloads.map(p => p.meta.hub_contact_limit)).toEqual(["off", undefined, undefined]);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 });
 
 describe("Prism P2-1: after a fleet restart the turn state is unknown until the daemon says (M-3660)", () => {
   it("a persisted window of a settled question holds — the outbound handler refuses — until the daemon's replay", withDir(async dir => {
     const before = new FleetManager(dir);
-    try { (before as any).hubQuestionInput("worker", "hub-run"); } finally { before.stormWindow.shutdown(); }
+    try { (before as any).hubQuestionInput("worker", "hub-run"); } finally { await (before as any).hubContactWindows?.drain(); before.stormWindow.shutdown(); }
     const fm = new FleetManager(dir);                          // the fleet restarted; the daemon has not reconnected yet
     try {
       (fm as any).hubQuestionSettled = () => true;             // the member service says the question is settled (held)
@@ -177,12 +180,12 @@ describe("Prism P2-1: after a fleet restart the turn state is unknown until the 
       expect(fm.hubContactRestricted("worker")).toBe(true);
       (fm as any).hubQuestionTurnEnded("worker", "hub-run");
       expect(fm.hubContactRestricted("worker")).toBe(false);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 
   it("the daemon saying 'unknown' changes nothing; 'none' lets a settled window go", withDir(async dir => {
     const before = new FleetManager(dir);
-    try { (before as any).hubQuestionInput("worker", "hub-old"); } finally { before.stormWindow.shutdown(); }
+    try { (before as any).hubQuestionInput("worker", "hub-old"); } finally { await (before as any).hubContactWindows?.drain(); before.stormWindow.shutdown(); }
     const fm = new FleetManager(dir);
     try {
       (fm as any).hubQuestionSettled = () => true;
@@ -199,14 +202,70 @@ describe("Prism P2-1: after a fleet restart the turn state is unknown until the 
       expect(fm.hubContactQuestion("worker")).toBe("hub-n");
       (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-n" });
       expect(fm.hubContactRestricted("worker")).toBe(false);
-    } finally { fm.stormWindow.shutdown(); }
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 });
 
 describe("HubContactWindows fails closed (M-3660)", () => {
-  it("a window that cannot be saved still holds in memory", withDir(dir => {
+  it("a window that cannot be saved still holds in memory", withDir(async dir => {
     const windows = new HubContactWindows(join(dir, "missing-dir", "w.json"), () => 0);
-    expect(() => windows.begin("worker", "hub-x")).toThrow();
+    await expect(windows.begin("worker", "hub-x")).rejects.toThrow();
     expect(windows.restricted("worker")).toBe(true);
   }));
 });
+
+
+describe("asynchronous durable window admission (M-4126)", () => {
+  it("holds immediately, leaves timers responsive, and refuses a late admission after a queued close", withDir(async dir => {
+    let release!: () => void;
+    let entered!: () => void;
+    const syncing = new Promise<void>(resolve => { entered = resolve; });
+    const unblock = new Promise<void>(resolve => { release = resolve; });
+    const file = join(dir, "w.json");
+    let count = 0;
+    const windows = new HubContactWindows(file, () => 0, async fd => {
+      if (++count === 1) { entered(); await unblock; }
+      await fd.sync();
+    });
+    const begin = windows.begin("worker", "hub-old");
+    await syncing;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(windows.restricted("worker")).toBe(true);
+    expect(new HubContactWindows(file, () => 0).restricted("worker")).toBe(false);
+    const close = windows.answered("worker", "hub-old");
+    const replacement = windows.begin("worker", "hub-new");
+    release();
+    expect((await begin)()).toBe(false);
+    await close;
+    expect((await replacement)()).toBe(true);
+    expect(new HubContactWindows(file, () => 0).restrictingQuestion("worker")).toBe("hub-new");
+    const previous = count;
+    await windows.begin("worker", "hub-new");
+    await windows.closeAgent("someone-else");
+    expect(count).toBe(previous);
+  }));
+});
+
+
+it("a failed removal preserves the confirmed restriction until a durable retry", withDir(async dir => {
+  const file = join(dir, "w.json");
+  let fail = false;
+  const windows = new HubContactWindows(file, () => 0, async fd => {
+    if (fail && (await fd.stat()).isFile()) throw Error("injected fsync failure");
+    await fd.sync();
+  });
+  const permit = await windows.begin("worker", "hub-one");
+  expect(permit()).toBe(true);
+  fail = true;
+  const closing = windows.answered("worker", "hub-one");
+  expect(windows.restricted("worker")).toBe(true);
+  await expect(closing).rejects.toThrow("injected fsync failure");
+  expect(windows.restricted("worker")).toBe(true);
+  expect(permit()).toBe(false); // the previous restriction still holds, but the window cannot admit more input
+  expect(new HubContactWindows(file, () => 0).restricted("worker")).toBe(true);
+  await expect(windows.begin("worker", "hub-two")).rejects.toThrow("injected fsync failure");
+  expect(new HubContactWindows(file, () => 0).restrictingQuestion("worker")).toBe("hub-one");
+  fail = false;
+  await windows.closeAgent("worker");
+  expect(windows.restricted("worker")).toBe(false);
+}));

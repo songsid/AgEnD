@@ -426,6 +426,9 @@ export const StopInstanceArgs = z.object({
 
 export const GetFleetStatusArgs = z.object({});
 
+/** M-3694 (S-265): General proposes an AgEnD update; a fleet admin confirms. */
+export const ProposeUpdateArgs = z.strictObject({ at: z.string().optional().describe("ISO time within 7 days; omitted: when idle") });
+
 export const GetEffortArgs = z.object({
   name: NonEmptyString.optional().describe("Instance to inspect. Defaults to the calling instance."),
 });
@@ -531,7 +534,7 @@ export const GetInstanceLogsArgs = z.object({
 });
 
 export const GetFleetConfigArgs = z.object({
-  scope: z.enum(["defaults", "instance"]).optional().describe("Config scope: 'defaults' for fleet defaults, 'instance' for a specific instance"),
+  scope: z.enum(["defaults", "instance", "settings"]).optional().describe("'defaults', 'instance' (+name), 'settings' (General; secrets redacted)"),
   name: z.string().optional().describe("Instance name (required when scope='instance')"),
 });
 
@@ -541,28 +544,31 @@ const WritableToolSet = z.enum(["full", "standard", "worker", "coordinator", "mi
 export const UpdateInstanceConfigArgs = z.object({
   name: NonEmptyString.describe("Instance name to update"),
   config: z.object({
-    tool_set: WritableToolSet.optional().describe("AgEnD tool profile. Only General may set another agent's profile directly; self-targets and other callers are refused (#804/#814)."),
-    backend: z.string().optional().describe("CLI backend. A switch restarts a running instance in a fresh session (a stopped or paused one stays so, and starts on it next time), and drops the instance's own model and effort: give `model` here for the new backend, or it inherits the fleet default, else that backend's own default."),
+    tool_set: WritableToolSet.optional().describe("AgEnD tool profile: General only, never its own (#804/#814)."),
+    backend: z.string().optional().describe("CLI backend. A switch restarts a running instance in a fresh session (a stopped or paused one starts on it next time) and drops its own model and effort: give `model` here for the new backend, or it inherits the fleet default, else the backend's own."),
     model: z.string().optional().describe("Model override. With a backend switch: a model the new backend takes, else the switch is refused."),
-    resume_interrupted_work: z.boolean().optional().describe("Automatically continue known interrupted work after a stable restart"),
-    auto_pause_after: z.number().optional().describe("Minutes idle before auto-pause (0 = disabled)"),
+    effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort, as /effort sets it; alone or with a backend switch; not your own"),
+    resume_interrupted_work: z.boolean().optional().describe("Resume known interrupted work after a restart"),
+    auto_pause_after: z.number().optional().describe("Idle minutes to auto-pause (0: off)"),
     display_name: z.string().optional().describe("Display name"),
     description: z.string().optional().describe("Role description"),
     backend_options: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe(
-      "Backend-specific options keyed by backend name. Use { \"kiro-cli\": { \"credential_profile\": \"work\" } } to move this agent to another subscription — the instance is restarted so the new login takes effect.",
+      "Options by backend. Host credential_profile: \"default\" uses the shared login; null inherits.",
     ),
-  }).describe("Fields to merge-patch into the instance config"),
+  }).describe("Fields to merge-patch"),
 });
 
 export const UpdateFleetDefaultsArgs = z.object({
   defaults: z.object({
     backend: z.string().optional().describe("Default CLI backend"),
     model: z.string().optional().describe("Default model"),
-    resume_interrupted_work: z.boolean().optional().describe("Automatically continue known interrupted work after a stable restart"),
-    auto_pause_after: z.number().optional().describe("Default auto-pause minutes (0 = disabled)"),
+    resume_interrupted_work: z.boolean().optional().describe("Resume known interrupted work after a restart"),
+    auto_pause_after: z.number().optional().describe("Auto-pause minutes (0: off)"),
     max_cross_instance_message_bytes: z.number().int().positive().optional()
-      .describe("Maximum UTF-8 byte size of one cross-instance message body (default 12288)"),
-  }).describe("Fields to merge-patch into fleet defaults"),
+      .describe("Max bytes of one cross-instance message (default 12288)"),
+    task_board_on: z.boolean().optional().describe("Fleet default task board (agents without their own setting)"),
+    task_board_leader: z.string().min(1).nullable().optional().describe("Leader of cards with no project lead; null: none"),
+  }).describe("Fields to merge-patch"),
 });
 
 // M-4098: strict — delete_topic defaults to true, so a misspelt "keep the topic" key must not be dropped silently.
@@ -601,7 +607,7 @@ export const CreateInstanceArgs = z.object({
   backend: z.enum(["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse"]).optional()
     .describe("CLI backend to use. Defaults to claude-code."),
   backend_options: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe(
-    "Backend-specific options keyed by backend name. For a Codex custom provider, use { codex: { provider: \"glm\" } }.",
+    "Options by backend. Host credential_profile: \"default\" uses the shared login. Codex provider: {codex:{provider:\"glm\"}}.",
   ),
   branch: z.string().optional().describe(
     "Git branch name. When specified, creates a git worktree from the directory's repo and uses it as the working directory. If the branch doesn't exist, it will be created.",

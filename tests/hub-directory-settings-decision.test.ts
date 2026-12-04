@@ -1,7 +1,7 @@
 /** Real private SQLite/FULL/WAL, transport floor and audit; staged-file images are inert hashes, not a file-writer test. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyHubMigrations, bindHubInstance, HUB_INSTANCE_MIGRATION, openHubDatabase } from "../src/hub/db.js";
@@ -746,7 +746,10 @@ describe("cold settings source without a directory sign-in", () => {
       expect(stopped).toBe(false); expect(lease.current()).toBe(false);
       expect(driverClose).not.toHaveBeenCalled(); expect(closeDb).not.toHaveBeenCalled();
       release(); await read; await closing;
-      expect(stopped).toBe(true); expect(driverClose).toHaveBeenCalledOnce(); expect(closeDb).toHaveBeenCalledOnce();
+      expect(stopped).toBe(true); expect(driverClose).toHaveBeenCalledOnce();
+      expect(closeDb.mock.contexts.map(db => (db as typeof r.db).name)).toEqual([
+        r.db.name, join(realpathSync(r.home), ".hub-owner.sqlite"),
+      ]);
     } finally { release(); await read; await closing; await lease.close(); closeDb.mockRestore(); }
   });
   it("awaits the old driver close acknowledgment before releasing its database", async () => {
@@ -758,7 +761,10 @@ describe("cold settings source without a directory sign-in", () => {
     try {
       await reached; await new Promise<void>(resolve => setImmediate(resolve));
       expect(done).toBe(false); expect(lease.current()).toBe(false); expect(closeDb).not.toHaveBeenCalled();
-      release(); await pending; expect(done).toBe(true); expect(closeDb).toHaveBeenCalledOnce();
+      release(); await pending; expect(done).toBe(true);
+      expect(closeDb.mock.contexts.map(db => (db as typeof r.db).name)).toEqual([
+        r.db.name, join(realpathSync(r.home), ".hub-owner.sqlite"),
+      ]);
     } finally { release(); await lease.close(); closeDb.mockRestore(); }
   });
   it("enforces the shared total32 limit, then releases errors and retries", async () => {

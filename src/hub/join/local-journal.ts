@@ -46,6 +46,24 @@ export function companyBindingSettled(home: string, marker: CompanyBindingMarker
     return r.stage === "active" && r.binding.hub.hubId === hubId && r.profileDigest === profileDigest && r.journalCommitId === marker.journalCommitId;
   } catch { return false; }
 }
+/**
+ * M-4142: a company join that is still connecting. Its binding marker is saved, but the journal is not "active" yet: the
+ * Hub's ack is still on its way. The member side cannot be built until then (currentBinding() is null), so its pairing hold
+ * is expected and is not a failure while the operation is live (pending/durable, before its deadline). A held, cancelled or
+ * ended operation, a passed deadline, or no marker at all: not connecting, and the hold is a real one.
+ */
+export function companyJoinConnecting(home: string, now: number): boolean {
+  try {
+    const statePath = "hub-member/state.json";
+    if (!existsSync(join(home, statePath))) return false;
+    const state = parseStrictJson(readPrivateFile(home, statePath)) as { companyJoin?: Partial<CompanyBindingMarker> } | null;
+    const marker = state?.companyJoin;
+    if (!marker || typeof marker.operationId !== "string") return false;
+    const r = readLocalJoin(home, marker.operationId);
+    return (r.stage === "pending" || r.stage === "durable") && now < r.deadline
+      && r.profileDigest === marker.profileDigest && r.journalCommitId === marker.journalCommitId;
+  } catch { return false; }
+}
 export function currentLocalJoinId(home: string): string | null {
   const path = "hub-member/company-join-current.json";
   if (!existsSync(join(home, path))) return null;

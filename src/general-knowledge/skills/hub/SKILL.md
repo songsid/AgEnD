@@ -405,11 +405,11 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 
 ## Who may ask
 
-Sharing lets nobody ask yet. The owner allows a person, an AD security group, or a Team when Teams is offered; Hub eligibility and operational group permissions still apply.
+Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is offered; a Hub admin can also allow an AD security group; Hub eligibility and operational group permissions still apply.
 
 - From the Fleet row, **Allow someone to ask…** opens the Hub at the agent's page; or on the Hub: **My agents**
   → the agent → **Who may ask** → **Allow…**.
-- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning) or **An AD security group** (the same group-search control as Let members join). Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
+- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning), **A team** when Teams is offered, and — for a Hub admin only — **An AD security group** (the same group-search control as Let members join). Anyone else picks people or teams; the Hub refuses a group from them. Group grants made earlier keep working, stay listed and can be revoked by their owner. Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
 - An older tab or unsupported directory retains the dialog **Allow someone to ask** *agent*: **Their sign-in name**, by exact login, and **For** 1, 7, 30 or 90 days.
@@ -594,7 +594,8 @@ after an upgrade. Do not offer an assistant when the Hub has no enabled assistan
 - The Hub administrator chooses the people or Teams who may create rooms. Team-based creation follows the current
   roster. Removing that permission prevents new rooms; existing room managers keep their rooms.
 - People expanded from a Team when a room is created stay room members if the Team later changes or is deleted.
-- An AD group adds its currently eligible direct members, including people who have not signed in to the Hub yet;
+- Only a Hub admin is offered **AD groups** when creating a room or adding people (others pick people or Teams; the Hub refuses a group from them).
+  An AD group adds its currently eligible direct members, including people who have not signed in to the Hub yet;
   nested groups are not expanded. Later directory changes do not rewrite the room's member list. A room holds at
   most 100 people, counting the creator and deduplicating all selected people, groups and Teams. An incomplete
   directory read or an over-limit selection creates nothing; choose a smaller group or Team, or try again later.

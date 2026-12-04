@@ -144,6 +144,8 @@ const DEFS: Array<[string, ZodType, string]> = [
     "Stop a running instance (terminates the daemon)."],
   ["get_fleet_status", schemas.GetFleetStatusArgs,
     "Get fleet summary: count of running, paused, and stopped instances — fleet instances and ClassicBot channels combined. Returns top-level totals (total, running, paused, stopped) plus a breakdown by kind: fleet (fleet.yaml instances) and classic (ClassicBot channels)."],
+  ["propose_update", schemas.ProposeUpdateArgs,
+    "General only. Proposes updating AgEnD to the offered version; a fleet admin confirms the card in General."],
   ["get_effort", schemas.GetEffortArgs,
     "Get the reasoning-effort setting for an instance: the level in force, the levels its CLI backend accepts, and whether changing it takes effect immediately or needs a restart. Defaults to yourself."],
   ["kiro_engine_status", schemas.KiroEngineStatusArgs,
@@ -165,18 +167,19 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["get_fleet_config", schemas.GetFleetConfigArgs,
     "Read fleet configuration. scope='defaults' for fleet defaults, scope='instance' + name for a specific instance."],
   ["propose_contact_change", schemas.ProposeContactChangeArgs,
-    "General only. Proposes a contact change; an admin must press Confirm on the card posted in the target's Discord/Telegram General (5 min). Find ids with contact_state. Kinds:\n"
+    "General only. Proposes a contact change; an admin must press Confirm on the card in the target's Discord/Telegram General (5 min). Ids and targets: contact_state. Kinds:\n"
     + "- ticket-decision {ticket_id (short id ok), decision: approve-once|decline, grant?} — a held message; no target\n"
     + "- mode {target, mode: restricted|legacy} — ClassicBot room; legacy = unrestricted\n"
     + "- grant-adjust {target, grant_id, expires_at, remaining_uses}\n"
     + "- grant-revoke {target, grant_id}\n"
+    + "- origin-clear {target} (retained_origins)\n"
     + "A refusal says what to do next."],
   ["contact_state", schemas.ContactStateArgs,
-    "General only, read-only: held messages (ticket_id, short_id, from, to, who decides), grants (grant_id), ClassicBot room modes, and agents held by a retained origin. `agent` narrows it."],
+    "General only, read-only: held messages (ticket_id, short_id, from, to, who decides), grants (grant_id), room modes, retained origins. `agent` narrows it."],
   ["update_instance_config", schemas.UpdateInstanceConfigArgs,
-    "Update a specific instance's config (backend, model, auto_pause_after, display_name, description, backend_options). Saves to fleet.yaml. General alone may also set another portable/local agent's tool_set directly, without confirmation; self-targets are refused. skipPermissions is refused for everyone. backend_options merges per backend; null or \"\" drops a key; a change restarts the instance. A ClassicBot room takes only backend_options.<backend>.credential_profile (classicBot.yaml); the answer names the profile it relaunched on."],
+    "Update an instance's config (saved to fleet.yaml). General alone may also set another portable/local agent's tool_set directly, without confirmation; self-targets are refused. skipPermissions is refused for everyone. backend_options merges per backend; null or \"\" drops a key; a change restarts the instance. A ClassicBot room takes only backend_options.<backend>.credential_profile; the answer names the profile it relaunched on."],
   ["update_fleet_defaults", schemas.UpdateFleetDefaultsArgs,
-    "Update fleet-wide defaults (backend, model, auto_pause_after, max_cross_instance_message_bytes). Saves to fleet.yaml."],
+    "Update fleet-wide defaults (saved to fleet.yaml)."],
   ["create_instance", schemas.CreateInstanceToolArgs,
     "Create a new instance bound to a project directory with a channel topic. If directory is omitted, a workspace is auto-created at ~/.agend/workspaces/<instance-name>. Use backend_options.codex.provider (for example, 'glm') to select a Codex custom provider. tool_set is capped at the caller's own profile, never full or general; the refusal names the cap. No confirmation card. The new agent starts on that profile. A resolved self-target is refused. skipPermissions is refused for everyone. The fleet reconciles automatically after create — do not run `agend reload` afterwards (a redundant reload will restart every instance whose config changed, including ones you did not intend to touch)."],
   ["delete_instance", schemas.DeleteInstanceArgs,

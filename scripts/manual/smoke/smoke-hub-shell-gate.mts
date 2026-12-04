@@ -292,7 +292,7 @@ try {
       await page.screenshot({ path: shotPath(SMOKE, cn, "signed-out") });
       check(`${cn}:signed-out`, out.signin && !out.session && !out.failed, out);
     } catch (e) { check(`${cn}:signed-out`, false, String(e).slice(0, 200)); }
-    check(`${cn}:notice-stream`, noticeStreams.length > 0 && noticeStreams.every(path => path === "/hub/v1/rooms/events?notices=2"), noticeStreams);
+    check(`${cn}:notice-stream`, noticeStreams.length > 0 && noticeStreams.every(path => path === "/hub/v1/rooms/events?notices=2&postUnread=1"), noticeStreams);
     const csp = await page.evaluate("window.__csp || []") as string[];
     check(`${cn}:hub-only`, foreign.length === 0, foreign);
     check(`${cn}:no-errors`, errs.length === 0 && csp.length === 0, { errs, csp });

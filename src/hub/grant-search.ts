@@ -7,7 +7,9 @@ import type { HubCore } from "./http/core.js";
 import type { HubRequestContext } from "./types.js";
 import { HubProtocolError, person, uuid, epoch, validated } from "./validation.js";
 import { personKeyString } from "./identity.js";
+import { teamVisibility } from "./teams/store.js";
 import { exposureOf, readExposure } from "./catalog.js";
+import { hubAdminForGroups } from "./group-admin.js";
 
 const text = z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/);
 const input = z.strictObject({ exposureRevision: epoch, kind: z.enum(["person", "group", "team"]), q: text.max(64).refine(s => s === s.trim() && validPeopleQuery(s)).optional(),
@@ -38,16 +40,21 @@ export class HubGrantSearch {
     if (query.kind === "team") {
       const candidates = this.core.deps.roomTeamCandidates;
       if (!candidates) return { ok: false as const, reason: "unsupported" as const };
-      const teams = this.core.atomic(db => validated(z.array(z.strictObject({ id: uuid, name: text.max(256), people: z.number().int().min(1).max(200) })).max(20), candidates(db, query.q!)));
+      const viewer = await teamVisibility(ctx, me);
       const fresh = await ctx.current();
       if (fresh.kind !== "directory" || fresh.sessionId !== session || personKeyString(fresh.person) !== me) throw new HubProtocolError("denied");
       if (!context.current() || owned() !== image || this.core.deps.roomTeamCandidates !== candidates) throw new HubProtocolError("unavailable");
+      const teams = this.core.atomic(db => validated(z.array(z.strictObject({ id: uuid, name: text.max(256), people: z.number().int().min(1).max(200) })).max(20), candidates(db, query.q!, viewer)));
       return { ok: true, teams, truncated: teams.length === 20 };
     }
+    // M-4147: only a Hub admin searches AD groups for a grant (the same answer as a directory without group search).
+    let groupAdmin = () => {};
+    if (query.kind === "group") { try { groupAdmin = await hubAdminForGroups(this.core, ctx); } catch (e) { if (e instanceof HubProtocolError && e.code === "denied") return { ok: false as const, reason: "unsupported" as const }; throw e; } }
     const groupLookup = directory.searchPolicyGroups, personLookup = directory.searchGrantPeople, resolveLookup = directory.resolveGrantPeople;
     const lookup = query.kind === "group" ? groupLookup : personLookup;
     if (!lookup || (query.kind === "group" && directory.groupPolicy !== "ad-direct-guid")) return { ok: false as const, reason: "unsupported" as const };
     const assert = () => {
+      groupAdmin();
       if (this.core.deps.directory !== directory || owned() !== image || !context.current()
         || lookup !== (query.kind === "group" ? directory.searchPolicyGroups : directory.searchGrantPeople)
         || resolveLookup !== directory.resolveGrantPeople) throw new HubProtocolError("unavailable");

@@ -451,8 +451,16 @@ export class HubRuntime {
         const hub = obj(snapshot.hub);
         if (!entry || !hub) throw Error("The directory recovery registry is unavailable");
         const { settings, migrations } = hubServerDatabasePlan(hub, entry.migrations);
+        const directory = this.directoryDecision();
+        const sameMountedHub = this.mountedDirectory?.decision.hubId === settings.hubId;
+        // Finish on the DB that made the decision. A mount can be fenced by its pending journal
+        // while still owning the physical connection and home lease.
+        const ownedDecision = writer.pendingMemberAddress?.() ? sameMountedHub && this.memberAddressDecision()
+          : writer.pendingWebAddress?.() ? sameMountedHub && this.webAddressDecision()
+          : directory?.hubId === settings.hubId && directory;
         const options={home:this.options.home,hubId:settings.hubId,memberOrigin:settings.memberOrigin,migrations};
-        if (writer.pendingMemberAddress?.()) withHubMemberAddressRecovery(options, decision => {
+        if (ownedDecision) writer.recover();
+        else if (writer.pendingMemberAddress?.()) withHubMemberAddressRecovery(options, decision => {
           this.recoveryMemberAddress = decision;
           try { writer.recover(); } finally { this.recoveryMemberAddress = null; }
         });

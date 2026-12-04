@@ -16,33 +16,37 @@ const usage = (timestamp: string, turn: string, total: number, input = 100) => [
 
 describe("Codex fork replay accounting M3673", () => {
   let dir: string;
-  let service: CacheService | undefined;
+  const owned: CacheService[] = [];
+  const own = (s: CacheService): CacheService => { owned.push(s); return s; };
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "codex-replay-")); mkdirSync(join(dir, "sessions")); });
-  afterEach(() => { service?.stop(); rmSync(dir, { recursive: true, force: true }); });
+  // M-4140: every service a test starts is stopped, awaited, before the directory is removed, even when the test throws
+  // first. stop() drains the pass a report() started and saves the ledger (mkdir + write + rename under state/); unawaited,
+  // that save raced the rmSync: ENOTEMPTY when it wrote mid-removal, or a recreated state/ left behind in the temp dir.
+  afterEach(async () => { for (const s of owned.splice(0)) await s.stop(); rmSync(dir, { recursive: true, force: true }); });
   const rollout = (id: string, rows: unknown[], parent?: string) => {
     const path = join(dir, "sessions", `${id}.jsonl`);
     writeFileSync(path, [{ type: "session_meta", payload: { id, cwd: dir, ...(parent ? { forked_from_id: parent } : {}) } }, ...rows].map(r => JSON.stringify(r)).join("\n") + "\n");
     return path;
   };
-  const make = (over: Partial<ConstructorParameters<typeof CacheService>[0]> = {}) => service = new CacheService({
+  const make = (over: Partial<ConstructorParameters<typeof CacheService>[0]> = {}) => own(new CacheService({
     instances: () => [{ name: "example", backend: "codex", workingDirectory: dir, ledgerPath: join(dir, "state", "cache-ledger.json") }],
     claudeProjectsDir: () => join(dir, "claude"), claudeKey: x => x,
     codexSessionsDir: () => join(dir, "sessions"),
     listRollouts: root => readdirSync(root).map(name => { const path = join(root, name); return { path, mtimeMs: statSync(path).mtimeMs }; }),
     metaPath: join(dir, "rollouts.json"), now: () => NOW, ...over,
-  });
+  }));
   const requests = async (s: CacheService, window: "24h" | "7d") => (await s.report(window)).instances[0]!.analysis?.requests ?? 0;
 
   it("counts inherited requests once at their original dates and keeps genuine child work across restart", async () => {
     const original = usage("2026-11-22T12:00:00Z", "shared-turn", 110);
     rollout("parent", original);
-    const a = make(); await a.kick(); a.stop();
+    const a = make(); await a.kick(); await a.stop();
     // Codex thread_spawn rewrites timestamps while retaining original turn IDs and usage.
     rollout("child", [...usage("2026-11-24T12:00:00Z", "shared-turn", 110), ...usage("2026-11-24T12:01:00Z", "child-turn", 220)], "parent");
     const b = make(); await b.kick();
     expect(await requests(b, "24h")).toBe(1);
     expect(await requests(b, "7d")).toBe(2);
-    b.stop();
+    await b.stop();
     const c = make(); await c.kick();
     expect(await requests(c, "7d")).toBe(2);
   });
@@ -114,7 +118,7 @@ describe("Codex fork replay accounting M3673", () => {
     mkdirSync(join(dir, "archived_sessions")); const archived = join(dir, "archived_sessions", "legacy.jsonl");
     renameSync(parent, archived); await a.kick();
     expect(await requests(a, "24h")).toBe(2);
-    a.stop(); const b = make(); await b.kick();
+    await a.stop(); const b = make(); await b.kick();
     expect(await requests(b, "24h")).toBe(2);
     appendFileSync(archived, legacy("2026-11-24T11:02:00Z", 330).map(r => JSON.stringify(r)).join("\n") + "\n");
     await b.kick(); expect(await requests(b, "24h")).toBe(3);
@@ -166,14 +170,14 @@ describe("Codex fork replay accounting M3673", () => {
     const pending = JSON.parse(readFileSync(join(dir, "state", "cache-ledger.json"), "utf8"));
     expect(pending.codexRebuild).toBeDefined();
     expect(pending.codexMethod).toBeUndefined();
-    a.stop();
+    await a.stop();
     const b = make({ passBytes: 128, pauseMs: 0 }); await b.kick();
     expect(await requests(b, "24h")).toBe(3); // Two unique Codex requests plus untouched Claude history.
     const repaired = JSON.parse(readFileSync(join(dir, "state", "cache-ledger.json"), "utf8"));
     expect(repaired.codexMethod).toBe(1);
     expect(repaired.codexRebuild).toBeUndefined();
     expect(Object.keys(repaired.codexEvents)).toHaveLength(2);
-    b.stop();
+    await b.stop();
     const c = make(); await c.kick();
     expect(await requests(c, "24h")).toBe(3);
   });

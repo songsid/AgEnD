@@ -13,7 +13,7 @@ import type { GrantPersonSearch } from "../directory/types.js";
 import type { PolicyGroupSearch } from "../directory/groups.js";
 import { HubProtocolError, person, plain, uuid, validated } from "../validation.js";
 import type { HubTeams, HubTeamView, TeamCreationSettings } from "./types.js";
-import { hubTeamReader, hubTeamCandidates, readTeamRow, teamMembers, teamLeads, writeTeamLeads, type TeamMemberRow, type TeamRow } from "./store.js";
+import { hubTeamReader, hubTeamCandidates, readTeamRow, teamVisibility, visibleTeamWhere, teamMembers, teamLeads, writeTeamLeads, type TeamMemberRow, type TeamRow } from "./store.js";
 export { HUB_TEAM_MANAGEMENT_MIGRATION, HUB_TEAMS_MIGRATION, hubTeamReader, hubTeamCandidates } from "./store.js";
 export { HUB_TEAM_GRANTS_MIGRATION } from "./grant-schema.js";
 export type { HubTeams, HubTeamView, TeamCreationSettings, HubTeamReader } from "./types.js";
@@ -48,6 +48,7 @@ class Teams implements HubTeams {
   private readonly feedbackBuckets = new Map<string, { at: number; count: number }>();
   constructor(private readonly core: HubCore, private readonly usage: HubTeamUsage) {}
   readonly read = hubTeamReader.read;
+  readonly visible = hubTeamReader.visible;
   readonly expand = hubTeamReader.expand;
   readonly isMember = hubTeamReader.isMember;
   readonly candidates = hubTeamCandidates;
@@ -55,10 +56,9 @@ class Teams implements HubTeams {
     this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
   } }; }
   private async who(ctx: HubRequestContext): Promise<Actor> {
-    const key = await ctx.requirePerson(); let admin = false;
-    try { await ctx.requireAdmin(); admin = true; }
-    catch (error) { if (!(error instanceof HubProtocolError) || error.code !== "denied") throw error; }
-    this.fence(ctx).assertCurrent(); return { person: key, id: personKeyString(key), admin };
+    const person = await ctx.requirePerson(), id = personKeyString(person);
+    const admin = (await teamVisibility(ctx, id)) === null;
+    this.fence(ctx).assertCurrent(); return { person, id, admin };
   }
   private required(db: DB, id: string): TeamRow {
     const row = readTeamRow(db, validated(uuid, id)); if (!row) throw new HubProtocolError("not-found"); return row;
@@ -208,8 +208,8 @@ class Teams implements HubTeams {
   }
   async list(ctx: HubRequestContext) {
     const actor = await this.who(ctx);
-    return this.core.atomic(db => (db.prepare("SELECT * FROM hub_teams WHERE deleted=0 ORDER BY name COLLATE NOCASE,id")
-      .all() as TeamRow[]).map(row => this.view(db, row, actor)), this.fence(ctx));
+    return this.core.atomic(db => (db.prepare(`SELECT t.* FROM hub_teams t WHERE ${visibleTeamWhere} ORDER BY t.name COLLATE NOCASE,t.id`)
+      .all({ viewer: actor.admin ? null : actor.id }) as TeamRow[]).map(row => this.view(db, row, actor)), this.fence(ctx));
   }
   async get(ctx: HubRequestContext, id: string) {
     const actor = await this.who(ctx), image = this.core.atomic(db => this.snapshot(db, id));

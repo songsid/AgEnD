@@ -1,3 +1,4 @@
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -42,6 +43,8 @@ import { handleHubSettingsHttp } from "../settings-api.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DIRECTORY_TOTAL } from "../directory/admission.js";
+import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HubProtocolError, parseStrictJson } from "../validation.js";
 import { personKeyString } from "../identity.js";
@@ -119,7 +122,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // M-3592: Administration → Sign-in.
   "hub-session-limits.js", "hub-email.js", "hub-email-strings.js", "hub-email-unsubscribe.js",
   // M-3975: Administration → People search, and the people-search rule the pickers share.
-  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js"]);
+  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js", "hub-people-choices.js"]);
 const BODY_LIMIT = 96 * 1024;
 const UPLOADS_PER_SESSION = 2, UPLOADS_TOTAL = 8;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -321,6 +324,53 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     };
   };
 
+  // Reserve half the physical directory capacity for ordinary requests. Group
+  // projections also yield between batches so a fan-out of immediate reads
+  // gives socket I/O (including direct authorize and receipt frames) a turn.
+  const groupProjectionWaiters = new Set<() => void>();
+  const groupProjectionLimit = Math.floor(DIRECTORY_TOTAL / 2);
+  const groupProjectionsPerTurn = 4;
+  let activeGroupProjections = 0;
+  let groupProjectionScheduled = false;
+  function scheduleGroupProjections(): void {
+    if (groupProjectionScheduled || activeGroupProjections >= groupProjectionLimit || !groupProjectionWaiters.size) return;
+    groupProjectionScheduled = true;
+    setImmediate(() => {
+      groupProjectionScheduled = false;
+      for (let i = 0; i < groupProjectionsPerTurn && activeGroupProjections < groupProjectionLimit; i++) {
+        const next = groupProjectionWaiters.values().next().value;
+        if (!next) break;
+        groupProjectionWaiters.delete(next);
+        activeGroupProjections++;
+        next();
+      }
+      scheduleGroupProjections();
+    });
+  }
+  const withGroupProjection = async (signal: AbortSignal, work: () => Promise<void>): Promise<void> => {
+    if (signal.aborted) return;
+    const acquired = await new Promise<boolean>(resolve => {
+      const start = () => {
+        signal.removeEventListener("abort", cancel);
+        resolve(true);
+      };
+      const cancel = () => {
+        groupProjectionWaiters.delete(start);
+        resolve(false);
+      };
+      groupProjectionWaiters.add(start);
+      signal.addEventListener("abort", cancel, { once: true });
+      scheduleGroupProjections();
+    });
+    if (!acquired) return;
+    try {
+      if (!signal.aborted) await work();
+    } finally {
+      activeGroupProjections--;
+      scheduleGroupProjections();
+    }
+  };
+
   /** One API request: method and path enumerated, mutations same-origin with the session's CSRF token. */
   async function api(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? "GET";
@@ -446,7 +496,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }));
     }
     // Composed routes, not enrollment authority or the administrator's on/off switch. Older Hubs omit unsupported cards.
-    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1"] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
@@ -594,6 +644,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if ((r = m(/^\/hub\/v1\/notices\/([^/]+)\/ack$/))) {
         if (method !== "POST") throw new HttpError(405, "method");
         csrf(); await guard(() => notices.acknowledgeSession(ctx, uuid(r![1]))); return send(res, 200, { ok: true });
+      }
+      if ((r = m(/^\/hub\/v1\/notices\/([^/]+)\/review$/))) {
+        if (method !== "POST") throw new HttpError(405, "method");
+        csrf(); await guard(() => notices.reviewSession(ctx, uuid(r![1]))); return send(res, 200, { ok: true });
       }
       if (path === "/hub/v1/notices/events") {
         if (method !== "GET") throw new HttpError(405, "method");
@@ -915,6 +969,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "GET") throw new HttpError(405, "method");
       const streamSession = signedIn(), streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
       const requestedNotices = query.get("notices"), notices = deps.pairingNotices;
+      const postUnread = query.get("postUnread") === "1";
       const noticeVersion = requestedNotices === "3" && deps.companyJoin ? 3 : requestedNotices === "2" || requestedNotices === "3" ? 2 : null;
       const initialNotices = notices && noticeVersion ? await guard(() => notices.forSession(ctx, noticeVersion)) : null;
       if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
@@ -922,16 +977,27 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
-      const close = () => { if (ended) return; ended = true; off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const projectionLife = new AbortController();
+      const close = () => { if (ended) return; ended = true; projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null) => {
+        if (ended || !live() || !ctx.isCurrent?.()) return close();
+        if (!data) return;
+        const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
+        let payload: string;
+        if (event.includeUnread && (!data.message || !postUnread)) {
+          const { unread, ...messageData } = data;
+          const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
+          payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
+        } else payload = frame(event.type, data);
+        if (!res.write(payload)) close();
+      };
       // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
       // it runs. One such event still waiting in this stream's queue therefore already covers a later identical one: the
       // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
       // as its projection starts, so a change made during a projection is always read again.
       const waiting = new Set<string>();
-      const off = groupRooms.subscribe(event => {
+      const off = groupRooms.subscribe(streamPerson, (event, unread) => {
         if (ended) return;
-        if (event.audiencePerson && event.audiencePerson !== streamPerson) return;
-        if (!event.audiencePerson && !groupRooms.interested(streamPerson, event)) return;
         const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
         if (key !== null && waiting.has(key)) return;
         if (++queued > 64) { close(); return; }
@@ -941,12 +1007,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           if (ended) return;
           const finishTiming = core.sendTiming?.start("sse.project");
           try {
-          let data: Record<string, unknown> | null;
-          // Concurrent agent checks can briefly fill the person's physical read slots. Keep this event in the bounded
-          // queue and re-read it after a short delay; persistent overload and all other failures still close the stream.
-          for (let attempt = 0; ; attempt++) {
-            try {
-              if (event.audiencePerson) {
+            let data: Record<string, unknown> | null;
+            // Concurrent agent checks can briefly fill the person's physical read slots. Keep this event in the bounded
+            // queue and re-read it after a short delay; persistent overload and all other failures still close the stream.
+            for (let attempt = 0; ; attempt++) {
+              try {
+                if (!event.audiencePerson) {
+                  await withGroupProjection(projectionLife.signal, () => groupRooms.event(ctx, event, unread, data => writeProjection(event, data)));
+                  return;
+                }
                 if (event.type === "invitation.changed") {
                   data = personKeyString(await ctx.requirePerson()) === event.audiencePerson ? {} : null;
                 } else if (event.type === "pins.changed") {
@@ -970,16 +1039,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                     data = message ? { roomId: event.roomId, message } : null;
                   }
                 }
-              } else data = await groupRooms.event(ctx, event);
-              break;
-            } catch (error) {
-              if (!(error instanceof HubProtocolError) || error.code !== "backpressure" || attempt >= 3) throw error;
-              await new Promise(resolve => setTimeout(resolve, 25 * 2 ** attempt));
-              if (ended || !live() || !ctx.isCurrent?.()) return close();
+                break;
+              } catch (error) {
+                if (!(error instanceof HubProtocolError) || error.code !== "backpressure" || attempt >= 3) throw error;
+                await new Promise(resolve => setTimeout(resolve, 25 * 2 ** attempt));
+                if (ended || !live() || !ctx.isCurrent?.()) return close();
+              }
             }
-          }
-          if (ended || !live() || !ctx.isCurrent?.()) return close();
-          if (data && !res.write(`event: ${event.type}\ndata: ${JSON.stringify(data)}\n\n`)) close();
+            writeProjection(event, data);
           } finally { finishTiming?.(); }
         }).catch(close).finally(() => { queued--; });
       });
@@ -1502,6 +1569,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       case "exposure.snapshot": await catalog.receiveSnapshot(frame.payload, link, frame.requestId); try { agentPictures.prune(); } catch { /* the periodic sweep */ }
         await sharingRequests.snapshot(link); quota.prune(); groupRooms.agents.publicationChanged(link.fleetId); return;
       case "exposure.quota": quota.receive(frame.payload, link); return;
+      case "pairing.notice-review-ack":
+        if (!deps.pairingNotices) throw new HubProtocolError("incompatible");
+        deps.pairingNotices.acknowledgeReviewFleet(link, frame.payload.id); return;
       case "pairing.notice-ack":
         if (!deps.pairingNotices) throw new HubProtocolError("incompatible");
         deps.pairingNotices.acknowledgeFleet(link, frame.payload.id); return;
@@ -1579,7 +1649,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),
       completeDirectoryRotation: (rotation, operationId) => sessions.completeDirectoryRotation(rotation, operationId),
     } satisfies HubDirectoryBrowserSessions),
-    handle, receive,...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentCatalogV1: true, agentPicturesV1: true,agentCharactersV1: true, exposureRequestsV1: true, features: Object.freeze(["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1"] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    handle, receive,...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentCatalogV1: true, agentPicturesV1: true,agentCharactersV1: true, exposureRequestsV1: true, features: Object.freeze(["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
     async close() { closed = true; await email?.close(); sharingRequests.close(); agentCatalogs.close(); agentPictures.close(); personal?.owner.close(); await personal?.turns.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };

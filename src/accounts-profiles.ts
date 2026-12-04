@@ -21,7 +21,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, type Stats } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, relative, isAbsolute, sep } from "node:path";
-import { credentialHomeSpec } from "./backend/credential-profile.js";
+import { credentialHomeSpec, isSharedCredentialProfile } from "./backend/credential-profile.js";
 import { validCredentialProfileName } from "./runtime-credential-profiles.js";
 import { PROFILE_CLIS } from "./accounts-view.js";
 
@@ -67,7 +67,7 @@ function caseClash(name: string, names: Iterable<string>): string | undefined {
  */
 export function addAccountProfile(dataDir: string, backend: string, name: unknown, configured: Iterable<string> = [], fs: ProfileFs = realFs()): AddResult {
   if (!PROFILE_CLIS.has(backend)) return { ok: false, error: "backend" };
-  if (!validCredentialProfileName(name)) return { ok: false, error: "name" };
+  if (!validCredentialProfileName(name) || isSharedCredentialProfile(name)) return { ok: false, error: "name" };
   const root = join(dataDir, PROFILES_DIRECTORY), base = join(root, backend), home = join(base, name);
   // The two levels above are made here when missing, private; one that is a link (or not ours) is refused.
   for (const level of [root, base]) {

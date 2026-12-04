@@ -19,6 +19,7 @@ import { HubRoomAssistant } from "./assistant.js";
 import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admin.js";
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
 import { personKeyString } from "../identity.js";
+import { teamInScope, teamVisibility } from "../teams/store.js";
 import { HubCore, personFromString, type HubOperationPermit } from "../http/core.js";
 import { uuid, plain, validated, HubProtocolError } from "../validation.js";
 import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSchema, peopleSearchSchema } from "../protocol.js";
@@ -38,6 +39,7 @@ import type { HubAttachmentRef } from "../types.js";
 import { isInlineImage } from "../attachments/limits.js";
 import {HUB_ROOM_MENTION_FEEDBACK_CAPABILITY} from "../room-mention-feedback-model.js";
 import {personalMentionRefusals,recordPersonalMentionRefusals} from "../personal/refusals.js";
+import { hubAdminForGroups } from "../group-admin.js";
 
 type DB = Database.Database;
 export const ROOM_CREATION_HINT_MS = 60_000;
@@ -46,6 +48,14 @@ interface RoomCreationHint { wall: number; elapsed: number; provider: HubCore["d
 interface RoomRow { id: string; name: string; purpose:string; created_by: string; created_at: number; archived: number; all_mention: number; members_add_own_agents: number; history_for_new: "since-join" | "all"; assistant_for: string | null; office_enabled: number | null; office_style: string }
 interface MemberRow { id: string; room_id: string; kind: "person" | "agent" | "assistant"; subject: string; role: "manager" | "member"; joined_sequence: number; read_sequence: number; owner_at_join: string | null }
 type PostRow = RoomPostRow;
+type UnreadMember = Pick<MemberRow, "id" | "subject" | "joined_sequence" | "read_sequence">;
+type UnreadSnapshot = UnreadMember & { count: number };
+type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot) => void;
+const STREAM_UNREAD_POSTS = 1024;
+const UNREAD_POSTS = `FROM hub_room_posts p
+  LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
+  LEFT JOIN hub_room_posts original ON original.id=p.answer_to
+  WHERE p.room_id=? AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')`;
 const label = plain(120).transform(s => s.trim()).refine(s => s.length > 0 && !/[\u0000-\u001f\u007f]/.test(s));
 const personId = z.string().max(128).refine(s => /^[a-z][a-z0-9_-]{0,63}\/[a-f0-9-]{36}$/.test(s));
 const purpose=z.string().transform(normalizeRoomPurpose);
@@ -104,7 +114,7 @@ export class HubGroupRooms {
   private readonly appPosts: boolean;
   /** Display hints only: never retain or reuse an operation permit. */
   private readonly creationHints = new Map<string, RoomCreationHint>();
-  private listeners = new Set<(event: RoomEvent) => void>();
+  private readonly listeners = new Map<string, Set<RoomListener>>();
   readonly agents: HubRoomAgents;
   readonly assistant: HubRoomAssistant;
   readonly postReplies: RoomPostReplies;
@@ -177,11 +187,14 @@ export class HubGroupRooms {
     };
     this.armButtons(); }
   has(id: string): boolean { return this.core.atomic(db => !!db.prepare("SELECT 1 FROM hub_group_rooms WHERE id=?").get(id)); }
-  subscribe(listener: (event: RoomEvent) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  /** Cheap queue admission only; event() still freshly authorizes and projects the eventual disclosure. */
-  interested(person: string, event: RoomEvent): boolean {
-    if (event.removedPerson) return event.removedPerson === person;
-    return this.core.atomic(db => !!db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(event.roomId, person));
+  subscribe(person: string, listener: RoomListener): () => void {
+    const listeners = this.listeners.get(person) ?? new Set<RoomListener>();
+    listeners.add(listener);
+    this.listeners.set(person, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size && this.listeners.get(person) === listeners) this.listeners.delete(person);
+    };
   }
   async close(): Promise<void> { this.buttonsClosed = true; if (this.buttonsTimer) clearTimeout(this.buttonsTimer); this.buttonsTimer = null; this.listeners.clear(); this.creationHints.clear(); this.directory.close(); this.agentSearch.close(); this.agentReadBuckets.clear(); this.assistant.close(); await this.agents.close(); await this.postReplies.close(); }
   /** The direct-chat receiver shares this stream without changing its grant-backed delivery path. */
@@ -223,7 +236,48 @@ export class HubGroupRooms {
   async roomsForExposure(ctx: HubRequestContext, exposure: string) {
     const me = await this.who(ctx); return this.core.atomic(db => this.invitationHost().roomsForExposure(db, exposure, me), this.fence(ctx));
   }
-  private emit(event: RoomEvent): void { for (const listener of this.listeners) { try { listener(event); } catch { /* a disconnected viewer cannot fail a committed write */ } } }
+  private emit(event: RoomEvent): void {
+    const notify = (person: string, unread?: UnreadSnapshot) => {
+      for (const listener of this.listeners.get(person) ?? []) {
+        try { listener(event, unread); } catch { /* a disconnected viewer cannot fail a committed write */ }
+      }
+    };
+    const addressed = event.audiencePerson ?? event.removedPerson;
+    if (addressed) return notify(addressed);
+    if (!this.listeners.size || event.readPerson && !this.listeners.has(event.readPerson)) return;
+    const people = event.readPerson ? [event.readPerson] : [...this.listeners.keys()];
+    let routing: { members: UnreadMember[]; unread: Map<string, UnreadSnapshot> | undefined };
+    try {
+      routing = this.core.atomic(db => {
+        const members = db.prepare(`SELECT id,subject,joined_sequence,read_sequence FROM hub_room_members
+          WHERE room_id=? AND kind='person' AND subject IN (SELECT value FROM json_each(?))`)
+          .all(event.roomId, JSON.stringify(people)) as UnreadMember[];
+        return { members, unread: event.includeUnread || event.type === "unread.changed" ? this.streamUnread(db, event.roomId, members) : undefined };
+      });
+    } catch { return; /* a routing failure cannot fail a committed write */ }
+    for (const member of routing.members) notify(member.subject, routing.unread?.get(member.subject));
+  }
+  /** One bounded read of the unread ranges for this event's subscribers. Only the aggregate leaves this transaction. */
+  private streamUnread(db: DB, roomId: string, members: UnreadMember[]): Map<string, UnreadSnapshot> | undefined {
+    if (!members.length) return;
+    const start = Math.min(...members.map(member => Math.max(member.joined_sequence, member.read_sequence + 1)));
+    const posts = db.prepare(`SELECT p.sequence, p.author_kind, p.author_subject, COALESCE(l.audience_sequence,p.sequence) audience,
+      p.answer_to, original.sequence parent ${UNREAD_POSTS} AND p.sequence>=? LIMIT ?`)
+      .all(roomId, start, STREAM_UNREAD_POSTS + 1) as { sequence: number; author_kind: string; author_subject: string; audience: number; answer_to: string | null; parent: number | null }[];
+    if (posts.length > STREAM_UNREAD_POSTS) return;
+    const counts = new Map<string, UnreadSnapshot>();
+    for (const member of members) {
+      const floor = member.joined_sequence;
+      let count = 0;
+      for (const post of posts) {
+        if (post.sequence >= floor && post.sequence > member.read_sequence && post.audience >= floor &&
+          (post.author_kind !== "person" || post.author_subject !== member.subject) &&
+          (post.answer_to === null || post.parent !== null && post.parent >= floor)) count++;
+      }
+      counts.set(member.subject, { ...member, count });
+    }
+    return counts;
+  }
   private fence(ctx: HubRequestContext) { return { assertCurrent: () => { this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } }; }
   private async who(ctx: HubRequestContext): Promise<string> { const person = await ctx.requirePerson(); this.fence(ctx).assertCurrent(); return personKeyString(person); }
   private room(db: DB, id: string): RoomRow {
@@ -526,8 +580,8 @@ export class HubGroupRooms {
     }, fence);
     if (added && result.ok) {
       const row = this.core.atomic(db => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(result.messageId) as PostRow);
-      this.emit({ type: "message.added", roomId: row.room_id, data: { roomId: row.room_id, message: this.projection(row) }, sequence: row.sequence });
-      this.emit({ type: "unread.changed", roomId: row.room_id, data: { roomId: row.room_id } }); this.agentEffects(row.id); this.agents.wake();
+      this.emit({ type: "message.added", roomId: row.room_id, data: { roomId: row.room_id, message: this.projection(row) }, sequence: row.sequence, includeUnread: true });
+      this.agentEffects(row.id); this.agents.wake();
     }
     if (refusedEffects) this.agentEffects(refusedEffects);
     if(result.ok&&body.mentionFeedback&&link.features.has(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY)){
@@ -568,12 +622,18 @@ export class HubGroupRooms {
     this.core.audit(tx, { requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.office-style-changed", result: "completed", roomId: id, messageId: post.id, contentRef: post.content_ref });
     return post;
   }
+  private unread(db: DB, roomId: string, member: UnreadMember): number {
+    const floor = member.joined_sequence;
+    return (db.prepare(`SELECT COUNT(*) AS n ${UNREAD_POSTS}
+      AND p.sequence>=? AND COALESCE(l.audience_sequence,p.sequence)>=? AND p.sequence>?
+      AND (p.author_kind<>'person' OR p.author_subject<>?) AND (p.answer_to IS NULL OR original.sequence>=?)`)
+      .get(roomId, floor, floor, member.read_sequence, member.subject, floor) as { n: number }).n;
+  }
   private summary(db: DB, room: RoomRow, member: MemberRow) {
     const counts = db.prepare("SELECT kind,COUNT(*) AS n FROM hub_room_members WHERE room_id=? GROUP BY kind").all(room.id) as { kind: string; n: number }[];
     const floor = member.joined_sequence;
     const last = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND (stage IS NULL OR stage='answered') AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT 1").get(room.id, floor, floor, floor) as PostRow | undefined;
-    const unread = (db.prepare("SELECT COUNT(*) AS n FROM hub_room_posts WHERE room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND sequence>? AND (author_kind<>'person' OR author_subject<>?) AND author_kind<>'system' AND (stage IS NULL OR stage='answered') AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?))")
-      .get(room.id, floor, floor, member.read_sequence, member.subject, floor) as { n: number }).n;
+    const unread = this.unread(db, room.id, member);
     const mentioned = !!db.prepare(`SELECT 1 FROM hub_room_posts p,json_each(p.mentions) j WHERE p.room_id=? AND p.sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=? AND p.sequence>?
       AND (p.author_kind<>'person' OR p.author_subject<>?) AND j.value IN (?,?) LIMIT 1`).get(room.id, floor, floor, member.read_sequence, member.subject, member.id, member.subject);
     const online = (db.prepare(`SELECT COUNT(*) AS n FROM hub_room_members m WHERE m.room_id=? AND m.kind='person' AND EXISTS
@@ -692,14 +752,22 @@ export class HubGroupRooms {
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
       }, this.fence(ctx)); });
     }
+    const groupAdmin = kind === "group" ? await this.groupAdmin(ctx) : () => {};
     if (validPeopleQuery(q.trim()) && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+        groupAdmin();
       }, this.fence(ctx)));
+    }
+    if (kind === "team") {
+      const viewer = await teamVisibility(ctx, me);
+      return this.core.atomic(db => {
+        if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+        return (this.core.deps.roomTeamCandidates?.(db, q.trim(), viewer) ?? []).slice(0, 20).map(row => ({ kind: "team" as const, ...row }));
+      }, this.fence(ctx));
     }
     const rows = this.core.atomic(db => {
       if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
-      if (kind === "team") return [];
       if (kind !== "person") return [];
       const prefix = `${q.trim().replace(/[\\%_]/g, c => `\\${c}`)}%`;
       return db.prepare("SELECT person,display_name,login_label FROM hub_people WHERE status='active' AND (display_name LIKE ? ESCAPE '\\' OR login_label LIKE ? ESCAPE '\\') ORDER BY display_name,person LIMIT 20")
@@ -708,17 +776,26 @@ export class HubGroupRooms {
     const hits: { id: string; name: string; account: string }[] = [];
     for (const row of rows) if (await this.core.eligible(personFromString(row.person))) hits.push({ id: row.person, name: row.display_name, account: row.login_label });
     return this.core.atomic(db => { if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
-      return kind === "team" ? (this.core.deps.roomTeamCandidates?.(db, q.trim()) ?? []).slice(0, 20).map(row => ({ kind: "team", ...row })) : roomPersonLabels(hits);
+      return roomPersonLabels(hits);
     }, this.fence(ctx));
   }
   private candidateAccess(ctx: HubRequestContext, me: string) {
     return prepareRoomCreation(this.core, ctx, me, db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id
       WHERE m.kind='person' AND m.subject=? AND m.role='manager' AND r.archived=0 AND r.assistant_for IS NULL`).get(me));
   }
+  /**
+   * M-4147: only a Hub admin (hub.admin) adds a whole AD group to a room — create, add members, the group preview and
+   * the group search. Anyone else picks people or teams; their refusal is 403 `groups-admin-only`. People already in a
+   * room through a group stay members (a group is snapshotted into person rows), and removing them is unchanged.
+   */
+  private groupAdmin(ctx: HubRequestContext): Promise<() => void> {
+    return hubAdminForGroups(this.core, ctx, () => new HubRoomRefusal(403, "groups-admin-only"));
+  }
   private async groupSelection(ctx: HubRequestContext, me: string, id: string,
     prepared?: Awaited<ReturnType<typeof prepareRoomCreation>>) {
     const access = prepared ?? await this.candidateAccess(ctx, me);
-    const assertCurrent = () => { this.fence(ctx).assertCurrent(); access.assertCurrent(); };
+    const admin = await this.groupAdmin(ctx);
+    const assertCurrent = () => { this.fence(ctx).assertCurrent(); access.assertCurrent(); admin(); };
     try { return await this.directory.roster(ctx, me, id, assertCurrent); }
     catch (e) {
       if (e instanceof HubRoomRefusal || e instanceof HubProtocolError && ["revoked", "denied", "backpressure"].includes(e.code)) throw e;
@@ -732,13 +809,15 @@ export class HubGroupRooms {
   async create(ctx: HubRequestContext, input: unknown) {
     const body = validated(createSchema, input), me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me);
     access.assertCurrent();
+    const viewer = body.teams.length ? await teamVisibility(ctx, me) : me;
     const teams = this.core.deps.roomTeams;
     const expansion = (db: DB) => {
       if (!body.teams.length) return { teams: [], people: [], missing: [] };
       if (!teams || teams !== this.core.deps.roomTeams) throw new HubProtocolError("unavailable");
+      if (body.teams.some(id => !teamInScope(teams, db, id, viewer))) throw new HubProtocolError("invalid");
       const found = teams.expand(db, body.teams); if (found.missing.length) throw new HubProtocolError("invalid"); return found;
     };
-    const selected = this.core.atomic(expansion), image = JSON.stringify(selected);
+    const selected = this.core.atomic(expansion, this.fence(ctx)), image = JSON.stringify(selected);
     const groupPeople: string[] = [];
     for (const group of new Set(body.groups)) groupPeople.push(...(await this.groupSelection(ctx, me, group, access)).people.map(p => p.id));
     const people = [...new Set([me, ...body.people, ...selected.people, ...groupPeople])];
@@ -840,13 +919,15 @@ export class HubGroupRooms {
       this.emit({ type: "member.changed", roomId: id, data: { roomId: id } }); return { ok: true };
     }
     this.core.atomic(db => { this.member(db, id, me, true); }, this.fence(ctx));
+    const viewer = body.kind === "team" ? await teamVisibility(ctx, me) : me;
     const teams = this.core.deps.roomTeams;
     const expansion = (db: DB) => {
       if (body.kind !== "team") return null;
       if (!teams || this.core.deps.roomTeams !== teams) throw new HubProtocolError("unavailable");
+      if (!teamInScope(teams, db, body.id, viewer)) throw new HubProtocolError("invalid");
       const out = teams.expand(db, [body.id]); if (out.missing.length) throw new HubProtocolError("invalid"); return out;
     };
-    const selectedTeam = this.core.atomic(expansion), teamImage = JSON.stringify(selectedTeam);
+    const selectedTeam = this.core.atomic(expansion, this.fence(ctx)), teamImage = JSON.stringify(selectedTeam);
     const people = body.kind === "person" ? [body.id] : body.kind === "team" ? selectedTeam!.people : (await this.groupSelection(ctx, me, body.id)).people.map(p => p.id);
     const ids = [...new Set(people)];
     const assertCount = (db: DB) => {
@@ -972,7 +1053,7 @@ export class HubGroupRooms {
       added = true; return post;
     }, this.fence(ctx));
     const message = this.projection(row);
-    if (added) { this.emit({ type: "message.added", roomId: id, data: { roomId: id, message }, sequence: row.sequence }); this.emit({ type: "unread.changed", roomId: id, data: { roomId: id } }); }
+    if (added) { this.emit({ type: "message.added", roomId: id, data: { roomId: id, message }, sequence: row.sequence, includeUnread: true }); }
     if (added) { this.agents.publishQueued(row.id); this.assistant.publishQueued(row.id); }
     this.agents.wake(); this.assistant.wake(); return message;
   }
@@ -1153,8 +1234,7 @@ export class HubGroupRooms {
     }, this.fence(ctx));
     if (done.changed) this.emit({ type: "message.updated", roomId: id, data: { roomId: id, message: this.projection(done.answer) }, sequence: done.answer.sequence });
     if (done.click) {
-      this.emit({ type: "message.added", roomId: id, data: { roomId: id, message: this.projection(done.click) }, sequence: done.click.sequence });
-      this.emit({ type: "unread.changed", roomId: id, data: { roomId: id } });
+      this.emit({ type: "message.added", roomId: id, data: { roomId: id, message: this.projection(done.click) }, sequence: done.click.sequence, includeUnread: true });
       this.agents.publishQueued(done.click.id); this.agents.wake();
     }
     return { ok: true };
@@ -1351,21 +1431,34 @@ export class HubGroupRooms {
       if (row.sequence === null) return;                                    // nothing posted since I joined: nothing to read
       db.prepare("UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?").run(row.sequence, member.id);
     }, this.fence(ctx));
-    this.emit({ type: "unread.changed", roomId: id, data: { roomId: id } }); return { ok: true };
+    this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }
-  /** Each event is projected for its current viewer after a fresh eligibility check. */
-  async event(ctx: HubRequestContext, event: RoomEvent): Promise<Record<string, unknown> | null> {
+  /** Deliver in the same synchronous turn as the fresh membership and history-floor checks. */
+  async event(ctx: HubRequestContext, event: RoomEvent, snapshot: UnreadSnapshot | undefined,
+    deliver: (data: Record<string, unknown> | null) => void): Promise<void> {
     const me = await this.who(ctx);
-    return this.core.atomic(db => {
+    const data = this.core.atomic(db => {
       if (event.removedPerson) return event.removedPerson === me ? event.data : null;
       const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(event.roomId, me) as MemberRow | undefined;
-      if (!member || event.sequence !== undefined && event.sequence < member.joined_sequence) return null;
+      if (!member || event.readPerson && event.readPerson !== me) return null;
+      const unreadData = () => ({
+        roomId: event.roomId,
+        // A captured count is display data for this event. It is usable only under the fresh member's exact read bounds.
+        unread: snapshot && snapshot.subject === me && snapshot.id === member.id &&
+          snapshot.joined_sequence === member.joined_sequence && snapshot.read_sequence === member.read_sequence
+          ? snapshot.count : this.unread(db, event.roomId, member),
+      });
+      if (event.type === "unread.changed") return unreadData();
       const message = event.data.message as RoomMessage | undefined;
-      if (message && db.prepare("SELECT 1 FROM hub_room_post_lineage WHERE post_id=? AND audience_sequence<?").get(message.id, member.joined_sequence)) return null;
-      if (message?.answerTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(message.answerTo, event.roomId, member.joined_sequence)) return null;
-      if (event.type === "unread.changed") return { roomId: event.roomId, unread: this.summary(db, this.room(db, event.roomId), member).unread };
+      if (event.sequence !== undefined && event.sequence < member.joined_sequence ||
+        message && db.prepare("SELECT 1 FROM hub_room_post_lineage WHERE post_id=? AND audience_sequence<?").get(message.id, member.joined_sequence) ||
+        message?.answerTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(message.answerTo, event.roomId, member.joined_sequence)) {
+        return event.includeUnread ? unreadData() : null;
+      }
+      if (event.includeUnread) return { ...event.data, ...unreadData() };
       if (event.type === "room.changed") return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), member) };
       return event.data;
     }, this.fence(ctx));
+    deliver(data);
   }
 }

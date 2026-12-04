@@ -234,7 +234,7 @@ export function createStubClient({ now = () => Date.now(), agents = () => [] } =
 export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTimeoutMs = 120_000 } = {}) {
   // The factory override is for owned transports/rehearsals; the page uses the finite default.
   const readBudget = Number.isInteger(readTimeoutMs) && readTimeoutMs > 0 && readTimeoutMs <= 300_000 ? readTimeoutMs : 120_000;
-  let csrf = null, codeNotices = false, roomsLive = false, teamsLive = false, ownerRequestsLive = false, roomDiscoveryLive = false, generation = 0;
+  let csrf = null, codeNotices = false, roomsLive = false, teamsLive = false, hubAdmin = false, ownerRequestsLive = false, roomDiscoveryLive = false, generation = 0;
   const ended = new Set(), pendingReads = new Map(), waits = new Set(), readControllers = new Set();
   let readTail = Promise.resolve();
   const retired = () => ({ ok: false, status: 401, code: "unauthenticated" });
@@ -304,7 +304,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let json = null;
     try { json = await r.json(); } catch { json = null; }
     if (method === "GET" && signal?.aborted) return unreachable();
-    if (r.status === 401 && mine === generation) { retireReads(); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+    if (r.status === 401 && mine === generation) { retireReads(); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json) };
@@ -332,9 +332,19 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
   const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
+  const notify = (name, data) => {
+    for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
+  };
+  const attachFor = (name) => {
+    attach(name);
+    if (name === "unread.changed") attach("message.added");
+  };
   const dispatch = (name) => (event) => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
-    for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
+    notify(name, data);
+    if (name === "message.added" && Number.isSafeInteger(data?.unread) && data.unread >= 0 && typeof data.roomId === "string") {
+      notify("unread.changed", { roomId: data.roomId, unread: data.unread });
+    }
   };
   // M-4116: `rejoin` — a subscriber joining again after a refused stream: whatever opens next is a reconnect for it (it
   // catches up); joining a stream that is already open, it catches up at once.
@@ -345,7 +355,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     for (const [name, fn] of Object.entries(handlers)) {
       if (typeof fn !== "function") continue;
       if (!stream.listeners.has(name)) stream.listeners.set(name, new Set());
-      attach(name);
+      attachFor(name);
       stream.listeners.get(name).add(fn); mine.push([name, fn]);
     }
     stream.closers.add(onClosed);
@@ -355,7 +365,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn(); } catch { /* a subscriber's own failure */ } } });
     if (!stream.source) {
       const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
-      for (const name of stream.listeners.keys()) attach(name);
+      for (const name of stream.listeners.keys()) attachFor(name);
       source.addEventListener("open", () => {
         if (stream.source !== source) return;
         stream.opened = true;
@@ -379,14 +389,14 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     };
   }
   const noticeVersion = (version) => version === 3 && codeNotices ? 3 : 2;
-  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
+  const streamUrl = (version) => roomsLive ? `/hub/v1/rooms/events?notices=${noticeVersion(version)}&postUnread=1` : `/hub/v1/notices/events?v=${noticeVersion(version)}`;
   return {
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */
     onSignedOut(fn) { ended.add(fn); return () => ended.delete(fn); },
-    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) { csrf = r.signedIn ? r.csrf || null : null; codeNotices = r.signedIn === true && r.features?.includes("enrolment-code-v1") === true; roomsLive = r.signedIn === true && r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.signedIn === true && r.features?.includes(TEAMS_FEATURE) === true; ownerRequestsLive = r.signedIn === true && r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.signedIn === true && r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signIn(login, password) { retireReads(); teamsLive = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) { csrf = r.csrf || null; codeNotices = r.features?.includes("enrolment-code-v1") === true; roomsLive = r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.features?.includes(TEAMS_FEATURE) === true; ownerRequestsLive = r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; ownerRequestsLive = false; roomDiscoveryLive = false; return r; },
+    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) { csrf = r.signedIn ? r.csrf || null : null; codeNotices = r.signedIn === true && r.features?.includes("enrolment-code-v1") === true; roomsLive = r.signedIn === true && r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.signedIn === true && r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.signedIn === true && r.admin === true; ownerRequestsLive = r.signedIn === true && r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.signedIn === true && r.features?.includes("room-agent-discovery-v1") === true; } return r; },
+    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) { csrf = r.csrf || null; codeNotices = r.features?.includes("enrolment-code-v1") === true; roomsLive = r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.admin === true; ownerRequestsLive = r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.features?.includes("room-agent-discovery-v1") === true; } return r; },
+    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; return r; },
     aiAppsScope() { return csrf; },
     roomAgentRequestScope() { return csrf; },
     requestRoomAgent(scope, roomId, input) { return ownerRequestCall(scope, "POST", "/hub/v1/rooms/" + id(roomId) + "/agent-requests", input); },
@@ -483,6 +493,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     /** The Hub answers the rooms calls (seam 1) — otherwise only roomList() is meaningful. */
     roomsLive() { return roomsLive; },
     teamsLive() { return teamsLive; },
+    /** M-4147: the signed-in person is a Hub admin (the session's `admin`): only they are offered whole AD groups. */
+    hubAdmin() { return hubAdmin; },
     /**
      * → { ok, rooms: [{ id, kind: "direct" | "group", name, people, agents, online, unread, lastAt, lastText, lastAuthor }] }.
      * `?v=2` (Ridge, #3858): the combined list; GET /hub/v1/rooms itself stays direct-only for older cached tabs, and a
@@ -645,6 +657,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     acknowledgeDirectorySecurityNotice(noticeId) { return call("POST", `/hub/v1/security-notices/directory/${id(noticeId)}/ack`); },
     /** The Hub's stream begins with the complete current snapshot; no bootstrap GET is needed. */
     pairingNoticeSnapshotV1: typeof EventSource !== "undefined",
+    reviewPairingNotice(noticeId) { return call("POST", `/hub/v1/notices/${id(noticeId)}/review`); },
     acknowledgePairingNotice(noticeId) { return call("POST", `/hub/v1/notices/${id(noticeId)}/ack`); },
     subscribePairingNotices(fn, onClosed = () => {}, version = 2) {
       return listen(streamUrl(version), { notices: (value) => { if (value && Array.isArray(value.notices)) fn(value.notices); } }, onClosed);
@@ -738,7 +751,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
  * `confirm` is settings-confirm.js (loaded with the card): { api, isPendingResponse, track, newKey }.
  */
 export function createMemberClient({ confirm, pollMs = 5000, doc = typeof document !== "undefined" ? document : null, timers = globalThis }) {
-  let pairingNotices = [], noticeEpoch = 0;
+  let pairingNotices = [], noticeEpoch = 0, noticeReview = false;
   const noticeReaders = new Set();
   const listed = async () => {
     const r = await confirm.api("/api/hub/member/exposures");
@@ -751,11 +764,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     const mine = noticeEpoch, version = noticeReaders.size ? 3 : 2;
     const r = await confirm.api(`/api/hub/member/pairing?v=2${version === 3 ? "&notices=3" : ""}`);
     if (r.ok && r.body && r.body.pairing) {
-      if (mine === noticeEpoch) pairingNotices = Array.isArray(r.body.notices) ? r.body.notices.filter(n => n && typeof n === "object"
-        && (n.source === undefined || n.source === "group" || n.source === "manual" || n.source === "code" && version === 3)) : [];
+      if (mine === noticeEpoch) {
+        noticeReview = r.body.noticeReview === true;
+        pairingNotices = Array.isArray(r.body.notices) ? r.body.notices.filter(n => n && typeof n === "object"
+          && (n.source === undefined || n.source === "group" || n.source === "manual" || n.source === "code" && version === 3)) : [];
+      }
       return r.body.pairing;
     }
-    if (mine === noticeEpoch) pairingNotices = [];
+    if (mine === noticeEpoch) { pairingNotices = []; noticeReview = false; }
     return { state: "held", hold: r.status === 404 ? "unavailable" : "unsaved" };
   };
   const step = async (name, body) => {
@@ -784,6 +800,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     stub: false, member: true,
     pairing: pairingNow,
     pairingNotices: () => pairingNotices,
+    noticeReviewAvailable: () => noticeReview,
+    async reviewPairingNotice(noticeId, shown) {
+      if (!noticeReview || shown?.state !== "paired" || !shown.binding || !shown.hub?.hubId) return { ok: false };
+      const result = await confirm.api(`/api/hub/member/pairing/notices/${encodeURIComponent(noticeId)}/review`, {
+        method: "POST", body: JSON.stringify({ binding: shown.binding, hubId: shown.hub.hubId }),
+      });
+      return { ok: result.ok && result.body?.ok === true };
+    },
     /** Presentation lease only. Cached renderers never call this and continue to receive v2. */
     usePairingNoticeVersion(version) {
       if (version !== 3) return () => {};

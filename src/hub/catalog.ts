@@ -1,5 +1,6 @@
 import { prepareGroupGrantChange, replacingNested } from "./grant-change-preview.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
+import { teamInScope, teamVisibility } from "./teams/store.js";
 import { roomDiscoverySupported, roomDiscoverySnapshot, roomFindable } from "./room-agent-discovery-model.js";
 import { carryLapsePermissions, catalogLapse, consumeLapse, hasLapse, HUB_LAPSE_CARRY } from "./lapse-carry.js";
 import { settleSharingWithdrawal, type SharingSettlement } from "./sharing-withdrawal.js";
@@ -33,6 +34,7 @@ import type { HubExposure, HubExposureSnapshot, HubGrant, HubRequestContext, Per
 import type { HubLinkContext } from "./server.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 import type { HubGrantSubjectProof } from "./grant-access.js";
+import { hubAdminForGroups } from "./group-admin.js";
 
 /** New grants match the UI's 90-day maximum. Existing rows retain their recorded expiry. */
 export const GRANT_MAX_MS = 90 * 24 * 60 * 60_000;
@@ -417,10 +419,15 @@ export class HubCatalogService {
   async previewGrant(ctx: HubRequestContext, incoming: unknown) {
     const input = validated(grantInput, incoming), owner = await ctx.requirePerson();
     if (input.subject?.kind !== "group") throw new HubProtocolError("invalid");
+    await hubAdminForGroups(this.core, ctx);   // M-4147: a group grant (and its preview of who gains access) is a Hub admin's
     return (await prepareGroupGrantChange(this.core, ctx, owner, input.exposureId, input.exposureRevision, input.days, input.subject)).view;
   }
 
-  /** Owner-selected person or immutable AD security group; suggestions and labels never grant authority. */
+  /**
+   * Owner-selected person, team or immutable AD security group; suggestions and labels never grant authority. M-4147:
+   * a group subject only from a Hub admin (hub.admin) — anyone else is refused `denied`. Existing group grants keep
+   * applying, stay listed and their owner can still revoke them.
+   */
   async grant(ctx: HubRequestContext, incoming: { exposureId: string; exposureRevision: number; login?: string; days: number; subject?: unknown; previewDigest?: string }): Promise<HubGrant> {
     const input = validated(grantInput, incoming);
     const owner = await ctx.requirePerson(), me = personKeyString(owner);
@@ -441,22 +448,27 @@ export class HubCatalogService {
       if (input.subject?.kind === "team") {
         const reader = this.core.deps.roomTeams, read = reader?.read, teamId = input.subject.teamId;
         if (!reader || !read) throw new HubProtocolError("unavailable");
-        const selected = this.core.atomic(db => read.call(reader, db, teamId));
+        const viewer = await teamVisibility(ctx, me);
+        const selected = this.core.atomic(db => teamInScope(reader, db, teamId, viewer) ? read.call(reader, db, teamId) : null);
         if (!selected) throw new HubProtocolError("not-found");
         const image = JSON.stringify(selected);
         directoryPermit = { assertCurrent: () => {
           this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-          if (this.core.deps.roomTeams !== reader || reader.read !== read
-            || this.core.atomic(db => JSON.stringify(read.call(reader, db, teamId))) !== image) throw new HubProtocolError("conflict");
+          if (this.core.deps.roomTeams !== reader || reader.read !== read) throw new HubProtocolError("conflict");
+          this.core.atomic(db => {
+            if (!teamInScope(reader, db, teamId, viewer)) throw new HubProtocolError("not-found");
+            if (JSON.stringify(read.call(reader, db, teamId)) !== image) throw new HubProtocolError("conflict");
+          });
         } };
         return { subject: { kind: "team", teamId }, label: selected.name };
       }
       if (input.subject?.kind === "group") {
+        const admin = await hubAdminForGroups(this.core, ctx);   // M-4147: only a Hub admin grants a whole AD group
         const { group, dn } = input.subject, directory = this.core.deps.directory, lookup = directory.resolvePolicyGroup;
         if (group.realm !== directory.realm || directory.groupPolicy !== "ad-direct-guid" || !lookup) throw new HubProtocolError("unavailable");
         const read = await this.core.grantDirectoryRead(owner, this.core.groupContext(ctx), () => lookup.call(directory, dn));
         directoryPermit = { assertCurrent: () => {
-          read.permit.assertCurrent();
+          read.permit.assertCurrent(); admin();
           if (this.core.deps.directory !== directory || directory.resolvePolicyGroup !== lookup) throw new HubProtocolError("unavailable");
         } };
         const found = read.value;

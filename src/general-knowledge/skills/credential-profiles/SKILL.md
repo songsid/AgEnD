@@ -254,17 +254,20 @@ option on the same instance alone.
 
 ## Move an agent back to the default login
 
-A merge cannot remove a key, so send `null` for it:
+For an agent or ClassicBot room on the Fleet host, use `"default"` to select
+the CLI's shared sign-in explicitly:
 
 ```
 update_instance_config(
   name: "research-a",
-  config: { backend_options: { "kiro-cli": { "credential_profile": null } } },
+  config: { backend_options: { "kiro-cli": { "credential_profile": "default" } } },
 )
 ```
 
-The agent goes back to the login the host uses with no profile set, and is
-restarted for the same reason as any other switch.
+Use the same value under `backend_options.<backend>` with `create_instance`.
+With `update_instance_config`, `null` removes the override and inherits the
+fleet's choice, which can be a named account. The agent restarts when the
+configuration changes.
 
 ## Answer "which subscription is this agent on?"
 
@@ -274,9 +277,10 @@ agent and ClassicBot room: the profile's name, `"default"` for the shared login,
 backend without profiles. `list_instances({ credential_profile: "work" })` lists
 who uses one profile, and the admin `/status` shows the same in its Profile
 column. The setting itself is `backend_options.<backend>.credential_profile`
-(`get_fleet_config`). **No profile means the shared login** — the one
-`kiro-cli login` (or the backend's own login) uses on the host with no
-environment set. Say "the default login", not "no subscription".
+(`get_fleet_config`). **`"default"` selects the shared login**, even when the
+fleet has chosen a named profile. On the Fleet host, an instance with no
+override inherits the fleet's choice. Say "the default login" for the shared
+account.
 
 ## Answer "how much is left on each subscription?"
 

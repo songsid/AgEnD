@@ -1,4 +1,5 @@
 import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
+import { redactForAgent } from "./settings-redaction.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
 import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
@@ -60,6 +61,7 @@ import {
   GetFleetStatusArgs,
   GetInstanceLogsArgs,
   GetEffortArgs,
+  ProposeUpdateArgs,
   ClosePollArgs,
   KiroEngineStatusArgs,
   MigrateKiroInstanceArgs,
@@ -1296,11 +1298,16 @@ const proposeContactChange: Handler = async (ctx, raw, respond, meta) => {
   // Prism #4436 P3: field errors get the same localized sentence and next step as every other refusal.
   const parsed = ProposeContactChangeArgs.safeParse(raw);
   if (!parsed.success) { respond(null, contactProposalRefusal(parsed.error)); return; }
-  if (!meta?.instanceName || ctx.fleetConfig?.instances[meta.instanceName]?.general_topic !== true || !meta.callerCurrent?.()) {
+  // With request context on, the dispatch's originating call decides. Off (the default) there is none: the caller is
+  // current while its daemon generation is the one that sent the call, the same fence as hub_report's.
+  const name = meta?.instanceName, general = !!name && ctx.fleetConfig?.instances[name]?.general_topic === true;
+  const bootSent = general && !meta.callerCurrent && !ctx.requestContextPolicy ? meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(name) : undefined;
+  const callerCurrent = meta?.callerCurrent ?? (bootSent && ctx.getDaemonBootId ? () => ctx.getDaemonBootId!(name!) === bootSent : undefined);
+  if (!name || !general || !callerCurrent?.()) {
     respond(null, "Only a current configured General may propose a contact change"); return;
   }
   if (!ctx.requestContactChange) { respond(null, "Contact proposals are unavailable; use the web Permissions or Authorizations page"); return; }
-  try { respond(await ctx.requestContactChange(meta.instanceName, parsed.data.change, meta.callerCurrent)); }
+  try { respond(await ctx.requestContactChange(name, parsed.data.change, callerCurrent)); }
   catch (error) { respond(null, contactProposalRefusal(error)); }
 };
 
@@ -1347,6 +1354,19 @@ const closePoll: Handler = async (ctx, rawArgs, respond, meta) => {
   const r = await fm.closePollEarly(instance, v.data.poll_id);
   if (r.ok) respond({ closed: true, poll_id: v.data.poll_id, voted: r.voted });
   else respond(null, `close_poll: ${r.error}`);
+};
+
+/** M-3694 (S-265): General proposes an AgEnD update; nothing changes until a fleet admin confirms the card. */
+const proposeUpdate: Handler = async (ctx, rawArgs, respond, meta) => {
+  const v = validateArgs(ProposeUpdateArgs, rawArgs, "propose_update");
+  if (!v.ok) { respond(null, v.error); return; }
+  const fm = ctx as unknown as { requestUpdateProposal?(requester: string, at?: number): Promise<{ ok: true; text: string } | { ok: false; error: string }> };
+  if (!fm.requestUpdateProposal || !meta?.instanceName) { respond(null, "propose_update is not available here"); return; }
+  const at = v.data.at === undefined ? undefined : Date.parse(v.data.at);
+  if (at !== undefined && !Number.isFinite(at)) { respond(null, "Not proposed: `at` must be an ISO date and time, e.g. 2026-11-28T03:00:00+08:00."); return; }
+  const r = await fm.requestUpdateProposal(meta.instanceName, at);
+  if (!r.ok) { respond(null, r.error); return; }
+  respond({ status: "awaiting_admin_confirmation", note: r.text });
 };
 
 const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
@@ -1518,16 +1538,65 @@ const getInstanceLogs: Handler = async (ctx, rawArgs, respond) => {
   }
 };
 
-const getFleetConfig: Handler = (ctx, rawArgs, respond) => {
+/**
+ * Prism #4561 R2: the Settings controls whose config key the fleet loader does not carry (Settings reads them from the
+ * raw fleet.yaml; settings-registry.js names each control's key). An agent's settings read projects exactly these
+ * leaves; a value that is not a scalar or a list of scalars is left out.
+ */
+export const RAW_SETTINGS_FIELDS: readonly string[] = [
+  "hub_member.enabled", "hub_member.share_from_hub",
+  "startup.concurrency", "startup.stagger_delay_ms",
+  "classic.admin_users", "classic.allowed_guilds",
+  "classic_defaults.backend", "classic_defaults.reply_completion_guard", "classic_defaults.reply_triggers", "classic_defaults.tool_progress",
+];   // Prism R3: Look (card.size, color/fx.show, widget.sidebar) is a web preference, not fleet.yaml — get_web_settings reads it
+const scalar = (v: unknown): boolean => v === null || ["string", "number", "boolean"].includes(typeof v);
+function rawSettingsFields(raw: Record<string, unknown>): Array<[string[], unknown]> {
+  const out: Array<[string[], unknown]> = [];
+  for (const field of RAW_SETTINGS_FIELDS) {
+    const path = field.split(".");
+    let v: unknown = raw;
+    for (const step of path) v = v && typeof v === "object" && !Array.isArray(v) && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined;
+    if (v === undefined || !(scalar(v) || (Array.isArray(v) && v.every(scalar)))) continue;
+    out.push([path, v]);
+  }
+  return out;
+}
+
+const getFleetConfig: Handler = (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(GetFleetConfigArgs, rawArgs, "get_fleet_config");
   if (!v.ok) { respond(null, v.error); return; }
+  // M-3694 (S-266): the Settings page's own read of fleet.yaml (everything but the agents, which `instance` reads),
+  // credentials redacted for an agent (redactForAgent: by name and by shape). General's only: it reads what an administrator sees. Read-only.
+  if (v.data.scope === "settings") {
+    if (!isGeneralInstance(ctx.fleetConfig, meta?.instanceName ?? "")) { respond(null, "scope='settings' is General's; the person sees these in Settings."); return; }
+    // Prism #4561 (R1, R2): what Settings reads — the resolved fleet view (/api/settings/fleet), plus the Settings
+    // controls the loader does not carry, which Settings reads from the raw fleet.yaml (/api/settings/fleet/raw):
+    // only those named fields (RAW_SETTINGS_FIELDS), never a whole raw block — unmodeled vendor or future data stays out.
+    const { instances: _agents, ...rest } = (ctx.fleetConfig ?? {}) as Record<string, unknown>;
+    let raw: Record<string, unknown> = {};
+    try { raw = ((ctx as unknown as { getRawFleetConfig?(): Record<string, unknown> }).getRawFleetConfig?.() ?? {}) as Record<string, unknown>; } catch { raw = {}; }
+    const view: Record<string, unknown> = { ...rest };
+    for (const [field, value] of rawSettingsFields(raw)) {
+      const [top, ...restPath] = field;
+      if (Object.hasOwn(rest, top!)) continue;                                   // the resolved view already carries it
+      let at = view;
+      for (const step of [top!, ...restPath.slice(0, -1)]) {
+        if (!Object.hasOwn(at, step)) Object.defineProperty(at, step, { value: {}, writable: true, enumerable: true, configurable: true });
+        at = at[step] as Record<string, unknown>;
+      }
+      Object.defineProperty(at, restPath.at(-1)!, { value, writable: true, enumerable: true, configurable: true });
+    }
+    respond({ settings: redactForAgent(view), note: "Read-only. Credentials are redacted. A change: a tool that sets it, or the person in Settings (search with /)." });
+    return;
+  }
   if (v.data.scope === "instance") {
     if (!v.data.name) { respond(null, "name is required when scope='instance'"); return; }
     const cfg = ctx.fleetConfig?.instances[v.data.name];
     if (!cfg) { respond(null, `Instance '${v.data.name}' not found`); return; }
-    respond({ name: v.data.name, config: cfg });
+    // #4561 F1: credentials an agent never reads — by name, and by shape (webhooks, headers, URL userinfo and queries).
+    respond({ name: v.data.name, config: redactForAgent(cfg) });
   } else {
-    respond({ defaults: ctx.fleetConfig?.defaults ?? {} });
+    respond({ defaults: redactForAgent(ctx.fleetConfig?.defaults ?? {}) });
   }
 };
 
@@ -1586,6 +1655,24 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     } catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CONFIG_REFUSED); }
     return;
   }
+  // M-3694 (S-263): effort, as the agent's Settings page and /effort set it (FleetManager.applyEffort: clamped to what
+  // its CLI takes, saved, switched in the session or restarted). With a backend switch it rides the switch's own launch
+  // check; with anything else it is its own call. Never the caller itself: a restart would end the turn asking.
+  // Fable #4556: "a switch" is a backend that differs from the one the agent runs (the #1808 check below runs only
+  // then); naming its current backend is no switch, so the effort rules here still apply.
+  const effortTarget = ctx.fleetConfig?.instances && Object.hasOwn(ctx.fleetConfig.instances, v.data.name) ? ctx.fleetConfig.instances[v.data.name] : undefined;
+  const effortBackendNow = (effortTarget as any)?.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
+  const effortSwitch = v.data.config.backend !== undefined && v.data.config.backend !== effortBackendNow;
+  if (v.data.config.effort !== undefined && !effortSwitch) {
+    const others = Object.entries(v.data.config).filter(([key, value]) => key !== "effort" && value !== undefined && !(key === "backend" && value === effortBackendNow));
+    if (others.length) { respond(null, "Set effort in its own update_instance_config call (or together with a backend switch)."); return; }
+    if (selfTarget) { respond(null, "Not changed: an agent doesn't set its own effort (a restart would end this turn). The person sets it in Settings, or with /effort in its topic."); return; }
+    const fm = ctx as unknown as { applyEffort?(n: string, level: string): Promise<string> };
+    if (!fm.applyEffort) { respond(null, "Effort can't be set here"); return; }
+    try { respond({ success: true, name: v.data.name, effort: v.data.config.effort, result: await fm.applyEffort(v.data.name, v.data.config.effort) }); }
+    catch (err) { respond(null, `Failed to set effort: ${(err as Error).message}`); }
+    return;
+  }
   applyInstanceConfigPatch(ctx, v.data.name, v.data.config, respond);
 };
 
@@ -1623,10 +1710,10 @@ async function updateClassicRoomProfile(ctx: OutboundContext, name: string, rawC
 
 /**
  * What update_instance_config merges into an instance — and, in-process only, what chat `/backend` (#1806) needs on
- * top: `effort`, and `null` for `model`/`effort` meaning "back to the inherited value". The MCP schema stays as it is,
- * so an agent can do neither.
+ * top: `null` for `model`/`effort` meaning "back to the inherited value", which no agent can send. An agent's `effort`
+ * (M-3694) is a level only: alone it goes through applyEffort, with a backend switch through this write.
  */
-export type InstanceConfigPatch = Omit<z.infer<typeof UpdateInstanceConfigArgs>["config"], "model">
+export type InstanceConfigPatch = Omit<z.infer<typeof UpdateInstanceConfigArgs>["config"], "model" | "effort">
   & { model?: string | null; effort?: string | null };
 
 /**
@@ -1943,17 +2030,47 @@ const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
   if (!ctx.fleetConfig) { respond(null, "No fleet config loaded"); return; }
   const defaults = ctx.fleetConfig.defaults ?? {};
   const patch = v.data.defaults;
+  // #4559 (Prism): a save that fails leaves the live defaults as they were (the board reads its switch and leader there).
+  const hadDefaults = ctx.fleetConfig.defaults !== undefined, defaultsBefore = structuredClone(defaults);
+  // Checked before anything is touched: a refusal writes nothing, in memory either.
+  if (patch.task_board_leader !== undefined && patch.task_board_leader !== null && !Object.hasOwn(ctx.fleetConfig.instances ?? {}, patch.task_board_leader)) {
+    respond(null, `Not changed: '${patch.task_board_leader}' isn't one of this fleet's instances.`);
+    return;
+  }
   if (patch.backend !== undefined) (defaults as any).backend = patch.backend;
   if (patch.model !== undefined) (defaults as any).model = patch.model;
   if (patch.auto_pause_after !== undefined) (defaults as any).auto_pause_after = patch.auto_pause_after;
   if (patch.max_cross_instance_message_bytes !== undefined) {
     defaults.max_cross_instance_message_bytes = patch.max_cross_instance_message_bytes;
   }
+  // M-3694 (S-264): the task board for every agent (defaults.dashboard.task_board: unset is on, false is off), and its
+  // leader (defaults.task_board.leader: an instance of this fleet; null removes it). Both are read at each use.
+  const notes: string[] = [];
+  if (patch.task_board_on !== undefined) {
+    const dashboard = { ...((defaults as any).dashboard ?? {}) } as Record<string, unknown>;
+    if (patch.task_board_on) delete dashboard.task_board; else dashboard.task_board = false;
+    if (Object.keys(dashboard).length) (defaults as any).dashboard = dashboard; else delete (defaults as any).dashboard;
+    notes.push("Each agent's tool menu shows the change from its next start; the board itself follows at once.");
+  }
+  if (patch.task_board_leader !== undefined) {
+    const board = { ...((defaults as any).task_board ?? {}) } as Record<string, unknown>;
+    if (patch.task_board_leader === null) delete board.leader; else board.leader = patch.task_board_leader;
+    if (Object.keys(board).length) (defaults as any).task_board = board; else delete (defaults as any).task_board;
+  }
   (ctx.fleetConfig as any).defaults = defaults;
   try {
     ctx.saveFleetConfig();
-    respond({ success: true, applied: patch });
+    // After the save: the instance map is defaults-expanded and re-resolved from the YAML by it, so an agent still
+    // off once the defaults say on is off by its own setting (before it, every agent still showed the old default).
+    if (patch.task_board_on === true) {
+      const ownOff = Object.entries(ctx.fleetConfig.instances ?? {}).filter(([, inst]) => (inst as { dashboard?: { task_board?: unknown } })?.dashboard?.task_board === false).map(([name]) => name);
+      if (ownOff.length) notes.unshift(`These keep it off by their own setting: ${ownOff.join(", ")}.`);
+    }
+    respond({ success: true, applied: patch, ...(notes.length ? { notes } : {}) });
   } catch (err) {
+    for (const key of Object.keys(defaults)) delete (defaults as Record<string, unknown>)[key];
+    Object.assign(defaults, defaultsBefore);
+    if (hadDefaults) (ctx.fleetConfig as any).defaults = defaults; else delete (ctx.fleetConfig as any).defaults;
     respond(null, `Failed to save config: ${(err as Error).message}`);
   }
 };
@@ -2763,6 +2880,7 @@ export const outboundHandlers = new Map<string, Handler>([
   ["stop_instance", stopInstance],
   ["get_fleet_status", getFleetStatus],
   ["get_effort", getEffort],
+  ["propose_update", proposeUpdate],
   ["close_poll", closePoll],
   ["kiro_engine_status", kiroEngineStatusHandler],
   ["propose_contact_change", proposeContactChange],

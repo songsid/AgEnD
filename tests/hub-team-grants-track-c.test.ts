@@ -174,3 +174,17 @@ it("reuses the asker's closed direct room only when they open with a current tea
   expect((await open(w.other, renewed)).status).not.toBe(200);
   expect((await open(w.asker, renewed)).json.room).toMatchObject({ id: room, grantId: renewed, state: "active" });
 });
+
+it("hides unrelated teams from owner feedback and refuses new grants to them like nonexistent teams", async () => {
+  const w = await world();
+  const hidden = await w.teams.create(w.ctx, { name: "Project hidden", members: [personKeyString(w.outsider)] });
+  const search = () => w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/grant-subjects/search`,
+    { exposureRevision: 1, kind: "team", q: "Pro" });
+  expect((await search()).json.teams.map((row: { id: string }) => row.id)).toEqual([w.team.id]);
+  const grant = (teamId: string) => w.grant({ subject: { kind: "team", teamId } });
+  const missing = await grant(randomUUID());
+  expect(missing.status).toBe(404);
+  expect(await grant(hidden.id)).toMatchObject({ status: missing.status, json: missing.json });
+  expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
+  expect((await grant(w.team.id)).status).toBe(200);
+});

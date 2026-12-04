@@ -130,6 +130,17 @@ describe("which login an instance's codex home points at", () => {
     expect(readFileSync(link, "utf8")).toContain("profile-token");
   });
 
+  it("uses shared auth for default even if an old default profile folder exists", () => {
+    const shared = sharedHome();
+    const dataDir = tempDir();
+    process.env.AGEND_HOME = dataDir;
+    const stray = profileAuth(dataDir, "default");
+    const link = launch(tempDir(), "default");
+
+    expect(resolve(readlinkSync(link))).toBe(join(shared, "auth.json"));
+    expect(readFileSync(join(stray, "auth.json"), "utf8")).toContain("profile-token");
+  });
+
   it("leaves everything else coming from the shared home", () => {
     // This is why a codex switch keeps the conversation: sessions and the
     // thread databases never move.

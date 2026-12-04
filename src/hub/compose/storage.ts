@@ -1,12 +1,13 @@
 /** Shared private server layout. Importing this module never opens, creates or migrates state. */
 import { closeSync, openSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { HUB_SERVER_DATABASE, HUB_SERVER_FLOORS } from "../server-state-paths.js";
 import { HubStateError, type HubStateSet } from "../db.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
 
 export const SERVER_SET: HubStateSet = Object.freeze({
-  database: "hub/hub.sqlite",
-  floors: Object.freeze(["hub/floors/transport"]),
+  database: HUB_SERVER_DATABASE,
+  floors: HUB_SERVER_FLOORS,
   keys: Object.freeze(["hub/keys/content.key"]),
 });
 
