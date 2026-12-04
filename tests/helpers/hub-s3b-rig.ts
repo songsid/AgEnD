@@ -154,6 +154,10 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
     restartHttp: async () => { await http.close(); http = createHubHttp(httpDeps, sql); },
     get directoryCalls() { return directoryCalls; },
     setEligible: (login: string, v: boolean) => { people.get(login)!.eligible = v; },
+    /** M-4143: the Hub keeps each person's directory answer; this is its background refresh reaching `login` now. */
+    refreshPerson: async (login: string) => { await http.checkPerson!(people.get(login)!.key); },
+    /** M-4143: the Hub holds no directory answer for `login` (its row says 'unknown'): its next check reads the directory live. */
+    forgetEligibility: (login: string) => { db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(personKeyString(people.get(login)!.key)); },
     /** The directory renames an account (its key stays); the old login may later be given to someone else. */
     rename: (from: string, to: string) => { const p = people.get(from)!; people.delete(from); p.login = to; p.password = `pw-${to}`; people.set(to, p); },
     setAuditFails: (v: boolean, action?: string) => { auditFails = v; auditFailAction = action; },

@@ -134,6 +134,7 @@ describe("directory generation fences on real Hub HTTPS sessions", () => {
   });
   it("rejects held eligibility before its old directory result can update people", async () => {
     const r = rig = await httpsRig(), old = await r.signIn();
+    r.db.prepare("UPDATE hub_people SET status='unknown'").run();   // M-4143: no kept answer, so the request reads the directory
     const before = r.db.prepare("SELECT last_checked_at FROM hub_people").get(); r.tick();
     const h = r.holdEligibility(), pending = r.call(old, "GET", "/hub/v1/exposures");
     await h.entered; r.advance(); h.release();

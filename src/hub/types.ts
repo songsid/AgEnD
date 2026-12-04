@@ -304,7 +304,7 @@ export interface HubRequestContext {
   /** Exact synchronous identity/session fence, not a directory or permission proof. */
   isIdentityCurrent?(person: PersonKey, sessionId: string): boolean;
   current(): Promise<HubActor>; // authenticates again, checks mode/session/body continuation
-  requirePerson(): Promise<PersonKey>; // fresh directory eligibility; host repair is not an asker
+  requirePerson(): Promise<PersonKey>; // directory eligibility as the Hub keeps it (M-4143); host repair is not an asker
   requireAdmin(): Promise<HubActor>; // current local host or explicit Hub admin assignment
 }
 export interface HubCatalog {

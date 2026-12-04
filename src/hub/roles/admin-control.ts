@@ -45,7 +45,7 @@ export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminCon
  const currentPolicy=()=>parseRolePolicy(options.policy());
  const personLabel=(id:string)=>rolePersonLabel(db,id);
  const display=async(ctx:HubRequestContext)=>{
-  // Production HubSessions.requirePerson performs a fresh directory eligibility read and
+  // Production HubSessions.requirePerson reads the kept directory eligibility (M-4143; a live read when none is kept) and
   // rechecks the owned session after that await. This snapshot drives presentation only;
   // read/search/audit/apply still acquire their separate operation-owned proofs.
   live(ctx);const actor=await ctx.requirePerson();live(ctx);const policy=currentPolicy(),raw=JSON.stringify(policy),at=now();

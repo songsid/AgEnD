@@ -138,6 +138,10 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   sign-in ends 8 hours after signing in, or after 1 hour with no Hub page open. An open Hub page, even in a
   background tab, counts as using the Hub, so only closing every Hub page starts the idle clock. When it ends, the page
   asks the person to sign in again.
+- **Who may use the Hub** is checked with the directory at sign-in. The Hub keeps that answer and re-checks everyone
+  every 12 hours in the background; it does not ask the directory on each page load. Someone the directory has disabled
+  or removed is signed out at the next re-check, or at once with **Check with directory now** (below). If the directory
+  can't be reached, nobody is signed out. Saving new directory settings re-checks everyone.
 - **People search** (人員搜尋) is the administrator's switch in Administration, off by default. When it is on
   (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
   roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
@@ -148,8 +152,8 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   at most 20,000 people; a larger set fails the refresh and the card says so. It refreshes every night and when the
   allowed groups change; **Refresh now** (立即更新) runs one at once, and the card shows the last refresh and the
   count. Turning it off deletes the list, and search goes back to matching the start of a name or account in the
-  directory. The list is only for finding people: adding someone still checks the directory, so a person who left is
-  refused at that step.
+  directory. The list is only for finding people. Adding someone checks whether they may use the Hub: the Hub's kept
+  directory answer for a person it knows, the directory itself for someone it has never seen.
 - **Paste a list** (貼上名單) sits under the people search wherever several people are added (teams, rooms, who may ask,
   roles, the allowed lists, AI apps, personal agents; not where exactly one person is chosen). Paste names, accounts or
   emails separated by commas, semicolons, 、, tabs or new lines (a mail client's `Name <a@b>` gives its address), up to
@@ -773,6 +777,11 @@ are separate UI work; do not claim those screens or a remote-update switch from 
     than it, counted from when they signed in. The time without use applies to everyone at once.
   - An open Hub page counts as using it, so the second limit applies only when no Hub page is open.
   - Saving is recorded in the audit log.
+- **Check a person with the directory** (向組織目錄確認人員, Manage): for someone who left or was disabled in the
+  directory today. Find them by name or account among the people who have used the Hub (including someone already
+  disabled or removed), then **Check with directory now** (立即向組織目錄確認). The answer shows on the card: "*name* can
+  still use the Hub." (「*name* 仍可使用 Hub。」) or "*name* can no longer use the Hub and has been signed out."
+  (「*name* 已不能使用 Hub，已將其登出。」). Administrators only; each check is in the audit log.
 - **Tabs** (M-3162): Administration opens on **Overview** (總覽) where the Hub serves it. The tabs are **Overview**,
   **Manage** (管理項目, everything above on one page), **Teams**, **Groups** and **This Hub** (這個 Hub); a tab whose
   feature is off isn't shown. Overview has **Today** / **7 days**, refreshes every minute, and its line under the

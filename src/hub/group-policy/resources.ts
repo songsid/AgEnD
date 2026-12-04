@@ -51,6 +51,8 @@ export function createHubGroupResources(options: {
   db: Database.Database; policy: HubGroupPolicyStore; audit: Pick<HubAuditStore, "appendInTransaction">;
   current(): boolean; now?: () => number;
   directory?: Pick<HubDirectory, "checkEligibility">;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") for a resource's owner. Must not throw. */
+  onIneligible?(person: PersonKey): void;
   /** Synchronous same-DB authorization-version advance inside the lifecycle transaction, never socket I/O. */
   invalidate?(db: Database.Database, resource: HubGroupResource): void;
 }) {
@@ -110,6 +112,7 @@ export function createHubGroupResources(options: {
       try {
         eligibility = await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
       } catch { eligibility = { eligible: false, reason: "unavailable" }; }
+      if (!eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
     }
     if ((before.source === "manual" || before.source === "code")) return db.transaction((): HubGroupResourceDecision => {
       assert(ctx);
@@ -119,7 +122,11 @@ export function createHubGroupResources(options: {
       if (eligibility) {
         if (!eligibility.eligible) {
           if (eligibility.reason === "unavailable") return { outcome: "held" };
-          update(before, "suspended", r.owner, ctx); return { outcome: "deny" };
+          // M-4143 (the user, 12-04; a deliberate change to the #3298 rule): an owner the directory no longer allows is
+          // denied, not suspended. The directory is the authority on the person: while they are disabled everything of
+          // theirs is refused (and their sessions end); once it allows them again their shared agents work again, with no
+          // administrator resume. A resource's own reasons (an explicit deny above, a revoked Fleet, a removal) still suspend.
+          return { outcome: "deny" };
         }
         if (personKeyString(eligibility.person.key) !== personKeyString(r.owner)) return { outcome: "held" };
       }

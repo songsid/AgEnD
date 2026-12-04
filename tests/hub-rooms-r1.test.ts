@@ -29,7 +29,7 @@ it("creates a group room with the creator as manager and lists it only for its m
   expect((await r!.call(w.c, "GET", `/hub/v1/rooms/${w.id}`)).status).toBe(403);
   expect((await r!.call(w.a, "POST", "/hub/v1/rooms", { name: "No privilege" })).status).toBe(403);
   expect((await r!.call(w.admin, "GET", "/hub/v1/rooms/candidates?kind=person&q=Al")).json.candidates).toEqual([{ kind: "person", id: personKeyString(w.alex), name: "Alex", detail: "alex" }]);
-  r!.setEligible("alex", false);
+  r!.setEligible("alex", false); await r!.refreshPerson("alex");
   expect((await r!.call(w.admin, "GET", "/hub/v1/rooms/candidates?kind=person&q=Al")).json.candidates).toEqual([]);
 });
 
@@ -154,6 +154,7 @@ it("rechecks a viewer's room membership after a held eligibility read during a b
   const post = (roomId: string, text: string) => r!.call(w.admin, "POST", `/hub/v1/rooms/${roomId}/messages`, { text, idempotencyKey: randomUUID() });
   try {
     const removed = await openRoomStream(w.b.cookie, stop.signal), member = await openRoomStream(w.a.cookie, stop.signal);
+    r!.forgetEligibility("bob"); // M-4143: no kept answer, so the projection reads the directory
     r!.directory.checkEligibility = async key => {
       if (key.objectId === w.bob.objectId) { entered(); await held; }
       return eligibility(key);
@@ -187,6 +188,7 @@ it("keeps queued posts below a rejoined viewer's floor off both stream formats",
     const combined = await openRoomStream(w.b.cookie, stop.signal);
     const legacy = await openRoomStream(w.b.cookie, stop.signal, "");
     let pending = 2;
+    rig.forgetEligibility("bob"); // M-4143: no kept answer, so the projection reads the directory
     rig.directory.checkEligibility = async key => {
       if (key.objectId === w.bob.objectId && pending > 0) {
         if (--pending === 0) entered();
@@ -239,6 +241,7 @@ it("paces simultaneous group projections while every viewer still gets the post"
     }
     const holdWave = (onFirst?: (started: Set<string>) => void) => {
       const checked = new Set<string>();
+      viewers.forEach((_, i) => rig.forgetEligibility(`guest${i}`)); // M-4143: no kept answer, so the projection reads the directory
       const held = new Promise<void>(resolve => { release = resolve; });
       rig.directory.checkEligibility = async key => {
         if (subjects.has(key.objectId)) {
@@ -365,6 +368,7 @@ it.each([false, true])("room streams retry temporary read contention and bound p
   const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 3000);
   try {
     const response = await fetch(`${r!.base}/hub/v1/rooms/events`, { headers: { Cookie: w.c.cookie }, signal: stop.signal }), reader = response.body!.getReader();
+    r!.forgetEligibility("cara"); // M-4143: no kept answer, so the projection reads the directory
     const eligibility = r!.directory.checkEligibility.bind(r!.directory); let overloads = 0;
     r!.directory.checkEligibility = async key => {
       if (key.objectId === w.cara.objectId && (persistent || overloads === 0)) { overloads++; throw new HubGroupReadOverload(); }

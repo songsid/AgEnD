@@ -152,6 +152,7 @@ export function createThread(list, scroller, opts) {
   // caught on the way down).
   list.addEventListener("error", (e) => {
     const img = e.target;
+    if (img && img.tagName === "IMG" && retryHubPhoto(img)) return;
     if (!img || img.tagName !== "IMG" || !img.classList || !img.classList.contains("emoji")) return;
     const span = list.ownerDocument.createElement("span");
     span.className = "emoji-text";
@@ -159,6 +160,17 @@ export function createThread(list, scroller, opts) {
     span.title = img.getAttribute("title") || span.textContent;
     img.replaceWith(span);
   }, true);
+  /**
+   * M-4143: a Hub room's photo whose first load failed (the Hub was busy for a moment: a 429 while the post's own burst
+   * was being answered) loads once more, a moment later; a second failure stays as it is (its name, as before).
+   */
+  function retryHubPhoto(img) {
+    const src = img.getAttribute("src") || "";
+    if (img.dataset.retried === "1" || !img.closest(".att-img") || !/^\/hub\/v1\/rooms\/[^/]+\/files\/[^/]+\/inline$/.test(src)) return false;
+    img.dataset.retried = "1";
+    setTimeout(() => { if (!img.isConnected) return; img.removeAttribute("src"); img.setAttribute("src", src); }, 1500);
+    return true;
+  }
   let msgs = [];
   let unseen = 0;
   // The reader is at the newest message. While pinned, content that grows after it was drawn — an image loading, a

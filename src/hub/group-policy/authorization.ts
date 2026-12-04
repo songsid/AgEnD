@@ -44,6 +44,8 @@ export interface HubGroupAuthorizationOptions {
   refreshAuthorization(): void;
   now?: () => number;
   directory?: Pick<HubDirectory, "checkEligibility">;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
+  onIneligible?(person: PersonKey): void;
   /** Current issuer permission before first issuance; exact committed redelivery is checked by its owning service first. */
   management?: Pick<HubManagementAuthority, "requireJoinIssuer">;
   /** The mounted role shortcut supplies a fresh hub.admin callback; legacy callers remain root-only. */
@@ -137,7 +139,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
       if (version() !== epoch) throw new HubGroupPolicyError("conflict");
     }
     let invalidated = false;
-    const resources = createHubGroupResources({ db, policy, audit, current: alive, now, directory: options.directory, invalidate(tx, changed) {
+    const resources = createHubGroupResources({ db, policy, audit, current: alive, now, directory: options.directory, onIneligible: options.onIneligible, invalidate(tx, changed) {
       if (tx !== db || !db.inTransaction) throw new HubGroupPolicyError("invalid");
       const previous = version();
       // A resume may advance only its captured epoch. This check is inside the lifecycle
@@ -193,6 +195,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
           throw new HubGroupPolicyError("conflict");
       };
       const result = await policy.withDirectoryRead(owner, () => options.directory!.checkEligibility(Object.freeze({ ...owner })));
+      if (!result.eligible && result.reason !== "unavailable") { try { options.onIneligible?.(owner); } catch { /* denied either way */ } }
       assertCurrent();
       if (!result.eligible) throw new HubGroupAuthorizationError(result.reason === "unavailable" ? "held" : "denied");
       if (personKeyString(result.person.key) !== personKeyString(owner)) throw new HubGroupAuthorizationError("denied");

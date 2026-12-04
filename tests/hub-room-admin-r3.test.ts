@@ -49,7 +49,7 @@ it("requires current eligibility and required audit to change creator assignment
   const w = await world(), path = "/hub/v1/admin/rooms/creators", body = { people: [personKeyString(w.alex)], teams: [] };
   r!.setAuditFails(true, "room.creators"); expect((await r!.call(w.admin, "PUT", path, body)).status).toBe(500);
   expect((await r!.call(w.admin, "GET", path)).json).toEqual({ everyone: false, people: [], teams: [] });
-  r!.setAuditFails(false); r!.setEligible("alex", false);
+  r!.setAuditFails(false); r!.setEligible("alex", false); await r!.refreshPerson("alex");
   expect((await r!.call(w.admin, "PUT", path, body)).status).toBe(400);
 });
 
@@ -92,7 +92,7 @@ it("allows every eligible member to create while enabled and keeps existing room
   expect((await r!.call(w.a, "GET", "/hub/v1/rooms?v=2")).json.me.canCreateRooms).toBe(true);
   const made = await create(w.a);
   expect(made.status).toBe(200);
-  r!.setEligible("cara", false);
+  r!.setEligible("cara", false); await r!.refreshPerson("cara");
   expect((await create(w.c)).status).toBe(401);
   await r!.restartHttp();
   expect((await r!.call(w.admin, "GET", path)).json.everyone).toBe(true);

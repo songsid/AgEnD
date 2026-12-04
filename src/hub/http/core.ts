@@ -1,6 +1,6 @@
 /**
  * AgEnD Hub P1, slice 3: the pieces every S3 service shares — the clock, one atomic unit with its audit, the person
- * rows and the fresh directory check (with its concurrency bound). No I/O on import.
+ * rows and their directory answers (M-4143: kept per person, read again in the background; the read is bounded). No I/O on import.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -265,13 +265,14 @@ export class HubCore {
     const selected = validated(personSchema, result.person.key);
     if (selected.realm !== this.deps.directory.realm || typeof result.person.login !== "string"
       || result.person.login.toLowerCase() !== login.toLowerCase()) throw new HubProtocolError("unavailable");
-    // The directory's fresh immutable-id recheck, not the login or cached person rows, decides the selected identity.
-    const current = await this.current(selected);
+    // The directory's fresh immutable-id recheck, not the login or kept person rows, decides the selected identity. M-4143:
+    // choosing who a grant or a pairing goes to is a write, not an ordinary request, so it reads the directory now.
+    const current = await this.readEligibility(selected);
     return current && current.login.toLowerCase() === login.toLowerCase() ? selected : null;
   }
   /**
-   * A fresh directory eligibility check (no allow-cache). Ineligible or unreachable is denied; the person's row records
-   * what was seen. Bounded per person and in all — over the bound is "backpressure".
+   * Whether the person is eligible, by the Hub's kept directory answer (current(), M-4143). Ineligible or, for someone the
+   * Hub holds no answer for, unreachable is denied. A directory read is bounded per person and in all — over is "backpressure".
    */
   async eligible(person: PersonKey): Promise<boolean> { return (await this.current(person)) !== null; }
   /**
@@ -281,22 +282,44 @@ export class HubCore {
    */
   async eligibleOrUnavailable(person: PersonKey): Promise<boolean> { return (await this.current(person, true)) !== null; }
   /**
-   * The person as the directory has them now (its current login and name), or null when they are not eligible. The
-   * person's row takes the current login label, so a rename never leaves an old label pointing at them.
+   * The person as the Hub knows them (their login and name), or null when they are not eligible. M-4143 (the user,
+   * 12-04): a person's eligibility is not read from the directory on ordinary requests (group-policy, role and other
+   * directory facts are read where they were). Sign-in checks it and keeps the answer on the person's row; the
+   * background refresh (eligibility-refresh.ts) reads it again every HUB_ELIGIBILITY_REFRESH_MS, and an administrator can
+   * read one person now. Read here, once: a person the Hub holds no answer for (no row, or 'unknown', as after a
+   * directory-settings save), and a kept answer older than HUB_ELIGIBILITY_STALE_MS (an outage keeps that one).
+   * Everything the Hub itself decides (membership, grants, revocation, sign-out, role expiry) is read fresh as before.
    */
   async current(person: PersonKey, unavailableThrows = false): Promise<{ login: string; displayName?: string } | null> {
     const selected = Object.freeze(validated(personSchema, person)), id = personKeyString(selected);
+    const row = this.atomic((db) => db.prepare("SELECT status, login_label, display_name, last_checked_at FROM hub_people WHERE person=?").get(id) as
+      { status: "active" | "disabled" | "unknown"; login_label: string; display_name: string; last_checked_at: number } | undefined);
+    if (row?.status === "active") {
+      const kept = { login: row.login_label, ...(row.display_name ? { displayName: row.display_name } : {}) };
+      if (row.last_checked_at > this.now() - HUB_ELIGIBILITY_STALE_MS) return kept;
+      // Older than the refresh should ever leave it (Fable R2): read it now. A directory that cannot answer, or is busy,
+      // changes nothing: the kept answer stands, as it does for the refresh.
+      try { return await this.readEligibility(selected, true); }
+      catch (error) { if (error instanceof HubProtocolError && (error.code === "unavailable" || error.code === "backpressure")) return kept; throw error; }
+    }
+    if (row?.status === "disabled") return null;
+    return this.readEligibility(selected, unavailableThrows);
+  }
+  /**
+   * The directory's answer for this person now, kept on their row: eligible → 'active' (and their current login); not
+   * eligible → 'disabled' and every session of theirs ends (the next request is refused). A directory that cannot answer
+   * changes nothing (the last answer stands; nobody is signed out) — it reads as not eligible to this caller only, or
+   * throws "unavailable" when asked to. Bounded by the directory admission (over it: "backpressure").
+   */
+  async readEligibility(person: PersonKey, unavailableThrows = false, audit: string | false = "directory-answer"): Promise<{ login: string; displayName?: string } | null> {
+    const selected = Object.freeze(validated(personSchema, person)), id = personKeyString(selected);
     try { return await this.directoryReads.withDirectoryRead(selected, async () => {
       const r = await this.deps.directory.checkEligibility(selected);
-      const ok = r.eligible && personKeyString(r.person.key) === id;
+      const ok = r.eligible && personKeyString(r.person.key) === id, unavailable = !r.eligible && r.reason === "unavailable";
       this.check();
-      this.atomic((db) => {
-        db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?")
-          .run(ok ? "active" : r.eligible ? "unknown" : r.reason === "unavailable" ? "unknown" : "disabled", this.now(), id);
-        if (ok && r.eligible && typeof r.person.login === "string" && r.person.login) db.prepare("UPDATE hub_people SET login_label=? WHERE person=?").run(r.person.login.slice(0, 256), id);
-        if (!ok && !(!r.eligible && r.reason === "unavailable")) db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=? AND state='active'").run(id);
-      });
-      if (unavailableThrows && !r.eligible && r.reason === "unavailable") throw new HubProtocolError("unavailable");
+      if (!unavailable) this.recordEligibility(id, ok ? "active" : r.eligible ? "unknown" : "disabled", audit,
+        ok && r.eligible && typeof r.person.login === "string" && r.person.login ? r.person.login : undefined);
+      if (unavailableThrows && unavailable) throw new HubProtocolError("unavailable");
       return ok && r.eligible ? { login: r.person.login, ...(r.person.displayName ? { displayName: r.person.displayName } : {}) } : null;
     }); } catch (error) {
       if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
@@ -304,8 +327,45 @@ export class HubCore {
       throw error;
     }
   }
+  /**
+   * M-4143 (the user, 12-04): a definitive "not eligible" the directory gave another Hub path (a management or group
+   * check) counts as the person's answer too: their row says so and their sessions end, as the refresh would. Only
+   * "gone" or "disabled" count; an outage, a timeout or a busy directory change nothing. Never throws.
+   */
+  recordIneligible(person: PersonKey): void {
+    try {
+      const id = personKeyString(validated(personSchema, person));
+      this.check();
+      this.recordEligibility(id, "disabled", "directory-answer");
+    } catch { /* the caller's own refusal stands either way */ }
+  }
+  /**
+   * The one writer of a directory answer on a known person's row: status and check time (and the login, when eligible);
+   * anything but 'active' ends their sessions (their next request is refused). A change between 'active' and 'disabled'
+   * is audited as `person.eligibility-changed` (the audit log is admin-only), unless `audit` is false (the admin check
+   * audits itself). A person with no row is not created here: sign-in does that.
+   */
+  private recordEligibility(id: string, to: "active" | "disabled" | "unknown", audit: string | false, login?: string): void {
+    this.atomic((db, tx) => {
+      const before = db.prepare("SELECT status FROM hub_people WHERE person=?").get(id) as { status: string } | undefined;
+      if (!before) return;
+      db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);
+      if (login) db.prepare("UPDATE hub_people SET login_label=? WHERE person=?").run(login.slice(0, 256), id);
+      if (to !== "active") db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=? AND state='active'").run(id);
+      if (audit !== false && before.status !== to && (before.status === "active" || before.status === "disabled") && to !== "unknown")
+        this.audit(tx, { requestId: audit, actor: { kind: "local-host" }, action: "person.eligibility-changed", result: "completed",
+          reasonCode: `${before.status}-to-${to}:${id}` });
+    });
+  }
 }
 
+/** How long a person's directory answer is kept before the background refresh reads it again (the user: 12 hours). */
+export const HUB_ELIGIBILITY_REFRESH_MS = 12 * 60 * 60_000;
+/**
+ * Fable R2: the refresh is a pace, not a bound (a few people per tick). A kept 'active' answer older than this is read
+ * again on its next use (HubCore.current), so no answer outlives the refresh by more than an hour, however many people.
+ */
+export const HUB_ELIGIBILITY_STALE_MS = HUB_ELIGIBILITY_REFRESH_MS + 60 * 60_000;
 export const personFromRow = (row: { realm: string; object_id: string }): PersonKey => ({ realm: row.realm, objectId: row.object_id });
 export function personFromString(id: string): PersonKey {
   const at = id.indexOf("/");
@@ -325,7 +385,8 @@ export async function personByLogin(core: HubCore, login: string): Promise<Perso
     return rows.length === 1 ? rows[0]!.person : null;
   });
   if (!id) return null;
-  const person = personFromString(id), now = await core.current(person);
+  // M-4143: read live (not the kept row): the kept login label is what this check must not trust.
+  const person = personFromString(id), now = await core.readEligibility(person);
   return now && now.login.toLowerCase() === label.toLowerCase() ? person : null;
 }
 

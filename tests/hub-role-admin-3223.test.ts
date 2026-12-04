@@ -1,6 +1,7 @@
 /** Real role authority, sessions, SQLite and audit; directory is inert and owned. No live Hub/account. */
 import {expect,it} from "vitest";
 import {randomUUID} from "node:crypto";
+import {personKeyString} from "../src/hub/identity.js";
 import {roleAuthorityWorld} from "./support/hub-role-authority-rig.js";
 import {createHubRoleAdminControl} from "../src/hub/roles/admin-control.js";
 import {createHubRoleWriter} from "../src/hub/roles/writer.js";
@@ -48,7 +49,14 @@ it("accepts the actual writer UUID preview and applies only its checked document
 
 it.each(["presentation","read"] as const)("%s rechecks real directory eligibility before returning role visibility",async method=>{
  const w=await world();w.eligible.mockClear();w.eligible.mockResolvedValue({eligible:false,reason:"disabled"});
+ // M-4143: the Hub keeps each person's answer; with none kept (as for someone it has not checked), the read is live.
+ w.core.atomic(db=>db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(personKeyString(w.admin)));
  await expect(w.control[method](w.ctx.ctx)).rejects.toMatchObject({code:"revoked"});expect(w.eligible).toHaveBeenCalledWith(w.admin);
+});
+it.each(["presentation","read"] as const)("M-4143 %s: a kept 'disabled' answer refuses role visibility without a directory read",async method=>{
+ const w=await world();w.eligible.mockClear();
+ w.core.atomic(db=>db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(personKeyString(w.admin)));
+ await expect(w.control[method](w.ctx.ctx)).rejects.toMatchObject({code:"revoked"});expect(w.eligible).not.toHaveBeenCalled();
 });
 
 it.each(["not json",JSON.stringify({kind:"person",person:{realm:"corp",objectId:"bad"}}),JSON.stringify({kind:"legacy",label:"PRIVATE-LEGACY-LABEL"})])("keeps an unreadable legacy audit actor from breaking the metadata page (%s)",async actor=>{

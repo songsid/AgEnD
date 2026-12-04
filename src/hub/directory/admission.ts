@@ -10,14 +10,21 @@ export interface HubDirectoryReads {
   withDirectoryRead<T>(subject: PersonKey, work: () => Promise<T>): Promise<T>;
   withLoginRead<T>(login: string, work: () => Promise<T>): Promise<T>;
 }
-export function createHubDirectoryAdmission(current: () => boolean) {
+/**
+ * `onOverload` (M-4143): told when a read is refused because the person's or the Hub's reads are full ("person" /
+ * "total") — the caller logs it; never who. It cannot change the refusal, and a throw from it is ignored.
+ */
+export function createHubDirectoryAdmission(current: () => boolean, onOverload?: (scope: "person" | "total") => void) {
   const inflight = new Map<string, number>();
   let total = 0, fenced = false;
   const drained = new Set<() => void>();
   const live = () => { if (fenced || current() !== true) throw new HubGroupPolicyError("unavailable"); };
   const run = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
     live(); const mine = inflight.get(key) ?? 0;
-    if (mine >= DIRECTORY_PER_PERSON || total >= DIRECTORY_TOTAL) throw new HubGroupReadOverload();
+    if (mine >= DIRECTORY_PER_PERSON || total >= DIRECTORY_TOTAL) {
+      try { onOverload?.(total >= DIRECTORY_TOTAL ? "total" : "person"); } catch { /* diagnostics never replace the refusal */ }
+      throw new HubGroupReadOverload();
+    }
     inflight.set(key, mine + 1); total++;
     // This owner governs physical work only. Each caller fences the result before its own effect or disclosure.
     try { return await work(); }
