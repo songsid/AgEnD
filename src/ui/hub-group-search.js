@@ -18,13 +18,13 @@ register("hubGroupSearch", {
     label: "Find an AD group", placeholder: "Start of the AD group's name, e.g. eng", hint: "Type at least 2 characters.",
     searching: "Searching…", none: "No group starts with “{0}”.", more: "More groups match. Type more of the name.",
     limited: "Too many searches. Try again in {0} seconds.", unknown: "The directory could not be searched just now. Try again, or add the group by its distinguished name.",
-    invalid: "Use 2 to 64 characters.", add: "Add {0}", addShort: "Add", added: "Added",
+    invalid: "Use 2 to 64 characters.", add: "Add {0}", addShort: "Add", added: "Added", kindTag: "AD group",
   },
   "zh-TW": {
     label: "尋找 AD 群組", placeholder: "AD 群組名稱的開頭，例如 eng", hint: "請至少輸入 2 個字。",
     searching: "搜尋中…", none: "沒有以「{0}」開頭的群組。", more: "還有更多群組符合。請多輸入幾個字。",
     limited: "搜尋太多次了。請 {0} 秒後再試。", unknown: "目前無法搜尋目錄。請再試一次，或用辨別名稱新增群組。",
-    invalid: "請輸入 2 到 64 個字。", add: "新增 {0}", addShort: "新增", added: "已新增",
+    invalid: "請輸入 2 到 64 個字。", add: "新增 {0}", addShort: "新增", added: "已新增", kindTag: "AD 群組",
   },
 });
 const g = (key, ...args) => t(`hubGroupSearch.${key}`, ...args);
@@ -76,7 +76,7 @@ export function GroupSearch({ client, disabled = false, exclude = [], label, onP
         aria-describedby=${noteId} onInput=${(e) => setQ(e.target.value)} /></label>
     ${message ? html`<p class="note" id=${noteId} role="status">${message}</p>` : null}
     ${hits.length ? html`<ul class="hub-group-hits" role="list">${hits.map((h) => { const has = exclude.includes(h.objectId);
-      return html`<li class="s-row" key=${h.objectId}><span class="hub-row-text"><strong>${h.cn}</strong><small class="note"><code>${h.dn}</code></small></span>
+      return html`<li class="s-row" key=${h.objectId}><span class="hub-row-text"><strong>${h.cn} <small class="note hub-kind-tag">${g("kindTag")}</small></strong><small class="note"><code>${h.dn}</code></small></span>
         <button type="button" class="btn btn-sm" disabled=${disabled || has} aria-label=${g("add", h.cn)} onClick=${() => onPick?.(h)}>${has ? g("added") : g("addShort")}</button></li>`; })}</ul>` : null}
   </div>`;
 }

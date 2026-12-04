@@ -39,6 +39,7 @@ import type { HubAttachmentRef } from "../types.js";
 import { isInlineImage } from "../attachments/limits.js";
 import {HUB_ROOM_MENTION_FEEDBACK_CAPABILITY} from "../room-mention-feedback-model.js";
 import {personalMentionRefusals,recordPersonalMentionRefusals} from "../personal/refusals.js";
+import { hubAdminForGroups } from "../group-admin.js";
 
 type DB = Database.Database;
 export const ROOM_CREATION_HINT_MS = 60_000;
@@ -751,9 +752,11 @@ export class HubGroupRooms {
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
       }, this.fence(ctx)); });
     }
+    const groupAdmin = kind === "group" ? await this.groupAdmin(ctx) : () => {};
     if (validPeopleQuery(q.trim()) && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+        groupAdmin();
       }, this.fence(ctx)));
     }
     if (kind === "team") {
@@ -780,10 +783,19 @@ export class HubGroupRooms {
     return prepareRoomCreation(this.core, ctx, me, db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id
       WHERE m.kind='person' AND m.subject=? AND m.role='manager' AND r.archived=0 AND r.assistant_for IS NULL`).get(me));
   }
+  /**
+   * M-4147: only a Hub admin (hub.admin) adds a whole AD group to a room — create, add members, the group preview and
+   * the group search. Anyone else picks people or teams; their refusal is 403 `groups-admin-only`. People already in a
+   * room through a group stay members (a group is snapshotted into person rows), and removing them is unchanged.
+   */
+  private groupAdmin(ctx: HubRequestContext): Promise<() => void> {
+    return hubAdminForGroups(this.core, ctx, () => new HubRoomRefusal(403, "groups-admin-only"));
+  }
   private async groupSelection(ctx: HubRequestContext, me: string, id: string,
     prepared?: Awaited<ReturnType<typeof prepareRoomCreation>>) {
     const access = prepared ?? await this.candidateAccess(ctx, me);
-    const assertCurrent = () => { this.fence(ctx).assertCurrent(); access.assertCurrent(); };
+    const admin = await this.groupAdmin(ctx);
+    const assertCurrent = () => { this.fence(ctx).assertCurrent(); access.assertCurrent(); admin(); };
     try { return await this.directory.roster(ctx, me, id, assertCurrent); }
     catch (e) {
       if (e instanceof HubRoomRefusal || e instanceof HubProtocolError && ["revoked", "denied", "backpressure"].includes(e.code)) throw e;

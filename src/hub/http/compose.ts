@@ -122,7 +122,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // M-3592: Administration → Sign-in.
   "hub-session-limits.js", "hub-email.js", "hub-email-strings.js", "hub-email-unsubscribe.js",
   // M-3975: Administration → People search, and the people-search rule the pickers share.
-  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js"]);
+  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js", "hub-people-choices.js"]);
 const BODY_LIMIT = 96 * 1024;
 const UPLOADS_PER_SESSION = 2, UPLOADS_TOTAL = 8;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
