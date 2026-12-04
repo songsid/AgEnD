@@ -24,6 +24,8 @@ export const joinStepsV1 = true;
 export const joinAdmissionV1 = true;
 register("hubJoinSteps", {
   en: {
+    // S-295: the step-3 slot beside a tab's older join-code copy that cannot hide the AD-group scope (same line as the card's).
+    codesReload: "Reload this page to create join codes.",
     step3: "Tell members how to join", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
     // M-3190: 我分享的 Agent → My fleets — the same step, its address in a copyable chip under this line.
     pasteLead: "In AgEnD, open Settings → Hub, paste this address, then sign in with the organization account:",
@@ -44,6 +46,7 @@ register("hubJoinSteps", {
     exceptions: "Individual invitations", otherWays: "Other ways",
   },
   "zh-TW": {
+    codesReload: "重新整理這個頁面後才能建立加入碼。",
     step3: "告訴成員怎麼加入", sentence: "在 AgEnD 的「設定 → Hub」輸入 {0}，再用組織帳號登入。",
     pasteLead: "在 AgEnD 的「設定 → Hub」貼上這個位址，再用組織帳號登入：",
     copy: "複製這段說明", copied: "已複製", copyFailed: "複製失敗。請選取這段說明再複製。",
@@ -78,13 +81,17 @@ const CODE_MODULE = "./hub-enrolment-code.js";
 const loadCode = () => import(/* @vite-ignore */ CODE_MODULE);
 export function EnrolmentCodeSlot({ features = [], client = hubClient(), enabled = false, host = "", onChanged, load = loadCode, groupScope = true } = {}) {
   const offered = Array.isArray(features) && features.includes("enrolment-code-v1");
-  const [Code, setCode] = useState(null);
+  const [Code, setCode] = useState(null), [stale, setStale] = useState(false);
   useEffect(() => {
-    let live = true; setCode(null);
-    if (offered) Promise.resolve().then(load).then(m => { if (live && m && m.enrolmentCodeV1 === true && typeof m.HubEnrolmentCode === "function" && (groupScope === true || m.enrolmentScopeGateV1 === true)) setCode(() => m.HubEnrolmentCode); }, () => {});
+    let live = true; setCode(null); setStale(false);
+    if (offered) Promise.resolve().then(load).then(m => { if (!live || !m || m.enrolmentCodeV1 !== true || typeof m.HubEnrolmentCode !== "function") return;
+      // S-295: an older copy offers the administrator's AD-group scope; for anyone else it is not mounted, and the slot says
+      // why (step 2 points here), instead of staying empty.
+      if (groupScope === true || m.enrolmentScopeGateV1 === true) setCode(() => m.HubEnrolmentCode); else setStale(true); }, () => {});
     return () => { live = false; };
   }, [offered, groupScope]);
-  return html`<div id="hubEnrolmentCodeSlot">${offered && Code ? html`<${Code} client=${client} enabled=${enabled} host=${host} onChanged=${onChanged} groupScope=${groupScope} />` : null}</div>`;
+  return html`<div id="hubEnrolmentCodeSlot">${offered && Code ? html`<${Code} client=${client} enabled=${enabled} host=${host} onChanged=${onChanged} groupScope=${groupScope} />`
+    : offered && stale ? html`<p class="note" data-join-reload>${sw("codesReload")}</p>` : null}</div>`;
 }
 /** Step 3: the one sentence colleagues need, its copy button (only once steps 1 and 2 are done), and the join-code slot. */
 export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = [], client = hubClient(), onChanged, load, pending = false, groupScope = true } = {}) {
