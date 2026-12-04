@@ -18,6 +18,24 @@ const inputSchema=z.strictObject({revision:z.number().int().min(1),enabled:z.boo
 interface Row {revision:number;enabled:number;everyone:number;subjects:string}
 const image=(v:unknown)=>JSON.stringify(v);
 
+export type AiAppSource = {kind:"everyone"}|{kind:"person"}|{kind:"team";id:string;name:string}|{kind:"group";id:string;name:string};
+/**
+ * S-300: the AI-app rule for one person, with every source it matched. authorize() decides from this same function, so the
+ * administrator's per-person view cannot drift from the decision. `groups` null = no kept AD answer for the person: a
+ * group rule then can't be decided (unknown), unless another source already allows.
+ */
+export function aiAppSources(settings:{enabled:boolean;everyone:boolean},rules:readonly z.infer<typeof subject>[],key:string,
+  member:(teamId:string)=>boolean,groups:readonly string[]|null):{outcome:"allow"|"deny"|"unknown";sources:AiAppSource[]} {
+  if(!settings.enabled)return {outcome:"deny",sources:[]};
+  const sources:AiAppSource[]=[];
+  if(settings.everyone)sources.push({kind:"everyone"});
+  if(rules.some(s=>s.kind==="person"&&s.id===key))sources.push({kind:"person"});
+  for(const s of rules)if(s.kind==="team"&&member(s.id))sources.push({kind:"team",id:s.id,name:s.name});
+  const groupRules=rules.filter(s=>s.kind==="group");
+  if(groups)for(const s of groupRules)if(groups.includes(s.id))sources.push({kind:"group",id:s.id,name:s.name});
+  return {outcome:sources.length?"allow":groups===null&&groupRules.length?"unknown":"deny",sources};
+}
+
 export class HubMcpPolicy implements HubMcpAppPolicy {
   private readonly searches=new Map<string,{at:number;used:number}>();
   constructor(private readonly core:HubCore,private readonly endAll:(reason:"feature-disabled"|"not-allowed")=>void) {}
@@ -101,7 +119,8 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
       const now=this.core.atomic(db=>observations.map(t=>({id:t.id,value:teams?.isMember(db,t.id,key)??null})));
       if(image(now)!==image(observations))throw new HubProtocolError("stale");
     };
-    let allowed=before.everyone===1 || rules.some(s=>s.kind==="person"&&s.id===key) || observations.some(t=>t.value?.member===true);
+    const settings={enabled:true,everyone:before.everyone===1},member=(id:string)=>observations.some(t=>t.id===id&&t.value?.member===true);
+    let allowed=aiAppSources(settings,rules,key,member,null).sources.length>0;
     if(!allowed && rules.some(s=>s.kind==="group")) {
       if(!directory.readPolicyGroups || directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
       // M-4150 B: the person's kept group facts (HubCore.keptGroups, at most 13 h old), not a directory read per request.
@@ -111,7 +130,7 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
       assertCurrent();
       if(facts.kind==="unknown")throw new HubProtocolError("unavailable");
       if(personKeyString(facts.person)!==key)throw new HubProtocolError("unavailable");
-      allowed=facts.kind==="complete" && rules.some(s=>s.kind==="group"&&facts.groups.includes(s.id));
+      allowed=facts.kind==="complete" && aiAppSources(settings,rules,key,member,facts.groups).outcome==="allow";
       if(allowed && facts.kind==="complete")factsUntil=facts.observedAt+HUB_ELIGIBILITY_STALE_MS;
     }
     assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent};
