@@ -37,7 +37,7 @@ describe("the new words, en and zh-TW", () => {
     ["hub-company-join-strings.js", ['adminTitle: "Organization sign-in connections"']],
     ["hub-people-index.js", ["a snapshot of eligible people and of people already active on the Hub", "departments and directory IDs", "the search list would hold more than {0} people",
       "收錄符合資格的人員，以及已在 Hub 活動的人員", "部門和目錄 ID", "搜尋名單會超過 {0} 人",
-      "Matches are suggestions. The Hub checks eligibility before adding someone.", "搜尋結果僅供選擇，Hub 會在新增前確認對方是否符合資格。"]],
+      "Matches are suggestions: the Hub checks eligibility before adding someone.", "搜尋結果僅供選擇，實際新增前 Hub 會確認對方的資格。"]],
   ];
   // Prism #4819 P2 (SKEW): a key this batch adds lives with the module that reads it, never in a shared *-strings.js a tab
   // may keep from the release (only values change there).
