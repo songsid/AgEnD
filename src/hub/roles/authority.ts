@@ -148,7 +148,8 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       if (cap === "rooms.create" && (before.kind !== "roles" || !before.policy.rolesActive
         || !before.policy.assignments.some(a => a.startsAt <= common().wall && (a.expiresAt === null || a.expiresAt > common().wall)
           && (a.subject.kind === "group" || personKeyString(a.subject.person) === personKeyString(who))
-          && before.policy.roles.find(r => r.id === a.roleId)!.permissions.includes("rooms.create")))) throw new HubProtocolError("denied");
+          && before.policy.roles.some(r => r.id === a.roleId && (r.permissions.includes("rooms.create")
+            || a.subject.kind === "person" && r.permissions.includes("hub.admin")))))) throw new HubProtocolError("denied");
       // Management assignments are persons-only and Hub-wide in the strict graph. Fresh eligibility is
       // sufficient; never invent an empty membership set or create a second directory-admission pool.
       let result;
@@ -166,9 +167,11 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       let facts: RolePersonFacts = Object.freeze({ kind: "eligible" as const, person: who, observedAt: observed.wall });
       // Prism (#4805): a permit resting on AD group facts ends when those facts reach the 13-hour bound, as a grant proof does.
       let factsUntil = Number.POSITIVE_INFINITY;
+      const adminCanCreate = (at: number) => cap === "rooms.create" && before.kind === "roles"
+        && evaluateRolePolicy(before.policy, who, "hub.admin", null, { subject: facts }, at, root).outcome === "allow";
       // Creating a room is member-level: group assignments require fresh complete AD membership,
       // through the same physical admission pool as eligibility and all other role operations.
-      const needsGroups = cap === "rooms.create" && before.kind === "roles" && before.policy.assignments.some(a =>
+      const needsGroups = cap === "rooms.create" && before.kind === "roles" && !adminCanCreate(observed.wall) && before.policy.assignments.some(a =>
         a.subject.kind === "group" && a.startsAt <= observed.wall && (a.expiresAt === null || a.expiresAt > observed.wall)
         && before.policy.roles.find(r => r.id === a.roleId)!.permissions.includes("rooms.create"));
       if (needsGroups) {
@@ -194,7 +197,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         await identity(); common();
       }
       const allowed = (at: number) => before.kind === "group" ? personKeyString(who) === personKeyString(root)
-        : evaluateRolePolicy(before.policy, who, cap, null, { subject: facts }, at, root).outcome === "allow";
+        : adminCanCreate(at) || evaluateRolePolicy(before.policy, who, cap, null, { subject: facts }, at, root).outcome === "allow";
       if (!allowed(common().wall)) throw new HubProtocolError("denied");
       const authority = () => {
         try { const at = common(); if (!allowed(at.wall)) throw new HubProtocolError("denied"); return at; }

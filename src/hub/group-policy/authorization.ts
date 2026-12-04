@@ -50,8 +50,8 @@ export interface HubGroupAuthorizationOptions {
   keptEligibility?(person: PersonKey): Promise<Eligibility>;
   /** Current issuer permission before first issuance; exact committed redelivery is checked by its owning service first. */
   management?: Pick<HubManagementAuthority, "requireJoinIssuer">;
-  /** The mounted role shortcut supplies a fresh hub.admin callback; legacy callers remain root-only. */
-  roleAdministrators?:boolean;
+  /** Mounted callers require hub.admin before resuming, including in group mode. */
+  roleAdministrators?: boolean;
 }
 function synchronous(result: unknown): void {
   if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -59,7 +59,7 @@ function synchronous(result: unknown): void {
   }
 }
 export function createHubGroupAuthorization(options: HubGroupAuthorizationOptions) {
-  const roleAdministrators=options.roleAdministrators===true;
+  const roleAdministrators = options.roleAdministrators === true;
   const { db, policy: policyOf, binding: bindingOf, audit, current, version: versionOf,
     advanceAuthorization, refreshAuthorization, now } = options;
   const administrator = validated(person, options.administrator);
@@ -135,8 +135,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
       policyCurrent();
       if (authenticated.kind !== "directory")throw new HubGroupAuthorizationError("denied");
       const who=validated(person,authenticated.person);
-      // Role mode is composed only with hub.admin-backed callers: the role shortcut and session-owned admin-read.
-      if(who.realm!==administrator.realm||personKeyString(who)!==personKeyString(administrator)&&!(roleAdministrators&&"rolesActive" in readHubOperationalPolicy(policy)))throw new HubGroupAuthorizationError("denied");
+      if (who.realm !== administrator.realm || !roleAdministrators && personKeyString(who) !== personKeyString(administrator)) throw new HubGroupAuthorizationError("denied");
       actor = { ...who };
       if (version() !== epoch) throw new HubGroupPolicyError("conflict");
     }

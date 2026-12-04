@@ -164,15 +164,14 @@ it("a directory-settings save drops every kept group row", async () => {
 async function groupRoles() {
   const w = await world();
   w.policy.roles.push({ id: "room-creators", name: "Room creators", kind: "custom", permissions: ["rooms.create", "ask_agents"], defaultMaxFleets: 0 });
-  w.policy.assignments.push({ id: "engineering", roleId: "room-creators", subject: { kind: "group", group: { realm: "corp", objectId: G1 }, dn: "CN=Engineering,DC=example,DC=test" },
-    scope: { kind: "hub" }, maxFleets: null, startsAt: 0, expiresAt: null, assignedBy: w.root, assignedAt: 0 });
+  w.policy.assignments = [{ id: "engineering", roleId: "room-creators", subject: { kind: "group", group: { realm: "corp", objectId: G1 }, dn: "CN=Engineering,DC=example,DC=test" },
+    scope: { kind: "hub" }, maxFleets: null, startsAt: 0, expiresAt: null, assignedBy: w.root, assignedAt: 0 }];
   w.save(w.policy);
   const kept = { keptEligibility: (p: PersonKey) => w.core.keptEligibility(p), keptGroups: (p: PersonKey, n?: readonly string[]) => w.core.keptGroups(p, n) };
   const store = createHubGroupPolicyStore({ db: w.db, hubId: w.hubId, realm: "corp", generation: "g1", directory: w.directory, audit: w.audit,
     current: () => true, now: () => w.core.now(), roles: { root: w.root, assertAuthorizationTime() {} }, reads: w.pool, ...kept });
   const authority = createHubManagementAuthority({ ...w.options, ...kept, onIneligible: (p) => w.core.recordIneligible(p) });
-  // Asks are checked for `other`, whose only route to ask_agents is the group (the administrator's own role allows it).
-  // Room creation is checked for the administrator: the built-in admin role leaves rooms.create out, so only the group grants it.
+  // Use two people without an administrator assignment so both permissions depend on their kept group facts.
   await w.browser(w.other);
   return { ...w, store, authority, check: (extra: { fresh?: true } = {}) => store.check(w.other, "ask_agents", { requestId: randomUUID(), current: () => true, ...extra }) };
 }
