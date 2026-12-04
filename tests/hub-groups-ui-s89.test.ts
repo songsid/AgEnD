@@ -490,6 +490,33 @@ describe("M-2724: the group add says what failed; on with no group asks first", 
     expect(said.endsWith(end)).toBe(true);
     if (!directory) expect(said).not.toContain("Edit AD connection");
   });
+  // Prism #4819 P2 (SKEW): a tab can keep the release hub-group-strings.js (hub-welcome.js loads it before Administration),
+  // so this page must never ask that dictionary for a key the release lacks. The release words stand without the editor;
+  // the editor's words are the page's own. Simulated by putting the release sentences back into the dictionary.
+  it.each(["en", "zh-TW"])("S-296: with the release dictionary retained, both failures read in full (%s)", async (lang) => {
+    const i18n: any = await import("/assets/app-i18n.js");
+    const keys = ["failCertificate", "failServiceSignIn"], saved: Record<string, string> = {};
+    i18n.setLang(lang, { store: false });
+    for (const k of keys) saved[k] = i18n.t(`hubGroups.${k}`);
+    i18n.register("hubGroups", { [lang]: { failCertificate: "RELEASE certificate sentence.", failServiceSignIn: "RELEASE service-account sentence." } });
+    try {
+      for (const [failure, release] of [["certificate", "RELEASE certificate sentence."], ["service-sign-in", "RELEASE service-account sentence."]] as const) {
+        for (const directory of [false, true]) {
+          const f = fake({ resolveGroup: async () => ({ ok: true, reason: "unknown", failure }) });
+          const pg = await mountWith(f.c, h(editor.HubGroupPolicyPage, { directory }));
+          i18n.setLang(lang, { store: false }); await settle(10);
+          await until(() => pg.root.querySelector(".hub-step-form input"));
+          const input = pg.root.querySelector(".hub-step-form input"); input.value = DN2; fire(input, "input"); await settle(4);
+          fire(pg.root.querySelector(".hub-step-form"), "submit"); await settle(20);
+          const said = text(pg.root.querySelector(".hub-groups-list [role=alert]"));
+          expect(said, `${failure}/${directory}`).not.toMatch(/hubGroups\.|hubGroupDirectoryFix\.|NoEditor/);
+          if (directory) expect(said).toMatch(lang === "en" ? /This Hub → Edit AD connection\.$/ : /「這個 Hub」分頁按「編輯 AD 連線」(更新|檢查)。$/);
+          else expect(said).toBe(release);
+          for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+        }
+      }
+    } finally { i18n.register("hubGroups", { [lang]: saved }); i18n.setLang("en", { store: false }); }
+  });
   it("an older Hub (no failure) or an unknown failure name: the plain sentence", async () => {
     for (const answer of [{ ok: true, reason: "unknown" }, { ok: true, reason: "unknown", failure: "__proto__" }, { ok: true, reason: "unknown", failure: "toString" }]) {
       expect((await addWith(answer)).text).toBe("The directory didn't answer. Try again.");

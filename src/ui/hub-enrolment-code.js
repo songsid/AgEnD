@@ -3,7 +3,14 @@ import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { hubClient } from "./hub-client.js";
+import { register, t } from "/assets/app-i18n.js";
 import { he } from "./hub-enrolment-code-strings.js";
+// S-296: a code's scope line in its own words (full-width colon in zh-TW, "up to N Fleets per person"). They live with this
+// consumer, so a tab that kept the release hub-enrolment-code-strings.js still has them.
+register("hubCodeScopeLine", {
+  en: { many: "{0}: {1} · up to {2} Fleets per person", one: "{0}: {1} · up to 1 Fleet per person" },
+  "zh-TW": { many: "{0}：{1} · 每人最多 {2} 台", one: "{0}：{1} · 每人最多 1 台" },
+});
 import { jf } from "./hub-joincode-flow-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 export const enrolmentCodeV1 = true;
@@ -145,7 +152,7 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
     ${rows.map(row => html`<section key=${row.id} data-enrolment-code=${row.id}>
       <p><span class="tag">${he(["live", "expired", "exhausted", "revoked"].includes(row.state) ? row.state : "expired")}</span> <span>${he("used", row.uses, row.maxUses)}</span></p>
       ${row.state === "live" && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note">${he("handoff", host)}</p>` : null}
-      <p class="note">${he(row.perPersonFleets === 1 ? "scopeLineOne" : "scopeLine", he("scope"), row.scope?.kind === "group" ? row.scope.dn : he("directory"), row.perPersonFleets)}</p>
+      <p class="note">${t(row.perPersonFleets === 1 ? "hubCodeScopeLine.one" : "hubCodeScopeLine.many", he("scope"), row.scope?.kind === "group" ? row.scope.dn : he("directory"), row.perPersonFleets)}</p>
       <p class="note">${he("until", time(row.expiresAt))}${row.inFlight ? html` · ${he("pending", row.inFlight)}` : null}</p>
       <div class="n-actions">${row.state === "live" && row.code ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => copy(row)}>${he(copied === row.id ? "copied" : "copy")}</button>
         <button type="button" class="btn btn-sm btn-danger" disabled=${busy || !!endingRow} onClick=${() => setEnding({ client, id: row.id })}>${he("end")}</button>` : null}</div>

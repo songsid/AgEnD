@@ -21,8 +21,8 @@ describe("the new words, en and zh-TW", () => {
       'step3: "Tell members how to connect"', 'step3: "告訴成員怎麼連接"', 'groupsPage: "Edit the allowed list"', 'groupsPage: "編輯允許清單"', "under This Hub → Edit AD connection", "「這個 Hub」分頁的「編輯 AD 連線」"]],
     ["hub-admin-overview.js", ['"Nobody has signed in with an organization account yet. Let members connect Fleets to see activity here."', '"還沒有人用組織帳號登入。開放成員連接 Fleet 之後，這裡會顯示使用情形。"',
       'pTodaySubOne: "of 1 person who has signed in"', 'pTodaySub: "登入過的 {0} 人當中"']],
-    ["hub-admin-rooms.js", ['everyone: "Everyone who can chat with agents"', 'everyone: "所有可以和 Agent 聊天的人"']],
-    ["hub-admin-rooms-strings.js", ['adminOnly: "Nobody is on this list yet."', 'adminOnly: "名單上還沒有人。"', 'noneGo: "到聊天頁按「{0}」開房間"']],
+    ["hub-admin-rooms.js", ['everyone: "Everyone who can chat with agents"', 'everyone: "所有可以和 Agent 聊天的人"', 'noneGo: "到聊天頁按「{0}」開房間"']],
+    ["hub-admin-rooms-strings.js", ['adminOnly: "Nobody is on this list yet."', 'adminOnly: "名單上還沒有人。"']],
     ["hub-ai-apps-strings.js", ['everyone:"Everyone who can sign in"', 'everyone:"所有可以登入的人"', 'selected:"只有這些群組、團隊或人員"']],
     ["hub-chat-strings.js", ['chats: "聊天", newChat: "新聊天"', 'noChats: "還沒有聊天"', 'back: "聊天"']],
     ["hub-room-strings.js", ['newChat: "＋ 新聊天"', 'noChats: "還沒有聊天"', 'chat: "聊天", room: "房間"', 'addPeopleOrTeams: "新增人員或團隊"',
@@ -35,6 +35,16 @@ describe("the new words, en and zh-TW", () => {
     ["hub-roles-strings.js", ["Can't see or change the allowed list.", "看不到也不能改允許清單。", '"ask_agents": "和 Agent 聊天"']],
     ["hub-people-choices.js", ['addPeopleTeams: "新增人員或團隊：輸入名稱搜尋"']],
   ];
+  // Prism #4819 P2 (SKEW): a key this batch adds lives with the module that reads it, never in a shared *-strings.js a tab
+  // may keep from the release (only values change there).
+  it("no key is added to a shared dictionary", () => {
+    const moved: Array<[string, string[]]> = [["hub-admin-rooms-strings.js", ["noneGap", "noneGo"]], ["hub-enrolment-code-strings.js", ["scopeLine", "scopeLineOne"]],
+      ["hub-teams-strings.js", ["listSep"]], ["hub-group-strings.js", ["failCertificateNoEditor", "failServiceSignInNoEditor"]]];
+    for (const [f, keys] of moved) {
+      const src = readFileSync(join(UI, f), "utf8");
+      for (const k of keys) expect(src, `${f}: ${k}`).not.toMatch(new RegExp(`\\b${k}\\s*:`));
+    }
+  });
   it.each(has)("%s", (file, lines) => {
     const src = readFileSync(join(UI, file), "utf8");
     for (const line of lines) expect(src, line).toContain(line);

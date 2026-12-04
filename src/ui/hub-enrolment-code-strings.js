@@ -3,7 +3,7 @@ register("enrolmentCode", {
   en: {
     create: "Create join code", expires: "Valid until", hour: "In 1 hour", today: "End of today", week: "In 7 days",
     max: "Maximum Fleets", scope: "Who can use it", directory: "Anyone in the organization directory", group: "One AD group",
-    scopeLine: "{0}: {1} · up to {2} Fleets per person", scopeLineOne: "{0}: {1} · up to 1 Fleet per person",
+    
     more: "More", perPerson: "Fleets per person", groupLabel: "Organization group", dn: "Group distinguished name (DN)",
     resolve: "Find group", useDn: "Use the group's distinguished name", choose: "Choose an AD group before creating the code.", resolved: "Selected group: {0}",
     scopeFailed: "The group could not be verified. Choose it again.", remove: "Choose another group", cancel: "Cancel",
@@ -24,7 +24,7 @@ register("enrolmentCode", {
   "zh-TW": {
     create: "建立加入碼", expires: "有效到", hour: "1 小時後", today: "今天結束", week: "7 天後",
     max: "最多幾台", scope: "誰可以用", directory: "組織目錄中的任何人", group: "一個 AD 群組",
-    scopeLine: "{0}：{1} · 每人最多 {2} 台", scopeLineOne: "{0}：{1} · 每人最多 1 台",
+    
     more: "更多", perPerson: "每人最多幾台", groupLabel: "AD 群組", dn: "群組完整名稱（DN）",
     resolve: "查找群組", useDn: "使用群組完整名稱（DN）", choose: "請先選擇 AD 群組，再建立加入碼。", resolved: "已選擇群組：{0}",
     scopeFailed: "無法確認這個群組，請重新選擇。", remove: "改選群組", cancel: "取消",

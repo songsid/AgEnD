@@ -51,7 +51,7 @@ register("hubJoinSteps", {
     title: "讓成員連接 Fleet", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
     step2: "誰可以連接 Fleet", step2Hint: "新增可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
-    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：拿到加入碼的人可以連接。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
+    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
     perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 聊天", capPublish: "分享 Agent", remove: "移除",
     noGroups: "還沒有群組、團隊或人員。", previewing: "正在檢查這次變更的影響…", noImpact: "沒有人會失去任何權限。",
     losing: "這些人會失去權限", suspended: "儲存後會暫停這些項目", adminLosesChat: "你將無法再和 Agent 聊天。",
@@ -115,7 +115,7 @@ export function proposedPolicy(saved, groups) {
 }
 
 /** Step 2: who can join — search, chips, each person's Fleet limit and the two other permissions; the server's check; one 儲存. */
-export function JoinStep2({ client = hubClient(), features = [], onSaved } = {}) {
+export function JoinStep2({ client = hubClient(), features = [], byCode = false, onSaved } = {}) {
   // S-296: "Edit AD connection" is named only where This Hub offers it.
   const unsupported = directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor";
   const teamSummaries = useAllowedTeams(client);
@@ -181,6 +181,7 @@ export function JoinStep2({ client = hubClient(), features = [], onSaved } = {})
     ${view.binding === "repair-required" ? html`<p class="err" role="alert">${sw("repair")}</p>` : null}
     ${editable ? html`<${SubjectPicker} client=${client} groupId="hubGroupSearch" disabled=${saving} exclude=${groups.filter(g => subjectKind(g) === "group").map(subjectId)} onPick=${addPicked} onUnsupported=${() => setDnOpen(true)}
       already=${row => groups.some(old => subjectKey(old) === subjectKey(pickedPolicyRow("person", row, [])))} afterAdd=${pasteText("saveToFinish")} />` : null}
+    ${byCode ? html`<p class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</p>` : null}
     ${groups.length ? html`<ul class="hub-join-groups" role="list">${groups.map((g, i) => html`<li key=${subjectKey(g)} class="s-row hub-row" data-group=${subjectKind(g) === "group" ? subjectId(g) : undefined} data-subject=${subjectKey(g)}>
       <span class="hub-row-text"><${PolicySubjectLabel} row=${g} teams=${teamSummaries} /></span>
       <label class="field hub-join-fleets"><span>${sw("perPerson")}</span><input type="number" min="0" max="8" value=${String(g.maxFleets)} disabled=${!editable} onInput=${(e) => setFleets(i, e.target.value)} /><span>${sw("fleetsUnit")}</span></label>
@@ -188,7 +189,7 @@ export function JoinStep2({ client = hubClient(), features = [], onSaved } = {})
       <label class="check"><input type="checkbox" checked=${g.allow.includes("publish_agents")} disabled=${!editable} onChange=${(e) => setCap(i, "publish_agents", e.target.checked)} /> ${sw("capPublish")}</label>
       ${subjectKind(g) === "group" && view.supported ? html`<${NestedMembershipCheckbox} checked=${g.includeNested === true} disabled=${!editable || saving} onChange=${checked => setNested(i, checked)} />` : null}
       ${editable ? html`<button type="button" class="btn btn-sm btn-ghost" onClick=${() => setGroups(groups.filter((_, j) => j !== i))}>${sw("remove")}</button>` : null}</li>`)}</ul>`
-      : html`<p class="note">${sw("noGroups")}</p>`}
+      : byCode ? null : html`<p class="note">${sw("noGroups")}</p>`}
     ${editable ? html`<details class="s-ui-disclosure hub-join-bydn" open=${dnOpen} onToggle=${(e) => setDnOpen(e.target.open)}><summary>${sw("byDn")}</summary>
       <form class="hub-step-form" onSubmit=${async (e) => { e.preventDefault(); if (dn.trim() && await addResolved(dn.trim())) setDn(""); }}>
         <label class="field"><span>${sw("dnLabel")}</span><input value=${dn} autocomplete="off" spellcheck=${false} onInput=${(e) => setDn(e.target.value)} /></label>
@@ -243,6 +244,8 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
   }, [client, groups, tick, admitted]);
   const changed = () => setTick((n) => n + 1);
   const s1 = !!view && view.enabled === true, s2 = step2Done(policy, codes);
+  // S-296: done by a live join code alone (no saved row lets anyone connect): the reason replaces step 2's empty-list line.
+  const byCode = s2 && !(policy && policy.state === "enabled" && policyRows(policy).some(groupLetsJoin));
   const origin = webOrigin || (typeof location !== "undefined" ? location.origin : "");
   const mark = (done) => done ? html` <span class="tag ok">${sw("done")}</span>` : null;
   return html`<section class="card hub-company-join hub-join-card" data-entry="let-colleagues-join"><h3>${sw("title")}</h3>
@@ -253,8 +256,8 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
     <ol class="hub-steps hub-join-steps">
       <li class=${s1 ? "done" : "now"} data-step="1"><div class="hub-step-body"><span><b>${sw("step1")}${mark(s1)}</b></span>
         ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled} disabled=${busy || !!error} onChange=${(e) => onToggle?.(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}</div></li>
-      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${s2 && !(policy && policy.state === "enabled" && policyRows(policy).some(groupLetsJoin)) ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
-        ${groups ? html`<${JoinStep2} client=${client} features=${features} onSaved=${changed} />
+      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${byCode && !groups ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
+        ${groups ? html`<${JoinStep2} client=${client} features=${features} byCode=${byCode} onSaved=${changed} />
           <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=allowed-list"
             onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=allowed-list"); }}>${sw("groupsPage")}</a></div>`
           : listElsewhere === true ? null : html`<p class="note" role="status">${sw(listElsewhere === "pending" ? "reading" : directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor")}</p>`}</div></li>

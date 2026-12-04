@@ -16,9 +16,10 @@ import { RoomPicker } from "./hub-room-new.js";
 import { pasteText } from "./hub-people-paste.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 
+// S-296: the empty list's link lives with its consumer, so a tab that kept the release hub-admin-rooms-strings.js still has it.
 register("hubRoomCreation", {
-  en: { everyone: "Everyone who can chat with agents" },
-  "zh-TW": { everyone: "所有可以和 Agent 聊天的人" },
+  en: { everyone: "Everyone who can chat with agents", noneGap: " ", noneGo: "Create one from the chat page with “{0}”" },
+  "zh-TW": { everyone: "所有可以和 Agent 聊天的人", noneGap: "", noneGo: "到聊天頁按「{0}」開房間" },
 });
 linkRoomsU2Css();
 
@@ -93,7 +94,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
           <td><${Menu} cls="hub-admin-row-menu" fit=${true} topLayer=${true} label=${ha("rowMenu", room.name)} disabled=${busy} items=${[
             { key: "join", label: hroom("joinAsManager"), onSelect: () => { void act(() => client.joinRoomAsAdmin(room.id), () => setNote(ha("joined", room.name))); } },
             room.archived ? null : { key: "archive", label: hroom("archive"), danger: true, onSelect: () => { void archive(room); } },
-          ]} /></td></tr>`)}</tbody></table>` : html`<p class="note" data-rooms-none="1">${ha("none")}${ha("noneGap")}<a class="link" href="/ui/hub" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub"); }}>${ha("noneGo", hroom("newRoomTitle"))}</a></p>`}
+          ]} /></td></tr>`)}</tbody></table>` : html`<p class="note" data-rooms-none="1">${ha("none")}${t("hubRoomCreation.noneGap")}<a class="link" href="/ui/hub" onClick=${(e) => { e.preventDefault(); navigate("/ui/hub"); }}>${t("hubRoomCreation.noneGo", hroom("newRoomTitle"))}</a></p>`}
     </section>
   </section>`;
 }
