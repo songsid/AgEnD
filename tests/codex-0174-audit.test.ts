@@ -200,6 +200,37 @@ describe("Codex 0.174: a failed reconnect shows no status row (upstream chatwidg
     expect(matching(pane).map(p => [p.type, p.action])).toEqual([["network", "notify"]]);
   });
 
+  // #4807 review (P2): a narrow pane wraps the give-up item. Its first row alone is not the sentence.
+  const noRetry = failed[3][1];
+  const giveUp = "■ Automatic reconnect could not restore this session.";
+  const wrapped: Array<[string, string]> = [
+    ["after “restore”", noRetry.replace(giveUp, "■ Automatic reconnect could not restore\n  this session.")],
+    ["every two words", noRetry.replace(giveUp, "■ Automatic reconnect\n  could not\n  restore this\n  session.")],
+  ];
+  for (const [label, pane] of wrapped.slice()) wrapped.push([`${label}, ruled composer`, ruled(pane)]);
+  it.each(wrapped)("no retry, give-up item wrapped %s: disconnected, one notice, no delivery fallback", (_label, pane) => {
+    expect(pane).not.toBe(noRetry);
+    expect(pane).not.toContain(giveUp);
+    expect(codexAppServerDisconnected(pane)).toBe(true);
+    expect(backend.isStableUnknownLayoutIdlePane(pane)).toBe(false);
+    expect(backend.isDeliveryInputReadyPane(pane)).toBe(false);
+    expect(matching(pane).map(p => [p.type, p.message])).toEqual([["network", matching(noRetry)[0].message]]);
+  });
+  it("a wrapped item that is not the give-up sentence proves nothing", () => {
+    const other = noRetry.replace(giveUp, "■ Automatic reconnect could not\n  find the session file.");
+    expect(codexAppServerDisconnected(other)).toBe(false);
+    expect(matching(other)).toEqual([]);
+  });
+  // #4807 review (P3): up to 0.173 the give-up item is followed by the failed status row. At either indent the legacy
+  // notice owns it, and the 0.174 no-retry notice stays out: one notice. (No ruled form: codex up to 0.173 draws no
+  // rules, and 0.174 has no failed status row.)
+  it.each(["", "  "])("give-up item, then the legacy failed row indented %j above the composer: one notice", indent => {
+    const pane = noRetry.replace("\n\n› Ask Codex", `\n${indent}• Reconnect failed — check the endpoint, then relaunch (2m 24s)\n\n› Ask Codex`);
+    expect(pane).not.toBe(noRetry);
+    expect(codexAppServerDisconnected(pane)).toBe(true);
+    expect(matching(pane).map(p => p.message)).toEqual([expect.stringMatching(/could not reconnect — restart the instance/)]);
+  });
+
   it("the retry notice tells the user about Ctrl+R; the no-retry one says restart", () => {
     expect(matching(failed[0][1])[0].message).toMatch(/press Ctrl\+R in its pane to retry, or restart the instance/);
     expect(matching(failed[3][1])[0].message).toMatch(/could not reconnect — restart the instance/);

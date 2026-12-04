@@ -776,7 +776,11 @@ export function codexAppServerDisconnected(pane: string): boolean {
   // message. Codex may add the underlying error (`■ Automatic reconnect timed out while …`) after it.
   if (!below.some(row => CODEX_QUIT_ONLY_FOOTER.test(row))) return false;
   for (let i = status; i >= 0 && !/^[›>]/.test(rows[i]); i--) {
-    if (CODEX_RECONNECT_GAVE_UP_ITEM.test(rows[i])) return true;
+    if (!rows[i].startsWith("■")) continue;
+    // A narrow pane wraps the item onto indented rows: read the whole item, not its first row (#4807 review).
+    let item = rows[i];
+    for (let j = i + 1; j < rows.length && /^[ \t]+\S/.test(rows[j]); j++) item += ` ${rows[j]}`;
+    if (CODEX_RECONNECT_GAVE_UP_ITEM.test(item.replace(/\s+/gu, " "))) return true;
   }
   return false;
 }
@@ -1487,10 +1491,13 @@ export class CodexPaneDetectors {
       },
       {
         // M-4156: 0.174's failure Codex cannot retry: the give-up item with no user row between it and the LAST
-        // composer (Codex may add the underlying error after it), then only the bare `^c quit` footer at the end. No `•`
-        // row in between: up to 0.173 the same item is followed by the `• Reconnect failed …` row the pattern above owns.
+        // composer (Codex may add the underlying error after it), then only the bare `^c quit` footer at the end. A
+        // narrow pane wraps the item onto indented rows, so any word gap may be a line break. Up to 0.173 the same item
+        // is followed by the `• Reconnect failed …` row the pattern above owns, at whatever indent that one accepts:
+        // that row ends this one, so the pane raises one notice (#4807 review).
         pattern: new RegExp(
-          String.raw`^■[ \t]+Automatic reconnect could not restore this session\.(?:(?!\n[›>•])[\s\S])*`
+          String.raw`^■[ \t]+` + "Automatic reconnect could not restore this session.".split(" ").map(word => word.replace(".", String.raw`\.`)).join(String.raw`(?:[ \t]+|[ \t]*\n[ \t]+)`)
+          + String.raw`(?:(?!\n(?:[›>]|[ \t]*•[ \t]+Reconnect failed[ \t]+—[ \t]+check the endpoint, then relaunch\b))[\s\S])*`
           + String.raw`\n[›>][^\n]*(?:\n(?![•■⚠›>])[^\n]*)*?\n[ \t]*${CODEX_CTRL}c quit(?:[ \t]{2,}\S[^\n]*)?[ \t]*$(?![\s\S]*\S)`,
           "mu",
         ),
