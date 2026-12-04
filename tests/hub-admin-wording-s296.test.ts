@@ -35,7 +35,8 @@ describe("the new words, en and zh-TW", () => {
     ["hub-roles-strings.js", ["最多 8 台 Fleet", "Can't see or change the allowed list.", "看不到也不能改允許清單。", '"ask_agents": "和 Agent 聊天"']],
     ["hub-people-choices.js", ['addPeopleTeams: "新增人員或團隊：輸入名稱搜尋"']],
     ["hub-company-join-strings.js", ['adminTitle: "Organization sign-in connections"']],
-    ["hub-people-index.js", ["a list of the people who can connect a Fleet", "可以連接 Fleet 的人員名單"]],
+    ["hub-people-index.js", ["a snapshot of eligible people and of people already active on the Hub", "departments and directory IDs", "the search list would hold more than {0} people",
+      "收錄符合資格的人員，以及已在 Hub 活動的人員", "部門和目錄 ID", "搜尋名單會超過 {0} 人"]],
   ];
   // Prism #4819 P2 (SKEW): a key this batch adds lives with the module that reads it, never in a shared *-strings.js a tab
   // may keep from the release (only values change there).
@@ -54,7 +55,7 @@ describe("the new words, en and zh-TW", () => {
 });
 
 // Retired: each is either wrong now (it named the other population or a place that moved) or a second word for one thing.
-const RETIRED = ["Let members join", "Who can join", "Tell members how to join", "All group permissions", "One organization group", "Organization group", "Organization sign-in joining", "加入人員", "加入 AD 群組", "最多 8 個 Fleet", "people who can join", "可以加入的人員名單",
+const RETIRED = ["Let members join", "Who can join", "Tell members how to join", "All group permissions", "One organization group", "Organization group", "Organization sign-in joining", "加入人員", "加入 AD 群組", "最多 8 個 Fleet", "people who can join", "可以加入的人員名單", "people who can connect a Fleet", "可以連接 Fleet 的人員名單", "可以加入的人超過",
   "Everyone who can chat on this Hub", "Everyone who can use this Hub", "No one else is on this list yet.", "Nobody has joined yet",
   "people who have joined", "pairing code to invite members", "Everyone can start a one-to-one chat.",
   "starting rooms", "Not the allowed list", "People allowed by Group permissions",
