@@ -1,0 +1,191 @@
+{
+  "source": "e90c57883acb6c8fd38bb5e78753e66fbfa85ed2",
+  "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
+  "checks": [
+    {
+      "name": "both TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en-roles-on Permissions tab active",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en-roles-on headed Allowed list",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en-roles-on no crumb",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW-roles-on Permissions tab active",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW-roles-on headed Allowed list",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW-roles-on no crumb",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en-roles-on Permissions tab active",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en-roles-on headed Allowed list",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en-roles-on no crumb",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW-roles-on Permissions tab active",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW-roles-on headed Allowed list",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW-roles-on no crumb",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "desk-light-en-roles-on-permissions.png",
+      "sha256": "573ded6479a2a2148a907bd25ed8701395cb21ce2234ba8009984be6bdb84823",
+      "height": 908
+    },
+    {
+      "path": "desk-light-zh-TW-roles-on-permissions.png",
+      "sha256": "b5fcda098f39c7a66f7fd3720835c5476f73d45198f5a618fd26e30916d45af9",
+      "height": 908
+    },
+    {
+      "path": "phone-dark-en-roles-on-permissions.png",
+      "sha256": "916760be64fb81fa061437c00ce5cc6f0ac0c43031b2f7604ed7505b7f6dbcee",
+      "height": 852
+    },
+    {
+      "path": "phone-dark-zh-TW-roles-on-permissions.png",
+      "sha256": "08873f4248f54051b546122773452abd85a46163daf7a7e82d8074fe8f28176d",
+      "height": 852
+    }
+  ],
+  "notes": [
+    {
+      "rolesOffSkipped": "Roles-off frames are not captured: this build has no real roles-off state for a healthy Hub. The shipped HTTP entry always sets roleSettingsV1 (src/hub/runtime.ts), and rolesMounted is false only when the group-policy binding is repair-required (src/hub/compose/server.ts, src/hub/group-policy/store.ts), a damaged state, not roles off. The roles-off heading is covered by the mounted test in tests/hub-admin-six-tabs-s297.test.ts. No response was edited."
+    },
+    {
+      "tag": "desk-light-en-roles-on",
+      "active": "Permissions",
+      "heading": "Allowed list",
+      "crumb": false,
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW-roles-on",
+      "active": "權限",
+      "heading": "允許清單",
+      "crumb": false,
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en-roles-on",
+      "active": "Permissions",
+      "heading": "Allowed list",
+      "crumb": false,
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW-roles-on",
+      "active": "權限",
+      "heading": "允許清單",
+      "crumb": false,
+      "title": "管理 · AgEnD"
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "calls": {
+    "desk-light-en-roles-on": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ],
+    "desk-light-zh-TW-roles-on": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ],
+    "phone-dark-en-roles-on": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ],
+    "phone-dark-zh-TW-roles-on": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ]
+  },
+  "browser": "156.0.8078.4",
+  "status": "PASS"
+}
