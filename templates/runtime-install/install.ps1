@@ -87,7 +87,7 @@
                 $primary = Get-PersonalInstallPath (Join-Path $LocalAppData 'agend-personal-runtime') $LocalAppData $UserProfile
                 $missing = -not (Test-Path -LiteralPath $primary)
                 try {
-                    Initialize-PersonalInstall $primary
+                    $null = Initialize-PersonalInstall $primary
                     return @{ root = $primary; created = $missing }
                 } catch {
                     if (-not $alternate) { throw }
@@ -97,7 +97,7 @@
             }
         }
         $missing = -not (Test-Path -LiteralPath $candidate)
-        try { Initialize-PersonalInstall $candidate }
+        try { $null = Initialize-PersonalInstall $candidate }
         catch {
             if ($primaryRefusal -and -not $_.Exception.Data['AgEnDAclPrincipal']) { throw $primaryRefusal }
             throw

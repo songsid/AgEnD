@@ -184,7 +184,7 @@ try {
  $fixtureHome = Join-Path $work 'test-user'
  $fixtureLocal = Join-Path $fixtureHome 'AppData\Local'
  $fixtureDefault = Join-Path $fixtureLocal 'agend-personal-runtime'
- $fixtureAlternate = Join-Path $work 'AgEnD-Runtime-synthetic-user'
+ $fixtureAlternate = [IO.Path]::GetFullPath((Join-Path $work 'AgEnD-Runtime-synthetic-user'))
  [IO.Directory]::CreateDirectory($fixtureDefault) | Out-Null
  [IO.File]::WriteAllText((Join-Path $fixtureDefault 'old-state.txt'),'old fixture')
  $localSafe = Sddl $fixtureLocal
@@ -193,7 +193,7 @@ try {
  $defaultBefore = Sddl $fixtureDefault
  Refused $fixtureDefault
  $first = Select-PersonalInstall '' $fixtureLocal $fixtureHome $fixtureAlternate
- Write-Host ('Path selection fixture: alternate=' + ($first.root -ieq $fixtureAlternate) + ', created=' + $first.created)
+ Write-Host ('Path selection fixture: returned=' + ($first | ConvertTo-Json -Compress) + ', expected=' + $fixtureAlternate)
  Assert ($first.root -ieq $fixtureAlternate -and $first.created) 'A refused default did not fall back outside the profile'
  Assert ((Get-Item -LiteralPath $fixtureAlternate).GetAccessControl().AreAccessRulesProtected) 'Fallback install inherited parent ACLs'
  Assert ((Sddl $fixtureLocal) -ceq $localBefore -and (Sddl $fixtureDefault) -ceq $defaultBefore) 'Fallback edited a refused ACL'
