@@ -10,7 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-const ROOT = process.cwd(), read = (p: string) => readFileSync(join(ROOT, p), "utf8");
+const BASE = process.cwd(), read = (p: string) => readFileSync(join(BASE, p), "utf8");
 let ui: any, words: any; const pages: AppPage[] = [];
 beforeAll(async () => { const p = page(); ui = await import("/ui/js/hub-teams.js"); words = await import("/assets/app-i18n.js"); p.restore(); });
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } vi.restoreAllMocks(); });
@@ -23,7 +23,7 @@ async function teams(lang: string) {
     onSignedOut: () => () => {} };
   await p.mount(h(ui.HubTeamsPage, { client: c, mode: "admin", person: "corp/lead" })); await settle(10);
   fire(p.document.querySelector('link[data-hub-teams-css="1"]')!, "load"); await settle(10);
-  return [...p.root.querySelectorAll(".hub-team-detail")].map((e: any) => (e.textContent || "").replace(/\s+/g, " ").trim());
+  return [...p.document.querySelectorAll(".hub-team-detail")].map((e: any) => (e.textContent || "").replace(/\s+/g, " ").trim());
 }
 
 describe("one member, one room", () => {
