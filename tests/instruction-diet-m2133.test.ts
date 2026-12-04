@@ -75,7 +75,7 @@ describe("M-3526: shorter words, the same schemas", () => {
     // 80.9 KB before; M-3693 adds 0.8 KB (contact_state and a propose_contact_change description General can use — Lumen's admin audit);
     // the task comment threads add 0.2 KB (the task tool's edit_comment action and its reply_to / comment_id fields);
     // M-3943 adds 0.1 KB (list_instances' credential_profile filter and its "default" hint).
-    // M-3694 S-265 (propose_update) fits under it: 67,209 bytes measured at the 2.3.5 merge-sync.
+    // M-3694 S-265 (propose_update) fits under it: 67,287 bytes measured after #4555 and #4559 merged.
     expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(67_300);
   });
   it("the task tool tells an agent how to point at a card (#M-3, not a URL) in one sentence — what it costs: tests/task-card-ref-hint.test.ts", () => {
