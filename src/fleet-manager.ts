@@ -3641,7 +3641,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return true;
   }
 
-  private hubPairingNotices: (() => import("./hub/types.js").HubPairingNotice[]) | null = null;
+  private hubPairingNotices: import("./hub/member/pairing-notices.js").HubPairingNoticeController | null = null;
   hubMemberPairing(): ReturnType<typeof import("./hub/member/pairing-api.js").createHubMemberPairingApi> | null { return this.hubMemberPairingApi; }
   /** Explicit owner Settings read only. A paused binding is not permission to mount or connect a member. */
   async hubMemberPairingView(): Promise<import("./hub-pairing-summary.js").HubPairingView> {
@@ -4124,7 +4124,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.hubMemberBinding = currentBinding;
     this.attachHubMemberPairing(createHubMemberPairingApi({
       home: this.dataDir,
-      notices: () => this.hubPairingNotices?.() ?? [],
+      notices: () => this.hubPairingNotices,
       enabled: () => (this.rawFleetConfig as { hub_member?: { enabled?: unknown } })?.hub_member?.enabled === true,
       link: digest => (digest === this.hubMemberLinkBinding && this.hubMemberLink === "online" ? "online" : "offline"),
       hold: digest => digest === this.hubMemberLinkBinding

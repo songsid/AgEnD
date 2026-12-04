@@ -223,7 +223,8 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
     ${!embedded ? html`<h3>${hw("title")}</h3><p class="note">${hw("lead")}</p>` : null}
     ${client.stub ? html`<p class="note hub-preview" role="note">${hw("preview")}</p>` : null}
     ${body}
-    ${p?.state === "paired" && client.pairingNotices?.().length ? html`<${PairingNotices} memberNotices=${client.pairingNotices()} memberOrigin=${safeWebOrigin(p)} />` : null}
+    ${p?.state === "paired" && client.pairingNotices?.().length ? html`<${PairingNotices} key=${p.binding} memberNotices=${client.pairingNotices()} memberOrigin=${safeWebOrigin(p)}
+      reviewMember=${client.noticeReviewAvailable?.() ? id => client.reviewPairingNotice(id, p) : null} />` : null}
     ${msg && waitingForPairing(msg, p) ? html`<p class=${msg.error ? "err" : "note"} role=${msg.error ? "alert" : "status"}>${msg.text}</p>` : null}
     ${p && p.state === "paired" ? html`<${HubExposures} key=${`${p.binding}|${p.hub.hubId}|${p.hub.fingerprint?.digest}|${safeWebOrigin(p)}`} client=${client} pairing=${p} />` : null}
     ${/* M-3145 (versions spec §4.1): under Shared agents, the owner's switch for updates started by this Hub's administrator. */ ""}
