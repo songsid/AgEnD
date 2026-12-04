@@ -86,20 +86,20 @@ try {
   $fixtureAcl.SetSecurityDescriptorSddlForm(('O:' + $user.Value + 'D:P(A;;FA;;;' + $user.Value + ')(A;;FA;;;SY)' + $fixture.ace))
   ([IO.DirectoryInfo]::new($rootFixture)).SetAccessControl($fixtureAcl)
   $before = Sddl $rootFixture
-  $profile = Join-Path $rootFixture 'profile'
+  $fixtureProfile = Join-Path $rootFixture 'profile'
   if ($fixture.mask -eq 0) {
-   & $script -Directory $profile -RuntimeProfile
-   Assert (Test-Path -LiteralPath $profile -PathType Container) "Fixture $($fixture.name) did not admit the profile"
+   & $script -Directory $fixtureProfile -RuntimeProfile
+   Assert (Test-Path -LiteralPath $fixtureProfile -PathType Container) "Fixture $($fixture.name) did not admit the profile"
   } else {
-   # RUNNER_TEMP and the script paths are scratch. Test the actual subprocess protocol the CLI parses.
+   # Test the actual subprocess protocol the CLI parses.
    $result = & {
     $ErrorActionPreference = 'Continue'
-    $output = & powershell.exe -NoProfile -NonInteractive -File $script -Directory $profile -RuntimeProfile 2>$null
+    $output = & powershell.exe -NoProfile -NonInteractive -File $script -Directory $fixtureProfile -RuntimeProfile 2>$null
     @{output=$output; exitCode=$LASTEXITCODE}
    }
    Assert ($result.exitCode -eq 1) "Fixture $($fixture.name) unexpectedly passed"
    Assert (($result.output -join "`n") -ceq "AGEND_RUNTIME_ANCESTOR_ACL 1 $($fixture.mask)") "Fixture $($fixture.name) reported the wrong ancestor or rights"
-   Assert (-not (Test-Path -LiteralPath $profile)) "Fixture $($fixture.name) created a profile before refusal"
+   Assert (-not (Test-Path -LiteralPath $fixtureProfile)) "Fixture $($fixture.name) created a profile before refusal"
   }
   Assert ((Sddl $rootFixture) -ceq $before) "Fixture $($fixture.name) changed an ancestor ACL"
   $cases++
