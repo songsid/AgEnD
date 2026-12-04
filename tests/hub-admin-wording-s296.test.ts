@@ -28,12 +28,13 @@ describe("the new words, en and zh-TW", () => {
     ["hub-room-strings.js", ['newChat: "＋ 新聊天"', 'noChats: "還沒有聊天"', 'chat: "聊天", room: "房間"', 'addPeopleOrTeams: "新增人員或團隊"',
       'everyoneDirect: "Everyone who can chat with agents can start a one-to-one chat."', 'everyoneDirect: "所有可以和 Agent 聊天的人，都能開始一對一聊天。"', "on the computer that runs the Hub", "執行 Hub 的那台電腦"]],
     ["hub-session-limits.js", ['title: "How long a sign-in lasts"', 'title: "登入多久有效"']],
-    ["hub-teams-strings.js", ['adminOnly: "Hub administrators only"', 'adminOnly: "只有 Hub 管理員"', 'usedRooms: "creating rooms"', 'creators: "可以開房間"']],
+    ["hub-teams-strings.js", ['adminOnly: "Hub administrators only"', 'adminOnly: "只有 Hub 管理員"', 'usedRooms: "creating rooms"', 'creators: "可以開房間"', 'addPerson: "新增人員"', 'addGroup: "新增 AD 群組"']],
     ["hub-enrolment-code-strings.js", ['group: "One AD group"', 'group: "一個 AD 群組"', 'groupLabel: "AD 群組"', 'used: "已連接']],
     ["hub-company-join-strings.js", ["People allowed by the allowed list or a role, or holding a join code or invitation", "允許清單或角色允許的人，以及拿到加入碼或邀請的人"]],
     ["hub-group-strings.js", ["只要符合清單上任一個 AD 群組、團隊或人員就允許；被排除的人一律不允許。", "create a join code to invite members", "建立加入碼邀請成員", 'capAsk: "和 Agent 聊天"']],
-    ["hub-roles-strings.js", ["Can't see or change the allowed list.", "看不到也不能改允許清單。", '"ask_agents": "和 Agent 聊天"']],
+    ["hub-roles-strings.js", ["最多 8 台 Fleet", "Can't see or change the allowed list.", "看不到也不能改允許清單。", '"ask_agents": "和 Agent 聊天"']],
     ["hub-people-choices.js", ['addPeopleTeams: "新增人員或團隊：輸入名稱搜尋"']],
+    ["hub-company-join-strings.js", ['adminTitle: "Organization sign-in connections"']],
   ];
   // Prism #4819 P2 (SKEW): a key this batch adds lives with the module that reads it, never in a shared *-strings.js a tab
   // may keep from the release (only values change there).
@@ -52,7 +53,7 @@ describe("the new words, en and zh-TW", () => {
 });
 
 // Retired: each is either wrong now (it named the other population or a place that moved) or a second word for one thing.
-const RETIRED = ["Let members join", "Who can join", "Tell members how to join", "All group permissions", "One organization group", "Organization group",
+const RETIRED = ["Let members join", "Who can join", "Tell members how to join", "All group permissions", "One organization group", "Organization group", "Organization sign-in joining", "加入人員", "加入 AD 群組", "最多 8 個 Fleet",
   "Everyone who can chat on this Hub", "Everyone who can use this Hub", "No one else is on this list yet.", "Nobody has joined yet",
   "people who have joined", "pairing code to invite members", "Everyone can start a one-to-one chat.",
   "starting rooms", "Not the allowed list", "People allowed by Group permissions",

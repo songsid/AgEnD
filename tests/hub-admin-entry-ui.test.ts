@@ -84,7 +84,7 @@ describe("Administration leads with existing group and individual connection con
  });
  it("a non-admin gets no controls or company lookup",async()=>{const f=await fixture({admin:false});expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();expect(f.calls).toEqual([]);});
  it("old panels using the default component retain its existing company card",async()=>{
-  const f=await fixture();await f.p.unmount();await f.p.mount(h(company.CompanyJoinAdminCard));await settle(20);expect(f.p.root.textContent).toContain("Organization sign-in joining");expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();
+  const f=await fixture();await f.p.unmount();await f.p.mount(h(company.CompanyJoinAdminCard));await settle(20);expect(f.p.root.textContent).toContain("Organization sign-in connections");expect(f.p.root.querySelector(".hub-admin-access")).toBeNull();
  });
 });
 
