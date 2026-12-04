@@ -155,3 +155,23 @@ it("real Hub: an administrator's check on themselves that finds them disabled is
   expect(rig.audits.filter((a) => a.action === "person.directory-checked").map((a) => a.reasonCode)).toEqual([`not-eligible:${rig.admin.realm}/${rig.admin.objectId}`]);
   expect((await rig.call(admin, "GET", "/hub/v1/admin/overview")).status).toBe(401);
 });
+
+// Prism (#4802): the administrator's authority is checked after the directory answers and before anything is written.
+// Signed out while the directory read is pending: nothing is recorded, nobody else is signed out, nothing is audited.
+it("real Hub: an administrator signed out while the directory answers writes nothing", async () => {
+  rig = await s3bRig();
+  const danaKey = rig.addPerson("dana.lee", "Dana Lee"), dana = await rig.signIn("dana.lee"), admin = await rig.signIn("admin");
+  const danaId = `${danaKey.realm}/${danaKey.objectId}`, adminId = `${rig.admin.realm}/${rig.admin.objectId}`;
+  rig.setEligible("dana.lee", false);
+  let release!: () => void; const held = new Promise<void>((y) => { release = y; }); let entered!: () => void; const started = new Promise<void>((y) => { entered = y; });
+  const real = rig.directory.checkEligibility.bind(rig.directory);
+  vi.spyOn(rig.directory, "checkEligibility").mockImplementation(async (key) => { if (key.objectId === danaKey.objectId) { entered(); await held; } return real(key); });
+  const checking = rig.call(admin, "POST", "/hub/v1/admin/people/check", { person: danaId });
+  await started;
+  rig.db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=?").run(adminId);           // the administrator is signed out meanwhile
+  release();
+  expect((await checking).status).not.toBe(200);
+  expect(rig.db.prepare("SELECT status FROM hub_people WHERE person=?").get(danaId)).toEqual({ status: "active" });
+  expect((await rig.call(dana, "GET", "/hub/v1/rooms?v=2")).status).toBe(200);
+  expect(rig.audits.filter((a) => a.action === "person.directory-checked")).toEqual([]);
+});

@@ -334,14 +334,14 @@ export class HubCore {
    * changes nothing (the last answer stands; nobody is signed out) — it reads as not eligible to this caller only, or
    * throws "unavailable" when asked to. Bounded by the directory admission (over it: "backpressure").
    */
-  async readEligibility(person: PersonKey, unavailableThrows = false, audit: string | false = "directory-answer"): Promise<{ login: string; displayName?: string } | null> {
+  async readEligibility(person: PersonKey, unavailableThrows = false, audit: string | false = "directory-answer", hooks?: HubEligibilityWriteHooks): Promise<{ login: string; displayName?: string } | null> {
     const selected = Object.freeze(validated(personSchema, person)), id = personKeyString(selected);
     try { return await this.directoryReads.withDirectoryRead(selected, async () => {
       const r = await this.deps.directory.checkEligibility(selected);
       const ok = r.eligible && personKeyString(r.person.key) === id, unavailable = !r.eligible && r.reason === "unavailable";
       this.check();
       if (!unavailable) this.recordEligibility(id, ok ? "active" : r.eligible ? "unknown" : "disabled", audit,
-        ok && r.eligible && typeof r.person.login === "string" && r.person.login ? r.person.login : undefined);
+        ok && r.eligible && typeof r.person.login === "string" && r.person.login ? r.person.login : undefined, false, hooks);
       if (unavailableThrows && unavailable) throw new HubProtocolError("unavailable");
       return ok && r.eligible ? { login: r.person.login, ...(r.person.displayName ? { displayName: r.person.displayName } : {}) } : null;
     }); } catch (error) {
@@ -371,8 +371,15 @@ export class HubCore {
    * is audited as `person.eligibility-changed` (the audit log is admin-only), unless `audit` is false (the admin check
    * audits itself). A person with no row is not created here: sign-in does that.
    */
-  private recordEligibility(id: string, to: "active" | "disabled" | "unknown", audit: string | false, login?: string, keepDisabled = false): void {
+  private recordEligibility(id: string, to: "active" | "disabled" | "unknown", audit: string | false, login?: string, keepDisabled = false, hooks?: HubEligibilityWriteHooks): void {
     this.atomic((db, tx) => {
+      hooks?.before();
+      this.writeEligibility(db, tx, id, to, audit, login, keepDisabled);
+      hooks?.after(db, tx, to);
+    });
+  }
+  private writeEligibility(db: Database.Database, tx: HubTx, id: string, to: "active" | "disabled" | "unknown", audit: string | false, login: string | undefined, keepDisabled: boolean): void {
+    {
       const before = db.prepare("SELECT status FROM hub_people WHERE person=?").get(id) as { status: string } | undefined;
       if (!before || (keepDisabled && before.status === "disabled")) return;
       db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);
@@ -381,8 +388,18 @@ export class HubCore {
       if (audit !== false && before.status !== to && (before.status === "active" || before.status === "disabled") && to !== "unknown")
         this.audit(tx, { requestId: audit, actor: { kind: "local-host" }, action: "person.eligibility-changed", result: "completed",
           reasonCode: `${before.status}-to-${to}:${id}` });
-    });
+    }
   }
+}
+
+/**
+ * Prism (#4802): a caller's own steps in the transaction that writes a directory answer. `before` runs after the directory
+ * has answered and before anything is written (a caller's authority check: throwing writes nothing); `after` runs once
+ * it is written, in the same transaction (the caller's audit), so the answer, any session ending and the audit commit together.
+ */
+export interface HubEligibilityWriteHooks {
+  before(): void;
+  after(db: Database.Database, tx: HubTx, to: "active" | "disabled" | "unknown"): void;
 }
 
 /** How long a person's directory answer is kept before the background refresh reads it again (the user: 12 hours). */
