@@ -288,7 +288,7 @@
   }
 }
 /* Manage → All rooms on a phone: each room is a block (its name and ⋯ on the first line, then two labelled facts a line), not
-   a sideways table whose sticky ⋯ covered 房間管理. */
+   a sideways table whose sticky ⋯ covered 房間管理員. */
 .hub-admin-col .hub-admin-rooms-table :is(th, td):is(:nth-child(2), :nth-child(3)) { padding-inline-end: var(--s-4); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .hub-admin-col .hub-admin-all-rooms { overflow: visible; }

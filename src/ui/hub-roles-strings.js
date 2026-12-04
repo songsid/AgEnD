@@ -413,7 +413,7 @@ register("hubRole",{
   "description_ask_agents": "向可以問的 Agent 提問。",
   "description_publish_agents": "分享自己的 Agent，並決定誰可以問。",
   "description_pair_fleet": "連接自己的 Fleet，數量不超過上限。",
-  "description_rooms.create": "開群組房間。移除此權限不會變更既有房間或房間管理。",
+  "description_rooms.create": "開群組房間。移除此權限不會變更既有房間或房間管理員。",
   "description_team.view": "查看團隊有哪些人，以及誰已經加入。",
   "description_team.usage": "查看團隊的提問次數，看不到提問內容。",
   "description_fleets.manage": "查看所有已連接的 Fleet，並可中斷連接。",

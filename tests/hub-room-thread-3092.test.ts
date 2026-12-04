@@ -203,7 +203,7 @@ describe("the thread's mapping (pure)", () => {
     expect(composer.mentionAt("mail@proj", 9)).toBeNull();
     i18n.setLang("zh-TW", { store: false });
     expect(composer.allBar(weekly)).toBe("12 個 Agent 中 7 個在線上，5 個上線後回答");
-    expect(composer.refusalText({ ok: false, code: "all-mention-off" })).toBe("這個房間只有房間管理可以 @所有 Agent。");
+    expect(composer.refusalText({ ok: false, code: "all-mention-off" })).toBe("這個房間只有房間管理員可以 @所有 Agent。");
   });
   it("a stopped agent reads grey in the @ menu, not yellow", async () => {
     const detail: any = {

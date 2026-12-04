@@ -211,7 +211,7 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 
 ## Profile 資料夾的 Windows 權限
 
-Runtime 在讀取 profile 狀態前會檢查 Windows ACL，`--profile`／`AGEND_RUNTIME_HOME` 指定的自訂路徑也一樣。新目錄在建立時就只允許目前 Windows 使用者與 SYSTEM 存取。現有目錄不會被自動更改權限：擁有者及檔案、子目錄的存取權都只可屬於目前使用者、SYSTEM 或本機 Administrators。提高權限的 Windows 程序可能以 Administrators 作為新檔案的預設擁有者；它沿用同一組受信任身分，不會因此允許其他一般使用者或服務帳號。遇到 reparse point、共用子檔案、無法讀取的 ACL，或其他一般帳號可替換的父目錄，就會在讀取狀態前拒絕。父目錄的 ACL 與無關檔案都不會被改寫。
+Runtime 在讀取 profile 狀態前會檢查 Windows ACL，`--profile`／`AGEND_RUNTIME_HOME` 指定的自訂路徑也一樣。新目錄在建立時就只允許目前 Windows 使用者與 SYSTEM 存取。現有目錄不會被自動更改權限：擁有者及檔案、子目錄的存取權都只可屬於目前使用者、SYSTEM 或本機 Administrators。提高權限的 Windows 程序可能以 Administrators 作為新檔案的預設擁有者；它沿用同一組受信任身分，不會因此允許其他一般使用者或服務帳號。遇到 reparse point、共用子檔案、無法讀取的 ACL，或其他一般帳號可替換的父目錄，就會在讀取狀態前拒絕。父目錄的 ACL 與無關檔案都不會被改寫。如果是已確認的本機 NTFS 磁碟區，而且設定檔路徑在根目錄下已有權限受限的目錄，磁碟區根目錄可以保留「修改」權限。Runtime 仍會檢查路徑上的每一個目錄，包括子目錄是否繼承了「修改」權限。
 
 如果錯誤訊息指出某個上層目錄的 Windows ACL，訊息會列出該目錄和觸發檢查的權限。請 IT 檢查該目錄的權限與沿路繼承的設定。如果必須保留這些權限，請在上層目錄已限制權限的磁碟區選擇專用目錄，再用 `--profile` 指定。Windows 分別檢查建立子項目、刪除現有目錄與重新導向目錄所需的權限。[檔案與目錄權限](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants) · [重新解析點所需權限](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/4aeefef8-92c3-4abc-af7a-a610caf8a165)
 

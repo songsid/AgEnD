@@ -86,7 +86,9 @@ import { readHubMemberTls, readHubIdentity } from "../tls.js";
 import type { HubMemberFrame, HubMode, HubPerson, HubServerFrame, HubServerTransport, HubUnitOfWork, PersonKey } from "../types.js";
 import { HubFileVersionFloor } from "../version-floor.js";
 import { takeHubServingOwnerLease } from "../owner-lease.js";
-import { hubMigrationsWithOwner } from "../owner-protocol.js";
+import { hubMigrationsWithOwner, markHubOwnerProtocol, supportsNativeHubOwnership } from "../owner-protocol.js";
+import { createRoomStreamAuthority, installRoomStreamTriggers, sqliteRoomStreamVersion, type RoomStreamAuthority } from "../http/stream-authority.js";
+import { readCurrent as readUpdateAttempt } from "../../update-journal.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
@@ -116,6 +118,7 @@ export { SERVER_SET } from "./storage.js";
 
 /** What S3b's createHubHttp receives (agreed in cid-hub-s3b-deps). */
 export interface HubHttpDeps {
+  roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
   emailKey?: Buffer;
   roleAdmin?:import("../roles/admin-types.js").RoleAdminControl;
   teams?: import("../http/deps.js").HubHttpDeps["teams"];
@@ -630,8 +633,32 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const mode: HubMode = { serverEnabled: live, memberEnabled: () => false, epoch: () => generation };
       const roomAssistant = options.roomAssistant?.();
       if (roomAssistant) teardown.add("the room assistant", () => roomAssistant.close());
+      // Install at most once per mount, after migrations and after an in-flight package update has settled.
+      // The durable protocol keeps pre-lease readers away from this authority database.
+      let streamAuthority: RoomStreamAuthority | null | undefined;
+      const roomStreamAuthority = () => {
+        if (streamAuthority !== undefined) return streamAuthority ?? undefined;
+        if (!ownerLease || !supportsNativeHubOwnership(ownerLease)) {
+          streamAuthority = null;
+          return;
+        }
+        if (db.inTransaction || readUpdateAttempt(options.home).state !== "none") return;
+        streamAuthority = null;
+        try {
+          const candidate = createRoomStreamAuthority({
+            dataVersion: sqliteRoomStreamVersion(db), now, held: ownerLease.held,
+            retired: reason => { if (reason !== "mount") options.log("warn", "Hub room stream authority retired", { reason }); },
+          });
+          if (!installRoomStreamTriggers(db, candidate)) return;
+          markHubOwnerProtocol(db, ownerLease);
+          streamAuthority = candidate;
+          teardown.add("room stream authority", candidate.close);
+        } catch { options.log("warn", "Hub room stream authority could not be mounted"); }
+        return streamAuthority ?? undefined;
+      };
       const http = httpEntry.createHubHttp({
         emailKey: contentKey,
+        roomStreamAuthority,
         // M-3533 R1: rooms' offices (the room page draws them; room-office-v1).
         roomOffice: true,
         ...(personalHost?{personalAgents:(core:import("../http/core.js").HubCore)=>{
