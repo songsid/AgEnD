@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -22,6 +22,32 @@ afterEach(() => {
 });
 
 describe("create_instance backend_options", () => {
+  it.each(["claude-code", "codex"] as const)("preserves the explicit shared %s choice across fleet.yaml reload", async backend => {
+    const dataDir = makeTempDir("agend-create-shared-login-");
+    const projectDir = makeTempDir("agend-create-shared-login-project-");
+    const configPath = join(dataDir, "fleet.yaml");
+    writeFileSync(configPath, yaml.dump({
+      channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: -100, access: { mode: "locked", allowed_users: [1] } },
+      defaults: { backend_options: { [backend]: { credential_profile: "fleet-account" } } },
+      instances: {},
+    }));
+    const fm = new FleetManager(dataDir);
+    fm.loadConfig(configPath);
+    vi.spyOn(fm, "createForumTopic").mockResolvedValue("901");
+    vi.spyOn(fm.lifecycle, "start").mockResolvedValue(undefined);
+    vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
+    const respond = vi.fn();
+    await fm.lifecycle.handleCreate(CreateInstanceArgs.parse({
+      directory: projectDir, topic_name: "shared-worker", backend,
+      backend_options: { [backend]: { credential_profile: "default" } },
+    }), respond);
+    expect(respond.mock.calls[0]?.[0]).toMatchObject({ success: true, name: "shared-worker-t901" });
+    expect(readFileSync(configPath, "utf8")).toContain("credential_profile: default");
+    fm.loadConfig(configPath);
+    expect(fm.credentialProfileOf("shared-worker-t901", backend)).toBeNull();
+    expect(existsSync(join(dataDir, "credential-profiles"))).toBe(false);
+  });
+
   it("persists a Codex custom provider and passes it to the launch command", async () => {
     const dataDir = makeTempDir("agend-create-backend-options-");
     const projectDir = makeTempDir("agend-create-backend-options-project-");

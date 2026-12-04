@@ -1,3 +1,4 @@
+import { takeHubOwnerLease, type HubOwnerLease } from "../owner-lease.js";
 /**
  * HubInitializer (S-48 / S5a; hub.md §5). Validates a plan, binds the local owner's confirmation to that exact plan,
  * then commits in durable stages under an operation receipt:
@@ -354,6 +355,7 @@ export function createHubInitializer(deps: HubInitializerDeps): HubInitializer {
       pending.delete(localOwnerConfirmation); // single use, whatever happens next
       if (!held) throw new HubInitError("this confirmation is unknown or was already used; confirm the plan again");
       committing = true;
+      let lease: HubOwnerLease | undefined;
       try {
       const owner = ownerOf(ownerInput);
       const guard = () => {
@@ -371,6 +373,8 @@ export function createHubInitializer(deps: HubInitializerDeps): HubInitializer {
       const planDigest = digestOf(plan, digestExtra);
       if (planDigest !== held.planDigest) throw new HubInitError("the plan or its certificate files changed after confirmation; confirm again");
 
+      guard();
+      lease = takeHubOwnerLease(deps.home);
       guard();
       ensurePrivateDir(paths.hub, uid);
       let receipt = readReceipt();
@@ -459,7 +463,11 @@ export function createHubInitializer(deps: HubInitializerDeps): HubInitializer {
         mark("enabled");
       }
       return { hubId: identity.hubId, spkiSha256: identity.spkiSha256, issuerKeyId: identity.issuerKeyId, configPath: paths.fleetYaml };
-      } finally { committing = false; held.secrets.bindPassword = ""; }
+      } finally {
+        committing = false;
+        held.secrets.bindPassword = "";
+        lease?.release();
+      }
     },
   };
 }

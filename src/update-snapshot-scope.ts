@@ -12,6 +12,8 @@
  *   logs are meaningless after a restore and don't count.
  */
 
+import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
+
 /** Why a path is left out of the snapshot. */
 export type ExcludeKind =
   | "journal"      // the transaction's own state
@@ -48,6 +50,7 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: ".update.lock, .service.lock (+ reclaim markers)", kind: "runtime", match: rel => /^\.(update|service)\.lock(\.reclaim)?$/.test(rel) },
   { rule: "tunnel.lease, web.token, view.token", kind: "runtime", match: exactly("tunnel.lease", "web.token", "view.token") },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
+  { rule: ".hub-owner.sqlite (+ -journal)", kind: "lease", match: exactly(...HUB_OWNER_LEASE_FILES) },
 ];
 
 export type Classified = { included: true } | { included: false; kind: ExcludeKind; rule: string };
@@ -116,6 +119,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("kiro-engine-ledger.json", "pre-commit", "kiro engine at start"),
   home("kiro-identity", "pre-commit", "kiro engine identity"),
   home(".update-journal", "pre-commit", "the update transaction"),
+  ...HUB_OWNER_LEASE_FILES.map(name => home(name, "pre-commit", "Hub ownership lease")),
   home("host-monitoring.sqlite", "pre-commit", "host monitoring (a SQLite database opened at fleet start; §5.3 treats it as one)"),
   home("rollback.json", "pre-commit", "tmux migration rollback (tmux-rollback)"),
   home("kiro-classic-archives", "pre-commit", "kiro classic migration (kiro-classic-archive, kiro-migration-verify)"),

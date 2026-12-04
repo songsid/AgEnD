@@ -22,6 +22,7 @@ import type { UsageWindowKind } from "./cli-capability.js";
 import type { AccountIdentity } from "./claude-auth-status.js";
 import { cliUpdateView, versionOf, type CliUpdateView } from "./cli-audited.js";
 import type { SignInTarget } from "./web-backend-login.js";
+import { isSharedCredentialProfile } from "./backend/credential-profile.js";
 
 /** The CLIs the Accounts view shows, in its order (cli-registry.ts: `host.accountCard`). */
 export const ACCOUNT_CLIS = Object.freeze(hostIdsByRank("accountCard"));
@@ -314,7 +315,7 @@ export function buildAccountsView(input: AccountsInput): AccountsView {
  * The named profiles in `<AGEND_HOME>/credential-profiles/<backend>/`: real directories (never a symlink) with a valid
  * profile name. Anything else there is ignored. Never throws.
  */
-export function profilesOnDisk(dataDir: string, backend: string): string[] {
+function profileFoldersOnDisk(dataDir: string, backend: string): string[] {
   if (!PROFILE_CLIS.has(backend)) return [];
   const root = join(dataDir, "credential-profiles", backend);
   try {
@@ -322,6 +323,16 @@ export function profilesOnDisk(dataDir: string, backend: string): string[] {
     if (!rootSt.isDirectory() || rootSt.isSymbolicLink()) return [];
     return sorted(readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory() && !e.isSymbolicLink() && PROFILE_NAME.test(e.name)).map(e => e.name));
   } catch { return []; }
+}
+
+export function profilesOnDisk(dataDir: string, backend: string): string[] {
+  return profileFoldersOnDisk(dataDir, backend).filter(name => !isSharedCredentialProfile(name));
+}
+
+/** Old folders are visible in startup diagnostics without reading or modifying their contents. */
+export function straySharedProfileFolders(dataDir: string): Array<{ backend: string; name: string }> {
+  return [...PROFILE_CLIS].flatMap(backend => profileFoldersOnDisk(dataDir, backend)
+    .filter(isSharedCredentialProfile).map(name => ({ backend, name })));
 }
 
 const TWO_DAYS = 2 * 86_400_000, TEN_DAYS = 10 * 86_400_000;

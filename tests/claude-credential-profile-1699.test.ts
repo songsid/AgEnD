@@ -56,7 +56,7 @@ describe("#1699 invariant 1: no profile keeps the existing credential command", 
   const TODAY = (i: string) => `CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 /usr/bin/claude --settings ${i}/claude-settings.json --mcp-config ${i}/mcp-config.json --dangerously-skip-permissions`;
 
   it("the launch command is today's, whether backend_options is absent, empty or has no profile; nothing is created", () => {
-    for (const opts of [undefined, {}, { credential_profile: "" }, { some_other_option: "x" }]) {
+    for (const opts of [undefined, {}, { credential_profile: "" }, { credential_profile: "default" }, { some_other_option: "x" }]) {
       const b = backend();
       b.writeConfig(cfg(opts));
       b.preTrust(work, cfg(opts));

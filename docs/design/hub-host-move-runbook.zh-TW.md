@@ -1,5 +1,7 @@
 # 保留 Hub 身分的搬遷手冊
 
+Hub 運作時，請透過 AgEnD 變更設定。運作期間不支援手動編輯 `AGEND_HOME`。 執行 `agend import` 前請先停止 Hub，並使用同一個版本匯出和匯入。離線維護前請先停止 Hub，備份或移轉時請排除 `.hub-owner.sqlite` 及其日誌。
+
 這是設計與本機演練，依據 `e05fb8189698dd4bf804e3993a914e8e03a911d9`。沒有讀取或變更正式安裝。完整來源與細節見 [English runbook](hub-host-move-runbook.md)；測試結果見[演練證據](../evidence/hub-host-move-m3792/verification.json)。
 
 ## 先回答兩個問題
