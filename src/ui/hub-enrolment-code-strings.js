@@ -18,7 +18,7 @@ register("enrolmentCode", {
     limited: "The Hub is busy. Try again shortly.", denied: "Managing join codes needs the Hub administrator or a role with “Manage joining”.",
     queued: "Many people are connecting at once. Waiting in the queue…",
     scopeDenied: "You are outside the scope of this join code.", codeEnded: "This join code is no longer valid or has been used up.",
-    byCode: "Approved with a join code by your Hub administrator.",
+    byCode: "Approved with a join code.",
   },
   "zh-TW": {
     create: "建立加入碼", expires: "有效到", hour: "1 小時後", today: "今天結束", week: "7 天後",
@@ -38,7 +38,7 @@ register("enrolmentCode", {
     limited: "Hub 目前忙碌，請稍後再試。", denied: "管理加入碼需要 Hub 管理員，或有「管理加入方式」權限的角色。",
     queued: "目前很多人同時加入，正在排隊…",
     scopeDenied: "你不在這組加入碼允許的範圍。", codeEnded: "加入碼已失效或已用完。",
-    byCode: "由 Hub 管理員透過加入碼核准。",
+    byCode: "已用加入碼核准。",
   },
 });
 export const he = (key, ...args) => t(`enrolmentCode.${key}`, ...args);

@@ -14,7 +14,7 @@ const errorText = (result, fallback) => result?.code === "backpressure" && resul
   : result?.code === "backpressure" && result.reason === "hourly-code-limit" ? jf("hourlyLimit")
   : he(result?.code === "backpressure" ? "limited" : result?.status === 403 ? "denied" : fallback);
 
-function CreateCode({ client, busy, enabled, onCreate, onClose }) {
+function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = true }) {
   const [expires, setExpires] = useState("today"), [max, setMax] = useState("30"), [perPerson, setPerPerson] = useState("1");
   const [scope, setScope] = useState("directory"), [group, setGroup] = useState(null), [dn, setDn] = useState("");
   const [picker, setPicker] = useState(null), [resolving, setResolving] = useState(false), [error, setError] = useState(null);
@@ -50,8 +50,10 @@ function CreateCode({ client, busy, enabled, onCreate, onClose }) {
       <label class="field" for="hubCodeExpires"><span>${he("expires")}</span><select id="hubCodeExpires" disabled=${busy} value=${expires} onChange=${e => setExpires(e.target.value)}>
         <option value="1h">${he("hour")}</option><option value="today">${he("today")}</option><option value="7d">${he("week")}</option></select></label>
       <label class="field" for="hubCodeMax"><span>${he("max")}</span><input id="hubCodeMax" type="number" inputmode="numeric" min="1" max="200" step="1" required value=${max} disabled=${busy} onInput=${e => setMax(e.target.value)} /></label>
-      <label class="field" for="hubCodeScope"><span>${he("scope")}</span><select id="hubCodeScope" value=${scope} disabled=${busy || resolving} onChange=${e => chooseScope(e.target.value)}>
-        <option value="directory">${he("directory")}</option><option value="group">${he("group")}</option></select></label>
+      ${/* S-294: an AD-group scope picks the group through the allowed list's search and resolve (the Hub administrator's);
+          without it the code is for the whole directory, and the dialog does not offer the group. */ ""}
+      ${groupScope ? html`<label class="field" for="hubCodeScope"><span>${he("scope")}</span><select id="hubCodeScope" value=${scope} disabled=${busy || resolving} onChange=${e => chooseScope(e.target.value)}>
+        <option value="directory">${he("directory")}</option><option value="group">${he("group")}</option></select></label>` : null}
       ${scope === "group" ? group ? html`<p class="note hub-fp-full">${he("resolved", group.dn)}</p><div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setGroup(null)}>${he("remove")}</button></div>`
         : html`${picker ? html`<${picker.component} id="hubEnrolmentScopeSearch" client=${client} disabled=${busy || resolving || !enabled} label=${he("groupLabel")} onPick=${resolve} onUnsupported=${() => setPicker(null)} />
           <div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy || resolving || !enabled} onClick=${() => setPicker(null)}>${he("useDn")}</button></div>`
@@ -64,7 +66,7 @@ function CreateCode({ client, busy, enabled, onCreate, onClose }) {
   </${Dialog}>`;
 }
 
-export function HubEnrolmentCode({ client = hubClient(), enabled = false, host = "", onChanged = () => {} }) {
+export function HubEnrolmentCode({ client = hubClient(), enabled = false, host = "", onChanged = () => {}, groupScope = true }) {
   const root = useRef(null), live = useRef(false), epoch = useRef(0), writing = useRef(false), reading = useRef(null), refresh = useRef(null), owner = useRef(client);
   owner.current = client;
   const [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(null);
@@ -147,7 +149,7 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
       ${row.recent?.length ? html`<details><summary>${he("recent")}</summary><ul>${row.recent.slice(0, 50).map((use, index) => html`<li key=${index}>${use.label} · ${use.owner?.name || use.owner?.login || ""} · ${time(use.at)}</li>`)}</ul></details>` : null}
     </section>`)}
     ${copied === "failed" ? html`<p class="note" role="status">${he("copyFailed")}</p>` : null}
-    ${open ? html`<${CreateCode} client=${client} busy=${busy} enabled=${enabled} onCreate=${input => mutate("create", input)} onClose=${() => { if (!writing.current) setOpen(false); }} />` : null}
+    ${open ? html`<${CreateCode} client=${client} busy=${busy} enabled=${enabled} groupScope=${groupScope} onCreate=${input => mutate("create", input)} onClose=${() => { if (!writing.current) setOpen(false); }} />` : null}
     ${endingRow ? html`<${Dialog} title=${jf("endTitle")} busy=${busy} onClose=${() => { if (!writing.current) setEnding(null); }} actions=${html`
       <button type="button" class="btn" disabled=${busy} onClick=${() => setEnding(null)}>${he("cancel")}</button>
       <button type="button" class="btn btn-danger" disabled=${busy} onClick=${() => mutate("revoke", endingRow.id)}>${he("end")}</button>`}>

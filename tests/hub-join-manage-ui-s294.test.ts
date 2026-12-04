@@ -4,6 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 
 let company: any, clients: any, words: any, enrol: any;
 const pages: AppPage[] = [];
@@ -69,12 +70,16 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
   });
   it.each(["en", "zh-TW"])("a join.manage holder only: step 2 says the list is the administrator's, and the page never asks for it (%s)", async (lang) => {
     const f = await mount("join.manage", lang);
-    await until(() => f.p.root.querySelector('li[data-step="2"] .note[role="status"]'));
+    await until(() => f.p.root.querySelector('li[data-step="1"] input[role="switch"]'));
     expect(f.c.groupPolicy).not.toHaveBeenCalled();
     expect(f.p.root.querySelector(".hub-join-groups-link")).toBeNull();
-    expect(f.p.root.querySelector('li[data-step="2"] .note[role="status"]').textContent).toBe(lang === "en"
-      ? "The Hub administrator sets who may join. A live join code you make below counts for this step."
-      : "誰可以加入由 Hub 管理員設定。你在下方建立的有效加入碼也算完成這一步。");
+    // In place of the editor's instructions (add, save): who sets it, and what counts instead. No editor, no other note.
+    const step2 = f.p.root.querySelector('li[data-step="2"]');
+    expect(step2.querySelector("small.note").textContent).toBe(lang === "en"
+      ? "The Hub administrator sets who may join. A live join code you make in step 3 counts for this step."
+      : "誰可以加入由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。");
+    expect(step2.textContent).not.toContain(lang === "en" ? "then save" : "然後儲存");
+    expect(step2.querySelector('.note[role="status"]')).toBeNull();
   });
   it.each(["en", "zh-TW"])("a plain member: refused before any admin read, in words that say who may (%s)", async (lang) => {
     const f = await mount("member", lang);
@@ -85,6 +90,23 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
       : "變更成員加入方式需要 Hub 管理員，或有「管理加入方式」權限的角色。");
     expect(f.p.root.querySelector('li[data-step="1"] input[role="switch"]')).toBeNull();
     expect(f.c.groupPolicy).not.toHaveBeenCalled();
+    expect(f.c.enrolmentCodes).not.toHaveBeenCalled();                         // nothing of the Hub's is read before admission
+    expect(f.p.root.querySelector("#hubEnrolmentCodeSlot [data-enrolment-codes]")).toBeNull();
+  });
+  it.each(["admin", "join.manage"] as const)("the join-code dialog as %s: an AD-group scope only for the administrator; a directory-wide code is made", async (who) => {
+    const f = await mount(who);
+    f.c.createEnrolmentCode.mockImplementation(async () => ({ ok: true, freeFleetRows: 200 }));
+    const createButton = () => [...f.p.root.querySelectorAll('li[data-step="3"] button')].find((b: any) => b.textContent === "Create join code") as any;
+    await until(() => createButton() && !createButton().disabled);
+    fire(createButton(), "click"); await settle(10);
+    await until(() => f.p.root.querySelector("#hubEnrolmentCreate"));
+    const scope = f.p.root.querySelector("#hubCodeScope");
+    if (who === "admin") expect([...scope.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["directory", "group"]);
+    else expect(scope).toBeNull();                                            // its group search and resolve are the administrator's
+    fire(f.p.root.querySelector("#hubEnrolmentCreate"), "submit"); await settle(20);
+    expect(f.c.createEnrolmentCode).toHaveBeenCalledTimes(1);
+    expect(f.c.createEnrolmentCode.mock.calls[0][0].scope).toEqual({ kind: "directory" });
+    expect(f.c.searchGroups).not.toHaveBeenCalled(); expect(f.c.resolveGroup).not.toHaveBeenCalled();
   });
   it("a server refusal (denied) on the card reads as the same who-may words, not the Fleet-connection refusal", async () => {
     const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en");
@@ -102,6 +124,17 @@ describe("the join-code refusal names who may", () => {
     words.setLang(lang);
     expect(enrol.he("denied")).toBe(text);
     words.setLang("en");
+  });
+  it.each([["en", "Approved with a join code."], ["zh-TW", "已用加入碼核准。"]])("a join code's approval names no one — a Manage joining holder may have made the code (%s)", (lang, text) => {
+    words.setLang(lang);
+    expect(enrol.he("byCode")).toBe(text);
+    words.setLang("en");
+  });
+  it("the card's refusal is registered with the card (a tab may keep an older company-join dictionary without it)", () => {
+    const card = readFileSync(new URL("../src/ui/hub-company-join.js", import.meta.url), "utf8");
+    expect(card).toMatch(/register\("hubJoinManage", \{[\s\S]{0,400}denied:[\s\S]{0,300}"zh-TW": \{ denied:/);
+    expect(card).not.toContain('hj("manageDenied")');
+    expect(readFileSync(new URL("../src/ui/hub-company-join-strings.js", import.meta.url), "utf8")).not.toContain("manageDenied");
   });
   it("the words match the server: join codes and the card are join.manage's (codeAdmin), the role's label is the one Roles shows", () => {
     const service = readFileSync(new URL("../src/hub/join/service.ts", import.meta.url), "utf8");
