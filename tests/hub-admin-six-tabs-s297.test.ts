@@ -6,6 +6,7 @@
  * where they live).
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 
 let panel: any, clients: any, words: any;
@@ -134,5 +135,20 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     const a = await admin({ view });
     await settle(60);
     expect(a.p.document.title).toBe("Administration · AgEnD");
+  });
+});
+
+describe("S-297 leader copy fixes (pins)", () => {
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  it.each([
+    ["src/ui/hub-admin-rooms-strings.js", "Manage role grants under Permissions.", "Manage role grants in Roles."],
+    ["src/ui/hub-admin-rooms-strings.js", "角色權限請到「權限」分頁管理。", "角色權限請至「角色」管理。"],
+    ["src/ui/hub-people-index.js", "名單只保存姓名、帳號、Email、部門和目錄 ID", "索引只保存"],
+    ["src/ui/hub-owner-strings.js", "Manage who may connect a Fleet, and the Fleets that are connected.", "Manage who may connect and see connected Fleets."],
+    ["changes/4821-hub-admin-six-tabs.zh-TW.md", "登入多久有效", "登入可以維持多久"],
+  ])("%s says %s", (path, now, before) => {
+    const text = read(path);
+    expect(text).toContain(now);
+    expect(text).not.toContain(before);
   });
 });

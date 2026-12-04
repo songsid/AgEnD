@@ -9,7 +9,7 @@ register("hubOwner", {
   en: {
     memberAddress: "Hub address", memberAddressHint: "Paste this address into the Hub address field in your Fleet's Settings → Hub → Connect to a Hub, together with the code. This is separate from the Hub's browser address.",
     memberAddressMissing: "Ask the administrator for the address to enter in the Hub address field; it may use a different port from this page.", copyHandoff: "Copy address and code", handoffCopied: "Address and code copied", handoffCopyFailed: "Couldn't copy. Select the address and code above to copy them.",
-    active: "Active", adminLead: "Manage who may connect and see connected Fleets. You cannot read anyone’s chats here.", manualAdvanced: "Advanced: connect with a pairing code",
+    active: "Active", adminLead: "Manage who may connect a Fleet, and the Fleets that are connected. You cannot read anyone’s chats here.", manualAdvanced: "Advanced: connect with a pairing code",
     allow: "Allow…", allowDays: "For", allowGo: "Allow", allowLogin: "Their sign-in name",
     allowLoginHint: "The account they sign in to this Hub with.", allowTitle: "Allow someone to ask {0}", approveGo: "Approve…",
     mineLeadNew: "The agents you can share on this Hub, and who may ask each one.", approvedTag: "Approved", backToMine: "My agents", codeFor: "Pairing code for {0}", codeUnusedYet: "Not used yet", fleetOf: "{0}'s Fleet",
