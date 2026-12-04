@@ -234,9 +234,10 @@ try {
  $cleanHome = Join-Path $work 'clean-user'
  $cleanLocal = Join-Path $cleanHome 'AppData\Local'
  [IO.Directory]::CreateDirectory($cleanLocal) | Out-Null
- $unusedAlternate = Join-Path $work 'AgEnD-Runtime-unused'
- $clean = Select-PersonalInstall '' $cleanLocal $cleanHome $unusedAlternate
- Assert ($clean.root -ieq (Join-Path $cleanLocal 'agend-personal-runtime') -and $clean.created) 'A safe default should win on first install'
+ $cleanExpected = [IO.Path]::GetFullPath((Join-Path $cleanLocal 'agend-personal-runtime'))
+ $clean = Select-PersonalInstall '' $cleanLocal $cleanHome ''
+ Write-Host ('Safe primary fixture: returned=' + ($clean | ConvertTo-Json -Compress) + ', expected=' + $cleanExpected)
+ Assert ($clean.root -ieq $cleanExpected -and $clean.created) 'A safe default should win on first install'
  $reserved = Join-Path $work 'AgEnD-Runtime-reserved-by-another-account'
  [IO.Directory]::CreateDirectory($reserved) | Out-Null
  $savedNativeExit = $global:LASTEXITCODE
