@@ -21,7 +21,7 @@ import { SeenUsers, WEB_PEOPLE_MAX } from "../src/web-mentions.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
 import { FleetManager } from "../src/fleet-manager.js";
 // @ts-expect-error — a JS module of the app, with no types
-import { MENTION_DOT_CLASS, MENTION_ROWS_MAX, PEOPLE_TTL_MS, chatMentionAt, createPeopleIndex, insertChatMention, mentionDotClass, mentionRows } from "../src/ui/chat-mention-menu.js";
+import { MENTION_DOT_CLASS, MENTION_ROWS_MAX, PEOPLE_TTL_MS, chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionRows } from "../src/ui/chat-mention-menu.js";
 import { readFileSync } from "node:fs";
 
 const INSTANCES = [
@@ -38,6 +38,21 @@ describe("what the menu offers (pure)", () => {
     expect(Object.keys(sidebar).length).toBeGreaterThanOrEqual(9);
     expect({ ...MENTION_DOT_CLASS }).toEqual(sidebar);
     expect([mentionDotClass("paused"), mentionDotClass("stopped"), mentionDotClass("nope"), mentionDotClass("__proto__")]).toEqual(["off hollow", "off", "off", "off"]);
+  });
+  it("more rows below: only while the list can scroll further (a px of rounding is not more)", () => {
+    const at = (scrollTop: number) => ({ scrollHeight: 400, clientHeight: 300, scrollTop });
+    expect([at(0), at(50), at(99), at(100), at(100.5)].map(mentionListHasMore)).toEqual([true, true, false, false, false]);
+    expect([mentionListHasMore(null), mentionListHasMore({}), mentionListHasMore({ scrollHeight: 300, clientHeight: 300, scrollTop: 0 })]).toEqual([false, false, false]);
+  });
+  it("the row the arrows reach is scrolled into the list's view, clear of the fade; a group's first row brings its heading", () => {
+    const list: any = { scrollTop: 0, clientHeight: 300 };
+    const head = { offsetHeight: 24, classList: { contains: (c: string) => c === "men-head" } };
+    const row = (offsetTop: number, next = true, previousElementSibling: any = null) => ({ offsetTop, offsetHeight: 44, nextElementSibling: next ? {} : null, previousElementSibling });
+    keepMentionInView(list, row(200)); expect(list.scrollTop).toBe(0);           // already in view
+    keepMentionInView(list, row(280)); expect(list.scrollTop).toBe(280 + 44 + 32 - 300);
+    keepMentionInView(list, row(380, false)); expect(list.scrollTop).toBe(380 + 44 - 300);   // the last row: no fade below it
+    keepMentionInView(list, row(100, true, head)); expect(list.scrollTop).toBe(76);
+    keepMentionInView(list, row(10)); expect(list.scrollTop).toBe(10);
   });
   it("the ring stays empty in the menu: `.dot.off` comes after `.dot.hollow` in app.css, so the menu's own rule clears the fill", () => {
     const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
@@ -193,7 +208,7 @@ describe("the page: the composer's @ menu", () => {
     const p = await open();
     await p.type("找 @");
     expect(p.menu()?.getAttribute("role")).toBe("listbox");
-    expect(p.options().map((o) => o.querySelector(".cmd-name").textContent.trim())).toEqual(["General", "Claude Dev", "稜鏡 Prism", "Alex", "Bea"]);
+    expect(p.options().map((o) => o.querySelector(".men-label").textContent)).toEqual(["General", "Claude Dev", "稜鏡 Prism", "Alex", "Bea"]);
     expect(p.options()[0].querySelector(".dot").className).toMatch(/^dot (ok|busy|warn|off|bad)$/);
     expect(p.options()[2].querySelector(".dot").className).toBe("dot off");
     expect([p.box().getAttribute("aria-expanded"), p.box().getAttribute("aria-controls"), p.box().getAttribute("aria-activedescendant")])
@@ -203,7 +218,7 @@ describe("the page: the composer's @ menu", () => {
   it("typing filters; the arrows move; Enter puts in @<instance name> and a space — never a send", async () => {
     const p = await open();
     await p.type("找 @cl");
-    expect(p.options().map((o) => [o.querySelector(".cmd-name").textContent.trim(), o.querySelector(".cmd-desc .mono").textContent])).toEqual([["Claude Dev", "@dev-claude"]]);
+    expect(p.options().map((o) => [o.querySelector(".men-label").textContent, o.querySelector(".cmd-desc .mono").textContent])).toEqual([["Claude Dev", "@dev-claude"]]);
     await p.type("@");
     await p.key("ArrowDown"); await p.key("ArrowDown");
     expect(p.options().map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "false", "false"]);
@@ -251,11 +266,27 @@ describe("the page: the composer's @ menu", () => {
     await p.type("找 @be");
     expect([...p.root.querySelectorAll(".mention-menu li.men-head")].map((h: any) => h.textContent.trim())).toEqual(["People"]);
   });
+  it("the bottom fades while more rows are below, and not at the end; a person's row shows the name alone, still named a person", async () => {
+    const p = await open();
+    await p.type("找 @");
+    const list = p.menu();
+    expect(list.className).toBe("cmd-palette mention-menu");
+    let top = 0;
+    Object.defineProperties(list, { scrollHeight: { configurable: true, get: () => 400 }, clientHeight: { configurable: true, get: () => 300 },
+      scrollTop: { configurable: true, get: () => top, set: (v: number) => { top = v; } } });
+    fire(list, "scroll"); await settle();
+    expect(p.menu().className).toBe("cmd-palette mention-menu men-more");
+    top = 100; fire(list, "scroll"); await settle();
+    expect(p.menu().className).toBe("cmd-palette mention-menu");
+    const person = p.options()[3];
+    expect([person.className, person.querySelector(".cmd-desc"), person.querySelector(".sr-only").textContent]).toEqual(["men-person", null, " · Person"]);
+    expect(person.textContent.replace(/\s+/g, " ").trim()).toBe("Alex · Person");
+  });
   it("a guest's menu is its agents only: no people row, and the page never asks for them", async () => {
     guest = true;
     const p = await open();
     await p.type("@");
-    expect(p.options().map((o) => o.querySelector(".cmd-name").textContent.trim())).toEqual(["General", "Claude Dev", "稜鏡 Prism"]);
+    expect(p.options().map((o) => o.querySelector(".men-label").textContent)).toEqual(["General", "Claude Dev", "稜鏡 Prism"]);
     expect(reads).not.toContain("/ui/people");
   });
 });

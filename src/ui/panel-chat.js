@@ -222,7 +222,7 @@ import { createTaskRefIndex, insertTaskRef, taskRefAt } from "./chat-task-refs.j
 import { setPanelFeedback } from "./preview-panel-actions.js";
 import { PreviewPanel, claimPanel, openMarkdown, openPanel, openWorkspace, panelClaims, panelStore, panelVersion, shownKey } from "./preview-panel.js";
 import { isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
-import { chatMentionAt, createPeopleIndex, insertChatMention, mentionDotClass, mentionRows } from "./chat-mention-menu.js";
+import { chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionRows } from "./chat-mention-menu.js";
 import { installTour, refreshTourSpot } from "./chat-tour.js";
 import { LightboxHost, openLightbox } from "./image-lightbox.js";
 import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient.js";
@@ -1465,6 +1465,24 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     return () => { live = false; };
   }, [!!menAt]);
   useEffect(() => { setMenSel(0); }, [menAt ? `${menAt.start}:${menAt.query}` : ""]);
+  // The list scrolls when it is taller than the room above the box: the row the arrows reach is kept in view, and the bottom
+  // fades while more rows are below (a row cut by a few px read as the end of the list).
+  const menList = useRef(null);
+  const [menMore, setMenMore] = useState(false);
+  const syncMenMore = () => { const el = menList.current; const more = !!el && mentionListHasMore(el); setMenMore((was) => (was === more ? was : more)); };
+  useLayoutEffect(() => {
+    const el = menList.current;
+    if (el) { const opt = el.querySelector('[aria-selected="true"]'); if (opt) keepMentionInView(el, opt); }
+    syncMenMore();
+  }, [menOpen, menPick, menRows.length, menRows.map((r) => r.key).join("\n")]);
+  useEffect(() => {
+    // The room changes without a render (the keyboard rising, a turn): judge again then.
+    const el = menList.current;
+    if (!menOpen || !el || typeof ResizeObserver !== "function") return undefined;
+    const ro = new ResizeObserver(() => syncMenMore());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [menOpen]);
   useEffect(() => {
     if (!refAt) { setRefResult(null); return undefined; }
     let live = true;
@@ -1581,15 +1599,16 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
           <span class="cmd-name mono">${v.code}</span><span class="cmd-desc">${v.title}</span>
           <span class=${`tb-pill st-${v.status}`}>${t(`taskref.s.${v.status}`)}</span></li>`)}
     </ul>` : null}
-    ${menOpen ? html`<ul data-trust="palette" class="cmd-palette mention-menu" id=${menListId} role="listbox" aria-label=${t("mention.list")}>
+    ${menOpen ? html`<ul data-trust="palette" ref=${menList} class=${`cmd-palette mention-menu${menMore ? " men-more" : ""}`} id=${menListId} role="listbox"
+      aria-label=${t("mention.list")} onScroll=${syncMenMore}>
       ${menRows.map((row, i) => html`${i === 0 || menRows[i - 1].kind !== row.kind
           ? html`<li key=${`h:${row.kind}`} class="men-head" role="presentation" aria-hidden="true">${t(row.kind === "agent" ? "mention.agents" : "mention.people")}</li>` : null}
         <li key=${row.key} id=${menOptId(row)} role="option" tabindex="-1" aria-selected=${i === menPick ? "true" : "false"}
-          class=${i === menPick ? "on" : ""} onMouseDown=${(e) => { e.preventDefault(); chooseMention(row); }}>
+          class=${`${row.kind === "person" ? "men-person" : "men-agent"}${i === menPick ? " on" : ""}`} onMouseDown=${(e) => { e.preventDefault(); chooseMention(row); }}>
           ${row.kind === "agent"
             ? html`<span class="cmd-name"><span class=${`dot ${mentionDotClass(dotState(row.inst, s.exec[row.insert], null))}`} aria-hidden="true"></span><span class="men-label">${row.label}</span></span>
               <span class="cmd-desc"><span class="mono">@${row.insert}</span><span class="sr-only"> · ${t("mention.agent")} · ${dotLabel(dotState(row.inst, s.exec[row.insert], null))}</span></span>`
-            : html`<span class="cmd-name"><span class="dot men-nodot" aria-hidden="true"></span><span class="men-label">${row.label}</span></span><span class="cmd-desc">${t("mention.person")}</span>`}</li>`)}
+            : html`<span class="cmd-name"><span class="dot men-nodot" aria-hidden="true"></span><span class="men-label">${row.label}</span><span class="sr-only"> · ${t("mention.person")}</span></span>`}</li>`)}
     </ul>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status">
       <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender)}</span>

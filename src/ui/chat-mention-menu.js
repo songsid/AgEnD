@@ -69,6 +69,21 @@ export const MENTION_DOT_CLASS = Object.freeze({
 });
 export const mentionDotClass = (state) => (Object.hasOwn(MENTION_DOT_CLASS, state) ? MENTION_DOT_CLASS[state] : MENTION_DOT_CLASS.stopped);
 
+/** Are there rows below what the list shows (its bottom fades then)? A px of rounding is not "more". */
+export function mentionListHasMore(list) {
+  const rest = Number(list?.scrollHeight) - Number(list?.scrollTop) - Number(list?.clientHeight);
+  return Number.isFinite(rest) && rest > 1;
+}
+
+/** Scroll the list (only the list, never the page) so the row is in view — clear of the fade when more rows follow it. */
+export function keepMentionInView(list, row, fade = 32) {
+  const top = Number(row.offsetTop), bottom = top + Number(row.offsetHeight), view = Number(list.clientHeight);
+  if (!Number.isFinite(top) || !Number.isFinite(bottom) || !(view > 0)) return;
+  const below = row.nextElementSibling ? fade : 0;
+  if (top < list.scrollTop) list.scrollTop = Math.max(0, top - (row.previousElementSibling?.classList?.contains("men-head") ? Number(row.previousElementSibling.offsetHeight) || 0 : 0));
+  else if (bottom + below > list.scrollTop + view) list.scrollTop = bottom + below - view;
+}
+
 /**
  * The text with the `@query` at `at` replaced by `@<row.insert> ` and where the caret goes (the shared rule: one space after,
  * unless one is already there or a line break follows). `names`: every name the menu can offer, so a shorter one is not run
