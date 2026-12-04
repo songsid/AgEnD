@@ -31,3 +31,28 @@ describe("S-300 roles off: sources from evaluateGroupPolicy's own decision", () 
     expect(selfSources(never, who, "ask_agents", evaluateGroupPolicy(never, who, "ask_agents", facts([])))).toMatchObject({ outcome: "legacy", sources: [{ kind: "legacy" }] });
   });
 });
+
+import { roomRoleSources } from "../src/hub/admin-person-permissions.js";
+import { evaluateRolePolicy } from "../src/hub/roles/evaluate.js";
+import { builtinRoles } from "../src/hub/roles/model.js";
+
+describe("S-300 rooms.create through roles: the same evaluateRolePolicy calls the management authority makes", () => {
+  const root = P(1), eligible = { kind: "eligible" as const, person: who, observedAt: now - 1000 };
+  const grant = (id: string, roleId: string, subject: any = { kind: "person", person: who }, o: any = {}) => ({ id, roleId, subject, scope: { kind: "hub" }, maxFleets: null, startsAt: 0, expiresAt: null, assignedBy: root, assignedAt: 0, ...o });
+  const roles = (assignments: any[], rolesActive = true) => ({ realm: "example", generation: "g", revision: 2, rolesActive, state: "enabled", everEnabled: true,
+    roles: [...builtinRoles(), { id: "starters", name: "Room starters", kind: "custom", permissions: ["rooms.create"], defaultMaxFleets: 0 }], assignments, denies: [] });
+  it("a rooms.create role, a Hub administrator assignment, an ended one, a group one without kept groups, and roles off", () => {
+    const p = roles([grant("a1", "starters"), grant("a2", "builtin:admin"), grant("a3", "starters", undefined, { expiresAt: now - 1 })]);
+    const out = roomRoleSources(p, who, eligible, now, root)!;
+    expect(out.outcome).toBe("allow");
+    expect(out.sources.map((x: any) => x.roleName).sort()).toEqual(["Administrator", "Room starters"]);
+    // Drift: allowed here exactly when the authority's two calls allow.
+    const authority = evaluateRolePolicy(p, who, "hub.admin", null, { subject: eligible }, now, root).outcome === "allow" || evaluateRolePolicy(p, who, "rooms.create", null, { subject: eligible }, now, root).outcome === "allow";
+    expect(out.outcome === "allow").toBe(authority);
+    const byGroup = roles([grant("g1", "starters", { kind: "group", group: { realm: "example", objectId: G(1) }, dn: "CN=All,DC=example" })]);
+    expect(roomRoleSources(byGroup, who, eligible, now, root)!.outcome).toBe("unknown");
+    expect(roomRoleSources(byGroup, who, facts([G(1)]), now, root)).toMatchObject({ outcome: "allow", sources: [{ kind: "role", roleName: "Room starters", via: "group" }] });
+    expect(roomRoleSources(byGroup, who, facts([]), now, root)).toMatchObject({ outcome: "deny", sources: [] });
+    expect(roomRoleSources(roles([grant("a1", "starters")], false), who, eligible, now, root)).toBeNull();
+  });
+});

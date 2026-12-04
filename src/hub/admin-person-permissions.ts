@@ -18,6 +18,7 @@ import { aiAppSources } from "./mcp/policy.js";
 import { roomCreatorSources } from "./rooms/admin.js";
 import { personKeyString } from "./identity.js";
 import { GROUP_CAPABILITIES } from "./group-policy/model.js";
+import { evaluateRolePolicy, type RolePersonFacts } from "./roles/evaluate.js";
 
 export type PersonSource =
   | { readonly kind: "role"; readonly roleId: string; readonly roleName: string; readonly via: "person" | "group"; readonly group?: { readonly objectId: string; readonly dn?: string }; readonly expiresAt: number | null }
@@ -79,6 +80,21 @@ export function selfSources(policy: PolicyLike, who: PersonKey, cap: GroupCapabi
 }
 
 /**
+ * S-300: rooms.create through roles, as the management authority decides it (roles/authority.ts): only while roles are on;
+ * a Hub-administrator assignment allows it, or an assignment of a role with rooms.create. Same evaluateRolePolicy calls.
+ */
+export function roomRoleSources(policy: unknown, who: PersonKey, facts: RolePersonFacts, now: number, root: PersonKey): PersonAbility | null {
+  const p = policy as PolicyLike & { rolesActive?: boolean };
+  if (!p || p.rolesActive !== true) return null;
+  const admin = evaluateRolePolicy(policy, who, "hub.admin", null, { subject: facts }, now, root);
+  const create = evaluateRolePolicy(policy, who, "rooms.create", null, { subject: facts }, now, root);
+  const roleOf = (decision: typeof admin) => selfSources(p, who, "ask_agents", { ...decision, outcome: decision.outcome as PersonAbility["outcome"] }).sources.filter((x) => x.kind === "role");
+  const sources = [...(admin.outcome === "allow" ? roleOf(admin) : []), ...(create.outcome === "allow" ? roleOf(create) : [])];
+  const outcome = sources.length ? "allow" : admin.outcome === "unknown" || create.outcome === "unknown" ? "unknown" : "deny";
+  return Object.freeze({ outcome, sources: Object.freeze(sources), maxFleets: 0 });
+}
+
+/**
  * S-300: the whole read-only view for one person. Kept directory answers only (peek*), no write, no session change.
  * `facts` says how much the Hub knew: "unknown" = no recent directory answer for this person (they need to sign in once,
  * or an administrator runs Check with the directory), so group-based sources can't be told.
@@ -88,9 +104,12 @@ export function explainPersonPermissions(o: { core: HubCore; who: PersonKey; sto
   const described = o.store?.describeKept(who, peek) ?? null;
   const self = described ? Object.fromEntries(GROUP_CAPABILITIES.map((cap) => [cap, selfSources(described.policy as unknown as PolicyLike, who, cap, described.decisions[cap] as unknown as DecisionLike, described.teams)])) : null;
   const member = (teamId: string) => core.atomic((db) => core.deps.roomTeams?.isMember(db, teamId, key)?.member === true);
+  const kept = core.peekKeptGroups(who), eligible = core.peekKeptEligibility(who);
+  const facts: RolePersonFacts = kept.kind === "complete" ? kept : eligible.eligible ? { kind: "eligible", person: who, observedAt: core.now() } : { kind: "unknown" };
   const rooms = o.roomsOffered ? core.atomic((db) => ({
     sources: roomCreatorSources(core, db, key),
     everyone: !!db.prepare("SELECT 1 FROM hub_room_creation_everyone WHERE enabled=1").get(),
+    roles: described ? roomRoleSources(described.policy, who, facts, core.now(), core.deps.config.administrator) : null,
   })) : null;
   let apps: ReturnType<typeof aiAppSources> | null = null;
   if (o.mcp) {
