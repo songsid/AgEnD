@@ -76,23 +76,44 @@ export function mentionListHasMore(list) {
 }
 
 /**
- * The list's height when more rows than fit remain: its bottom edge cut through the middle of the last row it can reach, so a
- * cut row (under the fade) says "more below" — a whole row, dimmed by the fade, read as a disabled one. null: everything fits
+ * The list's height when more rows than fit remain: its bottom edge cut through the text of the last row it can reach
+ * (MENTION_CUT of its height), so a cut row (under the fade) says "more below" — a whole row, dimmed by the fade, read as a disabled one. null: everything fits
  * (no snap). `cap`: the most the stylesheet allows (border box, px); `rows`: the options' offsetTop/offsetHeight (from the
  * list's padding edge); `inset`: the top border; `full`: the border-box height everything would need.
  */
+/** Where the edge cuts the last row it shows: through its text (which starts ~16px into a 44px row), so the top of the glyphs
+ * shows above the short fade — at half a row, the fade covered the text and it read as empty padding (leader, #4810 shots). */
+export const MENTION_CUT = 0.68;
+
 export function mentionSnapHeight({ cap, rows, inset = 0, full }) {
   if (!(cap > 0) || !(full > cap + 1)) return null;
   let best = null;
   for (const { top, height } of rows) {
-    const cut = inset + top + height / 2;
-    if (height > 0 && cut <= cap) best = Math.floor(cut);
+    const cut = Math.round(inset + top + height * MENTION_CUT);
+    if (height > 0 && cut <= cap) best = cut;
   }
   return best;
 }
 
+/** Below what is visible above the menu, at least this much is left clear. */
+export const MENTION_TOP_CLEAR = 8;
+
+/**
+ * The list's height (border box, px), or null to leave the stylesheet's: at most the room between `viewTop` (the panel's
+ * header or the visible view's top, whichever is lower) and `menuBottom` (its bottom edge, over the composer — it grows up from
+ * there), and the stylesheet's `cssCap`; and when more rows remain than that shows, cut through the middle of the last row it
+ * reaches (mentionSnapHeight). A room too small for that much of a row is the room itself: the list never reaches above it.
+ */
+export function mentionMenuHeight({ cssCap, menuBottom, viewTop = 0, rows, inset = 0, full }) {
+  const room = Math.floor(Number(menuBottom) - Number(viewTop) - MENTION_TOP_CLEAR);
+  const cap = Number.isFinite(room) ? Math.max(0, Math.min(Number(cssCap) || 0, room)) : Number(cssCap) || 0;
+  if (!(full > cap + 1)) return null;
+  const cut = mentionSnapHeight({ cap, rows, inset, full });
+  return cut != null ? cut : cap;
+}
+
 /** Scroll the list (only the list, never the page) so the row is in view — clear of the fade when more rows follow it. */
-export function keepMentionInView(list, row, fade = 24) {   // app.css: .men-more::after's height
+export function keepMentionInView(list, row, fade = 12) {   // app.css: .men-more::after's height
   const top = Number(row.offsetTop), bottom = top + Number(row.offsetHeight), view = Number(list.clientHeight);
   if (!Number.isFinite(top) || !Number.isFinite(bottom) || !(view > 0)) return;
   const below = row.nextElementSibling ? fade : 0;

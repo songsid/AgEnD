@@ -21,7 +21,7 @@ import { SeenUsers, WEB_PEOPLE_MAX } from "../src/web-mentions.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
 import { FleetManager } from "../src/fleet-manager.js";
 // @ts-expect-error — a JS module of the app, with no types
-import { MENTION_DOT_CLASS, MENTION_ROWS_MAX, PEOPLE_TTL_MS, chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionRows, mentionSnapHeight } from "../src/ui/chat-mention-menu.js";
+import { MENTION_DOT_CLASS, MENTION_ROWS_MAX, PEOPLE_TTL_MS, chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionMenuHeight, MENTION_CUT, mentionRows, mentionSnapHeight } from "../src/ui/chat-mention-menu.js";
 import { readFileSync } from "node:fs";
 
 const INSTANCES = [
@@ -44,24 +44,42 @@ describe("what the menu offers (pure)", () => {
     expect([at(0), at(50), at(99), at(100), at(100.5)].map(mentionListHasMore)).toEqual([true, true, false, false, false]);
     expect([mentionListHasMore(null), mentionListHasMore({}), mentionListHasMore({ scrollHeight: 300, clientHeight: 300, scrollTop: 0 })]).toEqual([false, false, false]);
   });
-  it("more rows than fit: the list's height ends mid-row (the last row it can reach, cut through its middle); all fit: no snap", () => {
+  it("more rows than fit: the list's height ends in a row's text (the last row it can reach, cut 30 of 44px down); all fit: no snap", () => {
     // Phone rows: a heading (24) then options 44 high, from the padding edge (4); a 1px border.
     const rows = Array.from({ length: 8 }, (_, i) => ({ top: 4 + 24 + i * 44 + (i >= 6 ? 30 : 0), height: 44 }));
     const full = 1 + 4 + 24 + 8 * 44 + 30 + 4 + 1;
     const h = mentionSnapHeight({ cap: 378, rows, inset: 1, full })!;
     const cut = rows.find((r) => 1 + r.top < h && h < 1 + r.top + r.height)!;
     expect(cut).toBeTruthy();
-    expect(h - (1 + cut.top)).toBe(22);                                      // half of the row shows
+    expect(h - (1 + cut.top)).toBe(30);                                      // 30 of its 44px: the top of its text
     expect(h).toBeLessThanOrEqual(378);
-    expect(rows.filter((r) => 1 + r.top + r.height / 2 <= 378).at(-1)).toBe(cut);   // the last row the room reaches
+    expect(rows.filter((r) => Math.round(1 + r.top + r.height * MENTION_CUT) <= 378).at(-1)).toBe(cut);   // the last row the room reaches
     expect([mentionSnapHeight({ cap: 500, rows, inset: 1, full }), mentionSnapHeight({ cap: full, rows, inset: 1, full }), mentionSnapHeight({ cap: 0, rows, full })]).toEqual([null, null, null]);
+  });
+  it("never above what is visible: a short view with a tall draft caps the list at the room over the composer (Prism #4810)", () => {
+    // A 500px view: header to 48, the composer box (a 240px draft, its tools) from 200, the menu's bottom 8px above it.
+    const rows = Array.from({ length: 8 }, (_, i) => ({ top: 4 + 24 + i * 44, height: 44 }));
+    const full = 1 + 4 + 24 + 8 * 44 + 4 + 1;
+    const menuBottom = 192, viewTop = 48;
+    const h = mentionMenuHeight({ cssCap: 370, menuBottom, viewTop, rows, inset: 1, full })!;
+    expect(menuBottom - h).toBeGreaterThanOrEqual(viewTop + 8);             // its top edge stays in view, under the header
+    const cut = rows.find((r) => 1 + r.top < h && h < 1 + r.top + r.height)!;
+    expect(h - (1 + cut.top)).toBe(30);                                      // and still ends in its text
+    // The panned visible view (iOS, keyboard up) is the bound when it is lower than the header.
+    expect(220 - mentionMenuHeight({ cssCap: 370, menuBottom: 220, viewTop: 90, rows, inset: 1, full })!).toBeGreaterThanOrEqual(98);
+    // Too little room for that much of a row: the room itself, never more; room for everything: the stylesheet's (null).
+    expect(mentionMenuHeight({ cssCap: 370, menuBottom: 80, viewTop: 48, rows, inset: 1, full })).toBe(24);
+    expect(mentionMenuHeight({ cssCap: 370, menuBottom: 30, viewTop: 48, rows, inset: 1, full })).toBe(0);
+    expect(mentionMenuHeight({ cssCap: full, menuBottom: 800, viewTop: 48, rows, inset: 1, full })).toBeNull();
+    // Without a room (no layout), the stylesheet's cap alone.
+    expect(mentionMenuHeight({ cssCap: 300, menuBottom: NaN, rows, inset: 1, full })).toBe(mentionSnapHeight({ cap: 300, rows, inset: 1, full }));
   });
   it("the row the arrows reach is scrolled into the list's view, clear of the fade; a group's first row brings its heading", () => {
     const list: any = { scrollTop: 0, clientHeight: 300 };
     const head = { offsetHeight: 24, classList: { contains: (c: string) => c === "men-head" } };
     const row = (offsetTop: number, next = true, previousElementSibling: any = null) => ({ offsetTop, offsetHeight: 44, nextElementSibling: next ? {} : null, previousElementSibling });
     keepMentionInView(list, row(200)); expect(list.scrollTop).toBe(0);           // already in view
-    keepMentionInView(list, row(280)); expect(list.scrollTop).toBe(280 + 44 + 24 - 300);
+    keepMentionInView(list, row(280)); expect(list.scrollTop).toBe(280 + 44 + 12 - 300);
     keepMentionInView(list, row(380, false)); expect(list.scrollTop).toBe(380 + 44 - 300);   // the last row: no fade below it
     keepMentionInView(list, row(100, true, head)); expect(list.scrollTop).toBe(76);
     keepMentionInView(list, row(10)); expect(list.scrollTop).toBe(10);
@@ -260,6 +278,28 @@ describe("the page: the composer's @ menu", () => {
       const enter = await p.key("Enter", init);
       expect([down.defaultPrevented, enter.defaultPrevented, p.box().value], JSON.stringify(init)).toEqual([false, false, "@g"]);
     }
+  });
+  it("a tap or click on an option while an IME composes changes nothing, and the composed text is kept (Prism #4810)", async () => {
+    const p = await open();
+    await p.type("找 @");
+    expect(p.options().length).toBeGreaterThan(0);
+    fire(p.box(), "compositionstart"); await settle();
+    expect(p.menu()).not.toBeNull();                       // compositionstart does not render: the menu is still there to tap
+    const opt = p.options()[1];
+    expect(opt.isConnected).toBe(true);
+    const down = fire(opt, "mousedown"); await settle();
+    expect([down.defaultPrevented, p.box().value]).toEqual([true, "找 @"]);
+    // Nothing was picked: the draft (state) did not change, so nothing rendered — the same menu is still open. A pick would
+    // have replaced the draft under the IME (and closed the menu: no menu while composing).
+    expect(p.menu()).not.toBeNull();
+    expect(opt.isConnected).toBe(true);
+    await p.type("找 @我");                               // what the IME put in, then it ends
+    fire(p.box(), "compositionend"); await settle();
+    expect(p.box().value).toBe("找 @我");
+    // After it, a pick works again.
+    await p.type("找 @");
+    fire(p.options()[1], "mousedown"); await settle();
+    expect(p.box().value).toBe("找 @dev-claude ");
   });
   it("no menu in an address, in code, or on a command line", async () => {
     const p = await open();

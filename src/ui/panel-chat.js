@@ -222,7 +222,7 @@ import { createTaskRefIndex, insertTaskRef, taskRefAt } from "./chat-task-refs.j
 import { setPanelFeedback } from "./preview-panel-actions.js";
 import { PreviewPanel, claimPanel, openMarkdown, openPanel, openWorkspace, panelClaims, panelStore, panelVersion, shownKey } from "./preview-panel.js";
 import { isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
-import { chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionRows, mentionSnapHeight } from "./chat-mention-menu.js";
+import { chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionMenuHeight, mentionRows } from "./chat-mention-menu.js";
 import { installTour, refreshTourSpot } from "./chat-tour.js";
 import { LightboxHost, openLightbox } from "./image-lightbox.js";
 import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient.js";
@@ -1470,14 +1470,20 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const menList = useRef(null);
   const [menMore, setMenMore] = useState(false);
   const syncMenMore = () => { const el = menList.current; const more = !!el && mentionListHasMore(el); setMenMore((was) => (was === more ? was : more)); };
-  // When more rows remain, the list's height is snapped so its bottom cuts the last row it shows through the middle.
+  // The list's height: never more than the room between the top of what is visible (the panel's header, or the visible
+  // view's top) and the menu's bottom edge, which sits over the composer however tall the draft, a reply bar or the files make
+  // it (Prism #4810: a fixed allowance let the first rows go above the view); and when more rows remain, snapped so its
+  // bottom cuts the last row it shows through its text.
   const snapMenu = () => {
     const el = menList.current;
     if (!el || typeof getComputedStyle !== "function") return;
     el.style.removeProperty("--men-snap");               // CSSOM: the page's CSP allows no style attribute; app.css keeps the view's cap too
     const cs = getComputedStyle(el), inset = parseFloat(cs.borderTopWidth) || 0, bottom = parseFloat(cs.borderBottomWidth) || 0;
+    const head = el.closest(".p-chat, .pane, .shell")?.querySelector(".panel-head")?.getBoundingClientRect();
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
     const rows = [...el.querySelectorAll("li[role=option]")].map((li) => ({ top: li.offsetTop, height: li.offsetHeight }));
-    const h = mentionSnapHeight({ cap: el.offsetHeight, rows, inset, full: el.scrollHeight + inset + bottom });
+    const h = mentionMenuHeight({ cssCap: el.offsetHeight, menuBottom: el.getBoundingClientRect().bottom,
+      viewTop: Math.max(vv ? vv.offsetTop || 0 : 0, head ? head.bottom : 0), rows, inset, full: el.scrollHeight + inset + bottom });
     if (h != null) el.style.setProperty("--men-snap", `${h}px`);
   };
   useLayoutEffect(() => {
@@ -1485,21 +1491,23 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     const el = menList.current;
     if (el) { const opt = el.querySelector('[aria-selected="true"]'); if (opt) keepMentionInView(el, opt); }
     syncMenMore();
-  }, [menOpen, menPick, menRows.length, menRows.map((r) => r.key).join("\n")]);
+  }, [menOpen, menPick, menRows.length, menRows.map((r) => r.key).join("\n"), value]);
   useEffect(() => {
-    // The room changes without a render (the keyboard rising, a turn): judge again then. Only the room the stylesheet gives
-    // (the view's height) is watched — the snap itself changes the list's size, and must not start it again.
+    // The room changes without a render of this menu: the keyboard rising or the view panned (the visible view), a turn, the
+    // composer box growing or shrinking (its draft's lines, a reply bar, files). Judged again a frame later — the shell sets
+    // --view-h (app-shell.js) on the same resize. The menu is out of the box's flow, so its own snap never resizes the box.
     const el = menList.current;
     if (!menOpen || !el) return undefined;
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
-    const room = () => (vv ? vv.height : window.innerHeight);
-    let last = room(), frame = 0;
-    // A frame later: the shell sets --view-h (app-shell.js) on the same resize.
+    let frame = 0;
     const raf = window.requestAnimationFrame?.bind(window) || ((f) => setTimeout(f, 16)), caf = window.cancelAnimationFrame?.bind(window) || clearTimeout;
-    const again = () => { caf(frame); frame = raf(() => { const now = room(); if (now !== last) { last = now; snapMenu(); } syncMenMore(); }); };
+    const again = () => { caf(frame); frame = raf(() => { snapMenu(); syncMenMore(); }); };
     window.addEventListener?.("resize", again);
     vv?.addEventListener?.("resize", again);
-    return () => { caf(frame); window.removeEventListener?.("resize", again); vv?.removeEventListener?.("resize", again); };
+    vv?.addEventListener?.("scroll", again);
+    const ro = typeof ResizeObserver === "function" && bindings.box.current ? new ResizeObserver(again) : null;
+    ro?.observe(bindings.box.current);
+    return () => { caf(frame); ro?.disconnect(); window.removeEventListener?.("resize", again); vv?.removeEventListener?.("resize", again); vv?.removeEventListener?.("scroll", again); };
   }, [menOpen]);
   useEffect(() => {
     const el = menList.current;
@@ -1537,7 +1545,9 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     setValue(r.text);
   };
   const chooseMention = (row) => {
-    if (!row || !menAt) return;
+    // Never mid-composition, whatever picked it (a key, a tap, a click): the draft and caret this render has are from before
+    // the IME started, and its text would be lost (Prism #4810). compositionstart does not render, so this is the only gate.
+    if (!row || !menAt || bindings.composing) return;
     recordEdit(input.current);                         // #2342: a step Ctrl+Z goes back from
     const r = insertChatMention(value, menAt, caret, row, menRows.map((x) => x.insert));
     refCaret.current = r.caret;

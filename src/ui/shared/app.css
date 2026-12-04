@@ -3357,11 +3357,11 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* Taller than the other lists, up to what the view leaves above the box (the keyboard up included), so 8 rows and both headings
    show without scrolling where there is room. When more rows are below, the bottom fades (.men-more, panel-chat.js): a row cut
    by a few px read as the end of the list. The fade sits at the bottom of the visible list and takes no room. And then the list's
-   height is snapped (--men-snap, panel-chat.js) so its bottom cuts the last row it shows through the middle: a whole row under
+   height is snapped (--men-snap, panel-chat.js) so its bottom cuts the last row it shows through its text (68% down): a whole row under
    the fade read as a disabled one; a cut row says "more below". */
 .cmd-palette.mention-menu { max-height: min(var(--men-snap, 420px), 420px, calc(var(--view-h, 100dvh) - 130px)); }
-.cmd-palette.mention-menu.men-more::after { content: ""; display: block; position: sticky; bottom: calc(-1 * var(--s-1)); height: 24px;
-  margin-top: -24px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg) 85%); }
+.cmd-palette.mention-menu.men-more::after { content: ""; display: block; position: sticky; bottom: calc(-1 * var(--s-1)); height: 12px;
+  margin-top: -12px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg)); }
 .cmd-palette .cmd-arg { color: var(--text-3); }
 .cmd-palette .cmd-none { color: var(--text-3); cursor: default; }
 .cmd-card { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface); font-size: var(--fs-sm); }
