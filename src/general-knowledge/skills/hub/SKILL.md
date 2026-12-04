@@ -768,7 +768,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
   fingerprint, the administrator approves). A refusal there names the owner: "*name* can't connect a Fleet right now:
   they aren't in the allowed groups, or they've been blocked from connecting."
 - **Notices**: "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it." A Fleet
-  that joined by code reads "Approved with a join code by your Hub administrator." Directory connection changes are
+  that joined by code reads "Approved with a join code." Directory connection changes are
   listed there too and need **Acknowledge**.
 - **This Hub** shows the Hub's name (**Hub name**, up to 64 characters) and what identifies it; **Edit AD connection**
   opens the directory settings.

@@ -23,7 +23,7 @@ describe("current member Settings explicitly leases notice v3", () => {
   it("requests the compatible query and renders the actual code provenance, then retires its lease", async () => {
     const r = client(), p = await mount(r.client);
     expect(r.confirm.api.mock.calls[0][0]).toBe("/api/hub/member/pairing?v=2&notices=3");
-    expect(p.root.textContent).toContain("Approved with a join code by your Hub administrator");
+    expect(p.root.textContent).toContain("Approved with a join code.");
     expect(p.root.textContent).not.toContain("Approved by your Hub's group policy");
     await p.unmount(); expect(r.client.pairingNotices()).toEqual([]);
   });

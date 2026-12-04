@@ -34,7 +34,7 @@ describe("install.ps1 template", () => {
   it("has only validated build placeholders and the static personal-mode choice", () => {
     expect(template.split(RUNTIME_INSTALL_VERSION_TOKEN)).toHaveLength(2);
     expect(template.split(RUNTIME_INSTALL_SHA256_TOKEN)).toHaveLength(2);
-    expect(template.match(/@@[A-Z0-9_]+@@/g)!.sort()).toEqual([RUNTIME_INSTALL_SHA256_TOKEN, RUNTIME_INSTALL_VERSION_TOKEN,"@@AGEND_RUNTIME_PERSONAL@@"].sort());
+    expect(template.match(/@@[A-Z0-9_]+@@/g)!.sort()).toEqual([RUNTIME_INSTALL_SHA256_TOKEN, RUNTIME_INSTALL_VERSION_TOKEN,"@@AGEND_RUNTIME_PERSONAL@@", "@@AGEND_RUNTIME_PRIVACY@@"].sort());
     const script = renderRuntimeInstallScript(template, bundle);
     expect(script).toContain(`$pinnedVersion = '${bundle.version}'`); expect(script).toContain(`$pinnedSha256 = '${bundle.sha256}'`);
     expect(script).not.toMatch(/@@/);

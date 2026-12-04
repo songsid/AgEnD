@@ -16,10 +16,10 @@ register("enrolmentCode", {
     loadFailed: "Join codes could not be read. Check again before creating another code.",
     createFailed: "The result could not be verified. Check the code list before creating another code.",
     endFailed: "The result could not be verified. Check this code again.", ended: "The code has ended. Fleets already connected are unchanged.",
-    limited: "The Hub is busy. Try again shortly.", denied: "Only the configured Hub administrator can manage join codes.",
+    limited: "The Hub is busy. Try again shortly.", denied: "Managing join codes needs a Hub administrator or a role with “Manage joining”.",
     queued: "Many people are connecting at once. Waiting in the queue…",
     scopeDenied: "You are outside the scope of this join code.", codeEnded: "This join code is no longer valid or has been used up.",
-    byCode: "Approved with a join code by your Hub administrator.",
+    byCode: "Approved with a join code.",
   },
   "zh-TW": {
     create: "建立加入碼", expires: "有效到", hour: "1 小時後", today: "今天結束", week: "7 天後",
@@ -37,10 +37,10 @@ register("enrolmentCode", {
     loadFailed: "無法讀取加入碼。請先再次檢查，再建立另一組碼。",
     createFailed: "目前無法確認結果。請先檢查加入碼清單，再建立另一組碼。",
     endFailed: "目前無法確認結果，請再次檢查這組碼。", ended: "加入碼已停用，已連接的 Fleet 不受影響。",
-    limited: "Hub 目前忙碌，請稍後再試。", denied: "只有指定的 Hub 管理員可以管理加入碼。",
+    limited: "Hub 目前忙碌，請稍後再試。", denied: "管理加入碼需要 Hub 管理員，或有「管理加入方式」權限的角色。",
     queued: "目前很多人同時加入，正在排隊…",
     scopeDenied: "你不在這組加入碼允許的範圍。", codeEnded: "加入碼已失效或已用完。",
-    byCode: "由 Hub 管理員透過加入碼核准。",
+    byCode: "已用加入碼核准。",
   },
 });
 export const he = (key, ...args) => t(`enrolmentCode.${key}`, ...args);
