@@ -65,8 +65,13 @@ try {
  $rootBefore = Sddl-RootFixture $root
  $childBefore = Sddl-RootFixture $protectedChild
  $safe = Join-Path $protectedChild 'Runtime'
- & $PrivacyScript -Directory $safe -RuntimeProfile
- & $PrivacyScript -Directory $safe -RuntimeProfile
+ try {
+  & $PrivacyScript -Directory $safe -RuntimeProfile
+  & $PrivacyScript -Directory $safe -RuntimeProfile
+ } catch {
+  Write-Host $_.ScriptStackTrace
+  throw
+ }
  Assert-RootFixture (Test-Path -LiteralPath $safe -PathType Container) 'The verified root-only Modify fixture did not admit the protected path'
  Assert-RootFixture ((Sddl-RootFixture $protectedChild) -ceq $childBefore) 'The protected child DACL changed'
  Assert-RootFixture ((Sddl-RootFixture $root) -ceq $rootBefore) 'The admitted root DACL changed'

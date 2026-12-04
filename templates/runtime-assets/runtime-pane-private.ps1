@@ -38,15 +38,14 @@ if ($RuntimeProfile) {
  # A verified volume root with a checked, existing child has no replaceable parent
  # entry and cannot become a reparse point while nonempty. Keep all other checks.
  $rootControl = [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x50000000
- $modify = [int][Security.AccessControl.FileSystemRights]::Modify
- $withoutSynchronize = -bnot [int][Security.AccessControl.FileSystemRights]::Synchronize
 
- function Get-VerifiedVolumeDevice([string]$rootPath,[string]$existingPath) {
+ function Get-VerifiedVolumeDevice([string]$rootPath,[string]$existingPath,$rootAcl) {
   if ($rootPath -cnotmatch '^[a-zA-Z]:\\$' -or $existingPath -eq $rootPath) { return $null }
   if (-not ('AgEnD.RuntimeNtfsVolume' -as [type])) {
    Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
@@ -103,6 +102,24 @@ namespace AgEnD {
    return MatchesPath(device, existing) ? device : null;
   }
 
+  // Returns the disallowed rights, or -1 if the raw ACL cannot prove the exception.
+  public static int RootAclBlock(RawAcl acl, string[] trusted, int namespaceWrite) {
+   bool sawModify = false;
+   foreach (GenericAce entry in acl) {
+    if (entry.AceType != AceType.AccessAllowed && entry.AceType != AceType.AccessDenied) return -1;
+    if (entry.AceType == AceType.AccessDenied || (entry.AceFlags & AceFlags.InheritOnly) != 0) continue;
+    var ace = entry as CommonAce;
+    if (ace == null) return -1;
+    if (Array.IndexOf(trusted, ace.SecurityIdentifier.Value) >= 0) continue;
+    int matched = ace.AccessMask & namespaceWrite;
+    if (matched == 0) continue;
+    // NTFS maps GenericWrite to concrete Write rights. None of its subsets qualify.
+    if ((ace.AccessMask & ~(int)FileSystemRights.Synchronize) != (int)FileSystemRights.Modify) return matched;
+    sawModify = true;
+   }
+   return sawModify ? 0 : -1;
+  }
+
   public static bool MatchesPath(string device, string path) {
    using (var handle = OpenDirectory(path)) {
     if (handle.IsInvalid) return false;
@@ -115,7 +132,9 @@ namespace AgEnD {
 }
 '@
   }
-  return [AgEnD.RuntimeNtfsVolume]::VerifyRoot($rootPath,$existingPath)
+  $rootBlock = [AgEnD.RuntimeNtfsVolume]::RootAclBlock($rootAcl,[string[]]$ancestorAllowed,[int]$namespaceWrite)
+  if ($rootBlock -ne 0) { return @{ blocked = $rootBlock } }
+  return @{ device = [AgEnD.RuntimeNtfsVolume]::VerifyRoot($rootPath,$existingPath) }
  }
  function Stable-Ancestor($entry,[int]$distance,[string]$existingPath) {
   Real-Entry $entry
@@ -133,29 +152,10 @@ namespace AgEnD {
    if ($matched) { $blockedMask = $matched; break }
   }
   if ($null -eq $blockedMask) { return }
-  $eligibleRoot = $null -eq $entry.Parent -and $owner -ne $user.Value
-  if ($eligibleRoot) {
-   foreach ($ace in $raw.DiscretionaryAcl) {
-    if ($ace.AceType -notin @([Security.AccessControl.AceType]::AccessAllowed,[Security.AccessControl.AceType]::AccessDenied)) {
-     $eligibleRoot = $false
-     break
-    }
-    if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
-        ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) -or
-        $ace.SecurityIdentifier.Value -in $ancestorAllowed) { continue }
-    $matched = $ace.AccessMask -band $namespaceWrite
-    # NTFS can map GenericWrite to concrete Write bits. Require the full
-    # Modify mask on each relevant ACE rather than admitting its subsets.
-    if ($matched -and (($matched -band $rootControl) -or ($ace.AccessMask -band $withoutSynchronize) -ne $modify)) {
-     $blockedMask = $matched
-     $eligibleRoot = $false
-     break
-    }
-   }
-  }
-  if ($eligibleRoot) {
-   try { $device = Get-VerifiedVolumeDevice $entry.FullName $existingPath } catch { $device = $null }
-   if ($device) { return $device }
+  if ($null -eq $entry.Parent -and $owner -ne $user.Value) {
+   try { $proof = Get-VerifiedVolumeDevice $entry.FullName $existingPath $raw.DiscretionaryAcl } catch { $proof = $null }
+   if ($proof.device) { return $proof.device }
+   if ($proof.blocked -gt 0) { $blockedMask = $proof.blocked }
   }
   # Only numeric diagnostic data crosses the child boundary. The caller derives the path.
   [Console]::Out.WriteLine(('AGEND_RUNTIME_ANCESTOR_ACL {0} {1}' -f $distance, [int]$blockedMask))
