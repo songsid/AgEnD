@@ -1,5 +1,7 @@
 # Preserving a Hub identity during a host move
 
+While the Hub is running, edit its settings through AgEnD. Manual edits inside `AGEND_HOME` are unsupported. Stop the Hub before running `agend import`; use the same version for export and import. Also stop it before other offline maintenance, and leave `.hub-owner.sqlite` and its journal out of copies and snapshots.
+
 Design and rehearsal only, at `e05fb8189698dd4bf804e3993a914e8e03a911d9`. No running installation was inspected or changed. See [中文操作手冊](hub-host-move-runbook.zh-TW.md) and [scratch evidence](../evidence/hub-host-move-m3792/verification.json).
 
 ## Decision in plain words

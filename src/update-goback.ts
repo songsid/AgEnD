@@ -24,6 +24,7 @@ import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest } from "./update-snapshot-manifest.js";
 import { walkScope } from "./update-snapshot.js";
+import { hasHubServerState, isHubServerStatePath } from "./hub/compose/storage.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 
 /** The lowest transaction protocol a version Go back returns to must speak (handoff takeover, the fleet's hand-back). */
@@ -59,6 +60,16 @@ function installedVersion(entries: RetainedEntry[], io: JournalIo, home: string)
   } catch { return null; }
 }
 
+function hubGoBackRefusal(home: string, snapshotDir: string): string | null {
+  const snapshot = readManifest(snapshotDir);
+  if (!hasHubServerState(home) && !snapshot?.entries.some(entry => isHubServerStatePath(entry.rel))) return null;
+  // Legacy retained packages cannot prove that they accept the live Hub schema and coordinate its writers.
+  // Restoring the older Hub unit to make such a package start could bring back revoked sessions and grants.
+  return getLocale() === "zh-TW"
+    ? "Hub 資料比這個版本可安全開啟的資料更新。請保留目前版本，或在接受遺失快照後變更的前提下，依文件從快照還原。"
+    : "This Hub's data is newer than this version can safely open. Stay on the current version, or follow the documented restore procedure if you accept losing changes made since the snapshot.";
+}
+
 /** Why an entry isn't offered (null: it is). Reads only; nothing is written. */
 function unavailableReason(home: string, e: RetainedEntry, now: number, io: JournalIo): string | null {
   if (e.used) return `Go back to ${e.from} was already used (${e.used.by})`;
@@ -70,6 +81,8 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   const id = identityOf(record);
   if (!id) return "the update's recorded ownership is missing or malformed";
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
+  const hubRefusal = hubGoBackRefusal(home, e.snapshotDir);
+  if (hubRefusal) return hubRefusal;
   const pre = readAttemptPreimage(e.preimage.dir, e.preimage.manifestSha256);
   if (!pre.ok) return `the package from before the update doesn't verify: ${pre.reason}`;
   if (e.unitPreimage !== null && !existsSync(e.unitPreimage)) return "the service definition from before the update is missing";
@@ -216,7 +229,10 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
   return runUpdate(home, opened.attempt, { target: { name: init.from.name, version: kept.from, integrity: null }, command: ["agend-go-back", committedId] }, {
     ...d,
     // Blocking 2 (Fable): the guard again, right before anything is restored, against the snapshot just taken of now.
-    beforeInstall: () => goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard),
+    beforeInstall: () => {
+      const reason = hubGoBackRefusal(home, kept.snapshotDir);
+      return reason ? { ok: false, reason } : goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
+    },
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");
       mkdirSync(work, { recursive: true, mode: 0o700 });

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import {
   mkdirSync,
+  chmodSync,
   writeFileSync,
   readFileSync,
   existsSync,
@@ -70,6 +71,47 @@ describe("ccd export", () => {
     expect(listing).toContain("session-id");
     expect(listing).not.toContain("fleet.log");
     expect(listing).not.toContain("daemon.log");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("Hub archive admission", () => {
+  it("holds full exports behind the Hub lease and does not archive its inode", async () => {
+    const { exportConfig } = await import("../src/export-import.js");
+    const { takeHubOwnerLease } = await import("../src/hub/owner-lease.js");
+    const home = makeDataDir("hub-archive-export");
+    chmodSync(home, 0o700);
+    mkdirSync(join(home, "hub", "floors"), { recursive: true });
+    writeFileSync(join(home, "hub", "floors", "transport"), "5");
+    const archive = join(TMP, "hub-full.tar.gz");
+    const owner = takeHubOwnerLease(home);
+    try {
+      await expect(exportConfig(home, archive, true)).rejects.toThrow(/already in use/);
+      expect(existsSync(archive)).toBe(false);
+    } finally { owner.release(); }
+    await exportConfig(home, archive, true);
+    const files = execFileSync("tar", ["tzf", archive], { encoding: "utf8" });
+    expect(files).toContain("hub/floors/transport");
+    expect(files).not.toContain(".hub-owner.sqlite");
+  });
+
+  it("rejects a config import against a running Hub before creating backups", async () => {
+    const { exportConfig, importConfig } = await import("../src/export-import.js");
+    const { takeHubOwnerLease } = await import("../src/hub/owner-lease.js");
+    const source = makeDataDir("hub-archive-src");
+    writeFileSync(join(source, "fleet.yaml"), "hub: { enabled: false }");
+    const archive = join(TMP, "to-running-hub.tar.gz");
+    await exportConfig(source, archive, false);
+    const home = makeDataDir("hub-archive-dst");
+    chmodSync(home, 0o700);
+    mkdirSync(join(home, "hub", "floors"), { recursive: true });
+    writeFileSync(join(home, "hub", "floors", "transport"), "5");
+    writeFileSync(join(home, "fleet.yaml"), "hub: { enabled: true }");
+    const owner = takeHubOwnerLease(home);
+    try {
+      await expect(importConfig(home, archive)).rejects.toThrow(/already in use/);
+      expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe("hub: { enabled: true }");
+      expect(readdirSync(home)).not.toContain(expect.stringMatching(/^fleet\.yaml\.bak\./));
+    } finally { owner.release(); }
   });
 });
 

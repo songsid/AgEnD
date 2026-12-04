@@ -8,7 +8,7 @@ import { request, Server as HttpsServer } from "node:https";
 import { connect as tlsConnect } from "node:tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { verify, createPublicKey, randomUUID, createHash, randomBytes } from "node:crypto";
 import yaml from "js-yaml";
@@ -2410,7 +2410,12 @@ describe.skipIf(process.platform === "win32")("local directory settings while of
       await Promise.race([entered, result.then(() => undefined)]); await new Promise<void>(resolve => setImmediate(resolve));
       expect(completed).toBe(false); expect(createDirectory).toHaveBeenCalledOnce(); expect(closeDb).not.toHaveBeenCalled();
       release(); await result;
-      expect(closeDb).toHaveBeenCalledOnce(); expect(createDirectory).toHaveBeenCalledTimes(mode === "Stop" ? 1 : 2);
+      // The state DB closes before the separate lease DB, even after a failed drain.
+      expect(closeDb.mock.contexts.map(db => (db as Database.Database).name)).toEqual([
+        join(r.hub.home, "hub", "hub.sqlite"),
+        join(realpathSync(r.hub.home), ".hub-owner.sqlite"),
+      ]);
+      expect(createDirectory).toHaveBeenCalledTimes(mode === "Stop" ? 1 : 2);
     } finally { release(); writeFileSync(secretPath, secret); await continuation?.catch(() => {}); await runtime.close(); closeDb.mockRestore(); probe.close(); }
   });
   it.each(["unchanged", "ABA", "Refresh", "Stop"])("a held cold selection has the expected lifetime after %s", async mode => {

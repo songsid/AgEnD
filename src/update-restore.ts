@@ -18,6 +18,8 @@
  *   unit by its identity in `replaced/`, a restored one by matching the manifest) and logged; anything the table
  *   doesn't cover is manual-recovery. `snapshot/` and `replaced/` are never modified by a retry.
  */
+import { isHubServerStatePath, SERVER_SET } from "./hub/compose/storage.js";
+import { takeHubOwnerLease, type HubOwnerLease } from "./hub/owner-lease.js";
 import { createHash } from "node:crypto";
 import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
@@ -147,6 +149,17 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   const intact = verifySnapshot(source, manifest);
   if (!intact.ok) return { ok: false, manual: true, reason: `the snapshot doesn't verify: ${intact.reason}` };
   const manifestSha256 = createHash("sha256").update(readFileSync(join(source, SNAPSHOT_MANIFEST))).digest("hex");
+  let hubOwner: HubOwnerLease | undefined;
+  try {
+    // Current and asided files matter on resume, even when there is no Hub data in the old snapshot.
+    if (manifest.entries.some(e => isHubServerStatePath(e.rel))
+      || [home, replaced].some(root => [SERVER_SET.database, ...SERVER_SET.floors].some(rel => identOf(join(root, rel))))) {
+      // This restore is called only after the updater has fenced writers and taken the state drain.
+      hubOwner = takeHubOwnerLease(home);
+    }
+  } catch (error) {
+    return { ok: false, manual: false, reason: (error as Error).message };
+  }
 
   try {
     // ── The plan: written once, durable before anything moves ──
@@ -274,5 +287,5 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     if (err instanceof Manual) return { ok: false, manual: true, reason: err.message };
     if (err instanceof Retryable) return { ok: false, manual: false, reason: err.message };
     throw err;                                                       // a crash (or an injected one): the retry replays
-  }
+  } finally { hubOwner?.release(); }
 }

@@ -7,6 +7,8 @@ import { SERVER_SET, readKeyFile } from "./compose/storage.js";
 import { readHubIdentity, readHubMemberTls } from "./tls.js";
 import { HubTransportStore } from "./store.js";
 import { HubFileVersionFloor } from "./version-floor.js";
+import { takeHubServingOwnerLease } from "./owner-lease.js";
+import { hubMigrationsWithOwner } from "./owner-protocol.js";
 import { createHubDirectorySettingsDecision, type HubDirectorySettingsDecision } from "./settings-directory-decision.js";
 import { createHubDirectoryNotices, type HubDirectoryNotices } from "./settings-directory-notices.js";
 import { HUB_DIRECTORY_RECOVERY_MIGRATION } from "./settings-directory-recovery-intent.js";
@@ -30,14 +32,18 @@ export interface HubDirectoryRecoveryOptions {
 }
 function openState(options: HubDirectoryRecoveryOptions) {
   const { home, hubId, memberOrigin } = options, set = structuredClone(options.stateSet ?? SERVER_SET);
-  if (set.floors.length !== 1 || set.keys.length !== 1 || inspectStateSet(home, set) !== "complete") {
-    throw new HubStateError("hub-state-mismatch", "directory recovery requires the complete existing state set");
-  }
-  if (readHubIdentity({ home, memberOrigin }).hubId !== hubId) throw new HubStateError("hub-state-mismatch", "directory recovery identity differs");
-  const db = openHubDatabase(home, set.database, { create: false });
+  const ownerLease = takeHubServingOwnerLease(home);
+  let opened: ReturnType<typeof openHubDatabase> | undefined;
   let key: Buffer | undefined;
   try {
-    assertHubMigrationsCurrent(db, hubRoleMigrationsForState(db,options.migrations));
+    if (set.floors.length !== 1 || set.keys.length !== 1 || inspectStateSet(home, set) !== "complete") {
+      throw new HubStateError("hub-state-mismatch", "directory recovery requires the complete existing state set");
+    }
+    if (readHubIdentity({ home, memberOrigin }).hubId !== hubId) {
+      throw new HubStateError("hub-state-mismatch", "directory recovery identity differs");
+    }
+    const db = opened = openHubDatabase(home, set.database, { create: false });
+    assertHubMigrationsCurrent(db, hubMigrationsWithOwner(db, hubRoleMigrationsForState(db, options.migrations), ownerLease));
     // A registry row alone cannot replace the authority tables. These reads never recreate a lost component.
     for (const sql of [
       "SELECT singleton,operation_id,directory_epoch FROM hub_settings_head LIMIT 0",
@@ -54,8 +60,13 @@ function openState(options: HubDirectoryRecoveryOptions) {
       appendAudit: (record, owning) => audit.appendInTransaction(record, owning) });
     const decision = createHubDirectorySettingsDecision({ db, transport, hubId });
     decision.inspect(); // A raised/missing floor, lost head or browser epoch is never initialized to zero.
-    return { decision, db, transport, audit, close() { try { db.close(); } finally { key?.fill(0); } } };
-  } catch (error) { try { db.close(); } finally { key?.fill(0); } throw error; }
+    return { decision, db, transport, audit, close() {
+      try { db.close(); ownerLease?.release(); } finally { key?.fill(0); }
+    } };
+  } catch (error) {
+    try { opened?.close(); ownerLease?.release(); } finally { key?.fill(0); }
+    throw error;
+  }
 }
 function withState<T>(options: HubDirectoryRecoveryOptions, work: (participant: ReturnType<typeof openState>) => T): T {
   const state = openState(options);
