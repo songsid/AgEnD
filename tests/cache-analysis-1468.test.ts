@@ -307,6 +307,15 @@ describe("the scanner", () => {
 });
 
 // ── The service ──
+/**
+ * M-4140: every service a test starts is stopped, awaited, before the test's directory is removed, even when the test throws
+ * first. stop() drains the pass in flight and saves under the directory; unawaited, that save raced the removal (ENOTEMPTY)
+ * or recreated the directory after it. The awaits inside the tests stay: a restart must see the previous service's state.
+ */
+const owned: CacheService[] = [];
+const own = (s: CacheService): CacheService => { owned.push(s); return s; };
+const drainOwned = async (): Promise<void> => { for (const s of owned.splice(0)) await s.stop(); };
+
 function walk(root: string): Array<{ path: string; mtimeMs: number }> {
   const out: Array<{ path: string; mtimeMs: number }> = [];
   const go = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) go(p); else if (e.name.startsWith("rollout-")) out.push({ path: p, mtimeMs: statSync(p).mtimeMs }); } };
@@ -318,7 +327,7 @@ describe("the service", () => {
   let dir: string;
   let insts: CacheInstance[];
   const NOW = Date.parse("2026-10-08T21:00:00.000Z");
-  const make = (over: Partial<ConstructorParameters<typeof CacheService>[0]> = {}) => new CacheService({
+  const make = (over: Partial<ConstructorParameters<typeof CacheService>[0]> = {}) => own(new CacheService({
     instances: () => insts,
     claudeProjectsDir: () => join(dir, "projects"),
     claudeKey: (wd) => wd.replace(/[^a-zA-Z0-9]/g, "-"),
@@ -327,7 +336,7 @@ describe("the service", () => {
     metaPath: join(dir, "codex-meta.json"),
     now: () => NOW,
     ...over,
-  });
+  }));
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "cache-svc-"));
     const wdClaude = join(dir, "wd-claude"), wdCodex = join(dir, "wd-codex");
@@ -353,7 +362,7 @@ describe("the service", () => {
     // Another directory's rollout: not this instance's.
     writeFileSync(join(day, "rollout-b.jsonl"), readFileSync(join(FIX, "codex-rollout.jsonl"), "utf8"));
   });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await drainOwned(); rmSync(dir, { recursive: true, force: true }); });
 
   it("reads each instance's own files; the statuses for kiro, other CLIs and no transcript", async () => {
     const s = make();
@@ -535,24 +544,24 @@ describe("#1470 review — the service", () => {
       const wd = join(d, "w"); mkdirSync(wd);
       const proj = join(d, "projects", wd.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(proj, { recursive: true });
       copyFileSync(join(FIX, "claude-transcript.jsonl"), join(proj, "s.jsonl"));
-      const s = new CacheService({ instances: () => [{ name: "w", backend: "claude-code", workingDirectory: wd, ledgerPath: join(d, "w.json") }],
+      const s = own(new CacheService({ instances: () => [{ name: "w", backend: "claude-code", workingDirectory: wd, ledgerPath: join(d, "w.json") }],
         claudeProjectsDir: () => join(d, "projects"), claudeKey: (x) => x.replace(/[^a-zA-Z0-9]/g, "-"), codexSessionsDir: () => d, listRollouts: () => [],
-        metaPath: join(d, "m.json"), now: () => Date.parse("2026-10-08T21:00:00.000Z") });
+        metaPath: join(d, "m.json"), now: () => Date.parse("2026-10-08T21:00:00.000Z") }));
       await Promise.all([s.pass(), s.pass(), s.kick()]);
       const r = await s.report("24h"); await s.stop();
       expect(r.instances[0]!.analysis!.requests).toBe(4);
-    } finally { rmSync(d, { recursive: true, force: true }); }
+    } finally { await drainOwned(); rmSync(d, { recursive: true, force: true }); }
   });
 
   let dir: string;
   const NOW = Date.parse("2026-10-08T21:00:00.000Z");
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "cache-rev-svc-")); mkdirSync(join(dir, "sessions", "d"), { recursive: true }); mkdirSync(join(dir, "projects"), { recursive: true }); });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await drainOwned(); rmSync(dir, { recursive: true, force: true }); });
   const codexInst = (name: string, wd: string): CacheInstance => ({ name, backend: "codex", workingDirectory: wd, ledgerPath: join(dir, "state", `${name}.json`) });
-  const svc = (insts: CacheInstance[], over: Record<string, unknown> = {}) => new CacheService({
+  const svc = (insts: CacheInstance[], over: Record<string, unknown> = {}) => own(new CacheService({
     instances: () => insts, claudeProjectsDir: () => join(dir, "projects"), claudeKey: (wd) => wd.replace(/[^a-zA-Z0-9]/g, "-"),
     codexSessionsDir: () => join(dir, "sessions"), listRollouts: walk, metaPath: join(dir, "meta.json"), now: () => NOW, ...over,
-  });
+  }));
   const rollout = (cwd: string) => readFileSync(join(FIX, "codex-rollout.jsonl"), "utf8").replaceAll("/work/codex-sample", cwd);
   const requestsOf = async (s: CacheService, name: string) => (await s.report("24h")).instances.find((i) => i.name === name)!;
   /** Requests read for an instance — asserting first that it was analysed at all. */
