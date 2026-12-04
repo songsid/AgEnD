@@ -154,7 +154,7 @@ class RoomInvitations implements HubRoomInvitations {
       const teams = this.core.deps.roomTeams;
       if ("team" in selected) {
         const team = selected.team; if (!teams) throw new HubProtocolError("unavailable");
-        if (!teamInScope(db, team, viewer)) throw new HubProtocolError("not-found");
+        if (!teamInScope(teams, db, team, viewer)) throw new HubProtocolError("not-found");
         const expanded = teams.expand(db, [team]); if (expanded.missing.length) throw new HubProtocolError("not-found");
         teamImage = { id: team, expanded };
         agents = expanded.people.flatMap(owner => (db.prepare("SELECT id FROM hub_exposures WHERE owner=? AND state='published' AND sharing_paused=0 ORDER BY id")
@@ -195,8 +195,9 @@ class RoomInvitations implements HubRoomInvitations {
       if (!equal(this.host.managerRoom(db, roomId, actor.id), room)) throw new HubProtocolError("conflict");
       if (teamImage) {
         const selected = teamImage as { id: string; expanded: unknown };
-        if (!teamInScope(db, selected.id, viewer)) throw new HubProtocolError("not-found");
-        if (this.core.deps.roomTeams !== teams || !equal(teams!.expand(db, [selected.id]), selected.expanded)) throw new HubProtocolError("conflict");
+        if (!teams || this.core.deps.roomTeams !== teams) throw new HubProtocolError("conflict");
+        if (!teamInScope(teams, db, selected.id, viewer)) throw new HubProtocolError("not-found");
+        if (!equal(teams.expand(db, [selected.id]), selected.expanded)) throw new HubProtocolError("conflict");
       }
       return { invited: result.map(invited), changes };
     }, this.fence(ctx)));

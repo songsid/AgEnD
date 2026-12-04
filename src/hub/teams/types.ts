@@ -27,6 +27,8 @@ export interface HubTeamExpansion {
  * Callers retain those current checks; no AD call or member enumeration occurs here.
  */
 export interface HubTeamReader {
+  /** New team selections require this current scope proof for non-admin viewers. */
+  visible?(db: Database.Database, teamId: string, person: PersonId): boolean;
   read(db: Database.Database, teamId: string): HubTeamSnapshot | null;
   expand(db: Database.Database, teamIds: readonly string[]): HubTeamExpansion;
   /** Live roster membership for ask grants and creator rights; null means the team is missing/deleted. */

@@ -48,6 +48,7 @@ class Teams implements HubTeams {
   private readonly feedbackBuckets = new Map<string, { at: number; count: number }>();
   constructor(private readonly core: HubCore, private readonly usage: HubTeamUsage) {}
   readonly read = hubTeamReader.read;
+  readonly visible = hubTeamReader.visible;
   readonly expand = hubTeamReader.expand;
   readonly isMember = hubTeamReader.isMember;
   readonly candidates = hubTeamCandidates;

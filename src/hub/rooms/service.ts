@@ -802,7 +802,7 @@ export class HubGroupRooms {
     const expansion = (db: DB) => {
       if (!body.teams.length) return { teams: [], people: [], missing: [] };
       if (!teams || teams !== this.core.deps.roomTeams) throw new HubProtocolError("unavailable");
-      if (body.teams.some(id => !teamInScope(db, id, viewer))) throw new HubProtocolError("invalid");
+      if (body.teams.some(id => !teamInScope(teams, db, id, viewer))) throw new HubProtocolError("invalid");
       const found = teams.expand(db, body.teams); if (found.missing.length) throw new HubProtocolError("invalid"); return found;
     };
     const selected = this.core.atomic(expansion, this.fence(ctx)), image = JSON.stringify(selected);
@@ -912,7 +912,7 @@ export class HubGroupRooms {
     const expansion = (db: DB) => {
       if (body.kind !== "team") return null;
       if (!teams || this.core.deps.roomTeams !== teams) throw new HubProtocolError("unavailable");
-      if (!teamInScope(db, body.id, viewer)) throw new HubProtocolError("invalid");
+      if (!teamInScope(teams, db, body.id, viewer)) throw new HubProtocolError("invalid");
       const out = teams.expand(db, [body.id]); if (out.missing.length) throw new HubProtocolError("invalid"); return out;
     };
     const selectedTeam = this.core.atomic(expansion, this.fence(ctx)), teamImage = JSON.stringify(selectedTeam);

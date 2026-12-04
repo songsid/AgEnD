@@ -60,8 +60,11 @@ function read(db: Database.Database, id: string): HubTeamSnapshot | null {
 }
 
 /** All calls use the caller's current synchronous transaction, including its final comparison. */
-export const hubTeamReader: HubTeamReader = Object.freeze({
+export const hubTeamReader: Readonly<Required<HubTeamReader>> = Object.freeze({
   read,
+  visible(db: Database.Database, id: string, viewer: PersonId) {
+    return !!db.prepare(`SELECT 1 FROM hub_teams t WHERE t.id=@id AND ${visibleTeamWhere}`).get({ id, viewer });
+  },
   expand(db: Database.Database, ids: readonly string[]) {
     const teams: { id: string; revision: number }[] = [], people = new Set<PersonId>(), missing: string[] = [];
     for (const id of [...new Set(ids)].sort()) {
@@ -95,9 +98,9 @@ export const visibleTeamWhere = `t.deleted=0 AND (@viewer IS NULL OR t.lead=@vie
   OR (t.lead=(SELECT person FROM hub_team_leads WHERE team_id=t.id ORDER BY position LIMIT 1)
     AND EXISTS (SELECT 1 FROM hub_team_leads l WHERE l.team_id=t.id AND l.person=@viewer)))`;
 
-/** Callers still check that the selected team exists through their mounted reader. */
-export function teamInScope(db: Database.Database, id: string, viewer: PersonId | null): boolean {
-  return viewer === null || !!db.prepare(`SELECT 1 FROM hub_teams t WHERE t.id=@id AND ${visibleTeamWhere}`).get({ id, viewer });
+/** A legacy reader cannot prove non-admin visibility. Callers still check that a selection exists. */
+export function teamInScope(reader: HubTeamReader, db: Database.Database, id: string, viewer: PersonId | null): boolean {
+  return viewer === null || reader.visible?.(db, id, viewer) === true;
 }
 
 /** Feedback only; closed picker contracts deliberately keep the original three fields. */

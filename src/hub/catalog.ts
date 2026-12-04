@@ -443,14 +443,14 @@ export class HubCatalogService {
         const reader = this.core.deps.roomTeams, read = reader?.read, teamId = input.subject.teamId;
         if (!reader || !read) throw new HubProtocolError("unavailable");
         const viewer = await teamVisibility(ctx, me);
-        const selected = this.core.atomic(db => teamInScope(db, teamId, viewer) ? read.call(reader, db, teamId) : null);
+        const selected = this.core.atomic(db => teamInScope(reader, db, teamId, viewer) ? read.call(reader, db, teamId) : null);
         if (!selected) throw new HubProtocolError("not-found");
         const image = JSON.stringify(selected);
         directoryPermit = { assertCurrent: () => {
           this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
           if (this.core.deps.roomTeams !== reader || reader.read !== read) throw new HubProtocolError("conflict");
           this.core.atomic(db => {
-            if (!teamInScope(db, teamId, viewer)) throw new HubProtocolError("not-found");
+            if (!teamInScope(reader, db, teamId, viewer)) throw new HubProtocolError("not-found");
             if (JSON.stringify(read.call(reader, db, teamId)) !== image) throw new HubProtocolError("conflict");
           });
         } };

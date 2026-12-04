@@ -63,13 +63,20 @@ it("routes invitation lists/actions and sends an owner invitation event without 
 });
 it("uses a Team's live roster for creator rights and snapshots expansion when creating a room", async () => {
   const w = await world(), team = randomUUID(); let active = true, revision = 1;
-  r!.httpDeps.roomTeams = { read: () => active ? { id: team, revision, name: "Project", department: { realm: "corp", objectGuid: randomUUID() }, lead: personKeyString(w.alex), leads: [personKeyString(w.alex)], members: [personKeyString(w.alex)] } : null,
+  const alex = personKeyString(w.alex);
+  const reader = r!.httpDeps.roomTeams = { read: () => active ? { id: team, revision, name: "Project", department: { realm: "corp", objectGuid: randomUUID() }, lead: alex, leads: [alex], members: [alex] } : null,
     expand: (_db, ids) => ({ teams: active ? ids.map(id => ({ id, revision })) : [], people: active ? [personKeyString(w.alex)] : [], missing: active ? [] : [...ids] }),
     isMember: () => active ? { revision, member: true } : null };
   await r!.restartHttp();
   expect((await r!.call(w.admin, "PUT", "/hub/v1/admin/rooms/creators", { people: [], teams: [team] })).status).toBe(200);
   expect((await r!.call(w.a, "GET", "/hub/v1/rooms?v=2")).json.me.canCreateRooms).toBe(true);
-  const made = await r!.call(w.a, "POST", "/hub/v1/rooms", { name: "Team room", teams: [team] }); expect(made.status).toBe(200);
+  const create = (id: string) => r!.call(w.a, "POST", "/hub/v1/rooms", { name: "Team room", teams: [id] });
+  // A mounted legacy reader can still evaluate stored creator rights but cannot prove a new team selection.
+  expect(await create(team)).toMatchObject({ status: 400, json: { code: "invalid" } });
+
+  r!.httpDeps.roomTeams = { ...reader, visible: (_db, id, person) => active && id === team && person === alex };
+  expect(await create(randomUUID())).toMatchObject({ status: 400, json: { code: "invalid" } });
+  const made = await create(team); expect(made.status).toBe(200);
   active = false; revision++;
   expect((await r!.call(w.a, "GET", "/hub/v1/rooms?v=2")).json.me.canCreateRooms).toBe(false);
   expect((await r!.call(w.a, "POST", "/hub/v1/rooms", { name: "Not allowed" })).status).toBe(403);
