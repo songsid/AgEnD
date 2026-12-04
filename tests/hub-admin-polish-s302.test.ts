@@ -40,8 +40,23 @@ describe("S-303: a team row's separators stay with the part after them", () => {
       expect(row.textContent).not.toMatch(/ · /);
     }
   });
-  it("the part does not wrap inside", () => {
-    expect(read("src/ui/shared/hub-teams.css")).toContain(".hub-team-detail .hub-team-part { white-space: nowrap; }");
+  // Prism #4824 P2: a department name can be 256 characters, so a part must wrap (only its separator is glued, by the no-break
+  // space); a nowrap part pushed the row's button off a phone.
+  it("a long department wraps: its part is not nowrap, and the separator is glued to its first word", async () => {
+    const css = read("src/ui/shared/hub-teams.css");
+    expect(css).not.toMatch(/hub-team-part[^}]*nowrap/);
+    expect(css).toContain(".hub-team-detail { overflow-wrap: anywhere; }");
+    const dept = "Research and Development " + "Platform Engineering ".repeat(11);
+    const p = page({ url: "http://127.0.0.1/ui/hub/admin?view=teams", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+    const c = { teams: vi.fn(async () => ({ ok: true, teams: [{ ...team("d", "Long", ["corp/lead", "corp/x"]), departmentName: dept }] })), onSignedOut: () => () => {} };
+    await p.mount(h(ui.HubTeamsPage, { client: c, mode: "admin", person: "corp/lead" })); await settle(10);
+    fire(p.document.querySelector('link[data-hub-teams-css="1"]')!, "load"); await settle(10);
+    const parts = [...p.document.querySelectorAll(".hub-team-detail .hub-team-part")].map((e: any) => e.textContent as string);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.startsWith("·\u00a0")).toBe(true);
+    expect(parts[0]).toContain(dept.trim());
+    expect(parts[1]).toBe("·\u00a02 members");
+    expect(p.document.querySelector(".hub-team-list li button, .hub-team-list li a.btn")).toBeTruthy();   // the row's action is still there
   });
 });
 

@@ -8,8 +8,9 @@ import { ht } from "./hub-teams-strings.js";
 // S-302: so does a one-member team's count ("1 member", not "1 members").
 register("hubTeamsList", { en: { sep: ", ", one: "1 member" }, "zh-TW": { sep: "、", one: "1 位成員" } });
 const memberCount = (n) => n === 1 ? t("hubTeamsList.one") : ht("count", n);
-// S-303: each part after the lead names keeps its "· " (a no-break space), so a wrapped line starts with "· 3 members"
-// instead of ending in a dangling " ·".
+// S-303: each part after the lead names starts with "·" and a no-break space, so the separator stays with the next word: a
+// wrapped line starts with "· 3 members" instead of ending in a dangling " ·". The part itself still wraps (a department
+// name can be 256 characters).
 const TEAM_SEP = "·\u00a0";
 // S-297: one team's button says "Manage", not "Manage teams" (registered here, with its consumer).
 register("hubTeamsRow", { en: { manage: "Manage" }, "zh-TW": { manage: "管理" } });

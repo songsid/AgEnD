@@ -10,7 +10,9 @@
 .hub-team-list, .hub-team-hits { list-style: none; padding: 0; margin: 0; }
 .hub-team-list > li, .hub-team-hits > li { padding: var(--s-3) 0; border-bottom: 1px solid var(--border); }
 .hub-team-detail { display: block; }
-.hub-team-detail .hub-team-part { white-space: nowrap; }   /* S-303: its separator stays with it when the line wraps */
+/* S-303: a long lead list or department (up to 256 characters) wraps inside the line instead of pushing the row's button off a
+   phone; the separator stays with the next word through its no-break space (hub-teams.js TEAM_SEP), never at a line's end. */
+.hub-team-detail { overflow-wrap: anywhere; }
 .hub-team-picker, .hub-team-delete { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s-4); margin: var(--s-3) 0; }
 .hub-team-table-wrap { overflow-x: auto; }
 .hub-team-table { width: 100%; border-collapse: collapse; }
