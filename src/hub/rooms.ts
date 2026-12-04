@@ -372,7 +372,8 @@ export class HubRoomsService {
   /** Ask in a room: committed with its audit before "queued" is reported; then sent if the member is on. */
   async ask(ctx: HubRequestContext, roomId: string, idempotencyKey: string, text: string, fileIds: readonly string[] = []): Promise<HubReceipt> {
     if (fileIds.length) this.store();
-    if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text)) throw new HubProtocolError("invalid");
+    // M-4144: with files the words may be empty, as in a group room (M-3125) and the Fleet chat: an image alone is a question.
+    if (typeof text !== "string" || (!text.trim() && !fileIds.length) || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text)) throw new HubProtocolError("invalid");
     if (!/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
@@ -392,7 +393,8 @@ export class HubRoomsService {
   /** One queue/receipt/audit path for typed asks, button clicks and authorized automatic poll results. */
   private insertQuestion(db: Database.Database, tx: HubTx, input: HubButtonQuestion, fileIds: readonly string[] = [],application?:{readonly id:string;readonly name:string}): { receipt: HubReceipt; fleet: string | null } {
     const { roomId, asker, idempotencyKey, text } = input, now = this.core.now(), me = personKeyString(asker), store = this.core.deps.attachments;
-    if (!text.trim() || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text) || !/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
+    // M-4144: words, or files (a typed ask with an image alone); a button click or a poll result never comes without words.
+    if ((!text.trim() && !fileIds.length) || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text) || !/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
     // Current room/grant checks precede idempotent returns as well: an old request never restores revoked access.
     const { exposure, grant } = this.askerRoom(db, roomId, asker, now, "ask", input.grantProof);
     const dup = db.prepare("SELECT * FROM hub_messages WHERE room_id=? AND idempotency_key=?").get(roomId, idempotencyKey) as MessageRow | undefined;

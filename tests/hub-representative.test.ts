@@ -705,6 +705,19 @@ describe("Hub representative files (attachments-v1, #3226 D)", () => {
     expect(f.frames.filter(x => x.type === "attachment.get").map(x => x.payload.offset)).toEqual([0, HUB_ATTACHMENT_CHUNK, 0]);
   });
 
+  it("M-4144: an image alone is a question: the agent gets the image line, and the reply reminder names the file", async () => {
+    const fs = files(), png = ref("chart.png", PNG, "image/png");
+    const f = fixture({ files: fs.service, features: ["attachments-v1"], hubFiles: new Map([[png.id, PNG]]) });
+    f.publish();
+    const q = f.question("", [png]);
+    await f.admission.admit(q);
+    await vi.waitFor(() => expect(f.deliveries).toHaveLength(1));
+    const pngPath = join(fs.inbox, `hub-${q.identity.messageId}-1.png`);
+    expect(readFileSync(pngPath).equals(PNG)).toBe(true);
+    expect(f.deliveries[0]!.text).toContain(`[📷 Image: ${pngPath}]`);
+    expect(f.deliveries[0]!.replyQuestionBeginning).toBe("[1 file(s)]");
+  });
+
   it("stored names are opaque and bounded: two messages sharing an 8-character id prefix never collide; a 255-byte display name is fine; a retry rewrites its own file", async () => {
     const fs = files(), long = "a".repeat(251) + ".txt";
     const fetch = (bytes: Buffer) => async (id: string, offset: number) => ({ id, offset, total: bytes.length, sha256: sha256(bytes), data: bytes.subarray(offset, offset + HUB_ATTACHMENT_CHUNK).toString("base64") });

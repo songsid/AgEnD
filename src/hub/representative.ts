@@ -27,6 +27,10 @@ import type { HubAnswer, HubAuthorizationLease, HubAuthorizationRequest, HubQues
 import type { HubLocalExposure, HubExecutionReadiness } from "./execution/service.js";
 import type { HubExecutionAttentionInput } from "../needs-you.js";
 
+/** M-4144: a question may be files alone; where only its words are shown (the owner's card, the reply reminder), say so. */
+const questionWords = (q: { text: string; attachments?: readonly unknown[] }) =>
+  q.text.trim() || (q.attachments?.length ? `[${q.attachments.length} file(s)]` : q.text);
+
 /** The S3 agent tuple (one copy, S3c's): routing, readiness and the store can never disagree. */
 export { HUB_AGENT_MODE as HUB_AGENT_PROVIDER, agentPolicyDigest, isAgentDescriptor as isAgentTuple } from "./member/agent-mode.js";
 import { isAgentDescriptor as isAgentTuple } from "./member/agent-mode.js";
@@ -413,7 +417,7 @@ export class HubRepresentativeExecution {
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
       handed = await this.options.deliver({
-        agent: row.agent, correlationId: cid, text, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: row.exposure_id, consentId: row.consent_id }, replyQuestionBeginning: question.text.slice(0,320),
+        agent: row.agent, correlationId: cid, text, ownerDecisionVersion: gate?.policyVersion, sharingConsent: { exposureId: row.exposure_id, consentId: row.consent_id }, replyQuestionBeginning: questionWords(question).slice(0,320),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         contactLimit: this.options.localExposure(row.exposure_id)?.contactLimit !== false,
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
@@ -701,7 +705,7 @@ export class HubRepresentativeExecution {
     const row = this.row("message_id", id);
     if (!row || row.state !== "queued" || !this.currentFor(row)) return null;
     const question = this.question(row);
-    return { agent: row.agent, exposureId: row.exposure_id, consentId: row.consent_id, text: question.text,
+    return { agent: row.agent, exposureId: row.exposure_id, consentId: row.consent_id, text: questionWords(question),
       asker: this.options.askerName?.(id) ?? personKeyString(question.identity.asker) };
   }
   attentionItems(): HubExecutionAttentionInput[] {

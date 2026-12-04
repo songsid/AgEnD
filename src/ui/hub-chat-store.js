@@ -156,7 +156,8 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     filesV1: true,
     async send(text, extras = {}) {
       const q = String(text || "").trim();
-      if (!q || st.closed) return { ok: false, code: "invalid" };
+      // M-4144: an image alone is a question (the Hub takes empty words with files).
+      if ((!q && !(Array.isArray(extras.files) && extras.files.length)) || st.closed) return { ok: false, code: "invalid" };
       let r;
       try { r = await client.ask(st.room.id, newKey(), q, extras); } catch { r = { ok: false, code: "unreachable" }; }
       if (!r.ok && r.code === "sharing-paused" && st.live) { st.availabilityEpoch++; st.room = { ...st.room, exposureState: "paused" }; emit(); schedule(0); return r; }

@@ -109,6 +109,18 @@ describe("Hub chat attachments (D2)", () => {
     await until(() => !pg.root.querySelector(".hub-pending-files"));
     expect(pg.root.querySelector(".hub-pending-files")).toBeNull();
   });
+  it("M-4144: an image with no words can be sent — Send turns on once the file is ready and names it with empty words", async () => {
+    const { calls } = hubApi(["attachments-v1", "quota-band-v1"]);
+    const pg = await openRoom();
+    expect((pg.root.querySelector("#sendBtn") as any).disabled).toBe(true);
+    await choose(pg, [new File([new Uint8Array([1, 2, 3])], "chart 1.png", { type: "image/png" })]);
+    await until(() => pg.root.querySelector(".hub-pending-files .file-chip[data-state=ready]"));
+    await until(() => (pg.root.querySelector("#sendBtn") as any).disabled === false);
+    (pg.root.querySelector("#sendBtn") as any).click();
+    await until(() => calls.some(c => c.method === "POST" && c.path.endsWith("/messages")));
+    expect(calls.find(c => c.method === "POST" && c.path.endsWith("/messages"))!.body).toMatchObject({ text: "", files: [FILE] });
+    await until(() => !pg.root.querySelector(".hub-pending-files"));
+  });
 
   it("a refused file says why and is not listed; nothing is sent with it", async () => {
     const { calls } = hubApi(["attachments-v1"], () => [415, { code: "type-not-allowed" }]);

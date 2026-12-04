@@ -1030,9 +1030,11 @@ function HubRoomView({ room: given }) {
   const pageFiles = pageCarriesFiles(client, store);
   const takesFiles = pageFiles && roomTakesFiles(room) && !closed && !frozen && !denied;
   const uploading = files.some((f) => f.state === "uploading");
+  // M-4144: files ready to go may be the question alone (an image with no words), as in a room and the Fleet chat.
+  const ready = files.some((f) => f.state === "ready");
   const send = async () => {
     const q = draft.trim();
-    if (!q || sending || closed || frozen || denied) return;
+    if ((!q && !filesRef.current.some((f) => f.state === "ready")) || sending || closed || frozen || denied) return;
     if (uploading) { setMsg(hf("waitUpload")); return; }
     // Chosen files are never dropped quietly: while the room can't take them, the question waits (or they are removed).
     const chosen = filesRef.current.filter((f) => f.state === "ready");
@@ -1096,7 +1098,7 @@ function HubRoomView({ room: given }) {
           <${ComposerInput} inputRef=${input} value=${draft} placeholder=${hc("composer", name)} onValue=${setDraft}
           onKeyDown=${onKeyDown} onPaste=${(e) => { if (!frozen && !denied) pasteToAttach(e, attach); }} attach=${attach}
           stop=${{ hidden: true, disabled: true, title: hc("stop"), label: hc("stop"), onClick: () => {} }}
-          send=${{ hidden: false, disabled: !draft.trim() || sending || frozen || denied || uploading, label: hc("send"), onClick: send }} /></div>`}
+          send=${{ hidden: false, disabled: (!draft.trim() && !ready) || sending || frozen || denied || uploading, label: hc("send"), onClick: send }} /></div>`}
         ${closed ? null : html`<div class="composer-row hub-hints"><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span><span class="hint hub-identity">${hw("roomNote")}</span></div>`}
       </div></div>
     </section>
