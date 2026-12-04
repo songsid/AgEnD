@@ -118,3 +118,27 @@ it("real Hub: the known-people search is for administrators, needs a query, and 
   expect(found.people.map((x: any) => [x.login, x.displayName, x.status])).toEqual([["dana.lee", "Dana Lee", "active"]]);
   expect((await rig.call(admin, "POST", "/hub/v1/admin/people/known", { q: "never" })).json.people).toEqual([]);
 });
+
+// The user-visible point of Prism's P2 (#4797): the Hub has already marked the person disabled (the 12-hour re-check
+// found them gone, so they are signed out), and the administrator opens the card afterwards. The card still finds them.
+it("real Hub: the card finds a person the Hub has already marked disabled, and checks them", async () => {
+  rig = await s3bRig();
+  const danaKey = rig.addPerson("dana.lee", "Dana Lee");
+  await rig.signIn("dana.lee"); const admin = await rig.signIn("admin");
+  rig.setEligible("dana.lee", false);
+  await rig.refreshPerson("dana.lee");                                        // the background re-check: disabled, signed out
+  expect((rig.db.prepare("SELECT status FROM hub_people WHERE person=?").get(`${danaKey.realm}/${danaKey.objectId}`) as { status: string }).status).toBe("disabled");
+  const r = rig;
+  const client = {
+    searchKnownPeople: async (q: string) => (await r.call(admin, "POST", "/hub/v1/admin/people/known", { q })).json,
+    checkPersonWithDirectory: async (person: string) => { const a = await r.call(admin, "POST", "/hub/v1/admin/people/check", { person }); return a.status === 200 ? a.json : { ok: false, status: a.status }; },
+  };
+  const p = page({ url: "http://127.0.0.1/ui/hub/admin", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+  await p.mount(h(ui.HubDirectoryCheckCard, { client })); await settle(10);
+  await pickDana(p, "dana");
+  expect(p.root.querySelector(".hub-directory-check-person strong")?.textContent).toBe("Dana Lee");
+  fire(go(p), "click");
+  for (let k = 0; k < 50 && !p.root.querySelector("[data-result]"); k++) { await new Promise((y) => setTimeout(y, 20)); await settle(5); }
+  const out = p.root.querySelector("[data-result]") as any;
+  expect([out?.getAttribute("data-result"), out?.textContent]).toEqual(["not-eligible", "Dana Lee can no longer use the Hub; they weren’t signed in."]);
+});
