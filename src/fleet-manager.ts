@@ -1,6 +1,10 @@
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
 import { persistenceWithin } from "./atomic-write-async.js";
 import {cacheRetainedUnavailable} from "./update-retained.js";
+import { TestRoom, type RoomCallContext } from "./test-room.js";
+import { createSceneStore, type SceneStore } from "./web-scenes.js";
+import { PackSetStore } from "./web-office-pack-sets.js";
+import { PersonRemoval } from "./person-removal.js";
 import {projectRequestContextWork} from "./request-context-drain-projection.js";
 import {createRequire} from "node:module";
 import {RequestContextController,type RequestContextBlocker} from "./request-context-controller.js";
@@ -5381,6 +5385,66 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private officeSkinsInstance?: OfficeSkinStore;
   /** #2513: the Office view's uploaded skin packs (<AGEND_HOME>/web-office-skins/). */
   get officeSkins(): OfficeSkinStore { return (this.officeSkinsInstance ??= new OfficeSkinStore(this.dataDir)); }
+  private packSetsInstance?: PackSetStore;
+  /** #4567: pack sets (one shared pack plus one per student), kept with the packs (web-office-pack-sets.ts). */
+  get packSets(): PackSetStore { return (this.packSetsInstance ??= new PackSetStore(this.officeSkins)); }
+  private scenesInstance?: SceneStore;
+  /** #4567: each person's own Test Room scenes (<AGEND_HOME>/web-scenes/, one bucket per person). */
+  get scenes(): SceneStore { return (this.scenesInstance ??= createSceneStore(this.dataDir)); }
+  private testRoomInstance?: TestRoom;
+  /** #4567/#4657: the Test Room at run time — open scene sessions, their leases and events (test-room.ts). */
+  get testRoom(): TestRoom {
+    return (this.testRoomInstance ??= new TestRoom({
+      store: this.scenes,
+      previewBoot: () => (this.previewListening ? this.previewListener?.bootId ?? null : null),
+      sessionLive: handle => !!this.webSessions?.findByHandle(handle),
+      agentAllowed: agent => this.testRoomAgentAllowed(agent),
+      // The event log: agent, scene sha256, action and arguments — never the state the scene returned.
+      audit: e => {
+        try { this.eventLog?.logActivity(e.ok ? "scene_act" : "scene_act_refused", e.agent, `${e.action} ${JSON.stringify(e.args)} scene ${e.sha256.slice(0, 12)}${e.error ? ` (${e.error})` : ""}`.slice(0, 300), e.agent); }
+        catch { /* the log is best effort */ }
+      },
+    }));
+  }
+  /** #4657: an agent may be in a Test Room when it exists, is not hidden, and its `scene` switch is on. */
+  testRoomAgentAllowed(agent: string): boolean {
+    if (!this.fleetConfig?.instances?.[agent]) return false;
+    if (crossInstanceVisibility(this.fleetConfig, agent) === "hidden") return false;
+    return dashboardRefusalIn(this.fleetConfig, agent, "scene_act") === null;
+  }
+  /**
+   * #4657: scene_actions / scene_act for `instance`. The turn is its daemon's (scenePersonTurn: the person's web message
+   * is still the pane's last input, the reply guard armed on it); with request contexts on, the call's own context too —
+   * covered, a root, owner ingress, started by a person. The rest is test-room.ts's.
+   */
+  sceneTool(instance: string, tool: string, args: Record<string, unknown>, admission?: import("./request-context-call.js").RequestContextCallAdmission): Record<string, unknown> {
+    const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
+    let turn: import("./scene-turns.js").ScenePersonTurn | null = null;
+    try { turn = daemon?.scenePersonTurn?.() ?? null; } catch { turn = null; }
+    let rc: RoomCallContext;
+    if (!admission) rc = undefined;                                 // this fleet runs without request contexts
+    else if (admission.coverage !== "covered") rc = null;           // on, and this call is not covered by one: no lease
+    else {
+      const c = admission.lease.snapshot.context;
+      rc = { contextId: c.ref.contextId, rootContextId: c.ref.rootContextId, ...(c.ref.parentContextId ? { parentContextId: c.ref.parentContextId } : {}),
+        rootEvidenceRef: c.rootEvidenceRef, ingress: c.ingress, actorKind: c.initiatingActor.kind };
+      if (!admission.lease.current()) rc = null;
+    }
+    return this.testRoom.tool(instance, tool, args ?? {}, turn, rc);
+  }
+  /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */
+  private testRoomSwitchesChanged(): void {
+    const room = this.testRoomInstance;
+    if (!room) return;
+    for (const agent of room.agentsSeen()) if (!this.testRoomAgentAllowed(agent)) room.endAgent(agent);
+  }
+  /** #4567 (review §7): the one person-removal hook; each person store registers its cleanup here. */
+  readonly personRemoval: PersonRemoval = (() => {
+    const hooks = new PersonRemoval((err, name, person) => this.logger.warn({ err: (err as Error)?.message, name, person: person.slice(0, 80) }, "A person-removal cleanup failed"));
+    hooks.register("test-room-sessions", person => this.testRoomInstance?.endPerson(person));
+    hooks.register("test-room-scenes", person => { this.scenes.purge(person); });
+    return hooks;
+  })();
   /** How often a person may upload or delete a skin pack; memory only, as the offices' limiter. */
   readonly officeSkinWrites = new OfficeWriteLimiter(undefined, { perWindow: 10, windowMs: 60_000 });
   /** How often a person may save the offices (PUT /ui/offices); memory only, as the appearance limiter. */
@@ -9911,9 +9975,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.assertProviderSecretEnvKeys(loaded);
     this.rawFleetConfig = raw;
     this.settingsRuntimeRevision++;
+    const peopleBefore = this.fleetConfig;
     this.fleetConfig = loaded;
     this.loadedFleetSource = selected;
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
+    if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
     this.observeWebAuthority();                      // #2453 review: a reload's web-authority switches are seen at once
@@ -19479,7 +19545,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const fleetRequestId = msg.fleetRequestId as string | undefined;
     if (!ipc || !fleetRequestId) return;
     const type = String(msg.type);
-    const responseType = isCanvasWorkerTool(type.replace(/^fleet_/, "")) || type === "fleet_office_view" || type === "fleet_office_set" || OFFICE_PACK_IPC.has(type) ? "fleet_web_theme_response"
+    const responseType = isCanvasWorkerTool(type.replace(/^fleet_/, "")) || type === "fleet_office_view" || type === "fleet_office_set" || type === "fleet_scene_actions" || type === "fleet_scene_act" || OFFICE_PACK_IPC.has(type) ? "fleet_web_theme_response"
       : type.startsWith("fleet_schedule_") ? "fleet_schedule_response"
       : type.startsWith("fleet_decision_") ? "fleet_decision_response"
       : type === "fleet_task" ? "fleet_task_response"
@@ -19508,6 +19574,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       || type === "fleet_set_web_ambient" || type === "fleet_clear_web_ambient"
       || type === "fleet_export_web_mod" || type === "fleet_propose_web_mod"
       || type === "fleet_office_view" || type === "fleet_office_set"
+      || type === "fleet_scene_actions" || type === "fleet_scene_act"   // #4657
       // #2692: the skin packs (OFFICE_PACK_IPC), answered as web theme tools.
       || type === "fleet_office_pack_check" || type === "fleet_office_pack_upload" || type === "fleet_office_pack_delete"
       || type === "fleet_office_pack_restore" || type === "fleet_office_pack_list" || type === "fleet_office_set_style") {
@@ -19531,6 +19598,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const result = tool === "get_web_appearance" || tool === "preview_web_appearance"
         ? this.appearanceTools.handle(instanceName, tool, args)
         : tool === "office_view" || tool === "office_set" ? this.officeActs.handle(instanceName, tool, args)
+        : tool === "scene_actions" || tool === "scene_act" ? this.sceneTool(instanceName, tool, args, this.requestContextCallOf(msg)?.admission)
         : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? this.officePackTools.handle(instanceName, tool, args)
         : this.webAppearance.handleTool(instanceName, tool, args);
       ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result });
@@ -20089,6 +20157,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (isCanvasWorkerTool(tool)) return { error: "canvas_worker_experimental", message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
     if (tool === "get_web_appearance" || tool === "preview_web_appearance") return this.appearanceTools.handle(instance, tool, args);
     if (tool === "office_view" || tool === "office_set") return this.officeActs.handle(instance, tool, args);   // #2578
+    if (tool === "scene_actions" || tool === "scene_act") return this.sceneTool(instance, tool, args, requestContextAdmission);   // #4657
     if (OFFICE_PACK_IPC.has(`fleet_${tool}`)) return this.officePackTools.handle(instance, tool, args);       // #2692
     return this.webAppearance.handleTool(instance, tool, args);
   }
@@ -20791,6 +20860,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const previousCatalogConfig = this.savedFleetConfigSnapshot;
     this.trackSharedDefaultChanges(previousCatalogConfig);
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
+    this.personRemoval?.configChanged(previousCatalogConfig, this.fleetConfig);   // #4567: people taken off the fleet
+    this.testRoomSwitchesChanged();
     this.nativeMcpStore?.observePolicies();
     this.probeChangedCliEnvs(previousCatalogConfig);
     this.agentCredentialsCache?.observePolicies();
@@ -20865,10 +20936,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const next = this.fleetConfig.instances[name] ?? (classicNames.has(name) ? getEffectiveInstanceDefaults(this.fleetConfig.defaults) : undefined);
       const previous = daemon.getConfigSnapshot?.();
       if (!next || !previous) continue;
-      if (isDeepStrictEqual(previous.dashboard, next.dashboard) && previous.office_access === next.office_access && previous.office_pack_access === next.office_pack_access) continue;
+      if (isDeepStrictEqual(previous.dashboard, next.dashboard) && previous.office_access === next.office_access && previous.office_pack_access === next.office_pack_access && previous.scene_access === next.scene_access) continue;
       // Only permissions are adopted here. Cold fields retain the live daemon's old snapshot, so reconcile still
       // detects that they require a restart. MCP menus also watch the raw file; this updates the next spawn's env.
-      daemon.applyConfigUpdate({ dashboard: next.dashboard ?? null, office_access: next.office_access ?? null, office_pack_access: next.office_pack_access ?? null });
+      daemon.applyConfigUpdate({ dashboard: next.dashboard ?? null, office_access: next.office_access ?? null, office_pack_access: next.office_pack_access ?? null, scene_access: next.scene_access ?? null });
       if (taskBoardSwitchedOn(previous.dashboard, next.dashboard)) {
         this.admitTaskBoardNotice(name, TASK_BOARD_ON_NOTICE, `task-board-on:${name}:${Date.now()}`);
       }
@@ -21094,7 +21165,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     clean("compact",()=>this.compactWatchService?.forget(name));
     clean("preferences",()=>this.webPrefs.forgetInstance(name));
     clean("pins",()=>{if(this.pinStore.forget(name))this.emitSseEvent("pins",{instance:name,rev:this.pinStore.rev()});});
-    clean("appearance",()=>{this.themeStore.forget(name);this.webAppearance.forget(name);this.appearanceTools.forget(name);this.mods.forgetInstance(name);this.officeActsInstance?.forget(name);this.officePackToolsInstance?.forget(name);});
+    clean("appearance",()=>{this.themeStore.forget(name);this.webAppearance.forget(name);this.appearanceTools.forget(name);this.mods.forgetInstance(name);this.officeActsInstance?.forget(name);this.testRoomInstance?.endAgent(name);this.officePackToolsInstance?.forget(name);});
   }
 
   private async removeInstanceOwned(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
@@ -21176,7 +21247,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try { this.webPrefs.forgetInstance(name); } catch (err) { this.logger.warn({ err: (err as Error).message, name }, "Dropping a removed instance from web favorites failed"); }
     // M-3271: and its pinned messages (a later instance of the same name starts with none).
     try { if (this.pinStore.forget(name)) this.emitSseEvent("pins", { instance: name, rev: this.pinStore.rev() }); } catch (err) { this.logger.warn({ err: (err as Error).message, name }, "Dropping a removed instance's pins failed"); }
-    try { this.themeStore.forget(name); this.webAppearance.forget(name); this.appearanceTools.forget(name); this.mods.forgetInstance(name); this.officeActsInstance?.forget(name); this.officePackToolsInstance?.forget(name); } catch (err) { this.logger.warn({ err: (err as Error).message, name }, "Dropping a removed instance's web theme failed"); }
+    try { this.themeStore.forget(name); this.webAppearance.forget(name); this.appearanceTools.forget(name); this.mods.forgetInstance(name); this.officeActsInstance?.forget(name);this.testRoomInstance?.endAgent(name); this.officePackToolsInstance?.forget(name); } catch (err) { this.logger.warn({ err: (err as Error).message, name }, "Dropping a removed instance's web theme failed"); }
 
     // Clean up statusline watcher + instance directory
     this.statuslineWatcher.unwatch(name);

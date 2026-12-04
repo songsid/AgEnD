@@ -84,7 +84,7 @@ function acts(opts: { offices?: ReturnType<typeof offices>; clock?: { t: number 
 describe("the `office` feature: off unless set true", () => {
   it("a feature with its two tools, in the profiles a worker's appearance tools are in; the page lists it too", () => {
     expect(DASHBOARD_FEATURES).toContain("office");
-    expect([...OFF_UNLESS_ON]).toEqual(["appearance", "office", "office_packs"]);       // #2692: office_packs too; M-2133: appearance
+    expect([...OFF_UNLESS_ON]).toEqual(["appearance", "office", "office_packs", "scene"]);       // #2692: office_packs too; M-2133: appearance; #4657: scene
     expect(DASHBOARD_FEATURE_TOOLS.office).toEqual(["office_view", "office_set"]);
     const names = TOOLS.map(t => t.name);
     for (const t of ["office_view", "office_set"]) {
@@ -100,15 +100,15 @@ describe("the `office` feature: off unless set true", () => {
   it("unset (or null, or false) is off, true is on; the refusal says how it is switched on", () => {
     // #2692: office_packs is off unless set true too (its own switch).
     // M-2133: appearance is off unless set true as well.
-    expect(dashboardFeaturesOff(undefined)).toEqual(["appearance", "office", "office_packs"]);
-    expect(dashboardFeaturesOff({ office: null, office_packs: true })).toEqual(["appearance", "office"]);
-    expect(dashboardFeaturesOff({ office: false, task_board: false, office_packs: true })).toEqual(["appearance", "task_board", "office"]);
-    expect(dashboardFeaturesOff({ appearance: true, office: true, office_packs: true })).toEqual([]);
+    expect(dashboardFeaturesOff(undefined)).toEqual(["appearance", "office", "office_packs", "scene"]);
+    expect(dashboardFeaturesOff({ office: null, office_packs: true, scene: true })).toEqual(["appearance", "office"]);
+    expect(dashboardFeaturesOff({ office: false, task_board: false, office_packs: true, scene: true })).toEqual(["appearance", "task_board", "office"]);
+    expect(dashboardFeaturesOff({ appearance: true, office: true, office_packs: true, scene: true })).toEqual([]);
     expect(dashboardRefusal({}, "office_set")).toMatch(/office_set is not available.*"office" is off until the person switches it on \(office_access: true\).*Do not retry/);
     expect(dashboardRefusal({ office: true }, "office_view")).toBeNull();
     // Its own switch, else the default's.
-    const fleet = { defaults: { dashboard: { appearance: true, office: true }, office_pack_access: true }, instances: { a: { dashboard: { office: false } }, b: {} } };
-    expect([dashboardFeaturesOffIn(fleet, "a"), dashboardFeaturesOffIn(fleet, "b"), dashboardFeaturesOffIn({ instances: {} }, "c")]).toEqual([["office"], [], ["appearance", "office", "office_packs"]]);
+    const fleet = { defaults: { dashboard: { appearance: true, office: true }, office_pack_access: true, scene_access: true }, instances: { a: { dashboard: { office: false } }, b: {} } };
+    expect([dashboardFeaturesOffIn(fleet, "a"), dashboardFeaturesOffIn(fleet, "b"), dashboardFeaturesOffIn({ instances: {} }, "c")]).toEqual([["office"], [], ["appearance", "office", "office_packs", "scene"]]);
   });
 
   it("left out of the tool menu while off", () => {

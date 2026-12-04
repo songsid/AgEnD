@@ -243,6 +243,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
       ? { ...written, dashboard: dashboardSwitches(written.dashboard) } : written;
     if (overrides?.office_access === null) delete overrides.office_access;
     if (overrides?.office_pack_access === null) delete overrides.office_pack_access;
+    if (overrides?.scene_access === null) delete overrides.scene_access;
     const merged = deepMergeGeneric(
       getEffectiveInstanceDefaults(fleetDefaults),
       overrides,

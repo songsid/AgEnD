@@ -254,6 +254,7 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     }
     if (value.office_access !== undefined && value.office_access !== null && typeof value.office_access !== "boolean") err(`${path}.office_access`, "must be a boolean");
     if (value.office_pack_access !== undefined && value.office_pack_access !== null && typeof value.office_pack_access !== "boolean") err(`${path}.office_pack_access`, "must be a boolean");
+    if (value.scene_access !== undefined && value.scene_access !== null && typeof value.scene_access !== "boolean") err(`${path}.scene_access`, "must be a boolean");
     const dashboardProblem = dashboardAccessProblem(value.dashboard);
     if (dashboardProblem) err(`${path}.dashboard`, dashboardProblem);
 

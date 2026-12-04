@@ -1,0 +1,17 @@
+{
+  "actions": [
+    {"id": "follow", "label": "Follow me", "long": 600, "parameters": {}},
+    {"id": "stop_follow", "label": "Stop following", "cancels": true},
+    {"id": "errand", "label": "Run an errand", "long": 300, "parameters": {"place": {"enum": ["shop", "library"]}, "description": {"text": 100}}},
+    {"id": "emote", "label": "Emote", "parameters": {"kind": {"enum": ["happy", "sad", "wave"]}}}
+  ],
+  "state": {
+    "mood": {"enum": ["calm", "happy", "sulky"], "persist": true},
+    "gold": {"int": [0, 9999]},
+    "note": {"text": 80},
+    "following": {"bool": true}
+  },
+  "interactions": [
+    {"id": "pat", "label": "Pat on the head"}
+  ]
+}

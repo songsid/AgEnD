@@ -40,7 +40,7 @@ async function world(enabled=true,attachments=false,realAudit=false) {
     await rig!.http.receive(rig!.frame("exposure.snapshot",{revision:1,exposures:[e]},link) as never,link);
     expect((await rig!.call(admin,"POST",`/hub/v1/rooms/${roomId}/members`,{kind:"agent",id:e.id})).status).toBe(200);
     const grant=await rig!.call(admin,"POST","/hub/v1/grants",{exposureId:e.id,exposureRevision:1,login:"member",days:7});expect(grant.status).toBe(200);return {e,link,grant:grant.json.grant};};
-  return {admin,browser,outsider,member,other,roomId,settings,registered,pending,form,app,exposure,advance:(ms:number)=>{now+=ms;}};
+  return {admin,browser,outsider,member,other,roomId,settings,registered,pending,form,app,exposure,advance:(ms:number)=>{now+=ms;},now:()=>now};
 }
 it("lists and asks the signed-in owner's published agent without a grant", async () => {
   const w = await world();
@@ -205,10 +205,22 @@ it("unions current AD group membership and ends the person's apps after a comple
   const w=await world(),groupId=randomUUID();let joined=true;
   Object.defineProperty(rig!.directory,"groupPolicy",{value:"ad-direct-guid",configurable:true});
   rig!.directory.checkPolicyGroup=async key=>({ok:true,group:{key,dn:"CN=Example,DC=example,DC=test"}});
-  rig!.directory.readPolicyGroups=async person=>({kind:"complete",person,groups:joined?[groupId]:[],observedAt:Date.now()});
+  rig!.directory.readPolicyGroups=async person=>({kind:"complete",person,groups:joined?[groupId]:[],observedAt:w.now()});
   expect((await w.settings({everyone:false,subjects:[{kind:"group",id:groupId,name:"Example"}]})).status).toBe(200);
   const a=await w.app();expect(await a.call("hub_room_list")).toMatchObject({data:{rooms:[{id:w.roomId}]}});joined=false;
+  // M-4150 B: the membership change reaches the Hub at its refresh or an admin's check: the kept group facts go.
+  rig!.db.prepare("DELETE FROM hub_people_groups").run();
   const r=await fetch(rig!.base+"/mcp",{method:"POST",headers:{Authorization:`Bearer ${a.credentials.access_token}`,"Content-Type":"application/json"},body:"{}"});expect(r.status).toBe(401);
+});
+it("M-4150 B: an app's AD group rule reads the person's kept group facts: one directory read for many calls",async()=>{
+  const w=await world(),groupId=randomUUID();let reads=0;
+  Object.defineProperty(rig!.directory,"groupPolicy",{value:"ad-direct-guid",configurable:true});
+  rig!.directory.checkPolicyGroup=async key=>({ok:true,group:{key,dn:"CN=Example,DC=example,DC=test"}});
+  rig!.directory.readPolicyGroups=async person=>{reads++;return {kind:"complete",person,groups:[groupId],observedAt:w.now()};};
+  expect((await w.settings({everyone:false,subjects:[{kind:"group",id:groupId,name:"Example"}]})).status).toBe(200);
+  const a=await w.app();
+  for(let i=0;i<3;i++)expect(await a.call("hub_room_list")).toMatchObject({data:{rooms:[{id:w.roomId}]}});
+  expect(reads).toBe(1);
 });
 it("bounds people search to display/sign-in names and thirty reads per person per minute",async()=>{
   const w=await world();let reads=0;

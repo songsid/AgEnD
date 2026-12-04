@@ -594,6 +594,26 @@ starts with the first link and stops with the last; the token is shown once. The
 & security → Office share links**; each made or revoked link is announced in General (never its URL). A Cloudflare 429
 says to try again in a few minutes (no retry). `web.office_share.enabled: false` turns it off and ends open links.
 
+**Test Room** (#4567, #4657; preview, a fourth view beside Canvas, List and Office; an admin session on the dashboard
+reached directly only — never read-only, a guest, a share link or the public link): a person's own HTML scenes, run in
+the preview listener's sandboxed `/scene` frame (the `/frame` policy, no CDN; needs `web.preview`). Upload a scene with a
+manifest — `actions: [{id, label, parameters?: {name: {enum}|{int: [min, max]}|{text: maxLen}}, long?: seconds ≤ 600,
+cancels?: true}]`, `state: {key: {enum|int|text|bool, persist?: true}}`, `interactions: [{id, label}]` — checked at
+upload (refused whole with the reason); at most 8 scenes, 8 MiB each, 32 MiB a person, kept under
+`web-scenes/<hash of the person>/` and listed, opened or deleted by that person only. An agent can be in it when its
+**Test Room** switch (`scene_access`, Dashboard access; off unless on) is on; it reads the scene with `scene_actions` and
+acts with `scene_act` only while the scene's own **Agent actions** switch is on and only in a turn the person started
+from that scene — a message typed there, or an in-game interaction the host recorded after a real click or key (sent
+as the host's own words, shown as a host-drawn line). An interaction needs a real click in the scene. Schedules (even one the agent made in that turn), task cards,
+other agents, Hub questions, the ordinary chat and other people's turns get `no_lease`. 3 accepted actions a turn; 6
+calls a minute and 12 reads a minute per agent, refusals counted; the person's messages and interactions there 12 a
+minute. A long action runs on the host's timer with a host-drawn **Cancel**; its end starts no turn. The chip over the
+scene expands to the exact state text the agent read; state kept between visits has **Reset**. A scene may draw its
+pictures from a **pack set** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`: one shared pack
+plus per-student packs at saved versions, checked when saved and on every use — a replaced member's files are
+unavailable). Each action is in the Log (agent, scene sha256, action, arguments — never the state). Removing a person
+from a connection's allowed users or their guest grant deletes their scenes and saved state.
+
 The Office fills the Fleet panel and moves like the Canvas (#2540): drag to pan, the wheel or a pinch to zoom,
 **+** / **−** / **Fit** / **Fill** at the top right (the zoom shown as a percentage above them; on a phone, outside
 fullscreen, a row along the top of the scene) or the `+ - 0` keys (with the office focused), an overview at the bottom right to jump (not on a phone; hidden while a single office

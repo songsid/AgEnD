@@ -62,6 +62,8 @@ const WORKER: readonly string[] = [
   "set_web_ambient", "clear_web_ambient",
   // Its own character in the Office view (#2578): no target; off until a person switches office_access on.
   "office_view", "office_set",
+  // The person's own Test Room scene (#4657): only in a turn that person started there; off until scene_access is on.
+  "scene_actions", "scene_act",
   // The Office view's skin packs (#2692): everyone's, so off until a person switches office_pack_access on for it.
   "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
   // Its own schedules. Present here, but not a free hand: scheduleOpRefusal
@@ -144,6 +146,8 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "set_web_ambient", "clear_web_ambient",
     // Its own character in the Office view (#2578), as a worker's.
     "office_view", "office_set",
+    // The person's own Test Room scene (#4657), as a worker's.
+    "scene_actions", "scene_act",
     // The Office view's skin packs (#2692), as a worker's: off until a person switches office_pack_access on.
     "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
   ],
@@ -156,6 +160,7 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "get_web_theme", "set_web_theme", "set_web_theme_asset", "reset_web_theme",
     "get_web_appearance", "preview_web_appearance", "set_web_widget", "remove_web_widget", "set_web_ambient", "clear_web_ambient",
     "office_view", "office_set",
+    "scene_actions", "scene_act",
     "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
     "validate_config", "get_fleet_status", "get_usage", "get_effort", "get_instance_logs", "get_fleet_config", "kiro_engine_status", "get_cache_report", "get_usage_report",
     // Self-scheduling, same scope as worker (#895).
@@ -369,6 +374,8 @@ export const IPC_TYPE_TOOLS: Readonly<Record<string, string>> = {
   fleet_delete_web_effect: "delete_web_effect",
   fleet_office_view: "office_view",
   fleet_office_set: "office_set",
+  fleet_scene_actions: "scene_actions",
+  fleet_scene_act: "scene_act",
   fleet_office_pack_check: "office_pack_check",
   fleet_office_pack_upload: "office_pack_upload",
   fleet_office_pack_delete: "office_pack_delete",
@@ -426,6 +433,8 @@ export const EARLY_AGENT_OP_TOOLS: Readonly<Record<string, string>> = {
   "effect-delete": "delete_web_effect",
   "office-view": "office_view",
   "office-set": "office_set",
+  "scene-actions": "scene_actions",
+  "scene-act": "scene_act",
   "office-pack-check": "office_pack_check",
   "office-pack-upload": "office_pack_upload",
   "office-pack-delete": "office_pack_delete",
@@ -451,6 +460,7 @@ const OWN_APPEARANCE_TOOLS: ReadonlySet<string> = new Set([
   "set_web_widget", "remove_web_widget",
   "set_web_ambient", "clear_web_ambient",
   "office_view", "office_set",
+  "scene_actions", "scene_act",
 ]);
 
 export function toolRefusedMessage(profile: ToolSetName, tool: string): string {

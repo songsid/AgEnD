@@ -45,7 +45,8 @@ export const HUB_GROUP_RESOURCES_MIGRATION: HubMigration = Object.freeze({ compo
 } });
 const capability = (r: HubGroupResource): GroupCapability => r.kind === "fleet" ? "pair_fleet" : r.kind === "exposure" ? "publish_agents" : "ask_agents";
 const keyOf = (r: HubGroupResource) => JSON.stringify([r.kind, r.id, r.revision]);
-const snapshotContext = (ctx: GroupCheckContext) => ({ requestId: validated(identifier, ctx.requestId), current: ctx.current.bind(ctx) });
+const snapshotContext = (ctx: GroupCheckContext) => ({ requestId: validated(identifier, ctx.requestId), current: ctx.current.bind(ctx),
+  ...(ctx.fresh === true ? { fresh: true as const } : {}) });
 
 export function createHubGroupResources(options: {
   db: Database.Database; policy: HubGroupPolicyStore; audit: Pick<HubAuditStore, "appendInTransaction">;
@@ -112,11 +113,11 @@ export function createHubGroupResources(options: {
     let eligibility: Eligibility | undefined;
     if ((before.source === "manual" || before.source === "code") && !explicitlyDenied && r.kind === "fleet" && options.directory) {
       try {
-        eligibility = options.keptEligibility ? await options.keptEligibility(Object.freeze({ ...r.owner }))
+        eligibility = options.keptEligibility && !ctx.fresh ? await options.keptEligibility(Object.freeze({ ...r.owner }))
           : await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
       } catch { eligibility = { eligible: false, reason: "unavailable" }; }
       // Prism (#4802): a kept answer is read-only here (HubCore recorded every directory answer it read).
-      if (!options.keptEligibility && !eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
+      if (!(options.keptEligibility && !ctx.fresh) && !eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
     }
     if ((before.source === "manual" || before.source === "code")) return db.transaction((): HubGroupResourceDecision => {
       assert(ctx);
@@ -166,7 +167,8 @@ export function createHubGroupResources(options: {
   const prepareRegistration = async (input: HubGroupResource, incoming: GroupCheckContext) => {
     const r = capture(input), ctx = snapshotContext(incoming); assert(ctx); const p = readHubOperationalPolicy(policy);
     if (p.state !== "enabled" || r.owner.realm !== p.realm) throw new HubGroupPolicyError("invalid");
-    const decision = await policy.check(r.owner, capability(r), { ...ctx, resource: { ...incoming.resource, revision: r.revision,
+    // M-4150 B: registering records new provenance (and a first ask's asker): read the owner's AD facts now, not kept ones.
+    const decision = await policy.check(r.owner, capability(r), { ...ctx, fresh: true, resource: { ...incoming.resource, revision: r.revision,
       ...(r.kind === "fleet" ? { fleetId: r.id } : r.kind === "exposure" ? { exposureId: r.id } : {}) } });
     assert(ctx);
     if (readHubOperationalPolicy(policy).revision !== p.revision) throw new HubGroupPolicyError("conflict");

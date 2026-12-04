@@ -483,6 +483,9 @@ async function dispatchOwnedAgentOperation(
   // #2578: agend-agent office view|set — the token's instance's own character.
   if (op === "office-view") return ctx.handleWebThemeHttp(instance, "office_view", args);
   if (op === "office-set") return ctx.handleWebThemeHttp(instance, "office_set", args);
+  // #4657: agend-agent scene actions|act — the person's own Test Room scene, in a turn that person started there.
+  if (op === "scene-actions") return ctx.handleWebThemeHttp(instance, "scene_actions", args);
+  if (op === "scene-act") return ctx.handleWebThemeHttp(instance, "scene_act", args);
   // #2692: agend-agent office packs|pack-check|pack-upload|pack-delete|pack-restore|style — the skin packs; check and
   // upload carry parts of bytes the CLI read (never a path).
   const packOps: Readonly<Record<string, string>> = { "office-packs": "office_pack_list", "office-pack-check": "office_pack_check", "office-pack-upload": "office_pack_upload",

@@ -35,7 +35,7 @@ function harness(type: "discord" | "telegram" = "discord", classic = true) {
   fm.worlds.set("owner", { id: "owner", adapter } as never);
   fm.fleetConfig = {
     defaults: {},
-    instances: { classic: { working_directory: root, tool_set: "full", topic_id: "fleet-topic", dashboard: { appearance: true, office: true }, office_pack_access: true } },   // appearance, office, office packs: off unless set (M-2133, #2578, #2692)
+    instances: { classic: { working_directory: root, tool_set: "full", topic_id: "fleet-topic", dashboard: { appearance: true, office: true }, office_pack_access: true, scene_access: true } },   // appearance, office, office packs, scene: off unless set (M-2133, #2578, #2692, #4657)
   } as never;
   if (classic) {
     const channels = new ClassicChannelManager(root, fm.logger);
@@ -93,6 +93,7 @@ const samples: Record<string, Record<string, unknown>> = {
   office_view: {}, office_set: { go: { seat: "desks:0" }, say: "hi" },
   office_pack_check: { dir: "./pack" }, office_pack_upload: { dir: "./pack", drop_invalid_overrides: true }, office_pack_delete: { id: "snug" },
   office_pack_restore: { id: "snug" }, office_pack_list: {}, office_set_style: { office: "ops", pack: "snug" },
+  scene_actions: {}, scene_act: { action: "wave", args: { kind: "happy" } },
   release_repo: { path: "/fixture/worktree" }, deploy_template: { template: "test", directory: "/fixture/repo" },
   teardown_deployment: { name: "test" }, list_deployments: {},
 };

@@ -9,6 +9,8 @@ import { epoch, HubProtocolError, identifier, person, validated } from "../valid
 import { evaluateRolePolicy, snapshotRolePersonFacts, type RolePersonFacts } from "./evaluate.js";
 import { MANAGEMENT_PERMISSIONS } from "./model.js";
 import type { HubCanonicalPolicy } from "./read.js";
+import type { PolicyGroupFacts } from "../directory/groups.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 
 export type HubManagementPermission = typeof MANAGEMENT_PERMISSIONS[number];
 export const HUB_MANAGEMENT_PROOF_TTL = 5_000;
@@ -75,6 +77,8 @@ export interface HubManagementAuthorityOptions {
    * on use). When given, management and member operations read it instead of asking the directory each time.
    */
   keptEligibility?(person: PersonKey): Promise<Eligibility>;
+  /** M-4150 B: the person's kept AD group facts (HubCore.keptGroups), for rooms.create group roles: no directory slot. */
+  keptGroups?(person: PersonKey, nestedIds?: readonly string[]): Promise<PolicyGroupFacts>;
 }
 function sync(result: unknown): void {
   if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -160,6 +164,8 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       if (result.eligible !== true) throw new HubProtocolError(result.reason === "gone" || result.reason === "disabled" ? "denied" : "unavailable");
       if (personKeyString(result.person) !== personKeyString(who)) throw new HubProtocolError("unavailable");
       let facts: RolePersonFacts = Object.freeze({ kind: "eligible" as const, person: who, observedAt: observed.wall });
+      // Prism (#4805): a permit resting on AD group facts ends when those facts reach the 13-hour bound, as a grant proof does.
+      let factsUntil = Number.POSITIVE_INFINITY;
       // Creating a room is member-level: group assignments require fresh complete AD membership,
       // through the same physical admission pool as eligibility and all other role operations.
       const needsGroups = cap === "rooms.create" && before.kind === "roles" && before.policy.assignments.some(a =>
@@ -169,17 +175,22 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         if (directory.groupPolicy !== "ad-direct-guid" || !groupsMethod) throw new HubProtocolError("unavailable");
         const startedGroups = common().wall;
         let groups;
-        try { groups = await reads.withDirectoryRead(who, () => groupsMethod.call(directory, Object.freeze({ ...who }))); }
+        try {
+          groups = options.keptGroups ? await options.keptGroups(Object.freeze({ ...who }))
+            : await reads.withDirectoryRead(who, () => groupsMethod.call(directory, Object.freeze({ ...who })));
+        }
         catch (error) {
           if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
           throw new HubProtocolError("unavailable");
         }
-        if (groups.kind === "ineligible") ineligible(who);
+        if (groups.kind === "ineligible" && !options.keptGroups) ineligible(who);   // kept: HubCore recorded it (Prism, #4802)
         const snapshot = snapshotRolePersonFacts(groups, who, common().wall);
-        if (!snapshot || snapshot.observedAt < startedGroups) throw new HubProtocolError("unavailable");
+        // M-4150 B (deliberate, called out for review): kept facts were read up to 13 h ago; a live read still after the start.
+        if (!snapshot || snapshot.observedAt < (options.keptGroups ? startedGroups - HUB_ELIGIBILITY_STALE_MS : startedGroups)) throw new HubProtocolError("unavailable");
         if (snapshot.kind === "ineligible") throw new HubProtocolError("denied");
         if (snapshot.kind !== "complete") throw new HubProtocolError("unavailable");
         facts = Object.freeze({ ...snapshot, groups: Object.freeze([...snapshot.groups]) });
+        factsUntil = snapshot.observedAt + HUB_ELIGIBILITY_STALE_MS;
         await identity(); common();
       }
       const allowed = (at: number) => before.kind === "group" ? personKeyString(who) === personKeyString(root)
@@ -191,13 +202,13 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
       };
       issued = true;
       const permit: HubRoleOperationPermit<P> = Object.freeze({ actor: actor!, permission: cap, source: before.kind === "group" ? "legacy" : "roles",
-        expiresAt: observed.wall + HUB_MANAGEMENT_PROOF_TTL,
+        expiresAt: Math.min(observed.wall + HUB_MANAGEMENT_PROOF_TTL, factsUntil),
         assertAuthority() { authority(); },
         assertCurrent() {
           try {
             const at = authority();
             if (at.wall >= observed.wall + HUB_MANAGEMENT_PROOF_TTL || at.elapsed >= observed.elapsed + HUB_MANAGEMENT_PROOF_TTL
-              || !allowed(at.wall)) throw new HubProtocolError("unavailable");
+              || at.wall >= factsUntil || !allowed(at.wall)) throw new HubProtocolError("unavailable");
           } catch (error) { retired = true; throw error; }
         },
       });

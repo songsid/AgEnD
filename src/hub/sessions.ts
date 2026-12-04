@@ -140,6 +140,7 @@ export class HubSessions {
       db.prepare(`INSERT INTO hub_people(person, realm, object_id, display_name, login_label, status, last_checked_at) VALUES(?,?,?,?,?,'active',?)
         ON CONFLICT(person) DO UPDATE SET display_name=excluded.display_name, login_label=excluded.login_label, status='active', last_checked_at=excluded.last_checked_at`)
         .run(id, person.realm, person.objectId, displayName, result.person.login.slice(0, LOGIN_MAX), now);
+      this.core.dropKeptGroups(db, id);   // M-4150 B (Fable R2, #4805): a sign-in reads the person's AD groups again
       db.prepare("INSERT INTO hub_sessions(token_hash, id, person, created_at, seen_at, expires_at, state, directory_epoch) VALUES(?,?,?,?,?,?,'active',?)")
         .run(digest(token), sessionId, id, now, now, now + absoluteMs, this.core.directoryEpoch);
       db.prepare("INSERT INTO hub_session_authentication VALUES(?,?,?)").run(sessionId, this.core.directoryEpoch, now);

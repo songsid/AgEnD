@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/kept-age.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -48,7 +49,14 @@ async function world() {
   });
   const search = (kind: "person" | "group", b = browser, extra: Record<string, unknown> = {}) => r.call(b, "POST", `/hub/v1/exposures/${exposureId}/grant-subjects/search`, { exposureRevision: 1, kind, q: "Al", ...extra });
   return { r, owner, recipient, stranger, group, dn, browser, other, asker, exposureId, link, grant, search,
-    setMembership: (value: readonly string[] | null) => { memberships = value; }, advance: (ms: number) => { at += ms; }, now: () => at };
+    // M-4150 B: the Hub keeps each person's AD group facts (up to 13 h) and reads them again in the background or at an
+    // administrator's "Check with directory now". A membership change in these tests stands for the directory's change
+    // reaching the Hub that way: the kept facts go, so the next check reads the directory.
+    forgetGroups: () => { r.db.prepare("DELETE FROM hub_people_groups").run(); },
+    setMembership: (value: readonly string[] | null) => { memberships = value; r.db.prepare("DELETE FROM hub_people_groups").run(); },
+    /** The directory changes, and nothing has told the Hub yet. */
+    directoryOnly: (value: readonly string[] | null) => { memberships = value; },
+    advance: (ms: number) => { at += ms; }, now: () => at };
 }
 
 describe("M-3016 owner person/group grants", () => {
@@ -79,7 +87,7 @@ describe("M-3016 owner person/group grants", () => {
     const saved = await w.grant({ ...input, previewDigest: (await preview()).json.digest });
     expect(saved.json.grant.subject).toEqual({ kind: "group", group, includeNested: true });
     expect((await r.call(w.other, "GET", "/hub/v1/exposures")).json.askable[0].grant.id).toBe(saved.json.grant.id);
-    members = [recipient];
+    members = [recipient]; w.forgetGroups();   // M-4150 B: the change reaches the Hub (refresh or admin check)
     expect((await r.call(w.other, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
     members = [stranger, recipient];
     const direct = { ...input, subject: { ...input.subject, includeNested: false } };
@@ -93,11 +101,11 @@ describe("M-3016 owner person/group grants", () => {
     w.r.db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,include_nested)
       SELECT ?,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state,subject_kind,subject_label,1 FROM hub_grants WHERE id=?`).run(nestedId, direct.id);
     const nested = grantOf(w.r.db.prepare("SELECT * FROM hub_grants WHERE id=?").get(nestedId) as Parameters<typeof grantOf>[0]);
-    w.r.directory.readPolicyGroups = async (key, requested) => ({ kind: "complete", person: key, groups: [], nestedGroups: requested, observedAt: w.now() });
+    w.r.directory.readPolicyGroups = async (key, requested) => ({ kind: "complete", person: key, groups: [], nestedGroups: requested, observedAt: w.now() }); w.forgetGroups();
     const core = new HubCore(w.r.httpDeps, w.r.sql), ctx = { requestId: randomUUID(), current: () => true };
     const access = () => core.grantAccess([nestedId, direct.id], w.recipient, ctx);
     const proof = await access(); expect(proof.allows(direct, w.recipient)).toBe(false); expect(proof.allows(nested, w.recipient)).toBe(true);
-    w.r.directory.readPolicyGroups = async key => ({ kind: "complete", person: key, groups: [w.group.objectId], observedAt: w.now() });
+    w.r.directory.readPolicyGroups = async key => ({ kind: "complete", person: key, groups: [w.group.objectId], observedAt: w.now() }); w.forgetGroups();
     await expect(access()).rejects.toMatchObject({ code: "unavailable" });
   });
   it("creates a GUID-bound group grant, without materializing its members as personal grants", async () => {
@@ -238,7 +246,8 @@ describe("M-3016 owner person/group grants", () => {
       const reads = vi.mocked(w.r.directory.readPolicyGroups!).mock.calls.length;
       const fresh = await core.grantAccess([grant.id], w.recipient, context);
       expect(fresh.allows(grant, w.recipient)).toBe(true); fresh.assertCurrent();
-      expect(vi.mocked(w.r.directory.readPolicyGroups!).mock.calls.length).toBe(reads + (kind === "group" ? 1 : 0));
+      // M-4150 B: the fresh proof reads the asker's kept group facts, not the directory.
+      expect(vi.mocked(w.r.directory.readPolicyGroups!).mock.calls.length).toBe(reads);
     });
   it("a group owner grant never bypasses the Hub's operational ask gate", async () => {
     const w = await world(), grant = await w.grant(); expect(grant.status).toBe(200);
@@ -279,7 +288,9 @@ describe("M-3016 owner person/group grants", () => {
   it.each(["asker", "stale", "future"])("rejects %s membership observations without changing grants", async mode => {
     const w = await world(), g = await w.grant(); expect(g.status).toBe(200);
     w.r.directory.readPolicyGroups = async () => ({ kind: "complete", person: mode === "asker" ? w.owner : w.recipient,
-      groups: [w.group.objectId], observedAt: w.now() + (mode === "stale" ? -1 : mode === "future" ? 1 : 0) });
+      // M-4150 B: "stale" is now older than the 13-hour bound a kept answer may have (it was: before this read started).
+      groups: [w.group.objectId], observedAt: w.now() + (mode === "stale" ? -HUB_ELIGIBILITY_STALE_MS - 1 : mode === "future" ? 1 : 0) });
+    w.forgetGroups();
     const out = await w.r.call(w.asker, "GET", "/hub/v1/exposures"); expect(out.status).toBe(503);
     expect(w.r.db.prepare("SELECT state,revision FROM hub_grants WHERE id=?").get(g.json.grant.id)).toEqual({ state: "active", revision: 1 });
   });
@@ -371,7 +382,9 @@ describe("M-3016 owner person/group grants", () => {
     vi.spyOn(HubCore.prototype,"groupExposure").mockImplementation(async()=>{w.advance(6_000);if(left)w.setMembership([]);return {assertCurrent(){}};});
     const out=await w.r.call(w.asker,"GET","/hub/v1/exposures");expect(out.status).toBe(200);
     expect(out.json.askable.map((x:any)=>x.grant.id)).toEqual(left?[]:[grant.json.grant.id]);
-    expect(vi.mocked(w.r.directory.readPolicyGroups!)).toHaveBeenCalledTimes(2);
+    // M-4150 B: the refreshed proof reads the kept facts (one directory read in all); a membership change that has reached
+    // the Hub (memberLeft: the kept facts went) is read once more.
+    expect(vi.mocked(w.r.directory.readPolicyGroups!)).toHaveBeenCalledTimes(left ? 2 : 1);
   });
   it("room-list subject proof is acquired after slow operational reads", async()=>{
     const w=await world(), g=await w.grant();expect(g.status).toBe(200);
@@ -402,6 +415,37 @@ it.each([false, true])("M-3915 direct message SSE refuses removed or unknown gro
     while (true) { const chunk = await reader.read(); if (chunk.done) { ended = true; break; } output += new TextDecoder().decode(chunk.value); }
     expect(ended).toBe(true); expect(output).not.toContain(text); expect(output).not.toMatch(/event: message\.(?:added|updated)/);
   } finally { clearTimeout(deadline); stop.abort(); }
+});
+
+it("M-4150 B: a group-granted asker's AD facts are read once, then kept — catalog, opening, history, questions and SSE; an admin's check reads them again", async () => {
+  const w = await world(), granted = await w.grant(); expect(granted.status).toBe(200);
+  const reads = vi.mocked(w.r.directory.readPolicyGroups!), mine = () => reads.mock.calls.filter(c => c[0].objectId === w.recipient.objectId).length;
+  const view = () => w.r.call(w.asker, "GET", "/hub/v1/exposures"), before = mine();
+  expect((await view()).json.askable).toHaveLength(1);
+  const once = mine(); expect(once - before).toBe(1);
+  for (let i = 0; i < 2; i++) expect((await view()).json.askable).toHaveLength(1);
+  const opened = await w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: granted.json.grant.id }); expect(opened.status).toBe(200);
+  const roomId = opened.json.room.id as string;
+  for (let i = 0; i < 2; i++) expect((await w.r.call(w.asker, "GET", `/hub/v1/rooms/${roomId}/messages`)).status).toBe(200);
+  const text = "kept-facts question", asked = await w.r.call(w.asker, "POST", `/hub/v1/rooms/${roomId}/messages`, { text, idempotencyKey: randomUUID() }); expect(asked.status).toBe(200);
+  const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 3000);
+  try {
+    const response = await fetch(`${w.r.base}/hub/v1/rooms/events`, { headers: { Cookie: w.asker.cookie }, signal: stop.signal }); expect(response.status).toBe(200);
+    const reader = response.body!.getReader(); let output = "";
+    await w.r.http.receive(w.r.frame("receipt", { messageId: asked.json.id, contentDigest: messageContentDigest("question", text), stage: "delivered", sequence: 1, at: w.now() }, w.link) as never, w.link);
+    while (!output.includes(text)) { const chunk = await reader.read(); if (chunk.done) break; output += new TextDecoder().decode(chunk.value); }
+    expect(output).toContain(text);
+  } finally { clearTimeout(deadline); stop.abort(); }
+  expect(mine()).toBe(once);                                                        // nothing after the first view
+  // Removed from the group in the directory: the kept facts stand until the Hub reads them again. An administrator's
+  // "Check with directory now" drops and re-reads them (one read), and the change applies at once.
+  w.directoryOnly([]);
+  expect((await view()).json.askable).toHaveLength(1);
+  const checked = await w.r.call(w.browser, "POST", "/hub/v1/admin/people/check", { person: personKeyString(w.recipient) });
+  expect([checked.status, checked.json.eligible]).toEqual([200, true]);
+  expect(mine()).toBe(once + 1);
+  expect((await view()).json.askable).toEqual([]);
+  expect(mine()).toBe(once + 1);
 });
 
 it("reuses the asker's closed direct room only when they open with a current group grant", async () => {

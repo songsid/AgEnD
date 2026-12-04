@@ -57,6 +57,7 @@ import {
 } from "../db.js";
 import { resolveDirectoryConfig, type HubDirectory, type HubDirectoryConfig } from "../directory/index.js";
 import type { Eligibility } from "../directory/types.js";
+import type { PolicyGroupFacts } from "../directory/groups.js";
 import { groupPolicyMigration, createHubGroupPolicyStore, inspectHubGroupPolicyBinding, type HubGroupPolicyStore } from "../group-policy/store.js";
 import { HUB_GROUP_RESOURCES_MIGRATION } from "../group-policy/resources.js";
 import { createHubGroupAuthorization, type HubGroupAuthorization } from "../group-policy/authorization.js";
@@ -188,6 +189,7 @@ export interface HubHttp {
   /** M-4143: a definitive "not eligible" a management or group check got from the directory. Never throws. */
   recordIneligible?(person: PersonKey): void;
   keptEligibility?(person: PersonKey): Promise<Eligibility>;
+  keptGroups?(person: PersonKey, nestedIds?: readonly string[]): Promise<PolicyGroupFacts>;
 }
 
 export interface HubHttpEntry {
@@ -465,6 +467,12 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       let keptOnHttp: ((person: PersonKey) => Promise<Eligibility>) | undefined;
       const keptEligibility = (person: PersonKey): Promise<Eligibility> => keptOnHttp ? keptOnHttp(person)
         : directoryReads.withDirectoryRead(person, () => directory.checkEligibility(person));
+      // M-4150 B: the same for AD group facts (HubCore.keptGroups). Before the mount: a live read, through the admission.
+      let keptGroupsOnHttp: ((person: PersonKey, nestedIds?: readonly string[]) => Promise<PolicyGroupFacts>) | undefined;
+      const keptGroups = (person: PersonKey, nestedIds: readonly string[] = []): Promise<PolicyGroupFacts> => keptGroupsOnHttp
+        ? keptGroupsOnHttp(person, nestedIds)
+        : directoryReads.withDirectoryRead(person, async () => !directory.readPolicyGroups ? { kind: "unknown" as const }
+          : nestedIds.length ? directory.readPolicyGroups(person, nestedIds) : directory.readPolicyGroups(person));
       teardown.add("physical directory reads", () => directoryReads.drain());
 
       // 4. S1 identity, pairing and the member listener; S3's HTTP entry in between (it supplies receive).
@@ -489,12 +497,12 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
       teardown.add("role authorization clock", () => roleClock.close());
       const management = createHubManagementAuthority({ root: settings.administrator, directory, reads: directoryReads,
-        policy: managementPolicy, onIneligible: recordIneligible, keptEligibility,
+        policy: managementPolicy, onIneligible: recordIneligible, keptEligibility, keptGroups,
         current: live, version: managementVersion, assertAuthorizationTime: roleClock.assertAuthorizationTime, now });
       teardown.add("management authorization", () => management.close());
       let groupPolicy: HubGroupPolicyStore | undefined;
       const policy = () => groupPolicy ??= createHubGroupPolicyStore({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
-        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible, keptEligibility,
+        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible, keptEligibility, keptGroups,
         roles: { root: settings.administrator, assertAuthorizationTime: roleClock.assertAuthorizationTime } });
       const directoryNotices = createHubDirectoryNotices({ db, transport: store, hubId: settings.hubId,
         hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, audit, current: live, now });
@@ -700,6 +708,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       });
       recordOnHttp = (person) => http.recordIneligible?.(person);
       keptOnHttp = http.keptEligibility ? (person) => http.keptEligibility!(person) : undefined;
+      keptGroupsOnHttp = http.keptGroups ? (person, nestedIds) => http.keptGroups!(person, nestedIds) : undefined;
       // M-4143: the background directory refresh (each person's answer re-read every HUB_ELIGIBILITY_REFRESH_MS, a few per tick).
       const eligibilityTick = () => { void http.refreshEligibility?.().catch(() => { /* the next tick tries again */ }); };
       const eligibilityTimer = setInterval(eligibilityTick, HUB_ELIGIBILITY_TICK_MS); eligibilityTimer.unref();

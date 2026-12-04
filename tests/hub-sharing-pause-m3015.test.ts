@@ -205,7 +205,9 @@ describe("M-3015 resumable sharing", () => {
     expect((await w.change(true, 0)).status).toBe(200); expect((await w.change(false, 1)).status).toBe(200);
     expect(w.r.db.prepare("SELECT * FROM hub_grants").all()).toEqual(rows);
     expect((await w.r.call(w.a, "GET", "/hub/v1/exposures")).json.askable).toHaveLength(1);
-    member = false; expect((await w.r.call(w.a, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
+    // M-4150 B: the membership change reaches the Hub at its refresh or an admin's check: the kept facts go.
+    member = false; w.r.db.prepare("DELETE FROM hub_people_groups").run();
+    expect((await w.r.call(w.a, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
   });
   it("invalidates pre-pause release capabilities permanently, not just while paused", async () => {
     const w = await world(), sent = await w.r.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/messages`, { idempotencyKey: randomUUID(), text: "accepted before pause" });

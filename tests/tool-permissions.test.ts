@@ -123,7 +123,9 @@ describe("tool profiles include durable delivery lookup", () => {
     for (const [name, tools] of Object.entries(BEFORE)) {
       // M-4114: standard and minimal also answer Hub questions (report_result; the other profiles already had it).
       const hubAnswer = ["standard", "minimal"].includes(name) ? ["report_result"] : [];
-      expect([...toolsFor(name as never)].sort(), name).toEqual([...tools, ...hubAnswer, ...(name === "minimal" ? [] : ["hub_policy","hub_offer_policy","hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search"])].sort());
+      // #4657: the person's own Test Room scene, in the profiles that carry the office tools (off until scene_access is on).
+      const scene = name === "minimal" ? [] : ["scene_actions", "scene_act"];
+      expect([...toolsFor(name as never)].sort(), name).toEqual([...tools, ...hubAnswer, ...scene, ...(name === "minimal" ? [] : ["hub_policy","hub_offer_policy","hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search"])].sort());
     }
   });
 

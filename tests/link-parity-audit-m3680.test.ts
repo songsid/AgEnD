@@ -24,6 +24,17 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 
 /** Paths the sweep cannot settle by itself, or that stay off the link on purpose — each with why. */
 const NAMED: Record<string, string> = {
+  "/ui/scene-sessions/x/x": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scene-sessions/x/close": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scene-sessions": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scene-sessions/x/events": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scenes/x/asset": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scenes": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/office-pack-sets/x": "#4567 pack sets: written from the Test Room, on the dashboard reached directly only (testRoomCaller refuses a gateway request)",
+  "/ui/office-pack-sets": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scenes/x": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scenes/x/settings": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scenes/x/reset": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/api/ai-usagex": "template `/api/ai-usage${…}` (a query): GET /api/ai-usage is routed",
   "/api/card/x/x": "/api/card/<name>/<portrait|banner>: routed (the sweep's ids are not slot names)",
   "/api/hub/member/pairing/x": "/api/hub/member/pairing/<connect|confirm|disconnect|cancel>: routed",

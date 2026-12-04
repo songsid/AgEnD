@@ -142,14 +142,14 @@ describe("the fleet runs it beside the web listener (scratch AGEND_HOME)", () =>
   const directive = (csp: string, name: string) => csp.split(";").map(s => s.trim()).find(s => s.startsWith(name + " ")) ?? "";
   const bodyAttrs = (html: string) => Object.fromEntries([...(/<body([^>]*)>/.exec(html)![1]!).matchAll(/(data-[a-z-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
 
-  it("binds 127.0.0.1; a loopback /ui load gets frame-src <same host>:<preview port>/frame and the page's data", async () => {
+  it("binds 127.0.0.1; a loopback /ui load gets frame-src <same host>:<preview port>/frame (and /scene, #4567) and the page's data", async () => {
     const h = await startFleet();
     try {
       expect(h.pport.address).toBe("127.0.0.1");
       const r = await raw(h.port, "GET", "/ui", { host: `127.0.0.1:${h.port}`, cookie: h.cookie });
       expect(r.status).toBe(200);
       const csp = String(r.headers["content-security-policy"]);
-      expect(directive(csp, "frame-src")).toBe(`frame-src http://127.0.0.1:${h.pport.port}/frame http://127.0.0.1:${h.port}/ui/reply-preview`);
+      expect(directive(csp, "frame-src")).toBe(`frame-src http://127.0.0.1:${h.pport.port}/frame http://127.0.0.1:${h.pport.port}/scene http://127.0.0.1:${h.port}/ui/reply-preview`);
       expect(directive(csp, "frame-ancestors")).toBe("frame-ancestors 'none'");
       expect(r.headers["x-frame-options"]).toBe("DENY");
       expect(bodyAttrs(r.body)).toEqual({
@@ -165,7 +165,7 @@ describe("the fleet runs it beside the web listener (scratch AGEND_HOME)", () =>
         "data-owner-css-state": "off",
       });
       const lh = await raw(h.port, "GET", "/ui", { host: `localhost:${h.port}`, cookie: h.cookie });
-      expect(directive(String(lh.headers["content-security-policy"]), "frame-src")).toBe(`frame-src http://localhost:${h.pport.port}/frame http://localhost:${h.port}/ui/reply-preview`);
+      expect(directive(String(lh.headers["content-security-policy"]), "frame-src")).toBe(`frame-src http://localhost:${h.pport.port}/frame http://localhost:${h.pport.port}/scene http://localhost:${h.port}/ui/reply-preview`);
     } finally { h.stop(); }
   });
 
@@ -189,7 +189,7 @@ describe("the fleet runs it beside the web listener (scratch AGEND_HOME)", () =>
   it("/view and /settings signed in carry /ui's preview attributes and frame-src; anonymous /view is view-only with none; sign-in never gets one; every dashboard response keeps DENY and frame-ancestors 'none'", async () => {
     const h = await startFleet();
     try {
-      const frame = `frame-src http://127.0.0.1:${h.pport.port}/frame http://127.0.0.1:${h.port}/ui/reply-preview`;
+      const frame = `frame-src http://127.0.0.1:${h.pport.port}/frame http://127.0.0.1:${h.pport.port}/scene http://127.0.0.1:${h.port}/ui/reply-preview`;
       const ui = await raw(h.port, "GET", "/ui", { host: `127.0.0.1:${h.port}`, cookie: h.cookie, accept: "text/html" });
       for (const p of ["/view", "/view/alpha", "/settings", "/settings/general"]) {
         const r = await raw(h.port, "GET", p, { host: `127.0.0.1:${h.port}`, cookie: h.cookie, accept: "text/html" });

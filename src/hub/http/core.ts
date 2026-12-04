@@ -4,13 +4,15 @@
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { HubProtocolError, person as personSchema, validated } from "../validation.js";
+import { HubProtocolError, person as personSchema, uuid, validated } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import type { HubAuditRecord, HubExposure, HubRequestContext, HubTx, PersonKey } from "../types.js";
 import { exposureOf, readExposure, readDirectAccess, grantOf } from "../catalog.js";
 import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy/authorization.js";
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
 import type { Eligibility } from "../directory/types.js";
+import { MAX_POLICY_MEMBERSHIPS, type PolicyGroupFacts } from "../directory/groups.js";
+import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { readHubSessionEpoch } from "../session-epoch.js";
@@ -107,8 +109,11 @@ export class HubCore {
       throw error;
     }
   }
-  /** Shared physical read owner; the returned fence retains the exact policy, binding and caller. */
-  async grantDirectoryRead<T>(actor: PersonKey, ctx: GroupCheckContext, read: () => Promise<T>): Promise<{ value: T; permit: HubOperationPermit }> {
+  /**
+   * Shared physical read owner; the returned fence retains the exact policy, binding and caller. M-4150 B: `slot` false
+   * for a read that owns its own admission (keptGroups reads the directory, when it must, through the same pool).
+   */
+  async grantDirectoryRead<T>(actor: PersonKey, ctx: GroupCheckContext, read: () => Promise<T>, slot = true): Promise<{ value: T; permit: HubOperationPermit }> {
     const selected = this.deps.grantDirectory;
     if (!selected) throw new HubProtocolError("unavailable");
     let policy: ReturnType<typeof selected.policy>, image: string, binding: string;
@@ -129,7 +134,7 @@ export class HubCore {
     };
     assertCurrent();
     let value: T;
-    try { value = await policy.withDirectoryRead(actor, read); }
+    try { value = slot ? await policy.withDirectoryRead(actor, read) : await read(); }
     catch (e) { assertCurrent(); throw new HubProtocolError(e instanceof HubGroupReadOverload ? "backpressure" : "unavailable"); }
     assertCurrent(); return { value, permit: { assertCurrent } };
   }
@@ -329,6 +334,107 @@ export class HubCore {
     return { eligible: false, reason: status === "disabled" ? "disabled" : "unavailable" };
   }
   /**
+   * M-4150 B: the person's AD group facts (PolicyGroupFacts), kept per (person, the sorted nested-group ids asked about),
+   * for the checks that read them on each request (group policy and group roles, rooms.create group roles, group-subject
+   * grants, the AI-app group rule). Kept, as eligibility is, while younger than HUB_ELIGIBILITY_STALE_MS (the
+   * background refresh re-reads it every 12 hours while it is used); otherwise, or with nothing kept, read now through
+   * the directory admission. Unlike eligibility, an answer older than that is never used, outage or not: busy →
+   * HubGroupReadOverload, no answer → { kind: "unknown" }, as a live read said before M-4150. A definitive
+   * "gone"/"disabled" marks the person disabled (their sessions end and their group rows go). Only a complete answer for
+   * an active person is kept. The answer keeps its own observedAt: callers bound its age by HUB_ELIGIBILITY_STALE_MS.
+   */
+  async keptGroups(person: PersonKey, nestedIds: readonly string[] = []): Promise<PolicyGroupFacts> {
+    const who = Object.freeze(validated(personSchema, person)), id = personKeyString(who);
+    const nested = Object.freeze([...new Set(nestedIds)].sort());
+    if (nested.length > MAX_POLICY_MEMBERSHIPS || nested.some((g) => !uuid.safeParse(g).success)) return { kind: "unknown" };
+    const at = this.now(), kept = this.keptGroupRow(id, who, nested);
+    if (kept && kept.observedAt > at - HUB_ELIGIBILITY_STALE_MS) {
+      this.atomic((db) => db.prepare("UPDATE hub_people_groups SET last_used_at=? WHERE person=? AND nested=? AND last_used_at<=?")
+        .run(at, id, nested.join(","), at - HUB_GROUPS_TOUCH_MS));
+      return kept;
+    }
+    return this.readGroups(who, nested, true);
+  }
+  /**
+   * The directory's group facts for this person now, kept when complete (`use`: counts as a use, for the 7-day rule).
+   * Through the directory admission (over it: HubGroupReadOverload). Not kept, and no answer: { kind: "unknown" }.
+   */
+  async readGroups(who: PersonKey, nested: readonly string[], use: boolean): Promise<PolicyGroupFacts> {
+    const directory = this.deps.directory, read = directory.readPolicyGroups, id = personKeyString(who);
+    if (!read || directory.groupPolicy !== "ad-direct-guid" || directory.realm !== who.realm) return { kind: "unknown" };
+    // Fable R1 (#4805): the drop generation when this read starts. A drop since (an administrator's check, a sign-in,
+    // 'disabled') means this answer may predate a change the drop applied: it is still this read's answer, never kept.
+    const generationNow = () => this.atomic((db) => (db.prepare("SELECT generation AS g FROM hub_people_groups_generation WHERE person=?").get(id) as { g: number } | undefined)?.g ?? 0);
+    const generation = generationNow();
+    let facts: PolicyGroupFacts;
+    try { facts = await this.directoryReads.withDirectoryRead(who, () => nested.length ? read.call(directory, who, nested) : read.call(directory, who)); }
+    catch (error) {
+      if (error instanceof HubGroupReadOverload) throw error;
+      return { kind: "unknown" };
+    }
+    if (this.deps.directory !== directory) return { kind: "unknown" };
+    // Prism (#4805): a drop since this read started (an administrator's check, a sign-in, 'disabled') superseded it. Its
+    // answer is neither used nor recorded — not a stale allow, and not an old refusal that would disable someone who has
+    // signed in since. Checked synchronously before the decision and any write below (no await in between).
+    if (generationNow() !== generation) return { kind: "unknown" };
+    if (facts.kind === "ineligible") {
+      if (!facts.person || personKeyString(facts.person) !== id || (facts.reason !== "gone" && facts.reason !== "disabled")) return { kind: "unknown" };
+      this.recordIneligible(who);
+      return facts;
+    }
+    const complete = facts.kind === "complete" ? keptFacts({ groups: facts.groups, nestedGroups: facts.nestedGroups }, who, nested, facts.observedAt) : null;
+    if (!complete || personKeyString(facts.kind === "complete" ? facts.person : who) !== id || complete.observedAt > this.now()) return { kind: "unknown" };
+    const body = JSON.stringify({ groups: complete.groups, ...(nested.length ? { nestedGroups: complete.nestedGroups } : {}) }), at = this.now();
+    try {
+      // Prism (#4805): the background refresh (not a use) updates a row that still exists, and never inserts one: a row
+      // dropped meanwhile (7 days unused, an administrator's check) stays dropped and starts no new idle lifetime.
+      if (!use) this.atomic((db) => db.prepare(`UPDATE hub_people_groups SET facts=?, observed_at=? WHERE person=? AND nested=? AND observed_at<?
+        AND EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active') AND ${UNCHANGED_GENERATION}`)
+        .run(body, complete.observedAt, id, nested.join(","), complete.observedAt, id, id, generation));
+      else this.atomic((db) => db.prepare(`INSERT INTO hub_people_groups(person, nested, facts, observed_at, last_used_at)
+        SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hub_people WHERE person=? AND status='active') AND ${UNCHANGED_GENERATION}
+        ON CONFLICT(person, nested) DO UPDATE SET facts=excluded.facts, observed_at=excluded.observed_at, last_used_at=excluded.last_used_at
+        WHERE excluded.observed_at > hub_people_groups.observed_at`)   // Fable R1: an older answer never replaces a newer one
+        .run(id, nested.join(","), body, complete.observedAt, at, id, id, generation));
+    } catch { /* not kept (the Hub is closing, or the directory settings changed): the answer is still this read's */ }
+    return complete;
+  }
+  /**
+   * M-4150 B, "Check with directory now": the person's kept group facts go, and each kept set (the most recently used
+   * first, at most HUB_GROUPS_RECHECK_MAX) is read again now while they are eligible. Returns how many were read.
+   */
+  async recheckGroups(person: PersonKey): Promise<number> {
+    const who = Object.freeze(validated(personSchema, person)), id = personKeyString(who);
+    const sets = this.atomic((db) => {
+      const rows = db.prepare("SELECT nested FROM hub_people_groups WHERE person=? ORDER BY last_used_at DESC, nested LIMIT ?").all(id, HUB_GROUPS_RECHECK_MAX) as { nested: string }[];
+      this.dropKeptGroups(db, id);
+      return rows.map((r) => (r.nested ? r.nested.split(",") : []));
+    });
+    let read = 0;
+    for (const nested of sets) {
+      const active = this.atomic((db) => (db.prepare("SELECT status FROM hub_people WHERE person=?").get(id) as { status: string } | undefined)?.status === "active");
+      if (!active) break;
+      read++;
+      try { await this.readGroups(who, nested, true); } catch { break; }
+    }
+    return read;
+  }
+  /**
+   * M-4150 B: drop a person's kept group facts, in the caller's transaction, and advance their drop generation so a read
+   * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
+   */
+  dropKeptGroups(db: Database.Database, id: string): void {
+    db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
+    db.prepare(`INSERT INTO hub_people_groups_generation(person, generation) VALUES(?, 1)
+      ON CONFLICT(person) DO UPDATE SET generation=generation+1`).run(id);
+  }
+  private keptGroupRow(id: string, who: PersonKey, nested: readonly string[]): (PolicyGroupFacts & { kind: "complete" }) | null {
+    const row = this.atomic((db) => db.prepare(`SELECT g.facts, g.observed_at FROM hub_people_groups g JOIN hub_people p ON p.person=g.person
+      WHERE g.person=? AND g.nested=? AND p.status='active'`).get(id, nested.join(",")) as { facts: string; observed_at: number } | undefined);
+    if (!row) return null;
+    try { return keptFacts(JSON.parse(row.facts), who, nested, row.observed_at); } catch { return null; }
+  }
+  /**
    * The directory's answer for this person now, kept on their row: eligible → 'active' (and their current login); not
    * eligible → 'disabled' and every session of theirs ends (the next request is refused). A directory that cannot answer
    * changes nothing (the last answer stands; nobody is signed out) — it reads as not eligible to this caller only, or
@@ -385,6 +491,7 @@ export class HubCore {
       db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);
       if (login) db.prepare("UPDATE hub_people SET login_label=? WHERE person=?").run(login.slice(0, 256), id);
       if (to !== "active") db.prepare("UPDATE hub_sessions SET state='ended' WHERE person=? AND state='active'").run(id);
+      if (to !== "active") this.dropKeptGroups(db, id);   // M-4150 B
       if (audit !== false && before.status !== to && (before.status === "active" || before.status === "disabled") && to !== "unknown")
         this.audit(tx, { requestId: audit, actor: { kind: "local-host" }, action: "person.eligibility-changed", result: "completed",
           reasonCode: `${before.status}-to-${to}:${id}` });
@@ -402,13 +509,25 @@ export interface HubEligibilityWriteHooks {
   after(db: Database.Database, tx: HubTx, to: "active" | "disabled" | "unknown"): void;
 }
 
-/** How long a person's directory answer is kept before the background refresh reads it again (the user: 12 hours). */
-export const HUB_ELIGIBILITY_REFRESH_MS = 12 * 60 * 60_000;
-/**
- * Fable R2: the refresh is a pace, not a bound (a few people per tick). A kept 'active' answer older than this is read
- * again on its next use (HubCore.current), so no answer outlives the refresh by more than an hour, however many people.
- */
-export const HUB_ELIGIBILITY_STALE_MS = HUB_ELIGIBILITY_REFRESH_MS + 60 * 60_000;
+export { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS };
+/** M-4150 B (the leader): kept group facts are refreshed only while used in the last 7 days, and dropped after 7 days unused. */
+export const HUB_GROUPS_UNUSED_MS = 7 * 24 * 60 * 60_000;
+/** A kept group row's last use is written at most once an hour. */
+export const HUB_GROUPS_TOUCH_MS = 60 * 60_000;
+/** "Check with directory now" reads again at most this many of the person's kept group sets. */
+export const HUB_GROUPS_RECHECK_MAX = 8;
+/** Fable R1 (#4805): the person's group rows were not dropped since the read started (parameters: person, generation). */
+const UNCHANGED_GENERATION = "COALESCE((SELECT generation FROM hub_people_groups_generation WHERE person=?), 0)=?";
+/** A kept group answer, checked as strictly as a live one: the person, ≤ 256 group ids, and only the nested ids asked about. */
+function keptFacts(value: unknown, who: PersonKey, nested: readonly string[], observedAt: number): (PolicyGroupFacts & { kind: "complete" }) | null {
+  if (!value || typeof value !== "object" || !Number.isSafeInteger(observedAt) || observedAt < 0) return null;
+  const { groups, nestedGroups } = value as { groups?: unknown; nestedGroups?: unknown };
+  if (!Array.isArray(groups) || groups.length > MAX_POLICY_MEMBERSHIPS || groups.some((g) => !uuid.safeParse(g).success)) return null;
+  if (nested.length && (!Array.isArray(nestedGroups) || nestedGroups.length > nested.length
+    || nestedGroups.some((g) => typeof g !== "string" || !nested.includes(g)) || new Set(nestedGroups).size !== nestedGroups.length)) return null;
+  return Object.freeze({ kind: "complete" as const, person: Object.freeze({ realm: who.realm, objectId: who.objectId }),
+    groups: Object.freeze([...new Set(groups as string[])].sort()), ...(nested.length ? { nestedGroups: Object.freeze([...(nestedGroups as string[])].sort()) } : {}), observedAt });
+}
 export const personFromRow = (row: { realm: string; object_id: string }): PersonKey => ({ realm: row.realm, objectId: row.object_id });
 export function personFromString(id: string): PersonKey {
   const at = id.indexOf("/");
