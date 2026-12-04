@@ -247,7 +247,7 @@ it("an answer read before an administrator's check, landing after it, does not b
   const old = w.core.readGroups(w.admin, [], true);                    // in flight with [G1]
   w.time(1_000); w.setGroups([G2]);                                     // removed from G1 in AD
   expect(await w.core.recheckGroups(w.admin)).toBe(1);
-  release(); expect(complete(await old).groups).toEqual([G1]);          // still that read's own answer
+  release(); expect(await old).toEqual({ kind: "unknown" });            // superseded: not used either (Prism, #4805)
   w.reads.mockClear();
   expect(complete(await w.core.keptGroups(w.admin)).groups).toEqual([G2]);
   expect(w.reads).not.toHaveBeenCalled();
@@ -293,6 +293,20 @@ it("a sign-in drops the person's kept group facts; the next check reads them aga
   expect(w.rows()).toEqual([]);
   w.reads.mockClear(); await w.core.keptGroups(w.admin);
   expect(w.reads).toHaveBeenCalledTimes(1);
+});
+
+it("a 'disabled' answer read before a sign-in, landing after it, is not used and disables nobody (Prism, #4805)", async () => {
+  const w = await world();
+  let release!: () => void; const gate = new Promise<void>((y) => { release = y; });
+  w.reads.mockImplementationOnce(async (who: PersonKey) => {
+    const facts: PolicyGroupFacts = { kind: "ineligible", person: { ...who }, reason: "disabled", observedAt: w.core.now() };
+    await gate; return facts;
+  });
+  const old = w.core.readGroups(w.admin, [], true);
+  const signed = await w.browser();                                     // signs in: the directory says eligible now
+  release(); expect(await old).toEqual({ kind: "unknown" });
+  expect(w.status()).toBe("active");
+  await expect(w.authority.require(signed.ctx, "hub.admin")).resolves.toBeTruthy();   // the new session still works
 });
 
 // Prism P2 (#4805): every decision or permit resting on AD group facts ends when those facts reach the 13-hour bound.

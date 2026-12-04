@@ -364,7 +364,8 @@ export class HubCore {
     if (!read || directory.groupPolicy !== "ad-direct-guid" || directory.realm !== who.realm) return { kind: "unknown" };
     // Fable R1 (#4805): the drop generation when this read starts. A drop since (an administrator's check, a sign-in,
     // 'disabled') means this answer may predate a change the drop applied: it is still this read's answer, never kept.
-    const generation = this.atomic((db) => (db.prepare("SELECT generation AS g FROM hub_people_groups_generation WHERE person=?").get(id) as { g: number } | undefined)?.g ?? 0);
+    const generationNow = () => this.atomic((db) => (db.prepare("SELECT generation AS g FROM hub_people_groups_generation WHERE person=?").get(id) as { g: number } | undefined)?.g ?? 0);
+    const generation = generationNow();
     let facts: PolicyGroupFacts;
     try { facts = await this.directoryReads.withDirectoryRead(who, () => nested.length ? read.call(directory, who, nested) : read.call(directory, who)); }
     catch (error) {
@@ -372,6 +373,10 @@ export class HubCore {
       return { kind: "unknown" };
     }
     if (this.deps.directory !== directory) return { kind: "unknown" };
+    // Prism (#4805): a drop since this read started (an administrator's check, a sign-in, 'disabled') superseded it. Its
+    // answer is neither used nor recorded — not a stale allow, and not an old refusal that would disable someone who has
+    // signed in since. Checked synchronously before the decision and any write below (no await in between).
+    if (generationNow() !== generation) return { kind: "unknown" };
     if (facts.kind === "ineligible") {
       if (!facts.person || personKeyString(facts.person) !== id || (facts.reason !== "gone" && facts.reason !== "disabled")) return { kind: "unknown" };
       this.recordIneligible(who);
