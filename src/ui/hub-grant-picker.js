@@ -17,7 +17,7 @@ register("hubGrantPicker", {
     saved: "Saved", save: "Allow", cancel: "Cancel", remove: "Remove {0}", manyNote: "How long access lasts applies to everyone listed.", notAllowed: "Not allowed: {0}. They stay listed; check them and try again.", refused: "The selected person or group changed or is no longer available. Search and choose again.", saveFailed: "Access could not be saved. Check the current agent and try again.",
   },
   "zh-TW": {
-    self: "{0}（你）", title: "允許向 {0} 提問", kind: "允許對象", person: "個人", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問；成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找成員", query: "姓名或帳號", hint: "請輸入 2 到 64 個字。",
+    self: "{0}（你）", title: "允許向 {0} 提問", kind: "允許對象", person: "人員", group: "AD 安全性群組", team: "團隊", teamPick: "選擇團隊", teamHint: "依團隊目前的成員允許提問；成員離開團隊後就不再適用這份權限，授權的到期時間照常計算。", findPerson: "尋找人員", query: "姓名或帳號", hint: "請輸入 2 到 64 個字。",
     searching: "搜尋中…", none: "找不到符合的成員。請多輸入幾個姓名或帳號的字。", more: "還有更多成員符合，請多輸入幾個字。", pick: "選擇 {0}", choose: "選擇", change: "重新選擇對象",
     failed: "目前無法搜尋目錄，請再試一次。", unsupported: "這個目錄不支援這項搜尋。", limited: "搜尋太多次了，請稍後再試。", retry: "重新搜尋",
     days: "允許多久", day: "{0} 天", expiry: "最長 90 天，到期自動失效；移除授權也會結束其聊天存取權。",
