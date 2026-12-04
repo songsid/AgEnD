@@ -302,8 +302,10 @@
   .hub-admin-col .hub-admin-rooms-table td:nth-child(2) { grid-area: 2 / 1; }
   .hub-admin-col .hub-admin-rooms-table td:nth-child(3) { grid-area: 2 / 2; }
   .hub-admin-col .hub-admin-rooms-table td:nth-child(4) { grid-area: 3 / 1 / 4 / 3; }
-  .hub-admin-col .hub-admin-rooms-table td:nth-child(5) { grid-area: 4 / 1; white-space: nowrap; }   /* S-297: "Last activity 02:35 AM" on one line */
-  .hub-admin-col .hub-admin-rooms-table td:nth-child(6) { grid-area: 4 / 2; }
+  /* S-297: "Last activity 02:35 AM" on one line — it takes the row's two text columns (half a phone row split the time
+     and, unwrapped, ran into Status), and Status goes on the row below it. */
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(5) { grid-area: 4 / 1 / 5 / 3; white-space: nowrap; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(6) { grid-area: 5 / 1 / 6 / 3; }
   .hub-admin-col .hub-admin-rooms-table td:is(:nth-child(2), :nth-child(3)) { text-align: start; padding-inline-end: 0; }   /* the desktop's right-aligned counts */
   .hub-admin-col .hub-admin-rooms-table td[data-label]::before { content: attr(data-label); color: var(--text-2); margin-inline-end: var(--s-2); }
 }
