@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   chmodSync,
@@ -75,6 +75,29 @@ describe("ccd export", () => {
 });
 
 describe.skipIf(process.platform === "win32")("Hub archive admission", () => {
+  it.each([".hub-owner.sqlite", ".hub-owner.sqlite-journal"])(
+    "rejects an archive containing %s before writing to the home",
+    (lockFile) => {
+      const source = makeDataDir("reserved-lock-export");
+      writeFileSync(join(source, "fleet.yaml"), "instances: { incoming: {} }");
+      writeFileSync(join(source, lockFile), "synthetic archive entry");
+      const archive = join(TMP, "reserved-lock.tar.gz");
+      execFileSync("tar", ["czf", archive, "-C", join(source, ".."), ".agend"]);
+
+      const home = makeDataDir("reserved-lock-import");
+      chmodSync(home, 0o700);
+      const config = join(home, "fleet.yaml"), original = "instances: { existing: {} }";
+      writeFileSync(config, original);
+      const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+        'import { importConfig } from "./src/export-import.ts"; await importConfig(process.argv[1], process.argv[2]);',
+        home, archive], { encoding: "utf8", timeout: 10_000 });
+      expect(child.status, child.error?.message ?? child.stderr).toBe(1);
+      expect(child.stderr).toContain("Refusing to import an archive containing a Hub ownership lock file.");
+      expect(readdirSync(home)).toEqual(["fleet.yaml"]);
+      expect(readFileSync(config, "utf8")).toBe(original);
+    },
+  );
+
   it("holds full exports behind the Hub lease and does not archive its inode", async () => {
     const { exportConfig } = await import("../src/export-import.js");
     const { takeHubOwnerLease } = await import("../src/hub/owner-lease.js");

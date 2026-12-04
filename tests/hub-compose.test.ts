@@ -34,6 +34,7 @@ import { hubSetCookie } from "../src/hub/sessions.js";
 import { SERVER_SET } from "../src/hub/compose/storage.js";
 import { createHubDirectorySettingsProof } from "../src/hub/settings-directory-proof.js";
 import { createHubDirectoryHostNotices } from "../src/hub/settings-directory-host-notices.js";
+import { takeHubOwnerLease } from "../src/hub/owner-lease.js";
 import { createHubDirectorySaveCoordinator } from "../src/hub/settings-directory-save.js";
 import { withHubDirectoryRecovery } from "../src/hub/settings-directory-recovery.js";
 import type { HubDirectorySettingsDecision } from "../src/hub/settings-directory-decision.js";
@@ -986,6 +987,22 @@ async function directoryRuntimeRig(wrap: (http: HubHttp, deps: HubHttpDeps) => H
       });
     }, holdSignIn(gate?: () => Promise<void>) { signInGate = gate; }, entry, build, commit, candidate, actor };
 }
+
+describe.skipIf(process.platform === "win32")("Hub owner lease serving lifecycle", () => {
+  it("holds the owner lease while serving and releases it after Stop", async () => {
+    const r = await directoryRuntimeRig();
+    try {
+      expect((await get(r.hub.webPort, "/hub/v1/session", r.hub.caPem)).status).toBe(200);
+      expect(() => {
+        const unexpected = takeHubOwnerLease(r.hub.home);
+        unexpected.release();
+      }).toThrow(/Hub state is already in use/);
+    } finally { await r.runtime.close(); }
+    const owner = takeHubOwnerLease(r.hub.home);
+    try { expect(owner.held()).toBe(true); }
+    finally { owner.release(); }
+  });
+});
 
 describe.skipIf(process.platform === "win32")("initial directory fixture port allocation", () => {
   it.each(["memberPort", "webPort"] as const)("keeps the first reserved %s through directory runtime startup", async side => {
