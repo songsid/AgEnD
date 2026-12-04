@@ -345,8 +345,9 @@
 .hub-admin-col .card :is(label.check:has(> .s-ui-toggle), label.s-row:has(> .s-ui-toggle)) > span { color: var(--text); font-size: var(--fs-sm); }   /* and one size */
 /* Manage → rooms: each card's title, note and content keep the cards' gap (All rooms' note sat tight under its title). */
 .hub-admin-col .hub-admin-rooms > section { display: flex; flex-direction: column; gap: var(--s-3); }
-/* An empty state inside a step (尚無加入碼) starts at the step's edge like the step's own words, not centred in the step. */
-.hub-admin-col .hub-step-body > .empty { align-items: flex-start; text-align: start; padding: var(--s-2) 0; }
+/* An empty state inside a step (尚無加入碼) starts at the step's edge like the step's own words, not centred in the step. S-302: also
+   when it sits in a slot inside the step (the join-code slot's 「No join codes」 is not the step body's own child). */
+.hub-admin-col .hub-step-body .empty { align-items: flex-start; text-align: start; padding: var(--s-2) 0; }
 /* M-4129: a touch screen keeps the fingertip size on every admin button and field. A touch tablet (wider than a phone, taller
    than 500 px) matches the desk query above as well; this block comes after the desk blocks and wins there. A phone already
    has these sizes. */

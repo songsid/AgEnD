@@ -97,7 +97,7 @@ try{
     check(tag+" drawer transition fully settled",settled.opacity==="1"&&settled.transform==="none");
     check(tag+" selected group enables visible primary",await review.isEnabled()&&await review.isVisible());
     check(tag+" AD-group wording explicit",(await panel.innerText()).includes(zh?"管理這個 AD 群組":"manages this AD group"));
-    check(tag+" shared AD search copy",await input.getAttribute("placeholder")=== (zh?"AD 群組名稱的開頭，例如 eng":"Start of the AD group's name, e.g. eng"));
+    check(tag+" shared AD search copy",await input.getAttribute("placeholder")=== (zh?"AD 群組名稱的開頭，例如 eng":"Start of the name, e.g. eng"));
     await capture("assign");
     await subject.click();check(tag+" native recipient dropdown opened",await subject.evaluate((el:any)=>el.matches(":open")));
     await capture("assign-open");await page.keyboard.press("Escape");

@@ -12,7 +12,7 @@ import { hubClient, compareGroups, HUB_NAME_MAX } from "./hub-client.js";
 
 register("hubThisHub", {
   en: {
-    directoryOpen: "Edit AD connection", title: "This Hub", lead: "Its name is shown on the sign-in page and when you point at AgEnD Hub in the sidebar. The rest identifies this Hub and can't be changed here.",
+    directoryOpen: "Edit AD connection", title: "This Hub", lead: "Its name is shown on the sign-in page and under AgEnD Hub in the sidebar. The rest identifies this Hub and can't be changed here.",
     name: "Hub name", noName: "No name", namePlaceholder: "No name: shown as AgEnD Hub", nameHint: "Up to 64 characters.",
     save: "Save name", removeName: "Remove name", saving: "Saving…",
     saved: "Saved. The Hub is reloading with its new name.", removed: "Name removed. The Hub is reloading.",
@@ -31,7 +31,7 @@ register("hubThisHub", {
     err_failed: "The name wasn't saved. Try again.",
   },
   "zh-TW": {
-    directoryOpen: "編輯 AD 連線", title: "這個 Hub", lead: "名稱會顯示在登入頁，滑鼠移到側邊欄的 AgEnD Hub 上也會看到。其餘資料用來識別這個 Hub，不能在這裡變更。",
+    directoryOpen: "編輯 AD 連線", title: "這個 Hub", lead: "名稱會顯示在登入頁，以及側邊欄的 AgEnD Hub 下方。其餘資料用來識別這個 Hub，不能在這裡變更。",
     name: "Hub 名稱", noName: "沒有名稱", namePlaceholder: "沒有名稱：顯示為 AgEnD Hub", nameHint: "最多 64 個字元。",
     save: "儲存名稱", removeName: "移除名稱", saving: "儲存中…",
     saved: "已儲存。Hub 正在以新名稱重新載入。", removed: "已移除名稱。Hub 正在重新載入。",
