@@ -56,7 +56,7 @@ it("names the blocked ancestor and the ACL rights without forwarding child stder
   f.exec.mockImplementation(() => {
     throw Object.assign(Error("child failure"), {
       status: 1,
-      stdout: Buffer.from(`AGEND_RUNTIME_ANCESTOR_ACL 2 ${mask}\r\n`),
+      stdout: Buffer.from(`AGEND_RUNTIME_ANCESTOR_ACL 2 ${mask} ${Buffer.from("FIXTURE\\CodexSandboxUsers").toString("base64")}\r\n`),
       stderr: Buffer.from("private child diagnostic"),
     });
   });
@@ -64,12 +64,13 @@ it("names the blocked ancestor and the ACL rights without forwarding child stder
   try { new RuntimeClientStore(profile); } catch (error) { message = (error as Error).message; }
   expect(message).toContain(`"${ancestor}"`);
   expect(message).toContain("DeleteChild (DC), WriteDac (WDAC)");
-  expect(message).toContain("Ask IT");
+  expect(message).toContain("FIXTURE\\CodexSandboxUsers");
+  expect(message).toContain("請使用 --profile");
   expect(message).not.toContain("private child diagnostic");
   expect(existsSync(profile)).toBe(false);
 });
 
-it.each(["AGEND_RUNTIME_ANCESTOR_ACL 9999 64", "AGEND_RUNTIME_ANCESTOR_ACL 0 4", "AGEND_RUNTIME_ANCESTOR_ACL 0 64\r\nextra output"])(
+it.each(["AGEND_RUNTIME_ANCESTOR_ACL 9999 64", "AGEND_RUNTIME_ANCESTOR_ACL 0 4", "AGEND_RUNTIME_ANCESTOR_ACL 0 64\r\nextra output", "AGEND_RUNTIME_PROFILE_PRINCIPAL eAo="])(
   "uses the bounded generic error for invalid diagnostic %j",
   (stdout) => {
     f.exec.mockImplementation(() => {
@@ -99,4 +100,14 @@ it("keeps the generic error for a valid diagnostic line with the wrong exit stat
     });
   });
   expect(() => new RuntimeClientStore(scratch())).toThrow(/within the bounded check/);
+});
+
+it("keeps an unresolved profile principal readable as a SID", () => {
+  const sid = "S-1-15-3-10001-10002-10003";
+  f.exec.mockImplementation(() => {
+    throw Object.assign(Error("fixture refusal"), {
+      status: 1, stdout: Buffer.from(`AGEND_RUNTIME_PROFILE_PRINCIPAL ${Buffer.from(sid).toString("base64")}\r\n`),
+    });
+  });
+  expect(() => protectRuntimeProfileDirectorySync(scratch())).toThrow(`Windows 帳號「${sid}」`);
 });

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Directory, [switch]$RuntimeProfile)
+param([Parameter(Mandatory=$true)][string]$Directory, [switch]$RuntimeProfile, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
 # Existing Runtime profiles are verification-only: a parent DACL rewrite can alter unrelated descendants.
 # The creation overload supplies the private DACL to newly created directories, not after their creation.
@@ -18,16 +18,35 @@ if ($RuntimeProfile) {
  function Real-Entry($entry) {
   if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Runtime profile contains a reparse point' }
  }
+ function Refuse-Principal([string]$sid,[string]$message,[int]$distance = -1,[int]$mask = 0) {
+  $name = $sid
+  try {
+   $resolved = [Security.Principal.SecurityIdentifier]::new($sid).Translate([Security.Principal.NTAccount]).Value
+   if ($resolved.Length -le 256 -and $resolved -notmatch '[\p{C}]') { $name = $resolved }
+  } catch { }
+  if ($Installer) {
+   $failure = [InvalidOperationException]::new($message)
+   $failure.Data['AgEnDAclPrincipal'] = $name
+   throw $failure
+  }
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($name))
+  if ($distance -ge 0 -and $mask -gt 0) {
+   [Console]::Out.WriteLine(('AGEND_RUNTIME_ANCESTOR_ACL {0} {1} {2}' -f $distance,$mask,$encoded))
+  } else {
+   [Console]::Out.WriteLine(('AGEND_RUNTIME_PROFILE_PRINCIPAL {0}' -f $encoded))
+  }
+  throw $message
+ }
  function Private-Entry($entry) {
   Real-Entry $entry
   $security = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner)
   $owner = $security.GetOwner([Security.Principal.SecurityIdentifier]).Value
   # Elevated Windows writes may use the Administrators default owner. That principal is already trusted by the DACL policy.
-  if ($owner -notin $allowed) { throw 'Runtime profile has a different owner' }
+  if ($owner -notin $allowed) { Refuse-Principal $owner 'Runtime profile has a different owner' }
   $raw = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(),0)
   if (-not ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $raw.DiscretionaryAcl) { throw 'Runtime profile has no private DACL' }
   foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-   if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $rule.IdentityReference.Value -notin $allowed) { throw 'Runtime profile is shared with another Windows principal' }
+   if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $rule.IdentityReference.Value -notin $allowed) { Refuse-Principal $rule.IdentityReference.Value 'Runtime profile is shared with another Windows principal' }
   }
  }
  # A checked private leaf is insufficient if another account can replace an ancestor after this check.
@@ -103,7 +122,8 @@ namespace AgEnD {
   }
 
   // Returns the disallowed rights, or -1 if the raw ACL cannot prove the exception.
-  public static int RootAclBlock(RawAcl acl, string[] trusted, int namespaceWrite) {
+  public static int RootAclBlock(RawAcl acl, string[] trusted, int namespaceWrite, out string principal) {
+   principal = null;
    bool sawModify = false;
    foreach (GenericAce entry in acl) {
     if (entry.AceType != AceType.AccessAllowed && entry.AceType != AceType.AccessDenied) return -1;
@@ -114,7 +134,10 @@ namespace AgEnD {
     int matched = ace.AccessMask & namespaceWrite;
     if (matched == 0) continue;
     // NTFS maps GenericWrite to concrete Write rights. None of its subsets qualify.
-    if ((ace.AccessMask & ~(int)FileSystemRights.Synchronize) != (int)FileSystemRights.Modify) return matched;
+    if ((ace.AccessMask & ~(int)FileSystemRights.Synchronize) != (int)FileSystemRights.Modify) {
+     principal = ace.SecurityIdentifier.Value;
+     return matched;
+    }
     sawModify = true;
    }
    return sawModify ? 0 : -1;
@@ -132,34 +155,35 @@ namespace AgEnD {
 }
 '@
   }
-  $rootBlock = [AgEnD.RuntimeNtfsVolume]::RootAclBlock($rootAcl,[string[]]$ancestorAllowed,[int]$namespaceWrite)
-  if ($rootBlock -ne 0) { return @{ blocked = $rootBlock } }
+  [string]$principal = ''
+  $rootBlock = [AgEnD.RuntimeNtfsVolume]::RootAclBlock($rootAcl,[string[]]$ancestorAllowed,[int]$namespaceWrite,[ref]$principal)
+  if ($rootBlock -ne 0) { return @{ blocked = $rootBlock; principal = $principal } }
   return @{ device = [AgEnD.RuntimeNtfsVolume]::VerifyRoot($rootPath,$existingPath) }
  }
  function Stable-Ancestor($entry,[int]$distance,[string]$existingPath) {
   Real-Entry $entry
   $security = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner)
   $owner = $security.GetOwner([Security.Principal.SecurityIdentifier]).Value
-  if ($owner -notin $ancestorAllowed) { throw 'Runtime profile ancestor has an untrusted owner' }
+  if ($owner -notin $ancestorAllowed) { Refuse-Principal $owner 'Runtime profile ancestor has an untrusted owner' }
   $raw = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(),0)
   if (-not ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $raw.DiscretionaryAcl) { throw 'Runtime profile ancestor has no private namespace ACL' }
   $blockedMask = $null
+  $blockedSid = $null
   foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
    if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
        ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -or
        $rule.IdentityReference.Value -in $ancestorAllowed) { continue }
    $matched = $rule.FileSystemRights -band $namespaceWrite
-   if ($matched) { $blockedMask = $matched; break }
+   if ($matched) { $blockedMask = $matched; $blockedSid = $rule.IdentityReference.Value; break }
   }
   if ($null -eq $blockedMask) { return }
   if ($null -eq $entry.Parent -and $owner -ne $user.Value) {
    try { $proof = Get-VerifiedVolumeDevice $entry.FullName $existingPath $raw.DiscretionaryAcl } catch { $proof = $null }
    if ($proof.device) { return $proof.device }
-   if ($proof.blocked -gt 0) { $blockedMask = $proof.blocked }
+   if ($proof.blocked -gt 0) { $blockedMask = $proof.blocked; $blockedSid = $proof.principal }
   }
-  # Only numeric diagnostic data crosses the child boundary. The caller derives the path.
-  [Console]::Out.WriteLine(('AGEND_RUNTIME_ANCESTOR_ACL {0} {1}' -f $distance, [int]$blockedMask))
-  throw 'Runtime profile ancestor can be replaced by another principal'
+  # The caller derives the path from the checked distance. Only the account name is encoded.
+  Refuse-Principal $blockedSid 'Runtime profile ancestor can be replaced by another principal' $distance ([int]$blockedMask)
  }
  $full = [IO.Path]::GetFullPath($Directory)
  $missing = [Collections.Generic.Stack[string]]::new()
@@ -178,7 +202,19 @@ namespace AgEnD {
  while ($missing.Count -gt 0) {
   $created = [IO.DirectoryInfo]::new($missing.Pop())
   $created.Create((New-PrivateAcl))
-  Private-Entry (Get-Item -LiteralPath $created.FullName -Force)
+  $entry = Get-Item -LiteralPath $created.FullName -Force
+  Private-Entry $entry
+  $createdAcl = $entry.GetAccessControl()
+  $createdRules = @($createdAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+  if (-not $createdAcl.AreAccessRulesProtected -or
+      $createdAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value -or
+      $createdRules.Count -ne 2 -or
+      @($createdRules.IdentityReference.Value | Sort-Object -Unique).Count -ne 2 -or
+      @($createdRules | Where-Object { $_.IdentityReference.Value -notin @($user.Value,'S-1-5-18') -or
+          $_.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+          $_.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl }).Count -ne 0) {
+   throw 'New Runtime profile did not receive its private ACL'
+  }
  }
  if ($verifiedDevice -and -not [AgEnD.RuntimeNtfsVolume]::MatchesPath($verifiedDevice,$full)) {
   throw 'Runtime profile path did not match its verified NTFS volume'
