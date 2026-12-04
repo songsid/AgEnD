@@ -1,50 +1,17 @@
 # AgEnD Runtime for Windows: installs the runner that lets this PC work for an AgEnD fleet.
 #
-# Do not type this file's address by hand. The AgEnD page (Settings -> Runtime -> Connect a computer) shows the command to
-# copy, with your fleet's address and THIS file's SHA-256 filled in. The command downloads this file, checks the hash shown on
-# the page and only then runs it, so what runs is exactly what the page vouches for, whatever the TLS trust decision was.
-# The server address is the one the command put in $agend (the reviewed address, never the Host that happened to serve this
-# file); nothing here is looked up from the network, and nothing here is a secret. $agend is used only as that address, after the
-# origin check below, for the download, the receipt, agend-server.json and the connection. This file is the same bytes for everyone
-# and for every request.
+# Copy the command shown by AgEnD. It verifies this script's SHA-256 before running it. The command sets
+# the reviewed origin in $agend, and this script pins the archive hash. Neither is inferred from the request.
+# Keep this template ASCII-only for PowerShell 5.1 and safe for iex (no top-level param or exit).
 #
-# It is run by the page's command (`iex` of the downloaded text), so it is kept safe for that: ASCII only (Windows
-# PowerShell 5.1 may decode a download as the wrong code page), no param block, and no `exit` (under iex it would close the
-# window). Windows PowerShell 5.1 and PowerShell 7 both run it. It needs no administrator rights and never changes your
-# execution policy. Under Constrained Language Mode or AppLocker the page's command stops before this script is ever run (it cannot compute the hash there): use the ZIP from the same page instead.
-#
-# What it does, in order:
-#   1. Checks that Node.js 22.14 or newer is installed (it never installs software for you).
-#   2. Downloads the Runtime archive from $agend, checks its SHA-256 against the value pinned inside this script and, if it
-#      does not match, stops before anything is unpacked.
-#   3. Unpacks it into %LOCALAPPDATA%\agend-runtime\<version>+<build>, NEXT TO any version already there (the folder names the build,
-#      the first 8 characters of the archive's SHA-256, because one version number can cover more than one build). An existing folder
-#      is never deleted or replaced: it may be the Runtime that is running right now.
-#   4. Points agend-runtime at the new version: bin\agend-runtime.cmd never changes, and bin\current.txt (the version it
-#      starts) is swapped in with an atomic file replace. A Runtime that is already running keeps running its own version.
-#   5. Adds the bin folder to YOUR user PATH (not the system PATH).
-#   6. Leaves a reconnect entry for this AgEnD under <install folder>\connect\<server>: agend-server.json (only the public address, never
-#      a credential or a pairing code) and the same connect-agend.bat the ZIP has, so the next connection is a double-click.
-#   7. Connects, in this same window, when - and only when - this is an interactive console (stdin and stdout are the console, not
-#      -NonInteractive, not the ISE, no usual CI variable such as CI or GITHUB_ACTIONS set) and $agendNoConnect is not set. It runs the Runtime's own `connect --connection-dir`, the logic
-#      connect-agend.bat uses: a new profile asks for the one-time pairing code, shows the fingerprint and waits for your approval in
-#      AgEnD; a profile already paired to this AgEnD just reconnects; one paired to another AgEnD gets its own profile and that pairing is
-#      left alone. The code is typed into the terminal by a person: the Runtime accepts it from nothing else, so this script never sees it.
-#      Once it is connected the Runtime moves to the background and `connect` ends, so closing this window does not disconnect it, and the
-#      command returns (an AI agent or CI does not wait for it). It also adds a Task Scheduler task for your own account that starts it when
-#      you sign in (no administrator rights, not a Windows service). `agend-runtime status`, `stop` and `logs` manage it. $agendForeground = 1
-#      keeps the Runtime in this window instead, as before.
-#   7a. When this run switched `agend-runtime` to a different build than before, or is a repair run, a Runtime that runs in the background is
-#      stopped and started again so it uses the installed version (`agend-runtime restart --all`; a Runtime that runs in a window is never touched).
-#      Anywhere else (an AI agent, CI, a pipeline, $agendNoConnect) it only installs, prints the exact command to run next and ends with
-#      exit code 0. The Runtime is started after the install lock is released, because a running Runtime needs that lock for updates.
-#   7b. With a ONE-TIME TOKEN ($agendEnroll and $agendFingerprint, set by the page's "install command") it connects in ANY window, interactive or
-#      not, with no pairing code and no approval step: the token is the authorisation, and it could only come from an administrator's signed-in
-#      AgEnD page. The token is checked for its shape before anything is installed, copied out of the variable (which is cleared at once), and
-#      handed to the Runtime on its standard input - never on the command line, never in an environment variable, never in a file. The Runtime
-#      first checks that the server is the AgEnD whose fingerprint $agendFingerprint names and sends the token only then; the token works once, for 15
-#      minutes, and can be revoked on the AgEnD page. A computer already connected to this AgEnD just reconnects and the token is not used.
-#      Without a token everything is exactly as in 7. $agendNoConnect (and a repair run) still win: with them nothing is connected and the token is not used.
+# The script checks for Node.js 22.14+, then installs the verified archive beside older builds under
+# %LOCALAPPDATA%\agend-runtime. A stable shim follows the atomically replaced bin\current.txt selector.
+# Fleet installs may add the shim to your user PATH. Personal installs leave PATH alone and use a verified
+# private location. The generated connect-agend.bat uses the selected installation and server address.
+# Interactive installs connect in the same window. Pairing codes are typed by the user. A one-time enrollment
+# token also permits non-interactive connect. It travels on stdin and the Hub fingerprint is verified before use.
+# Install-only and repair commands never enroll. Background Runtimes are restarted after installation and lock
+# release. Foreground windows keep running.
 #
 # Optional, set in the same PowerShell window before running it:
 #   $agendNoConnect = 1                           install only: do not connect, even in an interactive window (unset it with $null)
