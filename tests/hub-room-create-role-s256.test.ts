@@ -48,6 +48,26 @@ it("allows current Hub administrators to create even without a Create rooms assi
   w.policy.assignments = []; w.save(w.policy);
   await expect(w.rooms.create(w.ctx, { name: "Removed administrator room" })).rejects.toMatchObject({ code: "denied" });
 });
+it("refuses to commit after the administrator assignment expires during room preparation", async () => {
+  const w = await world(), expiresAt = w.core.now() + 1;
+  const assignment = w.policy.assignments[0]!;
+  assignment.roleId = BUILTIN_ROLE_IDS.admin;
+  assignment.expiresAt = expiresAt;
+  w.save(w.policy);
+  const current = w.core.current.bind(w.core);
+  const lookup = vi.spyOn(w.core, "current").mockImplementation(async person => {
+    const result = await current(person);
+    if (person.objectId === w.other.objectId) w.time(1);
+    return result;
+  });
+  await expect(w.rooms.create(w.ctx, { name: "Expired administrator room", people: [personKeyString(w.other)] }))
+    .rejects.toMatchObject({ code: "denied" });
+  expect(lookup).toHaveBeenCalledWith(w.other);
+  expect(w.core.now()).toBe(expiresAt);
+  expect(w.ctx.isCurrent?.()).toBe(true);
+  expect(w.db.prepare("SELECT id FROM hub_group_rooms WHERE name='Expired administrator room'").all()).toEqual([]);
+  expect(w.db.prepare("SELECT id FROM hub_audit WHERE action='room.created'").all()).toEqual([]);
+});
 it("keeps all built-in role defaults byte-identical and adds no grant when parsing an old policy", async () => {
   const w = await world(), baseline = builtinRoles();
   expect(baseline.map(r => r.permissions.length)).toEqual([10, 5, 3]);
