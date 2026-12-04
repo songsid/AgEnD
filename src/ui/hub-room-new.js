@@ -34,6 +34,10 @@ const keyOf = (item) => `${item.kind}:${item.id}`;
  * A picked AD group is read first (client.roomGroup): its tag shows its head count, and a group the directory cannot
  * read whole is not added — the other picks stay.
  */
+/** M-4147: the people kinds a room picker offers — AD groups only to a Hub admin (the server refuses them otherwise). */
+export const roomPeopleKinds = (client) => client?.hubAdmin?.() === true ? ["person", "team", "group"] : ["person", "team"];
+/** The placeholder and the over-limit hint that go with those kinds (no "AD group" for a non-admin). */
+export const roomPeopleText = (client) => client?.hubAdmin?.() === true ? { placeholder: "addPeople", limit: "peopleLimit" } : { placeholder: "addPeopleTeams", limit: "peopleLimitTeams" };
 export function RoomPicker({ client, kinds, picked, onChange, placeholder, label, id, exclude = [], fixed = null, note = "", searchHelp = null } = {}) {
   const [q, setQ] = useState(""), [results, setResults] = useState(null), [failed, setFailed] = useState(false), [groupNote, setGroupNote] = useState("");
   const asked = useRef(0), timer = useRef(null), latest = useRef(picked), live = useRef(true);
@@ -113,7 +117,7 @@ export function NewRoomDialog({ client = hubClient(), onClose, onOpenRoom, assis
       // Nothing was created. Too many people: say how many, keep every pick. A group the directory could not read:
       // drop that group only.
       const group = r?.status === 503 && r.code === "group-unavailable" ? people.find(x => x.kind === "group" && x.id === r.group) : null;
-      if (r?.status === 409 && r.code === "people-limit" && Number.isSafeInteger(r.people)) setPeopleNote(hn("peopleLimit", r.people, r.limit ?? 100));
+      if (r?.status === 409 && r.code === "people-limit" && Number.isSafeInteger(r.people)) setPeopleNote(hn(roomPeopleText(client).limit, r.people, r.limit ?? 100));
       else if (group) { setPeople(people.filter(x => x !== group)); setPeopleNote(hn("groupUnavailable", group.name)); }
       else setError(hn("createFailed"));
       return;
@@ -134,7 +138,7 @@ export function NewRoomDialog({ client = hubClient(), onClose, onOpenRoom, assis
           aria-invalid=${error === hroom("nameRequired") || error === hn("nameTooLong") ? "true" : "false"} onInput=${(e) => { setName(e.target.value); if (error) setError(""); }} /></label>
       ${purposeSupported?html`<${RoomPurposeField} value=${purpose} onValue=${setPurpose} disabled=${busy} />`:null}
       ${error ? html`<p class="note hub-room-new-error" role="alert">${error}</p>` : null}
-      <${RoomPicker} client=${client} id="hubRoomPeople" kinds=${["person", "team", "group"]} label=${hroom("members")} placeholder=${hroom("addPeople")}
+      <${RoomPicker} client=${client} id="hubRoomPeople" kinds=${roomPeopleKinds(client)} label=${hroom("members")} placeholder=${hroom(roomPeopleText(client).placeholder)}
         picked=${people} onChange=${(next) => { setPeople(next); setPeopleNote(""); }} fixed=${me} note=${peopleNote} />
       <${RoomPicker} client=${client} id="hubRoomAgents" kinds=${["agent", "team"]} label=${hn("agents")} placeholder=${hroom("addAgents")}
         picked=${agents} onChange=${setAgents} />

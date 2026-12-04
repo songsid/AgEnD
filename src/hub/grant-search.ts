@@ -5,6 +5,7 @@ import type { HubRequestContext } from "./types.js";
 import { HubProtocolError, person, uuid, epoch, validated } from "./validation.js";
 import { personKeyString } from "./identity.js";
 import { exposureOf, readExposure } from "./catalog.js";
+import { hubAdminForGroups } from "./group-admin.js";
 
 const text = z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/);
 const input = z.strictObject({ exposureRevision: epoch, kind: z.enum(["person", "group", "team"]), q: text.max(64).min(2).refine(s => s === s.trim()) });
@@ -38,10 +39,14 @@ export class HubGrantSearch {
       if (!context.current() || owned() !== image || this.core.deps.roomTeamCandidates !== candidates) throw new HubProtocolError("unavailable");
       return { ok: true, teams, truncated: teams.length === 20 };
     }
+    // M-4147: only a Hub admin searches AD groups for a grant (the same answer as a directory without group search).
+    let groupAdmin = () => {};
+    if (query.kind === "group") { try { groupAdmin = await hubAdminForGroups(this.core, ctx); } catch (e) { if (e instanceof HubProtocolError && e.code === "denied") return { ok: false as const, reason: "unsupported" as const }; throw e; } }
     const groupLookup = directory.searchPolicyGroups, personLookup = directory.searchGrantPeople;
     const lookup = query.kind === "group" ? groupLookup : personLookup;
     if (!lookup || (query.kind === "group" && directory.groupPolicy !== "ad-direct-guid")) return { ok: false as const, reason: "unsupported" as const };
     const assert = () => {
+      groupAdmin();
       if (this.core.deps.directory !== directory || owned() !== image || !context.current()
         || lookup !== (query.kind === "group" ? directory.searchPolicyGroups : directory.searchGrantPeople)) throw new HubProtocolError("unavailable");
     };

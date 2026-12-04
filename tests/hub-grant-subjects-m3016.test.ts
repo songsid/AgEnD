@@ -1,7 +1,7 @@
 /** Shared owner grants: actual HTTP/session/SQLite with inert AD GUID facts. No account or live directory. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -20,8 +20,10 @@ const held = <T>() => { let resolve!: (value: T) => void; const promise = new Pr
 
 async function world() {
   let at = Date.now();
-  const r = await s3bRig({ now: () => at }); rigs.push(r);
-  const owner = r.addPerson("olivia"), recipient = r.addPerson("alex", "Alex Chen"), stranger = r.addPerson("outsider");
+  // M-4147: only a Hub admin grants a whole AD group, so the owner here is the Hub's administrator.
+  const ownerKey = person();
+  const r = await s3bRig({ now: () => at, administrator: ownerKey }); rigs.push(r);
+  const owner = r.addPerson("olivia", "olivia", ownerKey), recipient = r.addPerson("alex", "Alex Chen"), stranger = r.addPerson("outsider");
   const group = { realm: "corp", objectId: randomUUID() }, dn = "CN=Engineering,DC=example,DC=test";
   let memberships: readonly string[] | null = [group.objectId];
   Object.assign(r.directory, {

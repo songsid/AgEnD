@@ -40,8 +40,9 @@ export function TeamPick({ client, disabled, onPick }) {
   return html`<label class="field"><span>${g("teamPick")}</span><select data-grant-team value="" disabled=${disabled} onChange=${e => { const row = answer.teams?.find(row => row.id === e.target.value); if (row) onPick(row); }}><option value="">${g("teamPick")}</option>${(answer.teams || []).map(row => html`<option value=${row.id}>${row.name}</option>`)}</select></label>`;
 }
 
-export function SubjectPicker({ client, search, kind: controlled, onKind, onPick, selected, onClear, disabled = false, id: inputId, exclude = [], onUnsupported, label, groupId }) {
- const [local, setLocal] = useState("group"), id = useMemo(() => inputId || `hubSubject${++sequence}`, [inputId]);
+// groups (M-4147): offer "AD group" — false for a picker a non-admin uses (only a Hub admin adds a whole AD group).
+export function SubjectPicker({ client, search, kind: controlled, onKind, onPick, selected, onClear, disabled = false, id: inputId, exclude = [], onUnsupported, label, groupId, groups: offerGroups = true }) {
+ const [local, setLocal] = useState(offerGroups ? "group" : "person"), id = useMemo(() => inputId || `hubSubject${++sequence}`, [inputId]);
  const kind = controlled || local;
  const query = useMemo(() => search || ((kind, q) => (kind === "group" ? client.searchGroups?.(q) : client.searchAllowedPeople?.(q)) || { ok: false, reason: "unsupported" }), [client, search]);
  const groups = useMemo(() => ({ searchGroups: q => query("group", q) }), [query]);
@@ -49,10 +50,11 @@ export function SubjectPicker({ client, search, kind: controlled, onKind, onPick
  const picked = row => onPick?.(kind, row);
  return html`<div class="hub-subject-picker">
   <label class="field"><span>${label || g("kind")}</span><select data-subject-kind data-grant-kind=${inputId === "hubGrant" ? true : undefined} value=${kind} disabled=${disabled} onChange=${e => { setLocal(e.target.value); onKind?.(e.target.value); }}>
-   <option value="group">${g("group")}</option>${teamLive ? html`<option value="team">${g("team")}</option>` : null}<option value="person">${g("person")}</option></select></label>
+   ${offerGroups ? html`<option value="group">${g("group")}</option>` : null}${teamLive ? html`<option value="team">${g("team")}</option>` : null}<option value="person">${g("person")}</option></select></label>
   ${selected ? html`<div class="s-row"><span class="hub-row-text"><strong>${selected.name || selected.displayName || selected.cn || selected.login}</strong><small class="note"><code>${selected.login || selected.dn || ""}</code></small></span><button type="button" class="btn btn-sm" disabled=${disabled} onClick=${onClear}>${g("change")}</button></div>`
    : kind === "person" ? html`<${PeopleSearch} search=${query} disabled=${disabled} id=${`${id}Person`} onPick=${picked} />`
    : kind === "team" ? html`<${TeamPick} client=${client} disabled=${disabled} onPick=${picked} />`
+   : !offerGroups ? null
    : html`<${GroupSearch} client=${groups} id=${groupId || `${id}Group`} disabled=${disabled} exclude=${exclude} unknownHint=${g("failed")} onUnsupported=${onUnsupported} onPick=${picked} />`}
  </div>`;
 }

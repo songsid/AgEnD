@@ -16,7 +16,7 @@ import { hubClient } from "./hub-client.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import { hs } from "./hub-room-settings-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
-import { RoomPicker } from "./hub-room-new.js";
+import { RoomPicker, roomPeopleKinds, roomPeopleText } from "./hub-room-new.js";
 import { OwnerAgentRequestDialog, OwnerAgentRequestRows } from "./hub-room-owner-requests.js";
 import { hrq } from "./hub-room-owner-requests-strings.js";
 import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
@@ -139,7 +139,7 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
         : () => client.addRoomMember(roomId, { kind: item.kind, id: item.id });
       // Too many people, or a group the directory could not read: said under the add field; nothing was added.
       const r = await act(send, undefined, (no) => {
-        if (no?.status === 409 && no.code === "people-limit" && Number.isSafeInteger(no.people)) { setPeopleNote(hn("peopleLimit", no.people, no.limit ?? 100)); return true; }
+        if (no?.status === 409 && no.code === "people-limit" && Number.isSafeInteger(no.people)) { setPeopleNote(hn(roomPeopleText(client).limit, no.people, no.limit ?? 100)); return true; }
         if (no?.status === 503 && no.code === "group-unavailable" && item.kind === "group") { setPeopleNote(hn("groupUnavailable", item.name)); return true; }
         return false;
       });
@@ -179,7 +179,7 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     </section>
     <section class="form"><h4>${hroom("membersAndAgents")}</h4>
       <ul class="hub-settings-people">${members.filter(m => m.kind === "person").map(memberRow)}</ul>
-      <${RoomPicker} client=${client} id="hubRoomAddPeople" kinds=${["person", "team", "group"]} label=${hroom("addMembers")} placeholder=${hroom("addPeople")}
+      <${RoomPicker} client=${client} id="hubRoomAddPeople" kinds=${roomPeopleKinds(client)} label=${hroom("addMembers")} placeholder=${hroom(roomPeopleText(client).placeholder)}
         picked=${addPeople} exclude=${taken} note=${peopleNote} onChange=${(next) => { void add(next, setAddPeople); }} />
       <ul class="hub-settings-agents">${members.filter(isAgent).map(memberRow)}</ul>
       ${invited.length ? html`<ul class="hub-settings-invited">${invited.map(row => html`<li class="hub-settings-row" key=${row.id} data-invitation=${row.id}><span>${invitedLabel(row)}</span>

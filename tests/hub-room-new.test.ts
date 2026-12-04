@@ -184,4 +184,35 @@ describe("Hub New room dialog (section 6)", () => {
     fire(button(pg, "Create"), "click"); await settle(5); fire(button(pg, "Create"), "click"); release(); await settle(20);
     expect(calls.filter(c => c.method === "POST" && c.path === "/hub/v1/rooms")).toHaveLength(2);   // the refused one and one more
   });
+
+  // M-4147 (user, hmsg-a920bf8b): only a Hub admin adds a whole AD group; a member picks people or teams.
+  const memberSession = (path: string, init: any) => path === "/hub/v1/session" && (init.method ?? "GET") === "GET"
+    ? { status: 200, body: { signedIn: true, csrf: "fixture-csrf", person: { id: "person-me", name: "你" }, displayName: "你", login: "me", admin: false, features: ["rooms-v1", "teams-v1"] } } : null;
+  it.each(["zh-TW", "en"] as const)("M-4147 (%s): a member is offered people and teams only — no AD group search, no AD hint", async lang => {
+    const member = await fixture(lang, memberSession);
+    expect(member.client.hubAdmin()).toBe(false);
+    await member.pg.mount(h(dlg.NewRoomDialog, { client: member.client, assistant: false })); await settle(10);
+    const input = member.pg.root.querySelector("#hubRoomPeople");
+    expect(input.getAttribute("placeholder")).toBe(lang === "en" ? "Add people or teams: type a name to search" : "加入人或團隊：輸入名稱搜尋");
+    await search(member.pg, "hubRoomPeople", "研");
+    expect(member.calls.filter(c => c.path.startsWith("/hub/v1/rooms/candidates")).map(c => new URL(c.path, "http://x").searchParams.get("kind")).sort()).toEqual(["person", "team"]);
+    expect(results(member.pg, "hubRoomPeople").join("|")).not.toMatch(/研發一部|研發二部/);   // the fixture's AD groups
+    expect(member.pg.root.textContent).not.toMatch(/AD /);
+  });
+  it.each(["zh-TW", "en"] as const)("M-4147 (%s): a Hub admin is still offered AD groups", async lang => {
+    const admin = await fixture(lang);
+    expect(admin.client.hubAdmin()).toBe(true);
+    await admin.pg.mount(h(dlg.NewRoomDialog, { client: admin.client, assistant: false })); await settle(10);
+    expect(admin.pg.root.querySelector("#hubRoomPeople").getAttribute("placeholder")).toBe(lang === "en" ? "Add people, teams, or AD groups: type a name to search" : "加入人、團隊或 AD 群組：輸入名稱搜尋");
+    await search(admin.pg, "hubRoomPeople", "研");
+    expect(admin.calls.some(c => c.path.startsWith("/hub/v1/rooms/candidates") && c.path.includes("kind=group"))).toBe(true);
+  });
+  it("M-4147: a member's over-limit hint names only a team", async () => {
+    const { pg, client } = await fixture("en", (path, init) => memberSession(path, init)
+      ?? (path === "/hub/v1/rooms" && init.method === "POST" ? { status: 409, body: { code: "people-limit", people: 133, limit: 100 } } : null));
+    await pg.mount(h(dlg.NewRoomDialog, { client, assistant: false })); await settle(10);
+    await type(pg, "hubRoomName", "All");
+    fire(button(pg, "Create"), "click"); await settle(30);
+    expect(pg.root.querySelector(".hub-room-picker-note").textContent).toBe("This room would have 133 people, over the limit of 100. Choose a smaller team instead.");
+  });
 });

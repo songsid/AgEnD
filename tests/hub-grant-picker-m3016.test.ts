@@ -11,10 +11,10 @@ beforeAll(async () => {
 });
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } clients.setHubClient(null); panels.resetHubSession(); words.setLang("en", { store: false }); });
 const until = async (f: () => unknown) => { for (let i = 0; i < 100 && !f(); i++) await settle(5); };
-async function mount(mark = true, clientMark = true, overrides: Record<string, (body: any) => unknown> = {}, teamMark = false) {
+async function mount(mark = true, clientMark = true, overrides: Record<string, (body: any) => unknown> = {}, teamMark = false, admin = false) {
   const calls: any[] = [], c = clients.createHubWebClient({ fetchImpl: async (path: string, options: any) => {
     const body = options.body ? JSON.parse(options.body) : undefined; calls.push({ path, method: options.method, body });
-    const data = overrides[path] ? await overrides[path](body) : path === "/hub/v1/session" ? { signedIn: true, admin: false, csrf: "owned-fixture", displayName: "Owner", login: "owner", hub: { name: "Team Hub" }, features: [...(mark ? ["grant-subjects-v1"] : []), ...(teamMark ? ["teams-v1"] : [])] }
+    const data = overrides[path] ? await overrides[path](body) : path === "/hub/v1/session" ? { signedIn: true, admin, csrf: "owned-fixture", displayName: "Owner", login: "owner", hub: { name: "Team Hub" }, features: [...(mark ? ["grant-subjects-v1"] : []), ...(teamMark ? ["teams-v1"] : [])] }
       : path === "/hub/v1/teams" ? { teams: [{ id: group, name: "Project team" }] }
       : path === "/hub/v1/exposures" ? { mine: [{ id, owner: { realm: "corp", objectId: id }, revision: 3, displayName: "Research", state: "published", grants: [] }], askable: [] }
       : path.endsWith("/grant-subjects/search") ? body.kind === "group" ? { ok: true, groups: [{ objectId: group, cn: "Engineering", dn }], truncated: false } : { ok: true, people: [{ person, login: "alex", displayName: "Alex Chen" }], truncated: false }
@@ -27,13 +27,20 @@ async function mount(mark = true, clientMark = true, overrides: Record<string, (
   await until(() => p.root.querySelector(".hub-grant"));
   return { p, c, calls };
 }
-it("offers person and AD group selection inside the current owner grant dialog", async () => {
-  const { p } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
+it("offers person and AD group selection inside the current owner grant dialog (a Hub admin, M-4147)", async () => {
+  const { p } = await mount(true, true, {}, false, true); await until(() => p.root.querySelector("[data-grant-picker]"));
   expect(p.root.querySelector("[data-grant-picker]")).not.toBeNull();
   expect(p.root.textContent).toContain("Find a person");
   const select = p.root.querySelector("[data-grant-kind]") as any; select.value = "group"; fire(select, "change"); await settle(10);
   expect(p.root.textContent).toContain("Find a group"); expect(p.root.textContent).toContain("Direct members");
   expect(p.root.textContent).toContain("90 days");
+});
+it("M-4147: an owner who is not a Hub admin is offered people (and teams) only — no AD group option, no group search, no AD hint", async () => {
+  const { p, calls } = await mount(true, true, {}, true, false); await until(() => p.root.querySelector("[data-grant-picker]"));
+  const kinds = [...(p.root.querySelector("[data-grant-kind]") as any).querySelectorAll("option")].map((o: any) => o.value);
+  expect(kinds).toEqual(["team", "person"]);
+  expect(p.root.querySelector("[data-grant-picker]")!.textContent).not.toMatch(/AD |security group|Find a group|Direct members/);
+  expect(calls.some(c => c.path.endsWith("/grant-subjects/search") && c.body?.kind === "group")).toBe(false);
 });
 it("loads the picker's own served stylesheet once, without depending on the shell's cached app.css", async () => {
   const { p } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
@@ -46,7 +53,7 @@ it("loads the picker's own served stylesheet once, without depending on the shel
   expect(p.document.querySelectorAll(selector)).toHaveLength(1);
 });
 it.each(["person", "group"])("posts the selected immutable %s and exact revision once, with the chosen expiry", async kind => {
-  const { p, calls } = await mount(); await until(() => p.root.querySelector("[data-grant-picker]"));
+  const { p, calls } = await mount(true, true, {}, false, kind === "group");   // M-4147: an AD group is a Hub admin's await until(() => p.root.querySelector("[data-grant-picker]"));
   if (kind === "group") { const s = p.root.querySelector("[data-grant-kind]") as any; s.value = "group"; fire(s, "change"); await settle(5); }
   const q = p.root.querySelector(".hub-grant input[type=search]") as any; q.value = kind === "group" ? "En" : "Al"; fire(q, "input");
   await until(() => p.root.querySelector(".hub-group-hits button"));

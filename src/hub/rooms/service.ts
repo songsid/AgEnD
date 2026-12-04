@@ -33,6 +33,7 @@ import type { HubAttachmentRef } from "../types.js";
 import { isInlineImage } from "../attachments/limits.js";
 import {HUB_ROOM_MENTION_FEEDBACK_CAPABILITY} from "../room-mention-feedback-model.js";
 import {personalMentionRefusals,recordPersonalMentionRefusals} from "../personal/refusals.js";
+import { hubAdminForGroups } from "../group-admin.js";
 
 type DB = Database.Database;
 interface RoomRow { id: string; name: string; purpose:string; created_by: string; created_at: number; archived: number; all_mention: number; history_for_new: "since-join" | "all"; assistant_for: string | null; office_enabled: number | null; office_style: string }
@@ -546,9 +547,11 @@ export class HubGroupRooms {
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
       }, this.fence(ctx)); });
     }
+    const groupAdmin = kind === "group" ? await this.groupAdmin(ctx) : () => {};
     if (q.trim().length >= 2 && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
+        groupAdmin();
       }, this.fence(ctx)));
     }
     const rows = this.core.atomic(db => {
@@ -571,8 +574,17 @@ export class HubGroupRooms {
         WHERE m.kind='person' AND m.subject=? AND m.role='manager' AND r.archived=0 AND r.assistant_for IS NULL`).get(me)) throw new HubRoomRefusal(403, "denied");
     }, this.fence(ctx));
   }
+  /**
+   * M-4147: only a Hub admin (hub.admin) adds a whole AD group to a room — create, add members, the group preview and
+   * the group search. Anyone else picks people or teams; their refusal is 403 `groups-admin-only`. People already in a
+   * room through a group stay members (a group is snapshotted into person rows), and removing them is unchanged.
+   */
+  private groupAdmin(ctx: HubRequestContext): Promise<() => void> {
+    return hubAdminForGroups(this.core, ctx, () => new HubRoomRefusal(403, "groups-admin-only"));
+  }
   private async groupSelection(ctx: HubRequestContext, me: string, id: string) {
-    try { return await this.directory.roster(ctx, me, id, () => this.candidateAllowed(ctx, me)); }
+    const admin = await this.groupAdmin(ctx);
+    try { return await this.directory.roster(ctx, me, id, () => { this.candidateAllowed(ctx, me); admin(); }); }
     catch (e) {
       if (e instanceof HubRoomRefusal || e instanceof HubProtocolError && ["revoked", "denied", "backpressure"].includes(e.code)) throw e;
       throw new HubRoomRefusal(503, "group-unavailable", { group: id });

@@ -31,6 +31,7 @@ import type { HubExposure, HubExposureSnapshot, HubGrant, HubRequestContext, Per
 import type { HubLinkContext } from "./server.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 import type { HubGrantSubjectProof } from "./grant-access.js";
+import { hubAdminForGroups } from "./group-admin.js";
 
 /** New grants match the UI's 90-day maximum. Existing rows retain their recorded expiry. */
 export const GRANT_MAX_MS = 90 * 24 * 60 * 60_000;
@@ -387,7 +388,11 @@ export class HubCatalogService {
       .map(({ exposure, ownerName }) => ({ exposure, ownerName })) } : {}) }), { assertCurrent: () => { for (const proof of proofs) proof.assertCurrent(); } });
   }
 
-  /** Owner-selected person or immutable AD security group; suggestions and labels never grant authority. */
+  /**
+   * Owner-selected person, team or immutable AD security group; suggestions and labels never grant authority. M-4147:
+   * a group subject only from a Hub admin (hub.admin) — anyone else is refused `denied`. Existing group grants keep
+   * applying, stay listed and their owner can still revoke them.
+   */
   async grant(ctx: HubRequestContext, incoming: { exposureId: string; exposureRevision: number; login?: string; days: number; subject?: unknown }): Promise<HubGrant> {
     const input = validated(grantInput, incoming);
     const owner = await ctx.requirePerson(), me = personKeyString(owner);
@@ -418,11 +423,12 @@ export class HubCatalogService {
         return { subject: { kind: "team", teamId }, label: selected.name };
       }
       if (input.subject?.kind === "group") {
+        const admin = await hubAdminForGroups(this.core, ctx);   // M-4147: only a Hub admin grants a whole AD group
         const { group, dn } = input.subject, directory = this.core.deps.directory, lookup = directory.resolvePolicyGroup;
         if (group.realm !== directory.realm || directory.groupPolicy !== "ad-direct-guid" || !lookup) throw new HubProtocolError("unavailable");
         const read = await this.core.grantDirectoryRead(owner, this.core.groupContext(ctx), () => lookup.call(directory, dn));
         directoryPermit = { assertCurrent: () => {
-          read.permit.assertCurrent();
+          read.permit.assertCurrent(); admin();
           if (this.core.deps.directory !== directory || directory.resolvePolicyGroup !== lookup) throw new HubProtocolError("unavailable");
         } };
         const found = read.value;

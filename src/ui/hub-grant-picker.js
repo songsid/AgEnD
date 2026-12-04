@@ -79,7 +79,7 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
       ${targets?.length > 1 ? html`<ul>${targets.map(target => html`<li>${target.displayName}${targetResults[target.id] ? ` · ${targetResults[target.id]}` : ""}</li>`)}</ul>` : null}
       ${error ? html`<p class="err" role="alert">${error}</p>` : null}
       ${legacy ? html`<label class="field"><span>${g("query")}</span><input data-grant-login autocomplete="off" spellcheck=${false} disabled=${busy} value=${login} onInput=${e => setLogin(e.target.value)} /></label>` : html`<${SubjectPicker} client=${client} search=${search} kind=${kind} onKind=${next => { change(); setKind(next); }} selected=${selected} onClear=${change}
-        disabled=${busy} id="hubGrant" label=${g("kind")} onUnsupported=${() => setUnsupported(true)} onPick=${(type, row) => setSelected(type === "group" ? { ...row, realm: x.owner?.realm || "" } : row)} />`}
+        disabled=${busy} id="hubGrant" label=${g("kind")} groups=${client.hubAdmin?.() === true} onUnsupported=${() => setUnsupported(true)} onPick=${(type, row) => setSelected(type === "group" ? { ...row, realm: x.owner?.realm || "" } : row)} />`}
       ${unsupported ? html`<p class="err" role="status">${g("unsupported")}</p>` : null}
       ${kind === "group" ? html`<p class="note">${g("groupHint")}</p>` : null}
       ${kind === "team" ? html`<p class="note">${g("teamHint")}</p>` : null}
