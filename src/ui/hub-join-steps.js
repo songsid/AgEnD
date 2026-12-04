@@ -29,7 +29,7 @@ register("hubJoinSteps", {
     title: "Let members join", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
     step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
     step2: "Who can join", step2Hint: "Add an AD group, team or person who may connect a Fleet, then save.",
-    step2Code: "A live join code counts too.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
+    step2Code: "A live join code counts too.", step2Admin: "The Hub administrator sets who may join. A live join code you make below counts for this step.", byDn: "Add by distinguished name", dnLabel: "Distinguished name", dnAdd: "Add",
     perPerson: "Each person up to", fleetsUnit: "Fleets", capAsk: "Chat with agents", capPublish: "Share agents", remove: "Remove",
     noGroups: "No group, team or person yet.", previewing: "Checking what this changes…", noImpact: "Nobody loses anything.",
     losing: "These people lose an action", suspended: "These are paused when you save", adminLosesChat: "You would no longer be able to chat with agents.",
@@ -48,7 +48,7 @@ register("hubJoinSteps", {
     title: "讓成員加入", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
     step2: "誰可以加入", step2Hint: "加入可以連接 Fleet 的 AD 群組、團隊或人員，然後儲存。",
-    step2Code: "有效的加入碼也算完成。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
+    step2Code: "有效的加入碼也算完成。", step2Admin: "誰可以加入由 Hub 管理員設定。你在下方建立的有效加入碼也算完成這一步。", byDn: "用辨別名稱新增", dnLabel: "辨別名稱", dnAdd: "新增",
     perPerson: "每人最多", fleetsUnit: "台", capAsk: "和 Agent 對話", capPublish: "分享 Agent", remove: "移除",
     noGroups: "還沒有群組、團隊或人員。", previewing: "正在檢查這次變更的影響…", noImpact: "沒有人會失去任何權限。",
     losing: "這些人會失去權限", suspended: "儲存後會暫停這些項目", adminLosesChat: "你將無法再和 Agent 對話。",
@@ -204,7 +204,7 @@ export function JoinStep2({ client = hubClient(), onSaved } = {}) {
  * step 2 is done from the saved policy or a live join code, read here again whenever step 2 or B2's slot changes something;
  * step 3 waits for both. `groups`: the session offers group permissions (else step 2 cannot be edited here).
  */
-export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetry, groups = false, features = [], client = hubClient(), webOrigin, children } = {}) {
+export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetry, groups = false, listElsewhere = false, features = [], client = hubClient(), webOrigin, children } = {}) {
   const [policy, setPolicy] = useState(null), [codes, setCodes] = useState(null), [tick, setTick] = useState(0);
   const [reading, setReading] = useState(true), [readError, setReadError] = useState(false);
   useEffect(() => {
@@ -242,7 +242,8 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
       <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${sw("step2Hint")} ${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}</small></span>
         ${groups ? html`<${JoinStep2} client=${client} onSaved=${changed} />
           <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=groups"
-            onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=groups"); }}>${sw("groupsPage")}</a></div>` : html`<p class="note" role="status">${sw("unsupported")}</p>`}</div></li>
+            onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=groups"); }}>${sw("groupsPage")}</a></div>`
+          : html`<p class="note" role="status">${sw(listElsewhere === "pending" ? "reading" : listElsewhere ? "step2Admin" : "unsupported")}</p>`}</div></li>
       <${JoinStep3} webOrigin=${origin} step1=${s1} step2=${s2} features=${features} client=${client} onChanged=${changed} pending=${!view || reading || readError} />
     </ol>
     ${view && view.enabled && view.companyLink ? html`<details class="s-ui-disclosure hub-join-advanced"><summary>${sw("advanced")}</summary><div class="s-disclosure-body"><p class="note">${sw("advancedHint")}</p>

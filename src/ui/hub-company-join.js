@@ -121,32 +121,42 @@ register("companyJoin", {
 });
 const guide = (key, ...args) => t(`companyJoin.guide.${key}`, ...args);
 export const companyJoinAdminEntryV1 = entryWords.companyAdminStringsV1 === true;
+/**
+ * S-294: who may use the 「讓成員加入」 card — exactly whom the Hub's own routes take (join/service.ts codeAdmin and the
+ * company-join GET: `join.manage`, which a Hub administrator holds too). The session says so: `admin` (hub.admin) and, with
+ * roles, `management` (the caller's management permissions). The server still decides every read and write.
+ */
+export const canManageJoining = (session) => session?.ok === true
+  && (session.admin === true || (Array.isArray(session.management) && session.management.includes("join.manage")));
 export function CompanyJoinAdminCard({ entry = false, groups = false } = {}) {
   const [view, setView] = useState(null), [error, setError] = useState(null), [busy, setBusy] = useState(false), [copied, setCopied] = useState(false);
   const live = useRef(true), csrf = useRef(null), readEpoch = useRef(0);
   const [inviteLogin, setInviteLogin] = useState(""), [invitation, setInvitation] = useState(null);
   const [invitationCopied, setInvitationCopied] = useState(false), [features, setFeatures] = useState([]);
+  // The allowed list (step 2's editor) is the Hub administrator's (hub.admin): a join.manage holder only is told so, and its
+  // page never asks for the list (roles/allowed-list-control.ts: every read is hub.admin's).
+  const [listOwner, setListOwner] = useState(null);   // null: not known yet (the session is still being read)
   const read = async () => {
     const mine = ++readEpoch.current, client = hubClient();
     const current = () => live.current && mine === readEpoch.current && hubClient() === client;
     const session = await client.session();
     if (!current()) return;
-    if (!session.ok || !session.admin) { setError(hj("denied")); return; }
-    csrf.current = session.csrf; setFeatures(Array.isArray(session.features) ? session.features : []);
+    if (!canManageJoining(session)) { setListOwner(false); setError(hj("manageDenied")); return; }
+    csrf.current = session.csrf; setFeatures(Array.isArray(session.features) ? session.features : []); setListOwner(session.admin === true);
     // A retained client lacks the queued read; keep its existing route as the compatibility fallback.
     const r = await (typeof client.companyJoinSettings === "function" ? client.companyJoinSettings() : call("/hub/v1/admin/company-join")); if (!current()) return;
-    if (r.ok) { setView(r); setError(null); } else setError(joinError(r.code));
+    if (r.ok) { setView(r); setError(null); } else setError(r.code === "denied" ? hj("manageDenied") : joinError(r.code));
   };
   useEffect(() => {
     live.current = true;
-    const off = hubClient().onSignedOut?.(() => { live.current = false; readEpoch.current++; setView(null); setFeatures([]); setError(hj("denied")); });
+    const off = hubClient().onSignedOut?.(() => { live.current = false; readEpoch.current++; setView(null); setFeatures([]); setListOwner(null); setError(hj("denied")); });
     read(); return () => { live.current = false; readEpoch.current++; off?.(); };
   }, []);
   const change = async enabled => {
     if (!live.current || busy || !view) return; readEpoch.current++; setBusy(true); setError(null);
     const r = await call("/hub/v1/admin/company-join", "PUT", { enabled, expectedRevision: view.revision }, csrf.current);
     if (!live.current) return;
-    setBusy(false); if (r.ok) setView(r); else setError(joinError(r.code));
+    setBusy(false); if (r.ok) setView(r); else setError(r.code === "denied" ? hj("manageDenied") : joinError(r.code));
   };
   const makeInvitation = async e => {
     e.preventDefault(); if (!live.current || busy || !inviteLogin.trim()) return; setBusy(true); setError(null);
@@ -155,7 +165,7 @@ export function CompanyJoinAdminCard({ entry = false, groups = false } = {}) {
     if (r.ok) { setInvitation(r.url); setInvitationCopied(false); } else setError(joinError(r.code === "not-found" ? "denied" : r.code));
   };
   // Hub UX U2 (spec 1.2): the 「讓同仁加入」 card — three steps; individual invitations stay, folded, under it.
-  if (entry) return html`<${HubJoinCard} view=${view} busy=${busy} error=${error} onToggle=${change} onRetry=${read} groups=${groups} features=${features}>
+  if (entry) return html`<${HubJoinCard} view=${view} busy=${busy} error=${error} onToggle=${change} onRetry=${read} groups=${groups && listOwner === true} listElsewhere=${!groups ? false : listOwner === null ? "pending" : !listOwner} features=${features}>
     ${view?.enabled ? html`<details class="s-ui-disclosure hub-admin-individual"><summary>${hj("inviteTitle")}</summary><div class="s-disclosure-body"><p class="note">${hj("inviteLead")} ${hj("inviteScope")}</p>
       <form class="form" onSubmit=${makeInvitation}><label class="field"><span>${hj("inviteLogin")}</span><input autocomplete="off" value=${inviteLogin} onInput=${e => setInviteLogin(e.target.value)} /></label>
         <div class="field-row"><button class="btn btn-sm" type="submit" disabled=${busy || !!error || !inviteLogin.trim()}>${hj("inviteCreate")}</button></div></form>
