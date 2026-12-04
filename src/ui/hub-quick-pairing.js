@@ -117,7 +117,10 @@ function Notice({ notice, admin = false, memberOrigin = null, after = () => {}, 
     ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${review}>${hq("markReviewed")}</button>` : null;
   let href = null;
   if (memberOrigin) { try { const origin = new URL(memberOrigin); if (origin.protocol === "https:") href = `${origin.origin}/ui/hub?view=notices&securityNotice=${encodeURIComponent(notice.id)}`; } catch { /* no link */ } }
-  return html`<div data-pairing-notice=${notice.id}><p><b>${hq("notice", notice.label)}</b></p><p class="note">${notice.source === "code" ? he("byCode") : notice.source === "manual" ? hj("manualApproved") : hq("approved")} ${time(notice.at)}</p>
+  return html`<div data-pairing-notice=${notice.id}>
+    <p class="hub-notice-heading"><b>${hq("notice", notice.label)}</b>
+      ${notice.reviewed ? html`<span class="contact-pill ok">${hq("reviewed")}</span>` : null}</p>
+    <p class="note">${notice.source === "code" ? he("byCode") : notice.source === "manual" ? hj("manualApproved") : hq("approved")} ${time(notice.at)}</p>
     <p class="note">${hq("fleetId")} <code class="hub-fp-full">${notice.fleetId}</code></p>
     <p class="note">${hq("revokeHint")}</p>
     ${/* M-3217 (the user, beta.6): the link to the Hub is the notice's action button, in the same row as the in-place Revoke
@@ -129,7 +132,6 @@ function Notice({ notice, admin = false, memberOrigin = null, after = () => {}, 
         : html`<button type="button" class="btn btn-danger" disabled=${busy} onClick=${revoke}>${hq("revoke")}</button>`}
       ${reviewButton}
     </div>` : null}
-    ${notice.reviewed ? html`<span class="tag">${hq("reviewed")}</span>` : null}
     ${errorKey ? html`<p class="err" role="alert">${hq(errorKey)}</p>` : null}</div>`;
 }
 
@@ -229,10 +231,11 @@ export function PairingNotices({ admin = false, memberNotices = null, memberOrig
   }, [notices, target, memberNotices, historyOpen, historyCount]);
   // `empty`: what a page of its own shows with no notice (the Hub's Notices page, cid-hub-shell-parity); elsewhere nothing.
   if (!notices.length && !noticeError) return empty;
+  const historyLabel = hq("noticeHistory");
   const status = noticeError ? html`<p class="note" role="status" data-notices="retrying">${hr(noticeError)}</p>` : null;
   return html`<aside class="card hub-security-notices" aria-label=${hq("notices")}><h3>${hq("notices")}</h3>${status}
     ${target ? html`<${Notice} key=${target.id} notice=${target} admin=${admin} memberOrigin=${memberOrigin} after=${load} onReview=${onReview} />` : null}
-    ${older.length ? html`<details open=${historyOpen} onToggle=${e => setHistoryOpen(e.currentTarget.open)}><summary>${hq(target ? "previous" : "noticeHistory")} (${older.length})</summary>
+    ${older.length ? html`<details open=${historyOpen} onToggle=${e => setHistoryOpen(e.currentTarget.open)}><summary>${historyLabel === "hubQuick.noticeHistory" ? hq("previous") : historyLabel} (${older.length})</summary>
       ${older.slice(0, historyCount).map(n => html`<${Notice} key=${n.id} notice=${isReviewed(n) ? { ...n, reviewed: true } : n} admin=${admin} memberOrigin=${memberOrigin} after=${load} onReview=${onReview} />`)}
       ${historyCount < older.length ? html`<button type="button" class="btn btn-sm" onClick=${() => setHistoryCount(n => n + 100)}>${hq("more")}</button>` : null}</details>` : null}
   </aside>`;

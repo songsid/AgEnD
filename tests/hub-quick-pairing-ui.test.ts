@@ -258,5 +258,8 @@ it("marks a Fleet notice reviewed only on confirmation and leaves it in history 
   await p.unmount();
   await p.mount(h(ui.PairingNotices, { ...props, memberNotices: [{ ...notice, reviewed: true }] })); await settle(20);
   expect(p.root.querySelector(".hub-security-notices > [data-pairing-notice]")).toBeNull();
-  expect(p.root.querySelector("details [data-pairing-notice]")?.textContent).toContain("Reviewed");
+  expect(p.root.querySelector("details > summary")?.textContent).toBe("Notice history (1)");
+  const heading = p.root.querySelector("details [data-pairing-notice] .hub-notice-heading");
+  expect(heading?.querySelector("b")?.textContent).toContain(notice.label);
+  expect(heading?.querySelector(".contact-pill.ok")?.textContent).toBe("Reviewed");
 });
