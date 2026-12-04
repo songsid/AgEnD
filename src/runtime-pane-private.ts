@@ -1,6 +1,6 @@
 /** Private local pane-host discovery. Never contains a provider or machine credential. */
 import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "./child-process.js";
@@ -17,6 +17,35 @@ export async function protectPaneDirectory(directory: string): Promise<void> {
   ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096 });
   else chmodSync(directory, 0o700);
 }
+const ancestorAclRights = [
+  [0x00000002, "WriteData (WD)"],
+  [0x00000010, "WriteExtendedAttributes (WEA)"],
+  [0x00000040, "DeleteChild (DC)"],
+  [0x00000100, "WriteAttributes (WA)"],
+  [0x00010000, "Delete (DE)"],
+  [0x00040000, "WriteDac (WDAC)"],
+  [0x00080000, "WriteOwner (WO)"],
+  [0x10000000, "GenericAll (GA)"],
+  [0x40000000, "GenericWrite (GW)"],
+] as const;
+const ancestorAclMask = ancestorAclRights.reduce((mask, [bit]) => mask | bit, 0);
+
+function ancestorAclDiagnostic(error: unknown, directory: string): string | undefined {
+  const failure = error as { status?: number; stdout?: Buffer } | null;
+  if (failure?.status !== 1 || !Buffer.isBuffer(failure.stdout)) return;
+  const match = /^AGEND_RUNTIME_ANCESTOR_ACL (\d{1,4}) (\d{1,10})$/.exec(failure.stdout.toString("utf8").trim());
+  if (!match) return;
+  const mask = Number(match[2]);
+  if (mask === 0 || mask > ancestorAclMask || (mask & ancestorAclMask) !== mask) return;
+  let ancestor = resolve(directory);
+  for (let depth = Number(match[1]); depth > 0; depth--) {
+    const parent = dirname(ancestor);
+    if (parent === ancestor) return;
+    ancestor = parent;
+  }
+  const rights = ancestorAclRights.filter(([bit]) => mask & bit).map(([, name]) => name).join(", ");
+  return `Runtime profile privacy could not be confirmed. Windows ACL at "${ancestor}" grants ${rights} to another principal. Ask IT to restrict those rights on this directory and review inherited grants along the profile path, or choose a private location on a volume with restricted ancestors and pass it with --profile. No existing ACL was changed.`;
+}
 /** Verify existing profiles without rewriting their ACLs; Windows creates new directories private from the outset. */
 export function protectRuntimeProfileDirectorySync(directory: string): void {
   let before: ReturnType<typeof lstatSync> | undefined;
@@ -25,8 +54,10 @@ export function protectRuntimeProfileDirectorySync(directory: string): void {
   try {
     execFileSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
       "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./runtime-pane-private.ps1", import.meta.url)), "-Directory", directory, "-RuntimeProfile",
-    ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096, stdio: ["ignore", "ignore", "pipe"] });
-  } catch { throw Error("Runtime profile privacy could not be confirmed within the bounded check. Choose a new dedicated directory with --profile, or have the owner review the existing profile's size and Windows permissions before trying again. No existing ACL was changed."); }
+    ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    throw Error(ancestorAclDiagnostic(error, directory) ?? "Runtime profile privacy could not be confirmed within the bounded check. Choose a new dedicated directory with --profile, or have the owner review the existing profile's size and Windows permissions before trying again. No existing ACL was changed.");
+  }
   const after = lstatSync(directory);
   if (!after.isDirectory() || after.isSymbolicLink() || before && (before.dev !== after.dev || before.ino !== after.ino || before.ctimeMs !== after.ctimeMs)) throw Error("Runtime profile directory changed during the privacy check; no state was read");
 }

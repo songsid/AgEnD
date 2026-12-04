@@ -47,3 +47,34 @@ it("the check cannot expose PowerShell diagnostics or continue when its result i
   f.exec.mockReset(); const absent = join(p, "missing");
   expect(() => new RuntimeClientStore(absent)).toThrow(); expect(existsSync(absent)).toBe(false);
 });
+
+
+it("names the blocked ancestor and the ACL rights without forwarding child stderr", () => {
+  const ancestor = scratch();
+  const profile = join(ancestor, "missing", "profile");
+  const mask = 0x40 | 0x40000;
+  f.exec.mockImplementation(() => {
+    throw Object.assign(Error("child failure"), {
+      status: 1,
+      stdout: Buffer.from(`AGEND_RUNTIME_ANCESTOR_ACL 2 ${mask}\r\n`),
+      stderr: Buffer.from("private child diagnostic"),
+    });
+  });
+  let message = "";
+  try { new RuntimeClientStore(profile); } catch (error) { message = (error as Error).message; }
+  expect(message).toContain(`"${ancestor}"`);
+  expect(message).toContain("DeleteChild (DC), WriteDac (WDAC)");
+  expect(message).toContain("Ask IT");
+  expect(message).not.toContain("private child diagnostic");
+  expect(existsSync(profile)).toBe(false);
+});
+
+it.each(["AGEND_RUNTIME_ANCESTOR_ACL 9999 64", "AGEND_RUNTIME_ANCESTOR_ACL 0 4", "AGEND_RUNTIME_ANCESTOR_ACL 0 64\r\nextra output"])(
+  "uses the bounded generic error for invalid diagnostic %j",
+  (stdout) => {
+    f.exec.mockImplementation(() => {
+      throw Object.assign(Error("child failure"), { status: 1, stdout: Buffer.from(stdout) });
+    });
+    expect(() => new RuntimeClientStore(scratch())).toThrow(/within the bounded check/);
+  },
+);
