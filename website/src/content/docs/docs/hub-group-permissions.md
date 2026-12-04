@@ -23,12 +23,12 @@ A person who is in several groups gets everything any of their groups allows, an
 
 Group permissions need the Hub's directory to be **Active Directory over LDAPS (port 636)**. With any other directory the editor is read-only and says *"This Hub's directory can't be used for group permissions. Group permissions need Active Directory over LDAPS (port 636)."*
 
-Only the Hub's directory administrator can open it. Either:
+Hub administrators can open and change it. Either:
 
-- **On the Hub:** open the menu on your account in the sidebar (**Menu**), choose **Administration**, then, on the **Group permissions** card (tagged *Preview*), choose **Open group permissions**.
-- **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Fleet → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens the Hub's editor in a new tab.
+- **On the Hub:** choose **Administration** in the sidebar, then the **Permissions** tab. Where roles are offered, that tab shows the roles; open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab). Without roles, the **Permissions** tab is the **Allowed list** itself.
+- **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Fleet → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens Administration's **Permissions** tab on the Hub in a new tab.
 
-Someone who is not a Hub administrator sees *"Only Hub administrators can see this"* on the Administration page instead. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
+Someone with a management role (for example managing join codes, or assigning roles) can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list. Someone with neither sees *"Only Hub administrators can see this"* on the Administration page instead. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
 
 ### Add a group
 

@@ -48,14 +48,19 @@ describe("the words", () => {
     ["src/ui/hub-roles-strings.js", ['"roleDescriptionAdmin": "Manages this Hub: how Fleets connect, roles and the audit log."', '"roleDescriptionAdmin": "管理這個 Hub：Fleet 怎麼連接、角色與稽核紀錄。"']],
     ["src/ui/hub-this-hub.js", ["Its name is shown on the sign-in page and under AgEnD Hub in the sidebar.", "名稱會顯示在登入頁，以及側邊欄的 AgEnD Hub 下方。"]],
     ["src/general-knowledge/skills/hub/SKILL.md", ['**"Only Hub administrators can see this"** on Administration']],
-    ["docs/hub-group-permissions.md", ['Someone who is not a Hub administrator sees *"Only Hub administrators can see this"*']],
-    ["website/src/content/docs/docs/hub-group-permissions.md", ['Someone who is not a Hub administrator sees *"Only Hub administrators can see this"*']],
+    ["docs/hub-group-permissions.md", ["Hub administrators can open and change it. Either:", "choose **Administration** in the sidebar, then the **Permissions** tab", "open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab)", "can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list", "Someone with neither sees *\"Only Hub administrators can see this\"*"]],
+    ["website/src/content/docs/docs/hub-group-permissions.md", ["Hub administrators can open and change it. Either:", "choose **Administration** in the sidebar, then the **Permissions** tab", "open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab)", "can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list", "Someone with neither sees *\"Only Hub administrators can see this\"*"]],
+    ["docs/hub-group-permissions.zh-TW.md", ["Hub 管理員可以開啟和修改。", "在側邊欄選擇**管理**，再選**權限**分頁。", "允許清單從**成員與 Fleet** 分頁「**讓成員連接 Fleet**」卡片上的**編輯允許清單**開啟。", "也能進入**管理**，但只看得到這個角色的分頁，看不到也不能改允許清單。", "兩者都不是的人，在管理頁面會看到「只有 Hub 管理員可以查看」。"]],
+    ["website/src/content/docs/zh-tw/docs/hub-group-permissions.md", ["Hub 管理員可以開啟和修改。", "在側邊欄選擇**管理**，再選**權限**分頁。", "允許清單從**成員與 Fleet** 分頁「**讓成員連接 Fleet**」卡片上的**編輯允許清單**開啟。", "也能進入**管理**，但只看得到這個角色的分頁，看不到也不能改允許清單。", "兩者都不是的人，在管理頁面會看到「只有 Hub 管理員可以查看」。"]],
   ];
   it.each(has)("%s", (file, lines) => { const src = read(file); for (const l of lines) expect(src, l).toContain(l); });
-  const RETIRED = ["Only the Hub administrator can see this", "Start of the AD group's name", "Manages this Hub: joining", "加入方式、Fleet", "when you point at AgEnD Hub", "滑鼠移到側邊欄"];
+  // Prism #4823 P2: the guides named a Group permissions card that moved to the Permissions tab, and said every non-administrator
+  // is refused (people with a management role open Administration, without the allowed list).
+  const RETIRED = ["Only the Hub administrator can see this", "**Open group permissions**", "選擇**開啟群組權限**", "Only the Hub's directory administrator", "Hub 的目錄管理員能開啟", "Someone who is not a Hub administrator sees", "不是 Hub 管理員的人", "Start of the AD group's name", "Manages this Hub: joining", "加入方式、Fleet", "when you point at AgEnD Hub", "滑鼠移到側邊欄"];
   it("the old words are gone", () => {
     const files = ["src/ui/hub-strings.js", "src/ui/hub-group-search.js", "src/ui/hub-roles-strings.js", "src/ui/hub-this-hub.js", "src/general-knowledge/skills/hub/SKILL.md",
-      "docs/hub-group-permissions.md", "website/src/content/docs/docs/hub-group-permissions.md"];
+      "docs/hub-group-permissions.md", "website/src/content/docs/docs/hub-group-permissions.md", "docs/hub-group-permissions.zh-TW.md",
+      "website/src/content/docs/zh-tw/docs/hub-group-permissions.md"];
     expect(files.flatMap(f => RETIRED.filter(w => read(f).includes(w)).map(w => `${f}: ${w}`))).toEqual([]);
   });
 });
