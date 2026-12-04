@@ -81,6 +81,7 @@ import { handleCompanyJoin, companyFlowCookie } from "../join/http.js";
 import { CompanyJoinCodeRefusal, CompanyJoinLimit, CompanyJoinOfferPending } from "../join/service.js";
 import { HubMemberAddressError } from "../settings-member-address-policy.js";
 import { HubMcpDoor } from "../mcp/http.js";
+import { explainPersonPermissions } from "../admin-person-permissions.js";
 
 export { HUB_HTTP_MIGRATIONS };
 /** S5's lazy entry (HubHttpEntry): this module itself — `createHubHttp` and `migrations`. */
@@ -932,6 +933,20 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // M-4150 B (the leader): their kept AD group facts go and are read again now (not eligible: they went with the row).
       if (eligible) await guard(() => core.recheckGroups(target));
       return send(res, 200, { eligible, sessionsEnded });
+    }
+    // S-300 (S-293 §3, batch D): what one person can do, and from where — read-only for a Hub administrator. Never a
+    // directory read (kept answers only: HubCore.peekKeptGroups / peekKeptEligibility), never a write or a session change
+    // (leader). Each ability's sources come from the same rule its decision uses.
+    if (path === "/hub/v1/admin/people/permissions") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      csrf(); const input = await body(), permit = await guard(() => core.management(ctx, "hub.admin"));
+      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "person" || typeof (input as { person: unknown }).person !== "string") throw new HubProtocolError("invalid");
+      let target: PersonKey; try { target = personFromString((input as { person: string }).person); } catch { throw new HubProtocolError("invalid"); }
+      permit.assertCurrent();
+      const view = await guard(async () => explainPersonPermissions({ core, who: target, store: deps.grantDirectory?.policy(), mcp: mcp.policy, personal: personal?.owner, roomsOffered: true }));
+      permit.assertCurrent();
+      return send(res, 200, { ok: true, ...view });
     }
     if (path === "/hub/v1/admin/rooms/creators") {
       if (method === "GET") { signedIn(); return send(res, 200, await guard(() => roomAdmin.creators(ctx))); }

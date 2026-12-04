@@ -10,6 +10,14 @@
  */
 import type { PersonKey } from "./types.js";
 import type { GroupCapability } from "./group-policy/model.js";
+import type { HubCore } from "./http/core.js";
+import type { HubGroupPolicyStore } from "./group-policy/store.js";
+import type { HubMcpPolicy } from "./mcp/policy.js";
+import type { HubPersonalOwnerHost } from "./personal/owner-host.js";
+import { aiAppSources } from "./mcp/policy.js";
+import { roomCreatorSources } from "./rooms/admin.js";
+import { personKeyString } from "./identity.js";
+import { GROUP_CAPABILITIES } from "./group-policy/model.js";
 
 export type PersonSource =
   | { readonly kind: "role"; readonly roleId: string; readonly roleName: string; readonly via: "person" | "group"; readonly group?: { readonly objectId: string; readonly dn?: string }; readonly expiresAt: number | null }
@@ -68,4 +76,27 @@ export function selfSources(policy: PolicyLike, who: PersonKey, cap: GroupCapabi
     if ((policy.people ?? []).some((r) => r.person.objectId === who.objectId && r.allow.includes(cap))) out.push({ kind: "list-person" });
   }
   return Object.freeze({ outcome: decision.outcome, sources: Object.freeze(out), maxFleets: decision.maxFleets });
+}
+
+/**
+ * S-300: the whole read-only view for one person. Kept directory answers only (peek*), no write, no session change.
+ * `facts` says how much the Hub knew: "unknown" = no recent directory answer for this person (they need to sign in once,
+ * or an administrator runs Check with the directory), so group-based sources can't be told.
+ */
+export function explainPersonPermissions(o: { core: HubCore; who: PersonKey; store?: HubGroupPolicyStore; mcp?: HubMcpPolicy; personal?: HubPersonalOwnerHost; roomsOffered: boolean }) {
+  const { core, who } = o, key = personKeyString(who), peek = { groups: (p: PersonKey, nested: readonly string[]) => core.peekKeptGroups(p, nested), eligibility: (p: PersonKey) => core.peekKeptEligibility(p) };
+  const described = o.store?.describeKept(who, peek) ?? null;
+  const self = described ? Object.fromEntries(GROUP_CAPABILITIES.map((cap) => [cap, selfSources(described.policy as unknown as PolicyLike, who, cap, described.decisions[cap] as unknown as DecisionLike, described.teams)])) : null;
+  const member = (teamId: string) => core.atomic((db) => core.deps.roomTeams?.isMember(db, teamId, key)?.member === true);
+  const rooms = o.roomsOffered ? core.atomic((db) => ({
+    sources: roomCreatorSources(core, db, key),
+    everyone: !!db.prepare("SELECT 1 FROM hub_room_creation_everyone WHERE enabled=1").get(),
+  })) : null;
+  let apps: ReturnType<typeof aiAppSources> | null = null;
+  if (o.mcp) {
+    const s = o.mcp.read(), facts = s.subjects.some((x) => x.kind === "group") ? core.peekKeptGroups(who) : null;
+    apps = aiAppSources(s, s.subjects, key, member, facts?.kind === "complete" ? facts.groups : null);
+  }
+  const personal = o.personal ? core.atomic((db) => o.personal!.creatorSources(db, key)) : null;
+  return { facts: described?.facts ?? "unknown", chat: self?.ask_agents ?? null, share: self?.publish_agents ?? null, connect: self?.pair_fleet ?? null, rooms, apps, personal };
 }
