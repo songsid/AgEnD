@@ -2825,4 +2825,27 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    }
   }finally{installer.mockRestore();await r.runtime.close();}
  },60000);
+ // S-300 (leader 12/5): reading another person's permissions is hub.admin only — a roles.assign or audit.view holder is refused.
+ it("S-300: one person's permissions: a second Hub administrator may read them; a roles.assign-only or audit.view-only holder may not",async()=>{
+  const installer=vi.spyOn(RuntimeInstallService.prototype,"installer").mockReturnValue({
+   version:"2.4.0-test",scriptSha256:"a".repeat(64),scriptBytes:10,bundleSha256:"b".repeat(64),
+  });
+  const r=await directoryRuntimeRig(undefined,{people:[NOTICE_READER,NOTICE_OTHER]});
+  try{
+   const root=await directoryBrowser(r.hub,undefined,{login:ADMIN.login,password:"Dummy-browser-only"});expect(root.status).toBe(200);
+   const read=await directoryBrowser(r.hub,root.cookie,undefined,"/hub/v1/roles");expect(read.status).toBe(200);
+   const proposal=structuredClone(read.json.view.policy),grant=(id:string,roleId:string,who:typeof ADMIN.key)=>({id,roleId,subject:{kind:"person",person:who},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:ADMIN.key,assignedAt:0});
+   proposal.roles.push({id:"assigner",name:"Assigner",kind:"custom",permissions:["roles.assign"],defaultMaxFleets:0},{id:"auditor",name:"Auditor",kind:"custom",permissions:["audit.view"],defaultMaxFleets:0});
+   proposal.assignments.push(grant("a-assigner","assigner",NOTICE_READER.key),grant("a-auditor","auditor",NOTICE_OTHER.key));
+   const headers={"X-AgEnD-Hub-CSRF":root.json.csrf};
+   const preview=await directoryBrowser(r.hub,root.cookie,{policy:proposal},"/hub/v1/roles/preview",{headers});expect(preview.json).toMatchObject({ok:true});
+   expect((await directoryBrowser(r.hub,root.cookie,{policy:proposal,previewDigest:preview.json.previewDigest},"/hub/v1/roles/apply",{headers})).json).toMatchObject({ok:true});
+   const assigner=await directoryBrowser(r.hub,undefined,{login:NOTICE_READER.login,password:"Dummy-browser-only"}),auditor=await noticeSignInForDirectory(r,NOTICE_OTHER);
+   expect(assigner.json.management).toContain("roles.assign");expect(assigner.json.admin).not.toBe(true);
+   const ask=(b:{cookie:string;json:{csrf:string}})=>directoryBrowser(r.hub,b.cookie,{person:`${NOTICE_OTHER.key.realm}/${NOTICE_OTHER.key.objectId}`},"/hub/v1/admin/people/permissions",{headers:{"X-AgEnD-Hub-CSRF":b.json.csrf}});
+   expect((await ask(root)).status,"root").toBe(200);
+   expect((await ask(assigner)).status,"roles.assign only").toBe(403);
+   expect((await ask(auditor)).status,"audit.view only").toBe(403);
+  }finally{installer.mockRestore();await r.runtime.close();}
+ },60000);
 });
