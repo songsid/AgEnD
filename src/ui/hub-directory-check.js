@@ -10,7 +10,7 @@ import { PeopleSearch } from "./hub-subject-picker.js";
 register("hubDirectoryCheck", {
   en: {
     title: "Check a person with the directory",
-    lead: "Use when someone left or was disabled in the directory; otherwise the Hub re-checks everyone every 12 hours.",
+    lead: "Use when someone left or was disabled in the directory; otherwise the Hub re-checks everyone every 12 hours.",
     check: "Check with directory now", checking: "Checking…",
     eligible: "{0} is still eligible.",
     ended: "{0} is no longer eligible. Their sessions have ended.",
@@ -22,7 +22,7 @@ register("hubDirectoryCheck", {
   },
   "zh-TW": {
     title: "向組織目錄確認人員",
-    lead: "有人離職或在組織目錄被停用時使用；平常 Hub 每 12 小時會自動重新確認所有人。",
+    lead: "有人離職或在組織目錄被停用時使用；平常 Hub 每 12 小時會自動重新確認所有人。",
     check: "立即向組織目錄確認", checking: "確認中…",
     eligible: "{0} 仍符合資格。",
     ended: "{0} 已不符合資格，已將其登出。",
@@ -62,6 +62,7 @@ export function HubDirectoryCheckCard({ client }) {
     ${picked ? html`<div class="hub-directory-check-person" data-picked="1"><p><strong>${nameOf(picked)}</strong>
         ${picked.login && picked.login !== nameOf(picked) ? html` <small class="note"><code>${picked.login}</code></small>` : null}</p>
       <button type="button" class="btn btn-sm btn-primary hub-directory-check-go" disabled=${busy} onClick=${check}>${td(busy ? "checking" : "check")}</button></div>` : null}
-    ${msg ? html`<p class=${msg.ok ? "note" : "err"} role=${msg.ok ? "status" : "alert"} data-result=${msg.ok ? (msg.eligible ? "eligible" : "not-eligible") : "error"}>${msg.text}</p>` : null}
+    ${/* The answer in body text (not the muted hint style): "no longer eligible" is news, not a hint. */ ""}
+    ${msg ? html`<p class=${msg.ok ? "hub-directory-check-result" : "err"} role=${msg.ok ? "status" : "alert"} data-result=${msg.ok ? (msg.eligible ? "eligible" : "not-eligible") : "error"}>${msg.text}</p>` : null}
   </section>`;
 }

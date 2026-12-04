@@ -25,8 +25,8 @@ async function pickDana(p: AppPage) {
 const go = (p: AppPage) => p.root.querySelector("button.hub-directory-check-go") as any;
 
 it.each([
-  ["en", "Check a person with the directory", "Use when someone left or was disabled in the directory; otherwise the Hub re-checks everyone every 12 hours.", "Check with directory now"],
-  ["zh-TW", "向組織目錄確認人員", "有人離職或在組織目錄被停用時使用；平常 Hub 每 12 小時會自動重新確認所有人。", "立即向組織目錄確認"],
+  ["en", "Check a person with the directory", "Use when someone left or was disabled in the directory; otherwise the Hub re-checks everyone every 12\u00a0hours.", "Check with directory now"],
+  ["zh-TW", "向組織目錄確認人員", "有人離職或在組織目錄被停用時使用；平常 Hub 每\u00a012\u00a0小時會自動重新確認所有人。", "立即向組織目錄確認"],
 ])("%s: the title, the lead line, and the button once a person is picked", async (language, title, lead, button) => {
   const { p, c } = await mount(language);
   expect(p.root.querySelector("h3")?.textContent).toBe(title);
