@@ -632,6 +632,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   webEmoji?(id: string): Promise<CachedImage | null>;
   /** #1682: names for mention ids (only those asked; from memory, never a request); absent: no names. */
   webMentionNames?(query: MentionQuery): MentionNames;
+  /** M-4159: the names of the people seen in this fleet's chats (GET /ui/people, an admin's only). */
+  webPeopleSeen?(): string[];
   /** #1630: the custom emoji of the servers the fleet's Discord bots are in. */
   webEmojiList?(): Promise<Array<{ id: string; name: string; animated: boolean }>>;
   /** Absent means SSE_HEARTBEAT_MS; a test shortens it. */
@@ -3645,6 +3647,18 @@ export function handleWebRequest(
     let names: MentionNames = { u: {}, r: {}, c: {} };
     try { names = ctx.webMentionNames?.(parsed.query) ?? names; } catch (err) { ctx.logger.debug({ err: (err as Error).message }, "mention names unavailable"); }
     json(res, 200, names);
+    return true;
+  }
+
+  // M-4159: the people seen in this fleet's chats, for the composer's @ menu — names only, from memory. An admin's only
+  // (the header token or an admin session, over the public link too: decision 7933bf90); a guest, a read-only session
+  // or a link visitor without one is refused here, whatever the route tables say, so no page that is not an admin's
+  // gets the list (a guest's menu has its granted agents only).
+  if (method === "GET" && path === "/ui/people") {
+    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req)) { json(res, 403, { error: "admin_only" }); return true; }
+    let people: string[] = [];
+    try { people = ctx.webPeopleSeen?.() ?? []; } catch (err) { ctx.logger.debug({ err: (err as Error).message }, "people seen unavailable"); }
+    json(res, 200, { people });
     return true;
   }
 
