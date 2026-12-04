@@ -7,6 +7,9 @@
  * `person:<connection id>:<user id>`. After every fleet.yaml save (fleet-manager saveFleetConfig) the people before and
  * after are compared; each key that is gone runs every registered cleanup, once. A cleanup that throws is logged and the
  * others still run.
+ *
+ * Test Room access today comes only from allowed_users and guest grants (the admin dashboard session), so those two are
+ * the people this file knows. Any future sign-in path must register its own removal here, or its people's data outlives them.
  */
 import { webPersonKey } from "./web-profile.js";
 

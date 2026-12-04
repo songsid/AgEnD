@@ -9668,6 +9668,7 @@ export class Daemon extends EventEmitter {
 
     // /raw prefix: paste directly without [user:] wrapping (topic mode only, protected by allowed_users upstream)
     if (!fromInstance && content.startsWith("/raw ")) {
+      this.sceneTurns?.noteInput(null);   // #4657: a raw paste is input too; it ends any scene turn (as the IPC raw route does)
       const rawText = content.slice(5);
       this.logger.info({ user }, "Raw paste from topic mode user");
       this.pasteLock = this.pasteLock.then(async () => {

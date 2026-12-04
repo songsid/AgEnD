@@ -604,7 +604,7 @@ upload (refused whole with the reason); at most 8 scenes, 8 MiB each, 32 MiB a p
 **Test Room** switch (`scene_access`, Dashboard access; off unless on) is on; it reads the scene with `scene_actions` and
 acts with `scene_act` only while the scene's own **Agent actions** switch is on and only in a turn the person started
 from that scene — a message typed there, or an in-game interaction the host recorded after a real click or key (sent
-as the host's own words, shown as a host-drawn line). Schedules (even one the agent made in that turn), task cards,
+as the host's own words, shown as a host-drawn line). An interaction needs a real click in the scene. Schedules (even one the agent made in that turn), task cards,
 other agents, Hub questions, the ordinary chat and other people's turns get `no_lease`. 3 accepted actions a turn; 6
 calls a minute and 12 reads a minute per agent, refusals counted; the person's messages and interactions there 12 a
 minute. A long action runs on the host's timer with a host-drawn **Cancel**; its end starts no turn. The chip over the
