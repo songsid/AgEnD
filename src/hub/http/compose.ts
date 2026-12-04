@@ -918,8 +918,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const eligible = answer !== null, sessionsEnded = eligible ? 0 : Math.max(0, before - active());
       // M-4150 B (the leader): their kept AD group facts go and are read again now (not eligible: they went with the row).
       if (eligible) await guard(() => core.recheckGroups(target));
+      // An administrator who checks themselves and is found no longer eligible has just ended their own session here: that
+      // is this check's own result, not a revocation racing it, so it is still audited and answered (#4802 rig test).
+      const self = permit.actor.kind === "directory" && personKeyString(permit.actor.person) === id;
       core.atomic((_db, tx) => {
-        core.check(); permit.assertCurrent();
+        core.check(); if (!(self && !eligible)) permit.assertCurrent();
         core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
           action: "person.directory-checked", result: "completed", reasonCode: `${eligible ? "eligible" : "not-eligible"}:${id}` });
       });
