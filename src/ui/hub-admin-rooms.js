@@ -2,7 +2,7 @@
 // - 「誰可以開房間」: people and teams who may start rooms besides the administrators (roles are an independent grant);
 //   saved as soon as it changes; everyone can always start a one-to-one chat.
 // - 「所有房間」: every group room's name, people, agents, managers, last activity and status, never its content. Each
-//   row's menu: 加入自己成為房間管理 (the room then shows a line saying so) and 封存 (after a confirmation).
+//   row's menu: 加入自己成為房間管理員 (the room then shows a line saying so) and 封存 (after a confirmation).
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Menu } from "/assets/ui-menu.js";

@@ -86,8 +86,8 @@ describe("Hub Room settings (section 7)", () => {
     const { pg, client, calls } = await fixture();
     await mountSettings(pg, client); calls.length = 0;
     await menu(pg, FIXTURE_ME.id, "改為成員");
-    expect(error(pg)).toBe("請先把另一個人設為房間管理。");
-    await menu(pg, "person-chen", "設為房間管理");
+    expect(error(pg)).toBe("請先把另一個人設為房間管理員。");
+    await menu(pg, "person-chen", "設為房間管理員");
     await menu(pg, FIXTURE_ME.id, "改為成員");
     await menu(pg, "exp-03", "從房間移除");
     expect(writes(calls)).toEqual([
@@ -182,7 +182,7 @@ describe("Hub Room settings (section 7)", () => {
 
   it("leaveRoom: removes me; the last manager is told to hand the role on", async () => {
     const { client } = await fixture("zh-TW", (path, init) => init.method === "DELETE" && path.endsWith("/room-weekly/members/person-wang") ? { status: 409, body: { code: "last-manager" } } : null);
-    expect(await mod.leaveRoom(client, "room-weekly", FIXTURE_ME.id)).toEqual({ ok: false, text: "請先把另一個人設為房間管理。" });
+    expect(await mod.leaveRoom(client, "room-weekly", FIXTURE_ME.id)).toEqual({ ok: false, text: "請先把另一個人設為房間管理員。" });
     expect(await mod.leaveRoom(client, "room-rd", FIXTURE_ME.id)).toEqual({ ok: true });
   });
 });

@@ -74,7 +74,7 @@ describe("§13 smoke walk (one fixture)", () => {
     expect(afterMention.unread).toBe(beforeMention.unread + 1);
     expect(afterMention.mentioned).toBe(true);
 
-    // 6. Turn off @all on the weekly room. 房間管理 still may @all there; a member (專案例會, already off) is refused.
+    // 6. Turn off @all on the weekly room. 房間管理員 still may @all there; a member (專案例會, already off) is refused.
     await client.updateRoom("room-weekly", { allMention: false });
     expect((await client.room("room-weekly")).settings.allMention).toBe(false);
     expect(await client.sendRoomMessage("room-weekly", { text: "@所有 Agent", mentions: ["all"], idempotencyKey: "walk-mgr-all" }))

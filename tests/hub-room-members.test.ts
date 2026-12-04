@@ -182,7 +182,7 @@ describe("Hub room members panel (section 5)", () => {
     const people = [...pg.root.querySelectorAll(".hub-member")].map((li: any) => li.querySelector(".hub-member-name").textContent);
     expect(people).toEqual(["王經理 你 管理", "陳主任", "吳小安", "張新人"]);
     expect(heads(pg)).toEqual(["成員 · 4（線上 1）", "Agent", "誰看得到"]);
-    expect(pg.root.querySelector(".hub-room-no-agents .note").textContent).toBe("還沒有 Agent。房間管理可以在房間設定加入或邀請。");
+    expect(pg.root.querySelector(".hub-room-no-agents .note").textContent).toBe("還沒有 Agent。房間管理員可以在房間設定加入或邀請。");
     expect(pg.root.textContent).not.toContain("線上 0");
   });
 
