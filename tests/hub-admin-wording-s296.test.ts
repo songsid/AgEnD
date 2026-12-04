@@ -52,7 +52,7 @@ describe("the new words, en and zh-TW", () => {
 });
 
 // Retired: each is either wrong now (it named the other population or a place that moved) or a second word for one thing.
-const RETIRED = ["Let members join", "Who can join", "Tell members how to join", "All group permissions", "One organization group",
+const RETIRED = ["Let members join", "Who can join", "Tell members how to join", "All group permissions", "One organization group", "Organization group",
   "Everyone who can chat on this Hub", "Everyone who can use this Hub", "No one else is on this list yet.", "Nobody has joined yet",
   "people who have joined", "pairing code to invite members", "Everyone can start a one-to-one chat.",
   "starting rooms", "Not the allowed list", "People allowed by Group permissions",

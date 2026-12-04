@@ -81,7 +81,7 @@ export interface HubGroupPolicyStore {
   checkEnrolmentGroup?(subject: PersonKey, group: PersonKey, context: GroupCheckContext): Promise<boolean>;
   /** Admission only, never an allowance. Shares membership/welcome limits until the physical read settles. */
   withDirectoryRead<T>(subject: PersonKey, read: () => Promise<T>): Promise<T>;
-  /** Caller must freshly require the configured Hub admin and confirm the exact effective-access preview first. */
+  /** Caller must freshly require a Hub administrator and confirm the exact effective-access preview first. */
   replace(input: unknown, actor: PersonKey, context: GroupCheckContext): HubGroupPolicy;
   /** No cache. Result does not perform suspension; only authoritative negative may be used for that later. */
   check(subject: PersonKey, capability: GroupCapability, context: GroupCheckContext): Promise<HubSelfUseDecision>;

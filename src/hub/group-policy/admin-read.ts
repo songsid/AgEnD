@@ -49,7 +49,9 @@ export function createHubGroupAdminReads(options: {
       } else if (["unsupported", "invalid", "not-found", "not-security-group"].includes(found.reason)) result = { ok: false, reason: found.reason };
     } catch { /* A failed or malformed driver result is bounded unknown, never a diagnostic string. */ }
     // Authentication/eligibility are rechecked after directory I/O, never inferred from the typed DN.
-    await boundary.authenticate(ctx); boundary.assertCurrent(ctx);
+    const fresh = await boundary.authenticate(ctx);
+    if (fresh.sessionId !== actor.sessionId || personKeyString(fresh.person) !== personKeyString(actor.person)) throw new HubProtocolError("denied");
+    boundary.assertCurrent(ctx);
     return result;
   };
   const resume: HubGroupAdminControl["resume"] = async (input, incoming): Promise<GroupResumeResponse> => {

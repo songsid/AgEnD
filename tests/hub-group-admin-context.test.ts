@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createHubGroupAdminBoundary } from "../src/hub/group-policy/admin-context.js";
 import type { GroupAdminContext } from "../src/hub/group-policy/admin-dto.js";
 import type { HubActor } from "../src/hub/types.js";
+import { HubProtocolError } from "../src/hub/validation.js";
 
 const key = () => ({ realm: "example", objectId: randomUUID() });
 function world() {
@@ -24,10 +25,17 @@ describe("group-policy administrator context", () => {
     expect(accepted.actor.person.objectId).toBe(w.administrator.objectId);
     expect(accepted.ctx.requestId).toBe(w.ctx.requestId);
   });
-  it.each(["other-person", "local-host"])("refuses %s, even when its callback claims an admin", async kind => {
+  it("honors the server's hub.admin decision for another administrator and refuses a member", async () => {
+    const w = world(), admin = key();
+    w.requireAdmin.mockResolvedValueOnce({ kind: "directory", person: admin, sessionId: randomUUID() });
+    await expect(w.boundary.begin(w.ctx)).resolves.toMatchObject({ actor: { person: admin } });
+    w.requireAdmin.mockRejectedValueOnce(new HubProtocolError("denied"));
+    await expect(w.boundary.begin(w.ctx)).rejects.toMatchObject({ code: "denied" });
+  });
+  it.each(["other-realm", "local-host"])("refuses %s, even when its callback claims an admin", async kind => {
     const w = world();
     w.requireAdmin.mockResolvedValue(kind === "local-host" ? { kind: "local-host", sessionId: randomUUID(), directoryBinding: w.administrator }
-      : { kind: "directory", person: key(), sessionId: randomUUID() });
+      : { kind: "directory", person: { ...key(), realm: "other" }, sessionId: randomUUID() });
     await expect(w.boundary.begin(w.ctx)).rejects.toMatchObject({ code: "denied" });
   });
   it("keeps the configured key independent of later caller-owned replacement", async () => {

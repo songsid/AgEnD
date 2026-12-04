@@ -129,6 +129,21 @@ describe("the join-code slot beside an older hub-enrolment-code copy (no enrolme
     const m = gated ? fresh : older, p = page(); pages.push(p); const steps: any = await import("/ui/js/hub-join-steps.js");
     await p.mount(h(steps.EnrolmentCodeSlot, { features: ["enrolment-code-v1"], groupScope, load: async () => m })); await settle(20);
     expect(!!p.root.querySelector("[data-older-codes]")).toBe(mounted);
+    // S-295: the one case left empty says why (step 2 points to step 3); every mounted case has no such line.
+    expect(!!p.root.querySelector("#hubEnrolmentCodeSlot [data-join-reload]")).toBe(!mounted);
+  });
+  it.each([["en", "Reload this page to create join codes."], ["zh-TW", "重新整理這個頁面後才能建立加入碼。"]])("S-295: the empty slot's reload line, as the card's (%s)", async (lang, text) => {
+    const p = page({ storage: { agend_lang: lang } }); pages.push(p); words.setLang(lang); const steps: any = await import("/ui/js/hub-join-steps.js");
+    await p.mount(h(steps.EnrolmentCodeSlot, { features: ["enrolment-code-v1"], groupScope: false, load: async () => older })); await settle(20);
+    expect(p.root.querySelector("#hubEnrolmentCodeSlot [data-join-reload]").textContent).toBe(text);
+    words.setLang("en");
+  });
+  it.each([["missing", ["enrolment-code-v1"], async () => ({})], ["failed", ["enrolment-code-v1"], async () => { throw new Error("gone"); }],
+    ["not offered", [], async () => older]] as const)("no reload line when the module is %s (the slot contract: empty)", async (_case, features, load) => {
+    const p = page(); pages.push(p); const steps: any = await import("/ui/js/hub-join-steps.js");
+    await p.mount(h(steps.EnrolmentCodeSlot, { features, load, groupScope: false })); await settle(20);
+    expect(p.root.querySelector("[data-join-reload]")).toBeNull();
+    expect(p.root.querySelector("[data-older-codes]")).toBeNull();
   });
 });
 

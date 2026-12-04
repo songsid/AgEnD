@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubGroupRooms, ROOM_CREATION_HINT_MS } from "../src/hub/rooms/service.js";
 import { roleAuthorityWorld } from "./support/hub-role-authority-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
-import { builtinRoles, parseRolePolicy } from "../src/hub/roles/model.js";
+import { BUILTIN_ROLE_IDS, builtinRoles, parseRolePolicy } from "../src/hub/roles/model.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { createHubManagementAuthority } from "../src/hub/roles/authority.js";
 import type { HubHttpDeps } from "../src/hub/http/deps.js";
@@ -34,6 +34,19 @@ it("grants custom-role creation and picker access; revocation stops new rooms, n
   w.time(ROOM_CREATION_HINT_MS + 1); expect((await w.rooms.list(w.ctx)).me.canCreateRooms).toBe(false);
   expect((await w.rooms.detail(w.ctx, made.room.id)).me.role).toBe("manager");
   await expect(w.rooms.candidates(w.ctx, "", "person")).resolves.toEqual(expect.any(Array));
+});
+it("allows current Hub administrators to create even without a Create rooms assignment", async () => {
+  const w = await world();
+  w.policy.assignments[0]!.roleId = BUILTIN_ROLE_IDS.admin;
+  w.save(w.policy);
+  const root = (await w.browser(w.root)).ctx, member = (await w.browser(w.other)).ctx;
+  expect((await w.rooms.list(w.ctx)).me.canCreateRooms).toBe(true);
+  await expect(w.rooms.candidates(w.ctx, "", "person")).resolves.toEqual(expect.any(Array));
+  await expect(w.rooms.create(w.ctx, { name: "Role administrator room" })).resolves.toMatchObject({ room: { name: "Role administrator room" } });
+  await expect(w.rooms.create(root, { name: "First administrator room" })).resolves.toMatchObject({ room: { name: "First administrator room" } });
+  await expect(w.rooms.create(member, { name: "Member room" })).rejects.toMatchObject({ code: "denied" });
+  w.policy.assignments = []; w.save(w.policy);
+  await expect(w.rooms.create(w.ctx, { name: "Removed administrator room" })).rejects.toMatchObject({ code: "denied" });
 });
 it("keeps all built-in role defaults byte-identical and adds no grant when parsing an old policy", async () => {
   const w = await world(), baseline = builtinRoles();

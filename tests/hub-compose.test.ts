@@ -2777,6 +2777,9 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
   }finally{await control?.close();await r.runtime.close();}
  },60000);
  it("migrates once, exposes checked roles and a second admin, and reopens the same graph",async()=>{
+  const installer=vi.spyOn(RuntimeInstallService.prototype,"installer").mockReturnValue({
+   version:"2.4.0-test",scriptSha256:"a".repeat(64),scriptBytes:10,bundleSha256:"b".repeat(64),
+  });
   const r=await directoryRuntimeRig(undefined,{people:[NOTICE_READER,NOTICE_OTHER]});
   try{
    const root=await directoryBrowser(r.hub,undefined,{login:ADMIN.login,password:"Dummy-browser-only"});expect(root.status).toBe(200);expect(root.json.features).toContain("role-settings-v1");
@@ -2795,6 +2798,18 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
     expect((await directoryBrowser(r.hub,ordinary.cookie,undefined,path)).status,path+" ordinary").toBe(403);checked++;
    }
    expect(checked).toBe(adminReads.length);
+   const roomsPath="/hub/v1/rooms",personalPath="/hub/v1/me/personal-agent",groupPath="/hub/v1/admin/group-policy";
+   const personalSettings=await directoryBrowser(r.hub,second.cookie,{enabled:true,people:[],teams:[]},"/hub/v1/admin/personal-agents",
+    {method:"PUT",headers:{"X-AgEnD-Hub-CSRF":second.json.csrf}});
+   expect(personalSettings.status).toBe(200);
+   for(const [browser,allowed,tag] of [[root,true,"root"],[second,true,"second"],[ordinary,false,"ordinary"]] as const){
+    const headers={"X-AgEnD-Hub-CSRF":browser.json.csrf};
+    expect((await directoryBrowser(r.hub,browser.cookie,undefined,roomsPath+"?v=2")).json.me.canCreateRooms,tag).toBe(allowed);
+    expect((await directoryBrowser(r.hub,browser.cookie,{name:`${tag} room`},roomsPath,{headers})).status,tag).toBe(allowed?200:403);
+    expect((await directoryBrowser(r.hub,browser.cookie,undefined,personalPath)).json.canAdd,tag).toBe(allowed);
+    expect((await directoryBrowser(r.hub,browser.cookie,{},personalPath+"/enrollment",{headers})).status,tag).toBe(allowed?200:403);
+    expect((await directoryBrowser(r.hub,browser.cookie,undefined,groupPath)).status,tag).toBe(allowed?200:403);
+   }
    for(const browser of [root,second])expect((await directoryBrowser(r.hub,browser.cookie,undefined,"/hub/v1/teams/settings")).json.settings.canConfigure).toBe(true);
    expect((await directoryBrowser(r.hub,ordinary.cookie,undefined,"/hub/v1/teams/settings")).json.settings.canConfigure).toBe(false);
    const audit=await directoryBrowser(r.hub,second.cookie,undefined,"/hub/v1/roles/audit");expect(audit.status).toBe(200);expect(JSON.stringify(audit.json)).not.toContain("contentRef");
@@ -2808,6 +2823,6 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
     expect((await directoryBrowser(r.hub,second.cookie,undefined,path)).status,path+" roles off").toBe(403);
     expect((await directoryBrowser(r.hub,root.cookie,undefined,path)).status,path+" root fallback").toBe(200);
    }
-  }finally{await r.runtime.close();}
+  }finally{installer.mockRestore();await r.runtime.close();}
  },60000);
 });

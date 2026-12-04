@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readRuntimeInfo } from "../src/runtime-build-info.js";
+import { roleAuthorityWorld } from "./support/hub-role-authority-rig.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -38,6 +39,34 @@ describe("company-owned personal computer enrollment",()=>{
     await expect(f.host.settings(f.ctx(f.a),{enabled:true,people:[],teams:[]})).rejects.toMatchObject({code:"denied"});
     await f.allow();await expect(f.host.enrollment(f.ctx(f.a),{owner:personKeyString(f.b)})).rejects.toMatchObject({code:"invalid"});
     expect(f.runtime.listEnrollments()).toHaveLength(0);
+  });
+  it("lets current Hub administrators enroll and publish while the feature is enabled",async()=>{
+    const w=await roleAuthorityWorld();
+    Object.assign(w.core.deps,{management:w.authority});
+    const directory=mkdtempSync(join(tmpdir(),"hub-personal-role-admin-")),runtime=new RuntimeCoordinator(directory);
+    const host=new HubPersonalOwnerHost(w.core,runtime);
+    close.push(async()=>{host.close();runtime.close();rmSync(directory,{recursive:true});});
+    const admin=w.ctx.ctx,root=(await w.browser(w.root)).ctx,member=(await w.browser(w.other)).ctx;
+    expect((await host.view(admin)).canAdd).toBe(false);
+    await expect(host.enrollment(admin)).rejects.toMatchObject({code:"denied"});
+    await host.settings(admin,{enabled:true,people:[],teams:[]});
+    expect((await host.view(admin)).canAdd).toBe(true);
+    expect((await host.view(root)).canAdd).toBe(true);
+    expect((await host.view(member)).canAdd).toBe(false);
+    await expect(host.enrollment(member)).rejects.toMatchObject({code:"denied"});
+    const token=await host.enrollment(admin);
+    const joined=runtime.enroll({token:token.token,fingerprint:runtime.serverFingerprint(),name:"Admin computer",platform:"win32"});
+    const machine={...runtime.machine(joined.machineId)!,status:"online" as const,runtimeInfo:{...readRuntimeInfo(),capabilities:["exec","personal-agent-v1"]},
+      inventory:{home:"C:\\User",personalFolder:"C:\\Shared",probedAt:1,clis:[{id:"codex" as const,path:"C:\\codex.exe",version:"1",authenticated:true,runnable:true,
+        supports:{execution:true,resume:false,model:true,mcp:false},readOnlySupport:true,permissionNote:"",models:[],personalStatus:"ready" as const}]}};
+    vi.spyOn(runtime,"machine").mockImplementation(id=>id===machine.id?structuredClone(machine):null);
+    const input={name:"Admin agent",description:"Shared notes",cli:"codex",ifRevision:0};
+    await expect(host.publish(admin,input)).resolves.toMatchObject({owner:w.admin,revision:1});
+    w.policy.assignments=[];w.save(w.policy);
+    expect((await host.view(admin)).canAdd).toBe(false);
+    await expect(host.enrollment(admin)).rejects.toMatchObject({code:"denied"});
+    await expect(host.publish(admin,{...input,ifRevision:1})).rejects.toMatchObject({code:"denied"});
+    await expect(host.enrollment(root)).resolves.toMatchObject({id:expect.any(String)});
   });
   it("binds the actual consumed enrollment to its company person, never another owner's computer",async()=>{
     const f=await fixture();await f.allow();
