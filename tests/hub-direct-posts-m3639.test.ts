@@ -45,7 +45,7 @@ it("mute is person-only, immediate, persistent and does not block ordinary quest
 it("refuses pause, expired grant, withdrawn share, inactive person and stale link without any delivery",async()=>{
  const w=await world();await w.ask();
  r!.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(w.exposureId);expect(await w.post()).toMatchObject({ok:false,message:expect.stringContaining("paused")});r!.db.prepare("UPDATE hub_exposures SET sharing_paused=0 WHERE id=?").run(w.exposureId);
- r!.setEligible("reader",false);expect(await w.post()).toMatchObject({ok:false,message:expect.stringContaining("active")});r!.setEligible("reader",true);
+ r!.setEligible("reader",false); await r!.refreshPerson("reader");expect(await w.post()).toMatchObject({ok:false,message:expect.stringContaining("active")});r!.setEligible("reader",true); await r!.refreshPerson("reader");
  r!.db.prepare("UPDATE hub_grants SET expires_at=0 WHERE id=?").run(w.grantId);expect(await w.post()).toMatchObject({ok:false});
  expect(r!.db.prepare("SELECT COUNT(*) AS n FROM hub_direct_posts").get()).toEqual({n:0});
 });

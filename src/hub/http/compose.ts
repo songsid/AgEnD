@@ -67,7 +67,8 @@ import { HubDirectPosts, HUB_DIRECT_POST_CAPABILITY } from "../direct-posts.js";
 import { directMessages, directRoomView, directUnread, markDirectRead } from "../rooms/direct-view.js";
 import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
-import { HubCore, pairingOwnerByLogin } from "./core.js";
+import { HubCore, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
+import { createHubEligibilityRefresh } from "../eligibility-refresh.js";
 import { HubSharingPaused, HubSharingService } from "../sharing.js";
 import { HUB_HTTP_MIGRATIONS } from "./schema.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
@@ -122,7 +123,8 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // M-3592: Administration → Sign-in.
   "hub-session-limits.js", "hub-email.js", "hub-email-strings.js", "hub-email-unsubscribe.js",
   // M-3975: Administration → People search, and the people-search rule the pickers share.
-  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js"]);
+  "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js", "hub-people-choices.js",
+  "hub-directory-check.js"]);   // M-4143: Administration → Check a person with the directory
 const BODY_LIMIT = 96 * 1024;
 const UPLOADS_PER_SESSION = 2, UPLOADS_TOTAL = 8;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -136,6 +138,12 @@ export interface HubHttp {
   close(): Promise<void>;
   /** Private retention root port; never a browser route or an authority source. */
   retainedContentRefs?(): readonly string[];
+  /** M-4143: one tick of the background directory refresh (eligibility-refresh.ts); the server's timer calls it. */
+  refreshEligibility?(): Promise<number>;
+  /** M-4143: read one person's eligibility from the directory now (as the refresh would); true when eligible. Internal. */
+  checkPerson?(person: PersonKey): Promise<boolean>;
+  /** M-4143: a definitive "not eligible" another Hub path got from the directory (marks the person; ends their sessions). Never throws. */
+  recordIneligible?(person: PersonKey): void;
   memberClosed?(fleetId: string): void;
   memberConnected?(link: HubLinkContext): void;
   memberReady?(link: HubLinkContext): void;
@@ -222,6 +230,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   // Keep the caller's other dependency reads live, without installing Team state on its shared object.
   const mountedDeps: HubHttpDeps = teamFactory||personalFactory ? Object.create(deps) : deps;
   const core = new HubCore(mountedDeps, sql, () => !closed);
+  const eligibilityRefresh = createHubEligibilityRefresh(core, deps.log);
   const teams = teamFactory?.(core);
   if (teams) Object.defineProperties(mountedDeps, {
     roomTeams: { value: teams }, roomTeamCandidates: { value: teams.candidates.bind(teams) },
@@ -496,7 +505,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }));
     }
     // Composed routes, not enrollment authority or the administrator's on/off switch. Older Hubs omit unsupported cards.
-    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(personal ? ["personal-agents-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
@@ -871,6 +880,42 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (changed) audited(permit, on ? "people-index.enabled" : "people-index.disabled", on ? "on" : "off");
       if (on) void index.refresh();
       return send(res, 200, on ? index.status() : status);
+    }
+    // M-4143: the people the Hub knows (signed in at least once), found by name or login for the check below. Read from the
+    // Hub's own rows, never the directory: someone the directory has disabled or removed must still be found here.
+    if (path === "/hub/v1/admin/people/known") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      csrf(); const input = await body(); await guard(() => core.management(ctx, "hub.admin"));
+      const q = input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).join() === "q" ? (input as { q: unknown }).q : undefined;
+      if (typeof q !== "string" || !q.trim() || q.length > 64) throw new HubProtocolError("invalid");
+      const needle = q.trim().toLowerCase(), LIMIT = 20;
+      const rows = core.atomic((db) => db.prepare(`SELECT realm, object_id, display_name, login_label, status FROM hub_people
+        WHERE instr(lower(display_name), ?) > 0 OR instr(lower(login_label), ?) > 0
+        ORDER BY (lower(login_label) = ?) DESC, display_name COLLATE NOCASE, login_label LIMIT ?`).all(needle, needle, needle, LIMIT + 1) as
+        { realm: string; object_id: string; display_name: string; login_label: string; status: string }[]);
+      const people = rows.slice(0, LIMIT).map((row) => ({ person: personFromRow(row), login: row.login_label, displayName: row.display_name, status: row.status }));
+      return send(res, 200, { ok: true, people, truncated: rows.length > LIMIT });
+    }
+    // M-4143: an administrator checks one person with the directory now (the Hub otherwise keeps each person's answer and
+    // reads it again in the background, eligibility-refresh.ts). Not eligible → their sessions end at once. Audited.
+    if (path === "/hub/v1/admin/people/check") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      csrf(); const input = await body(), permit = await guard(() => core.management(ctx, "hub.admin"));
+      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "person" || typeof (input as { person: unknown }).person !== "string") throw new HubProtocolError("invalid");
+      let target: PersonKey; try { target = personFromString((input as { person: string }).person); } catch { throw new HubProtocolError("invalid"); }
+      permit.assertCurrent();
+      const id = personKeyString(target), active = () => core.atomic((db) => (db.prepare("SELECT COUNT(*) AS n FROM hub_sessions WHERE person=? AND state='active'").get(id) as { n: number }).n);
+      const before = active();
+      const answer = await guard(() => core.readEligibility(target, true, false));
+      const eligible = answer !== null, sessionsEnded = eligible ? 0 : Math.max(0, before - active());
+      core.atomic((_db, tx) => {
+        core.check(); permit.assertCurrent();
+        core.audit(tx, { requestId: ctx.requestId, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" },
+          action: "person.directory-checked", result: "completed", reasonCode: `${eligible ? "eligible" : "not-eligible"}:${id}` });
+      });
+      return send(res, 200, { eligible, sessionsEnded });
     }
     if (path === "/hub/v1/admin/rooms/creators") {
       if (method === "GET") { signedIn(); return send(res, 200, await guard(() => roomAdmin.creators(ctx))); }
@@ -1644,6 +1689,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   rooms.buttons.start(); groupRooms.agents.wake(); groupRooms.assistant.start();
   return {
     ...(roomAgentRequests ? { retainedContentRefs: () => roomAgentRequests.retainedNoteRefs() } : {}),
+    refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
+    checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
+    recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
     directorySessions: Object.freeze({
       recentAuthentication: (actor, permit) => sessions.recentAuthentication(actor, permit),
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),

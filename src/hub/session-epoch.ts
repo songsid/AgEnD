@@ -42,5 +42,9 @@ export function advanceHubSessionEpoch(db: Database.Database, expected: number):
   const result = db.prepare("UPDATE hub_directory_epoch SET epoch=? WHERE singleton=1 AND epoch=?").run(next, expected);
   if (result.changes !== 1) throw new HubProtocolError("conflict");
   db.prepare("UPDATE hub_sessions SET state='ended' WHERE directory_epoch<=? AND state='active'").run(expected);
+  // M-4143 (Fable R1): a kept directory answer counts only for the settings it was read under. New settings (a narrower
+  // filter or base) may leave out someone the Hub kept as eligible, and owner-side checks are not tied to that person's own
+  // session: every kept answer goes, so each person's next check reads the directory again (HubCore.current).
+  db.prepare("UPDATE hub_people SET status='unknown' WHERE status<>'unknown'").run();
   return next;
 }

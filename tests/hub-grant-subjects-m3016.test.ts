@@ -1,7 +1,7 @@
 /** Shared owner grants: actual HTTP/session/SQLite with inert AD GUID facts. No account or live directory. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -20,8 +20,10 @@ const held = <T>() => { let resolve!: (value: T) => void; const promise = new Pr
 
 async function world() {
   let at = Date.now();
-  const r = await s3bRig({ now: () => at }); rigs.push(r);
-  const owner = r.addPerson("olivia"), recipient = r.addPerson("alex", "Alex Chen"), stranger = r.addPerson("outsider");
+  // M-4147: only a Hub admin grants a whole AD group, so the owner here is the Hub's administrator.
+  const ownerKey = person();
+  const r = await s3bRig({ now: () => at, administrator: ownerKey }); rigs.push(r);
+  const owner = r.addPerson("olivia", "olivia", ownerKey), recipient = r.addPerson("alex", "Alex Chen"), stranger = r.addPerson("outsider");
   const group = { realm: "corp", objectId: randomUUID() }, dn = "CN=Engineering,DC=example,DC=test";
   let memberships: readonly string[] | null = [group.objectId];
   Object.assign(r.directory, {
@@ -66,7 +68,7 @@ describe("M-3016 owner person/group grants", () => {
     const preview = (body = input) => r.call(w.browser, "POST", "/hub/v1/grants/preview", body);
     const first = await preview();
     expect(first.status).toBe(200);
-    expect((await r.call(w.other, "POST", "/hub/v1/grants/preview", input)).status).toBe(404);
+    expect((await r.call(w.other, "POST", "/hub/v1/grants/preview", input)).status).toBe(403);   // M-4147: not a Hub admin — refused before any exposure lookup
     expect((await w.grant(input)).status).toBe(409);
     expect(first.json.gained).toEqual([{ id: personKeyString(stranger), name: "Sam" }]);
     expect(first.json.lost).toEqual([]);
@@ -453,6 +455,7 @@ describe("M-4077 direct chat grant and owner bindings", () => {
     const w = await personalChat();
     const group = (await w.grant()).json.grant.id;
     const link = w.r.link(w.link.fleetId, w.owner, 1, ["direct-posts-v1", "welcome-caps-v1", "room-ask-v1", "room-post-v1"]);
+    w.r.forgetEligibility("olivia"); w.r.forgetEligibility("alex");   // M-4143: no kept answer, so the post reads the directory
     const check = w.r.directory.checkEligibility.bind(w.r.directory);
     vi.spyOn(w.r.directory, "checkEligibility").mockImplementationOnce(async person => {
       // Both grants remain valid. Only the room binding changes while the post waits.

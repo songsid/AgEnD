@@ -299,7 +299,7 @@ it.each(["closed room", "ineligible owner", "read permission removed", "proof re
       f.r.db.prepare("UPDATE hub_rooms SET state='closed' WHERE id=?").run(f.directRoom);
       expect(f.r.db.prepare("SELECT 1 FROM hub_email_unread WHERE room_id=?").get(f.directRoom)).toBeUndefined();
     } else if (scenario === "ineligible owner") {
-      f.r.setEligible("owner", false);
+      f.r.setEligible("owner", false); await f.r.refreshPerson("owner");
     } else if (scenario === "read permission removed") {
       f.r.db.prepare("UPDATE hub_grants SET permissions=? WHERE id=?").run(JSON.stringify(["ask"]), f.grantId);
     } else {

@@ -185,4 +185,22 @@ describe("Hub Room settings (section 7)", () => {
     expect(await mod.leaveRoom(client, "room-weekly", FIXTURE_ME.id)).toEqual({ ok: false, text: "請先把另一個人設為房間管理員。" });
     expect(await mod.leaveRoom(client, "room-rd", FIXTURE_ME.id)).toEqual({ ok: true });
   });
+  // M-4147 (user, hmsg-a920bf8b): a room manager who is not a Hub admin adds people or teams — no AD groups.
+  it.each(["zh-TW", "en"] as const)("M-4147 (%s): add people in room settings — a member manager gets people and teams only", async lang => {
+    const { pg, client, calls } = await fixture(lang, (path, init) => path === "/hub/v1/session" && (init.method ?? "GET") === "GET"
+      ? { status: 200, body: { signedIn: true, csrf: "fixture-csrf", person: { id: "person-me", name: "你" }, displayName: "你", login: "me", admin: false, features: ["rooms-v1", "teams-v1"] } } : null);
+    expect(client.hubAdmin()).toBe(false);
+    await mountSettings(pg, client);
+    expect(pg.root.querySelector("#hubRoomAddPeople").getAttribute("placeholder")).toBe(lang === "en" ? "Add people or teams: type a name to search" : "加入人或團隊：輸入名稱搜尋");
+    await search(pg, "hubRoomAddPeople", "研");
+    const kinds = calls.filter(c => c.path.startsWith("/hub/v1/rooms/candidates")).map(c => new URL(c.path, "http://x").searchParams.get("kind"));
+    expect(kinds.length).toBeGreaterThan(0); expect(kinds).not.toContain("group");
+  });
+  it("M-4147: a Hub admin's room settings still offer AD groups", async () => {
+    const { pg, client, calls } = await fixture("en");
+    await mountSettings(pg, client);
+    expect(pg.root.querySelector("#hubRoomAddPeople").getAttribute("placeholder")).toBe("Add people, teams, or AD groups: type a name to search");
+    await search(pg, "hubRoomAddPeople", "研");
+    expect(calls.some(c => c.path.startsWith("/hub/v1/rooms/candidates") && c.path.includes("kind=group"))).toBe(true);
+  });
 });

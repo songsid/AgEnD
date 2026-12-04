@@ -1,4 +1,8 @@
 import { ensureAgendHome } from "./agend-home.js";
+import { hasHubServerState } from "./hub/server-state-paths.js";
+import { takeHubOwnerLease } from "./hub/owner-lease.js";
+import { STATE_LEASE_FILE, takeSharedLease } from "./state-lease.js";
+import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
 import { execFileSync } from "node:child_process";
 import { t } from "./locale.js";
 import {
@@ -17,6 +21,7 @@ import { join, basename, resolve, sep as pathSep } from "node:path";
 import { homedir } from "node:os";
 
 const MINIMAL_FILES = ["fleet.yaml", ".env", "scheduler.db", "classicBot.yaml"];
+const ARCHIVE_STATE_LOCKS = [STATE_LEASE_FILE, STATE_LEASE_FILE + "-journal"];
 const RUNTIME_EXCLUDES = [
   "*.sock",
   "*.pid",
@@ -60,6 +65,16 @@ function tarInto(outFile: string, args: string[]): void {
   closeSync(fd);
 }
 
+/** Hub archives need both leases in the same order as other offline maintenance. */
+function withHubArchiveLease(dataDir: string, command: string, work: () => void): void {
+  const state = takeSharedLease(dataDir, command);
+  if (!state.ok) throw new Error(state.reason);
+  try {
+    const owner = takeHubOwnerLease(dataDir);
+    try { work(); } finally { owner.release(); }
+  } finally { state.lease.release(); }
+}
+
 // Reject tarballs above this size to blunt zip-bomb style exhaustion.
 const MAX_IMPORT_BYTES = 500 * 1024 * 1024;
 
@@ -79,8 +94,13 @@ export async function exportConfig(
   const outFile = resolve(outputPath ?? `agend-export-${stamp}.tar.gz`);
 
   if (full) {
-    const excludeArgs = RUNTIME_EXCLUDES.flatMap((p) => ["--exclude", p]);
-    tarInto(outFile, [...excludeArgs, "-C", join(dataDir, ".."), basename(dataDir)]);
+    const rootName = basename(dataDir);
+    const leaseExcludes = [...ARCHIVE_STATE_LOCKS, ...HUB_OWNER_LEASE_FILES].map(name => rootName + "/" + name);
+    const excludeArgs = [...RUNTIME_EXCLUDES, ...leaseExcludes].flatMap(pattern => ["--exclude", pattern]);
+    const archive = () => tarInto(outFile, [...excludeArgs, "-C", join(dataDir, ".."), rootName]);
+    // A Hub may be created after the first file check, so even a currently empty Unix home takes the lease.
+    if (process.platform !== "win32" || hasHubServerState(dataDir)) withHubArchiveLease(dataDir, "export --full", archive);
+    else archive();
   } else {
     // Minimal: only config files that exist
     const existing = MINIMAL_FILES.filter((f) => existsSync(join(dataDir, f)));
@@ -145,6 +165,7 @@ export async function importConfig(
     console.error(`Failed to list archive contents: ${(err as Error).message}`);
     process.exit(1);
   }
+  let includesHub = false;
   for (const entry of entries) {
     if (entry.startsWith("/") || entry.includes("..")) {
       console.error(`Refusing to import archive with unsafe entry: ${entry}`);
@@ -157,6 +178,12 @@ export async function importConfig(
       console.error(`Refusing to import entry outside dataDir: ${entry}`);
       process.exit(1);
     }
+    const name = dest.slice(expectedPrefix.length).split(pathSep, 1)[0];
+    if (name === "hub") includesHub = true;
+    if (HUB_OWNER_LEASE_FILES.some(lock => lock === name)) {
+      console.error("Refusing to import an archive containing a Hub ownership lock file.");
+      process.exit(1);
+    }
     // First path component must match dataDir's basename (tar strips nothing
     // here — we rely on the export producing `basename(dataDir)/...`).
     const firstSeg = entry.split(/[\\/]/, 1)[0];
@@ -166,22 +193,29 @@ export async function importConfig(
     }
   }
 
-  // Backup existing config files
-  const timestamp = Date.now();
-  for (const name of ["fleet.yaml", ".env"]) {
-    const target = join(dataDir, name);
-    if (existsSync(target)) {
-      const bakPath = `${target}.bak.${timestamp}`;
-      copyFileSync(target, bakPath);
-      console.log(`Backed up: ${name} → ${basename(bakPath)}`);
+  const extract = () => {
+    // Backup existing config files
+    const timestamp = Date.now();
+    for (const name of ["fleet.yaml", ".env"]) {
+      const target = join(dataDir, name);
+      if (existsSync(target)) {
+        const bakPath = `${target}.bak.${timestamp}`;
+        copyFileSync(target, bakPath);
+        console.log(`Backed up: ${name} → ${basename(bakPath)}`);
+      }
     }
-  }
 
-  // Extract — strip the top-level directory name.
-  // `-P` is intentionally NOT used: we want tar's default behaviour of
-  // rejecting absolute paths. The per-entry audit above already caught any
-  // absolute or traversal entries.
-  execFileSync("tar", ["xzf", absFile, "-C", extractRoot], { stdio: "pipe" });
+    // Extract — strip the top-level directory name.
+    // `-P` is intentionally NOT used: we want tar's default behaviour of
+    // rejecting absolute paths. The per-entry audit above already caught any
+    // absolute or traversal entries.
+    const exclude = ARCHIVE_STATE_LOCKS.flatMap(name => ["--exclude", expectedBase + "/" + name]);
+    execFileSync("tar", ["xzf", absFile, ...exclude, "-C", extractRoot], { stdio: "pipe" });
+  };
+  if (process.platform !== "win32" || includesHub || hasHubServerState(dataDir)) {
+    withHubArchiveLease(dataDir, "import", extract);
+  }
+  else extract();
   console.log(`Imported to: ${dataDir}`);
 
   // Validate paths in fleet.yaml

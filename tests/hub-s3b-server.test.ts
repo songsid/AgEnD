@@ -78,9 +78,9 @@ describe("Hub sessions (S3b)", () => {
     rig.addPerson("bo");
     const s = await rig.signIn("bo");
     expect((await rig.call(s, "GET", "/hub/v1/exposures")).status).toBe(200);
-    rig.setEligible("bo", false);
+    rig.setEligible("bo", false); await rig.refreshPerson("bo");
     expect((await rig.call(s, "GET", "/hub/v1/exposures")).status).toBe(401);
-    rig.setEligible("bo", true);
+    rig.setEligible("bo", true); await rig.refreshPerson("bo");
     expect((await rig.call(s, "GET", "/hub/v1/exposures")).status).toBe(401);          // the session stays ended
   });
 
@@ -295,7 +295,7 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     const foreign = await rig.http.receive(rig.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "admit" }, other) as never, other) as any;
     expect(foreign.payload).toEqual({ ok: false, reasonCode: "not-found" });
     // The owner disabled in the directory: refused now.
-    rig.setEligible("olivia", false);
+    rig.setEligible("olivia", false); await rig.refreshPerson("olivia");
     expect((await auth({ phase: "begin" })).payload).toEqual({ ok: false, reasonCode: "revoked" });
     void e;
   });

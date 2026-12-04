@@ -189,6 +189,21 @@ const guardOf = (answers: boolean[]) => {
 const noNpm = { install: () => { throw new Error("npm must never run for a Go back"); } };
 
 describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
+  it("refuses a pre-lease package before changing a disabled Hub's retained authority", () => {
+    const w = committed();
+    const floor = join(w.home, "hub", "floors", "transport");
+    mkdirSync(join(w.home, "hub", "floors"), { recursive: true });
+    writeFileSync(floor, "3");
+    expect(readGoBackOffer(w.home).eligible).toEqual([]);
+    const before = treeHash(w.home);
+    const guard = () => { throw new Error("the package must be refused before any snapshot restore"); };
+    expect(runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard })).toMatchObject({
+      ok: false, outcome: "refused", reason: expect.stringContaining("newer than this version can safely open"),
+    });
+    expect(treeHash(w.home)).toEqual(before);
+    expect(readFileSync(floor, "utf8")).toBe("3");
+  });
+
   it("the offer lists the committed update; Go back returns home, package and unit to 2.4.0, sets aside what changed since, commits and uses the entry", () => {
     const w = committed();
     const offer = readGoBackOffer(w.home);

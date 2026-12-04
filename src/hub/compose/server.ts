@@ -70,6 +70,7 @@ import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
 import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
+import { HUB_ELIGIBILITY_TICK_MS } from "../eligibility-refresh.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
@@ -82,6 +83,8 @@ import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../store.js";
 import { readHubMemberTls, readHubIdentity } from "../tls.js";
 import type { HubMemberFrame, HubMode, HubPerson, HubServerFrame, HubServerTransport, HubUnitOfWork, PersonKey } from "../types.js";
 import { HubFileVersionFloor } from "../version-floor.js";
+import { takeHubServingOwnerLease } from "../owner-lease.js";
+import { hubMigrationsWithOwner } from "../owner-protocol.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
@@ -176,6 +179,10 @@ export interface HubHttp {
   readonly features?: readonly string[];
   /** Private adapter only; no token/ref lookup HTTP route or browser capability. */
   readonly directorySessions?: HubDirectoryBrowserSessions;
+  /** M-4143: one tick of the background directory refresh. Absent on an older entry (it then reads the directory per request). */
+  refreshEligibility?(): Promise<number>;
+  /** M-4143: a definitive "not eligible" a management or group check got from the directory. Never throws. */
+  recordIneligible?(person: PersonKey): void;
 }
 
 export interface HubHttpEntry {
@@ -358,6 +365,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const { settings, resolvedDirectory, groupGeneration, migrations } = hubServerDatabasePlan(cfg, httpEntry.migrations);
       const previewBoot = randomBytes(16).toString("hex");
 
+      // Register first: release only after listeners, background writers and the database close.
+      const ownerLease = takeHubServingOwnerLease(options.home);
+      if (ownerLease) teardown.add("the Hub ownership lease", ownerLease.release);
+
       // 1. The private state set: new (create all), complete (open), anything else refused.
       const state = inspectStateSet(options.home, SERVER_SET);
       const db: Database.Database = openHubDatabase(options.home, SERVER_SET.database, { create: state === "new" });
@@ -367,7 +378,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         floor.initialize();
         createKeyFile(options.home, SERVER_SET.keys[0]!);
       }
-      applyHubMigrations(db, hubRoleMigrationsForState(db,migrations));
+      applyHubMigrations(db, hubMigrationsWithOwner(db, hubRoleMigrationsForState(db, migrations), ownerLease));
       bindHubInstance(db, settings.hubId, state, now());
 
       // 2. Audit + unit of work + S1's transport store (its audit goes through the bridge, same transaction).
@@ -435,7 +446,14 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         teardown.add("the people index", () => { clearTimeout(first); clearInterval(timer); peopleIndex.close(); });
       }
       const directory = peopleIndex ? withHubPeopleIndex(rawDirectory, peopleIndex) : rawDirectory;
-      const directoryReads = createHubDirectoryAdmission(live);
+      // M-4143: a refused directory read is a 429 for some request (a just-sent image stayed broken): say so, once a minute
+      // per kind, without who.
+      const admissionLog = createLogLimiter(options.log);
+      const directoryReads = createHubDirectoryAdmission(live, (scope) => admissionLog("warn", "Hub directory reads full", { scope }, scope));
+      // M-4143: a management or group check's definitive "not eligible" is recorded as the person's answer (the HTTP core
+      // owns the row; it is composed below). Never throws into the check, which refuses on its own either way.
+      let recordOnHttp: ((person: PersonKey) => void) | undefined;
+      const recordIneligible = (person: PersonKey) => { try { recordOnHttp?.(person); } catch { /* the check's refusal stands */ } };
       teardown.add("physical directory reads", () => directoryReads.drain());
 
       // 4. S1 identity, pairing and the member listener; S3's HTTP entry in between (it supplies receive).
@@ -460,18 +478,19 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
       teardown.add("role authorization clock", () => roleClock.close());
       const management = createHubManagementAuthority({ root: settings.administrator, directory, reads: directoryReads,
-        policy: managementPolicy,
+        policy: managementPolicy, onIneligible: recordIneligible,
         current: live, version: managementVersion, assertAuthorizationTime: roleClock.assertAuthorizationTime, now });
       teardown.add("management authorization", () => management.close());
       let groupPolicy: HubGroupPolicyStore | undefined;
       const policy = () => groupPolicy ??= createHubGroupPolicyStore({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
-        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads,
+        generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible,
         roles: { root: settings.administrator, assertAuthorizationTime: roleClock.assertAuthorizationTime } });
       const directoryNotices = createHubDirectoryNotices({ db, transport: store, hubId: settings.hubId,
         hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, audit, current: live, now });
       teardown.add("directory security notices", () => directoryNotices.close());
       const mountedDirectory: HubMountedDirectory = Object.freeze({
         decision: directoryDecision,
+        hostNotices: Object.freeze({ forHost: directoryNotices.forHost, acknowledgeHost: directoryNotices.acknowledgeHost }),
         current: live,
         source: () => db.transaction(() => {
           const stamp = directoryBarrier.capture();
@@ -503,7 +522,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         if (groups.length) return { groups };
         return "state" in current && current.state === "never-enabled" ? { all: true } : { groups: [] };
       };
-      const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory,roleAdministrators:rolesMounted,
+      const groups = createHubGroupAuthorization({ db, administrator: settings.administrator, directory, onIneligible: recordIneligible,roleAdministrators:rolesMounted,
         policy, binding, management,
         audit, current: live, now, version: () => store.readVersion().revocationVersion,
         advanceAuthorization: (database, resource) => {
@@ -644,6 +663,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         issuer: { keyId: identity.issuerKeyId, sign: (envelope) => signAsker(envelope, issuerKey),signRoomAsker:envelope=>signRoomAsker(envelope,issuerKey) },
         transport: () => (live() && memberServer ? (memberServer as unknown as Pick<HubServerTransport, "send">) : null),
       });
+      recordOnHttp = (person) => http.recordIneligible?.(person);
+      // M-4143: the background directory refresh (each person's answer re-read every HUB_ELIGIBILITY_REFRESH_MS, a few per tick).
+      const eligibilityTick = () => { void http.refreshEligibility?.().catch(() => { /* the next tick tries again */ }); };
+      const eligibilityTimer = setInterval(eligibilityTick, HUB_ELIGIBILITY_TICK_MS); eligibilityTimer.unref();
+      teardown.add("the eligibility refresh", () => clearInterval(eligibilityTimer));
       teardown.add("the Hub web service (S3)", () => http.close());
       const retainedContentRefs = http.retainedContentRefs;
       if (migrations.some(m => m.component === HUB_ROOM_AGENT_REQUESTS_MIGRATION.component) && typeof retainedContentRefs !== "function")

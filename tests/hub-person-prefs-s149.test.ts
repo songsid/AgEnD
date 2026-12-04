@@ -82,7 +82,7 @@ it("carries a browser list over atomically only once, including a saved empty li
 });
 
 it("refuses a disabled person's preference read/write", async () => {
-  r = await s3bRig(); const a = await r.signIn("admin"); r.setEligible("admin", false);
+  r = await s3bRig(); const a = await r.signIn("admin"); r.setEligible("admin", false); await r.refreshPerson("admin");
   expect((await r.call(a, "GET", path)).status).toBe(401);
   expect((await r.call(a, "PUT", path, { favorites: ["a"] })).status).toBe(401);
   expect(r.db.prepare("SELECT * FROM hub_person_prefs").all()).toEqual([]);

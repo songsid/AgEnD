@@ -37,6 +37,8 @@ async function world() {
    */
   const failFor = (who: typeof asker, times: number, how: Array<"reply" | "throw" | "null"> = ["reply"]) => {
     let n = 0;
+    // M-4143: an eligible person's answer is kept, so the Hub reads the directory only for someone it holds no answer for.
+    r!.db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(personKeyString(who));
     vi.spyOn(r!.directory, "checkEligibility").mockImplementation(async key => {
       if (personKeyString(key) === personKeyString(who) && n < times) {
         const mode = how[Math.min(n++, how.length - 1)];
@@ -80,10 +82,10 @@ describe("M-3600 authorize refusals", () => {
   });
   it("a real refusal (the asker no longer eligible) is not retried and not logged as a failure", async () => {
     const w = await world();
-    r!.setEligible("alex", false);
+    r!.setEligible("alex", false); await r!.refreshPerson("alex");
     const before = r!.directoryCalls;
     expect(await w.admit()).toEqual({ ok: false, reasonCode: "revoked" });
-    expect(r!.directoryCalls - before).toBe(1);
+    expect(r!.directoryCalls - before).toBe(0);              // M-4143: the Hub's kept answer, no directory read
     expect(w.said("Hub authorize retrying after a transient refusal")).toEqual([]);
     expect(w.said("Hub authorize refused")).toEqual([]);
   });

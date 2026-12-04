@@ -1,0 +1,132 @@
+param(
+ [Parameter(Mandatory=$true)][string]$PrivacyScript,
+ [Parameter(Mandatory=$true)][string]$Work
+)
+# Only the hosted Windows job calls this. Format only the partition of our disposable image.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'The volume fixture requires a hosted Windows runner' }
+$image = Join-Path $Work 'runtime-root.vhd'
+$commands = Join-Path $Work 'create-vhd.txt'
+$admin = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$cases = 0
+$substLetter = $null
+$aliasCreated = $false
+function Assert-RootFixture($value,[string]$message) { if (-not $value) { throw $message } }
+function Sddl-RootFixture($path) {
+ return ([IO.DirectoryInfo]::new($path)).GetAccessControl().GetSecurityDescriptorSddlForm('Access,Owner,Group')
+}
+function Set-FixtureAcl($path,[string]$extra,[Security.Principal.SecurityIdentifier]$owner = $admin) {
+ $acl = [Security.AccessControl.DirectorySecurity]::new()
+ $acl.SetSecurityDescriptorSddlForm(('O:' + $owner.Value + 'D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;' + $user.Value + ')' + $extra))
+ ([IO.DirectoryInfo]::new($path)).SetAccessControl($acl)
+}
+function Assert-ProfileRefused([string]$fixturePath,[string]$expected,[string]$marker) {
+ $outcome = & {
+  $ErrorActionPreference = 'Continue'
+  $priorNativeExitCode = $global:LASTEXITCODE
+  try {
+   $output = & powershell.exe -NoProfile -NonInteractive -File $PrivacyScript -Directory $fixturePath -RuntimeProfile 2>&1
+   @{exitCode=$LASTEXITCODE; output=($output -join [Environment]::NewLine)}
+  } finally { $global:LASTEXITCODE = $priorNativeExitCode }
+ }
+ Write-Host "Volume fixture $fixturePath expected $expected; exit=$($outcome.exitCode)"
+ Assert-RootFixture ($outcome.exitCode -eq 1 -and $outcome.output -like $expected) "Wrong refusal for volume fixture: $($outcome.output)"
+ if ($marker) {
+  Assert-RootFixture ($marker -cin ($outcome.output -split '\r?\n')) 'Unexpected ancestor or rights in fixture refusal'
+ }
+ Assert-RootFixture (-not (Test-Path -LiteralPath $fixturePath)) 'A refused fixture created a Runtime profile'
+}
+Assert-RootFixture (-not (Test-Path -LiteralPath $image)) 'The scratch image already exists'
+Assert-RootFixture ($image -match '^[ -!#-~]+$') 'DiskPart requires a plain ASCII scratch path'
+try {
+ @("create vdisk file=`"$image`" maximum=64 type=expandable", "select vdisk file=`"$image`"", 'attach vdisk') |
+  Set-Content -LiteralPath $commands -Encoding ASCII
+ & diskpart.exe /s $commands | Out-Null
+ Assert-RootFixture ($LASTEXITCODE -eq 0) 'Could not create and attach the scratch VHD'
+ $attached = Get-DiskImage -ImagePath $image
+ $disks = @($attached | Get-Disk)
+ Assert-RootFixture ($attached.Attached -and $disks.Count -eq 1) 'Cannot identify the owned scratch disk'
+ $disk = $disks[0]
+ Assert-RootFixture (-not $disk.IsBoot -and -not $disk.IsSystem -and $disk.PartitionStyle -eq 'RAW' -and
+                     [string]$disk.BusType -eq 'File Backed Virtual' -and $disk.Size -le 64MB) 'Scratch disk identity did not match'
+ Initialize-Disk -InputObject $disk -PartitionStyle MBR | Out-Null
+ $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+ Assert-RootFixture ($partition.DriveLetter -match '^[D-Z]$' -and $partition.DiskNumber -eq $disk.Number) 'No isolated drive letter assigned'
+ Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel 'AgEnD-ACL-Fixture' -Confirm:$false | Out-Null
+ $root = "$($partition.DriveLetter):\"
+ $protectedChild = Join-Path $root 'Protected'
+ $inheritingChild = Join-Path $root 'Inheriting'
+ $rootModify = '(A;;0x1301bf;;;AU)'
+ Set-FixtureAcl $root ($rootModify + '(A;OICIIO;0x1301bf;;;AU)')
+ [IO.Directory]::CreateDirectory($protectedChild) | Out-Null
+ Set-FixtureAcl $protectedChild ''
+ [IO.Directory]::CreateDirectory($inheritingChild) | Out-Null
+ $rootBefore = Sddl-RootFixture $root
+ $childBefore = Sddl-RootFixture $protectedChild
+ $safe = Join-Path $protectedChild 'Runtime'
+ try {
+  & $PrivacyScript -Directory $safe -RuntimeProfile
+  & $PrivacyScript -Directory $safe -RuntimeProfile
+ } catch {
+  Write-Host $_.ScriptStackTrace
+  throw
+ }
+ Assert-RootFixture (Test-Path -LiteralPath $safe -PathType Container) 'The verified root-only Modify fixture did not admit the protected path'
+ Assert-RootFixture ((Sddl-RootFixture $protectedChild) -ceq $childBefore) 'The protected child DACL changed'
+ Assert-RootFixture ((Sddl-RootFixture $root) -ceq $rootBefore) 'The admitted root DACL changed'
+ $cases++
+ Write-Host 'Volume fixture protected child admitted for creation and reuse; DACLs unchanged'
+
+ $inherited = (Get-Item -LiteralPath $inheritingChild).GetAccessControl().GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+ Assert-RootFixture (@($inherited | Where-Object {
+  $_.IdentityReference.Value -eq 'S-1-5-11' -and $_.IsInherited -and
+  ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Delete)
+ }).Count -gt 0) 'The child did not inherit Modify'
+ $inheritingBefore = Sddl-RootFixture $inheritingChild
+ Assert-ProfileRefused (Join-Path $inheritingChild 'Runtime') '*ancestor can be replaced*' 'AGEND_RUNTIME_ANCESTOR_ACL 1 65810'
+ Assert-RootFixture ((Sddl-RootFixture $inheritingChild) -ceq $inheritingBefore) 'The inheriting child DACL changed'
+ $cases++
+ Assert-ProfileRefused (Join-Path $root 'MissingFirstChild') '*ancestor can be replaced*'
+ $cases++
+
+ foreach ($right in @('0x40','0x40000','0x80000','GA','GW')) {
+  Set-FixtureAcl $root "(A;;$right;;;AU)"
+  Write-Host "Volume fixture root right $right"
+  $before = Sddl-RootFixture $root
+  Assert-ProfileRefused (Join-Path $protectedChild 'Refused') '*ancestor can be replaced*'
+  Assert-RootFixture ((Sddl-RootFixture $root) -ceq $before) 'A refused root DACL changed'
+  $cases++
+ }
+
+ Set-FixtureAcl $root $rootModify
+ # Users is a synthetic ACL owner in this fixture. Use the system ACL tool with the elevated CI token.
+ & icacls.exe $root /setowner '*S-1-5-32-545' | Out-Null
+ Assert-RootFixture ($LASTEXITCODE -eq 0) 'Could not set the untrusted fixture owner'
+ Assert-ProfileRefused (Join-Path $protectedChild 'RefusedOwner') '*ancestor has an untrusted owner*'
+ $cases++
+ Set-FixtureAcl $root $rootModify
+
+ $aliasTarget = Join-Path $root 'AliasTarget'
+ [IO.Directory]::CreateDirectory($aliasTarget) | Out-Null
+ Set-FixtureAcl $aliasTarget $rootModify
+ $aliasChild = Join-Path $aliasTarget 'Protected'
+ [IO.Directory]::CreateDirectory($aliasChild) | Out-Null
+ Set-FixtureAcl $aliasChild ''
+ $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name })
+ $substLetter = @('Z','Y','X','W','V' | Where-Object { "${_}:\" -notin $used })[0]
+ Assert-RootFixture ($substLetter) 'No free drive letter for the isolated SUBST fixture'
+ & subst.exe "${substLetter}:" $aliasTarget
+ Assert-RootFixture ($LASTEXITCODE -eq 0) 'Could not create the scratch SUBST alias'
+ $aliasCreated = $true
+ Assert-ProfileRefused "${substLetter}:\Protected\RefusedAlias" '*ancestor can be replaced*'
+ $cases++
+ @{volumeRootCases=$cases;result='pass';scope='disposable NTFS VHD'} | ConvertTo-Json -Compress
+} finally {
+ if ($aliasCreated) { & subst.exe "${substLetter}:" /D }
+ if (Test-Path -LiteralPath $image) {
+  $attached = Get-DiskImage -ImagePath $image
+  if ($attached.Attached) { Dismount-DiskImage -ImagePath $image | Out-Null }
+  Remove-Item -LiteralPath $image -Force
+ }
+}

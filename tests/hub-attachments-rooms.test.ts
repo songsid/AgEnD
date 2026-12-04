@@ -73,8 +73,8 @@ it("P1: every chunk is a fresh disclosure — a permitted pull works; after a gr
     rig = await s3bRig({ attachments: true }); const w = await sentWithFile(rig);
     if (change === "revoke") expect((await rig.call(w.o, "DELETE", `/hub/v1/grants/${w.grants[0]}?revision=1`)).status).toBe(200);   // the real catalog path
     if (change === "withdraw") await rig.http.receive(rig.frame("exposure.snapshot", { revision: 2, exposures: [] }, w.link) as never, w.link);
-    if (change === "disable-asker") rig.setEligible("alex", false);
-    if (change === "disable-owner") rig.setEligible("olivia", false);
+    if (change === "disable-asker") rig.setEligible("alex", false); await rig.refreshPerson("alex");
+    if (change === "disable-owner") rig.setEligible("olivia", false); await rig.refreshPerson("olivia");
     if (change === "none") expect(Buffer.from((await w.get()).payload.data, "base64").toString()).toBe("private question file");
     else await expect(w.get(), change).rejects.toThrow();
     await rig.close(); rig = null;
@@ -82,6 +82,7 @@ it("P1: every chunk is a fresh disclosure — a permitted pull works; after a gr
 });
 it("P1: a revocation that lands while the eligibility check is held stops that very chunk", async () => {
   rig = await s3bRig({ attachments: true }); const w = await sentWithFile(rig);
+  rig.forgetEligibility("alex"); rig.forgetEligibility("olivia");   // M-4143: no kept answer, so the check reads the directory
   const real = rig.directory.checkEligibility.bind(rig.directory);
   let release!: () => void; const held = new Promise<void>(r => { release = r; });
   rig.directory.checkEligibility = async (key) => { await held; return real(key); };

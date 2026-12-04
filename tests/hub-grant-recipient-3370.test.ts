@@ -67,7 +67,7 @@ describe("#3370 directory grant recipients", () => {
     }, w.link) as never, w.link);
     expect(answer).toMatchObject({ type: "receipt", payload: { stage: "answered" } });
     expect((await w.r.call(w.browser, "GET", messages)).text).toContain(text);
-    w.r.setEligible("olivia", false);
+    w.r.setEligible("olivia", false); await w.r.refreshPerson("olivia");
     expect((await open(w.browser)).status).toBeGreaterThanOrEqual(400);
     expect(w.r.db.prepare("SELECT count(*) AS n FROM hub_grants").get()).toEqual({ n: 0 });
   });

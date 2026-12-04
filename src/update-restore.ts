@@ -18,6 +18,7 @@
  *   unit by its identity in `replaced/`, a restored one by matching the manifest) and logged; anything the table
  *   doesn't cover is manual-recovery. `snapshot/` and `replaced/` are never modified by a retry.
  */
+import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { createHash } from "node:crypto";
 import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
@@ -42,6 +43,8 @@ export const defaultRestoreIo: RestoreIo = { step: () => {} };
 export interface RestoreDeps {
   /** §4.4, again, after the restore and before `verified`. */
   proveWritersGone(): { ok: true } | { ok: false; reason: string };
+  /** Supplied by the installed updater after its state drain. The built-ins-only recovery kit cannot take this lease. */
+  takeHubRestoreLease?(home: string): { release(): void };
   io?: RestoreIo;
 }
 
@@ -147,6 +150,15 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   const intact = verifySnapshot(source, manifest);
   if (!intact.ok) return { ok: false, manual: true, reason: `the snapshot doesn't verify: ${intact.reason}` };
   const manifestSha256 = createHash("sha256").update(readFileSync(join(source, SNAPSHOT_MANIFEST))).digest("hex");
+  let hubOwner: { release(): void } | undefined;
+  // Current and asided files matter on resume, even when there is no Hub data in the old snapshot.
+  if (hasHubServerState(home) || hasHubServerState(replaced) || manifest.entries.some(e => isHubServerStatePath(e.rel))) {
+    if (!deps.takeHubRestoreLease) {
+      return { ok: false, manual: true, reason: "Hub data needs an owner lease to restore. Stop the Hub and use AgEnD's installed recovery command." };
+    }
+    try { hubOwner = deps.takeHubRestoreLease(home); }
+    catch (error) { return { ok: false, manual: false, reason: (error as Error).message }; }
+  }
 
   try {
     // ── The plan: written once, durable before anything moves ──
@@ -274,5 +286,5 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     if (err instanceof Manual) return { ok: false, manual: true, reason: err.message };
     if (err instanceof Retryable) return { ok: false, manual: false, reason: err.message };
     throw err;                                                       // a crash (or an injected one): the retry replays
-  }
+  } finally { hubOwner?.release(); }
 }

@@ -2927,6 +2927,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const { createHubDirectoryHostNotices } = await import("./hub/settings-directory-host-notices.js");
     if (this.shuttingDown) throw Error("Fleet is stopping");
     return createHubDirectoryHostNotices({ home: this.dataDir,
+      mounted: () => this.hubRuntime?.directorySettings() ?? null,
       readHub: () => (this.rawFleetConfig as { hub?: unknown } | undefined)?.hub, current: () => !this.shuttingDown });
   }
   /** The member's company sign-in controller; separate from host-owned Hub initialization. */

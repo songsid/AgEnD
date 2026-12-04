@@ -7,8 +7,10 @@
  *   fleet never reads this one.
  * - Mutations need the page's own origin (`Origin` = the configured webOrigin) and a CSRF token derived from the
  *   session token, which only a same-origin read of /hub/v1/session can learn.
- * - Every check is fresh: the session row and the server's switch on each call, the directory's eligibility on
- *   `requirePerson`/`requireAdmin` (hub.md §5: no eligibility allow-cache). An ineligible person's sessions end.
+ * - The session row and the server's switch are read on each call. The directory's eligibility on
+ *   `requirePerson`/`requireAdmin` is the person's kept answer (hub.md §5 "Kept eligibility", M-4143): sign-in reads it,
+ *   a 12-hour background refresh and the administrator's check read it again, and an older answer is read on use.
+ *   An ineligible person's sessions end.
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
@@ -211,7 +213,7 @@ export class HubSessions {
 
   /**
    * The request context of hub.md §5 for this request's cookie. `current()` authenticates again (session row, switch);
-   * `requirePerson()` adds a fresh directory check; `requireAdmin()` is the configured administrator's identity, fresh.
+   * `requirePerson()` adds the person's directory eligibility as the Hub keeps it (M-4143: sign-in and the background refresh read it); `requireAdmin()` is the configured administrator's identity, fresh.
    */
   context(req: IncomingMessage): HubRequestContext & { token: string | null } {
     const token = readHubCookie(req.headers.cookie, this.hubId);

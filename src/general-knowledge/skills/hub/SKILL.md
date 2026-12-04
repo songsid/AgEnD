@@ -138,6 +138,10 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   sign-in ends 8 hours after signing in, or after 1 hour with no Hub page open. An open Hub page, even in a
   background tab, counts as using the Hub, so only closing every Hub page starts the idle clock. When it ends, the page
   asks the person to sign in again.
+- **Who may use the Hub** is checked with the directory at sign-in. The Hub keeps that answer and re-checks everyone
+  every 12 hours in the background; it does not ask the directory on each page load. Someone the directory has disabled
+  or removed is signed out at the next re-check, or at once with **Check with directory now** (below). If the directory
+  can't be reached, nobody is signed out. Saving new directory settings re-checks everyone.
 - **People search** (人員搜尋) is the administrator's switch in Administration, off by default. When it is on
   (**Keep a people list for search** / 儲存人員名單以便搜尋), every place that adds people (teams, rooms, who may ask,
   roles, the allowed lists, AI apps) finds them by any part of the name, account or email (an email is matched, never
@@ -148,8 +152,8 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   at most 20,000 people; a larger set fails the refresh and the card says so. It refreshes every night and when the
   allowed groups change; **Refresh now** (立即更新) runs one at once, and the card shows the last refresh and the
   count. Turning it off deletes the list, and search goes back to matching the start of a name or account in the
-  directory. The list is only for finding people: adding someone still checks the directory, so a person who left is
-  refused at that step.
+  directory. The list is only for finding people. Adding someone checks whether they may use the Hub: the Hub's kept
+  directory answer for a person it knows, the directory itself for someone it has never seen.
 - **Paste a list** (貼上名單) sits under the people search wherever several people are added (teams, rooms, who may ask,
   roles, the allowed lists, AI apps, personal agents; not where exactly one person is chosen). Paste names, accounts or
   emails separated by commas, semicolons, 、, tabs or new lines (a mail client's `Name <a@b>` gives its address), up to
@@ -405,11 +409,11 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 
 ## Who may ask
 
-Sharing lets nobody ask yet. The owner allows a person, an AD security group, or a Team when Teams is offered; Hub eligibility and operational group permissions still apply.
+Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is offered; a Hub admin can also allow an AD security group; Hub eligibility and operational group permissions still apply.
 
 - From the Fleet row, **Allow someone to ask…** opens the Hub at the agent's page; or on the Hub: **My agents**
   → the agent → **Who may ask** → **Allow…**.
-- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning) or **An AD security group** (the same group-search control as Let members join). Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
+- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning), **A team** when Teams is offered, and — for a Hub admin only — **An AD security group** (the same group-search control as Let members join). Anyone else picks people or teams; the Hub refuses a group from them. Group grants made earlier keep working, stay listed and can be revoked by their owner. Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
 - An older tab or unsupported directory retains the dialog **Allow someone to ask** *agent*: **Their sign-in name**, by exact login, and **For** 1, 7, 30 or 90 days.
@@ -594,7 +598,8 @@ after an upgrade. Do not offer an assistant when the Hub has no enabled assistan
 - The Hub administrator chooses the people or Teams who may create rooms. Team-based creation follows the current
   roster. Removing that permission prevents new rooms; existing room managers keep their rooms.
 - People expanded from a Team when a room is created stay room members if the Team later changes or is deleted.
-- An AD group adds its currently eligible direct members, including people who have not signed in to the Hub yet;
+- Only a Hub admin is offered **AD groups** when creating a room or adding people (others pick people or Teams; the Hub refuses a group from them).
+  An AD group adds its currently eligible direct members, including people who have not signed in to the Hub yet;
   nested groups are not expanded. Later directory changes do not rewrite the room's member list. A room holds at
   most 100 people, counting the creator and deduplicating all selected people, groups and Teams. An incomplete
   directory read or an over-limit selection creates nothing; choose a smaller group or Team, or try again later.
@@ -772,6 +777,11 @@ are separate UI work; do not claim those screens or a remote-update switch from 
     than it, counted from when they signed in. The time without use applies to everyone at once.
   - An open Hub page counts as using it, so the second limit applies only when no Hub page is open.
   - Saving is recorded in the audit log.
+- **Check a person with the directory** (向組織目錄確認人員, Manage): for someone who left or was disabled in the
+  directory today. Find them by name or account among the people who have used the Hub (including someone already
+  disabled or removed), then **Check with directory now** (立即向組織目錄確認). The answer shows on the card: "*name* can
+  still use the Hub." (「*name* 仍可使用 Hub。」) or "*name* can no longer use the Hub and has been signed out."
+  (「*name* 已不能使用 Hub，已將其登出。」). Administrators only; each check is in the audit log.
 - **Tabs** (M-3162): Administration opens on **Overview** (總覽) where the Hub serves it. The tabs are **Overview**,
   **Manage** (管理項目, everything above on one page), **Teams**, **Groups** and **This Hub** (這個 Hub); a tab whose
   feature is off isn't shown. Overview has **Today** / **7 days**, refreshes every minute, and its line under the

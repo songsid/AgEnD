@@ -81,7 +81,7 @@ it("requires an enabled feature permit and a live directory browser, never local
   const off=new HubMcpAuth(w.core); await expect(off.preview(ctx,pending.request)).rejects.toMatchObject({error:"temporarily_unavailable"});
   const local={...ctx,current:async()=>({kind:"local-host" as const,sessionId:"host",directoryBinding:rig!.admin})};
   await expect(w.auth.approve(local,pending.request,["rooms:read"])).rejects.toMatchObject({error:"access_denied"});
-  rig!.setEligible("member",false); await expect(w.auth.approve(ctx,pending.request,["rooms:read"])).rejects.toThrow();
+  rig!.setEligible("member",false); await rig!.refreshPerson("member"); await expect(w.auth.approve(ctx,pending.request,["rooms:read"])).rejects.toThrow();
   expect(rig!.db.prepare("SELECT * FROM hub_mcp_apps").all()).toHaveLength(0);
 });
 it("rotates refresh tokens, binds them to the client/resource and only narrows consent",async()=>{
@@ -108,10 +108,10 @@ it("disconnect is owner-only and immediately fences an already-created context a
 });
 it("ends disabled or no-longer-allowed app grants on the next call and audits each end once",async()=>{
   const w=await world(), tokens=await w.connected(), identity=await w.auth.authenticate(tokens.access_token);
-  rig!.setEligible("member",false);await expect(w.auth.authenticate(tokens.access_token)).rejects.toThrow();
+  rig!.setEligible("member",false); await rig!.refreshPerson("member");await expect(w.auth.authenticate(tokens.access_token)).rejects.toThrow();
   expect(identity.context.isCurrent!()).toBe(false);
   expect(rig!.audits.filter(a=>a.action==="mcp.ended")).toHaveLength(1);
-  rig!.setEligible("member",true); const second=await w.connected(), secondId=await w.auth.authenticate(second.access_token);
+  rig!.setEligible("member",true); await rig!.refreshPerson("member"); const second=await w.connected(), secondId=await w.auth.authenticate(second.access_token);
   w.disable(); expect(secondId.context.isCurrent!()).toBe(false);
   await expect(w.auth.authenticate(second.access_token)).rejects.toThrow();
   expect(rig!.audits.filter(a=>a.action==="mcp.ended")).toHaveLength(2);
@@ -137,6 +137,7 @@ it("refuses a disconnected grant after a held directory check and never revives 
   const w=await world(), tokens=await w.connected(), identity=await w.auth.authenticate(tokens.access_token), ctx=await w.browser();
   let release!:()=>void, entered!:()=>void;
   const held=new Promise<void>(r=>{release=r;}), start=new Promise<void>(r=>{entered=r;});
+  rig!.forgetEligibility("member"); // M-4143: no kept answer, so the check reads the directory
   const check=rig!.directory.checkEligibility.bind(rig!.directory);
   const spy=vi.spyOn(rig!.directory,"checkEligibility").mockImplementationOnce(async p=>{entered();await held;return check(p);});
   const pending=w.auth.authenticate(tokens.access_token);await start;
@@ -146,6 +147,7 @@ it("refuses a disconnected grant after a held directory check and never revives 
 });
 it("fails closed on an unavailable directory without permanently ending an eligible grant",async()=>{
   const w=await world(), tokens=await w.connected();
+  rig!.forgetEligibility("member"); // M-4143: no kept answer, so the check reads the directory
   const spy=vi.spyOn(rig!.directory,"checkEligibility").mockResolvedValueOnce({eligible:false,reason:"unavailable"});
   await expect(w.auth.authenticate(tokens.access_token)).rejects.toThrow();spy.mockRestore();
   expect(rig!.audits.filter(a=>a.action==="mcp.ended")).toHaveLength(0);

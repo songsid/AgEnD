@@ -73,7 +73,7 @@ it('allows archived/all-history member reads, without lending another Fleet or i
  expect((await r!.call(w.admin,'PATCH',`/hub/v1/rooms/${w.room}`,{archived:true})).status).toBe(200);
  expect((await w.history()).messages.some((m:any)=>m.text==='earlier all-history')).toBe(true);
  const foreign=r!.link(randomUUID(),r!.admin,1,[...w.link.features]);expect(await w.history({},foreign)).toMatchObject({ok:false,code:'denied'});
- r!.setEligible('admin',false);expect(await w.history()).toMatchObject({ok:false,code:'denied'});
+ r!.setEligible('admin',false); await r!.refreshPerson("admin");expect(await w.history()).toMatchObject({ok:false,code:'denied'});
 });
 it('refuses history without negotiation and strict schemas reject caller-selected authority',async()=>{
  const w=await world();await w.join();(w.link.features as Set<string>).delete('room-history-v1');
@@ -85,6 +85,7 @@ it('refuses history without negotiation and strict schemas reject caller-selecte
 
 it('discards a held history read when the exposure is withdrawn before eligibility returns',async()=>{
  const w=await world();await w.join();await w.post('must not leak after pause');
+ r!.forgetEligibility('admin'); // M-4143: no kept answer, so the check reads the directory
  const check=r!.directory.checkEligibility.bind(r!.directory);let finish!:()=>void;
  r!.directory.checkEligibility=async key=>{await new Promise<void>(resolve=>{finish=resolve;});return check(key);};
  const read=w.history();await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));

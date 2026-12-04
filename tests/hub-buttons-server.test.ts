@@ -267,13 +267,13 @@ describe("Hub buttons use ordinary durable question delivery", () => {
   it("a leaver or unavailable directory holds automatic results until current eligibility returns", async () => {
     vi.useFakeTimers({ now: 1_000_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
     const w = await world(), b = wire({ multi: true }); await w.answer(b);
-    r!.setEligible("asker", false);
+    r!.setEligible("asker", false); await r!.refreshPerson("asker");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(w.questions()).toEqual([]);
     expect(r!.db.prepare("SELECT result_state FROM hub_answer_buttons WHERE id=?").get(b.id)).toEqual({ result_state: "held" });
     await vi.advanceTimersByTimeAsync(30_000);
     expect(w.questions()).toEqual([]);
-    r!.setEligible("asker", true);
+    r!.setEligible("asker", true); await r!.refreshPerson("asker");
     await vi.advanceTimersByTimeAsync(30_000);
     expect(w.questions()).toHaveLength(1);
   });
@@ -297,6 +297,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     let release!: () => void, entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const seen = new Promise<void>(resolve => { entered = resolve; });
+    r!.forgetEligibility("owner");                     // M-4143: no kept answer, so the check reads the directory
     const real = r!.directory.checkEligibility.bind(r!.directory);
     const spy = vi.spyOn(r!.directory, "checkEligibility").mockImplementation(async key => {
       if (key.objectId === w.owner.objectId) { entered(); await gate; }
@@ -316,6 +317,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     let release!: () => void, entered!: () => void, blocked = false;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const seen = new Promise<void>(resolve => { entered = resolve; });
+    r!.forgetEligibility("owner");                     // M-4143: no kept answer, so the check reads the directory
     const real = r!.directory.checkEligibility.bind(r!.directory);
     const spy = vi.spyOn(r!.directory, "checkEligibility").mockImplementation(async key => {
       if (key.objectId === w.owner.objectId && !blocked) { blocked = true; entered(); await gate; }
@@ -363,6 +365,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     const b = wire({ multi: true }); await w.answer(b, { messageId: next.json.receipt.messageId });
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
+    r!.forgetEligibility("asker");                     // M-4143: no kept answer, so the check reads the directory
     const real = r!.directory.checkEligibility.bind(r!.directory);
     let held = false;
     const spy = vi.spyOn(r!.directory, "checkEligibility").mockImplementation(async key => {
@@ -386,6 +389,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     const w = await world(), b = wire({ multi: true }); await w.answer(b);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
+    r!.forgetEligibility("asker");                     // M-4143: no kept answer, so the check reads the directory
     const real = r!.directory.checkEligibility.bind(r!.directory);
     const spy = vi.spyOn(r!.directory, "checkEligibility").mockImplementation(async key => {
       if (key.objectId === w.asker.objectId) await gate;
