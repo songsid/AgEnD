@@ -28,6 +28,7 @@ var fleetServiceOwner = require("./fleet-service-owner.cjs");
 var ensurePrivateHome = require("./private-home.cjs").ensurePrivateHome;
 var allowScripts = require("./npm-allow-scripts.cjs");
 var npmGlobal = require("./npm-global-prefix.cjs");   // M-3806
+var ensureStableAgendPath = require("./stable-agend-path.cjs").ensureStableAgendPath;
 
 function defaultDeps() {
   return {
@@ -831,6 +832,8 @@ function main(argv, injected) {
         deps.run("ln", ["-sf", pair[1], "/usr/local/bin/" + pair[0]], {});
       });
     }
+    var shortcut = ensureStableAgendPath(deps.env.HOME || os.homedir(), path.join(root, "@songsid", "agend"), deps.uid, process.platform);
+    if (shortcut === "obstructed") log("  ⚠ Could not set up ~/.local/bin/agend. Check for an existing entry or a directory that other users can write.");
     setStage(home, claimed, "installed", { version: version }, deps);
 
     // A fresh install (no fleet set up, not an upgrade): the next step is the setup wizard.

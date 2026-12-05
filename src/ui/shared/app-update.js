@@ -129,9 +129,9 @@ export async function refreshUpdate() {
 }
 
 /** POST /ui/update/check: look now. The answer replaces what was known. */
-export async function checkUpdateNow() {
+export async function checkUpdateNow(loginPath = false) {
   let r;
-  try { r = await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch { return { ok: false, status: 0 }; }
+  try { r = await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: loginPath ? JSON.stringify({ loginPath: true }) : "{}" }); } catch { return { ok: false, status: 0 }; }
   let body = null;
   try { body = await r.json(); } catch { body = null; }
   if (r.ok && body && typeof body.current === "string") updateStore.set({ info: body });

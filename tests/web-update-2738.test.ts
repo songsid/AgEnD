@@ -346,9 +346,16 @@ describe("M-2738: /ui/update on the dashboard", () => {
       expect(r.body.offer).toMatchObject({ version: "2.3.5-beta.3", installable: true });
       expect(r.body.checkStartedAt).toEqual(expect.any(Number));
       expect(r.body.checkStartedAt).toBeLessThanOrEqual(r.body.now);
+      expect(preflight.calls.at(-1)).not.toHaveProperty("checkLoginPath");
       expect(notify).not.toHaveBeenCalled();
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).status).toBe(429);
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).body).toEqual({ error: "checked_recently" });
+      f.fm.updateCheckNow.lastAt = 0;
+      const requested = await raw(f.port, "POST", "/ui/update/check", admin.write(), '{"loginPath":true}');
+      expect(requested.status).toBe(200);
+      const permission = (preflight.calls.at(-1) as { checkLoginPath: () => boolean }).checkLoginPath;
+      expect(permission()).toBe(true);
+      expect(permission()).toBe(false);
       f.fm.lookUpUpdateTarget = vi.fn(async () => { throw new Error("offline"); });
       f.fm.updateCheckNow.lastAt = 0;
       expect((await raw(f.port, "POST", "/ui/update/check", admin.write(), "{}")).body).toMatchObject({ check_failed: true, offer: null });

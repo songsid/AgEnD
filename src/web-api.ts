@@ -1000,7 +1000,7 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
     const stillAllowed = (): boolean => { const v = who(); return !("status" in v) && v.admin && v.person === now.person; };
     if (path === "/ui/update/check") {
       const checkStartedAt = Date.now();
-      const r = await host.checkUpdateNow();
+      const r = await host.checkUpdateNow(body?.loginPath === true ? stillAllowed : undefined);
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       json(res, 200, { ...view(true), checkStartedAt });
       return;

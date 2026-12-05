@@ -15,6 +15,7 @@ import { homedir, userInfo } from "node:os";
 import { notifySocketProblem } from "./notify-socket.js";
 import type { ServiceInfo } from "./service-installer.js";
 import { t } from "./locale.js";
+import type { LoginPathAdvice } from "./agend-login-path.js";
 import { checkStartFailure, fleetLogTail, type StartFailure } from "./start-failure.js";
 import { readRestoreRecord, type RestoreRecord } from "./mac-auto-restore.js";
 import { startFailureLines } from "./start-failure-notice.js";
@@ -43,6 +44,7 @@ export interface DoctorReport {
 }
 
 interface DoctorDeps {
+  loginPath?: LoginPathAdvice | null;
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   run: (file: string, args: string[]) => SpawnSyncReturns<string>;
@@ -143,6 +145,12 @@ export async function collectDoctorReport(
   const add = (section: DoctorCheck["section"], status: DoctorCheckStatus, label: string, detail: string) => {
     checks.push({ section, status, label, detail });
   };
+  if (deps.loginPath) {
+    const { kind, nvmDefault, installNode } = deps.loginPath;
+    const detail = t(kind === "missing" ? "doctor.path_missing" : "doctor.path_different");
+    add("Prerequisites", "warn", t("doctor.path_label"),
+      nvmDefault && installNode ? detail + " " + t("doctor.path_nvm", nvmDefault, installNode) : detail);
+  }
   const configPath = join(dataDir, "fleet.yaml");
   let raw: ReturnType<typeof loadRawFleetConfig> = {};
   try {

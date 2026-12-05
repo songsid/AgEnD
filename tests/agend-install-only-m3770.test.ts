@@ -24,7 +24,7 @@ const BINS = { agend: "launcher/agend", "agend-agent": "launcher/agend-agent", "
 function pkg(dir: string, version: string) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@songsid/agend", version, bin: BINS }));
-  for (const b of Object.values(BINS)) { mkdirSync(join(dir, b, ".."), { recursive: true }); writeFileSync(join(dir, b), `${version}\n`); }
+  for (const b of Object.values(BINS)) { mkdirSync(join(dir, b, ".."), { recursive: true }); writeFileSync(join(dir, b), `${version}\n`, { mode: 0o700 }); }
 }
 
 function rig(o: { token?: string | null; lockToken?: string; holderLive?: boolean; installs?: string; noLock?: boolean } = {}) {
@@ -84,6 +84,7 @@ describe("M-3770 2.5 D1: agend-install --install-only", () => {
     expect(r.version()).toBe(NEW);
     expect(r.calls).toEqual([`npm install -g @songsid/agend@${NEW} --allow-scripts=@songsid/agend`, `token=${TOKEN}`, `${join(r.prefix, "bin", "agend")} --version`]);
     expect(r.snapshot()).toEqual(r.before);
+    expect(existsSync(join(r.deps.env.HOME, ".local"))).toBe(false);
     expect(r.calls.some(c => /^(systemctl|launchctl)\b/.test(c) || / (install|restart|start)( |$)/.test(c.replace(/^npm install/, "")))).toBe(false);
     expect(r.log.at(-1)).toBe(`  ✓ AgEnD v${NEW} is installed (${join(r.prefix, "bin", "agend")}); the update starts it`);
   });
