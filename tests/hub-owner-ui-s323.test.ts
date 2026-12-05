@@ -258,7 +258,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     const owner = reads();
     const first = owner.ownerView;
     let calls = 0;
-    owner.ownerView = vi.fn((cursor?: string) => ++calls === 1 ? new Promise(r => { release = r; }) : first(cursor)) as any;
+    owner.ownerView = vi.fn((cursor?: string) => ++calls === 1 ? new Promise(r => { release = r; }) : (first as any)(cursor)) as any;
     const { pg } = await rig({ ...owner, subscribe: (fn: (p: any) => void) => { listeners.add(fn); return () => listeners.delete(fn); } });
     const tick = async (p: any) => { for (const fn of [...listeners]) fn(structuredClone(p)); await settle(20); };
     await tick({ ...PAIRED, link: "offline" });
