@@ -133,11 +133,32 @@ it("deleting an answered question erases the answer and its buttons", async () =
   expect(clicked.status).toBe(200);
   const selection = clicked.json.receipt.messageId;
   const refs = rig.db.prepare("SELECT question_ref,answer_ref FROM hub_messages WHERE id=?").get(id) as { question_ref: string; answer_ref: string };
-  expect((await rig.call(w.a, "DELETE", `${messages}/${id}`)).status).toBe(200);
+  const removed = await rig.call(w.a, "DELETE", `${messages}/${id}`);
+  expect(removed.status).toBe(200);
+  expect(removed.json).toMatchObject({ clearedAnswer: true, related: selection });
   const history = await rig.call(w.a, "GET", messages);
   expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", text: "" }));
   expect(history.json.messages).toContainEqual(expect.objectContaining({ id: selection, removed: "with-question", text: "" }));
   expect(JSON.stringify(history.json)).not.toMatch(/Question to erase|Answer to erase|Erase this choice/);
   for (const ref of Object.values(refs)) expect(rig.auditStore?.content.get(ref)).toBeUndefined();
   expect(rig.db.prepare("SELECT 1 FROM hub_answer_buttons WHERE id=?").get(buttons.id)).toBeUndefined();
+});
+
+
+it("keeps an answer that arrived after the asker deleted a running question", async () => {
+  const w = await world(true);
+  const id = await w.ask("Already started");
+  const rig = r!;
+  const permit = await rig.http.receive(rig.frame("authorize.request", {
+    messageId: id, operationId: randomUUID(), exposureRevision: 1, phase: "begin",
+  }, w.link) as never, w.link);
+  expect(permit).toMatchObject({ payload: { ok: true } });
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const removed = await rig.call(w.a, "DELETE", `${messages}/${id}`);
+  expect(removed.status).toBe(200);
+  expect(removed.json.clearedAnswer).toBe(false);
+  await w.answer(id, "Late but expected answer");
+  const history = await rig.call(w.a, "GET", messages);
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "Late but expected answer", replyTo: id }));
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", text: "" }));
 });

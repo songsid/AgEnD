@@ -470,14 +470,16 @@ export class HubRoomsService {
     };
   }
 
-  async deleteOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true; related?: string }> {
+  async deleteOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true; related?: string; clearedAnswer: boolean }> {
     if (ctx.application) throw new HubProtocolError("denied");
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const related = this.core.atomic((db, tx) => {
+    return this.core.atomic((db, tx) => {
       const msg = readMessage(db, messageId);
       if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
-      if (msg.deleted_at != null) return;
       const content = this.core.deps.content;
+      if (msg.deleted_at != null) {
+        return { ok: true, clearedAnswer: msg.answer_ref !== null && content.get(msg.answer_ref)?.answer === undefined };
+      }
       if (!content.removeMessage) throw new HubProtocolError("unavailable");
       const now = this.core.now();
       db.prepare("UPDATE hub_messages SET deleted_at=? WHERE id=?").run(now, messageId);
@@ -505,9 +507,8 @@ export class HubRoomsService {
       this.core.deps.attachments?.removeMessage(db, roomId, messageId);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
         action: "question.deleted", result: "completed", reasonCode: "author", roomId, messageId });
-      return related;
+      return { ok: true, clearedAnswer: msg.answer_ref !== null, ...(related ? { related } : {}) };
     }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
-    return { ok: true, ...(related ? { related } : {}) };
   }
 
   /** The room's entries after `after`, for its asker only — both people and the grant re-checked; paced per session. */

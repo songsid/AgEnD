@@ -616,7 +616,10 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const original = st.messages.find(message => message.id === messageId);
         if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], removed: "author" });
         if (st.detail?.room?.kind === "direct") {
-          const suppressed = [`${messageId}:answer`];
+          const suppressed = [];
+          const answer = st.messages.find(row => row.id === `${messageId}:answer`);
+          // A running agent can reply before the delete response reaches this tab.
+          if (result.clearedAnswer || answer?.stage === "queued" || answer?.stage === "working") suppressed.push(`${messageId}:answer`);
           if (result.related) suppressed.push(result.related, `${result.related}:answer`);
           for (const id of suppressed) {
             const message = st.messages.find(row => row.id === id);
