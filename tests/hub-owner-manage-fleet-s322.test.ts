@@ -183,7 +183,7 @@ describe("the held change", () => {
       item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 }),
       item("extend", { grantId: G, revision: 1, days: 3 }), item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })));
     expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group CN=Ops\\, East,OU=G,DC=corp in corp (direct members only) to ask "Atlas" for 30 days`,
-      `Extend grant ${G.slice(0, 8)} to 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "Changes are made as this Fleet's Hub owner"]);
+      `Extend grant ${G.slice(0, 8)} to 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
     expect(out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
   });
 
@@ -310,7 +310,7 @@ describe("the Settings routes", () => {
     expect([isSettingsMutation("POST", CHANGES), isSettingsMutation("GET", "/api/hub/member/agents"), isSettingsMutation("DELETE", `/api/hub/member/agents/${E}/grants/${G}`)]).toEqual([true, false, false]);
     const { api: a } = api(), body = batch(item("grant", grantInput));
     const e = prepareSettingsEffect("POST", CHANGES, body, { config: { instances: {} } as never, classic: {}, hubOwnerChanges: raw => a.preview(raw) });
-    expect(e.diff).toMatchObject({ summary: [`Allow ada to ask "Atlas" for 7 days`, "Changes are made as this Fleet's Hub owner"], affectedConnections: [] });
+    expect(e.diff).toMatchObject({ summary: [`Allow ada to ask "Atlas" for 7 days`, "These changes are made as this Fleet's Hub owner."], affectedConnections: [] });
     const e2 = prepareSettingsEffect("POST", CHANGES, batch(item("grant", grantInput)), { config: { instances: {} } as never, classic: {}, hubOwnerChanges: raw => a.preview(raw) });
     expect(e2.diff!.fingerprint).not.toBe(e.diff!.fingerprint);
     expect(() => prepareSettingsEffect("POST", CHANGES, body, { config: { instances: {} } as never, classic: {} })).toThrow(expect.objectContaining({ status: 404 }));

@@ -160,11 +160,11 @@ export function createHubMemberOwnerApi(deps: {
             summaryMessage("hub.owner.summary.extend", r.input.grantId.slice(0, 8), r.input.days));
           case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));
           case "room-discovery": return summaryLine(`Let rooms find "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.findable", name(r.input.exposureId)));
-          case "previous-use": return summaryLine(`Use the previous list for "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.previous", name(r.input.exposureId)));
+          case "previous-use": return summaryLine(`Restore the previous allowed list for "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.previous", name(r.input.exposureId)));
           default: throw new HubOwnerRefusal("invalid", false);
         }
       });
-      return settingsSummary([...lines, summaryLine("Changes are made as this Fleet's Hub owner", summaryMessage("hub.owner.summary.madeAs"))]);
+      return settingsSummary([...lines, summaryLine("These changes are made as this Fleet's Hub owner.", summaryMessage("hub.owner.summary.madeAs"))]);
     },
     async apply(raw, current = () => true) {
       const items: HubOwnerItemOutcome[] = [];
