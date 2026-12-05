@@ -43,7 +43,7 @@ try{
 
  const pw=createRequire(REPO+'/package.json')('playwright-core');
  browser=await pw.chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{}),args:['--no-sandbox','--no-proxy-server','--host-resolver-rules=MAP hub.example.test 127.0.0.1']});receipt.browser=browser.version();
- const combos=[{device:'desk',lang:'en',theme:'light'},{device:'desk',lang:'zh-TW',theme:'light'},{device:'phone',lang:'en',theme:'dark'},{device:'phone',lang:'zh-TW',theme:'dark'}].filter(c=>!process.env.LANGS||process.env.LANGS.split(',').includes(c.lang));
+ const combos=[{device:'desk',lang:'en',theme:'light'},{device:'desk',lang:'zh-TW',theme:'light'},{device:'phone',lang:'en',theme:'dark'},{device:'phone',lang:'zh-TW',theme:'dark'}].filter(c=>(!process.env.LANGS||process.env.LANGS.split(',').includes(c.lang))&&(!process.env.DEVICES||process.env.DEVICES.split(',').includes(c.device)));
  const seed:any={};
  for(const c of combos){
   {
@@ -85,6 +85,7 @@ try{
     check(tag+': collapsed by default',!(await s2.locator('details.hub-codes-ended').evaluate((d:any)=>d.open)));
     const gap=await page.evaluate(()=>{const b=document.querySelector('.hub-join-card li[data-step="2"] [data-enrolment-codes] > .n-actions button');const r=document.querySelector('.hub-join-card li[data-step="2"] .hub-code-rows');return b&&r?r.getBoundingClientRect().top-b.getBoundingClientRect().bottom:-1;});receipt.notes.push({tag,gapBelowCreate:gap});check(tag+': the list clears Create join code (>=8px)',gap>=8);
     await s2.scrollIntoViewIfNeeded();await shot('collapsed',s2);
+    const tapH=await s2.locator('details.hub-codes-ended > summary').evaluate((e:any)=>e.getBoundingClientRect().height);receipt.notes.push({tag,summaryHeight:tapH});if(phone)check(tag+': Ended codes heading is a 44px touch target',tapH>=44);
     await s2.locator('details.hub-codes-ended > summary').click();await page.waitForTimeout(500);
     const ended=await s2.locator('details.hub-codes-ended section').evaluateAll((rs:any[])=>rs.map(r=>({state:r.dataset.codeState,text:r.innerText.replace(/\s+/g,' ').trim(),code:!!r.querySelector('code'),buttons:r.querySelectorAll('button').length})));
     receipt.notes.push({tag,ended});
