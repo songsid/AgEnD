@@ -1485,9 +1485,10 @@ program
   .option("--stable", "Install from the stable channel, even from a beta install (may go back a version)")
   .option("--force", "Force reinstall and restart even when already up to date")
   .option("-y, --yes", "Confirm when run from a fleet agent session (this affects every instance)")
-  .option("--resolve", "Show an interrupted or stuck update and what to do next")
-  .option("--clear <attempt-or-path>", "With --resolve: clear a manual-recovery attempt (its id) or an unreadable journal (its path), once put right")
-  .option("--recover", "Recover an interrupted update whose updater is gone")
+  // Hidden until the transaction is switched on (S-261): with AGEND_UPDATE_TX off no attempt is ever opened for them to act on.
+  .addOption(new Option("--resolve", "Show an interrupted or stuck update and what to do next").hideHelp())
+  .addOption(new Option("--clear <attempt-or-path>", "With --resolve: clear a manual-recovery attempt (its id) or an unreadable journal (its path), once put right").hideHelp())
+  .addOption(new Option("--recover", "Recover an interrupted update whose updater is gone").hideHelp())
   .action(async (opts: { version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean }) => {
     // M-3770 part 6: --resolve / --recover act on the update journal only; nothing is installed.
     if (opts.resolve || opts.recover || opts.clear !== undefined) {
