@@ -34,9 +34,16 @@ export class HubPersonalOwnerHost {
     const selected=db.prepare("SELECT kind,subject FROM hub_personal_creators ORDER BY kind,subject").all() as {kind:"person"|"team";subject:string}[];
     return {enabled:row.enabled===1,people:selected.filter(r=>r.kind==="person").map(r=>r.subject),teams:selected.filter(r=>r.kind==="team").map(r=>r.subject)};
   }
+  /** S-300: the creator rule with the sources it matched; allowedCreator is its yes/no (no drift for the per-person view). */
+  creatorSources(db:DB,owner:string,policy=this.policy(db)):{enabled:boolean;sources:({kind:"administrator"}|{kind:"person"}|{kind:"team";teamId:string})[]} {
+    const sources:({kind:"administrator"}|{kind:"person"}|{kind:"team";teamId:string})[]=[];
+    if(owner===personKeyString(this.core.deps.config.administrator))sources.push({kind:"administrator"});
+    if(policy.people.includes(owner))sources.push({kind:"person"});
+    for(const id of policy.teams)if(this.core.deps.roomTeams?.isMember(db,id,owner)?.member===true)sources.push({kind:"team",teamId:id});
+    return {enabled:policy.enabled,sources};
+  }
   private allowedCreator(db:DB,owner:string,policy=this.policy(db)):boolean {
-    return owner===personKeyString(this.core.deps.config.administrator)||policy.people.includes(owner)
-      ||policy.teams.some(id=>this.core.deps.roomTeams?.isMember(db,id,owner)?.member===true);
+    return this.creatorSources(db,owner,policy).sources.length>0;
   }
   private async prepareCreator(ctx:HubRequestContext,owner:string) {
     const needsAdmin=this.core.atomic(db=>{

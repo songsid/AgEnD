@@ -14,10 +14,18 @@ const personId = z.string().max(128).regex(/^[a-z][a-z0-9_-]{0,63}\/[a-f0-9-]{36
 const namedCreators = z.strictObject({ people: z.array(personId).max(200), teams: z.array(z.string().uuid()).max(100) });
 const policy = z.union([namedCreators, z.strictObject({ everyone: z.boolean() })]);
 const everyoneEnabled = (db: DB) => !!db.prepare("SELECT 1 FROM hub_room_creation_everyone WHERE enabled=1").get();
+/** S-300: the named-creator rule, with the sources it matched (the first administrator, the person's own row, their teams).
+ * canCreateRoom is this rule's yes/no, so an administrator's per-person view cannot drift from the decision. */
+export function roomCreatorSources(core: HubCore, db: DB, person: string): ({ kind: "administrator" } | { kind: "person" } | { kind: "team"; teamId: string })[] {
+  const out: ({ kind: "administrator" } | { kind: "person" } | { kind: "team"; teamId: string })[] = [];
+  if (person === personKeyString(core.deps.config.administrator)) out.push({ kind: "administrator" });
+  if (db.prepare("SELECT 1 FROM hub_room_creators WHERE kind='person' AND subject=?").get(person)) out.push({ kind: "person" });
+  for (const row of db.prepare("SELECT subject FROM hub_room_creators WHERE kind='team' ORDER BY subject").all() as { subject: string }[])
+    if (core.deps.roomTeams?.isMember(db, row.subject, person)?.member === true) out.push({ kind: "team", teamId: row.subject });
+  return out;
+}
 export function canCreateRoom(core: HubCore, db: DB, person: string): boolean {
-  return person === personKeyString(core.deps.config.administrator) || !!db.prepare("SELECT 1 FROM hub_room_creators WHERE kind='person' AND subject=?").get(person)
-    || (db.prepare("SELECT subject FROM hub_room_creators WHERE kind='team'").all() as { subject: string }[])
-      .some(row => core.deps.roomTeams?.isMember(db, row.subject, person)?.member === true);
+  return roomCreatorSources(core, db, person).length > 0;
 }
 /** The switch opens a second path for signed-in people with a current chat-use permit. */
 export async function everyoneRoomCreation(core: HubCore, ctx: HubRequestContext, person: string,
