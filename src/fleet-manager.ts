@@ -433,8 +433,8 @@ import { GUEST_COMMAND_RUNS, GUEST_PREF_WRITES, GUEST_SEARCHES, bindGuestRequest
 import { GUEST_ROOM_TICK_MS, GuestRoomMembership, guestGroupRooms, type GuestRoomReadMode } from "./web-guest-rooms.js";
 import { Delegations, TrafficLog, trafficItem, type Delegation, type TrafficItem } from "./fleet-traffic.js";
 import { QuiescenceBarrier, stripHumanReceipt, UPDATE_HANDBACK_COPY_KIND, UPDATE_HANDBACK_SOURCE, handbackDue, turnSource,
-  type BarrierAgent, type BarrierSnapshot, type HandbackPorts, type QuiescenceGate } from "./update-quiescence.js";
-import { serveControl, type ControlResult } from "./update-control.js";
+  type BarrierAgent, type BarrierSnapshot, type HandbackPorts, type QuiescenceGate, UPDATE_TRIAL_REFUSAL, UPDATE_TRIAL_RETRY_SECONDS } from "./update-quiescence.js";
+import { serveControl, type ControlResult, type TrialProof } from "./update-control.js";
 import { serviceLockSenderLive } from "./service-lock.js";
 import { processFleetLockRecord } from "./fleet-lock.js";
 import { createRequire as createRequireForUpdate } from "node:module";
@@ -1888,6 +1888,78 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.updateHandbackTimer = setTimeout(again, 10_000); this.updateHandbackTimer.unref?.();
   }
 
+  // ── M-3770 wiring part 3 (design update-wiring-m3770.md §5, §10.3–§10.6): trial mode and its proof ────────────────
+  /** Set at the start when this fleet is the open attempt's `trial` generation: no agents, the hold armed, its proof answered. */
+  private updateTrial: { attemptId: string; nonce: string; detail: string } | null = null;
+
+  /**
+   * Trial mode is chosen by the journal, not a flag: this start's handoff nonce names the open attempt's planned `trial`
+   * generation (not voided), and the attempt is in trial or proving. Anything else starts as it would have: the takeover
+   * already refused a revoked nonce, and an `old` generation is the hand-back's.
+   */
+  private detectUpdateTrial(nonce = process.env.AGEND_UPDATE_HANDOFF ?? ""): { attemptId: string; nonce: string; detail: string } | null {
+    if (!/^[0-9a-f]{32}$/.test(nonce)) return null;
+    let read: ReturnType<typeof readUpdateJournal>;
+    try { read = readUpdateJournal(this.dataDir); } catch { return null; }
+    if (read.state !== "open" || (read.attempt.stage !== "trial" && read.attempt.stage !== "proving")) return null;
+    const gens = (read.attempt.fleets as { gen: string; nonce: string; dead?: boolean }[] | undefined) ?? [];
+    if (!gens.some(g => g.gen === "trial" && g.nonce === nonce && !g.dead)) return null;
+    return { attemptId: read.attempt.id, nonce, detail: "Updating: checking the new version" };
+  }
+
+  /** A trial whose hold couldn't be armed (its attempt closed first): it takes no inbound at all (Fable part 3 (b)). */
+  private updateTrialUnheld(): boolean {
+    return !!this.updateTrial && (this.updateBarrier?.attemptId !== this.updateTrial.attemptId || !this.updateBarrier.barrier.armed());
+  }
+
+  /** The trial's refusal of a durable admission, as HTTP: 503 with Retry-After — the caller retries; nothing is lost. */
+  static answerUpdateTrialRefusal(err: unknown, res: import("node:http").ServerResponse): boolean {
+    if ((err as { code?: unknown } | null)?.code !== UPDATE_TRIAL_REFUSAL || res.headersSent) return false;
+    res.writeHead(503, { "Retry-After": String(UPDATE_TRIAL_RETRY_SECONDS) });
+    res.end(JSON.stringify({ error: "updating", detail: (err as Error).message }));
+    return true;
+  }
+
+  /** What holds this start's agents back: a tmux server AgEnD can't prove its own, or an update's trial. */
+  private startHold(): { detail: string } | null { return this.tmuxHold ?? this.updateTrial; }
+
+  /** The trial holds from its start, before the web chat, the adapters or the pump open any ingress (§10.4). */
+  private armUpdateTrial(): void {
+    if (!this.updateTrial) return;
+    const read = readUpdateJournal(this.dataDir);
+    if (read.state !== "open" || read.attempt.id !== this.updateTrial.attemptId) {
+      // Still a trial (no agents, nothing in tmux) but without its hold: its proof fails, and the updater stops it.
+      this.logger.error({ attemptId: this.updateTrial.attemptId }, "Update trial: the attempt is no longer open; this fleet stays held and isn't proven");
+      return;
+    }
+    const barrier = new QuiescenceBarrier(this.dataDir);
+    barrier.armTrial(read.attempt);
+    this.setUpdateBarrier({ attemptId: read.attempt.id, barrier });
+    this.logger.info({ attemptId: read.attempt.id }, "Update trial: this fleet starts no agents and holds its ingress until the update commits or rolls back");
+  }
+
+  /**
+   * `trial.prove` (§5, §10.6): the outbox, the scheduler, the web listener and the fleet's own startup, from this
+   * generation — the attempt's trial nonce and its acknowledged pid. Adapters are informational: a chat outage never
+   * rolls back a healthy version.
+   */
+  private proveUpdateTrial(attempt: UpdateAttemptRecord, self: { nonce: string; pid: number }): ControlResult {
+    const gen = ((attempt.fleets as { gen: string; nonce: string; pid?: number; dead?: boolean }[] | undefined) ?? [])
+      .find(g => g.gen === "trial" && g.nonce === self.nonce && !g.dead);
+    if (!gen || this.updateTrial?.attemptId !== attempt.id || this.updateTrial.nonce !== self.nonce) return { status: "refused", why: "this fleet isn't the attempt's trial" };
+    if (gen.pid !== self.pid) return { status: "refused", why: `the trial was acknowledged as pid ${gen.pid ?? "none"}, not ${self.pid}` };
+    const problems: string[] = [];
+    if (!this.deliveryOutbox) problems.push("the delivery outbox isn't open");
+    if (daemonTopicMode(this.fleetConfig) && !this.scheduler) problems.push("the scheduler isn't running");
+    if (!this.healthServerListening) problems.push("the web listener isn't listening");
+    if (!this.startupComplete) problems.push("startup has not completed");
+    if (this.updateBarrier?.attemptId !== attempt.id || !this.updateBarrier.barrier.armed()) problems.push("the trial's hold isn't up");
+    const health = this.getFleetHealth();
+    const proof: TrialProof = { nonce: self.nonce, pid: self.pid, healthy: problems.length === 0, problems,
+      adapters: { total: health.adapters.total, connected: health.adapters.connected } };
+    return { status: "ok", value: proof };
+  }
+
   // ── M-3770 wiring part 2 (design update-wiring-m3770.md §4, §10.2): the control mailbox and the barrier ──────────
   private updateControlTimer: NodeJS.Timeout | null = null;
   private updateBarrier: { attemptId: string; barrier: QuiescenceBarrier } | null = null;
@@ -1900,10 +1972,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.updateControlTimer.unref?.();
   }
 
-  /** This fleet as a generation: its fleet.lock nonce and pid (null: it holds no lock). */
+  /** This fleet as a generation: its fleet.lock nonce and pid (null: it holds no lock, or the record is not a fleet's). */
   private updateControlSelf(): { nonce: string; pid: number } | null {
     const rec = processFleetLockRecord();
-    return rec ? { nonce: rec.nonce, pid: process.pid } : null;
+    // Only a fleet-role record names a generation; an update fence never goes through setProcessFleetLock (Fable, #4554).
+    return rec && (rec.role ?? "fleet") === "fleet" ? { nonce: rec.nonce, pid: process.pid } : null;
   }
 
   /** Rule 2: the request's sender is the update's live service-lock holder (its updater or recorded runner). */
@@ -1923,6 +1996,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private updateControlTick(): void {
     if (this.shuttingDown) return;
+    // Idle (Fable #4554 nit): no `current` pointer, no update — nothing to parse, and no barrier can stay up.
+    if (!existsSync(join(this.dataDir, ".update-journal", "current"))) {
+      if (this.updateBarrier) this.setUpdateBarrier(null);
+      return;
+    }
     let read: ReturnType<typeof readUpdateJournal>;
     try { read = readUpdateJournal(this.dataDir); } catch { return; }
     if (read.state !== "open") {
@@ -1940,14 +2018,26 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         handlers: {
           "status": (_req, attempt) => ({ status: "ok", value: { pid: self.pid, nonce: self.nonce, stage: attempt.stage } }),
           "barrier.arm": (_req, attempt) => this.armUpdateBarrier(attempt),
+          "trial.prove": (_req, attempt) => this.proveUpdateTrial(attempt, self),
         },
       });
     } catch (err) {
       this.logger.warn({ err, attemptId: read.attempt.id }, "Update control mailbox pass failed; the next pass retries");
     }
     // An old fleet an abandon never stopped (the barrier said busy, or an early failure) takes its held work back here;
-    // a restarted one does it at its start (startUpdateHandback). Walked at most every 10 s.
-    if (handbackDue(read.attempt, self) && performance.now() - this.updateHandbackWalkedAt >= 10_000) {
+    // a restarted one does it at its start (startUpdateHandback).
+    if (!handbackDue(read.attempt, self)) return;
+    if (this.updateBarrier?.attemptId === read.attempt.id) {
+      // Still armed (Fable #4554): the first walk runs while the barrier is up — no ingress can interleave, and the
+      // walk's copies take their places ahead of anything newer — and the barrier comes down in this same turn,
+      // whatever the walk's outcome: one that keeps failing must never leave the fleet silent.
+      this.updateHandbackWalkedAt = performance.now();
+      try { this.walkUpdateHandback(read.attempt, self); }
+      catch (err) { this.logger.warn({ err, attemptId: read.attempt.id }, "Update hand-back's first walk failed; the barrier comes down and later walks retry"); }
+      finally { this.setUpdateBarrier(null); }
+      return;
+    }
+    if (performance.now() - this.updateHandbackWalkedAt >= 10_000) {                               // later walks, unarmed
       this.updateHandbackWalkedAt = performance.now();
       this.walkUpdateHandback(read.attempt, self);
     }
@@ -4087,6 +4177,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** Reads the raw configuration at run time (the newest wins); off and never started: returns before any import. */
   private async applyHubSwitches(): Promise<void> {
     if (this.shuttingDown || !this.hubEffectsReady) return;
+    // M-3770 part 3 (Fable (a)): nothing of the Hub starts in an update's trial — the Hub keeps its deliveries and
+    // retries after the commit opens it (leaveTrial), so a rollback loses nothing the Hub was told was accepted.
+    if (this.updateTrial) return;
     const raw = this.rawFleetConfig as { hub?: { enabled?: unknown }; hub_member?: { enabled?: unknown } };
     const on = raw?.hub?.enabled === true || raw?.hub_member?.enabled === true;
     if (!on && !this.hubRuntime && !this.hubRuntimeInit) return;
@@ -8803,6 +8896,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       } catch (error) {
         const failure = nativeDecisionFailure(error), card = read();
         if (failure === "changed" && card?.ticket.state === "pending") { text = t(proposal ? "contactProposal.expired" : "contactCard.changed"); repost = !proposal; }
+        // The click consumed this card's buttons; a fresh card is posted right after, so "press it again" has buttons to press
+        // (leader 12-05, Prism #4834). A proposal card is never posted again: it points to the web instead.
+        else if (failure === "updating" && card?.ticket.state === "pending") { text = t(proposal ? "contactHeld.failed" : "contactHeld.updating"); repost = !proposal; }
         else if (failure === "failed" && card?.ticket.state === "pending") text = t("contactHeld.failed");
         else text = nativeContactOutcome(card, { decided: false });
         this.logger.info({ ticket: id, code: (error as Error)?.message }, "A native contact card's decision did not apply");
@@ -8837,7 +8933,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** Status only: no human receipt, approval capability or original correlation is attached. */
   private sweepContactAuthorizationOutcomes(): void {
     const outbox = this.deliveryOutbox;
-    if (!outbox?.isOpen || this.shuttingDown) return;
+    // M-3770 part 3: an update's trial admits no notice; the sweep resumes after the commit (its state is durable).
+    if (!outbox?.isOpen || this.shuttingDown || outbox.admissionsRefused()) return;
     try {
       outbox.contactAuthorizations.notifyOutcomes((ticket, outcome) => {
         const notify=(key:string,text:string)=>{
@@ -9602,6 +9699,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * the prompt again, and reconstruct a missing peer report using the same durable operation ID. */
   private reconcileRemoteDelivery(machineId:string,task:NativeExecutionResult):void {
     const outbox=this.deliveryOutbox;
+    // M-3770 part 3 (Fable): an update's trial changes nothing here — not even the row's completion, which a rollback
+    // would undo — and remembers nothing, so the same completion is reconciled after the commit (leaveTrial runs a pass).
+    if(outbox?.admissionsRefused())return;
     if(!outbox?.isOpen || !task.finishedAt || task.outcomeConfirmed!==true || !["completed","failed","cancelled"].includes(task.status))return;
     const key=`${task.id}:${task.finishedAt}:${task.status}`;
     if(this.reconciledRemoteResults.has(key))return;
@@ -13053,7 +13153,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     kiroMigration?: symbol,
   ): Promise<void> {
     // M-2457 §6: no agent starts on a held tmux server (an old one AgEnD could not prove its own may still run it).
-    if (this.tmuxHold) throw new Error(this.tmuxHold.detail);
+    const held = this.startHold();
+    if (held) throw new Error(held.detail);
     if (isNativeExecInstance(config)) {
       if(this.prepareRequestContextOwnerRegistration)await this.prepareRequestContextOwnerRegistration(name,config);
       execution?.assert();
@@ -15793,16 +15894,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // M-2457: AgEnD's own tmux socket (`agend` for the real home).
     const { tmuxSocket, resolveTmux } = await import("./tmux-binary.js");
     TmuxManager.setSocketName(tmuxSocket());
+    // M-3770 wiring part 3: an update's trial runs no agents, so it leaves tmux alone — the server, the session, every
+    // window and 2.3's window ids — until the commit leaves the trial.
+    this.updateTrial = this.detectUpdateTrial();
     // M-2457 §6 rule 3: 2.3's window ids (untagged window-id files) move into the migration journal before anything —
     // a stop, a pane check, a restart — can read one as a window on AgEnD's own server.
-    try {
+    if (!this.updateTrial) try {
       const { sweepLegacyWindowIds } = await import("./tmux-legacy.js");
       const moved = sweepLegacyWindowIds(getAgendHome(), Object.keys(fleet.instances ?? {}).map(name => ({ name, dir: this.getInstanceDir(name) })), tmuxSocket());
       if (moved.length) this.logger.info({ instances: moved }, "2.3 tmux window ids moved to the migration journal");
     } catch (err) { this.logger.warn({ err }, "Could not move 2.3 tmux window ids to the migration journal; each instance does it as it starts"); }
     // M-2457 §6 rule 2: a server from another pin still on the socket is ended by its own recorded
     // client, positively, before ours starts; one AgEnD cannot prove its own holds the whole fleet (nothing is killed).
-    const bundled = await (async () => {
+    const bundled = this.updateTrial ? null : await (async () => {
       const srv = await import("./tmux-server.js");
       const binary = resolveTmux().binary;
       return { srv, socket: tmuxSocket(), current: { binary, sha256: srv.sha256File(binary) }, previous: srv.readServerRecord(getAgendHome()) };
@@ -15812,9 +15916,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // 2.3 fleet leaves no window ids (no migration journal), so this, not the journal, is the evidence. Read before any
     // agent of this start writes its own.
     // Persisted before this start records server.json (see ownTmuxStartDecision).
-    this.ownTmuxUpgradedHome = FleetManager.ownTmuxStartDecision(getAgendHome(), bundled.previous, this.logger);
+    if (bundled) this.ownTmuxUpgradedHome = FleetManager.ownTmuxStartDecision(getAgendHome(), bundled.previous, this.logger);
     this.tmuxHold = null;
-    TmuxManager.setHold(null);
+    TmuxManager.setHold(this.updateTrial?.detail ?? null);   // a trial's sign-in windows and daemons are refused too
     if (bundled) {
       const reason = await bundled.srv.reconcileServer({ agendHome: getAgendHome(), socket: bundled.socket, current: bundled.current,
         log: (msg, data) => this.logger.info(data ?? {}, msg) });
@@ -15825,7 +15929,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }
     }
 
-    if (!this.tmuxHold) {
+    if (!this.startHold()) {
       await TmuxManager.ensureSession(getTmuxSession());
       this.tmuxSessionEnsured = true;
       if (bundled) {
@@ -15859,7 +15963,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     );
 
     // Start tmux control mode client for idle detection
-    if (!this.controlClient && !this.tmuxHold) {
+    if (!this.controlClient && !this.startHold()) {
       this.controlClient = new TmuxControlClient(getTmuxSession(), 2000, this.logger);
       this.controlClient.start();
     }
@@ -15873,7 +15977,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // windows from deleted instances that are no longer in fleet.yaml.
     const agendNames = new Set(Object.keys(fleet.instances));
     agendNames.add("general");
-    if (!this.tmuxHold) try {
+    if (!this.startHold()) try {
       const existingWindows = await TmuxManager.listWindows(getTmuxSession());
       for (const w of existingWindows) {
         // Kill known instance windows (will be recreated)
@@ -16127,14 +16231,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     await this.startUpdateHandback();
     // M-3770 wiring part 2: the update's control mailbox (read only while an attempt is open).
     this.startUpdateControl();
+    // M-3770 wiring part 3: a trial holds from here, before the web listener, the adapters or any agent.
+    this.armUpdateTrial();
 
     // Phase 1: Start general instances first and wait for them
     // M-2457: a held fleet starts no agent (the hold's Needs-you line says why and what to do).
-    const allEntries = this.tmuxHold ? [] : Object.entries(fleet.instances).filter(([,config])=>!isNativeExecInstance(config));
+    const allEntries = this.startHold() ? [] : Object.entries(fleet.instances).filter(([,config])=>!isNativeExecInstance(config));
     const generals = allEntries.filter(([_, cfg]) => cfg.general_topic);
     const others = allEntries.filter(([_, cfg]) => !cfg.general_topic);
     const startupProgress = new RestartProgress(
-      this.tmuxHold ? 0 : this.runnableStartupCount(fleet, topicMode),
+      this.startHold() ? 0 : this.runnableStartupCount(fleet, topicMode),
       pendingUpdateProgress?.startedAt ?? startupStartedAt,
       this.logger,
       { mode: pendingProgressOperation === "full-restart" ? "reload" : pendingUpdateProgress ? "update" : "restart" },
@@ -16143,7 +16249,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
     // Auth, restored chat, Classic roster and the task DB are ready. Listening is not service readiness:
     // the dashboard observes startup, while /health and READY retain their existing completion boundary.
-    this.startupDashboard = new FleetStartup(this.tmuxHold ? [] : this.configuredStartupInstanceNames(fleet, topicMode)
+    this.startupDashboard = new FleetStartup(this.startHold() ? [] : this.configuredStartupInstanceNames(fleet, topicMode)
       .filter(name => !this.lifecycle.isPaused(name)));
     await this.startHealthServer(fleet.health_port ?? 19280);
     if (this.shuttingDown) return;
@@ -16178,7 +16284,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // progress is visible without adding adapter startup time to the critical path.
     let adapterStartup: Promise<void> | null = null;
     let progressStart: Promise<boolean> = Promise.resolve(false);
-    if (topicMode && (fleet.channel || fleet.channels?.length)) {
+    // M-3770 part 3 (Fable (b)): a trial whose hold couldn't be armed takes no inbound at all (no hold, no agents).
+    if (topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld()) {
       // An adapter becoming reachable during startup can receive messages; make
       // all existing topic ids routable before opening that inbound path.
       this.routing.rebuild(fleet);
@@ -36257,6 +36364,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if (this.settingsGate().handle(req, res, url, settingsNext)) return;
         if (settingsNext(req, res, url)) return;
       } catch (err) {
+        // M-3770 part 3 (Fable (a)): the update's trial refused a durable admission — the caller retries, nothing is lost.
+        if (FleetManager.answerUpdateTrialRefusal(err, res)) return;
         this.logger.error({ err: (err as Error)?.message, path: url.pathname }, "Web request handler threw");
         if (!res.headersSent) { res.writeHead(500); res.end(JSON.stringify({ error: "internal error" })); }
         else res.destroy();
