@@ -37,6 +37,9 @@ const NAMED: Record<string, string> = {
   "/ui/scenes/x/reset": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/api/ai-usagex": "template `/api/ai-usage${…}` (a query): GET /api/ai-usage is routed",
   "/api/card/x/x": "/api/card/<name>/<portrait|banner>: routed (the sweep's ids are not slot names)",
+  "/api/hub/member/agents${cursor ": "template with a query: GET /api/hub/member/agents is routed (M-4183 S-322)",
+  "/api/hub/member/agents/x/grants${cursor ": "template with a query: GET /api/hub/member/agents/<id>/grants is routed (M-4183 S-322)",
+  "/api/hub/member/agents/x/rooms${cursor ": "template with a query: GET /api/hub/member/agents/<id>/rooms is routed (M-4183 S-322)",
   "/api/hub/member/pairing/x": "/api/hub/member/pairing/<connect|confirm|disconnect|cancel>: routed",
   "/api/settings": "a prefix the page builds paths from",
   "/api/settings/connections/x/binding": "base of …/binding/verify and …/binding/apply: routed",
@@ -98,7 +101,8 @@ describe("1. every route the dashboard calls is on the public link's list, or na
     for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/hub/member/sharing-policy-notice"], ["POST", "/api/settings/instances/dev/pause"],
       ["POST", "/api/settings/connections/main/secret/verify"], ["POST", "/api/settings/connections/main/binding/apply"], ["POST", "/ui/devices/lookup"], ["POST", "/ui/themes/dev/reset"],
       ["GET", "/ui/js/fleet-route-worker.js"], ["PUT", "/ui/offices"], ["PUT", "/ui/office-style"], ["POST", "/ui/schedules"], ["POST", "/ui/teams"], ["POST", "/ui/needs/hub-retry"], ["POST", "/ui/needs/hub-close"], ["POST", "/ui/needs/hub-policy"],
-      ["GET", "/ui/api/contact-authorizations"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
+      ["GET", "/ui/api/contact-authorizations"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`],
+      ["GET", "/api/hub/member/agents"], ["GET", "/api/hub/member/agents/a1111111-1111-4111-8111-111111111111/grants"], ["GET", "/api/hub/member/agents/a1111111-1111-4111-8111-111111111111/rooms"]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
     }
     // Kept on this computer on purpose (listed for the user): credentials and the Hub host owner's setup.
