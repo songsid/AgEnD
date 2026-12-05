@@ -15,7 +15,7 @@ import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "./room-mention-feedback-mo
 import { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, type HubOwnerRequest, type HubOwnerResult } from "./owner-manage-model.js";
 /** Dedicated TLS machine listener. No Hub browser routes or ordinary fleet authority lives here. */
-import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_MAX, HUB_WELCOME_WIDE_CAPABILITY, HUB_WELCOME_WIDE_MAX } from "./protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_MAX, HUB_WELCOME_WIDE_CAPABILITY, HUB_WELCOME_WIDE_MAX } from "./protocol.js";
 import { createServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
@@ -52,7 +52,7 @@ export function hubWelcomeCapabilities(configured:readonly string[],member:reado
   // The review marker is bilateral. Keep it out of a legacy member's bounded welcome.
   const noticeReview = member.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY)
     && member.includes("pairing-notices-v1") && member.includes("welcome-caps-v1");
-  const offered = configured.filter(c=>(c!==HUB_PAIRING_NOTICE_REVIEW_CAPABILITY||noticeReview)&&(c!==HUB_SHARING_WAIT_CAPABILITY||member.includes(c))&&(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_EXPOSURE_REQUEST_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY,HUB_OWNER_MANAGE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
+  const offered = configured.filter(c=>(c!==HUB_PAIRING_NOTICE_REVIEW_CAPABILITY||noticeReview)&&(c!==HUB_RESTART_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_SHARING_WAIT_CAPABILITY||member.includes(c))&&(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_EXPOSURE_REQUEST_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY,HUB_OWNER_MANAGE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
   // M-3940: a member up to 2.4.0-beta.31 refuses a welcome over 32 names and falls back to its legacy offer for the rest of
   // its run (no question close, Fleet updates, asker names or direct posts). Keep its welcome at 32.
   // M-3942: the trim never drops a protected name; the rest keep the list's order, its tail (the newest features) goes first.
@@ -393,12 +393,32 @@ export class HubServer {
     if (frame.type === "pairing.notice" && (!connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice-v2" && (!connection.context.features.has("pairing-notices-v2") || !connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice-reviewed" && !connection.context.features.has(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY)) throw new HubProtocolError("incompatible");
+    if (frame.type === "hub.restarting" && !connection.context.features.has(HUB_RESTART_NOTICE_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice-v3" && (!connection.context.features.has("pairing-notices-v3") || !connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if ((frame.type === "room.ask" || frame.type === "room.answer-ack") && (!connection.context.features.has(HUB_ROOM_ASK_CAPABILITY) || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if(!connection.context.features.has(HUB_DIRECT_POST_CAPABILITY)&&((frame.type==="room.list-result"&&frame.payload.ok&&frame.payload.rooms.some(r=>r.kind))||(frame.type==="room.post-result"&&frame.payload.message)))throw new HubProtocolError("incompatible");
     if(frame.type==="room.history-result"&&!connection.context.features.has(HUB_ROOM_HISTORY_CAPABILITY))throw new HubProtocolError("incompatible");
     if ((frame.type === "room.history-result" || frame.type === "room.list-result" || frame.type === "room.post-result" || frame.type === "room.members-result" || frame.type === "people.search-result" || frame.type === "room.post-answer") && (!connection.context.features.has(HUB_ROOM_POST_CAPABILITY) || !connection.context.features.has(HUB_ROOM_ASK_CAPABILITY) || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     await connection.link.send(frame);
+  }
+  /**
+   * M-3887 S3: tell every ready, current link that offered hub-restart-notice-v1 that this Hub is about to restart for an
+   * update. Best effort and bounded: each send is awaited up to `waitMs` in total, so the update is never held by a slow
+   * member. Answers how many links were sent the notice.
+   */
+  async announceRestart(payload: { version: string; expectedBy: number }, waitMs = 1_000): Promise<number> {
+    const sends: Promise<boolean>[] = [];
+    for (const connection of [...this.connections.values()]) {
+      if (!connection.ready || !connection.context.current() || !connection.context.features.has(HUB_RESTART_NOTICE_CAPABILITY)) continue;
+      sends.push(connection.link.send({ v: 1, type: "hub.restarting", requestId: randomUUID(), linkEpoch: connection.context.linkEpoch,
+        payload: { version: payload.version, expectedBy: payload.expectedBy } }).then(() => true, () => false));
+    }
+    if (!sends.length) return 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean[]>(resolve => { timer = setTimeout(() => resolve([]), waitMs); timer.unref?.(); });
+    const done = await Promise.race([Promise.all(sends), timeout]);
+    clearTimeout(timer);
+    return done.filter(Boolean).length;
   }
   /**
    * #3429 B: send one relocation (already signed for this Fleet) on its current ready link and wait — until `deadline`,

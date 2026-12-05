@@ -104,6 +104,32 @@ describe("one Hub connection card", () => {
     const f = await fixture({ enabled: true, pairing: paired("offline") }); await until(() => f.p.root.querySelector(".hub-exposures"));
     expect(f.p.root.querySelector("#hub-connection").getAttribute("data-state")).toBe("connecting"); expect(f.p.root.querySelector(".dot.ok")).toBeNull();
   });
+  const restart = () => ({ version: "2.4.1-beta.3", expectedBy: Date.now() + 300_000 });
+  it("M-3887 S3: an offline link the Hub said is restarting for an update says so, never Connected", async () => {
+    const f = await fixture({ enabled: true, pairing: { ...paired("offline"), hubRestart: restart() } }); await until(() => f.p.root.querySelector(".hub-exposures"));
+    const card = f.p.root.querySelector("#hub-connection");
+    expect(card.getAttribute("data-state")).toBe("connecting"); expect(f.p.root.querySelector(".dot.ok")).toBeNull();
+    expect(card.textContent).toContain("Hub restarting");
+    expect(card.textContent).toContain("The Hub is restarting for an update (to v2.4.1-beta.3). This Fleet reconnects by itself, usually within a few minutes.");
+    expect(card.textContent).not.toContain("Waiting for the Hub link");
+  });
+  it("M-3887 S3: the restarting words in zh-TW", async () => {
+    const f = await fixture({ enabled: true, language: "zh-TW", pairing: { ...paired("offline"), hubRestart: restart() } }); await until(() => f.p.root.querySelector(".hub-exposures"));
+    const text = f.p.root.querySelector("#hub-connection").textContent;
+    expect(text).toContain("Hub 重新啟動中");
+    expect(text).toContain("Hub 正在重新啟動以完成更新（更新到 v2.4.1-beta.3）。這個 Fleet 會自動重新連線，通常幾分鐘內完成。");
+  });
+  it.each([["past its time", { expectedBy: -1 }], ["a markup version", { version: "<b>x</b>" }], ["a non-string version", { version: 7 }]] as const)("M-3887 S3: a notice %s is the plain offline text", async (_, over) => {
+    const r = restart(), hubRestart = { ...r, ...over, ...("expectedBy" in over ? { expectedBy: Date.now() - 1 } : {}) };
+    const f = await fixture({ enabled: true, pairing: { ...paired("offline"), hubRestart } }); await until(() => f.p.root.querySelector(".hub-exposures"));
+    expect(f.p.root.querySelector("#hub-connection").textContent).toContain("Waiting for the Hub link");
+    expect(f.p.root.querySelector("#hub-connection").textContent).not.toContain("restarting");
+  });
+  it("M-3887 S3: an online link ignores a leftover restart notice", async () => {
+    const f = await fixture({ enabled: true, pairing: { ...paired("online"), hubRestart: { version: "2.4.1", expectedBy: Date.now() + 300_000 } } }); await until(() => f.p.root.querySelector(".hub-exposures"));
+    expect(f.p.root.querySelector("#hub-connection").textContent).not.toContain("restarting");
+    expect(f.p.root.querySelector(".dot.ok")).not.toBeNull();
+  });
   it.each([{ ok: false }, { ok: true, enabled: false, connectionCardV1: false, pairing: { state: "unpaired" } }, { ok: true, enabled: false, connectionCardV1: true, pairing: { state: "paired" } }])("unknown/incompatible reads never invent an unconnected form %j", async bad => {
     const f = await fixture({ bad }); expect(f.p.root.querySelector("form")).toBeNull(); expect(f.p.root.textContent).toContain("could not be read"); expect(f.calls.every(c => !c.init.method)).toBe(true);
   });

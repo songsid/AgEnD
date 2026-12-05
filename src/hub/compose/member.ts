@@ -68,7 +68,7 @@ import { readHubDisplayName } from "../display-name.js";
 import { refreshHubDisplayName } from "../member/display-name.js";
 import { HubMemberFiles } from "../member/attachments.js";
 import { createHubPairingNoticeInbox, HUB_PAIRING_INBOX_MIGRATION } from "../member/pairing-notices.js";
-import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY } from "../protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY } from "../protocol.js";
 import { createRoomStatePublisher, HubRoomAskAdapter, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, verifyRoomAskJournal,
   type AgentStateInput, type RoomAskLink, type RoomStateLink } from "../member/room-ask.js";
 import { HubRoomPostAdapter, isShareLapsed, verifyRoomPostJournal } from "../member/room-post.js";
@@ -152,6 +152,8 @@ export interface HubMemberFactoryOptions {
   pokeAttention(): void;
   /** The member link as S3c's pairing view shows it: online after reconciliation; refused/invalid saved links remain visible for their exact profile. */
   linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null): void;
+  /** M-3887 S3: the Hub said it restarts for an update (hub.restarting); the host shows it while the link is down. */
+  hubRestarting?(notice: { version: string; expectedBy: number }): void;
   report(code: HubHoldCode, detail: string): void;
   /**
    * A non-fatal hold while the member keeps running (the provider could not be set up: every exposure stays
@@ -349,6 +351,8 @@ export function createMemberReceive(deps: {
   policyWaiting?(messageId: string): boolean;
   ownerWaiting?(messageId: string, exposureId: string): boolean;
   askerNames?: Pick<HubAskerNames, "remember">;
+  /** M-3887 S3: see HubMemberFactoryOptions.hubRestarting. */
+  hubRestarting?(notice: { version: string; expectedBy: number }): void;
 }) {
   return async (frame: Exclude<HubServerFrame, { type: "welcome" }>, l: HubMemberLink): Promise<void> => {
     if (!deps.live() || !l.current()) return;
@@ -391,6 +395,8 @@ export function createMemberReceive(deps: {
     if (frame.type === "pairing.notice-reviewed" && deps.notices) return deps.notices.receiveReview(frame.payload.id, l);
     if ((frame.type === "pairing.notice" || frame.type === "pairing.notice-v2" || frame.type === "pairing.notice-v3") && deps.notices) return deps.notices.receive(frame.payload, l);
     if (frame.type === "relocate" && deps.relocate) return deps.relocate(frame.payload, frame.requestId, l);
+    // M-3887 S3: a notice only; nothing to answer. Without a host to show it, it is dropped (never a link error).
+    if (frame.type === "hub.restarting") { try { deps.hubRestarting?.(frame.payload); } catch { /* display only */ } return; }
     deps.log("warn", "Hub frame not expected on the member", { type: frame.type });
     throw new HubStateError("service-unavailable", `unexpected ${frame.type} frame`);
   };
@@ -906,6 +912,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       }
       const receive = createMemberReceive({ ownerWaiting: (id, exposureId) => decisions.isWaiting("direct", id, exposureId), policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
         publicationRefused: (requestId, code) => sender.refused(requestId, code),
+        hubRestarting: notice => options.hubRestarting?.(notice),
         relocate: async (statement, requestId, l) => {
           if (!live() || !l.current() || !profileDigest) return;
           let out: ReturnType<typeof acceptHubRelocation>;
@@ -1192,7 +1199,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
  * welcome-caps-v2: this member reads a welcome longer than 32 names.
  */
 export function memberLinkCapabilities(f: { updates: boolean; askerIdentity: boolean; roomAsk: boolean; roomPost: boolean }): string[] {
-  return [...HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY,
+  return [...HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY,
     ...(f.updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...(f.askerIdentity ? [HUB_ROOM_ASKER_IDENTITY_CAPABILITY] : []), ...(f.roomAsk && f.roomPost ? [HUB_DIRECT_POST_CAPABILITY] : [])] : []),
     ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
 }
