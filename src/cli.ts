@@ -70,7 +70,7 @@ import {
   pidAlive,
   processStartMs,
 } from "./update-check.js";
-import { clearUpdateMarker, endUpdateProgress, markUpdateInProgress, ownUpdateMarker, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
+import { clearUpdateMarker, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
 import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
@@ -1965,7 +1965,6 @@ program
         let installPrefix = npmPrefixFound;
         try { installPrefix = realpathSync(npmPrefixFound); } catch { /* the prefix lock says so */ }
         markUpdateInProgress(DATA_DIR);                                                         // "preparing" until the barrier holds
-        const ownMarker = ownUpdateMarker(DATA_DIR);                                            // what this update ends (Prism #4869)
         const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry() }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
@@ -1982,9 +1981,8 @@ program
         } else {
         const words = phase2Words(r, targetVersion);
         for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
-        // A refresh warning travels with the completion (the chat's and the web's update receipt), with its command. A
-        // CLI update's marker (no receipt) is removed instead (S-252: an abandon left it, and P8 took it for a live update).
-        endUpdateProgress(DATA_DIR, ownMarker, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
+        // A refresh warning travels with the completion (the chat's and the web's update receipt), with its command.
+        setUpdateProgressStage(DATA_DIR, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
           : { version: targetVersion, ...(words.notice ? { warning: words.notice, ...(words.command ? { cleanupCommand: words.command } : {}) } : {}) });
         process.exitCode = words.exitCode;
         return;

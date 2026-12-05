@@ -13,7 +13,7 @@
  * machine reboots) must not leave the fleet permanently unable to report a real
  * crash — a stale marker is ignored, and the next fleet startup deletes it.
  */
-import { existsSync, linkSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
@@ -221,29 +221,20 @@ export function setUpdateProgressStage(
 ): boolean {
   const marker = readMarker(dataDir);
   if (!marker?.progress) return false;
-  return writeMarker(dataDir, staged(marker as UpdateMarker & { progress: UpdateProgressState }, stage, details));
-}
-
-type StageDetails = { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done" };
-
-/** A receipt's marker at `stage`, written by this process. */
-function staged(marker: UpdateMarker & { progress: UpdateProgressState }, stage: UpdateProgressStage, details: StageDetails): UpdateMarker {
   const previousStage = marker.progress.stage;
-  return {
-    ...marker,
-    pid: process.pid,
-    progress: {
-      ...marker.progress,
-      stage,
-      ...(details.version !== undefined ? { version: details.version } : {}),
-      ...(details.error !== undefined ? { error: details.error.replace(/\s+/g, " ").trim().slice(0, 300) } : {}),
-      ...(details.warning !== undefined ? { warning: details.warning.replace(/\s+/g, " ").trim().slice(0, 300) } : {}),
-      ...(details.cleanupCommand !== undefined ? { cleanupCommand: details.cleanupCommand } : {}),
-      ...(details.cleanup !== undefined ? { cleanup: details.cleanup } : {}),
-      // M-2738 (rig): a second failure (the CLI's, then the launch watcher's) keeps the stage the update failed in.
-      ...(stage === "failed" ? { failedStage: previousStage === "failed" ? marker.progress.failedStage ?? previousStage : previousStage } : {}),
-    },
+  marker.pid = process.pid;
+  marker.progress = {
+    ...marker.progress,
+    stage,
+    ...(details.version !== undefined ? { version: details.version } : {}),
+    ...(details.error !== undefined ? { error: details.error.replace(/\s+/g, " ").trim().slice(0, 300) } : {}),
+    ...(details.warning !== undefined ? { warning: details.warning.replace(/\s+/g, " ").trim().slice(0, 300) } : {}),
+    ...(details.cleanupCommand !== undefined ? { cleanupCommand: details.cleanupCommand } : {}),
+    ...(details.cleanup !== undefined ? { cleanup: details.cleanup } : {}),
+    // M-2738 (rig): a second failure (the CLI's, then the launch watcher's) keeps the stage the update failed in.
+    ...(stage === "failed" ? { failedStage: previousStage === "failed" ? marker.progress.failedStage ?? previousStage : previousStage } : {}),
   };
+  return writeMarker(dataDir, marker);
 }
 
 /** Called by `agend update` before it touches anything. */
@@ -261,70 +252,26 @@ export function clearUpdateMarker(dataDir: string): void {
   try { unlinkSync(markerPath(dataDir)); } catch { /* absent is the goal */ }
 }
 
-/** The marker an update wrote for itself: its identity (start and receipt) and its writer, read right after writing it. */
-export interface OwnUpdateMarker { identity: UpdateMarkerIdentity; pid: number }
-
-export function ownUpdateMarker(dataDir: string): OwnUpdateMarker | null {
-  const marker = readMarker(dataDir), identity = updateMarkerIdentity(dataDir);
-  return marker && identity && marker.pid === process.pid ? { identity, pid: marker.pid } : null;
-}
-
-/** Test seams: after the marker is claimed; the terminal write. */
-export interface EndSeams { afterClaim?(): void; write?(path: string, data: string): void }
-
-/**
- * S-252: an update that ends in this process ends ITS OWN marker, and only that one. A receipt's marker (chat or web)
- * gets its final stage; a marker with no receipt (a CLI `agend update`) has no stage to write, so it is removed —
- * otherwise, when no fleet restarts to clear it (an attempt abandoned before the fleet stopped), a later update's
- * readiness check (P8) takes it for one still running.
- * Prism #4869: the marker is claimed first (an atomic rename), so a successor that replaces it meanwhile is never
- * rewritten or deleted. Ours is the attempt's identity — its start and receipt (a fleet advancing the receipt writes its
- * own pid), and for a receipt-less marker also its writer (a successor's markUpdateInProgress keeps the start). Anything
- * else, or a terminal write that fails, is put back without clobbering a newer marker: a receipt is never lost.
- */
-export function endUpdateProgress(dataDir: string, own: OwnUpdateMarker | null, stage: "failed" | "complete", details: StageDetails = {}, seams: EndSeams = {}): void {
-  if (!own) return;
-  const path = markerPath(dataDir), claim = `${path}.end-${process.pid}-${Date.now()}`;
-  try { renameSync(path, claim); } catch { return; }   // gone: nothing of ours to end
-  let putBack = true;
-  try {
-    seams.afterClaim?.();
-    const marker = readMarkerAt(claim);
-    const identity = marker ? identityOf(marker) : null;
-    if (!marker || !sameUpdateMarker(identity, own.identity) || (!marker.progress && marker.pid !== own.pid)) return;
-    if (!marker.progress) { putBack = false; return; }
-    const next = `${claim}.next`;
-    try {
-      (seams.write ?? ((p, d) => atomicWriteFileSync(p, d, { mode: 0o600 })))(next, JSON.stringify(staged(marker as UpdateMarker & { progress: UpdateProgressState }, stage, details)));
-      linkSync(next, path);                                // no clobber: a newer marker wins
-      putBack = false;
-    } catch { /* the receipt goes back as it was */ } finally { try { unlinkSync(next); } catch { /* absent */ } }
-  } finally {
-    if (putBack) { try { linkSync(claim, path); } catch { /* a newer marker is there: it supersedes this one */ } }
-    try { unlinkSync(claim); } catch { /* absent */ }
-  }
-}
-
-function readMarkerAt(path: string): UpdateMarker | null {
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf-8")) as Partial<UpdateMarker>;
-    return typeof parsed.startedAt === "number" && Number.isFinite(parsed.startedAt) && typeof parsed.pid === "number" && Number.isFinite(parsed.pid) ? parsed as UpdateMarker : null;
-  } catch { return null; }
-}
-
-function identityOf(marker: UpdateMarker): UpdateMarkerIdentity {
-  return { startedAt: marker.startedAt, receipt: marker.progress ? updateReceiptOf(marker as UpdateMarker & { progress: UpdateProgressState }) : null };
+/** Only ESRCH proves a pid gone (EPERM: another user's live process; anything else proves nothing). */
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException)?.code !== "ESRCH"; }
 }
 
 /**
  * Is an update in flight? False for a marker older than the max age — an
  * abandoned marker must not silence real incidents forever.
  */
-export function isUpdateInProgress(dataDir: string, now = Date.now()): boolean {
+export function isUpdateInProgress(dataDir: string, now = Date.now(), alive: (pid: number) => boolean = pidAlive): boolean {
   if (!existsSync(markerPath(dataDir))) return false;
   const marker = readMarker(dataDir);
   if (!marker) return false;
   if (marker.progress?.stage === "failed" || marker.progress?.stage === "complete") return false;
+  // S-252: a CLI `agend update`'s marker (no receipt: no chat or web message, no fleet adopts it) is an update only while
+  // its writer runs — that process waits out the whole update. One whose writer is gone (an attempt abandoned before the
+  // fleet stopped, or a killed updater) is no update: for its 15 minutes P8 sent every update to today's updater, and the
+  // fleet refused chat and Hub updates. A recycled pid reads alive: the marker still counts (the safe side). The
+  // installer (launcher/agend-install.cjs claimMarker) judges a receipt's writer the same way.
+  if (!marker.progress && !alive(marker.pid)) return false;
   // A clock jump backwards would otherwise make a marker look infinitely fresh.
   const age = now - marker.startedAt;
   return age >= 0 && age < UPDATE_MARKER_MAX_AGE_MS;
