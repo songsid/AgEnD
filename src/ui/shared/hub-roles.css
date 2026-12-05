@@ -162,6 +162,8 @@
 .hub-mb-empty { color:var(--text-2); }
 /* Prism (#4870): a same-named AD group carries its path, in small type, under its name. */
 .hub-mb-path { display:block; margin-top:var(--s-1); font-size:var(--fs-xs); overflow-wrap:anywhere; }
+/* The leader (#4870): in the panel a group's path belongs to its chip, tight under it, and is no larger than the chip's label. */
+.hub-role-panel .hub-mb-path { font-size:var(--fs-2xs); }
 /* A phone: each member is one block, the name first, then each fact under its column's name. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }
@@ -172,5 +174,7 @@
  .hub-mb-table tbody th { display:flex; flex-direction:column; justify-content:center; min-height:var(--tap); }
  .hub-mb-table tbody td { display:flex; gap:var(--s-2); margin-top:var(--s-1); font-size:var(--fs-sm); }
  .hub-mb-table tbody td[data-label]::before { content:attr(data-label); flex:none; min-width:6.5rem; color:var(--text-2); }
+ /* The value may shrink, so a long AD path wraps inside the block (the leader saw it pass the card's edge). */
+ .hub-mb-table tbody td > span { min-width:0; overflow-wrap:anywhere; }
  .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
 }
