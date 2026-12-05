@@ -2812,6 +2812,9 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    }
    for(const browser of [root,second])expect((await directoryBrowser(r.hub,browser.cookie,undefined,"/hub/v1/teams/settings")).json.settings.canConfigure).toBe(true);
    expect((await directoryBrowser(r.hub,ordinary.cookie,undefined,"/hub/v1/teams/settings")).json.settings.canConfigure).toBe(false);
+   // S-305: Department is an AD group; the settings say whether this directory can list them (the editor draws the field only then).
+   // This rig's directory has no AD group policy, so no Department field.
+   expect((await directoryBrowser(r.hub,root.cookie,undefined,"/hub/v1/teams/settings")).json.settings.departments).toBe(false);
    const audit=await directoryBrowser(r.hub,second.cookie,undefined,"/hub/v1/roles/audit");expect(audit.status).toBe(200);expect(JSON.stringify(audit.json)).not.toContain("contentRef");
    await r.runtime.close();await r.build().apply(r.hub.config);expect(r.runtime.currentHolds()).toEqual([]);
    const reopened=await directoryBrowser(r.hub,second.cookie,undefined,"/hub/v1/roles");expect(reopened.status).toBe(200);expect(reopened.json.view.policy.assignments).toMatchObject([{id:"second-admin"}]);

@@ -11,6 +11,14 @@ register("hubCodeScopeLine", {
   en: { many: "{0}: {1} · up to {2} Fleets per person", one: "{0}: {1} · up to 1 Fleet per person" },
   "zh-TW": { many: "{0}：{1} · 每人最多 {2} 台", one: "{0}：{1} · 每人最多 1 台" },
 });
+// S-305 (Lumen, S-304 point 11): the create dialog's own lines, with their consumer.
+register("hubCodeCreate", {
+  en: { maxHint: "How many Fleets in total can connect with this code (1–200).",
+    noGroups: "This directory can't list groups for permissions: that needs Active Directory over LDAPS." },
+  "zh-TW": { maxHint: "這組碼總共可以連接幾台 Fleet（1–200）。",
+    noGroups: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。" },
+});
+const hc = key => t(`hubCodeCreate.${key}`);
 import { jf } from "./hub-joincode-flow-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
@@ -29,6 +37,11 @@ function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = tru
   const [expires, setExpires] = useState("today"), [max, setMax] = useState("30"), [perPerson, setPerPerson] = useState("1");
   const [scope, setScope] = useState("directory"), [group, setGroup] = useState(null), [dn, setDn] = useState("");
   const [picker, setPicker] = useState(null), [resolving, setResolving] = useState(false), [error, setError] = useState(null);
+  // S-305: a directory that cannot list groups (the allowed list's own answer) gets the group option disabled, with the reason.
+  const [noGroups, setNoGroups] = useState(false);
+  useEffect(() => { let on = true; if (groupScope && typeof client.groupPolicy === "function")
+    Promise.resolve().then(() => client.groupPolicy()).then(r => { if (on && r?.ok && r.supported === false) { setNoGroups(true); setScope(s => s === "group" ? "directory" : s); } }, () => {});
+    return () => { on = false; }; }, [client, groupScope]);
   const live = useRef(true), epoch = useRef(0), reading = useRef(false), allowed = useRef(enabled);
   allowed.current = enabled;
   useEffect(() => {
@@ -60,14 +73,15 @@ function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = tru
       <p class="note">${he("lead")}</p>
       <label class="field" for="hubCodeExpires"><span>${he("expires")}</span><select id="hubCodeExpires" disabled=${busy} value=${expires} onChange=${e => setExpires(e.target.value)}>
         <option value="1h">${he("hour")}</option><option value="today">${he("today")}</option><option value="7d">${he("week")}</option></select></label>
-      <label class="field" for="hubCodeMax"><span>${he("max")}</span><input id="hubCodeMax" type="number" inputmode="numeric" min="1" max="200" step="1" required value=${max} disabled=${busy} onInput=${e => setMax(e.target.value)} /></label>
+      <label class="field" for="hubCodeMax"><span>${he("max")}</span><input id="hubCodeMax" type="number" inputmode="numeric" min="1" max="200" step="1" required value=${max} disabled=${busy} onInput=${e => setMax(e.target.value)} aria-describedby="hubCodeMaxHint" /><small class="note" id="hubCodeMaxHint">${hc("maxHint")}</small></label>
       ${/* S-294: an AD-group scope picks the group through the allowed list's search and resolve (the Hub administrator's);
           without it the code is for the whole directory, and the dialog does not offer the group. */ ""}
       ${groupScope ? html`<label class="field" for="hubCodeScope"><span>${he("scope")}</span><select id="hubCodeScope" value=${scope} disabled=${busy || resolving} onChange=${e => chooseScope(e.target.value)}>
-        <option value="directory">${he("directory")}</option><option value="group">${he("group")}</option></select></label>` : null}
+        <option value="directory">${he("directory")}</option><option value="group" disabled=${noGroups}>${he("group")}</option></select></label>
+        ${noGroups ? html`<p class="note" data-code-no-groups>${hc("noGroups")}</p>` : null}` : null}
       ${scope === "group" ? html`<${AdGroupsNote} />` : null}
       ${scope === "group" ? group ? html`<p class="note hub-fp-full">${he("resolved", group.dn)}</p><div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setGroup(null)}>${he("remove")}</button></div>`
-        : html`${picker ? html`<${picker.component} id="hubEnrolmentScopeSearch" client=${client} disabled=${busy || resolving || !enabled} label=${he("groupLabel")} onPick=${resolve} onUnsupported=${() => setPicker(null)} />
+        : html`${picker ? html`<${picker.component} id="hubEnrolmentScopeSearch" client=${client} disabled=${busy || resolving || !enabled} label=${he("groupLabel")} onPick=${resolve} onUnsupported=${() => setPicker(null)} onUseDn=${() => setPicker(null)} />
           <div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy || resolving || !enabled} onClick=${() => setPicker(null)}>${he("useDn")}</button></div>`
           : html`<label class="field" for="hubCodeGroupDn"><span>${he("dn")}</span><input id="hubCodeGroupDn" maxLength="4096" value=${dn} disabled=${busy || resolving} onInput=${e => setDn(e.target.value)} /></label>
             <div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy || resolving || !dn.trim() || !enabled} onClick=${() => resolve(null)}>${he("resolve")}</button></div>`}

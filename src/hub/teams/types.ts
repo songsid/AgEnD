@@ -58,6 +58,8 @@ export interface HubTeamView {
 export interface TeamCreationSettings {
   readonly revision: number; readonly creators: readonly {readonly kind: "person" | "group"; readonly id: string; readonly name: string}[];
   readonly canCreate: boolean; readonly canConfigure: boolean;
+  /** S-305: the directory can list AD groups, so a team may name its department (one of them). */
+  readonly departments: boolean;
 }
 export interface HubTeams extends HubTeamReader {
   settings(ctx: HubRequestContext): Promise<TeamCreationSettings>;

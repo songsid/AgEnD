@@ -5,6 +5,8 @@ import {GroupSearch} from "./hub-group-search.js";
 import {hr} from "./hub-roles-strings.js";
 import {personKey,personName,roleName,roleDescription,permissionGroups,management,changeLines,reviewImpact,scopeName,valueLines} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
+// S-305: the Administrator role is listed last, so the first and default Assign is never the most powerful one.
+const adminLast=roles=>[...roles.filter(r=>r.kind!=="admin"),...roles.filter(r=>r.kind==="admin")];
 import { pasteText } from "./hub-people-paste.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
 const copy=value=>structuredClone(value);
@@ -83,7 +85,7 @@ export function RoleWizard({view,role,checked,busy,onCheck,onApply,onBack,onCanc
 }
 export function AssignPanel({view,client,roleId:initialRole,assignment,checked,busy,failure,onReload,onCheck,onApply,onBack,onClose,onRemember}){
  const subjectId=assignment?.subject.kind==="person"?assignment.subject.person:assignment?.subject.group;
- const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||view.policy.roles[0]?.id),[kind,setKind]=useState(assignment?.subject.kind||"person"),[selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectId,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):assignment.subject.dn,dn:assignment.subject.dn}]:[]);
+ const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||(view.policy.roles.find(r=>r.kind==="member")||adminLast(view.policy.roles)[0])?.id),[kind,setKind]=useState(assignment?.subject.kind||"person"),[selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectId,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):assignment.subject.dn,dn:assignment.subject.dn}]:[]);
  const [whole,setWhole]=useState(assignment?.scope.kind==="hub"),[scope,setScope]=useState(assignment?.scope.kind==="group"?{key:assignment.scope.group,dn:assignment.scope.dn,name:assignment.scope.dn}:null),[start,setStart]=useState(dateValue(assignment?.startsAt)),[end,setEnd]=useState(dateValue(assignment?.expiresAt)),[limit,setLimit]=useState(assignment?.maxFleets==null?"":String(assignment.maxFleets));
  const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(p=>management.includes(p)),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start?new Date(start).getTime():0,expiresAt=end?new Date(end).getTime():null;
  const valid=selected.length>0&&selected.length<=50&&(!adminRole||selected.every(s=>s.kind==="person"))&&(!teamRole||adminRole||whole&&view.management.includes("hub.admin")||scope)&&Number.isFinite(startsAt)&&(expiresAt===null||Number.isFinite(expiresAt)&&expiresAt>startsAt)&&(limit===""||Number.isInteger(Number(limit))&&Number(limit)>=0&&Number(limit)<=8);
@@ -97,8 +99,8 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
  return html`<${Dialog} title=${checked?hr("review"):hr("assignNamed",roleName(role,view))} drawer=${true} wide=${true} cls="hub-role-panel" busy=${busy} onClose=${onClose} actions=${actions}>
   ${failure?html`<p class="err" role="alert">${failure}</p><button type="button" class="btn" disabled=${busy} onClick=${onReload}>${hr("reloadRoles")}</button>`:null}
   ${checked?html`<${Review} view=${view} checked=${checked}/>`:html`<div class="hub-role-assignment">
-   <label class="field"><span>${hr("role")}</span><select value=${roleId} disabled=${busy} onChange=${e=>{setRoleId(e.target.value);setSelected([]);setKind("person");}}>${view.policy.roles.map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>
-   <label class="field"><span>${hr("subject")}</span><select value=${kind} disabled=${busy} onChange=${e=>setKind(e.target.value)}><option value="person">${hr("people")}</option><option value="group" disabled=${adminRole}>${hr("groups")}</option></select></label>
+   <label class="field"><span>${hr("role")}</span><select value=${roleId} disabled=${busy} onChange=${e=>{setRoleId(e.target.value);setSelected([]);setKind("person");}}>${adminLast(view.policy.roles).map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>
+   ${adminRole?html`<div class="field" data-subject-fixed="person"><span>${hr("subject")}</span><strong>${hr("people")}</strong></div>`:html`<label class="field"><span>${hr("subject")}</span><select value=${kind} disabled=${busy} onChange=${e=>setKind(e.target.value)}><option value="person">${hr("people")}</option><option value="group">${hr("groups")}</option></select></label>`}
    ${adminRole?html`<p class="s-info">${hr("personOnly")}</p>`:kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`:null}
    ${selected.length?html`<div class="chips hub-role-selected">${selected.map(s=>html`<span class="tag" key=${s.kind+personKey(s.key)}>${s.name}<button type="button" class="icon-btn" disabled=${busy} aria-label=${hr("removeSelection",s.name)} onClick=${()=>setSelected(old=>old.filter(row=>row!==s))}>×</button></span>`)}</div>`:null}
    <${RoleSearch} key=${kind} client=${client} kind=${kind} disabled=${busy||selected.length>=50} id="hubRoleSubject" onPick=${pick} multiple=${!assignment} room=${50-selected.length}

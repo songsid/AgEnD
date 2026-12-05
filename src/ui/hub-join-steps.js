@@ -36,6 +36,10 @@ register("hubJoinSteps", {
     unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it under This Hub → Edit AD connection, or send individual invitations instead.", unsupportedNoEditor: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
     groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
+    // S-305 (S-304 points 1–2): steps 2–3 while step 1 is off; step 3 names only the step still missing; turning step 1 off.
+    paused: "Paused while step 1 is off: no one can connect a Fleet, and join codes don't work.", step3Need2: "Finish step 2 first.",
+    offConfirm: "Turn this off? Connection requests still in progress end, and join codes stop working until you turn it back on.", offYes: "Turn off", offNo: "Keep on",
+    savedOn: "Saved: members can connect Fleets.", savedOff: "Saved: turned off. Join codes don't work until you turn it back on.",
   },
   "zh-TW": {
     codesReload: "重新整理這個頁面後才能建立加入碼。",
@@ -50,6 +54,9 @@ register("hubJoinSteps", {
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
+    paused: "步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。", step3Need2: "請先完成步驟 2。",
+    offConfirm: "要關閉嗎？還在進行的連接要求會結束，加入碼也會失效，直到你重新開啟。", offYes: "關閉", offNo: "保持開啟",
+    savedOn: "已儲存：成員可以連接 Fleet。", savedOff: "已儲存：已關閉。重新開啟之前，加入碼都不能用。",
   },
 });
 const sw = (key, ...args) => t(`hubJoinSteps.${key}`, ...args);
@@ -92,7 +99,7 @@ export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = 
   const host = displayHost(webOrigin), ready = step1 && step2 && !!host, [copied, setCopied] = useState(null);
   const copy = async () => { try { await navigator.clipboard.writeText(sw("sentence", host)); setCopied("copied"); } catch { setCopied("copyFailed"); } };
   return html`<li class=${ready ? "now" : ""} data-step="3"><div class="hub-step-body"><span><b>${sw("step3")}</b>
-      ${ready ? html`<small class="note hub-join-sentence">${sw("sentence", host)}</small>` : html`<small class="note" id="hubJoinStep3Off">${sw(pending ? "reading" : "step3Off")}</small>`}</span>
+      ${ready ? html`<small class="note hub-join-sentence">${sw("sentence", host)}</small>` : html`<small class="note" id="hubJoinStep3Off">${sw(pending ? "reading" : !step1 ? "paused" : step2 && !host ? "step3Off" : "step3Need2")}</small>`}</span>
     <button type="button" class="btn btn-sm" disabled=${!ready} aria-describedby=${ready ? undefined : "hubJoinStep3Off"} onClick=${copy}>${copied === "copied" ? sw("copied") : sw("copy")}</button>
     ${copied === "copyFailed" ? html`<p class="note" role="alert">${sw("copyFailed")}</p>` : null}
     <${EnrolmentCodeSlot} features=${features} client=${client} enabled=${step1} host=${host} onChanged=${onChanged} groupScope=${groupScope} ...${load ? { load } : {}} />
@@ -142,6 +149,11 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
     return () => { live = false; off?.(); };
   }, [client, groups, tick, admitted]);
   const changed = () => setTick((n) => n + 1);
+  // S-305: turning step 1 off asks first (it ends requests in progress); a finished write says what was saved.
+  const [askOff, setAskOff] = useState(false), [want, setWant] = useState(null), [saved, setSaved] = useState(null);
+  useEffect(() => { if (want !== null && !busy && view && view.enabled === want && !error) { setSaved(want); setWant(null); } else if (error) setWant(null); }, [busy, view, error, want]);
+  const write = (on) => { setAskOff(false); setSaved(null); setWant(on); onToggle?.(on); };
+  const toggle = (on) => { if (on) write(true); else { setSaved(null); setAskOff(true); } };
   const s1 = !!view && view.enabled === true, s2 = step2Done(policy, codes);
   // S-296: done by a live join code alone (no saved row lets anyone connect): the reason replaces step 2's empty-list line.
   const byCode = s2 && !(policy && policy.state === "enabled" && policyRows(policy).some(groupLetsJoin));
@@ -154,8 +166,12 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
       ${readError ? html`<button type="button" class="btn" onClick=${changed}>${sw("retry")}</button>` : null}</div>` : null}
     <ol class="hub-steps hub-join-steps">
       <li class=${s1 ? "done" : "now"} data-step="1"><div class="hub-step-body"><span><b>${sw("step1")}${mark(s1)}</b></span>
-        ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled} disabled=${busy || !!error} onChange=${(e) => onToggle?.(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}</div></li>
-      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${byCode ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}</span>
+        ${view ? html`<label class="check"><input type="checkbox" role="switch" class="s-ui-toggle" checked=${view.enabled && !askOff} disabled=${busy || !!error || askOff} onChange=${(e) => toggle(e.target.checked)} /><span>${sw("step1Switch")}</span></label>` : null}
+        ${askOff ? html`<div class="hub-join-off-confirm" role="alertdialog" aria-labelledby="hubJoinOffAsk"><p class="note" id="hubJoinOffAsk">${sw("offConfirm")}</p>
+          <div class="field-row"><button type="button" class="btn btn-sm btn-danger" disabled=${busy} onClick=${() => write(false)}>${sw("offYes")}</button>
+          <button type="button" class="btn btn-sm" onClick=${() => setAskOff(false)}>${sw("offNo")}</button></div></div>` : null}
+        ${saved !== null && view && view.enabled === saved ? html`<p class="note" role="status" data-step1-saved=${saved ? "on" : "off"}>${sw(saved ? "savedOn" : "savedOff")}</p>` : null}</div></li>
+      <li class=${s2 ? "done" : s1 ? "now" : ""} data-step="2"><div class="hub-step-body"><span><b>${sw("step2")}${mark(s2)}</b><small class="note">${listElsewhere === true ? sw("step2Admin") : html`${sw("step2Hint")}${features.includes("enrolment-code-v1") ? sw("step2Code") : ""}`}</small>${byCode ? html`<small class="note" role="status" data-step2-by-code="1">${sw("step2ByCode")}</small>` : null}${view && !s1 ? html`<small class="note" data-step2-paused="1">${sw("paused")}</small>` : null}</span>
         ${groups ? html`${policy && !(byCode && !policyRows(policy).length) ? html`<p class="note" data-step2-count=${String(policyRows(policy).length)}>${entries(policyRows(policy), policy.state)}</p>` : null}
           <div class="field-row hub-join-groups-link"><a class="btn btn-sm" href="/ui/hub/admin?view=allowed-list"
             onClick=${(e) => { e.preventDefault(); navigate("/ui/hub/admin?view=allowed-list"); }}>${sw("groupsPage")}</a></div>`

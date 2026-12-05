@@ -94,7 +94,7 @@ describe("the hub skill", () => {
   it("every label it quotes is a string the UI has", () => {
     const labels = ["Sign in to the Hub", "Account", "Password", "Sign in", "Sign in and connect Fleet", "That account and password didn't work.",
       "Let members connect Fleets", "Allow organization-account Fleet connections", "Who can connect a Fleet", "Edit the allowed list", "Chat with agents", "Share agents",
-      "Tell members how to connect", "Copy these instructions", "Finish steps 1 and 2 first.", "Individual invitations",
+      "Tell members how to connect", "Copy these instructions", "Finish step 2 first.", "Turn off", "Keep on", "Add by distinguished name", "Individual invitations",
       "Link with key fingerprint (Advanced)", "Edit AD connection", "Create join code", "Valid until", "Maximum Fleets", "Who can use it",
       "Anyone in the organization directory", "One AD group", "Use the group's distinguished name", "Find group", "Fleets per person",
       "Recent connections", "End this code now", "End this join code?", "This code cannot be used again.", "Fleets already connected are unchanged.",

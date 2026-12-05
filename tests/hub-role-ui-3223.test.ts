@@ -7,6 +7,8 @@ let ui:any,words:any;const pages:AppPage[]=[];
 beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-roles.js");words=await import("/assets/app-i18n.js");p.restore();});
 afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
 const button=(root:any,text:string)=>[...root.querySelectorAll("button")].find((b:any)=>b.textContent===text);
+// S-305: Administrator is the last row, so a test that assigns it presses that row's own Assign.
+const assignFor=async(p:any,name:string)=>{fire([...[...p.root.querySelectorAll("tr")].find((tr:any)=>tr.querySelector("td,th")?.textContent.startsWith(name))!.querySelectorAll("button")].at(-1)!,"click");await settle(10);};
 const view=()=>({policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments:[],denies:[]},permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}],rootSelfUsed:false});
 async function mount(lang="en",overrides:any={}){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});const ends=new Set<()=>void>();
@@ -39,7 +41,10 @@ it("an empty quota cannot silently become zero or advance the info step",async()
  expect(button(form,"Continue").disabled).toBe(true);fire(form,"submit");await settle(5);expect(p.root.querySelector(".hub-role-editor")).toBeNull();expect(client.rolePreview).not.toHaveBeenCalled();
 });
 it("management assignment cannot pick a group and root defaults use their dedicated checked operation",async()=>{
- const {p,client}=await mount();await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");expect(selects[1]!.querySelectorAll("option")[1]!.disabled).toBe(true);expect(panel.textContent).toContain("people only");
+ const {p,client}=await mount();await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,roleSelect=panel.querySelector("select")!;
+ // S-305: the first row's Assign is Manager's, Administrator is listed last; a management role has no subject choice at all (people only).
+ expect(roleSelect.value).toBe(builtinRoles().find(r=>r.kind==="manager")!.id);expect([...roleSelect.querySelectorAll("option")].at(-1)!.textContent).toBe("Administrator");expect(panel.querySelectorAll("select")[1]!.querySelectorAll("option")).toHaveLength(2);
+ roleSelect.value=builtinRoles().find(r=>r.kind==="admin")!.id;fire(roleSelect,"change");await settle(5);expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelectorAll("select")).toHaveLength(1);expect(panel.textContent).toContain("people only");
  await click(panel,"Cancel");await click(p.root,"Apply new defaults for myself");await click(p.root,"Save changes");expect(client.roleRootApply).toHaveBeenCalledWith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");expect(client.roleApply).not.toHaveBeenCalled();
 });
 it("drops a held settings preview after sign-out and never offers its Save",async()=>{
@@ -60,7 +65,7 @@ it("a failed save reports a save failure while keeping the draft available to re
 });
 it("adds multiple people through the shared picker and names the checked batch",async()=>{
  const one={realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"},two={realm:"corp",objectId:"22222222-2222-4222-8222-222222222222"};
- const {p,client}=await mount("en",{roleSearch:vi.fn(async(_kind:string,q:string)=>({ok:true,candidates:[{kind:"person",key:q==="Alex"?one:two,name:q==="Alex"?"Alex Chen":"Jo Lin",login:q.toLowerCase()}]}))});await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!;
+ const {p,client}=await mount("en",{roleSearch:vi.fn(async(_kind:string,q:string)=>({ok:true,candidates:[{kind:"person",key:q==="Alex"?one:two,name:q==="Alex"?"Alex Chen":"Jo Lin",login:q.toLowerCase()}]}))});await assignFor(p,"Administrator");const panel=p.root.querySelector(".hub-role-panel")!;
  for(const text of ["Alex","Jo"]){const input=panel.querySelector('input[type="search"]')!;input.value=text;fire(input,"input");await vi.waitFor(()=>expect([...panel.querySelectorAll("button")].some((b:any)=>b.getAttribute("aria-label")===`Choose ${text==="Alex"?"Alex Chen":"Jo Lin"}`)).toBe(true));await click(panel,"Choose");}
  expect(panel.querySelectorAll(".hub-role-selected .tag")).toHaveLength(2);await click(panel,"Review");expect(client.rolePreview.mock.calls[0][0].assignments.map((a:any)=>a.subject.person)).toEqual([one,two]);expect(panel.textContent).toContain("Administrator to Alex Chen");expect(panel.textContent).toContain("Administrator to Jo Lin");
 });
@@ -127,7 +132,7 @@ it.each(["en","zh-TW"])("shows cached person names and localized change/audit co
 it("carries a newly selected person's display name into the checked change summary",async()=>{
  const target={realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"};
  const {p}=await mount("en",{roleSearch:vi.fn(async()=>({ok:true,candidates:[{kind:"person",key:target,name:"Alex Chen",login:"alex"}]}))});
- await click(p.root,"Assign");const form=p.root.querySelector(".hub-role-panel"),input=form.querySelector('input[type="search"]');input.value="Al";fire(input,"input");
+ await assignFor(p,"Administrator");const form=p.root.querySelector(".hub-role-panel"),input=form.querySelector('input[type="search"]');input.value="Al";fire(input,"input");
  await vi.waitFor(()=>expect(button(form,"Choose")).toBeTruthy());await click(form,"Choose");await click(form,"Review");
  expect(p.root.querySelector("[data-role-review]").textContent).toContain("You are giving Administrator to Alex Chen.");
 });

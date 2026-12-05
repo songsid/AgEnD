@@ -145,6 +145,22 @@ it.each(["en","zh-TW"])("shows creation policy to admins and saves selected iden
   fire([...policy.querySelectorAll("button")].find((b:any) => b.textContent === (lang === "en" ? "Save" : "儲存")),"click"); await settle(20);
   expect(saveTeamSettings).toHaveBeenCalledWith({revision:7,creators:[{kind:"person",id:member}]});
 });
+// S-305 (Lumen, S-304 point 10): the creators card is on the list only; Department is not drawn when the directory has none.
+it("S-305: Who can create teams stays on the list; an open team shows its editor alone", async () => {
+  const {p} = await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:7,canCreate:true,canConfigure:true,creators:[],departments:true}}))});
+  expect(p.root.querySelector(".hub-team-policy")).toBeTruthy();
+  await open(p); expect(p.root.querySelector(".hub-team-policy")).toBeNull(); expect(p.root.textContent).toContain("Engineering");
+});
+it.each([[false,null],[true,"Department"],[undefined,"Department"]])("S-305: departments %s: a new team's Department line is drawn only when listed", async (departments,line) => {
+  const {p}=await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],...(departments===undefined?{}:{departments})}}))});
+  fire(button(p,"New team"),"click"); await settle(15);
+  const head=[...p.root.querySelectorAll(".hub-team-head p.note")].find((n:any)=>n.textContent.startsWith("Department"));
+  if(line===null) expect(head).toBeUndefined(); else expect(head.textContent).toBe("Department: Choose a department");
+});
+it("S-305: a team that already has a department keeps its line even where none can be listed", async () => {
+  const {p}=await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],departments:false}}))});
+  await open(p); expect([...p.root.querySelectorAll(".hub-team-head p.note")].map((n:any)=>n.textContent)).toContain("Department: Engineering");
+});
 it("a permitted manager can create with no department, and ordinary members cannot edit", async () => {
   const {p,c}=await mount("lead","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:false,creators:[]}}))});
   fire(button(p,"New team"),"click"); await settle(15);

@@ -22,7 +22,9 @@ describe("step 3 and the join-code slot", () => {
     const p = await mount(js.JoinStep3, { webOrigin: "https://hub.example.com", step1: s1, step2: s2 });
     const b = p.root.querySelector("li[data-step='3'] button");
     expect(b.disabled).toBe(true); expect(b.getAttribute("aria-describedby")).toBe("hubJoinStep3Off");
-    expect(p.root.textContent).toContain("Finish steps 1 and 2 first.");
+    // S-305: it names what is missing — step 1 off pauses the rest (codes too); with step 1 on, only step 2.
+    expect(p.root.textContent).not.toContain("Finish steps 1 and 2 first.");
+    expect(p.root.querySelector("#hubJoinStep3Off").textContent).toBe(s1 ? "Finish step 2 first." : "Paused while step 1 is off: no one can connect a Fleet, and join codes don't work.");
   });
   it.each([["en", "In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the organization account."], ["zh-TW", "在 AgEnD 的「設定 → Hub」輸入 hub.example.com，再用組織帳號登入。"]])("steps done (%s): the sentence and its copy", async (lang, sentence) => {
     const p = await mount(js.JoinStep3, { webOrigin: "https://hub.example.com:443", step1: true, step2: true }, lang);
@@ -139,6 +141,34 @@ describe("step 2: who can join", () => {
     const said = [...p.root.querySelectorAll("[data-step2-by-code]")].map((n: any) => n.textContent);
     expect(said).toEqual([reason]);
     expect(p.root.querySelector("li[data-step='2']").textContent).not.toContain(empty);
+  });
+  // S-305 (S-304 points 1–2): step 1 off pauses steps 2–3; turning it off asks first; a finished write says what was saved.
+  it.each(["en", "zh-TW"])("S-305: step 1 off asks first, then the steps say paused and the saved line says so (%s)", async (lang) => {
+    const c = client({ codes: [{ id: "c1", state: "live" }] }), writes: boolean[] = [];
+    const props: any = { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com", onToggle: (on: boolean) => writes.push(on) };
+    const p = await mount(js.HubJoinCard, props, lang); await settle(10);
+    // A live code with step 1 on: step 3 is ready, so no "finish steps" line at all.
+    expect(p.root.querySelector("#hubJoinStep3Off")).toBeNull();
+    const sw = () => p.root.querySelector("li[data-step='1'] input[role=switch]");
+    sw().checked = false; fire(sw(), "change"); await settle(5);
+    expect(writes).toEqual([]);
+    const ask = p.root.querySelector(".hub-join-off-confirm");
+    expect(ask.textContent).toContain(lang === "en" ? "Connection requests still in progress end, and join codes stop working" : "還在進行的連接要求會結束，加入碼也會失效");
+    fire([...ask.querySelectorAll("button")].find((b: any) => b.textContent === (lang === "en" ? "Keep on" : "保持開啟")), "click"); await settle(5);
+    expect(p.root.querySelector(".hub-join-off-confirm")).toBeNull(); expect(sw().checked).toBe(true); expect(writes).toEqual([]);
+    sw().checked = false; fire(sw(), "change"); await settle(5);
+    fire([...p.root.querySelectorAll(".hub-join-off-confirm button")].find((b: any) => b.textContent === (lang === "en" ? "Turn off" : "關閉")), "click"); await settle(5);
+    expect(writes).toEqual([false]);
+    await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: false, revision: 5, companyLink: null } })); await settle(10);
+    expect(p.root.querySelector("[data-step1-saved]").getAttribute("data-step1-saved")).toBe("off");
+    const paused = lang === "en" ? "Paused while step 1 is off: no one can connect a Fleet, and join codes don't work." : "步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。";
+    expect(p.root.querySelector("[data-step2-paused]").textContent).toBe(paused);
+    expect(p.root.querySelector("#hubJoinStep3Off").textContent).toBe(paused);
+    // Turning it back on writes at once (no question) and says so.
+    sw().checked = true; fire(sw(), "change"); await settle(5); expect(writes).toEqual([false, true]);
+    await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: true, revision: 6, companyLink: null } })); await settle(10);
+    expect(p.root.querySelector("[data-step1-saved]").textContent).toBe(lang === "en" ? "Saved: members can connect Fleets." : "已儲存：成員可以連接 Fleet。");
+    expect(p.root.querySelector("[data-step2-paused]")).toBeNull();
   });
   it("S-296: with no live code the empty list still says so, and no reason is shown", async () => {
     const c = client({ codes: [] });

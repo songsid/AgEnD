@@ -137,6 +137,8 @@ it.each(["en", "zh-TW"] as const)("edits the everyone switch independently of na
   });
   const input = pg.root.querySelector(".hub-admin-creators input[type=checkbox]")!;
   expect(input.parentElement!.textContent).toContain(lang === "en" ? "Everyone who can chat with agents" : "所有可以和 Agent 聊天的人");
+  // S-305 (Lumen, S-304 point 6): one line gives the chat rule its address.
+  expect(pg.root.querySelector("[data-rooms-chat-note]")!.textContent).toBe(lang === "en" ? "Who can chat with agents is set under Permissions." : "誰可以和 Agent 聊天，在「權限」決定。");
   expect(input.checked).toBe(false);
   input.checked = true; fire(input, "change"); await settle(20);
   expect(writes(calls)).toEqual([["PUT", "/hub/v1/admin/rooms/creators", { everyone: true }]]);

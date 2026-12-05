@@ -30,6 +30,31 @@ async function choose(p: AppPage) {
   await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
   fire(p.root.querySelector("dialog .hub-group-hits button"), "click"); await settle(8);
 }
+describe("S-305: the create dialog's hints (Lumen, S-304 point 11)", () => {
+  it("Maximum Fleets says what it counts; an empty search offers the distinguished-name route there", async () => {
+    const c = fake({ searchGroups: vi.fn(async () => ({ ok: true, groups: [], truncated: false })) }), p = await mount(c);
+    expect(p.root.querySelector("#hubCodeMaxHint").textContent).toBe("How many Fleets in total can connect with this code (1–200).");
+    expect(p.root.querySelector("#hubCodeMax").getAttribute("aria-describedby")).toBe("hubCodeMaxHint");
+    const box = p.root.querySelector("#hubEnrolmentScopeSearch"); box.value = "zz"; fire(box, "input");
+    await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
+    expect(p.root.querySelector("#hubEnrolmentScopeSearchNote").textContent).toContain("If you know the group's distinguished name, add it by that.");
+    fire(p.root.querySelector("dialog [data-group-use-dn]"), "click"); await settle(8);
+    expect(p.root.querySelector("#hubEnrolmentScopeSearch")).toBeNull(); expect(p.root.querySelector("#hubCodeGroupDn")).not.toBeNull();
+  });
+  it("a directory that cannot list groups: One AD group is disabled and the dialog says why", async () => {
+    const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: false })) });
+    const p = page({ url: "https://hub.example.test/ui/hub/admin" }); mounted.push(p); i18n.setLang("en", { store: false });
+    await p.mount(h(codes.HubEnrolmentCode, { client: c, enabled: true, host: "hub.example.test" })); await settle(15);
+    fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Create join code"), "click"); await settle(15);
+    expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(true);
+    expect(p.root.querySelector("[data-code-no-groups]").textContent).toBe("This directory can't list groups for permissions: that needs Active Directory over LDAPS.");
+  });
+  it("a directory that lists groups keeps the option", async () => {
+    const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: true })) }), p = await mount(c);
+    expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(false); expect(p.root.querySelector("[data-code-no-groups]")).toBeNull();
+    expect(p.root.querySelector("#hubCodeScope").value).toBe("group");
+  });
+});
 describe("B2 scope uses U2's actual picker safely", () => {
   it("two pickers have separate labels; the selected hit is resolved before exact scope is sent", async () => {
     const c = fake(), p = await mount(c);
