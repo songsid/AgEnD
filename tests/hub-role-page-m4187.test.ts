@@ -116,7 +116,8 @@ it.each(["en","zh-TW"] as const)("same-named AD groups carry their path; unique 
  expect(tabs(p)[0]).toBe(lang==="en"?"Members · 2":"指派對象 · 2");
  // The editor shows the full identity of the subject and the scope before Review.
  fire(rows[2]!.querySelector("button.hub-mb-name")!,"click");await settle(10);
- const panel=text(p.root.querySelector(".hub-role-panel")!);expect(panel).toContain(teamDn);expect(panel).toContain("CN=Sales\\, North,OU=EMEA,DC=corp,DC=example");
+ // Lumen (#4870): one form in both places, the name and under it the path without the name.
+ const panel=text(p.root.querySelector(".hub-role-panel")!);expect(panel).toContain("Support Team×OU=Groups,DC=corp,DC=example");expect(panel).toContain("Sales, North OU=EMEA,DC=corp,DC=example");expect(panel).not.toContain("CN=");
 });
 // Prism (#4870) P3: back from a role's page, focus returns to that role's button.
 it("back from a role's page focuses that role's column head",async()=>{
