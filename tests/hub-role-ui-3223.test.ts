@@ -47,6 +47,11 @@ it("management assignment cannot pick a group and root defaults use their dedica
  roleSelect.value=builtinRoles().find(r=>r.kind==="admin")!.id;fire(roleSelect,"change");await settle(5);expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelectorAll("select")).toHaveLength(1);expect(panel.querySelector("[data-assign-people-only]")!.textContent).toBe("The Administrator role can be given to people only, not to AD groups.");
  await click(panel,"Cancel");await click(p.root,"Apply new defaults for myself");await click(p.root,"Save changes");expect(client.roleRootApply).toHaveBeenCalledWith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");expect(client.roleApply).not.toHaveBeenCalled();
 });
+it.each([["en","This role manages the Hub, so it can be given to people only, not to AD groups."],["zh-TW","這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。"]])("S-305: a custom role with management permissions says why it is people only (%s)",async(lang,said)=>{
+ const current=view();current.policy.roles.unshift({id:"hub-keepers",name:"Hub keepers",kind:"custom",permissions:[MANAGEMENT_PERMISSIONS[0]!],defaultMaxFleets:0} as any);
+ const {p}=await mount(lang,{roles:vi.fn(async()=>({ok:true,view:current}))});await assignFor(p,"Hub keepers");const panel=p.root.querySelector(".hub-role-panel")!;
+ expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelector("[data-assign-people-only]")!.textContent).toBe(said);
+});
 it("drops a held settings preview after sign-out and never offers its Save",async()=>{
  let release!:(value:any)=>void;const {p,client,end}=await mount("en",{rolePreview:vi.fn(()=>new Promise(resolve=>release=resolve))});await click(p.root,"Roles settings");await click(p.root,"Turn roles off");end();release({ok:true,previewDigest:"x",impact:{}});await settle(15);expect(button(p.root,"Save changes")).toBeUndefined();expect(client.roleApply).not.toHaveBeenCalled();
 });
