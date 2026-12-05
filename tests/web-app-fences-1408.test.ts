@@ -367,6 +367,8 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     p.root.querySelector(".tb-project-open").click(); await settle(6);
     expect(p.root.querySelector('[data-tile="M-1"] .tb-tile-note.wrapup')).toBeNull();
     expect(p.root.querySelector('[data-tile="M-2"] .tb-tile-note.wrapup').textContent).toBe("0 of 1 checklist items ticked");
+    // The sentence replaces the compact fraction on that tile (no "0/1" beside it).
+    expect(p.root.querySelector('[data-tile="M-2"] .tb-tile-foot').textContent).not.toContain("0/1");
     p.root.querySelector(".tb-bar-head .btn-ghost").click(); await settle(6);
     p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(8);      // M-1 is first: wrapped up
     expect(p.root.querySelector("dialog")).toBeNull();
@@ -383,11 +385,17 @@ describe("3f. confirming a card with unticked checklist items asks first (S-310:
     await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|wrap3|en" }));
     await settle(6);
     expect(p.root.querySelector(".tb-wait-reason.wrapup")).toBeNull();
+    // The tile, before any write: mounted in review, no checklist line, and its compact fraction kept.
+    p.root.querySelector(".tb-project-open").click(); await settle(6);
+    const tile = p.root.querySelector('[data-tile="M-2"]');
+    expect(tile).not.toBeNull();
+    expect(tile.querySelector(".tb-tile-waits")).not.toBeNull();
+    expect(tile.querySelector(".tb-tile-note.wrapup")).toBeNull();
+    expect(tile.querySelector(".tb-tile-foot").textContent).toContain("1/1");
+    p.root.querySelector(".tb-bar-head .btn-ghost").click(); await settle(6);
     p.root.querySelector(".tb-wait-row .btn-primary").click(); await settle(8);
     expect(p.root.querySelector("dialog")).toBeNull();
     expect(posts()).toEqual(['POST /ui/tasks/cards/M-2/move {"to":"done","version":3}']);
-    p.root.querySelector(".tb-project-open")?.click(); await settle(6);
-    expect(p.root.querySelector('[data-tile="M-2"] .tb-tile-note.wrapup')).toBeNull();
   });
 
   it("the count in both languages, only while items are unticked; the old gap words are gone", async () => {
