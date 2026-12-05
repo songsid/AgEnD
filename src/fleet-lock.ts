@@ -246,6 +246,11 @@ export function setProcessFleetLock(handle: FleetLockHandle): void {
   processFleetLock = handle;
 }
 
+/** This process's own fleet.lock record (its nonce names its generation in an update attempt), if it holds one. */
+export function processFleetLockRecord(): Readonly<FleetLockRecord> | null {
+  return processFleetLock?.record ?? null;
+}
+
 /** Private coordinator currentness, not an authorization for a person or an agent. Never acquires/takes over a lock. */
 export function captureProcessFleetLease(dataDir: string): Readonly<{ id: string; current(): boolean }> | null {
   const handle = processFleetLock;
