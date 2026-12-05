@@ -18,7 +18,7 @@ register("hubSelfUpdate", {
     title: "AgEnD on this Hub",
     current: "Current", available: "Available", recommended: "Recommended for Fleets", upToDate: "Up to date", notChecked: "Not checked yet",
     checked: "Last checked {0}", checkFailed: "The last check didn't finish.", check: "Check for updates", checking: "Checking…",
-    channel_alpha: "alpha", channel_beta: "beta line", channel_stable: "stable",
+    channel_alpha: "alpha", channel_beta: "beta line", channel_stable: "stable", withChannel: "v{0} ({1})",
     canUpdate: "AgEnD can update itself here.", cantUpdate: "AgEnD can't update here until this is fixed:",
     outage: "Updating restarts the Hub. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves. Agents' work on their own Fleets is not affected.",
     updateNow: "Update now", whenIdle: "Update when idle", pickTime: "Pick a time", notNow: "Not now", cancel: "Cancel",
@@ -40,7 +40,7 @@ register("hubSelfUpdate", {
     title: "這個 Hub 上的 AgEnD",
     current: "目前版本", available: "可用版本", recommended: "建議 Fleet 使用", upToDate: "已是最新版本", notChecked: "尚未檢查",
     checked: "上次檢查：{0}", checkFailed: "上次檢查沒有完成。", check: "檢查更新", checking: "檢查中…",
-    channel_alpha: "alpha", channel_beta: "beta 版本線", channel_stable: "穩定版",
+    channel_alpha: "alpha", channel_beta: "beta 版本線", channel_stable: "穩定版", withChannel: "v{0}（{1}）",
     canUpdate: "AgEnD 可以在這裡自行更新。", cantUpdate: "AgEnD 要等這個問題處理後才能在這裡更新：",
     outage: "更新會讓 Hub 重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。各 Fleet 上 Agent 的工作不受影響。",
     updateNow: "立即更新", whenIdle: "閒置時更新", pickTime: "選擇時間", notNow: "稍後再說", cancel: "取消",
@@ -121,7 +121,8 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
   }, [info && running, restart]);
 
   if (info === null) return null;
-  if (info === undefined) return html`<section class="card hub-self-update"><${Skeleton} variant="form" lines=${3} /></section>`;
+  // Overview's own section shape (a heading over the card), as its other sections.
+  if (info === undefined) return html`<section class="hub-ov-section hub-self-update"><h3>${hu("title")}</h3><div class="card"><${Skeleton} variant="form" lines=${3} /></div></section>`;
   const c = info.card, offer = info.offer, version = c?.version ?? offer?.version ?? "";
   const fails = failedChecks(info.preflight), press = info.canPress === true;
   const answer = async (body, ask) => {
@@ -159,15 +160,16 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
     : c?.state === "waiting-idle" ? hu("waiting", version)
     : c?.state === "not-now" && c.notNowUntil ? hu("notNowUntil", at(c.notNowUntil)) : null;
   const channel = offer?.channel ? hu(`channel_${offer.channel}`) : "";
-  return html`<section class="card hub-self-update" aria-labelledby="hubSelfUpdateTitle">
+  return html`<section class="hub-ov-section hub-self-update" aria-labelledby="hubSelfUpdateTitle">
     <h3 id="hubSelfUpdateTitle">${hu("title")}</h3>
+    <div class="card hub-self-update-card">
     <div class="grid2 hub-self-update-versions">
       <div class="field"><span>${hu("current")}</span><strong>${info.current ? `v${info.current}` : "—"}</strong></div>
-      <div class="field"><span>${hu("available")}</span><strong>${offer ? `v${offer.version}${channel ? ` (${channel})` : ""}` : info.checkedAt ? hu("upToDate") : hu("notChecked")}</strong></div>
+      <div class="field"><span>${hu("available")}</span><strong>${offer ? (channel ? hu("withChannel", offer.version, channel) : `v${offer.version}`) : info.checkedAt ? hu("upToDate") : hu("notChecked")}</strong></div>
       ${info.recommended ? html`<div class="field"><span>${hu("recommended")}</span><strong>v${info.recommended}</strong></div>` : null}
     </div>
-    <p class="note hub-self-update-checked">${info.checkFailed ? hu("checkFailed") : info.checkedAt ? hu("checked", at(info.checkedAt)) : ""}
-      ${press ? html` ${btn(busy ? hu("checking") : hu("check"), check)}` : null}</p>
+    <div class="field-row hub-self-update-checked"><span class="note">${info.checkFailed ? hu("checkFailed") : info.checkedAt ? hu("checked", at(info.checkedAt)) : ""}</span>
+      ${press ? btn(busy ? hu("checking") : hu("check"), check) : null}</div>
     ${info.preflight ? html`<div class=${`hub-self-update-preflight ${fails.length ? "warn" : "ok"}`} role="status">${fails.length
       ? html`<p><span aria-hidden="true">✗ </span>${hu("cantUpdate")}</p>${fails.map((f) => html`<p>${checkRich(f, version)}</p>`)}`
       : html`<p><span aria-hidden="true">✓ </span>${hu("canUpdate")}</p>`}</div>` : null}
@@ -176,11 +178,12 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
     ${result ? html`<p class="hub-self-update-result" role="status">${result}</p>` : null}
     ${actions.filter(Boolean).length ? html`<div class="field-row hub-self-update-actions">${actions.filter(Boolean)}</div>` : null}
     ${Array.isArray(info.pause) ? html`<div class="hub-self-update-pause">
-      <p><span>${hu("pauseTitle")}</span>: ${info.pause.length ? null : hu("pauseNone")}</p>
-      ${info.pause.length ? html`<ul class="hub-self-update-pause-list">${info.pause.map((w, i) => html`<li key=${i} class="mono">${pauseLine(w)}</li>`)}</ul>` : null}
-      <p class="note muted">${hu("pauseWhere")}</p></div>` : null}
+      <p class="hub-self-update-pause-title"><strong>${hu("pauseTitle")}</strong></p>
+      ${info.pause.length ? html`<ul class="note hub-self-update-pause-list">${info.pause.map((w, i) => html`<li key=${i}>${pauseLine(w)}</li>`)}</ul>` : html`<p class="note hub-self-update-pause-none">${hu("pauseNone")}</p>`}
+      <p class="note muted hub-self-update-pause-where">${hu("pauseWhere")}</p></div>` : null}
     ${press ? null : html`<p class="note hub-self-update-readonly">${hu("readOnly")}</p>`}
     <p class="note muted hub-self-update-help">${hu("goBack")}</p>
     ${press ? html`<${PickTimeHost} />` : null}
+    </div>
   </section>`;
 }

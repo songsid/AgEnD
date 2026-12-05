@@ -33,7 +33,7 @@ const press = async (p: AppPage, label: string) => {
 
 it.each([
   ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Set on the Hub's computer, in its own AgEnD Settings → Update.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
-  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3 (beta 版本線)", "這些時段不更新", "一、三 09:00–18:00", "六 22:00–06:00", "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
+  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "一、三 09:00–18:00", "六 22:00–06:00", "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
 ])("%s: the versions, the pause windows read-only with where they are set, the outage, and the buttons", async (language, title, available, pauseTitle, first, second, where, labels) => {
   const pause = [{ days: [3, 1], from: "09:00", to: "18:00" }, { days: [6], from: "22:00", to: "06:00" }];
   const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ pause })) });
@@ -42,7 +42,8 @@ it.each([
   expect(text(p, ".hub-self-update-versions")).toContain(available);
   expect(text(p, ".hub-self-update-pause")).toContain(pauseTitle);
   expect([...p.root.querySelectorAll(".hub-self-update-pause-list li")].map((li: any) => li.textContent)).toEqual([first, second]);
-  expect(text(p, ".hub-self-update-pause .note")).toBe(where);
+  expect(text(p, ".hub-self-update-pause-title")).toBe(pauseTitle);
+  expect(text(p, ".hub-self-update-pause-where")).toBe(where);
   expect(p.root.querySelector(".hub-self-update-pause input, .hub-self-update-pause select, .hub-self-update-pause button")).toBeNull();   // read-only
   expect(p.root.querySelector(".hub-self-update-outage")).not.toBeNull();
   expect(buttons(p)).toEqual(labels);
@@ -51,7 +52,8 @@ it.each([
 
 it.each([["en", "None"], ["zh-TW", "沒有"]])("%s: no pause windows says so", async (language, none) => {
   const { p } = await mount(language);
-  expect(text(p, ".hub-self-update-pause p")).toContain(none);
+  expect(text(p, ".hub-self-update-pause-title")).not.toMatch(/[:：]$/);
+  expect(text(p, ".hub-self-update-pause-none")).toBe(none);
   expect(p.root.querySelector(".hub-self-update-pause-list")).toBeNull();
 });
 
