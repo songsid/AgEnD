@@ -578,7 +578,7 @@ const enMessages = {
     "runtime.update.attention": "Runtime update needs attention",
     "runtime.update.failed": "{0}: update failed ({1} / {2}). Previous code kept; open Settings → Runtime.",
     "needs.reason.tmux_hold": "Held: an old tmux server or window",
-    "hub.room.clockSkew": "This computer's clock differs from the Hub's, or the request arrived too late, so the question has not reached the agent. Check both clocks; it reaches the agent if a Hub retry succeeds before it expires.",
+    "hub.room.clockSkew": "This computer's clock may differ from the Hub's, or the request arrived too late, so the question has not reached the agent. Check both clocks; it reaches the agent if a Hub retry succeeds before it expires.",
     "hub.contactRefused": "Not sent: this turn is answering a Hub question, so it can't contact other agents. Messages to other agents work again from your next turn.",
     "hub.contactRefusedFor": "Not sent: this turn is answering Hub question {0}, so it can't contact other agents. This is not stuck: it lifts when this answer turn ends. Put your whole answer in report_result to agend-hub with correlation_id {0}; messages to other agents work again from your next turn.",
     "contact.held": "Contact application awaiting approval. Do not resend it.",

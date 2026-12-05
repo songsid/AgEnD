@@ -71,7 +71,7 @@ describe("S-309: the leader's rulings, pinned to the byte", () => {
     }
   });
   it("review #4830: the Hub clock warning — not delivered; delivered only if a retry succeeds before expiry", () => pin("hub.room.clockSkew", [],
-    "This computer's clock differs from the Hub's, or the request arrived too late, so the question has not reached the agent. Check both clocks; it reaches the agent if a Hub retry succeeds before it expires.",
+    "This computer's clock may differ from the Hub's, or the request arrived too late, so the question has not reached the agent. Check both clocks; it reaches the agent if a Hub retry succeeds before it expires.",
     "這台電腦與 Hub 的時鐘可能不同，或問題送達得太晚，所以問題沒有交給 Agent。請檢查兩邊的時間；若 Hub 在問題到期前重試成功，問題就會交給 Agent。"));
   it("Needs you: one checklist fact for the person deciding (no 'not wrapped up', no 'no result')", () => {
     pin("needs.task_checklist", ["1", "3"], "1 of 3 checklist items ticked", "清單已勾 1/3 項");
