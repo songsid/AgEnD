@@ -44,7 +44,7 @@ try{
 
  const pw=createRequire(REPO+'/package.json')('playwright-core');
  browser=await pw.chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{}),args:['--no-sandbox','--no-proxy-server','--host-resolver-rules=MAP hub.example.test 127.0.0.1']});receipt.browser=browser.version();
- const combos=[{device:'desk',lang:'en',theme:'light'},{device:'desk',lang:'zh-TW',theme:'light'},{device:'phone',lang:'en',theme:'dark'},{device:'phone',lang:'zh-TW',theme:'dark'}];
+ const combos=[{device:'desk',lang:'en',theme:'light'},{device:'desk',lang:'zh-TW',theme:'light'},{device:'phone',lang:'en',theme:'dark'},{device:'phone',lang:'zh-TW',theme:'dark'}].filter(c=>!process.env.LANGS||process.env.LANGS.split(',').includes(c.lang));
  const seed:any={};
  // Morgan and Riley sign in once (before any group rule), so the Hub knows them; Riley's AD groups are kept later.
  for(const who of [joiner,member]){const ctx=await browser.newContext({ignoreHTTPSErrors:true});try{await ctx.addInitScript({content:'window.__name=fn=>fn;'});await ctx.route('**/*',async(q:any)=>{const u=new URL(q.request().url());if(u.origin!==origin){receipt.foreign.push(q.request().url());return q.abort()}return q.continue()});

@@ -1,0 +1,314 @@
+{
+  "source": "41c43f65f632207291b6c9fc1c76cb677e907e40",
+  "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
+  "checks": [
+    {
+      "name": "both TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: connect never Allowed beside code/approval",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no double brackets",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: role via AD group with end date",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: allowed-list team",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: named list",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: connect never Allowed beside code/approval",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no double brackets",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: can't-tell rows show only the reason",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: can't-tell reason",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: connect never Allowed beside code/approval",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no double brackets",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: role via AD group with end date",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: allowed-list team",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: named list",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: connect never Allowed beside code/approval",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no double brackets",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: can't-tell rows show only the reason",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: can't-tell reason",
+      "ok": true
+    },
+    {
+      "name": "seeded",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "desk-light-zh-TW-mixed.png",
+      "sha256": "2d1be5c65c9a5a609e5e9b5e7120222d26ecc07a9a7dd2dd921b99645d12206a"
+    },
+    {
+      "path": "desk-light-zh-TW-cant-tell.png",
+      "sha256": "3d22f94bac7c0a1b7f9347a8170ae8e9a51ead371c60b8f68b93fb915ba71d09"
+    },
+    {
+      "path": "phone-dark-zh-TW-mixed.png",
+      "sha256": "abc87cbd5962810f6ccdab791f24592f7e09c9c7d4fac3b31eb6ac3408f74512"
+    },
+    {
+      "path": "phone-dark-zh-TW-cant-tell.png",
+      "sha256": "62b896a627448777360a6d65deab4e5cd8f736e42ee1c64698fec8502fb6c987"
+    }
+  ],
+  "notes": [
+    {
+      "signedIn": "morgan",
+      "url": "https://hub.example.test:33615/ui/hub"
+    },
+    {
+      "signedIn": "riley",
+      "url": "https://hub.example.test:33615/ui/hub"
+    },
+    {
+      "signedIn": "riley",
+      "visit": "/hub/v1/me/welcome",
+      "r": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "v": 1,
+          "mode": "enabled",
+          "chat": {
+            "state": "allow"
+          },
+          "publish": {
+            "state": "allow"
+          },
+          "connect": {
+            "state": "allow",
+            "maxFleets": 1,
+            "fleets": []
+          }
+        }
+      }
+    },
+    {
+      "seed": {
+        "team": {
+          "status": 201,
+          "teamId": "d24d03c1-eede-468f-bdb6-6c1f64efef37"
+        },
+        "policy": {
+          "preview": 200,
+          "save": 200,
+          "state": "enabled"
+        },
+        "roles": {
+          "preview": 200,
+          "apply": 200
+        },
+        "creators": 200,
+        "rileyWelcome": 200,
+        "done": true
+      }
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "name": "mixed",
+      "rows": [
+        "和 Agent 聊天 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "分享 Agent 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "連接 Fleet 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止",
+        "開房間 可以 名單：他自己的項目",
+        "用自己的 AI App 不可以 全部關閉",
+        "個人 Agent 不可以 全部關閉"
+      ]
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "name": "cant-tell",
+      "rows": [
+        "和 Agent 聊天 無法判斷 這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
+        "分享 Agent 無法判斷 這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
+        "連接 Fleet 無法判斷 這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
+        "開房間 不可以 沒有任何來源允許",
+        "用自己的 AI App 不可以 全部關閉",
+        "個人 Agent 不可以 全部關閉"
+      ]
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "name": "mixed",
+      "rows": [
+        "和 Agent 聊天 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "分享 Agent 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "連接 Fleet 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止",
+        "開房間 可以 名單：他自己的項目",
+        "用自己的 AI App 不可以 全部關閉",
+        "個人 Agent 不可以 全部關閉"
+      ]
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "name": "cant-tell",
+      "rows": [
+        "和 Agent 聊天 無法判斷 這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
+        "分享 Agent 無法判斷 這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
+        "連接 Fleet 無法判斷 這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
+        "開房間 不可以 沒有任何來源允許",
+        "用自己的 AI App 不可以 全部關閉",
+        "個人 Agent 不可以 全部關閉"
+      ]
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "calls": {
+    "desk-light-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "PUT /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/teams 201",
+      "GET /hub/v1/admin/group-policy 200",
+      "POST /hub/v1/admin/group-policy/preview 200",
+      "PUT /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/roles 200",
+      "POST /hub/v1/roles/preview 200",
+      "POST /hub/v1/roles/apply 200",
+      "PUT /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "POST /hub/v1/admin/people/known 200",
+      "POST /hub/v1/admin/people/permissions 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "POST /hub/v1/admin/people/known 200",
+      "POST /hub/v1/admin/people/permissions 200",
+      "GET /hub/v1/teams 200"
+    ],
+    "phone-dark-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "POST /hub/v1/admin/people/known 200",
+      "POST /hub/v1/admin/people/permissions 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "POST /hub/v1/admin/people/known 200",
+      "POST /hub/v1/admin/people/permissions 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ]
+  },
+  "browser": "156.0.8078.4",
+  "status": "PASS"
+}
