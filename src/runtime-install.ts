@@ -54,11 +54,14 @@ function defaultTemplate(): string {
 function personalPrivacyPayload(): string {
   const script = readFileSync(new URL("../templates/runtime-assets/runtime-pane-private.ps1", import.meta.url), "utf8");
   // Keep the audited payload within the installer cap and the served PowerShell ASCII-only.
-  const next = "Set AGEND_PERSONAL_RUNTIME_INSTALL_DIR to a new private folder and run the install command again.\n請將 AGEND_PERSONAL_RUNTIME_INSTALL_DIR 設為新的私人資料夾，再執行一次安裝指令。";
+  const next = [
+    "Choose a new, dedicated folder on a local NTFS drive. Replace the example path, run this line in PowerShell, then get a fresh install command.",
+    "請選擇本機 NTFS 磁碟上的新專用資料夾。請將範例路徑換成你的路徑，在 PowerShell 執行這一行，再取得新的安裝指令。",
+    "$env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR = 'D:\\agend-runtime'",
+  ].join("\n");
   return gzipSync(JSON.stringify({
     script,
     refused: "Windows account \"{0}\" has permissions that prevent a private Runtime installation.\nWindows 帳號「{0}」的權限使 Runtime 無法安裝到私人位置。\n" + next,
-    unverified: "Windows could not verify a private Runtime install location.\nWindows 無法確認 Runtime 的安裝位置是私人資料夾。\n" + next,
   })).toString("base64");
 }
 /** Stamps the validated version and bundle hash into the template; an unvalidated value never reaches the script. */

@@ -163,6 +163,22 @@ try {
  & $script -Directory $alternate -RuntimeProfile -Installer
  $alternateAcl = (Get-Item -LiteralPath $alternate).GetAccessControl()
  Assert ($alternateAcl.AreAccessRulesProtected -and @($alternateAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])).Count -eq 2) 'Alternate install did not get a private DACL'
+ if (Get-Command pwsh.exe -ErrorAction SilentlyContinue) {
+  $corePath = Join-Path $work 'private-install-core'
+  & pwsh.exe -NoProfile -NonInteractive -File $script -Directory $corePath -RuntimeProfile -Installer
+  Assert ($LASTEXITCODE -eq 0 -and (Get-Item -LiteralPath $corePath).GetAccessControl().AreAccessRulesProtected) 'PowerShell 7 did not create a protected directory'
+  & pwsh.exe -NoProfile -NonInteractive -File $script -Directory $corePath -RuntimeProfile -Installer
+  Assert ($LASTEXITCODE -eq 0) 'PowerShell 7 could not reuse a private directory'
+  $coreDenied = Join-Path $scratchLocal 'refused-core'
+  $coreBefore = Sddl $scratchLocal
+  $output = & {
+   $ErrorActionPreference = 'Continue'
+   & pwsh.exe -NoProfile -NonInteractive -File $script -Directory $coreDenied -RuntimeProfile -Installer 2>&1
+  }
+  Assert ($LASTEXITCODE -eq 1 -and ($output -join ' ') -match 'ancestor can be replaced') 'PowerShell 7 did not report the unsafe ancestor'
+  Assert (-not (Test-Path -LiteralPath $coreDenied) -and (Sddl $scratchLocal) -ceq $coreBefore) 'PowerShell 7 altered the refused hierarchy'
+  $cases++
+ }
  Write-Host 'Protected install and four inherited ACL shapes passed'
  $cases++
  # Exercise the shipped path selector with the real privacy check in the installer scope.
