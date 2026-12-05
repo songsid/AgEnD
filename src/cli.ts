@@ -1964,7 +1964,7 @@ program
         const hands = realHands(DATA_DIR);
         let installPrefix = npmPrefixFound;
         try { installPrefix = realpathSync(npmPrefixFound); } catch { /* the prefix lock says so */ }
-        markUpdateInProgress(DATA_DIR);                                                         // "preparing" until the barrier holds
+        markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
         const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry() }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },

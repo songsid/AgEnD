@@ -149,6 +149,12 @@ export interface UpdateMarker {
   startedAt: number;
   pid: number;
   progress?: UpdateProgressState;
+  /**
+   * S-252: the update transaction's (Phase 2) marker — never handed on (its updater waits out the attempt, and the new
+   * or restored fleet clears it), so with no receipt it is an update only while its writer runs. Absent on every other
+   * marker: today's updater can exit 75 with a restart job still pending and leave its marker for the replacement fleet.
+   */
+  writerBound?: true;
 }
 
 function markerPath(dataDir: string): string {
@@ -238,12 +244,13 @@ export function setUpdateProgressStage(
 }
 
 /** Called by `agend update` before it touches anything. */
-export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = process.pid): void {
+export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = process.pid, opts: { writerBound?: true } = {}): void {
   const existing = readMarker(dataDir);
   writeMarker(dataDir, {
     startedAt: existing?.startedAt ?? now,
     pid,
     ...(existing?.progress ? { progress: existing.progress } : {}),
+    ...(opts.writerBound ? { writerBound: true as const } : {}),
   });
 }
 
@@ -252,15 +259,26 @@ export function clearUpdateMarker(dataDir: string): void {
   try { unlinkSync(markerPath(dataDir)); } catch { /* absent is the goal */ }
 }
 
+/** Only ESRCH proves a pid gone (EPERM: another user's live process; anything else proves nothing). */
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException)?.code !== "ESRCH"; }
+}
+
 /**
  * Is an update in flight? False for a marker older than the max age — an
  * abandoned marker must not silence real incidents forever.
  */
-export function isUpdateInProgress(dataDir: string, now = Date.now()): boolean {
+export function isUpdateInProgress(dataDir: string, now = Date.now(), alive: (pid: number) => boolean = pidAlive): boolean {
   if (!existsSync(markerPath(dataDir))) return false;
   const marker = readMarker(dataDir);
   if (!marker) return false;
   if (marker.progress?.stage === "failed" || marker.progress?.stage === "complete") return false;
+  // S-252: the update transaction's own marker with no receipt (a CLI `agend update` in Phase 2) is an update only while
+  // its writer runs — that updater waits out the attempt and hands the marker to no one. One whose writer is gone (an
+  // attempt abandoned before the fleet stopped, or a killed updater) is no update: for its 15 minutes P8 sent every update
+  // to today's updater, and the fleet refused chat and Hub updates. A recycled pid reads alive: the marker still counts
+  // (the safe side). Every other marker keeps today's rule (Prism #4869: today's updater can exit with the restart pending).
+  if (!marker.progress && marker.writerBound === true && !alive(marker.pid)) return false;
   // A clock jump backwards would otherwise make a marker look infinitely fresh.
   const age = now - marker.startedAt;
   return age >= 0 && age < UPDATE_MARKER_MAX_AGE_MS;
