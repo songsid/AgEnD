@@ -80,9 +80,8 @@ describe("the switch", () => {
     expect(card.previousElementSibling?.id ?? card.previousSibling?.id).toBe("g-wakes");
     expect(text(card.querySelector(".s-lab-text"))).toBe("Tell me when a main task is ready for my confirmation");
     expect([$("#g-news-main").getAttribute("role"), $("#g-news-main").checked]).toEqual(["switch", true]);
-    expect(text(card.querySelector(".s-info"))).toContain("On: when a main task an agent works on is ready for your confirmation, you are told");
-    expect(text(card.querySelector(".s-info"))).toContain("Off: nothing is sent.");
-    expect(text(card.querySelector(".s-info"))).not.toContain("finishes by itself");
+    // S-308 (leader, rule 7093bf80: no stacked or defensive negatives): the hint, pinned.
+    expect(text(card.querySelector(".s-info"))).toContain("On: when a main task an agent works on is ready for your confirmation, General says so (on a fleet with no chat connection, Notices does). Cards that Needs you lists appear there only. Off: check Fleet › Tasks yourself.");
   });
 
   it("an untouched page has nothing to save and shows the 'default' mark", async () => {
@@ -126,8 +125,7 @@ describe("the switch", () => {
     (await import("/assets/app-i18n.js")).setLang("zh-TW");
     await open();
     expect(text($("#g-news").querySelector(".s-lab-text"))).toBe("主任務等我確認時通知我");
-    expect(text($("#g-news").querySelector(".s-info"))).toContain("Agent 負責的主任務等你確認時，會通知你");
-    expect(text($("#g-news").querySelector(".s-info"))).toContain("關閉：不發送通知。");
+    expect(text($("#g-news").querySelector(".s-info"))).toContain("開啟：Agent 負責的主任務等你確認時，General 會說一聲（沒有聊天連線的 fleet 則放在通知頁）。「待你處理」已列出的卡片只出現在那裡。關閉：到「Fleet › Tasks」自己查看。");
   });
 });
 
