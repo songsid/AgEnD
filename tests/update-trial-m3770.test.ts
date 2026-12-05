@@ -17,12 +17,12 @@ import { QuiescenceBarrier } from "../src/update-quiescence.js";
 const dirs: string[] = [], outboxes: DeliveryOutbox[] = [];
 afterEach(() => { for (const o of outboxes.splice(0)) o.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const ID = newAttemptId(new Date("2026-11-27T15:00:00Z"), "f0f0f0f0");
-const OLD = { nonce: "a".repeat(32), pid: 5100 };
+const OLD = { nonce: "a".repeat(32), pid: 4_200_005 };
 const TRIAL = { nonce: "b".repeat(32), pid: process.pid };
-// Pids that are never this process's (TRIAL.pid): above Linux's pid_max ceiling (2^22) and macOS's 99999, and odd (a
-// Windows pid is a multiple of 4). A fixed 9999 collided with a CI worker whose pid was 9999 (#4855's run 47542135679).
+// Pids that are never this process's (TRIAL.pid) — nor OLD's, DRIVER's: above Linux's pid_max ceiling (2^22) and macOS's
+// 99999, and odd (a Windows pid is a multiple of 4). A fixed 9999 collided with a CI worker whose pid was 9999 (#4855's run 47542135679).
 const NOT_TRIAL = 4_200_001, NOT_TRIAL_2 = 4_200_003;
-const DRIVER = { pid: 4343, token: "t".repeat(32) };
+const DRIVER = { pid: 4_200_007, token: "t".repeat(32) };
 const turn = (text: string) => ({ type: "fleet_inbound", content: text, meta: { chat_id: "c1", message_id: text, user: "u" } });
 
 /** An attempt walked to `stage`, its old generation acknowledged and, from trial on, its trial generation acknowledged. */

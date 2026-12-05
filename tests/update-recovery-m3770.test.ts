@@ -18,7 +18,9 @@ afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, 
 const home = () => { const h = mkdtempSync(join(tmpdir(), "recov-")); homes.push(h); return h; };
 const ID = newAttemptId(new Date("2026-11-26T06:00:00Z"), "0e0f1011");
 const START = { processStart: "Thu Nov 26 06:00:00 2026" };
-const UPDATER = 4242, RUNNER = 5151;
+// A pid no process can have (above every pid_max — Linux 2^22, macOS 99999 — and odd; Windows pids are multiples of 4),
+// so it never collides with this process's own (a fixed 9999 did on a CI worker, #4858).
+const UPDATER = 4_200_011, RUNNER = 4_200_013, CLAIMANT = 4_200_015, CHILD = 4_200_017, NOT_RUNNING = 4_200_019;
 const NONCE = "a".repeat(32), LATER = "b".repeat(32);
 const LIVE = (pids: number[]) => ({ processStart: (p: number) => (pids.includes(p) ? START.processStart : null), exists: (p: number) => pids.includes(p) });
 const open = (h: string, updater: { pid: number; start: { processStart: string } } = { pid: UPDATER, start: START }): AttemptRecord => {
@@ -139,10 +141,10 @@ describe("M-3770 §6.2: the attempt's owner is its updater or its recorded recov
     const updaterLiveRunnerUnknown = { processStart: (p: number) => (p === UPDATER ? START.processStart : null), exists: (p: number) => p === UPDATER || p === RUNNER };
     expect(ownerState(h, a, updaterLiveRunnerUnknown)).toBe("unknown");
     expect(fleetStartGate(h, NONCE, updaterLiveRunnerUnknown)).toMatchObject({ ok: false });
-    expect(claimHandoff(h, ID, NONCE, { pid: 600, start: START }, updaterLiveRunnerUnknown)).toBe(false);
+    expect(claimHandoff(h, ID, NONCE, { pid: CLAIMANT, start: START }, updaterLiveRunnerUnknown)).toBe(false);
     writeFileSync(join(h, ".update-journal", "attempts", ID, "runner.json"), "{broken");
     expect(ownerState(h, a, LIVE([UPDATER]))).toBe("unknown");                                        // live updater, unreadable runner record
-    expect(claimHandoff(h, ID, NONCE, { pid: 600, start: START }, LIVE([UPDATER]))).toBe(false);
+    expect(claimHandoff(h, ID, NONCE, { pid: CLAIMANT, start: START }, LIVE([UPDATER]))).toBe(false);
   });
 
   it("live when either lives; unknown when either can't be told or the runner record can't be read; gone only when both are", () => {
@@ -163,7 +165,7 @@ describe("M-3770 §6.2: the attempt's owner is its updater or its recorded recov
     expect(fleetStartGate(h, NONCE, LIVE([]))).toMatchObject({ ok: false });                        // no runner: recovery's
     writeRunnerRecord(h, ID, { pid: RUNNER, start: START });
     expect(fleetStartGate(h, NONCE, LIVE([RUNNER]))).toEqual({ ok: true });
-    expect(claimHandoff(h, ID, NONCE, { pid: 600, start: START }, LIVE([RUNNER]))).toBe(true);
+    expect(claimHandoff(h, ID, NONCE, { pid: CLAIMANT, start: START }, LIVE([RUNNER]))).toBe(true);
   });
 
   it("the service lock's token admits the runner's child when the runner holds the lock", () => {
@@ -174,7 +176,7 @@ describe("M-3770 §6.2: the attempt's owner is its updater or its recorded recov
       exists: p => live.includes(p) || p === pid, newToken: () => "c".repeat(32), now: () => new Date(), log: () => {} });
     const held = acquireServiceLock(h, ID, deps(RUNNER, [RUNNER]));
     if (!held.ok) throw new Error(held.reason);
-    expect(admitServiceCommand(h, "start", deps(700, [RUNNER, 700]), { [SERVICE_LOCK_TOKEN_ENV]: held.token })).toMatchObject({ ok: true, viaToken: true });
+    expect(admitServiceCommand(h, "start", deps(CHILD, [RUNNER, CHILD]), { [SERVICE_LOCK_TOKEN_ENV]: held.token })).toMatchObject({ ok: true, viaToken: true });
   });
 });
 
@@ -243,7 +245,7 @@ describe("M-3770 §6.1: the kit", () => {
 
   it("with the updater gone, the kit's pre-start refuses and names the operator command", () => {
     const h = home();
-    advance(h, open(h, { pid: 2 ** 22 - 3, start: START }), "barrier");                             // a pid that isn't running
+    advance(h, open(h, { pid: NOT_RUNNING, start: START }), "barrier");                             // a pid that isn't running
     const built = buildRecoveryKit(h, ID, { nodePath: process.execPath, bundlePath: bundle });
     if (!built.ok) throw new Error(built.reason);
     const r = spawnSync(join(built.dir, "node"), [join(built.dir, "recover.cjs"), "--home", h, "--attempt", ID, "--pre-start"], { cwd: tmpdir(), env: {}, encoding: "utf8" });

@@ -19,7 +19,9 @@ const dirs: string[] = [], outboxes: DeliveryOutbox[] = [];
 afterEach(() => { for (const o of outboxes.splice(0)) o.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const ID = newAttemptId(new Date("2026-11-27T14:00:00Z"), "e0e0e0e0");
 const SELF = { nonce: "a".repeat(32), pid: process.pid };
-const DRIVER = { pid: 4343, token: "t".repeat(32) };
+// A pid no process can have (above every pid_max — Linux 2^22, macOS 99999 — and odd; Windows pids are multiples of 4),
+// so it never collides with this process's own (a fixed 9999 did on a CI worker, #4858).
+const DRIVER = { pid: 4_200_007, token: "t".repeat(32) };
 
 function fleet(opts: { execution?: string; senderLive?: boolean; requestContextOn?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), "control-fleet-")); dirs.push(home);

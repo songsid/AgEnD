@@ -13,6 +13,9 @@ import { ackGeneration, advance, listHandback, newAttemptId, openAttempt, planGe
 import { UPDATE_HANDBACK_COPY_KIND, UPDATE_HANDBACK_SOURCE, stripHumanReceipt, type HandbackPorts } from "../src/update-quiescence.js";
 
 const dirs: string[] = [], outboxes: DeliveryOutbox[] = [];
+// A pid no process can have (above every pid_max — Linux 2^22, macOS 99999 — and odd; Windows pids are multiples of 4),
+// so it never collides with this process's own, which acks as the old generation (#4858).
+const UPDATER_PID = 4_200_021;
 afterEach(() => { for (const o of outboxes.splice(0)) o.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 /** A held web turn as the old fleet journaled it: bound to that fleet's receipt (its hid, web:v, preparation token). */
@@ -126,7 +129,7 @@ describe("M-3770 2.5: the fleet's hand-back ports", () => {
   it("the start walk: waits (bounded) for restart-old, then admits the held copy before returning — the 10 s re-walk only after", async () => {
     const { dir, outbox, fm } = fleet();
     const NONCE = "d".repeat(32), ID = newAttemptId(new Date("2026-11-26T16:00:00Z"), "0badcafe");
-    const opened = openAttempt(dir, { id: ID, kind: "update", updater: { pid: 244, start: { processStart: "x" } },
+    const opened = openAttempt(dir, { id: ID, kind: "update", updater: { pid: UPDATER_PID, start: { processStart: "x" } },
       from: { name: "@songsid/agend", version: "2.4.0", integrity: null }, to: { name: "@songsid/agend", version: "2.4.1", integrity: null } });
     if (!opened.ok) throw new Error(opened.reason);
     writeInboxItem(dir, ID, 1, "web", { kind: "copy", target: "worker", body: { type: "user_message", content: "during the update", meta: heldMeta("r-9") } });
@@ -149,7 +152,7 @@ describe("M-3770 2.5: the fleet's hand-back ports", () => {
   it("the start walk does nothing for a start without a handoff nonce, or one that isn't this attempt's old generation", async () => {
     const { dir, fm } = fleet();
     const ID = newAttemptId(new Date("2026-11-26T16:00:00Z"), "0badcafe");
-    const opened = openAttempt(dir, { id: ID, kind: "update", updater: { pid: 244, start: { processStart: "x" } },
+    const opened = openAttempt(dir, { id: ID, kind: "update", updater: { pid: UPDATER_PID, start: { processStart: "x" } },
       from: { name: "@songsid/agend", version: "2.4.0", integrity: null }, to: { name: "@songsid/agend", version: "2.4.1", integrity: null } });
     if (!opened.ok) throw new Error(opened.reason);
     let a = advance(dir, opened.attempt, "abandoning", { note: "test" });

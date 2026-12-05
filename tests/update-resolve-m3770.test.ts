@@ -14,7 +14,9 @@ import { createHash } from "node:crypto";
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const ID = newAttemptId(new Date("2026-11-27T19:00:00Z"), "cdcdcdcd");
-const UPDATER = 4343, START = { processStart: "x" };
+// A pid no process can have (above every pid_max — Linux 2^22, macOS 99999 — and odd; Windows pids are multiples of 4),
+// so it never collides with this process's own (a fixed 9999 did on a CI worker, #4858).
+const UPDATER = 4_200_009, START = { processStart: "x" };
 
 function world(stage: Stage, o: { service?: boolean; uid?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "resolve-")); dirs.push(root);
@@ -157,7 +159,7 @@ describe("M-3770 2.5 wiring part 6 (Fable): no lock token is ever printed", () =
     for (const stage of ["manual-recovery", "snapshotted", "committing"] as const) {
       const w = world(stage);
       // A live service-lock and home-lock record with tokens, as an updater leaves them.
-      for (const f of [".service.lock", ".update.lock"]) writeFileSync(join(w.home, f), JSON.stringify({ pid: 4343, processStart: "x", prefix: w.home, targetSpec: `attempt:${ID}`, agendHome: w.home, token: "9".repeat(32), createdAt: new Date().toISOString() }) + "\n");
+      for (const f of [".service.lock", ".update.lock"]) writeFileSync(join(w.home, f), JSON.stringify({ pid: UPDATER, processStart: "x", prefix: w.home, targetSpec: `attempt:${ID}`, agendHome: w.home, token: "9".repeat(32), createdAt: new Date().toISOString() }) + "\n");
       lines.push(...resolveReport(w.home, deps()).lines, ...resolveClear(w.home, ID, deps()).lines);
       const r = recoverAttempt(w.home, deps());
       if (r.kind === "said") lines.push(...r.said.lines);
