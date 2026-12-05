@@ -1,0 +1,44 @@
+
+  master /r/work/limit-m-120                                                                 1.3k / 256k │ [Dashboard]
+
+
+     ❯ error turn m                                                                                          1:11 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  You hit your free usage limit.
+  ┃
+  ┃
+  ┃  1 (○) Upgrade to SuperGrok        For everyday coding and productivity tasks
+  ┃  2 (○) Upgrade to SuperGrok Plus   Significantly higher usage and rate limits
+  ┃  3 (○) Upgrade to SuperGrok Heavy  Get the most out of Grok Build. Highest usage limits.
+  ┃
+  ┃  ↑/↓ navigate · y copy                                                                            Enter:submit
+  ┃
+
+  Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss
+

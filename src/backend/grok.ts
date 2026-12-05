@@ -188,6 +188,72 @@ function grokWeeklyLimitTryAgainDialog(instanceDir: string, pending: GrokTryAgai
   };
 }
 
+/**
+ * Grok Build's free-usage modal (1.0.100 and 1.0.104). Every option is a paid upgrade:
+ *
+ *   ┃  You hit your free usage limit.
+ *   ┃  1 (○) Upgrade to SuperGrok        For everyday coding and productivity tasks
+ *   ┃  2 (○) Upgrade to SuperGrok Plus   Significantly higher usage and rate limits
+ *   ┃  3 (○) Upgrade to SuperGrok Heavy  Get the most out of Grok Build. Highest usage limits.
+ *   ┃  ↑/↓ navigate · y copy                                                Enter:submit
+ *   Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss
+ *
+ * Shift+x (`X`) closes it with nothing selected. Never Enter, never a digit, never `y`:
+ * Enter on the default (option 1) buys SuperGrok. There is no Try Again row. Esc is
+ * scrollback and unbinds Shift+x; without the question legend this matcher stays inactive
+ * so X is not sent into that screen.
+ */
+const GROK_FREE_USAGE_TITLE = "You hit your free usage limit.";
+function grokFreeUsageActive(pane: string): boolean {
+  const pattern = /You hit your free usage limit\./;
+  pattern.lastIndex = 0;
+  if (!pattern.test(pane)) return false;
+  const lines = pane.split(/\r?\n/).map(line => line.trimEnd());
+  let end = lines.length - 1;
+  while (end >= 0 && !lines[end].trim()) end--;
+  if (end < 0) return false;
+  const footer = lines[end].trim();
+  if (!GROK_LEGEND_QUESTION.test(footer)) return false;
+  const text = (line: string) => line.replace(/^\s*┃\s?/, "").trim();
+  const first = Math.max(0, end - 14);
+  const current = lines.slice(first, end + 1);
+  const find = (predicate: (line: string) => boolean, from = 0) => {
+    for (let i = from; i < current.length; i++) if (predicate(text(current[i]!))) return i;
+    return -1;
+  };
+  const title = find(line => line === GROK_FREE_USAGE_TITLE);
+  const submit = find(line => /^↑\/↓ navigate · y copy\s+Enter:submit$/.test(line), title + 1);
+  if (title < 0 || submit < 0) return false;
+  // Exactly the three known upgrades, in order. Any extra or unknown numbered row is a modal we do not know.
+  const options = current.slice(title + 1, submit).map((line, i) => ({ i: title + 1 + i, t: text(line) })).filter(r => /^\d+ \(/.test(r.t));
+  const known = [
+    grokOption(1, "Upgrade to SuperGrok", "For everyday coding and productivity tasks"),
+    grokOption(2, "Upgrade to SuperGrok Plus", "Significantly higher usage and rate limits"),
+    grokOption(3, "Upgrade to SuperGrok Heavy", "Get the most out of Grok Build. Highest usage limits."),
+  ];
+  if (options.length !== 3 || !options.every((r, k) => known[k]!(r.t))) return false;
+  if (![title, options[0]!.i, options[1]!.i, options[2]!.i, submit].every(index => /^\s*┃/.test(current[index]!))) return false;
+  const between = current.slice(submit + 1).map(text).filter(Boolean);
+  return between.length === 1 && GROK_LEGEND_QUESTION.test(between[0]!);
+}
+function grokFreeUsageDialog(): RuntimeDialog {
+  const pattern = /You hit your free usage limit\./;
+  return {
+    pattern,
+    keys: ["X"],
+    literalKeys: true,
+    description: "Grok free usage limit — Shift+x dismisses it, never an upgrade",
+    blocksDelivery: true,
+    inputBlocked: true,
+    verifyAfterKeys: true,
+    autoResolutionKey: "grok-free-usage-limit",
+    answeredByAgend: true,
+    interactionKind: "grok_free_usage",
+    dismissIncident: { type: "quota", action: "pause", message: "Grok free usage limit used up — paused", notice: quotaPausedLine("Grok", "free") },
+    isActive: pane => grokFreeUsageActive(pane),
+  };
+}
+
 /** Esc unbinds Shift+x. Tab restores the picker on 1.0.77 and 1.0.88; 1.0.88 no longer accepts Space. */
 function grokWeeklyLimitScrollbackDialog(): RuntimeDialog {
   const pattern = /You hit your weekly limit\./;
@@ -752,6 +818,9 @@ export class GrokBackend implements CliBackend {
       { ...grokWeeklyLimitDialog(dir, this.grokWeeklyTryAgainPending), keys: [], holdOnly: true, verifyAfterKeys: false, answeredByAgend: false, dismissIncident: undefined, literalKeys: undefined,
         isActive: pane => grokWeeklyLimitActive(pane, "either"),
         heldReason: () => { noteGrokWeeklyLimitSeen(dir); return null; } },
+      // Same rule as the weekly hold: the ready pattern matches "Grok Build" in the Heavy row, so this
+      // must block delivery. Needs you names Shift+x. The runtime scanner dismisses with that key.
+      { ...grokFreeUsageDialog(), keys: [], holdOnly: true, verifyAfterKeys: false, answeredByAgend: false, dismissIncident: undefined, literalKeys: undefined },
       // Animated intro logo (spinning braille X). It redraws continuously, so
       // AgEnD's idle detector (2s of silence) never fires and messages queue
       // forever. User-confirmed fix: one Enter skips to the ready prompt.
@@ -836,6 +905,7 @@ export class GrokBackend implements CliBackend {
       grokWeeklyLimitTryAgainDialog(dir, this.grokWeeklyTryAgainPending),
       grokWeeklyLimitDialog(dir, this.grokWeeklyTryAgainPending),
       grokWeeklyLimitScrollbackDialog(),
+      grokFreeUsageDialog(),
       grokSignInDialog(),
       // M-4044: AgEnD's own Stop met "Subagents are still running. Stop them?": the person asked to stop, so stop them
       // too — row 1 by its number (the same row in every version), then Enter. Only right after AgEnD's own cancel key.
