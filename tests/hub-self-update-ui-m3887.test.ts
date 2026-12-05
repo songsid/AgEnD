@@ -110,7 +110,11 @@ it("on a Hub-only host Update now is the card's when-idle (it starts at once) an
   const { p, c } = await mount("en", { hubUpdate: vi.fn(async () => view({ hubOnly: true })) });
   expect(buttons(p)).toEqual(["Update now", "Pick a time", "Not now"]);
   await press(p, "Update now");
-  C.answerConfirm(C.confirmStore.get().queue[0].id, true); await settle(10);
+  // It starts at once, so it asks in Update now's words and button, though it sends when-idle (Fable #4867 note 2).
+  const q = C.confirmStore.get().queue;
+  expect(q[0].confirmLabel).toBe("Update the Hub");
+  expect(q[0].message.startsWith("The Hub restarts now.")).toBe(true);
+  C.answerConfirm(q[0].id, true); await settle(10);
   expect(c.answerHubUpdate.mock.calls[0][0]).toMatchObject({ action: "when-idle" });
   expect(c.answerHubUpdate.mock.calls[0][0].confirm).toBeUndefined();
 });
