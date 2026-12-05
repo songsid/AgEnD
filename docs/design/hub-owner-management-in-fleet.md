@@ -22,17 +22,17 @@ Every owner action on today's Hub owner pages, with where it lives after this ch
 | ClassicBot rooms shared on the Hub | Same exposure and grant tables (215c8928) | Already rows in the same list (`kind: "classic-room"`, with its tag, `settings-hub.js:314`). They get the same expanded row and owner calls |
 | Refresh the list | `POST /me/agents/refresh` → `agent.catalog-refresh` | Not needed. The Fleet is the source of its own agent list |
 | Share or stop from the Hub page (tick + "Share N", stop dialog) | `POST /me/agent-sharing` → `exposure.request` | Already on the Fleet: the per-agent **Share** switch. The Hub-page path is removed with its Fleet setting and Undo notices (§4) |
-| Reuse the previous ask list after a stop | `GET/POST /me/agents/:id/previous-access` | **Use the previous list**, offered on a row that is shared again while its stopped list is kept |
+| Reuse the previous ask list after a stop | `GET/POST /me/agents/:id/previous-access` | **Use the previous list**, offered on a row that is shared again while its stopped list is kept. It reinstates access, so it joins the held batch and its Apply (G2). AD-group entries need a Hub admin (G6, §5) |
 | Allow who may ask: person, team, AD group; 1/7/30/90 days; paste many | `POST /hub/v1/grants`, `POST /exposures/:id/grant-subjects/search`, `POST /grants/preview` | **Allow someone to ask** in the expanded row: search, kind tabs, duration chips (default 7 days, as the Hub picker ships) and paste-many. Picks gather into one pending change with one Apply. Groups appear only where the Hub says this owner may add them (G6) |
 | Extend a grant (today: re-grant, which closes the asker's chat, `catalog.ts:509`) | `POST /hub/v1/grants` again | **Extend** on each grant, with the same duration chips and the new end date shown. This becomes a real expiry update on the Hub (new owner op `extend`, §5). It keeps the grant, its rooms and the asker's chat |
 | Revoke a grant | `DELETE /hub/v1/grants/:id?revision=` | **Remove** on each grant, with a confirm |
 | Pause or resume answering | `POST /exposures/:id/sharing` (`sharing-pause-v1`) | **Pause sharing** / **Resume sharing** on the collapsed row, with one line telling it apart from the Share switch (§6) |
-| Stop sharing (owner freeze) | `POST /exposures/:id/freeze` | The Share switch turned off, which withdraws (§3). The owner freeze is not carried over; the Hub admin freeze stays |
+| Stop sharing (owner freeze) | `POST /exposures/:id/freeze` | The Share switch turned off, which withdraws (§3, "Freeze and Withdraw"). The owner freeze is not carried over; the Hub admin freeze stays |
 | Recent questions (last 20; asker, time, stage; no text) | `GET /exposures/:id/activity` (audited) | **Recent questions** in the expanded row, with the same fields, the shipped stage words and the same audit |
 | Edit the intro the askers see | `PUT /exposures/:id/intro` | **Intro** in the expanded row |
 | Show the quota band to askers | `POST /exposures/:id/quota` | Switch **Show usage level to askers** |
 | Findable in rooms | `GET/PUT /exposures/:id/room-discovery` | Switch **People can add it to rooms** |
-| Rooms this agent is in, and Leave | `GET /exposures/:id/rooms`, `DELETE /rooms/:id/members/:mid` | **Rooms** in the expanded row, with **Remove from room** and a confirm |
+| Rooms this agent is in, and Leave | `GET /exposures/:id/rooms`, `DELETE /rooms/:id/members/:mid` | **Rooms** in the expanded row, with **Remove from room** and a confirm. Over the link this is an agent-only removal scoped to the exposure (§5 `room-remove`), never the room manager's member removal |
 | Requests to add my agent to a room: the inbox (accept with an agent, or decline) and the owner switch "Accept requests" | `hub-room-owner-requests.js`; `/hub/v1/agent-requests…`; `GET/PUT /me/agent-request-settings` | **Stays on the Hub.** It is a notice-like inbox about rooms, not agent management, and the switch belongs beside it. Its "My agents" link (`hub-room-owner-requests.js:108`) opens the pointer page |
 | Empty My agents page: how a person with no agent gets one | `HubMine` empty state | The **Hub welcome page** carries that guidance ("Share an agent from your Fleet: Settings → Hub"). Its "Manage" and "Connect" links (`hub-welcome.js:111-112`), which went to My agents, are replaced by that text |
 | Personal agent: get command, enroll, configure, publish, replace computer, disconnect | `/hub/v1/me/personal-agent*` | **Removed.** Existing ones are frozen (D2, §4) |
@@ -51,16 +51,16 @@ On the Fleet, the people who can reach Settings → Hub are its admins. That mea
 
 | Gate | Where | Threat it answers |
 | --- | --- | --- |
-| **G1. Admin session or header token** on `/api/hub/member/agents/*` | Fleet | A read-only or guest Fleet user changing who may reach the owner's agents, or reading who asked them. The same gate already protects publish and withdraw |
-| **G2. Widening goes through one Settings pending change**: add, extend, resume, findable on. A batch of picks is one change with one Apply. Narrowing runs at once: remove, pause, withdraw, findable off, remove from room | Fleet | A stolen or borrowed remote session widening access. The pending change is where the owner's own Settings confirmation choices apply: an authenticator code for pages not on the AgEnD computer, or "Only this computer can authorize" (`settingsTotpState`, `fleet-manager.ts:6716`). With those choices off, Apply is one click. **Extend and Resume keep the hold**, because both widen access (in time, or back to answering) and a stolen session could use either. They cost no extra click, because they join the same batch and Apply. Narrowing can't harm anyone, so it gets no extra step (decision reduce-overdesigned-permissions) |
-| **G3. Owner from the link.** The Hub builds the request context for `link.owner` and re-checks `ownerEligible` (`policy.ts:95`) | Hub | A Fleet claiming to act for someone else, and an owner whose directory account was disabled continuing to grant access |
+| **G1. Admin session or header token** on `/api/hub/member/agents/*` | Fleet | A read-only or guest Fleet user changing who may reach the owner's agents, or reading who asked them. The same gate already protects list and withdraw. The header token reads and narrows only; it never authorizes widening on its own (G2) |
+| **G2. Widening goes through one Settings pending change**: add, extend, resume, findable on, and Use the previous list. A batch of picks is one change with one Apply. The changes route accepts only a confirmed Settings replay (`isSettingsReplay` and `settingsRequestLocalAdmin`), the same rule publish has today (`settings-api.ts:1330-1333`); the header token alone gets `admin_confirmation_required`. Narrowing runs at once: remove, pause, withdraw, findable off, remove from room | Fleet | A stolen or borrowed remote session widening access. The pending change is where the owner's own Settings confirmation choices apply: an authenticator code for pages not on the AgEnD computer, or "Only this computer can authorize" (`settingsTotpState`, `fleet-manager.ts:6716`). With those choices off, Apply is one click. **Extend and Resume keep the hold**, because both widen access (in time, or back to answering) and a stolen session could use either. They cost no extra click, because they join the same batch and Apply. Narrowing can't harm anyone, so it gets no extra step (decision reduce-overdesigned-permissions) |
+| **G3. Owner from the link.** The Hub builds the request context for `link.owner` and re-checks `ownerEligible` (`policy.ts:95`). Its `requireAdmin` is real, not a refusal (unlike the people-search context, `rooms/service.ts:530`): with Roles off it is the configured-administrator check sessions use (`sessions.ts:92`, after `requirePerson`); with Roles on, `core.management` already calls `management.require(ctx, "hub.admin")` with this context (`http/core.ts:54-56`). Both are tested | Hub | A Fleet claiming to act for someone else, and an owner whose directory account was disabled continuing to grant access |
 | **G4. Fleet binding.** The exposure must have `fleet_id` equal to the link's Fleet and `source_kind = 'fleet'`. A grant must belong to such an exposure | Hub | Confused deputy: one Fleet's admins managing another Fleet's agents that happen to have the same owner (the two Fleets may have different admins). It also keeps personal-agent exposures out of reach |
 | **G5. Revision and epoch checks** (`exposureRevision`, grant `revision`, `sharingEpoch`) as the HTTP routes do today | Hub | Lost updates: a stale Fleet page undoing a newer change made from another tab |
-| **G6. AD groups stay Hub-admin only** (M-4147, `hubAdminForGroups`; D1). For group search, preview, grant and **extend**, the Hub checks `hub.admin` for `link.owner` and requires `ad-direct-guid`. `owner.view` returns `canGrantGroups` so the Fleet only offers groups when they will work. Any owner can still remove a group grant, as M-4147 promises | Hub | Granting a whole directory group is a wide blast radius. The user restricted it to Hub admins (hmsg-a920bf8b). Extending a group grant widens it in time, so it is the same act |
-| **G7. Bounded search.** Search returns at most 20 rows with only display name, login, and for groups `cn` and GUID; never email or directory configuration. It uses the existing 30-units-per-minute bucket, keyed per owner and Fleet | Hub | Directory enumeration through a Fleet. A token holder could otherwise page the whole directory faster than the Hub page allows |
+| **G6. AD groups stay Hub-admin only** (M-4147, `hubAdminForGroups`; D1). For group search, preview, grant, **extend** and the group entries of **Use the previous list**, the Hub checks `hub.admin` for `link.owner` (through G3's `requireAdmin`) and requires `ad-direct-guid`. `owner.view` returns `canGrantGroups` so the Fleet only offers groups when they will work. Any owner can still remove a group grant, as M-4147 promises | Hub | Granting a whole directory group is a wide blast radius. The user restricted it to Hub admins (hmsg-a920bf8b). Extending a group grant widens it in time, so it is the same act |
+| **G7. Bounded search.** Search returns at most 20 rows with only display name and login, and for groups the GUID, `cn` and DN, the same three fields the Hub page gets today (`grant-search.ts:18`); never email or directory configuration. It uses the existing 30-units-per-minute bucket, keyed per owner and Fleet | Hub | Directory enumeration through a Fleet. A token holder could otherwise page the whole directory faster than the Hub page allows |
 | **G8. Activity reads stay audited** (`exposure.activity-read`, with `via` and `actor`) | Hub | Owner snooping on who asked is allowed, but leaves a trace the Hub admin can see, as today |
 | **G9. Capability negotiation** (`owner-manage-v1`, §5) | both | An older peer receiving a frame it doesn't know drops the whole link (`socket.ts:41-49`). Neither side sends owner frames unless both agreed |
-| **G10. Idempotent writes.** Every write carries an `operationId`, and the Hub keeps its result for the replay window | Hub | A timeout followed by a retry creating two grants, or extending twice |
+| **G10. Idempotent writes.** Every write carries a required `operationId`. The Hub records `(fleetId, operationId, op, payload digest, result)` in the same transaction as the effect and keeps it 24 hours. A retry with the same id and digest gets the recorded result; the same id with another digest is `conflict`; the record is keyed by the authenticated Fleet, so no other Fleet can read or replay it (§5) | Hub | A timeout followed by a retry creating two grants, or extending twice |
 
 No other gate is added. In particular, there is no per-agent owner PIN, no second confirmation for narrowing, and no Hub-side approval of Fleet requests. None of them answers a threat that G1–G10 leave open.
 
@@ -76,7 +76,7 @@ With no public link and away from the computer, the only remaining control is th
 
 ### Directory search through the Fleet
 
-The Fleet never talks to the directory. It sends `owner.search` with the exposure, its revision, the kind (person, team or group) and either a query or pasted entries. The Hub runs the existing `HubGrantSearch.search` as `link.owner` (G3, G4, G6, G7) and returns the same bounded rows the Hub page returns today. A group result carries `{objectId (GUID), cn, dn}`. The grant call sends back the GUID, and the Hub re-resolves it through `resolvePolicyGroup` before writing, exactly as the browser path does. So the Fleet holds a label for display, never authority.
+The Fleet never talks to the directory. It sends `owner.search` with the exposure, its revision, the kind (person, team or group) and either a query or pasted entries. The Hub runs the existing `HubGrantSearch.search` as `link.owner` (G3, G4, G6, G7) and returns the same bounded rows the Hub page returns today. A group result carries `{objectId (GUID), cn, dn}`. The grant call sends back the same subject the browser sends today, `{kind: "group", group: {realm, objectId}, dn, includeNested?}` (`catalog.ts:47`). The Hub resolves the DN through `resolvePolicyGroup` and refuses with `conflict` unless the resolved realm, GUID and DN all match what was sent (`catalog.ts:465-484`), exactly as the browser path does. So the Fleet holds a label for display, never authority.
 
 ## 3. Data: what carries over
 
@@ -91,7 +91,14 @@ Nothing moves, so everything carries over unchanged.
 - **Stopped ask lists** (`hub_stopped_ask_lists`) stay and back **Use the previous list**.
 - **Intros, quota visibility and room discovery** stay in their tables. Room request settings stay on the Hub with their inbox.
 
-One semantic choice: the Fleet page has a single way to stop sharing, the Share switch, which withdraws. Withdrawing settles grants and keeps the stopped list (`settleSharingWithdrawal`, `keepStoppedList`), so nothing that a freeze kept is lost: the list comes back through Use the previous list.
+### Freeze and Withdraw
+
+The Fleet page has a single way to stop sharing, the Share switch, which withdraws. The owner freeze is not carried over. The two do not preserve the same things, so here is what changes:
+
+- **Freeze** (`catalog.ts:543-554`) raises `frozen_through` and leaves the grant rows in place. Those grants are bound to the frozen revision. Lifting a freeze needs a newer revision from the Fleet (`catalog.ts:185`), and grants never apply across revisions, so a frozen agent's grants never answer again. Pending questions are not settled; they fail at authorization.
+- **Withdraw** settles pending questions as "owner stopped sharing" in the same transaction (`sharing-withdrawal.ts:12-27`), revokes the grants, and keeps the stopped list for 24 hours (`sharing-retention.ts:31-42`). Use the previous list restores it only for the current Fleet generation, only its still-active, unexpired entries, and only as new grant ids (`sharing-previous-access.ts:18-27, 47-64`). Direct chats reopen for restored people (`reopenDirectRoom`).
+
+So the continuity that is lost is small and already lost today: a freeze's grant ids never come back either. What Withdraw adds is a 24-hour window and new grant ids. The control that keeps who may ask, with the same grant ids and rooms, is **Pause sharing** (`sharing_paused`). It is on every collapsed row and is the recommended "stop for now". Rows already frozen before this change have no kept list (the restore refuses a frozen image), so they don't offer Use the previous list after sharing again. The design keeps this trade-off; its confirmation is recorded under Decisions.
 
 ## 4. Hub removal
 
@@ -147,43 +154,50 @@ The Hub records no Fleet web address (the link carries the Hub's own web origin,
 **Negotiation.** The Hub offers `owner-manage-v1` in its welcome. The member opts in by sending the first owner frame, the same no-slot pattern as `agent-catalog-v1` (`server.ts:243-262`). It costs no hello slot; 25 of the 32 are in use.
 
 **Frames.** One request/result pair keeps the union small and reuses the HTTP routes' validation:
-- `owner.request {op, input, operationId?, actor?}`, member to Hub;
+- `owner.request {op, input, operationId, actor?}`, member to Hub; `operationId` (UUID) is required for every write op and refused on reads;
 - `owner.result {ok: true, value} | {ok: false, code, retryable}`, Hub to member, echoing `requestId` and `linkEpoch`.
 
 `op` is a closed enum, and `input` is a discriminated union validated by the same zod schemas the browser routes use today:
 
 | `op` | Input | Hub service |
 | --- | --- | --- |
-| `view` | `{exposureId?}` | owner rows for this Fleet: grants with state and expiry, pause/epoch, freeze, intro, quota and discovery flags, stopped-list presence, `canGrantGroups`, owner display name |
+| `view` | `{cursor?}` | one page of exposure summaries for this Fleet and owner: id, revision, display name, state (published, paused, frozen, withdrawn), `sharingEpoch`, grant count and earliest expiry, quota and discovery flags, stopped-list presence. Plus, on every page, `canGrantGroups` and the owner's display name. No grant lists |
+| `detail` | `{exposureId}` | one exposure: the summary fields plus intro text and the first page of grants |
+| `grants` | `{exposureId, cursor?}` | one page of grants: id, revision, subject kind and label, display name and login for people, state, `expiresAt` |
 | `search` | `{exposureId, exposureRevision, kind, q \| entries}` | `HubGrantSearch.search` |
 | `grant-preview` | group subject | `catalog.previewGrant` (digest) |
-| `grant` | `{exposureId, exposureRevision, subjects[≤50], days, includeNested?, previewDigest?}` | `catalog.grant`, one transaction for the batch |
+| `grant` | `{exposureId, exposureRevision, subject, days, previewDigest?}` (one subject, the browser's `selectedSubject`) | `catalog.grant`, unchanged: one subject, one transaction |
 | `extend` | `{grantId, revision, days}` | **new** `catalog.extendGrant`: sets `expires_at = now + days` when that is later than the current expiry (`not-longer` otherwise) and bumps `revision`. It keeps the grant id, rooms and chats. Audits `grant.extended`; group grants are G6 |
 | `revoke` | `{grantId, revision}` | `catalog.revokeGrant` |
 | `sharing` | `{exposureId, revision, sharingEpoch, paused}` | `HubSharingService.change` |
-| `previous-access` | `{exposureId}` view or use | `HubPreviousAccess` |
+| `previous-access` | `{action: "view", exposureId}` or `{action: "use", exposureId, revision, digest}` | `HubPreviousAccess.view` / `.use`. The view adds `groupCount`. Use checks G6 first: for an owner who is not a Hub admin, group entries are skipped and returned as `groupsSkipped: n`; people and teams are restored. For a Hub admin, all entries are restored. (Today's browser restore has no such check; slice 4 removes that path) |
 | `activity` | `{exposureId}` | `rooms.activity` (audited) |
 | `intro` | `{exposureId, intro}` | `HubAgentIntros.save` (source `owner`) |
 | `quota` | `{exposureId, visible}` | `quota.setVisible` |
 | `room-discovery` | `{exposureId, findable}` | `HubRoomAgentDiscovery` |
-| `rooms` | `{exposureId}` list, or `{roomId, memberId}` remove | `groupRooms.roomsForExposure` / room member removal |
+| `rooms` | `{exposureId}` | `groupRooms.roomsForExposure` |
+| `room-remove` | `{exposureId, roomId}` | **new** `groupRooms.removeAgent`: in one write fence it reads the exposure (owner `link.owner`, `fleet_id` the link's Fleet, `source_kind = 'fleet'`) and the room's member row with `kind = 'agent'`, `subject = exposureId`, `owner_at_join = link.owner`, and deletes only that row. There is no member id input, so no person and no other agent can be removed, and a room manager's rights never apply |
 
 **Hub side.** The handler builds the `HubRequestContext` for `link.owner` with session id `member:<fleetId>` (G3), checks G4 before calling the service, and audits with `via: "fleet"` and the advisory `actor`. Errors map to the codes the routes already use (`not-found`, `conflict`, `denied`, `unsupported`, `limited`, `unavailable`), plus `owner-ineligible` for G3 and `not-longer` for extend.
 
+**Writes and replay (G10).** Every write service (`catalog.grant`, `extendGrant`, `revokeGrant`, `HubSharingService.change`, `HubPreviousAccess.use`, `HubAgentIntros.save`, `quota.setVisible`, `HubRoomAgentDiscovery`, `removeAgent`) takes an optional `record(db, tx, result)` callback that it runs inside its own transaction, after the effect. The owner handler passes one that inserts into a new `hub_owner_operations(fleet_id, operation_id, op, digest, result, at)` table with primary key `(fleet_id, operation_id)`. `digest` is SHA-256 over the canonical `{op, input}`. Before calling a service, the handler looks the id up: same digest returns the recorded result without calling the service; another digest is `conflict`. Rows older than 24 hours are pruned. A replay whose effect rolled back left no record, so it simply runs again.
+
+**Batches.** The Fleet's held change is a list of up to 50 items (grant, extend, resume, findable on, use previous list). Apply sends them as separate `owner.request` writes, in order, each with its own `operationId` stored in the held change, so a retried Apply replays rather than repeats. The batch is not atomic: the services are separate and a grant is one transaction per subject. Each item succeeds or fails on its own. When any item fails, the Fleet re-reads `view` and `detail` and shows `hubOwner.partial` with the failed items' reasons, and the pending change ends; nothing is retried behind the owner's back.
+
 **Timeouts.** The link RPC timeout is 5 s. A group grant re-resolves a GUID against the directory and can take longer, so owner frames get a 20 s bound. A write that times out is reported as "not confirmed", and the Fleet re-reads `view`. Retrying with the same `operationId` is safe (G10).
 
-**Limits.** Frames stay well under 256 KiB. `view` is paged at 64 exposures, which matches the snapshot limit, and up to 200 grants per exposure, with a "more" cursor. A batch grant takes at most 50 subjects.
+**Limits.** Every reply is byte-bounded, not just row-bounded. The Hub adds rows to a page until the next row would take the serialized `owner.result` past 192 KiB (the frame limit is 256 KiB, `protocol.ts:78`), and returns an opaque `cursor` for the rest. Row caps sit under that: 64 exposure summaries per `view` page and 100 grants per `grants` page (a grant row is at most about 1.6 KiB with a full DN label). `rooms` returns at most 200 rooms, `activity` 20 rows, `search` 20 rows. The cursor is the last row's sort key, signed with nothing and trusted for nothing: the next page re-runs G3 and G4.
 
 **Fleet side.** New member API under the existing Settings path:
 - `GET /api/hub/member/agents` and `GET /api/hub/member/agents/:exposureId`;
 - `POST …/search`;
-- `POST /api/hub/member/agents/changes`: the batch (grants, extends, resume, findable on) as one held change (G2);
+- `POST /api/hub/member/agents/changes`: the batch (grants, extends, resume, findable on, use previous list) as one held change (G2), accepted only as a confirmed Settings replay;
 - `DELETE …/grants/:grantId`;
 - `POST …/pause`;
 - `GET …/activity`;
 - `PUT …/intro` and `PUT …/quota`, which run at once (they change only what askers see about the owner's own agent, and reach nobody new);
 - `PUT …/room-discovery`, off only (on goes in the batch);
-- `GET/DELETE …/rooms`.
+- `GET …/rooms` and `DELETE …/rooms/:roomId` (the agent leaves that room, `room-remove`).
 
 All of these are G1, with `Idempotency-Key` on writes, mapped onto `operationId`. The Fleet caches nothing beyond the open page.
 
@@ -209,13 +223,14 @@ Only one row is open at a time. Opening a row from a link ("Allow someone to ask
 
 **After sharing.** A row that was just shared and has no grants shows `hubOwner.nobodyYet`. Once Share is applied, it opens straight to Allow someone to ask.
 
-**One Apply.** Picks, extends, a resume and findable-on gather in one pending change. The bar reads as a sentence of what Apply will do, built from the parts (`hubOwner.pending.*`), for example "Allow 3 people to ask Reviewer for 30 days · Extend 1 · Resume sharing". Narrowing actions run at once and show their own confirm where they end access.
+**One Apply.** Picks, extends, a resume and findable-on gather in one pending change. The bar reads as a sentence of what Apply will do, built from the parts (`hubOwner.pending.*`), for example "Allow 3 people to ask Reviewer for 30 days · Extend 1 person's access · Resume sharing". Narrowing actions run at once and show their own confirm where they end access. Items apply one by one; if any fails, the row reloads with `hubOwner.partial` (§5 Batches). Use the previous list shows `hubOwner.previousGroupsNeedAdmin` beside it when the owner can't add the list's AD groups.
 
 **Loading and failure.**
 - While `owner.view` loads, the expanded row shows `hubOwner.loading`.
 - If the Hub can't be reached, the row keeps the Share switch, shows `hubOwner.unreachable` in place of the summary, and disables owner actions until the link is back.
 - A G5 conflict shows `hubOwner.changedElsewhere` and reloads the row.
 - A timeout shows `hubOwner.notConfirmed` and reloads the row.
+- Some batch items failed: `hubOwner.partial`, with each failed item's reason.
 
 ### Strings (drafts)
 
@@ -260,6 +275,9 @@ Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室), 分�
 | `hubOwner.pending.extend` | Extend {n} person's access / Extend {n} people's access | 延長 {n} 項提問權限 |
 | `hubOwner.pending.resume` | Resume sharing {agent} | 繼續分享 {agent} |
 | `hubOwner.pending.findable` | Let people add {agent} to rooms | 讓其他人可以把 {agent} 加入房間 |
+| `hubOwner.pending.previous` | Use the previous list for {agent} | 為 {agent} 用回先前的名單 |
+| `hubOwner.previousGroupsNeedAdmin` | {n} AD group(s) on the previous list need a Hub administrator and won't be added. | 先前名單中有 {n} 個 AD 群組需要 Hub 管理員才能加入，這次不會加入。 |
+| `hubOwner.partial` | Some changes didn't apply. The list shows what is in place now. | 部分變更沒有套用，清單顯示目前實際的狀態。 |
 | `hubOwner.loading` | Loading from the Hub… | 正在從 Hub 載入… |
 | `hubOwner.unreachable` | Can't reach the Hub right now. Sharing stays as it was; changes are available when the Hub is back. | 目前無法連線到 Hub。分享狀態維持不變，Hub 恢復後即可變更。 |
 | `hubOwner.ownerIneligible` | The Hub no longer lets {owner} manage sharing. Ask your Hub administrator. | Hub 已不再允許 {owner} 管理分享，請洽 Hub 管理員。 |
@@ -279,8 +297,8 @@ Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室), 分�
 
 | # | Slice | Depends on | Formal review | Captures |
 | --- | --- | --- | --- | --- |
-| 1 | Protocol `owner-manage-v1`; the Hub `owner.request` handler (G3–G10) over the existing services; new `catalog.extendGrant`; tests: wrong Fleet, personal exposure, stale revision, group without admin (grant and extend), disabled owner, older-member negotiation, replayed `operationId`, extend keeps rooms open | — | Fable (authorization) | none (server only) |
-| 2 | Fleet member client and `/api/hub/member/agents/*` (G1, G2 batch, idempotency), plus tests with a fake Hub, including a public-link admin session applying a batch | 1 | Fable | none |
+| 1 | Protocol `owner-manage-v1`; the Hub `owner.request` handler (G3–G10) over the existing services; new `catalog.extendGrant`, `groupRooms.removeAgent` and the `hub_owner_operations` replay table with each write service's `record` callback; tests: wrong Fleet, personal exposure, stale revision, group without admin (grant, extend, previous-list group entries skipped), the linked owner's `requireAdmin` with Roles off and on, disabled owner, older-member negotiation, replayed `operationId` (same digest replays, other digest conflicts, another Fleet can't replay), room removal limited to this Fleet's agent row, `view`/`grants` pages staying under 192 KiB at 64 exposures × 200 grants, extend keeps rooms open | — | Fable (authorization) | none (server only) |
+| 2 | Fleet member client and `/api/hub/member/agents/*` (G1, G2 batch, idempotency), plus tests with a fake Hub: a public-link admin session applying a batch, the header token refused on the changes route, a partly failing batch, and a retried Apply replaying its stored operation ids | 1 | Fable | none |
 | 3 | Fleet Settings → Hub per-agent management UI and strings (en/zh-TW), hidden while the Hub lacks `owner-manage-v1` | 2 | Prism (parity) + Lumen (UX) | Desk and phone, light and dark, en and zh-TW, covering: collapsed list; just shared with nobody allowed; expanded row; add form with groups allowed and refused; the batch pending bar; Extend with its note; an expired grant; paused with the pause note; stopped on the Hub; recent questions empty and filled; the Hub unreachable; a Fleet admin who is not the owner (the made-as line); arriving from "Allow someone to ask…" on an agent far down the list; a phone with several agents and one row open; the Remove and Remove from room confirms; the older-Hub line |
 | 4 | Hub removal: My agents row, page and routes; grant picker; Hub-page sharing (stop offering its capabilities, plus the Fleet switch, Undo and handler); personal-agent creation and the D2 freeze; pointer page; welcome text; inbound links re-pointed; tests removed or replaced | 3, same release | Fable + Prism | The Hub sidebar without the row; the pointer page with Fleets online and offline, with an older Fleet, and with none; the room-request list with its new link target; the Hub welcome page for a person with no agent; New chat still listing shared agents; the personal-agent retirement line |
 | 5 | Docs: the Hub skill's owner sections (`SKILL.md` 394–470 and 912–960), the web-dashboard skill, website docs, changelog fragments (copy PASS) | 3, 4 | the leader (copy) | — |
