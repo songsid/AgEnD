@@ -1180,17 +1180,46 @@ program
   .command("doctor")
   .description("Diagnose backends, tmux, service, D-Bus, fleet, IPC, and network; use `mcp` for a deep MCP check")
   .argument("[check]", "Optional deep check: mcp (omit for the full fleet diagnostic)")
-  .action(async (check?: string) => {
-    if (check === "mcp") {
+  .option("--fix-path", "Offer to add ~/.local/bin to your login PATH in ~/.profile")
+  .action(async (check: string | undefined, opts: { fixPath?: boolean }) => {
+    const packageDir = fileURLToPath(new URL("..", import.meta.url));
+    if (!check && opts.fixPath) {
+      const { offerAgendPathFix, AGEND_PATH_LINE } = await import("./agend-login-path.js");
+      const { ensureStableAgendPath } = await import("../launcher/stable-agend-path.cjs");
+      const uid = process.getuid?.() ?? -1;
+      const home = homedir();
+      const interactive = !!(process.stdin.isTTY && process.stdout.isTTY);
+      try {
+        const outcome = await offerAgendPathFix({
+          home, uid, print: line => { if (!interactive) console.log(line); },
+          confirm: async () => {
+            if (!interactive) return false;
+            const { createInterface } = await import("node:readline/promises");
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            try {
+              console.log(AGEND_PATH_LINE);
+              return /^y(es)?$/i.test((await rl.question(t("doctor.path_ask"))).trim());
+            } finally { rl.close(); }
+          },
+          ensureShortcut: () => ["ready", "created", "updated"].includes(ensureStableAgendPath(home, packageDir, uid, process.platform)),
+        });
+        if (outcome !== "manual") console.log(t(`doctor.path_${outcome}`));
+      } catch {
+        console.error(t("doctor.path_profile_refused"));
+        process.exitCode = 1;
+      }
+    } else if (check === "mcp" && !opts.fixPath) {
       await doctorMcp();
     } else if (check) {
-      console.log("Usage: agend doctor mcp");
+      console.log("Usage: agend doctor [mcp | --fix-path]");
       console.log("  mcp  — Check fleet MCP health (IPC sockets, MCP configs, backends)");
       process.exitCode = 2;
     } else {
       const { inspectService } = await import("./service-installer.js");
       const { collectDoctorReport, formatDoctorReport } = await import("./doctor.js");
-      const report = await collectDoctorReport(DATA_DIR, inspectService());
+      const { checkAgendLoginPath } = await import("./agend-login-path.js");
+      const loginPath = installPrefixOf(packageDir) ? await checkAgendLoginPath(join(packageDir, "launcher", "agend")) : null;
+      const report = await collectDoctorReport(DATA_DIR, inspectService(), { loginPath });
       console.log(formatDoctorReport(report));
       if (report.errors > 0) process.exitCode = 1;
     }
@@ -2136,6 +2165,10 @@ program
         return;
       }
     }
+    const { ensureStableAgendPath } = await import("../launcher/stable-agend-path.cjs");
+    // Transactional updates run this service refresh only after committing the new package under the prefix lock.
+    const shortcut = ensureStableAgendPath(homedir(), fileURLToPath(new URL("..", import.meta.url)), process.getuid?.() ?? -1, process.platform);
+    if (shortcut === "obstructed") console.warn(t("doctor.path_obstructed"));
     const execPath = canonicalCliEntry();
     // A fleet on a custom AGEND_HOME must come back on it after a service restart or an update: the definition names
     // it (the default home adds nothing). A refresh from the default home keeps an existing definition's home.

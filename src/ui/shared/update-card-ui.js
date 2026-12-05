@@ -30,6 +30,9 @@ register("updatecard", {
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
     changed: "The update changed while you were looking. Here it is again.", running: "An update is already running.",
     failedAnswer: "That didn't work: {0}",
+    loginPathMissing: "Your login shell cannot find AgEnD. Run `doctor --fix-path` with the installed AgEnD launcher on this computer.",
+    loginPathDifferent: "Your login shell selects a different launcher. Run `doctor --fix-path` with the installed AgEnD launcher on this computer.",
+    loginPathNvm: "nvm default is {0}. This copy is installed under Node {1}.",
     machine: "Updates on this machine", self: "AgEnD can update itself here.", adminOnly: "Updates here need you:",
     stop: "AgEnD can't update here until this is fixed.", notChecked: "not checked yet", checking: "Not checked yet: it's checked when AgEnD starts and once a day.",
     pauseTitle: "Don't update during", pauseHint: "Days and hours when AgEnD never updates (a waiting update waits for the window to end).",
@@ -98,6 +101,9 @@ register("updatecard", {
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
     changed: "這個更新剛剛有變動，以下是最新狀態。", running: "已經有一個更新在進行中。",
     failedAnswer: "沒有成功：{0}",
+    loginPathMissing: "登入 shell 找不到 AgEnD。請在這台電腦用已安裝的 AgEnD 執行 `doctor --fix-path`。",
+    loginPathDifferent: "登入 shell 會選到不同的啟動程式。請在這台電腦用已安裝的 AgEnD 執行 `doctor --fix-path`。",
+    loginPathNvm: "nvm 的預設版本是 {0}，這份 AgEnD 安裝在 Node {1} 下。",
     machine: "這台機器的更新", self: "AgEnD 可以在這裡自行更新。", adminOnly: "這裡的更新需要你來進行：",
     stop: "這個問題解決前，AgEnD 無法在這裡更新。", notChecked: "尚未檢查", checking: "尚未檢查：AgEnD 啟動時和每天會檢查一次。",
     pauseTitle: "這些時段不更新", pauseHint: "AgEnD 絕不會在這些日子和時段更新（等待中的更新會等時段結束）。",
@@ -514,10 +520,13 @@ export function MachineLine({ info, deps }) {
   const cls = pf.class === "self" ? "self" : pf.class === "admin-only" ? "admin-only" : "stop";
   const mark = cls === "self" ? "✓" : cls === "admin-only" ? "◐" : "✗";
   const fails = failedChecks(pf);
+  const loginPath = pf.loginPath;
   return html`<div class=${`uc-machine uc-${cls}`}>
     <div><strong>${tc("machine")}</strong> <span class="uc-mark" aria-hidden="true">${mark}</span> <span>${tc(cls === "self" ? "self" : cls === "admin-only" ? "adminOnly" : "stop")}</span></div>
     ${fails.length ? html`<ul class="uc-checks">${fails.map((f) => html`<${CheckItem} key=${f.id} check=${f} version=${info.card ? info.card.version : ""} deps=${deps} checkedAt=${pf.checkedAt} />`)}</ul>`
       : cls !== "self" ? html`<p class="muted uc-checks">${tc("notAllChecked")}</p>` : null}
+    ${loginPath ? html`<p class="muted">${richText(tc(loginPath.kind === "missing" ? "loginPathMissing" : "loginPathDifferent"))}
+      ${loginPath.nvmDefault && loginPath.installNode ? tc("loginPathNvm", loginPath.nvmDefault, loginPath.installNode) : ""}</p>` : null}
   </div>`;
 }
 

@@ -172,6 +172,20 @@ describe("M-3770 P1: this is the install that runs", () => {
   });
 });
 
+it("a login-shell warning is advisory and survives the local admission recheck", async () => {
+  const { d } = rig();
+  const baseline = await runUpdatePreflight({}, d);
+  d.loginPath = vi.fn(async () => ({ kind: "missing" as const, nvmDefault: "22", installNode: "v22.14.0" }));
+  const full = await runUpdatePreflight({}, d);
+  expect(d.loginPath).toHaveBeenCalledExactlyOnceWith(AGEND);
+  expect(full.loginPath).toEqual({ kind: "missing", nvmDefault: "22", installNode: "v22.14.0" });
+  expect(full).toMatchObject({ class: baseline.class, pressHere: baseline.pressHere, checks: baseline.checks });
+  const local = await runUpdatePreflight({ localOnly: true }, d);
+  expect(d.loginPath).toHaveBeenCalledTimes(1);
+  expect(mergePreflight(full, local, null).loginPath).toEqual(full.loginPath);
+  expect(mergePreflight(full, { ...local, loginPath: null }, null).loginPath).toBeNull();
+});
+
 describe("M-3770 P3: the service brings it back", () => {
   it("a detached fleet is admin-only (not-service)", async () => {
     const p = await runUpdatePreflight({}, rig({ cgroup: "0::/user.slice/user-1000.slice/session-3.scope\n", notify: false }).d);
