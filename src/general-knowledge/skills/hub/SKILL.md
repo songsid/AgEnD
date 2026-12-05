@@ -257,7 +257,9 @@ hand. Step 2's **Edit the allowed list** opens the allowed list, described under
 ## Join codes
 
 A join code (加入碼) lets many people connect at once without adding a group first, for example everyone at a workshop.
-Only the configured Hub administrator can manage them.
+The Hub administrator and anyone whose role has **Manage joining** (「管理加入方式」) can manage them. A **Manage
+joining** holder makes codes for anyone in the organization directory; only the administrator can limit a code to one AD
+group.
 
 **Create.** In step 2 of the card, under the allowed list, **Create join code**:
 - **Valid until:** In 1 hour, End of today (the default), or In 7 days. A code cannot be extended.
