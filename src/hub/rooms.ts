@@ -77,7 +77,7 @@ export interface HubFileView { id: string; name: string; size: number; mime: str
 const fileView = (roomId: string, r: HubAttachmentRef): HubFileView => ({ id: r.id, name: r.name, size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
 export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
-  reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("../reply-buttons-controller.js").ReplyButtonsView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "retention" | "with-question"; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
+  reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("../reply-buttons-controller.js").ReplyButtonsView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
 type RoomPageSelection = { before: string | null; limit: number; messageId?: string };
 const FILES = "attachments-v1";
@@ -478,11 +478,12 @@ export class HubRoomsService {
       if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
       const content = this.core.deps.content;
       if (msg.deleted_at != null) {
-        return { ok: true, clearedAnswer: msg.answer_ref !== null && content.get(msg.answer_ref)?.answer === undefined };
+        return { ok: true, clearedAnswer: msg.deleted_answer === 1 };
       }
       if (!content.removeMessage) throw new HubProtocolError("unavailable");
       const now = this.core.now();
-      db.prepare("UPDATE hub_messages SET deleted_at=? WHERE id=?").run(now, messageId);
+      const clearedAnswer = msg.answer_ref !== null;
+      db.prepare("UPDATE hub_messages SET deleted_at=?,deleted_answer=? WHERE id=?").run(now, Number(clearedAnswer), messageId);
       db.prepare(`UPDATE hub_messages SET stage='cancelled',reason_code='author-deleted',stage_at=?
         WHERE id=? AND stage IN ('queued','delivered')
           AND NOT EXISTS (SELECT 1 FROM hub_leases WHERE message_id=hub_messages.id AND phase='begin')
@@ -507,7 +508,7 @@ export class HubRoomsService {
       this.core.deps.attachments?.removeMessage(db, roomId, messageId);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
         action: "question.deleted", result: "completed", reasonCode: "author", roomId, messageId });
-      return { ok: true, clearedAnswer: msg.answer_ref !== null, ...(related ? { related } : {}) };
+      return { ok: true, clearedAnswer, ...(related ? { related } : {}) };
     }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
   }
 
@@ -620,6 +621,7 @@ export class HubRoomsService {
         ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
         ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
         ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
+        ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
         ...(qf.length ? { questionFiles: qf } : {}), ...(af.length ? { answerFiles: af } : {}), ...(progress.get(m.id) ?? {}) };
     });
     for(const post of ownRows){

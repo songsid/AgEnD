@@ -32,6 +32,7 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
     if (entry.questionRemoved) {
       question.removed = entry.questionRemoved;
       question.retentionDays = entry.retentionDays;
+      if (entry.deletedQuestionAndAnswer) question.deletedQuestionAndAnswer = true;
       delete question.stage;
       delete question.receiptStage;
     }

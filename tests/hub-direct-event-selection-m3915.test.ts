@@ -137,7 +137,7 @@ it("deleting an answered question erases the answer and its buttons", async () =
   expect(removed.status).toBe(200);
   expect(removed.json).toMatchObject({ clearedAnswer: true, related: selection });
   const history = await rig.call(w.a, "GET", messages);
-  expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", text: "" }));
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", deletedQuestionAndAnswer: true, text: "" }));
   expect(history.json.messages).toContainEqual(expect.objectContaining({ id: selection, removed: "with-question", text: "" }));
   expect(JSON.stringify(history.json)).not.toMatch(/Question to erase|Answer to erase|Erase this choice/);
   for (const ref of Object.values(refs)) expect(rig.auditStore?.content.get(ref)).toBeUndefined();
@@ -160,5 +160,9 @@ it("keeps an answer that arrived after the asker deleted a running question", as
   await w.answer(id, "Late but expected answer");
   const history = await rig.call(w.a, "GET", messages);
   expect(history.json.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "Late but expected answer", replyTo: id }));
-  expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", text: "" }));
+  const deletedQuestion = history.json.messages.find((message: {id:string}) => message.id === id);
+  expect(deletedQuestion).toMatchObject({ id, removed: "author", text: "" });
+  expect(deletedQuestion).not.toHaveProperty("deletedQuestionAndAnswer");
+  const repeated = await rig.call(w.a, "DELETE", `${messages}/${id}`);
+  expect(repeated.json.clearedAnswer).toBe(false);
 });

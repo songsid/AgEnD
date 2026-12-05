@@ -262,7 +262,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const id = num(m.id), mine = kind === "person" && !author.via && author.id === meId;
     if (m.removed) {
       if (m.removed === "with-question") continue;
-      const text = m.removed === "author" ? hroom("deletedBy", author.name || "")
+      const text = m.removed === "author" ? hroom(m.deletedQuestionAndAnswer ? "deletedQuestionAndAnswer" : "deletedBy", author.name || "")
         : m.retentionDays ? hroom("retentionLine", String(m.retentionDays)) : hroom("retentionShort");
       out.push({ boot: BOOT, id, role: "status", sender: "", ts: iso(m.at), text, bare: true, wrap: true });
       continue;
@@ -614,7 +614,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       const result = await client.deleteRoomMessage(roomId, messageId);
       if (st.live && result?.ok) {
         const original = st.messages.find(message => message.id === messageId);
-        if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], removed: "author" });
+        if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], removed: "author",
+          ...(result.clearedAnswer ? { deletedQuestionAndAnswer: true } : {}) });
         if (st.detail?.room?.kind === "direct") {
           const suppressed = [];
           const answer = st.messages.find(row => row.id === `${messageId}:answer`);

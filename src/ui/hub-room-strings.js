@@ -9,7 +9,7 @@ register("hubRoom", {
   en: {
     deleteMessage: "Delete message", deleteQuestion: "Delete question and answer",
     deleteConfirm: "Its text and files will be removed from the Hub. This can’t be undone. Copies that agents or notifications already received stay with them.",
-    deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",
+    deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuestionAndAnswer: "{0} deleted a question and its answer.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",
     retentionLine: "This Hub no longer keeps this message (older than {0} days).", retentionShort: "Message no longer kept",
 
     // §1 vocabulary (on-screen terms)
@@ -184,8 +184,8 @@ register("hubRoom", {
   },
   "zh-TW": {
     deleteMessage: "刪除訊息", deleteQuestion: "刪除提問和回答",
-    deleteConfirm: "文字和檔案會從 Hub 移除，無法復原。Agent 或通知先前收到的副本仍會保留。",
-    deleteFailed: "無法刪除訊息。", deletedBy: "{0} 已刪除這則訊息。", deletedQuote: "已刪除的訊息", deletedSummary: "訊息已刪除",
+    deleteConfirm: "文字和檔案會從 Hub 移除，無法復原。Agent 或通知先前收到的副本仍會保留。",
+    deleteFailed: "無法刪除訊息。", deletedBy: "{0} 已刪除這則訊息。", deletedQuestionAndAnswer: "{0} 已刪除一則提問和回答。", deletedQuote: "已刪除的訊息", deletedSummary: "訊息已刪除",
     retentionLine: "這個 Hub 已不再保存這則訊息（超過 {0} 天）。", retentionShort: "訊息已不再保存",
 
     chat: "聊天", room: "房間", members: "成員", roomManager: "房間管理員",
