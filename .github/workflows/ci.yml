@@ -501,14 +501,22 @@ jobs:
       - name: Build and verify the Windows Runtime retirement flow on loopback
         shell: pwsh
         run: |
-          # The Runtime client fixture does not load the Hub SQLite addon.
+          # This runs dist/runtime-cli.js directly. The loopback peer closes before any pane or
+          # work starts, so the fixture needs neither launcher postinstall receipts nor native addons.
           npm ci --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install tsc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/build-runtime-assets.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx --no-install vitest run tests/runtime-personal-retirement-windows.test.ts --maxWorkers=1
+          $report = Join-Path $env:RUNNER_TEMP 'runtime-personal-retirement.json'
+          npx --no-install vitest run tests/runtime-personal-retirement-windows.test.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile.json "$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $results = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if ($results.numTotalTests -ne 1 -or $results.numPassedTests -ne 1 -or $results.numPendingTests -ne 0) {
+            throw 'Windows Runtime retirement fixture must report exactly 1 passed and 0 skipped'
+          }
+          Write-Host 'runtime-personal-retirement-windows.test.ts: 1 passed, 0 skipped'
 
   # ── aggregate ────────────────────────────────────────────────────────────────
   # The gate requires a check named exactly "build". This job aggregates every

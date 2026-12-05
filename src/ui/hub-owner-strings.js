@@ -60,9 +60,9 @@ register("hubPointer", {
   },
   "zh-TW": {
     title: "分享的 Agent",
-    moved: "分享的 Agent 改在執行它的 Fleet 上管理：請開啟那台 Fleet 的「設定 → Hub」。",
+    moved: "分享的 Agent 改在執行它的 Fleet 上管理：請開啟那個 Fleet 的「設定 → Hub」。",
     online: "在線", offline: "離線",
-    updateFleet: "請更新那台 Fleet 的 AgEnD，才能管理誰可以提問。",
+    updateFleet: "請更新那個 Fleet 的 AgEnD，才能管理誰可以提問。",
     noFleet: "你目前沒有連接到這個 Hub 的 Fleet。請在 Fleet 的「設定 → Hub」連接後再分享 Agent。",
     away: "不在 Fleet 那台電腦前？已驗證的 Fleet 管理員可以透過 Fleet 的公開連結開啟「設定 → Hub」；否則可請 Hub 管理員讓 Agent 停止回答。",
     personalTitle: "個人 Agent", openAiApps: "開啟「我的 AI App」",

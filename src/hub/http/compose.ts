@@ -1247,7 +1247,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       signedIn();
       const me = personKeyString(await guard(() => ctx.requirePerson())), now = core.now();
       const mine = deps.store.read().pairings.filter((p) => p.state === "pending" && p.expiresAt > now && personKeyString(p.owner) === me)
-        .map((p) => ({ id: p.id, fingerprint: p.fingerprint, expiresAt: p.expiresAt, ownerConfirmed: p.ownerConfirmed, adminApproved: p.adminApproved }));
+        .map((p) => ({ id: p.id, fingerprint: p.fingerprint, expiresAt: p.expiresAt, ownerConfirmed: p.ownerConfirmed, adminApproved: p.adminApproved,
+          kind: p.automatic ? "quick" : "manual", ...(p.automatic ? { label: p.automatic.label } : {}) }));
       return send(res, 200, { pairings: mine });
     }
     if ((r = m(/^\/hub\/v1\/pairings\/([^/]+)\/confirm$/))) {

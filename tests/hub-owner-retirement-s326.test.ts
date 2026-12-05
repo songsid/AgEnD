@@ -84,3 +84,27 @@ it("reports whether each owned Fleet supports shared-agent management and retain
   expect(await fleets()).toContainEqual(expect.objectContaining({ id: w.fleetId, connected: false, ownerManage: true }));
   expect((await w.r.call(reader, "GET", "/hub/v1/me/fleets")).json.fleets).toEqual([]);
 });
+
+it("shows only the owner's unexpired pairings and names the ones that have a Fleet label", async () => {
+  const w = await world();
+  const owner = await w.r.signIn("owner"), reader = await w.r.signIn("reader"), admin = await w.r.signIn("admin");
+  const create = async () => {
+    const offered = await w.r.call(admin, "POST", "/hub/v1/admin/pairings", { login: "owner" });
+    expect(offered.status).toBe(200);
+    return w.r.pairing.pair({ code: offered.json.code });
+  };
+  const manual = await create(), named = await create(), expired = await create();
+  w.r.store.mutate({ requestId: randomUUID(), at: w.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => {
+    state.pairings.find(row => row.id === named.pairingId)!.automatic = {
+      label: "Sample Fleet", initiatingSessionId: randomUUID(),
+    };
+    state.pairings.find(row => row.id === expired.pairingId)!.expiresAt = w.now();
+  });
+  const response = await w.r.call(owner, "GET", "/hub/v1/pairings");
+  expect(response.status).toBe(200);
+  expect(response.json.pairings).toEqual([
+    { id: manual.pairingId, fingerprint: manual.fingerprint, expiresAt: manual.expiresAt, ownerConfirmed: false, adminApproved: false, kind: "manual" },
+    { id: named.pairingId, fingerprint: named.fingerprint, expiresAt: named.expiresAt, ownerConfirmed: false, adminApproved: false, kind: "quick", label: "Sample Fleet" },
+  ]);
+  expect((await w.r.call(reader, "GET", "/hub/v1/pairings")).json.pairings).toEqual([]);
+});

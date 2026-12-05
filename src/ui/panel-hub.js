@@ -1331,9 +1331,9 @@ function HubRoomInfo({ room, closed = false, denied = false }) {
 // ── Shared-agent pointer and Administration (#3226 C): Settings' page layout (PageHead, .s-section-layout cards, .s-row
 // rows), a destructive step behind a row's menu and a confirmation ──
 function HubOwnerPointer({ retired = false }) {
-  return retired ? html`<div class="col hub-owner"><section class="card hub-personal-retired">
+  return html`<${PageHold} key=${retired ? "retired" : "pointer"}>${client => retired ? html`<div class="col hub-owner"><section class="card hub-personal-retired">
     <p>${pointer("personalRetired")}</p><a class="btn btn-primary" href=${AI_APPS_PATH}>${pointer("openAiApps")}</a>
-  </section></div>` : html`<${PageHold}>${client => html`<${HubOwnerFleetList} client=${client} />`}</${PageHold}>`;
+  </section></div>` : html`<${HubOwnerFleetList} client=${client} />`}</${PageHold}>`;
 }
 
 function HubOwnerFleetList({ client }) {
@@ -1355,6 +1355,30 @@ function HubOwnerFleetList({ client }) {
   </div>`;
 }
 
+register("hubPendingPairing", {
+  en: {
+    named: "To connect {0} to this Hub, check that the fingerprint matches the one {1} shows, then confirm.",
+    unnamed: "To connect your Fleet to this Hub, check that the fingerprint matches the one your Fleet shows, then confirm.",
+    local: "If you haven't yet, also press \"It matches the Hub's screen\" in the Fleet's Settings → Hub.",
+    quick: "The Fleet then finishes connecting by itself, as long as your account may connect another Fleet.",
+    manual: "A Hub administrator then approves the connection.",
+  },
+  "zh-TW": {
+    named: "要把 {0} 連接到這個 Hub，請核對指紋和 {1} 上顯示的一致，再按「確認」。",
+    unnamed: "要把你的 Fleet 連接到這個 Hub，請核對指紋和 Fleet 上顯示的一致，再按「確認」。",
+    local: "如果還沒按，也請在 Fleet 的「設定 → Hub」按「和 Hub 畫面上的一致」。",
+    quick: "之後只要你的帳號還能連接 Fleet，它就會自己完成連接。",
+    manual: "之後由 Hub 管理員核准連接。",
+  },
+});
+function pendingPairingHelp(pairing) {
+  const lines = [pairing.label ? t("hubPendingPairing.named", pairing.label, pairing.label) : t("hubPendingPairing.unnamed")];
+  if (pairing.kind === "quick" || pairing.kind === "manual") {
+    lines.push(t("hubPendingPairing.local"), t(`hubPendingPairing.${pairing.kind}`));
+  }
+  return lines.join(lang() === "zh-TW" ? "" : " ");
+}
+
 function HubPendingPairings({ client }) {
   const [result, reload] = useRead(() => client.pairings());
   const [error, setError] = useState("");
@@ -1367,14 +1391,18 @@ function HubPendingPairings({ client }) {
   };
   if (!result?.ok || !result.pairings?.length) return null;
   return html`<section class="card hub-pairings">
-    <h3>${ho("pendingPairings")}</h3><p class="note">${ho("pendingLead")}</p>
+    <h3>${ho("pendingPairings")}</h3>
     ${error ? html`<p class="err" role="alert">${error}</p>` : null}
-    <div class="hub-rows">${result.pairings.map(pairing => html`<div key=${pairing.id} class="s-row hub-row">
-      <span class="hub-row-text"><code class="hub-fp-groups">${compareGroups(pairing.fingerprint)}</code>
-        <small class="note">${hw("expires", when(pairing.expiresAt))}</small></span>
-      ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
-        : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirm(pairing)}>${hw("confirmPairing")}</button>`}
-    </div>`)}</div>
+    <div class="hub-rows">${result.pairings.map(pairing => html`<article key=${pairing.id}>
+      <p class="note">${pendingPairingHelp(pairing)}</p>
+      <div class="s-row hub-row">
+        <span class="hub-row-text">${pairing.label ? html`<strong>${pairing.label}</strong>` : null}
+          <code class="hub-fp-groups">${compareGroups(pairing.fingerprint)}</code>
+          <small class="note">${hw("expires", when(pairing.expiresAt))}</small></span>
+        ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
+          : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirm(pairing)}>${hw("confirmPairing")}</button>`}
+      </div>
+    </article>`)}</div>
   </section>`;
 }
 
