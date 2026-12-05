@@ -15,7 +15,7 @@ import { validNativeSessionId, type NativeMcpConnection } from "./windows-cli-pr
 import { RUNTIME_CREDENTIAL_CAPABILITY, credentialLoginRequired, credentialProfileReport, isCredentialProfileCli, listCredentialProfileNames, rememberCredentialStatus, requireCredentialProfile, credentialCacheStamp,
   credentialProfileKey, assertCredentialProfileName, assertCredentialProfileCli, type CredentialProfileCli, type CredentialProfileReport } from "./runtime-credential-profiles.js";
 import { RuntimeClientStore, runtimeJobDigest, validateRuntimeServer, type RuntimeCredentials, type RuntimeStoredJob } from "./runtime-client-store.js";
-import { RUNTIME_ROTATE_PATH, RUNTIME_REINSTALL_CLOSE_PREFIX, runtimeClaimFingerprint, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ENROLL_TOKEN_PATTERN, RUNTIME_SERVER_FINGERPRINT_PATTERN, RUNTIME_ENROLL_REFUSALS,
+import { RUNTIME_ROTATE_PATH, RUNTIME_REINSTALL_CLOSE_PREFIX, PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE, runtimeClaimFingerprint, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ENROLL_TOKEN_PATTERN, RUNTIME_SERVER_FINGERPRINT_PATTERN, RUNTIME_ENROLL_REFUSALS,
   runtimeEnrollHelloMessage, verifyRuntimeServerProof, runtimeEnrollTokenId, newRuntimeEnrollEphemeral, runtimeEnrollChannel, sealRuntimeEnroll, openRuntimeEnroll, type RuntimeEnrollRefusal } from "./runtime-protocol.js";
 import { readRuntimeInfo } from "./runtime-build-info.js";
 import { ProcessNotConfirmedEnded, RemoteAccounts, type RemoteAccountsDeps, type RemoteInstaller } from "./runtime-remote-accounts.js";
@@ -42,12 +42,13 @@ export { RUNTIME_PANE_MODULES } from "./runtime-pane-assets.js";
 
 /** The line the client reports each time AgEnD welcomes it; the background launcher waits for it to say "connected". */
 export const RUNTIME_CONNECTED_REPORT = "Connected to AgEnD.";
-export type RuntimeStopKind = "refused" | "revoked" | "replaced" | "rejected" | "incompatible" | "reinstall";
+export type RuntimeStopKind = "refused" | "revoked" | "replaced" | "rejected" | "incompatible" | "reinstall" | "retired";
 export interface RuntimeStopReason { kind: RuntimeStopKind; /** The close reason AgEnD gave, when it gave one. */ detail?: string }
 const REPAIR = "run .\\agend-runtime.cmd disconnect in this folder (add the same --profile if you used one), then double-click connect-agend.bat and enter a new pairing code, or paste a new one-time install command from AgEnD Settings -> Runtime -> Connect a computer (no pairing code needed).";
 /** Plain-language cause and next step for a stop AgEnD caused. AgEnD answers an unknown and a revoked credential with the same bare 401, so "refused" covers both. */
 export function describeRuntimeStop(reason: RuntimeStopReason): string {
   switch (reason.kind) {
+    case "retired": return PERSONAL_AGENT_RETIRED_MESSAGE;
     case "refused": return `${reason.detail === "HTTP 403" ? "The connection was refused with HTTP 403. If AgEnD's address goes through a proxy, check the proxy's settings too. " : ""}AgEnD did not accept this computer's saved connection, so the Runtime stopped. Open AgEnD Settings -> Runtime: if this computer is missing or revoked, or AgEnD's data was reset, it must be paired again; ${REPAIR} If the pairing was made against a different AgEnD address than this folder's, use the download that matches it.`;
     case "reinstall": return "AgEnD refused this Runtime because its version is not compatible with this AgEnD (it was installed from a different AgEnD release). Your pairing is kept. Re-run the install command shown in AgEnD Settings -> Runtime -> Connect a computer (Windows PowerShell tab) on this computer; it installs the matching Runtime next to this one and never deletes the version that is running. Then start it again with agend-runtime run (add the same --profile if you used one). If you installed from the ZIP, download the ZIP from the same page and double-click connect-agend.bat.";
     case "revoked": return `This computer was revoked in AgEnD Settings -> Runtime, so the Runtime stopped. To connect it again, ${REPAIR}`;
@@ -349,7 +350,8 @@ export class RuntimeClient {
       if (code === 1008) {
         const why = reason.toString().replace(/[^ -~]/g, "?").slice(0, 120);
         this.report(this.selfClosed === socket ? "This Runtime could not read a message from AgEnD and closed the connection." : `AgEnD closed the connection (code 1008${why ? `: ${why}` : ""}).`);
-        this.stopReason = this.selfClosed === socket ? { kind: "incompatible" } : { kind: why === "Machine revoked" ? "revoked" : why === "Connection replaced" ? "replaced" : why.startsWith(RUNTIME_REINSTALL_CLOSE_PREFIX) ? "reinstall" : "rejected", ...(why ? { detail: why } : {}) };
+        if (this.selfClosed !== socket && why === PERSONAL_AGENT_RETIRED_MESSAGE) this.stopReason = { kind: "retired" };
+        else this.stopReason = this.selfClosed === socket ? { kind: "incompatible" } : { kind: why === "Machine revoked" ? "revoked" : why === "Connection replaced" ? "replaced" : why.startsWith(RUNTIME_REINSTALL_CLOSE_PREFIX) ? "reinstall" : "rejected", ...(why ? { detail: why } : {}) };
         void this.stop({retirePanes:why==="Machine revoked"}).catch(error => this.report(error instanceof Error ? error.message : "Runtime stop was not completed")); return;
       }
       this.report("Disconnected. Existing execution is not replayed; reconnecting…");
@@ -1052,6 +1054,7 @@ export async function enrollRuntime(input: { server: string; token: string; fing
     if (error instanceof Error && /^Invalid runtime pairing response$|is too large$/.test(error.message)) return { status: 0, data: {} as Record<string, unknown> };
     throw error;
   });
+  if (hello.status === 410 && hello.data.code === PERSONAL_AGENT_RETIRED) throw new Error(PERSONAL_AGENT_RETIRED_MESSAGE);
   if (hello.status === 429) throw new Error("AgEnD is receiving too many requests from this address. Wait a minute, then run the same command again; the one-time token was NOT sent.");
   const ephemeral = hello.data.ephemeral;
   let helloMessage: Buffer | null = null; try { helloMessage = typeof ephemeral === "string" ? runtimeEnrollHelloMessage(nonce, ephemeral) : null; } catch { helloMessage = null; }
@@ -1063,6 +1066,7 @@ export async function enrollRuntime(input: { server: string; token: string; fing
   const request = sealRuntimeEnroll(channel.requestKey, channel.context, "request", Buffer.from(JSON.stringify({ token: input.token, fingerprint: input.fingerprint, name: input.name.trim(), platform: process.platform, hostname: hostname() }), "utf8"));
   const granted = await post(server, RUNTIME_ENROLL_PATH, { nonce, tid, clientKey: mine.publicKey, ...request }, input.signal);
   if (granted.status !== 201) {
+    if (granted.status === 410 && granted.data.code === PERSONAL_AGENT_RETIRED) throw new Error(PERSONAL_AGENT_RETIRED_MESSAGE);
     if ([400, 403, 409].includes(granted.status) && typeof granted.data.reason === "string") throw new Error(describeEnrollRefusal(granted.data.reason));
     throw new Error(granted.status === 429 ? "AgEnD is receiving too many requests from this address; wait a minute, then run the same command again." : `Joining AgEnD was refused (HTTP ${granted.status}). ${ENROLL_NEXT}`);
   }

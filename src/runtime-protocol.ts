@@ -14,6 +14,8 @@ export const RUNTIME_CONNECT_PATH = "/runtime/v1/connect";
 export const RUNTIME_PAIR_PATH = "/runtime/v1/pair";
 export const RUNTIME_CLAIM_PATH = "/runtime/v1/claim";
 export const RUNTIME_ROTATE_PATH = "/runtime/v1/rotate";
+export const PERSONAL_AGENT_RETIRED = "hubPointer.personalRetired";
+export const PERSONAL_AGENT_RETIRED_MESSAGE = "Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there.";
 /** join with a one-time token from the install command. `enroll-hello` proves who the server is BEFORE the token is sent; `enroll` spends it. */
 export const RUNTIME_ENROLL_HELLO_PATH = "/runtime/v1/enroll-hello";
 export const RUNTIME_ENROLL_PATH = "/runtime/v1/enroll";

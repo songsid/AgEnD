@@ -11,7 +11,7 @@ import {defaultAgentIntro,HUB_AGENT_INTRO_CAPABILITY} from "../agent-intro-model
 import { HubAgentIntroTool } from "../agent-intro-tool.js";
 import { HubPreviousAccess } from "../sharing-previous-access.js";
 import { HubAgentIntros } from "../agent-intro.js";
-import { PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../personal/retirement.js";
+import { PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../../runtime-protocol.js";
 import { HubAgentCatalogs } from "../agent-catalog.js";
 import { HubAgentPictures } from "../agent-pictures.js";
 import {hubAdminOverviewPermit} from "../roles/overview.js";

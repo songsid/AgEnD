@@ -1,6 +1,6 @@
 import { WebSocketServer } from "ws";
-import { RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH } from "../../runtime-protocol.js";
-import { freezeRetiredPersonalExposures, PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../personal/retirement.js";
+import { RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../../runtime-protocol.js";
+import { freezeRetiredPersonalExposures } from "../personal/retirement.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";

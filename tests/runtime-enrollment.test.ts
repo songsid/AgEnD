@@ -16,7 +16,7 @@ import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js
 import { WEB_SESSION_COOKIE } from "../src/web-auth.js";
 import { RuntimeClientStore } from "../src/runtime-client-store.js";
 import { describeEnrollRefusal, enrollRuntime } from "../src/runtime-client.js";
-import { RUNTIME_ENROLL_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_TOKEN_PATTERN, runtimeEnrollHelloMessage, runtimeEnrollTokenId, runtimeServerFingerprint, verifyRuntimeServerProof, newRuntimeEnrollEphemeral, runtimeEnrollChannel, sealRuntimeEnroll, openRuntimeEnroll } from "../src/runtime-protocol.js";
+import { PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE, RUNTIME_ENROLL_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_TOKEN_PATTERN, runtimeEnrollHelloMessage, runtimeEnrollTokenId, runtimeServerFingerprint, verifyRuntimeServerProof, newRuntimeEnrollEphemeral, runtimeEnrollChannel, sealRuntimeEnroll, openRuntimeEnroll } from "../src/runtime-protocol.js";
 
 /**
  * one-time install-command tokens. The server only keeps a hash, the token works once and for 15 minutes, a new token (or a revoke) ends
@@ -432,6 +432,31 @@ describe("the Runtime joining with a token (enrollRuntime)", () => {
   beforeEach(() => { Object.defineProperty(process, "platform", { value: "win32" }); });
   afterEach(() => { Object.defineProperty(process, "platform", platform); });
   const storeDir = (): RuntimeClientStore => { const dir = mkdtempSync(join(tmpdir(), "agend-runtime-enroll-profile-")); homes.push(dir); return new RuntimeClientStore(dir); };
+  it.each([RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH])("reports retirement on %s and saves no pairing", async retiredPath => {
+    const identity = loadRuntimeServerIdentity(home()), token = generateEnrollToken(), store = storeDir();
+    const calls: string[] = [];
+    const http = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(path);
+      expect(String(init?.body)).not.toContain(token);
+      if (path === retiredPath) {
+        return Response.json({ code: PERSONAL_AGENT_RETIRED, message: "Discard this response text" }, { status: 410 });
+      }
+      expect(path).toBe(RUNTIME_ENROLL_HELLO_PATH);
+      const { nonce } = JSON.parse(String(init?.body));
+      const { publicKey: ephemeral } = newRuntimeEnrollEphemeral();
+      return Response.json({ publicKey: identity.publicKey, ephemeral, signature: identity.signature(runtimeEnrollHelloMessage(nonce, ephemeral)) });
+    });
+    try {
+      await expect(enrollRuntime({
+        server: "http://127.0.0.1:1", token, fingerprint: identity.fingerprint, name: "Sample Runtime", store,
+      })).rejects.toThrow(new Error(PERSONAL_AGENT_RETIRED_MESSAGE));
+      expect(calls).toEqual(retiredPath === RUNTIME_ENROLL_HELLO_PATH
+        ? [RUNTIME_ENROLL_HELLO_PATH]
+        : [RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH]);
+      expect(store.credentials()).toBeNull();
+    } finally { http.mockRestore(); }
+  });
   it("proves the server first, then spends the token, and saves a credential the server accepts", async () => {
     const log: string[] = [], h = hub(), base = await listen(h, log), { token } = h.createEnrollment(ACTOR), store = storeDir(), reports: string[] = [];
     const credentials = await enrollRuntime({ server: base, token, fingerprint: h.serverFingerprint(), name: "Desk", store, report: text => reports.push(text) });

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RuntimeClient, describeRuntimeStop, pairRuntime, type RuntimeBridge } from "../src/runtime-client.js";
 import { RuntimeClientStore } from "../src/runtime-client-store.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
-import { RUNTIME_REINSTALL_CLOSE_REASON } from "../src/runtime-protocol.js";
+import { PERSONAL_AGENT_RETIRED_MESSAGE, RUNTIME_REINSTALL_CLOSE_REASON } from "../src/runtime-protocol.js";
 import type { WindowsCliProbe } from "../src/windows-cli.js";
 
 const directories: string[] = [], clients: RuntimeClient[] = [], hubs: RuntimeCoordinator[] = [], servers: Server[] = [];
@@ -85,6 +85,19 @@ describe("a failed pairing never eats the one-time credential", () => {
 });
 
 describe("what AgEnD tells a Runtime when it closes the connection", () => {
+  it("stops reconnecting when the Hub retires personal agents and leaves the existing pairing intact", async () => {
+    const report = vi.fn(), f = await fixture({}, report);
+    const saved = f.store.credentials();
+    f.socket().close(1008, PERSONAL_AGENT_RETIRED_MESSAGE);
+    await f.client.waitUntilStopped();
+    expect(f.client.stopReason).toEqual({ kind: "retired" });
+    expect(f.client.online()).toBe(false);
+    expect(f.store.lockHolder()).toBeUndefined();
+    expect(f.store.credentials()).toEqual(saved);
+    expect(f.hub.listMachines()).toHaveLength(1);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining(PERSONAL_AGENT_RETIRED_MESSAGE));
+    expect(describeRuntimeStop(f.client.stopReason!)).toBe(PERSONAL_AGENT_RETIRED_MESSAGE);
+  });
   it("never sends a path or internal error when AgEnD cannot save, but logs the full cause", async () => {
     const warn = vi.fn(), f = await fixture({ warn });
     // Only the save made while handling the runtime's message fails; the later save on disconnect is the real one.
