@@ -14,3 +14,7 @@ DOM readings from the same run, in all eight cases:
 | Codex | 148 | 148 |
 
 The en Claude Code box is one line taller than before (316 vs 292): the wider monospace text wraps the prompt one more line, and the box grows with it.
+
+## Padding (Lumen)
+
+`setup-box-padding.png` comes from source `e215a003` (one run, same scratch Hub setup, no page errors). It shows Claude Code in dark en and light zh-TW after the box gained `padding: var(--s-2)`. The computed padding is 8 px on every side. scrollHeight equals clientHeight (328 en, 304 zh-TW): the box grows by the padding, and nothing scrolls.
