@@ -23,7 +23,7 @@ import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest } from "./update-snapshot-manifest.js";
-import { walkScope } from "./update-snapshot.js";
+import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
@@ -131,7 +131,8 @@ export function privateSnapshotDb(home: string, snapshotDir: string): { ok: true
   if (!manifest) return { ok: false, reason: "the snapshot's manifest can't be read" };
   // Sentinel (S-252): only a manifest with no outbox entry at all means "the snapshot has none" (null). An outbox entry
   // that isn't a regular file, or sidecars with no DB beside them, is unverifiable — never read as absence.
-  const files = manifest.entries.filter(e => e.rel === OUTBOX_DB || e.rel.startsWith(`${OUTBOX_DB}-`));
+  // Exactly the DB and SQLite's own sidecars (Prism #4875): a neighbour such as delivery-outbox.db-backup/ is not the DB.
+  const files = manifest.entries.filter(e => e.rel === OUTBOX_DB || SIDECARS.some(x => e.rel === `${OUTBOX_DB}${x}`));
   const odd = files.find(e => e.type !== "file");
   if (odd) return { ok: false, reason: `the snapshot's ${odd.rel} is a ${odd.type}, not a file` };
   if (!files.some(e => e.rel === OUTBOX_DB)) {

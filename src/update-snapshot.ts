@@ -41,7 +41,8 @@ import { SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type DatabaseRecord, t
 export type SnapshotResult = { ok: true; manifest: SnapshotManifest; manifestSha256: string } | { ok: false; reason: string };
 
 const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "latin1");
-const SIDECARS = ["-wal", "-shm", "-journal"];
+/** SQLite's sidecar suffixes (also Go back's outbox read, update-goback.ts privateSnapshotDb). */
+export const SIDECARS = ["-wal", "-shm", "-journal"] as const;
 
 export interface SnapshotDeps {
   /** §4.4: every writer of the home is gone (the exempt set aside). Called before the walk and after the copy. */

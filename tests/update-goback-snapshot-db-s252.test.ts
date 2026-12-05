@@ -44,6 +44,16 @@ describe("S-252: Go back's snapshot outbox read — absence only when nothing is
     expect(copies(home)).toEqual([]);
   });
 
+  it("Prism #4875: a neighbour that isn't a SQLite sidecar (delivery-outbox.db-backup/, a dir) doesn't change the verdict", () => {
+    const { home, attempt } = world([{ rel: OUTBOX_DB, type: "file", bytes: "db" }, { rel: `${OUTBOX_DB}-backup`, type: "dir" }, { rel: `${OUTBOX_DB}-old`, type: "file", bytes: "x" }]);
+    const r = privateSnapshotDb(home, attempt);
+    expect(r).toMatchObject({ ok: true, path: expect.stringContaining(OUTBOX_DB) });
+    if (r.ok) { expect(readdirSync(join(r.path!, ".."))).toEqual([OUTBOX_DB]); r.cleanup(); }
+    // …nor stands in for the DB: with only neighbours, the snapshot has none.
+    const only = world([{ rel: `${OUTBOX_DB}-backup`, type: "dir" }]);
+    expect(privateSnapshotDb(only.home, only.attempt)).toMatchObject({ ok: true, path: null });
+  });
+
   it.each(["dir", "link"] as const)("the outbox DB listed as a %s is unverifiable: refused, not null", type => {
     const { home, attempt } = world([{ rel: OUTBOX_DB, type }]);
     expect(privateSnapshotDb(home, attempt)).toEqual({ ok: false, reason: `the snapshot's ${OUTBOX_DB} is a ${type}, not a file` });
