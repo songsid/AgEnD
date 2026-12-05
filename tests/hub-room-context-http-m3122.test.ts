@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY } from "../src/hub/room-context-model.js";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
 import { roomAskSchema } from "../src/hub/protocol.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
 let r:Awaited<ReturnType<typeof s3bRig>>|undefined;
@@ -93,4 +95,48 @@ it("redacts deleted context in a saved delivery and refuses a receipt for the de
   expect(rig.auditStore?.content.get(delivery.payload_ref)?.question).toContain("Question to keep");
   expect((await rig.call(author, "DELETE", `${messages}/${delivery.parent_id}`)).status).toBe(200);
   expect(await w.input(ask)).toMatchObject({ payload: { ok: false, code: "stale" } });
+});
+
+it.each([false, true])("skips a redacted sent delivery before eligibility reads (context capability %s)", async modern => {
+  const w = await world(false);
+  const rig = r!;
+  const author = await rig.signIn("alex");
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const old = await w.post("Previous text");
+  const ask = await w.ask("Still waiting", old.id);
+  expect((await rig.call(author, "DELETE", `${messages}/${old.id}`)).status).toBe(200);
+  w.link.alive = false;
+  const core = new HubCore(rig.httpDeps, rig.sql);
+  const rooms = new HubGroupRooms(core);
+  const eligible = vi.spyOn(core, "eligible");
+  const next = rig.link(w.fleetId, rig.admin, 2, modern ? [...w.caps, HUB_ROOM_CONTEXT_CAPABILITY] : w.caps);
+  try {
+    rooms.agents.noteLink(next);
+    expect(await rooms.agents.flush(w.fleetId)).toBe(true);
+    expect(eligible).not.toHaveBeenCalled();
+    expect(rig.sent.filter(s => s.frame.type === "room.ask" && s.frame.payload.messageId === ask.messageId)).toHaveLength(1);
+  } finally { await rooms.close(); }
+});
+
+it("rechecks redaction if a sent delivery changes during its reconnect eligibility read", async () => {
+  const w = await world(false);
+  const rig = r!;
+  const author = await rig.signIn("alex");
+  const old = await w.post("Previous text");
+  const ask = await w.ask("Still waiting", old.id);
+  w.link.alive = false;
+  const core = new HubCore(rig.httpDeps, rig.sql);
+  const rooms = new HubGroupRooms(core);
+  const next = rig.link(w.fleetId, rig.admin, 2, w.caps);
+  const eligible = core.eligible.bind(core);
+  const probe = vi.spyOn(core, "eligible").mockImplementationOnce(async person => {
+    expect((await rig.call(author, "DELETE", `/hub/v1/rooms/${w.roomId}/messages/${old.id}`)).status).toBe(200);
+    return eligible(person);
+  });
+  try {
+    rooms.agents.noteLink(next);
+    expect(await rooms.agents.flush(w.fleetId)).toBe(true);
+    expect(probe).toHaveBeenCalled();
+    expect(rig.sent.filter(s => s.frame.type === "room.ask" && s.frame.payload.messageId === ask.messageId)).toHaveLength(1);
+  } finally { await rooms.close(); }
 });

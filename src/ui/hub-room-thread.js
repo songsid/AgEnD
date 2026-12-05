@@ -287,7 +287,9 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
-      roomMessage: m.id, ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
+      roomMessage: m.id, ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
+        && quoted?.removed === "author" && !quoted.deletedQuestionAndAnswer && !quoted.author?.via && quoted.author?.id === meId
+        ? { deleteQuestionId: quotedId } : {}), ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
@@ -898,12 +900,12 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     pin: (x) => { void togglePin(x.roomMessage); },
     pinned: (x) => store.isPinned(x.roomMessage),
     canPin: (x) => store.pinsOffered() && !!x.roomMessage && !x.pending && x.role !== "status",
-    canDelete: (x) => store.detail()?.room?.canDeleteOwn === true && typeof client.deleteRoomMessage === "function" && x.mine && !!x.roomMessage && !x.pending && x.role === "user",
+    canDelete: (x) => store.detail()?.room?.canDeleteOwn === true && typeof client.deleteRoomMessage === "function" && (!!x.deleteQuestionId || x.mine && !!x.roomMessage && !x.pending && x.role === "user"),
     deleteLabel: () => hroom(store.detail()?.room?.kind === "direct" && !store.detail()?.room?.assistant ? "deleteQuestion" : "deleteMessage"),
     deleteMessage: async (x) => {
       const label = hroom(store.detail()?.room?.kind === "direct" && !store.detail()?.room?.assistant ? "deleteQuestion" : "deleteMessage");
       if (!await confirmDialog({ title: label, message: hroom("deleteConfirm"), confirmLabel: label, danger: true })) return;
-      const result = await store.deleteMessage(x.roomMessage);
+      const result = await store.deleteMessage(x.deleteQuestionId || x.roomMessage);
       if (!result?.ok) toast(hroom("deleteFailed"), false);
     },
   };

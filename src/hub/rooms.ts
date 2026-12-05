@@ -477,13 +477,13 @@ export class HubRoomsService {
       const msg = readMessage(db, messageId);
       if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
       const content = this.core.deps.content;
-      if (msg.deleted_at != null) {
+      if (msg.deleted_at != null && (msg.deleted_answer === 1 || msg.answer_ref === null)) {
         return { ok: true, clearedAnswer: msg.deleted_answer === 1 };
       }
       if (!content.removeMessage) throw new HubProtocolError("unavailable");
       const now = this.core.now();
       const clearedAnswer = msg.answer_ref !== null;
-      db.prepare("UPDATE hub_messages SET deleted_at=?,deleted_answer=? WHERE id=?").run(now, Number(clearedAnswer), messageId);
+      db.prepare("UPDATE hub_messages SET deleted_at=COALESCE(deleted_at,?),deleted_answer=? WHERE id=?").run(now, Number(clearedAnswer), messageId);
       db.prepare(`UPDATE hub_messages SET stage='cancelled',reason_code='author-deleted',stage_at=?
         WHERE id=? AND stage IN ('queued','delivered')
           AND NOT EXISTS (SELECT 1 FROM hub_leases WHERE message_id=hub_messages.id AND phase='begin')

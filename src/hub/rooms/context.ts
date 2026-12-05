@@ -41,16 +41,16 @@ export function redactSavedRoomContext(core: HubCore, db: Database.Database, tx:
     redact.call(core.deps.content, tx, ref, next);
     return createHash("sha256").update(next).digest("hex");
   };
-  const deliveries = db.prepare("SELECT id,parent_id,payload_ref FROM hub_room_deliveries WHERE room_id=?")
-    .all(post.room_id) as { id: string; parent_id: string; payload_ref: string }[];
+  const deliveries = db.prepare(`SELECT d.id,d.parent_id,d.payload_ref FROM hub_room_deliveries d JOIN hub_room_posts parent ON parent.id=d.parent_id
+      WHERE d.room_id=? AND parent.sequence>=?`).all(post.room_id, post.sequence) as { id: string; parent_id: string; payload_ref: string }[];
   const updateDelivery = db.prepare(`UPDATE hub_room_deliveries SET payload_digest=?,
     payload_redacted=CASE WHEN state='sent' OR sent_epoch<>0 THEN 1 ELSE payload_redacted END WHERE id=?`);
   for (const row of deliveries) {
     const digest = rewrite(row.payload_ref, row.parent_id === post.id);
     if (digest) updateDelivery.run(digest, row.id);
   }
-  const assistants = db.prepare("SELECT id,parent_id,payload_ref FROM hub_room_assistant_calls WHERE room_id=?")
-    .all(post.room_id) as { id: string; parent_id: string; payload_ref: string }[];
+  const assistants = db.prepare(`SELECT a.id,a.parent_id,a.payload_ref FROM hub_room_assistant_calls a JOIN hub_room_posts parent ON parent.id=a.parent_id
+      WHERE a.room_id=? AND parent.sequence>=?`).all(post.room_id, post.sequence) as { id: string; parent_id: string; payload_ref: string }[];
   const updateAssistant = db.prepare("UPDATE hub_room_assistant_calls SET payload_digest=? WHERE id=?");
   for (const row of assistants) {
     const digest = rewrite(row.payload_ref, row.parent_id === post.id);

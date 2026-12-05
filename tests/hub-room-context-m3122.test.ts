@@ -9,12 +9,12 @@ const stores: Database.Database[] = [];
 afterEach(() => { for (const db of stores.splice(0)) db.close(); });
 function fixture() {
   const db = new Database(":memory:"); stores.push(db);
-  db.exec(`CREATE TABLE hub_room_posts(id TEXT,room_id TEXT,sequence INTEGER,author_name TEXT,content_ref TEXT,created_at INTEGER,author_kind TEXT,stage TEXT);
+  db.exec(`CREATE TABLE hub_room_posts(id TEXT,room_id TEXT,sequence INTEGER,author_name TEXT,content_ref TEXT,created_at INTEGER,author_kind TEXT,stage TEXT,deleted_at INTEGER);
     CREATE TABLE hub_room_post_lineage(post_id TEXT,audience_sequence INTEGER);`);
   const content = new Map<string, {question:string}>();
   for (let n = 1; n <= 6; n++) {
     content.set(`c${n}`, {question:`Message ${n}`});
-    db.prepare("INSERT INTO hub_room_posts VALUES(?,?,?,?,?,?,?,NULL)").run(`p${n}`,"room",n,"Alex",`c${n}`,n,"person");
+    db.prepare("INSERT INTO hub_room_posts VALUES(?,?,?,?,?,?,?,NULL,NULL)").run(`p${n}`,"room",n,"Alex",`c${n}`,n,"person");
   }
   return {db, content, core:{deps:{content:{get:(id:string)=>content.get(id)}}} as HubCore};
 }
@@ -55,7 +55,7 @@ it("keeps the30-row/2KiB bounds and applies join/audience floors to a delta and 
   const scoped=roomContext(core,db,{id:"p6",room_id:"room",sequence:6,reply_to:"p1"},3,3);
   expect(scoped).toHaveLength(1);expect(Buffer.byteLength(scoped[0].text)).toBeLessThanOrEqual(2048);
   expect(scoped[0].text).not.toContain("�");expect(scoped[0].repliedTo).toBeUndefined();
-  for(let n=7;n<=41;n++){content.set(`c${n}`,{question:`Message ${n}`});db.prepare("INSERT INTO hub_room_posts VALUES(?,?,?,?,?,?,?,NULL)").run(`p${n}`,"room",n,"Alex",`c${n}`,n,"person");}
+  for(let n=7;n<=41;n++){content.set(`c${n}`,{question:`Message ${n}`});db.prepare("INSERT INTO hub_room_posts VALUES(?,?,?,?,?,?,?,NULL,NULL)").run(`p${n}`,"room",n,"Alex",`c${n}`,n,"person");}
   const first=roomContext(core,db,{id:"p41",room_id:"room",sequence:41,reply_to:"p1"},1);
   expect(first).toHaveLength(31);expect(first[0]).toMatchObject({text:"Message 1",repliedTo:true});
   const delta=roomContext(core,db,{id:"p41",room_id:"room",sequence:41,reply_to:"p1"},1,35);

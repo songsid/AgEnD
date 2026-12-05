@@ -164,5 +164,33 @@ it("keeps an answer that arrived after the asker deleted a running question", as
   expect(deletedQuestion).toMatchObject({ id, removed: "author", text: "" });
   expect(deletedQuestion).not.toHaveProperty("deletedQuestionAndAnswer");
   const repeated = await rig.call(w.a, "DELETE", `${messages}/${id}`);
-  expect(repeated.json.clearedAnswer).toBe(false);
+  expect(repeated.json.clearedAnswer).toBe(true);
+  const finalHistory = await rig.call(w.a, "GET", messages);
+  expect(finalHistory.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", deletedQuestionAndAnswer: true }));
+  expect(JSON.stringify(finalHistory.json)).not.toContain("Late but expected answer");
+});
+
+
+it("rolls back direct deletion if its session ends at commit", async () => {
+  const w = await world(true);
+  const id = await w.ask("Must survive");
+  let checks = 0;
+  await expect(w.service.deleteOwnQuestion({ ...w.ctx, isCurrent: () => ++checks < 2 }, w.roomId, id)).rejects.toMatchObject({ code: "revoked" });
+  const page = await r!.call(w.a, "GET", `/hub/v1/rooms/${w.roomId}/messages`);
+  expect(page.json.messages).toContainEqual(expect.objectContaining({ id, text: "Must survive" }));
+  expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='question.deleted'").get()).toBeUndefined();
+});
+
+it("acknowledges a delayed member receipt without reviving a withdrawn question", async () => {
+  const w = await world(true);
+  const rig = r!;
+  const id = await w.ask("Withdraw this");
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const { content_digest } = rig.db.prepare("SELECT content_digest FROM hub_messages WHERE id=?").get(id) as { content_digest: string };
+  expect((await rig.call(w.a, "DELETE", `${messages}/${id}`)).status).toBe(200);
+  const receipt = { messageId: id, contentDigest: content_digest, stage: "delivered", sequence: 1, at: Date.now() };
+  await expect(rig.http.receive(rig.frame("receipt", receipt, w.link) as never, w.link))
+    .resolves.toMatchObject({ type: "receipt", payload: receipt });
+  expect(rig.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(id))
+    .toEqual({ stage: "cancelled", reason_code: "author-deleted" });
 });
