@@ -176,7 +176,13 @@ printf '%s\\n' "$sock $*" >> "$FAKE_STATE.log"
 [ "\${FAKE_FAIL:-}" = "$cmd" ] && { echo "$cmd: failed on purpose" >&2; exit 1; }
 pidf="$FAKE_STATE.$sock.pid"
 # A zombie is not a running server (a real one stops answering on its socket when it exits): ended, like processGone says.
-alive() { [ -f "$pidf" ] || return 1; p=$(cat "$pidf"); kill -0 "$p" 2>/dev/null || return 1; [ "$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -c1)" != Z ]; }
+# A /proc read that fails (reaped in between) asks kill -0 again: only a process still there is alive (Prism #4840).
+alive() {
+  [ -f "$pidf" ] || return 1; p=$(cat "$pidf"); kill -0 "$p" 2>/dev/null || return 1
+  st=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -c1)
+  [ -n "$st" ] || { kill -0 "$p" 2>/dev/null; return; }
+  [ "$st" != Z ]
+}
 case "$cmd" in
   new-session)
     case "$*" in *" /bin/sh -c "*) ;; *) echo "no pane program in argv form: $*" >&2; exit 7 ;; esac
@@ -240,7 +246,6 @@ const receipt = (f: ReturnType<typeof fixture>) => join(f.pkg, bundle.RECEIPT);
 const calls = (f: ReturnType<typeof fixture>) => existsSync(`${f.state}.log`) ? readFileSync(`${f.state}.log`, "utf8").trim().split("\n") : [];
 const sockets = (f: ReturnType<typeof fixture>) => calls(f).map((l) => l.split(" ")[0]);
 const serverPid = (f: ReturnType<typeof fixture>, sock: string) => Number(readFileSync(`${f.state}.${sock}.pid`, "utf8"));
-const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 afterAll(() => {
   // Any stand-in server a refused proof left running (FAKE_STICKY) goes with the fixtures.
   for (const r of roots) for (const f of existsSync(r) ? readdirSync(r) : []) {
@@ -262,7 +267,7 @@ describe("postinstall proves the bundled tmux before the install is accepted", (
     expect(used.size, [...used].join(",")).toBe(1);
     const sock = [...used][0];
     expect(sock).toMatch(/^agend-test-verify-/);
-    expect(pidAlive(serverPid(f, sock))).toBe(false);
+    expect(bundle.processGone(serverPid(f, sock))).toBe(true);   // exited: reaped, or a zombie not yet reaped (M-4168)
     expect(existsSync(join(`${f.state}.dir`, sock))).toBe(false);
     expect(bundle.readReceipt(f.pkg, { version: PIN })).not.toBeNull();
   });
@@ -318,7 +323,7 @@ describe("postinstall proves the bundled tmux before the install is accepted", (
     postinstall(f, { FAKE_FAIL: "capture-pane" });
     const sock = sockets(f)[0];
     expect(calls(f).filter((l) => l === `${sock} kill-server`).length).toBe(1);
-    expect(pidAlive(serverPid(f, sock))).toBe(false);
+    expect(bundle.processGone(serverPid(f, sock))).toBe(true);   // exited: reaped, or a zombie not yet reaped (M-4168)
     expect(existsSync(join(`${f.state}.dir`, sock))).toBe(true);
   });
 
