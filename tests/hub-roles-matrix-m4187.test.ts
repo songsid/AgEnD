@@ -64,7 +64,7 @@ it("the table and the list swap at the shared PHONE query, and the old list rule
  expect(css).toMatch(/\.hub-rm-narrow\s*\{[^}]*display:\s*none/);
  expect(css).not.toContain(".hub-role-list");
  // A 1024 touch tablet: Administration's touch rules let th wrap anywhere, which squeezed the permission names to word-pieces.
- expect(css).toContain(".hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { min-width:11rem; overflow-wrap:normal; word-break:normal; }");
+ expect(css).toContain(".hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { width:16rem; min-width:11rem; overflow-wrap:normal; word-break:normal; }");
  expect(css).toContain("text-align:center; width:9.5rem; min-width:6.5rem; }");
  expect(css).toContain(".hub-roles .hub-rm-table thead :is(th,.hub-rm-name,.hub-rm-sub) { overflow-wrap:normal; word-break:normal; }");
  expect(css).toContain(".hub-rm-table tbody th[scope=row] .tag { display:flex; width:fit-content; max-width:100%; margin-top:var(--s-1); font-weight:normal; white-space:normal; }");

@@ -24,8 +24,8 @@
 /* The permission names keep their width: Administration's touch rules let th wrap anywhere, which squeezed this column
    to one word-piece per line on a 1024 touch tablet while the role columns kept theirs. Words wrap whole. The role
    columns may narrow to their names (6.5rem) so four roles fit a 1024 tablet; more roles scroll sideways with this
-   column held. */
-.hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { min-width:11rem; overflow-wrap:normal; word-break:normal; }
+   column held. Where there is room the column takes 16rem, so the team tag stays on one line on a desk. */
+.hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { width:16rem; min-width:11rem; overflow-wrap:normal; word-break:normal; }
 /* Lumen (#4863): one link per role column: the name in the link colour, its type and holders as plain grey text inside. */
 .hub-rm-role { display:block; width:100%; border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; text-align:center; }
 .hub-rm-name { display:block; color:var(--accent); font-weight:var(--fw-semibold); }
