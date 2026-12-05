@@ -1,9 +1,4 @@
-// #3298 S-89, M-3190 (Argon's chat-first review): what the server's welcome projection (GET /hub/v1/me/welcome) says, on two
-// pages. 對話 is chat-first — the launcher's frame here adds only a one-line note when chatting is not available, the
-// administrator's dismissible "Hub ready" line on a fresh Hub, and the Fleet status line (desktop). 我分享的 Agent carries
-// 「我的 Fleet」: the person's Fleets as rows (revoke in a ⋯ menu, with its confirm) and the pairing steps — collapsed behind
-// 「＋ 連接另一個 Fleet」 once one is connected. It is a DISPLAY of the projection: it grants nothing, and every chat, pairing or
-// sharing action asks the server again. An answer the directory couldn't give is "can't be checked right now" with Retry.
+// The New chat welcome shows what this signed-in person can do, using the Hub’s welcome projection.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -12,8 +7,8 @@ import { hg } from "./hub-group-strings.js";
 import { hr } from "./hub-read-strings.js";
 
 register("hubWelcome", {
-  en: { shareHow: "Share an agent from your Fleet: Settings → Hub." },
-  "zh-TW": { shareHow: "要分享 Agent，請到你的 Fleet：「設定 → Hub」。" },
+  en: { shareHow: "Want to share agents from your own AgEnD? Use {0}.", sharePath: "Fleet Settings → Hub" },
+  "zh-TW": { shareHow: "想從自己的 AgEnD 分享 Agent？請到 {0}。", sharePath: "Fleet 的「設定 → Hub」" },
 });
 
 register("hubChatAccess", {
@@ -95,6 +90,8 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   const legacy = w?.mode === "legacy", chat = w?.chat || {}, connect = w?.connect || {};
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
   const fleets = Array.isArray(connect.fleets) ? connect.fleets.filter((f) => f.status !== "revoked") : [];
+  const [shareLead, shareEnd] = t("hubWelcome.shareHow", "\u0000").split("\u0000");
+  const shareHint = html`${shareLead}<span class="hub-welcome-settings-path">${t("hubWelcome.sharePath")}</span>${shareEnd}`;
   return html`${admin && fresh && !dismissed ? html`<div class="hub-launch-banner" role="status" data-welcome="ready"><${Icon} name="info" size=${16} />
       <span>${hg("readyBanner")} <a href="/ui/hub/admin?view=people">${hg("readyGo")}</a></span>
       <button type="button" class="icon-btn" aria-label=${hg("readyDismiss")} title=${hg("readyDismiss")} onClick=${dismiss}><${Icon} name="close" size=${16} /></button></div>` : null}
@@ -106,6 +103,6 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
     ${rows}
     ${w && (legacy || chat.state === "allow") ? emptyState : roomActions}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
-      ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${t("hubWelcome.shareHow")}`
-      : html`${hg("footNone")} ${t("hubWelcome.shareHow")}`}</p>` : null}`;
+      ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`
+      : html`${hg("footNone")} ${shareHint}`}</p>` : null}`;
 }

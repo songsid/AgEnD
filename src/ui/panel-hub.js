@@ -285,7 +285,7 @@ export function HubPanel({ route }) {
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
   const appsPage = aiAppsPage(s, tab, view);
   const retired = tab === "personal-retired" || (tab !== "ask" && sectionParam() === "personal-agents");
-  const pageName = retired ? hApps("title") : companyPage ? hj("title") : appsPage && view === "ai-apps" ? hApps("title") : appsPage ? hApps("consentHeading") : tab === "exposures" ? pointer("moved") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
+  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : appsPage && view === "ai-apps" ? hApps("title") : appsPage ? hApps("consentHeading") : tab === "exposures" ? pointer("title") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
     : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
@@ -731,8 +731,8 @@ export function HubSide({ onPick } = {}) {
           wherever the Hub offers AI apps — the phone's drawer is this sidebar too. */ ""}
       ${s.features?.includes("mcp-apps-v1") ? row("ai-apps", AI_APPS_PATH, "plug", hApps("title")) : null}
       ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
-      ${roomsLive() && rs.invitations > 0 ? html`<a class=${`side-row${here("invitations") ? " active" : ""}`} href=${INVITATIONS_PATH} aria-current=${here("invitations") ? "page" : undefined}
-        onClick=${(e) => go(e, INVITATIONS_PATH)}><${Icon} name="inbox" /><span class="grow">${hroom("invitationsTitle")}</span><span class="nav-count" title=${hroom("invitationsN", String(rs.invitations))}>${rs.invitations}</span></a>` : null}
+      ${roomsLive() && (rs.invitations > 0 || hubClient().ownerRequestsLive?.() === true) ? html`<a class=${`side-row${here("invitations") ? " active" : ""}`} href=${INVITATIONS_PATH} aria-current=${here("invitations") ? "page" : undefined}
+        onClick=${(e) => go(e, INVITATIONS_PATH)}><${Icon} name="inbox" /><span class="grow">${hroom("invitationsTitle")}</span>${rs.invitations > 0 ? html`<span class="nav-count" title=${hroom("invitationsN", String(rs.invitations))}>${rs.invitations}</span>` : null}</a>` : null}
       ${manages(s) ? row("admin", "/ui/hub/admin", "key", hc("admin")) : null}
       ${noticesOffered(s) ? row("notices", NOTICES_PATH, "bell", hc("notices")) : null}
       <button type="button" class="side-row side-search" onClick=${openFilter} title=${`${hc("search")} (${searchShortcut()})`}
@@ -1332,7 +1332,7 @@ function HubRoomInfo({ room, closed = false, denied = false }) {
 // rows), a destructive step behind a row's menu and a confirmation ──
 function HubOwnerPointer({ retired = false }) {
   return retired ? html`<div class="col hub-owner"><section class="card">
-    <p>${pointer("personalRetired")}</p><a href=${AI_APPS_PATH}>${hApps("title")}</a>
+    <p>${pointer("personalRetired")}</p><a class="btn btn-primary" href=${AI_APPS_PATH}>${pointer("openAiApps")}</a>
   </section></div>` : html`<${PageHold}>${client => html`<${HubOwnerFleetList} client=${client} />`}</${PageHold}>`;
 }
 
@@ -1340,17 +1340,42 @@ function HubOwnerFleetList({ client }) {
   const [result, reload] = useRead(() => client.myFleets());
   return html`<div class="col hub-owner" data-hub-owner-pointer>
     <section class="card">
+      <p>${pointer("moved")}</p>
       ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
         ? html`<${ErrorState} message=${result.error || hw("errFailed")} onRetry=${reload} />`
         : result.fleets.length ? html`<div class="hub-rows">${result.fleets.map(fleet => html`
           <div class="s-row hub-row" key=${fleet.id}>
             <span class="hub-row-text"><strong>${fleet.label || fleet.id}</strong>
               ${fleet.ownerManage === false ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
-            <span class=${fleet.connected ? "tag ok" : "tag"}>${pointer(fleet.connected ? "online" : "offline")}</span>
+            <span class="status"><span class=${`dot ${fleet.connected ? "ok" : "off"}`} aria-hidden="true"></span>${pointer(fleet.connected ? "online" : "offline")}</span>
           </div>`)}</div>` : html`<p>${pointer("noFleet")}</p>`}
-      <p class="note">${pointer("away")}</p>
+      ${result?.ok && result.fleets.length ? html`<p class="note">${pointer("away")}</p>` : null}
     </section>
+    <${HubPendingPairings} client=${client} />
   </div>`;
+}
+
+function HubPendingPairings({ client }) {
+  const [result, reload] = useRead(() => client.pairings());
+  const [error, setError] = useState("");
+  const confirm = async pairing => {
+    if (!(await confirmDialog({ message: hw("confirmPairingAsk", compareGroups(pairing.fingerprint)), confirmLabel: hw("confirmPairing") }))) return;
+    setError("");
+    const answer = await client.confirmPairing(pairing.id, pairing.fingerprint);
+    if (!answer.ok) setError(errText(answer));
+    await reload();
+  };
+  if (!result?.ok || !result.pairings?.length) return null;
+  return html`<section class="card hub-pairings">
+    <h3>${ho("pendingPairings")}</h3><p class="note">${ho("pendingLead")}</p>
+    ${error ? html`<p class="err" role="alert">${error}</p>` : null}
+    <div class="hub-rows">${result.pairings.map(pairing => html`<div key=${pairing.id} class="s-row hub-row">
+      <span class="hub-row-text"><code class="hub-fp-groups">${compareGroups(pairing.fingerprint)}</code>
+        <small class="note">${hw("expires", when(pairing.expiresAt))}</small></span>
+      ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
+        : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirm(pairing)}>${hw("confirmPairing")}</button>`}
+    </div>`)}</div>
+  </section>`;
 }
 
 // ── Administration ──

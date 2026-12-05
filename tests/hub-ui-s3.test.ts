@@ -440,7 +440,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     const pointer = pg.root.querySelector("[data-hub-owner-pointer]")!;
     const rows = Array.from((pointer as Element).querySelectorAll(".hub-row"));
     expect(rows.map(row => row.querySelector("strong")?.textContent)).toEqual(["Desk Fleet", "Lab Fleet"]);
-    expect(rows.map(row => row.querySelector(".tag")?.textContent)).toEqual([online, offline]);
+    expect(rows.map(row => row.querySelector(".status")?.textContent)).toEqual([online, offline]);
     expect(rows[0]!.querySelector("small")).toBeNull();
     expect(rows[1]!.querySelector("small")).not.toBeNull();
     expect(pointer.querySelector("a")).toBeNull();

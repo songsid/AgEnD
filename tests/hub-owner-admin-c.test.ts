@@ -26,7 +26,7 @@ describe("the owner's recent questions (#3226 C)", () => {
     unbound = rig.link(otherFleet, asker, 1, FEATURES);
     exposureId = randomUUID();
     await rig.http.receive(rig.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Sales numbers", revision: 1,
-      state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link), link);
+      state: "published" as const, dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link), link);
     await rig.signIn("alex");
     olivia = await rig.signIn("olivia");
     const g = (await rig.fixtureGrant(olivia, { exposureId, exposureRevision: 1, login: "alex", days: 7 })).json.grant;

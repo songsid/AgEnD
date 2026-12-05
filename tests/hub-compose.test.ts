@@ -2669,15 +2669,16 @@ describe.skipIf(process.platform === "win32")("room consent factory composition"
       r.deps.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "person", person: ADMIN.key }, action: "test.fleet", result: "completed" }, state => {
         state.fleets.push({ id: fleetId, owner: NOTICE_READER.key, credentialHash: "a".repeat(64), generation: 1, status: "active" });
       });
+      const fleetLink = { fleetId, owner: NOTICE_READER.key, linkEpoch: 1,
+        features: new Set(["welcome-caps-v1", "fleet-update-v1", "owner-manage-v1"]), current: () => true };
       await r.http.receive({ v: 1, type: "exposure.snapshot", requestId: randomUUID(), linkEpoch: 1, payload: { revision: 1,
         exposures: [{ id: exposureId, fleetId, owner: NOTICE_READER.key, displayName: "Project notes", revision: 1,
           state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] } },
-      { fleetId, owner: NOTICE_READER.key, linkEpoch: 1, features: new Set(), current: () => true });
-      const consentOwner = await directoryBrowser(r.hub, undefined, { login: NOTICE_READER.login, password: "Dummy-browser-only" });
-      const grant = await directoryBrowser(r.hub, consentOwner.cookie,
-        { exposureId, exposureRevision: 1, login: ADMIN.login, days: 7 }, "/hub/v1/grants",
-        { headers: { "X-AgEnD-Hub-CSRF": consentOwner.json.csrf } });
-      expect(grant.status).toBe(200);
+      fleetLink);
+      const grant = await r.http.owner({ op: "grant", operationId: randomUUID(), input: {
+        exposureId, exposureRevision: 1, login: ADMIN.login, days: 7, subject: { kind: "person", person: ADMIN.key },
+      } }, fleetLink);
+      expect(grant.result).toMatchObject({ ok: true });
       const invited = await directoryBrowser(r.hub, root.cookie, { agents: [exposureId] }, `/hub/v1/rooms/${roomId}/invitations`, { headers });
       expect(invited.status).toBe(200);
       const invitationId = invited.json.invited[0].id;

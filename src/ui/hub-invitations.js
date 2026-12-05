@@ -10,7 +10,7 @@ import { hubClient } from "./hub-client.js";
 import { hi } from "./hub-invitations-strings.js";
 import { hroom } from "./hub-room-strings.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
-import { OwnerAgentRequestsList } from "./hub-room-owner-requests.js";
+import { OwnerAgentRequestsList, OwnerAgentRequestSetting } from "./hub-room-owner-requests.js";
 
 linkRoomsU2Css();
 
@@ -45,7 +45,7 @@ const valid = (x) => x && typeof x.id === "string" && x.room && typeof x.room.na
  * The invitations themselves, each with 同意 / 不要. Nothing when there are none (My shared agents shows no empty box).
  * heading: the list's own 「邀請」 title — false where the page already says it (the invitations page's header).
  */
-export function InvitationsList({ client = hubClient(), heading = true, emptyState = false } = {}) {
+export function InvitationsList({ client = hubClient(), heading = true, emptyState = false, scope } = {}) {
   // M-4052 (Sentinel's M-4048 #9): on the Invitations page (emptyState), once every list offered here has read empty,
   // say so and offer the way back to the chats: a bare title read as "still loading". Loading, a failed read (with its
   // own retry) and a populated list keep their states; My shared agents (no emptyState) stays quiet when there are none.
@@ -55,7 +55,8 @@ export function InvitationsList({ client = hubClient(), heading = true, emptySta
   const allEmpty = emptyState && states.legacy === "empty" && (!owner || states.owner === "empty");
   return html`<${OwnerAgentRequestsList} client=${client} heading=${heading} onState=${report("owner")} /><${LegacyInvitationsList} client=${client} heading=${heading} onState=${report("legacy")} />
     ${allEmpty ? html`<div class="hub-invitations-empty" role="status"><${Empty} icon="inbox" title=${hi("none")} action=${html`<a class="btn btn-primary"
-      href="/ui/hub" data-invitations="back-to-chats" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); }}>${hi("backToChats")}</a>`} /></div>` : null}`;
+      href="/ui/hub" data-invitations="back-to-chats" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("/ui/hub"); }}>${hi("backToChats")}</a>`} /></div>` : null}
+    ${owner && scope ? html`<${OwnerAgentRequestSetting} client=${client} scope=${scope} />` : null}`;
 }
 function LegacyInvitationsList({ client, heading, onState }) {   // onOpenRoom: not used — the owner is not a member of the inviting room
   const { list, error, reload, answer } = useInvitations(client);

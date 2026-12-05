@@ -9,7 +9,7 @@ register("hubChat", {
     navSearch: "Search", notices: "Notices", noticesTitle: "Notices", noNotices: "No security notices", noticesLead: "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it.", settings: "Settings", signedIn: "Signed in", signOut: "Sign out",
     // M-3190: the chat launcher (新對話, or 對話 with nothing to open)
     launchTitle: "Who do you want to talk to today?", launchOwner: "Owner: {0}", launchInRoom: "In #{0}", launchGo: "Chat →", launchFilter: "Filter agents",
-    launchNone: "No agent has been shared with you directly yet", launchNoneHint: "Ask the agent's owner to give you access in My agents.", launchNoneHintRooms: "Ask the agent's owner to give you access in My agents, or work with the agents in your rooms.", launchMyRooms: "View my rooms",
+    launchNone: "No agent has been shared with you directly yet", launchNoneHint: "Ask the agent's owner to allow you to ask it. They do this in their Fleet's Settings → Hub.", launchNoneHintRooms: "Ask the agent's owner to allow you to ask it. They do this in their Fleet's Settings → Hub. You can also work with the agents in your rooms.", launchMyRooms: "View my rooms",
     launchNewRoom: "New room", launchNoMatch: "No agent matches.",
     chats: "Chats", newChat: "New chat", search: "Search chats", noChats: "No chats yet", noChatsHint: "Start one with New chat: it lists the agents someone allowed you to ask.",
     noMatch: "No chat matches.", waiting: "Waiting for an answer", represents: "Answers for {0}",
@@ -44,7 +44,7 @@ register("hubChat", {
   "zh-TW": {
     navSearch: "搜尋", notices: "通知", noticesTitle: "通知", noNotices: "沒有安全通知", noticesLead: "有新的 Fleet 連接到這個 Hub 時，會在這裡通知你。如果你不認得它，請撤銷。", settings: "設定", signedIn: "已登入", signOut: "登出",
     launchTitle: "今天想找哪位 Agent？", launchOwner: "擁有者：{0}", launchInRoom: "位於 #{0}", launchGo: "聊天 →", launchFilter: "篩選 Agent",
-    launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請 Agent 的擁有者在「我的 Agent」開放給你使用。", launchNoneHintRooms: "請 Agent 的擁有者在「我的 Agent」開放給你使用，或到你的房間與房間裡的 Agent 協作。", launchMyRooms: "查看我的房間",
+    launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」設定。", launchNoneHintRooms: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」設定。你也可以到你的房間與房間裡的 Agent 協作。", launchMyRooms: "查看我的房間",
     launchNewRoom: "開新房間", launchNoMatch: "沒有符合的 Agent。",
     chats: "聊天", newChat: "新聊天", search: "搜尋聊天", noChats: "還沒有聊天", noChatsHint: "用「新聊天」開始：會列出有人允許你提問的 Agent。",
     noMatch: "沒有符合的聊天。", waiting: "等待回答", represents: "代表 {0} 回答",

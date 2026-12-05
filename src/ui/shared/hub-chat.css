@@ -247,3 +247,4 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-room-office-note, .hub-room-office-loading { padding: var(--s-4); }
 /* The message box stays mounted under the office (its draft and picked mentions kept), not shown. */
 .hub-room-page .hub-dock[hidden] { display: none !important; }
+.hub-welcome-settings-path { white-space: nowrap; }

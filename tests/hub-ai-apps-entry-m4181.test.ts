@@ -116,7 +116,7 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     const pg = await hub({ features: ["mcp-apps-v1"], path: "/ui/hub/personal-agent" });
     await until(() => pg.root.textContent?.includes("Personal agents are replaced"));
     expect(pg.root.textContent).toContain("Personal agents are replaced by My AI apps");
-    expect(pg.root.querySelector(`main a[href="${hubPanel.AI_APPS_PATH}"]`)?.textContent).toBe("My AI apps");
+    expect(pg.root.querySelector(`main a[href="${hubPanel.AI_APPS_PATH}"]`)?.textContent).toBe("Open My AI apps");
     expect(hubPanel.AI_APPS_PATH).toBe("/ui/hub?view=ai-apps");
   });
 

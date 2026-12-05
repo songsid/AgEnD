@@ -24,7 +24,7 @@ register("hubOwner", {
     yourAgentsCount: "My agents · {0}", sharedCount: "Shared · {0}", statePaused: "Sharing stopped on the Hub",
     stateShared: "Shared", stateWithdrawn: "Withdrawn", stepApprove: "You approve", stepApproveHint: "Check the same fingerprint, then approve.",
     stepCode: "Make a pairing code", stepCodeHint: "For the Fleet's owner: they type it in their Fleet within 10 minutes; it works once.",
-    stepOwner: "The owner checks the fingerprint", stepOwnerHint: "In their Fleet, then on this Hub under My agents.",
+    stepOwner: "The owner checks the fingerprint", stepOwnerHint: "In their Fleet, then under Shared agents on this Hub.",
     untilLeft: "until {0} ({1})", waitingOwner: "Waiting for the owner", whoMayAsk: "Who may ask",
   },
   "zh-TW": {
@@ -39,7 +39,7 @@ register("hubOwner", {
     recent: "最近的提問", recentLead: "誰問的、什麼時候，有沒有回答。問題只會送到這個 Agent 自己的對話裡，不會貼到你 Fleet 的聊天。", recentNone: "還沒有人問過。", refresh: "重新整理", revokeItem: "撤銷…", revokedTag: "已撤銷",
     rowMenu: "{0} 的更多動作", scopeHub: "這個 Hub", scopeYou: "你的", yourAgentsCount: "我的 Agent · {0}", sharedCount: "分享中 · {0}",
     statePaused: "已在 Hub 停止分享", stateShared: "分享中", stateWithdrawn: "已停止分享", stepApprove: "你核准", stepApproveHint: "核對同一個指紋後核准。", stepCode: "產生配對碼",
-    stepCodeHint: "給 Fleet 的擁有者：10 分鐘內在他的 Fleet 輸入，只能用一次。", stepOwner: "擁有者核對指紋", stepOwnerHint: "在他的 Fleet 上，然後在這個 Hub 的「我的 Agent」確認。",
+    stepCodeHint: "給 Fleet 的擁有者：10 分鐘內在他的 Fleet 輸入，只能用一次。", stepOwner: "擁有者核對指紋", stepOwnerHint: "在他的 Fleet 上，然後在這個 Hub 的「分享的 Agent」確認。",
     untilLeft: "到 {0}（{1}）", waitingOwner: "等待擁有者", whoMayAsk: "可以提問的人",
   },
 });
@@ -49,20 +49,24 @@ export const ho = (key, ...values) => t(`hubOwner.${key}`, ...values);
 /** The owner and admin pages' stylesheet, linked once (an older hub-chat.css lacks these rules). */
 register("hubPointer", {
   en: {
+    title: "Shared agents",
     moved: "Shared agents are managed in the Fleet that runs them: open that Fleet's Settings → Hub.",
     online: "Online", offline: "Offline",
     updateFleet: "Update AgEnD on that Fleet to manage who may ask.",
     noFleet: "You have no Fleet connected to this Hub. Share an agent by connecting a Fleet from its Settings → Hub.",
-    away: "Away from your Fleet? A verified admin can open its Settings → Hub through the Fleet's public link. Otherwise, a Hub administrator can stop an agent from answering.",
+    away: "Away from your Fleet? A verified Fleet admin can open its Settings → Hub through the Fleet's public link. Otherwise, a Hub administrator can stop an agent from answering.",
+    personalTitle: "Personal agents", openAiApps: "Open My AI apps",
     personalRetired: "Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there.",
   },
   "zh-TW": {
+    title: "分享的 Agent",
     moved: "分享的 Agent 改在執行它的 Fleet 上管理：請開啟那台 Fleet 的「設定 → Hub」。",
     online: "在線", offline: "離線",
     updateFleet: "請更新那台 Fleet 的 AgEnD，才能管理誰可以提問。",
     noFleet: "你目前沒有連接到這個 Hub 的 Fleet。請在 Fleet 的「設定 → Hub」連接後再分享 Agent。",
-    away: "不在 Fleet 旁邊嗎？已驗證的管理員可以透過 Fleet 的公開連結開啟「設定 → Hub」；否則可請 Hub 管理員讓 Agent 停止回答。",
-    personalRetired: "個人 Agent 已由「我的 AI App」取代：請在那裡連接你自己的 Claude Code 或 Codex。",
+    away: "不在 Fleet 那台電腦前？已驗證的 Fleet 管理員可以透過 Fleet 的公開連結開啟「設定 → Hub」；否則可請 Hub 管理員讓 Agent 停止回答。",
+    personalTitle: "個人 Agent", openAiApps: "開啟「我的 AI App」",
+    personalRetired: "個人 Agent 已由「我的 AI App」取代。你可以連接自己的 Claude Code 或 Codex。",
   },
 });
 
