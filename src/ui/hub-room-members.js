@@ -118,9 +118,11 @@ export function ownerAgent(name) {
  * - onMention(member): puts 「@name 」 in the composer;
  * - onOpenChat(member): opens the one-to-one, offered only for an agent whose member row says `canAsk`;
  * - onSettings();
- * - compact (M1): true / false for that list whatever the size; absent, a room over COMPACT_OVER gets the compact one.
+ * - compact (M1): true / false for that list whatever the size; absent, a room over COMPACT_OVER gets the compact one;
+ * - purposeCard (M-4170): the page shows the purpose card (with its own "Add a purpose"), so no second one here; a set
+ *   purpose is still shown.
  */
-export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMention, onOpenChat, onSettings, onAddAgents, compact: force = undefined, focus = null } = {}) {
+export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMention, onOpenChat, onSettings, onAddAgents, compact: force = undefined, focus = null, purposeCard = false } = {}) {
   const [presence, setPresence] = useState({}), [open, setOpen] = useState(null), [expanded, setExpanded] = useState(false);
   // M-3565: `focus` ({ id, n }: a message's agent name pressed): that agent's card open, its owner's group unfolded, in view.
   useEffect(() => {
@@ -203,7 +205,7 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
     </section>` : null}`;
   };
   return html`<aside class=${`hub-room-members${compact ? " compact" : ""}`}>
-    ${detail.room?.purpose?html`<section class="hub-room-purpose-panel"><h4>${rp("title")}</h4><p>${detail.room.purpose}</p></section>`:manager&&client.roomPurposeV1===true&&typeof detail.room?.purpose==="string"?html`<button type="button" class="btn btn-link" onClick=${()=>onSettings?.()}>${rp("add")}</button>`:null}
+    ${detail.room?.purpose?html`<section class="hub-room-purpose-panel"><h4>${rp("title")}</h4><p>${detail.room.purpose}</p></section>`:manager&&!purposeCard&&client.roomPurposeV1===true&&typeof detail.room?.purpose==="string"?html`<button type="button" class="btn btn-link" onClick=${()=>onSettings?.()}>${rp("add")}</button>`:null}
     ${compact ? compactList() : html`<section><h4>${heads.member}</h4>
       <ul>${people.map(person)}</ul>
     </section>

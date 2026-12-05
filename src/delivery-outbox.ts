@@ -10,7 +10,7 @@ import { RequestContextInstallationStore, readRequestContextInstallation } from 
 import {assertRequestHubContactImage} from "./request-context-policy.js";
 import {RequestContextReturns,requestContextDeliveryChildId,requestContextReturnBlockers,registerRequestContextReturnDispatcher,assertRequestContextReturnsCompatibility,REQUEST_CONTEXT_RETURNS_TABLE} from "./request-context-returns.js";
 import type {PreparedRequestContextInput,RequestContextRuntimeOwner} from "./request-context-turns.js";
-import type { QuiescenceGate } from "./update-quiescence.js";
+import { updateTrialRefusal, type QuiescenceGate } from "./update-quiescence.js";
 import { RequestContactCards, type RequestContactCardsHost } from "./request-contact-card.js";
 import { RequestContextDrain } from "./request-context-drain.js";
 import { RequestContextMigrationShadow, type RequestMigrationHost } from "./request-context-migration.js";
@@ -676,6 +676,8 @@ export class DeliveryOutbox extends EventEmitter {
   /** S-244: while the barrier flag is up, claimNext journals references and claims nothing. Unset: today's claim. */
   private quiescence: QuiescenceGate | null = null;
   setQuiescence(gate: QuiescenceGate | null): void { this.quiescence = gate; }
+  /** M-3770 part 3: true while an update's trial holds — every admission is refused (retry after the commit). */
+  admissionsRefused(): boolean { return this.quiescence?.refusesAdmission?.() === true; }
 
   /** Observational extension: its failure never participates in delivery admission. */
   observeWorkingState(instance: string, snapshot: Omit<WorkingStateSnapshot, "managerBootId">) {
@@ -1520,6 +1522,8 @@ export class DeliveryOutbox extends EventEmitter {
   }
 
   private admitInternal(input: NewOutboxDelivery, scoped: boolean): { delivery: OutboxDelivery; inserted: boolean } {
+    // M-3770 part 3 (Fable (a)): the update's trial admits nothing durable; the source retries after the commit.
+    if (this.admissionsRefused()) throw updateTrialRefusal();
     const now = new Date().toISOString();
     const deliveryId = randomUUID();
     const insert = this.db.prepare(`

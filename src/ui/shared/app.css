@@ -414,7 +414,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .v-li:has(> .inst-workspace) { position: relative; }
 .v-li > .inst-workspace { position: absolute; right: 0; top: 6px; visibility: hidden; }
 .inst-workspace > .icon-btn { width: 28px; height: 28px; padding: 0; }
-.v-li:hover > .inst-workspace, .v-li:focus-within > .inst-workspace { visibility: visible; }
+.v-li:hover > .inst-workspace, .v-li:focus-within > .inst-workspace { visibility: inherit; }
 .v-li:has(> .inst-workspace):is(:hover, :focus-within) > .inst-gear { visibility: hidden; }
 @media (pointer: coarse) {
   .ws-right .ws-sash { left: -18px; right: -18px; }
@@ -621,7 +621,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .agent-menu .menu-label-value { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 .agent-menu .menu-label-value > span:first-child { flex: none; }
 .agent-menu .menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); text-align: right; }
-.v-li > .inst-row-menu { position: relative; top: auto; right: auto; flex: none; visibility: visible; }
+.v-li > .inst-row-menu { position: relative; top: auto; right: auto; flex: none; visibility: inherit; }
 .inst-row-menu > .icon-btn { width: 28px; height: 28px; padding: 0; color: var(--text-3); }
 .inst-menu-star { display: inline-flex; color: var(--warn); }
 .inst-menu-star .icon, .inst-favorite-mark .icon { fill: currentColor; }
@@ -1476,6 +1476,8 @@ img.amb-p { object-fit: contain; }
 .composer-field textarea:not(:placeholder-shown) + .composer-ph { display: none; }   /* text in the box, composing text too */
 .btn-send { width: 36px; padding: 0; }
 .btn-send:disabled { background: var(--surface-2); color: var(--text-3); border-color: transparent; border-style: solid; }   /* M-3842: an empty composer's Send is a quiet filled circle a step off the composer, its icon ≥ 3:1 */
+/* M-4170: the composer's Attach, held or off, is dimmed as the shared off button is (.btn:disabled), and takes no hover. */
+.composer > .icon-btn:disabled, .composer > .icon-btn:disabled:hover { color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; cursor: default; }
 .btn-send .send-label { display: none; }
 /* A narrow phone: Stop reply beside Send leaves the message box no room — the label is for screen readers there. */
 @media (max-width: 479px) { .btn-stop .stop-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; } }
@@ -1794,7 +1796,7 @@ img.amb-p { object-fit: contain; }
 .fav-mark { color: var(--warn); }
 .inst-nav:not(.fav-editing) .inst-star:not(.on) { visibility: hidden; }
 /* As specific as the rule that hides it (and later), so hover and focus win. */
-@media (hover: hover) { .inst-nav:not(.fav-editing) .v-li:hover .inst-star, .inst-nav:not(.fav-editing) .v-li:focus-within .inst-star { visibility: visible; } }
+@media (hover: hover) { .inst-nav:not(.fav-editing) .v-li:hover .inst-star, .inst-nav:not(.fav-editing) .v-li:focus-within .inst-star { visibility: inherit; } }
 @media (hover: none) { .inst-nav:not(.fav-editing) .inst-star { display: none; } }
 /* Edit: room for ↑ ↓ ☆ — the context and CLI marks step aside so the name keeps its width. */
 .fav-editing .v-li .v-meta { display: none; }

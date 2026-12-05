@@ -45,6 +45,7 @@ function cli(manager: FleetManager) {
     loadRawFleetConfig: () => ({ hub: { enabled: false } }),
     DIRECT_FLEET_START_ENV: "AGEND_FLEET_START_DIRECT", dropUpdateNpmBounds, redirectToService: () => false, claimFleetSingleton: () => true, describeSignalSource: () => "fake signal", Promise,
     loadFleetManager: async () => ({ FleetManager: class { constructor() { return manager; } } }),
+    commitResumeAtStart: null,                                                                       // cli.ts module state (M-3770 2.5): no update resume
   });
   runInContext(script, context);
   return { action: runInContext("action", context) as () => Promise<void>, events, process, exited };

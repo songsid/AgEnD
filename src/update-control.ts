@@ -25,10 +25,15 @@ export const CONTROL_DIR = "control";
 export const MAX_CONTROL_BYTES = 4096;
 export const controlDir = (home: string, attemptId: string) => join(attemptDir(home, attemptId), CONTROL_DIR);
 
-/** Each op and the stages it is valid in (Fable rule 1). Later parts add trial.prove and the commit steps. */
+/** Each op and the stages it is valid in (Fable rule 1). */
 export const CONTROL_OPS: Readonly<Record<string, readonly Stage[]>> = {
   "status": ["opened", "barrier", "stopping", "snapshotted", "installing", "trial", "proving", "committing", "abandoning", "rolling-back"],
   "barrier.arm": ["opened"],
+  "trial.prove": ["proving"],
+  "commit.leaveTrial": ["committing"],
+  "commit.startAgents": ["committing"],
+  "commit.deliverInbox": ["committing"],
+  "commit.runDeferred": ["committing"],
 };
 
 export interface ControlRequest {
@@ -99,6 +104,76 @@ export function askFleet(home: string, req: ControlRequest, d: AskDeps): AskResu
     if (d.now() >= until) return { ok: false, reason: `the fleet didn't answer request ${req.seq} (${req.op}) in time` };
     d.sleep(d.pollMs ?? 250);
   }
+}
+
+/** The next unused seq in the attempt's mailbox (requests are never renumbered; a retry takes a new one). */
+export function nextControlSeq(home: string, attemptId: string): number {
+  let names: string[];
+  try { names = readdirSync(controlDir(home, attemptId)); } catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return 1; throw err; }
+  return names.reduce((max, n) => (/^\d{8}[-.]/.test(n) ? Math.max(max, Number(n.slice(0, 8))) : max), 0) + 1;
+}
+
+/** `trial.prove`'s answer (§5, §10.6): the trial fleet's own health. Adapters are informational, never a failure. */
+export interface TrialProof { nonce: string; pid: number; healthy: boolean; problems: string[]; adapters: { total: number; connected: number } }
+
+export interface ProveDeps { from: { pid: number; token: string }; timeoutMs?: number; askMs?: number; pollMs?: number; sleep(ms: number): void; now(): number }
+
+/**
+ * The updater's `prove(trialPid)` (§5): ask the trial generation, by its nonce, until it answers healthy or the bound
+ * (90 s) runs out. Each ask is a new seq; a timed-out ask proves nothing. The answer must come from the generation's own
+ * nonce and pid. Unhealthy until the bound: the last problems are the reason.
+ */
+export function proveTrial(home: string, attempt: AttemptRecord, trial: { nonce: string; pid: number }, d: ProveDeps): { ok: true } | { ok: false; reason: string } {
+  const until = d.now() + (d.timeoutMs ?? 90_000);
+  let last = "the trial fleet hasn't answered";
+  for (;;) {
+    const left = until - d.now();
+    if (left <= 0) return { ok: false, reason: last };
+    const asked = askFleet(home, { seq: nextControlSeq(home, attempt.id), op: "trial.prove", attemptId: attempt.id, stage: "proving", to: { nonce: trial.nonce }, from: d.from },
+      { timeoutMs: Math.min(d.askMs ?? 10_000, left), pollMs: d.pollMs, sleep: d.sleep, now: d.now });
+    if (asked.ok) {
+      const { response } = asked;
+      if (response.by.pid !== trial.pid) return { ok: false, reason: `the trial's answer came from pid ${response.by.pid}, not ${trial.pid}` };
+      if (response.result.status !== "ok") return { ok: false, reason: `the trial refused the proof (${response.result.status}): ${response.result.why}` };
+      const proof = response.result.value as Partial<TrialProof> | null;
+      if (proof?.healthy === true && proof.nonce === trial.nonce && proof.pid === trial.pid) return { ok: true };
+      last = `the trial fleet isn't healthy: ${(Array.isArray(proof?.problems) && proof.problems.length ? proof.problems : ["no proof"]).join("; ")}`;
+    } else last = asked.reason;
+    d.sleep(d.pollMs ?? 250);
+  }
+}
+
+/** The fleet's commit steps (part 4), by op: each answers `done` or `pending` (an async step under way). */
+export const COMMIT_OPS = { leaveTrial: "commit.leaveTrial", startAgents: "commit.startAgents", deliverInbox: "commit.deliverInbox", runDeferred: "commit.runDeferred" } as const;
+export type CommitStep = keyof typeof COMMIT_OPS;
+/** How long the updater waits for each step: starting the agents is a fleet's whole startup. */
+export const COMMIT_STEP_MS: Readonly<Record<CommitStep, number>> = { leaveTrial: 120_000, startAgents: 15 * 60_000, deliverInbox: 60_000, runDeferred: 60_000 };
+
+export interface CommitAskDeps { from: { pid: number; token: string }; askMs?: number; pollMs?: number; boundsMs?: Partial<Record<CommitStep, number>>; sleep(ms: number): void; now(): number; log?(line: string): void }
+
+/**
+ * The updater's commit hands (`runUpdate`'s `commit`, §5): each asks the new fleet — the trial generation, by its nonce
+ * and pid — to do its step, and asks again (a new seq each time) while it answers `pending`, up to the step's bound.
+ * False (refused, stale, mismatched, or out of time) leaves the attempt in committing; a fleet start resumes it.
+ */
+export function commitHandsOverMailbox(home: string, attemptId: string, fleet: { nonce: string; pid: number }, d: CommitAskDeps): Record<CommitStep, () => boolean> {
+  const step = (name: CommitStep) => (): boolean => {
+    const until = d.now() + (d.boundsMs?.[name] ?? COMMIT_STEP_MS[name]);
+    for (;;) {
+      const left = until - d.now();
+      if (left <= 0) { d.log?.(`commit step ${name}: the fleet didn't finish it in time`); return false; }
+      const asked = askFleet(home, { seq: nextControlSeq(home, attemptId), op: COMMIT_OPS[name], attemptId, stage: "committing", to: { nonce: fleet.nonce }, from: d.from },
+        { timeoutMs: Math.min(d.askMs ?? 10_000, left), pollMs: d.pollMs, sleep: d.sleep, now: d.now });
+      if (asked.ok) {
+        const { response } = asked;
+        if (response.by.pid !== fleet.pid) { d.log?.(`commit step ${name}: answered by pid ${response.by.pid}, not ${fleet.pid}`); return false; }
+        if (response.result.status !== "ok") { d.log?.(`commit step ${name}: ${response.result.status}: ${response.result.why}`); return false; }
+        if (response.result.value === "done") return true;
+      }
+      d.sleep(d.pollMs ?? 250);
+    }
+  };
+  return { leaveTrial: step("leaveTrial"), startAgents: step("startAgents"), deliverInbox: step("deliverInbox"), runDeferred: step("runDeferred") };
 }
 
 // ── The fleet's side ───────────────────────────────────────────────────────────────────────────────────────────────

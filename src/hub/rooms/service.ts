@@ -629,6 +629,10 @@ export class HubGroupRooms {
       AND (p.author_kind<>'person' OR p.author_subject<>?) AND (p.answer_to IS NULL OR original.sequence>=?)`)
       .get(roomId, floor, floor, member.read_sequence, member.subject, floor) as { n: number }).n;
   }
+  /** A room's row for `member` — always the viewer's own membership (the list, a room.changed projected per recipient).
+   *  M-4169: a group room's row carries that viewer's own `role` (no one else's), so a page can draw the room's frame from it.
+   *  M-4170: every row carries that viewer's own member id (`memberId`, the room read's `me.id`), so a page whose room read
+   *  failed still tells the viewer's own messages from others'. */
   private summary(db: DB, room: RoomRow, member: MemberRow) {
     const counts = db.prepare("SELECT kind,COUNT(*) AS n FROM hub_room_members WHERE room_id=? GROUP BY kind").all(room.id) as { kind: string; n: number }[];
     const floor = member.joined_sequence;
@@ -641,10 +645,10 @@ export class HubGroupRooms {
     const projected = last ? this.projection(last, db) : undefined;
     const summary = { id: room.id, kind: "group" as const, name: room.name, purpose:room.purpose??"", people: counts.find(c => c.kind === "person")?.n ?? 0,
       agents: counts.find(c => c.kind === "agent")?.n ?? 0, online, unread, lastAt: last?.created_at ?? room.created_at,
-      lastText: projected?.text.slice(0, 240) ?? "", ...(projected?.system ? { lastSystem: projected.system } : {}), lastAuthor: last?.author_name ?? "", mentioned, archived: room.archived === 1 };
+      lastText: projected?.text.slice(0, 240) ?? "", ...(projected?.system ? { lastSystem: projected.system } : {}), lastAuthor: last?.author_name ?? "", mentioned, archived: room.archived === 1, memberId: member.id };
     return room.assistant_for ? { ...summary, kind: "direct" as const, assistant: true,
       ...(db.prepare("SELECT 1 FROM hub_hidden_assistant_chats WHERE room_id=?").get(room.id) ? { hiddenFromList: true } : {}),
-      presence: this.assistant.presence(room.id) } : summary;
+      presence: this.assistant.presence(room.id) } : { ...summary, role: member.role };
   }
   async setAssistantChatHidden(ctx: HubRequestContext, roomId: string, hidden: boolean): Promise<void> {
     const person = await this.who(ctx);

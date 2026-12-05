@@ -139,6 +139,41 @@ const COMMITTED = { fleetYaml: "version: new\nmigrated: true\n", newState: true,
 const ROLLED_BACK = { fleetYaml: "version: old\n", newState: false, version: "2.4.0", unit: UNIT, dropIn: false, journal: "none", lockRole: "fleet" };
 
 describe("M-3770 2.5: the update, forward to committed", () => {
+  it("an old fleet that releases fleet.lock as it stops (a real fleet does, at exit): the fence is made afresh, and the update goes on (part 7's rig)", () => {
+    const w = world();
+    const base = w.deps();
+    const r = runUpdate(w.home, w.attempt, PLAN, w.deps({ manager: { ...base.manager, stop: () => { const ok = base.manager.stop(); rmSync(join(w.home, "fleet.lock"), { force: true }); return ok; } } }));
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(endState(w)).toEqual(COMMITTED);
+  });
+
+  it("between the clean stop and the fresh fence a foreign fleet takes fleet.lock (Restart=, a manual start): refused, never overwritten (Fable)", () => {
+    const w = world();
+    const base = w.deps();
+    const FOREIGN = 7777;
+    const foreign = JSON.stringify({ pid: FOREIGN, nonce: "c".repeat(32), createdAt: new Date().toISOString(), role: "fleet" }) + "\n";
+    const r = runUpdate(w.home, w.attempt, PLAN, w.deps({ manager: { ...base.manager, stop: () => {
+      const ok = base.manager.stop();
+      w.alive.add(FOREIGN);
+      writeFileSync(join(w.home, "fleet.lock"), foreign);                                            // it lands right after the stop
+      return ok;
+    } } }));
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.reason).toMatch(/pid 7777/);
+    expect(readFileSync(join(w.home, "fleet.lock"), "utf8")).toBe(foreign);                           // untouched
+    expect(w.alive.has(FOREIGN)).toBe(true);
+    expect(w.calls).not.toContain("install");
+  });
+
+  it("the barrier is asked while the attempt is still opened (the old fleet's barrier.arm is valid only there); the stage records it after", () => {
+    const w = world();
+    const seen: string[] = [];
+    const r = runUpdate(w.home, w.attempt, PLAN, w.deps({ barrier: a => { const now = readCurrent(w.home); seen.push(a.stage, now.state === "open" ? now.attempt.stage : now.state); return { ok: true }; } }));
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(seen).toEqual(["opened", "opened"]);
+    expect(r.attempt.history.map(h => h.stage).indexOf("barrier")).toBeGreaterThan(0);
+  });
+
   it("barrier, the old fleet stopped and fenced, drained, snapshotted, installed, the trial taken over and proven, committed", () => {
     const w = world();
     const r = runUpdate(w.home, w.attempt, PLAN, w.deps());
@@ -231,13 +266,15 @@ describe("M-3770 2.5: an interrupted commit is finished by the new version's own
     expect(resumeCommitting(other.home, ID, other.deps())).toBeNull();                             // open, but not committing
   });
 
-  it("cli.ts's fleet start acts on an admitted commit resume: refused until the fleet's commit hands exist, never let through as a plain start", () => {
-    // Source pin (Fable #4533): the gate's widened `ok` must not be read as a plain start. The `agend update` wiring
-    // replaces the refusal with the resumeCommitting(...) call; dropping both fails here.
+  it("cli.ts's fleet start acts on an admitted commit resume: it hands it to the FleetManager, never lets it through as a plain start", () => {
+    // Source pin (Fable #4533): the gate's widened `ok` must not be read as a plain start. Part 4: the start resumes the
+    // commit with the fleet's own hands (FleetManager.commitResumeAtStart → a held start whose control pass drives
+    // resumeCommitting; tests/update-commit-m3770.test.ts); dropping the hand-over fails here.
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const afterGate = cli.slice(cli.indexOf("const gate = fleetStartGate("), cli.indexOf("setProcessFleetLock(acquireFleetLock(DATA_DIR"));
     expect(afterGate).toMatch(/if \(!gate\.ok\) throw new Error\(gate\.reason\);/);
-    expect(afterGate).toMatch(/if \(gate\.resumeCommitting\) (?:throw new Error\(`This fleet start is refused: update attempt \$\{gate\.resumeCommitting\} is committing|[^\n]*\bresumeCommitting\()/);
+    expect(afterGate).toMatch(/if \(gate\.resumeCommitting\) commitResumeAtStart = gate\.resumeCommitting;/);
+    expect(cli).toMatch(/FleetManager\.commitResumeAtStart = commitResumeAtStart;\n\s*const fm = new FleetManager\(DATA_DIR\);/);
   });
 });
 

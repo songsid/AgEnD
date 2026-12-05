@@ -195,8 +195,11 @@ export function retryable(r) {
  * M-3125: `canSendEmpty` — Send works with an empty box (the caller has files ready).
  * M-3117 (for M-3125's files): `attach` is ComposerInput's own ({ title, onFiles } — the Fleet's ＋ left of the box), `pending`
  * the files waiting, drawn first in the box (where the 1:1 chat puts its PendingFiles). Neither given: no Attach.
+ * M-4169: `waiting` — the room's read is out: the box in its full shape, held (no words of the room's, nothing sent).
+ * M-4170: a read still out after SLOW_READ_MS (not one that failed: `readFailed`) says so in the held box ("Loading…").
  */
-export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
+const SLOW_READ_MS = 1000;
+export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
   const [value, setValue] = useState(""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
   // range (editRange: the selection when it began, the caret after), never by guessing from the text.
@@ -211,8 +214,10 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
   const palette = at && options.length ? options : null, chosen = palette ? palette[Math.min(pick, palette.length - 1)] : null;
   const room = detail?.room || {}, group = room.kind === "group";
   const short = useShortPlaceholder();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { setSlow(false); if (!waiting) return undefined; const timer = setTimeout(() => setSlow(true), SLOW_READ_MS); return () => clearTimeout(timer); }, [waiting]);
   // M-3117: the Fleet chat's box takes the focus when its conversation opens (panel-chat.js Composer): a room's too.
-  useEffect(() => { if (!closed) input.current?.focus(); }, [room.id || "", closed]);
+  useEffect(() => { if (!closed && !waiting) input.current?.focus(); }, [room.id || "", closed, waiting]);
   // 「在這裡 @ 它」 from the members panel or the office card: the mention goes into the box, after what is there, bound to
   // the member it was picked for (`bind`: { name, id }; see boundMentions).
   if (insertRef) insertRef.current = (text, bind = null) => {
@@ -251,7 +256,7 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
   };
   const send = async () => {
     // M-3125: `canSendEmpty` — files are ready to go, so a post may be the files alone (the server takes it).
-    const text = value.trim(); if ((!text && !canSendEmpty) || busy || closed) return;
+    const text = value.trim(); if ((!text && !canSendEmpty) || busy || closed || waiting) return;
     setBusy(true); setMsg(null);
     // M-3951: the box empties at once, as the Fleet chat's does (the message is already drawn); a refusal puts it back
     // unless something new was typed meanwhile.
@@ -305,10 +310,10 @@ export function RoomComposer({ store, detail, reply = null, onReply = () => {}, 
     ${group && value.includes(hroom("mentionAll")) ? html`<p class="note hub-room-allbar" role="status">${allBar(detail)}</p>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status"><span class="reply-text">${reply.sender ? `${reply.sender} · ` : ""}${String(reply.text || "").slice(0, 80)}</span>
       <button type="button" class="icon-btn reply-cancel" title=${hroom("cancel")} aria-label=${hroom("cancel")} onClick=${() => { onReply(null); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button></div>` : null}
-    <${ComposerInput} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} placeholder=${room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
+    <${ComposerInput} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
-      send=${{ hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy, label: t("chat.send"), onClick: () => { void send(); } }} />
+      send=${{ hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
   </div>
   ${msg ? html`<p class="err" role="alert">${msg.text}${msg.retry ? html` <button type="button" class="btn btn-sm" onClick=${send}>${hroom("retrySend")}</button>` : null}</p>` : null}
   ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line — and a group room's @agent hint after it. */ ""}
