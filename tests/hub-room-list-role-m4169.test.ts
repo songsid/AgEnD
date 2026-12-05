@@ -20,8 +20,8 @@ it("each viewer's list row and room.changed carry that viewer's own role, and no
   const row = async (who: typeof a) => (await r!.call(who, "GET", "/hub/v1/rooms?v=2")).json.rooms.find((x: any) => x.id === id);
   expect(await row(admin)).toMatchObject({ kind: "group", purpose: "Plan the week", role: "manager" });
   expect(await row(a)).toMatchObject({ kind: "group", purpose: "Plan the week", role: "member" });
-  // Nothing of the other members: no list of roles, no member ids.
-  for (const x of [await row(admin), await row(a)]) expect(Object.keys(x).filter((k) => /role|member/i.test(k))).toEqual(["role"]);
+  // Nothing of the other members: no list of roles, no one else's member id (M-4170: the viewer's own `memberId` only).
+  for (const x of [await row(admin), await row(a)]) expect(Object.keys(x).filter((k) => /role|member/i.test(k)).sort()).toEqual(["memberId", "role"]);
   // A change reaches each member's stream as that member's own row.
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 5000);
   const open = async (who: typeof a) => {

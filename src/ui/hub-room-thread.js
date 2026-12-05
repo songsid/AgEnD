@@ -933,7 +933,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     const direct = rooms.find((r) => r.kind === "direct" && r.agent?.exposureId === m.id);
     if (direct) openRoom(direct.id);
   };
-  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
+  // M-4170: the purpose card above the thread offers "Add a purpose" itself; the members panel beside it does not again.
+  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail} purposeCard=${!inOffice && group && typeof card?.purpose === "string"}
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
@@ -978,7 +979,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
     </section>

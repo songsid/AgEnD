@@ -3,6 +3,8 @@
 /* ── My shared agents and Administration (#3226 C): Settings' page layout ── */
 .hub-page-body { padding: var(--s-4) max(var(--s-5), env(safe-area-inset-right)) var(--s-6) max(var(--s-5), env(safe-area-inset-left)); }
 .hub-owner { width: 100%; max-width: 860px; min-width: 0; margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-3); }
+/* M-4170: a held page's parts (panel-hub.js PageHold) sit in the column as its own children once shown; held, [hidden]. */
+.hub-page-parts:not([hidden]) { display: contents; }
 /* The page body is the gutter (the dashboard's: 20 px, 16 px on a phone); its column adds none — a .col's own padding
    on top of it was a double gutter (Argon #11: 32 px on a phone). */
 .hub-page-body > .col { padding: 0; }
