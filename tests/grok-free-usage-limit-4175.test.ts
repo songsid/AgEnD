@@ -172,7 +172,9 @@ describe("Grok free-usage limit modal", () => {
     });
     expect(items).toEqual([expect.objectContaining({ type: "awaiting_input", instance: "grok", reason: "grok_free_usage" })]);
 
+    // @ts-expect-error browser JavaScript is exercised through Vite; it has no declaration file.
     const i18n = await import("../src/ui/shared/app-i18n.js");
+    // @ts-expect-error browser JavaScript is exercised through Vite; it has no declaration file.
     const needs = await import("../src/ui/shared/app-needs.js");
     i18n.setLang("en", { store: false });
     expect(needs.reasonText({ reason: "grok_free_usage" })).toBe(TITLE);
