@@ -58,6 +58,8 @@ it("the table and the list swap at the shared PHONE query, and the old list rule
  expect(css).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .hub-rm-wide { display:none; } .hub-rm-narrow { display:block; } }");
  expect(css).toMatch(/\.hub-rm-narrow\s*\{[^}]*display:\s*none/);
  expect(css).not.toContain(".hub-role-list");
+ // A 1024 touch tablet: Administration's touch rules let th wrap anywhere, which squeezed the permission names to word-pieces.
+ expect(css).toContain(".hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { min-width:12rem; overflow-wrap:normal; word-break:normal; }");
 });
 it("one permission count: the tally counts only shown permissions",()=>{
  expect(ui.permissionTally({permissions:[...ROLE_PERMISSIONS]})).toEqual({held:11,total:11});

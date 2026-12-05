@@ -21,6 +21,10 @@
 .hub-rm-table thead th:not(.hub-rm-corner),.hub-rm-table td { text-align:center; width:9.5rem; min-width:8.5rem; }
 .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { position:sticky; inset-inline-start:0; z-index:1; background:var(--surface); }
 .hub-rm-corner { color:var(--text-2); font-weight:normal; font-size:var(--fs-sm); }
+/* The permission names keep their width: Administration's touch rules let th wrap anywhere, which squeezed this column
+   to one word-piece per line on a 1024 touch tablet while the role columns kept theirs. Words wrap whole; the table
+   scrolls sideways (with this column held) when the roles do not fit. */
+.hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { min-width:12rem; overflow-wrap:normal; word-break:normal; }
 .hub-rm-role,.hub-rm-count { display:block; width:100%; border:0; background:none; padding:0; font:inherit; cursor:pointer; }
 .hub-rm-role { color:var(--accent); font-weight:var(--fw-semibold); }
 .hub-rm-count { color:var(--text-2); font-size:var(--fs-sm); white-space:nowrap; }
