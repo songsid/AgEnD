@@ -8,6 +8,10 @@ import { ht } from "./hub-teams-strings.js";
 // S-302: so does a one-member team's count ("1 member", not "1 members").
 register("hubTeamsList", { en: { sep: ", ", one: "1 member" }, "zh-TW": { sep: "、", one: "1 位成員" } });
 const memberCount = (n) => n === 1 ? t("hubTeamsList.one") : ht("count", n);
+// S-303: each part after the lead names starts with "·" and a no-break space, so the separator stays with the next word: a
+// wrapped line starts with "· 3 members" instead of ending in a dangling " ·". The part itself still wraps (a department
+// name can be 256 characters).
+const TEAM_SEP = "·\u00a0";
 // S-297: one team's button says "Manage", not "Manage teams" (registered here, with its consumer).
 register("hubTeamsRow", { en: { manage: "Manage" }, "zh-TW": { manage: "管理" } });
 import { assetUrl } from "/assets/asset-url.js";
@@ -193,7 +197,7 @@ export function HubTeamsPage({ client, mode = "lead", person }) {
       ${selected !== null ? html`<${TeamEditor} key=${selected} client=${client} id=${selected || null} mode=${mode} departments=${settings?.departments !== false} onBack=${() => { setSelected(null); refresh(); }} onSaved=${team => { setSelected(team.id); refresh(); }} />`
         : html`<section class="card"><div class="hub-team-head"><h3>${ht("title")}</h3>${settings?.canCreate || mode === "admin" && !settings ? html`<button type="button" class="btn btn-primary hub-team-button" onClick=${() => setSelected("")}>${ht("create")}</button>` : null}</div>
           ${error ? html`<p class="err" role="alert">${error}</p><button type="button" class="btn hub-team-button" onClick=${refresh}>${ht("retry")}</button>` : null}
-          ${rows === null ? html`<p role="status">${ht("loading")}</p>` : shown.length ? html`<ul class="hub-team-list">${shown.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong><small class="note hub-team-detail">${row.leadNames?.join(t("hubTeamsList.sep")) || row.leadName} · ${row.departmentName ? ht("departmentLine", row.departmentName) + " · " : ""} ${memberCount(row.memberCount ?? row.members.length)}</small></span>${row.canManage || row.members?.length ? html`<button type="button" class="btn hub-team-button" aria-label=${ht("edit", row.name)} onClick=${() => setSelected(row.id)}>${row.canManage ? t("hubTeamsRow.manage") : ht("view")}</button>` : null}</li>`)}</ul>` : html`<p class="note">${ht(mode === "admin" ? "empty" : "noMine")}</p>`}
+          ${rows === null ? html`<p role="status">${ht("loading")}</p>` : shown.length ? html`<ul class="hub-team-list">${shown.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong><small class="note hub-team-detail">${row.leadNames?.join(t("hubTeamsList.sep")) || row.leadName}${row.departmentName ? html` <span class="hub-team-part">${TEAM_SEP}${ht("departmentLine", row.departmentName)}</span>` : null} <span class="hub-team-part">${TEAM_SEP}${memberCount(row.memberCount ?? row.members.length)}</span></small></span>${row.canManage || row.members?.length ? html`<button type="button" class="btn hub-team-button" aria-label=${ht("edit", row.name)} onClick=${() => setSelected(row.id)}>${row.canManage ? t("hubTeamsRow.manage") : ht("view")}</button>` : null}</li>`)}</ul>` : html`<p class="note">${ht(mode === "admin" ? "empty" : "noMine")}</p>`}
         </section>`}
     </div>`}</div>`;
 }
