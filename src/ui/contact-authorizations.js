@@ -8,7 +8,7 @@
 // - ?ticket=<id> opens that request at the top (from a chat badge, Needs you or a Permissions history row).
 // It reads again on the stream's contact-auth frame and when the page is shown again (no timer).
 import { html, useEffect, useState } from "/assets/app-html.js";
-import { register, lang } from "/assets/app-i18n.js";
+import { register, lang, t } from "/assets/app-i18n.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { toast } from "/assets/ui-toast.js";
 import { Skeleton, ErrorState, Empty } from "/assets/ui-states.js";
@@ -26,6 +26,8 @@ import { RequestContactAuthorizations, SameCardUnknown } from "./request-contact
 
 // The Fleet tab's own label (panel-fleet.js reads fleet.<tab>).
 register("fleet", { en: { authorizations: "Authorizations" }, "zh-TW": { authorizations: "授權" } });
+// M-3770 2.5: a decision the update trial could not record. Kept here, beside its only reader (a cached strings file can't miss it).
+register("contactAuthUpdate", { en: { updating: "AgEnD is updating. Press it again shortly to record your choice." }, "zh-TW": { updating: "AgEnD 正在更新，請稍後再按一次，才會記錄這次的選擇。" } });
 
 const when = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? dateTimeText(d, { dateStyle: "medium", timeStyle: "short" }, []) : ""; };
 /** The server's reason codes (ContactTicket.reason, ContactPermissions.originRestriction.reason). */
@@ -56,7 +58,7 @@ export function TicketCard({ ticket, onChange, onPerson, focus = false }) {
       if (again.ok) onChange?.(again.data);
       return false;
     }
-    toast(ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : r.code === "updating" ? "updating" : "decideFailed"), false);
+    toast(r.code === "updating" ? t("contactAuthUpdate.updating") : ca(r.code === "verification-required" ? "verifyFirst" : r.code === "forbidden" ? "forbidden" : r.code === "unavailable" ? "unavailable" : "decideFailed"), false);
   };
   const people = tk.origin?.people || [];
   const grantable = ["human", "mixed"].includes(tk.origin?.kind) && people.length > 0 && people.length <= 16;
