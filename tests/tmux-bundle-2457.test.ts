@@ -163,6 +163,7 @@ describe("tmux-sources.json and the package manifest", () => {
  *  - display-message prints "<pid> <socket path>"; capture-pane prints the pane program's mark; has-session answers
  *    while the server process lives; kill-server ends it.
  * FAKE_V: the -V answer. FAKE_FAIL=<command> fails that command. FAKE_STICKY=1: kill-server leaves the server running.
+ * FAKE_ZOMBIE=1: the server's parent never reaps it, so after kill-server it stays a zombie (ended, not running).
  * FAKE_NOMARK=1: the pane shows nothing.
  */
 const FAKE_TMUX = `#!/bin/sh
@@ -174,12 +175,20 @@ cmd=$1
 printf '%s\\n' "$sock $*" >> "$FAKE_STATE.log"
 [ "\${FAKE_FAIL:-}" = "$cmd" ] && { echo "$cmd: failed on purpose" >&2; exit 1; }
 pidf="$FAKE_STATE.$sock.pid"
-alive() { [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
+# A zombie is not a running server (a real one stops answering on its socket when it exits): ended, like processGone says.
+alive() { [ -f "$pidf" ] || return 1; p=$(cat "$pidf"); kill -0 "$p" 2>/dev/null || return 1; [ "$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -c1)" != Z ]; }
 case "$cmd" in
   new-session)
     case "$*" in *" /bin/sh -c "*) ;; *) echo "no pane program in argv form: $*" >&2; exit 7 ;; esac
-    sleep 300 </dev/null >/dev/null 2>&1 &
-    echo $! > "$pidf"
+    if [ -n "\${FAKE_ZOMBIE:-}" ]; then
+      # The server's parent never reaps it: once killed it stays a zombie (CI's reaper can be that slow, M-4168).
+      sh -c 'sleep 300 </dev/null >/dev/null 2>&1 & echo $! > "$1"; exec sleep 600' fake "$pidf" </dev/null >/dev/null 2>&1 &
+      echo $! > "$FAKE_STATE.$sock.parent.pid"
+      while [ ! -s "$pidf" ]; do sleep 0.01; done
+    else
+      sleep 300 </dev/null >/dev/null 2>&1 &
+      echo $! > "$pidf"
+    fi
     mkdir -p "$FAKE_STATE.dir"
     node -e 'require("net").createServer().listen(process.argv[1], () => process.exit(0))' "$FAKE_STATE.dir/$sock" ;;
   display-message) echo "$(cat "$pidf") $FAKE_STATE.dir/$sock" ;;
@@ -256,6 +265,17 @@ describe("postinstall proves the bundled tmux before the install is accepted", (
     expect(pidAlive(serverPid(f, sock))).toBe(false);
     expect(existsSync(join(`${f.state}.dir`, sock))).toBe(false);
     expect(bundle.readReceipt(f.pkg, { version: PIN })).not.toBeNull();
+  });
+
+  it.runIf(process.platform === "linux")("M-4168: a killed server its parent has not reaped yet (a zombie) has ended: the proof passes and the socket is removed", () => {
+    const f = fixture();
+    const r = postinstall(f, { FAKE_ZOMBIE: "1" });
+    expect(r.status, r.stderr).toBe(0);
+    const sock = [...new Set(sockets(f))][0]!;
+    const pid = serverPid(f, sock);
+    // Still a zombie when the proof ran: its parent is alive and has not waited for it.
+    expect(readFileSync(`/proc/${pid}/stat`, "utf8")).toMatch(/\) Z /);
+    expect(existsSync(join(`${f.state}.dir`, sock))).toBe(false);
   });
 
   it("the pane runs a fixed program in argv form, never the installing user's (login) shell", () => {
