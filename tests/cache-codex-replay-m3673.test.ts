@@ -36,6 +36,10 @@ describe("Codex fork replay accounting M3673", () => {
     metaPath: join(dir, "rollouts.json"), now: () => NOW, ...over,
   }));
   const requests = async (s: CacheService, window: "24h" | "7d") => (await s.report(window)).instances[0]!.analysis?.requests ?? 0;
+  // M-4168: report() starts a pass it does not wait for, and kick() joins a running pass. Before a test changes a file
+  // that its next kick() must read, it drains that pass: the change would otherwise be joined, not read (CI run
+  // 47495907901: "expected 2 to be 3" after an append).
+  const drained = (s: CacheService): Promise<void> => s.kick();
 
   it("counts inherited requests once at their original dates and keeps genuine child work across restart", async () => {
     const original = usage("2026-11-22T12:00:00Z", "shared-turn", 110);
@@ -63,6 +67,7 @@ describe("Codex fork replay accounting M3673", () => {
     rollout("child", rows, "parent");
     const s = make(); await s.kick();
     expect(await requests(s, "24h")).toBe(2);
+    await drained(s);
     appendFileSync(parent, usage("2026-11-24T12:03:00Z", "turn-b", 330).map(r => JSON.stringify(r)).join("\n") + "\n");
     await s.kick();
     expect(await requests(s, "24h")).toBe(3);
@@ -114,12 +119,13 @@ describe("Codex fork replay accounting M3673", () => {
   it("transfers a legacy archive move by inode, preserving its offset across restart and append", async () => {
     const legacy = (at: string, total: number) => usage(at, "unused", total).filter(row => row.type !== "turn_context");
     const parent = rollout("legacy", [...legacy("2026-11-24T11:00:00Z", 110), ...legacy("2026-11-24T11:01:00Z", 220)]);
-    const a = make(); await a.kick(); expect(await requests(a, "24h")).toBe(2);
+    const a = make(); await a.kick(); expect(await requests(a, "24h")).toBe(2); await drained(a);
     mkdirSync(join(dir, "archived_sessions")); const archived = join(dir, "archived_sessions", "legacy.jsonl");
     renameSync(parent, archived); await a.kick();
     expect(await requests(a, "24h")).toBe(2);
     await a.stop(); const b = make(); await b.kick();
     expect(await requests(b, "24h")).toBe(2);
+    await drained(b);
     appendFileSync(archived, legacy("2026-11-24T11:02:00Z", 330).map(r => JSON.stringify(r)).join("\n") + "\n");
     await b.kick(); expect(await requests(b, "24h")).toBe(3);
   });
