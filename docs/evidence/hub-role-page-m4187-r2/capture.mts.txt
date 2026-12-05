@@ -162,7 +162,11 @@ try{
    await visit(lang,"desk",desk,false,async(page,tag,c)=>{await press(page,page.locator(".hub-rm-table .hub-rm-role").nth(0),false);
     await press(page,page.locator(".hub-mb-table button.hub-mb-name").filter({hasText:"Support Team"}),false);await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(500);
     c.panel=(await page.locator(".hub-role-panel").textContent()).replace(/\s+/g," ");c.paths=await page.locator(".hub-role-panel .hub-mb-path").allTextContents();
-    check(tag+" panel: each group's path under its name, no CN=",c.paths.length===2&&c.paths.every((x:string)=>x.startsWith("OU=Groups"))&&!c.panel.includes("CN="));await save(page,tag+"-edit.png",false);});}
+    check(tag+" panel: each group's path under its name, no CN=",c.paths.length===2&&c.paths.every((x:string)=>x.startsWith("OU=Groups"))&&!c.panel.includes("CN="));
+    // The leader (#4870): the chip's path sits tight under the chip, no larger than the chip's label.
+    c.chip=await page.evaluate(()=>{const chips=document.querySelector(".hub-role-panel .hub-role-selected")!,tag=chips.querySelector(".tag")!,path=document.querySelector(".hub-role-selected-box .hub-mb-path")!;
+     return {gap:Math.round(path.getBoundingClientRect().top-chips.getBoundingClientRect().bottom),pathPx:parseFloat(getComputedStyle(path).fontSize),labelPx:parseFloat(getComputedStyle(tag).fontSize)};});
+    check(tag+" chip path tight under the chip (≤ 8 px) and no larger than its label",c.chip.gap>=0&&c.chip.gap<=8&&c.chip.pathPx<=c.chip.labelPx);await save(page,tag+"-edit.png",false);});}
   receipt.seed.extra=await seed.evaluate(async(groups:any)=>{const s=await(await fetch("/hub/v1/session")).json(),h={"Content-Type":"application/json","X-AgEnD-Hub-CSRF":s.csrf};
    const v=(await(await fetch("/hub/v1/roles")).json()).view,policy=structuredClone(v.policy),mgr=policy.roles.find((r:any)=>r.kind==="manager").id;
    policy.assignments.push({id:"seed-e",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[2].key,dn:groups[2].dn},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:v.actor,assignedAt:0});
@@ -176,7 +180,11 @@ try{
    c.overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
    const scopes=c.rows.slice(1).map((r:string[])=>r[2]);
    check(tag+" same-named scopes carry their paths",scopes.length===2&&scopes.every((x:string)=>/^Sales North OU=/.test(x))&&new Set(scopes).size===2);
-   check(tag+" Members counts holders",c.tab===(device&&"Members · 2"));check(tag+" no page overflow",c.overflow<=1);
+   check(tag+" Members counts holders",c.tab===(device&&"Members · 2"));
+   // The leader (#4870): every path stays inside its cell's content box and inside the table's border (not only the page).
+   c.pathEdges=await page.evaluate(()=>[...document.querySelectorAll(".hub-mb-table .hub-mb-path")].map((p:any)=>{const cell=p.closest("td,th"),cs=getComputedStyle(cell),r=cell.getBoundingClientRect(),t=p.closest("table").getBoundingClientRect();
+    const range=document.createRange();range.selectNodeContents(p);const right=Math.max(...[...range.getClientRects()].map(q=>q.right));return {right:Math.round(right*10)/10,cell:Math.round((r.right-parseFloat(cs.paddingRight))*10)/10,table:Math.round((t.right-1)*10)/10};}));
+   check(tag+" every path inside its cell and the table",c.pathEdges.length===2&&c.pathEdges.every((e:any)=>e.right<=e.cell+0.5&&e.right<=e.table+0.5));check(tag+" no page overflow",c.overflow<=1);
    const need=await page.evaluate(()=>{const el=document.querySelector(".hub-role-detail")!;let sp:any=el.parentElement;while(sp&&!(sp.scrollHeight>sp.clientHeight+1&&/(auto|scroll)/.test(getComputedStyle(sp).overflowY)))sp=sp.parentElement;return Math.ceil(el.getBoundingClientRect().bottom+(sp?sp.scrollTop:scrollY)+32);});
    await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,need)});await page.waitForTimeout(400);await save(page,tag+"-same-name.png",true);});
  }

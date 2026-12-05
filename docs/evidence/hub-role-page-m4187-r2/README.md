@@ -1,6 +1,6 @@
 # A role's page: Members table and Permissions tabs (M-4187 R2)
 
-Sheets 1–6 come from one run at source `f61176fd`: 173 checks, 34 frames, PASS, no page errors. Sheets 7 and 8 come from an extra run at `ca0e6942` (`ONLY=none EXTRA=1`): 15 checks, 4 frames, PASS, no page errors. The code changes between the two heads touch only same-named groups, the panel's group path, focus on back and the Members count. None of those changes what sheets 1–6 show.
+Sheets 1–6 come from one run at source `f61176fd`: 173 checks, 34 frames, PASS, no page errors. Sheets 7 and 8 come from an extra run at `f29ab297` (`ONLY=none EXTRA=1`): 19 checks, 4 frames, PASS, no page errors. The code changes between the two heads touch only same-named groups, the panel's group path and its placement, the phone wrap of a long path, focus on back and the Members count. None of those changes what sheets 1–6 show.
 
 **Setup:**
 - **The Hub:** the real Hub web app, served by a separately initialized production Hub runtime (HTTPS, SQLite) on 127.0.0.1. It has synthetic directory people and AD groups and no Fleet.
@@ -21,8 +21,8 @@ Sheets 1–6 come from one run at source `f61176fd`: 173 checks, 34 frames, PASS
 | `4-permissions.png` | The Permissions tab: three always-open groups and a fixed-width ✓/– mark, in desk en/zh-TW (light and dark), phone and tablet. Manager reads "Permissions · 5 of 11". |
 | `5-administrator-members.png` | Administrator's Members tab. The first administrator's fixed row comes first and is not a link. Alex's row opens his assignment. Desk and phone, en/zh-TW. |
 | `6-touch-tablet.png` | The 1024 touch tablet. The table fits with no sideways scroll. The team tag is on one line, the role names sit level, and each head lists its holders one per line. Also Manager's Members tab. |
-| `7-member-opens-its-assignment.png` | Pressing "Support Team" opens that assignment, desk en/zh-TW. The panel names the group and its scope by name, each with its path ("OU=Groups,DC=example,DC=test") under it, the same form the table uses. The panel contains no "CN=". The limit reads "Default Fleet limit: 2" / 「預設 Fleet 台數上限：2」. |
-| `8-same-named-groups.png` | Two AD groups named Sales North in different OUs, one with a long path ("OU=EMEA Regional Offices,OU=Groups,…"), as Manager's scopes. Desk and phone, en. Each Applies-to cell carries its path under the name. The phone block wraps the long path with no page overflow. The tab still reads "Members · 2": Support Team holds the role twice and counts once. |
+| `7-member-opens-its-assignment.png` | Pressing "Support Team" opens that assignment, desk en/zh-TW. The panel names the group and its scope by name, each with its path ("OU=Groups,DC=example,DC=test") under it, the same form the table uses. The chip's path sits 4 px under the chip, at the chip label's size (11 px). The panel contains no "CN=". The limit reads "Default Fleet limit: 2" / 「預設 Fleet 台數上限：2」. |
+| `8-same-named-groups.png` | Two AD groups named Sales North in different OUs, one with a long path ("OU=EMEA Regional Offices,OU=Groups,…"), as Manager's scopes. Desk and phone, en. Each Applies-to cell carries its path under the name. The phone block wraps the long path inside its cell. Every path's right edge is inside its cell's content box and the table's border, on desk and phone. The tab still reads "Members · 2": Support Team holds the role twice and counts once. |
 
 DOM readings from the run, desk, phone and tablet unless noted:
 - **Top of the page:** the back link sits at y=167 on desk and tablet, and y=185 on the phone. No sticky bar covers the viewport's top (0 px). There is one tab list under the role, "Members · 2 | Permissions · 5 of 11" (zh 「指派對象 · 2 | 權限 · 5／11」).
