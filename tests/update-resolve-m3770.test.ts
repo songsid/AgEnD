@@ -166,4 +166,3 @@ describe("M-3770 2.5 wiring part 6 (Fable): no lock token is ever printed", () =
     expect(lines.filter(l => /[0-9a-f]{32}/i.test(l))).toEqual([]);
   });
 });
-
