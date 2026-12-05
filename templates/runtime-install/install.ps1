@@ -51,7 +51,7 @@
                 $refusal.Data['AgEnDAclPrincipal'] = $principal
                 throw $refusal
             }
-            throw $payload.unverified
+            throw
         }
     }
 
@@ -79,14 +79,16 @@
         try {
             $entry = Get-Item -LiteralPath $Path -Force
             if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-            $owner = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier])
+            $sections = [Security.AccessControl.AccessControlSections]::Owner
+            $acl = if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl($entry,$sections) }
+                   else { $entry.GetAccessControl($sections) }
+            $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
             return $owner.Equals([Security.Principal.WindowsIdentity]::GetCurrent().User)
         } catch { return $false }
     }
 
     function Select-PersonalInstall([string]$Override, [string]$LocalAppData, [string]$UserProfile, [string]$VolumeInstallPath) {
         if (-not $LocalAppData -or -not $UserProfile) { throw 'LOCALAPPDATA and USERPROFILE are required for a personal Runtime.' }
-        $primaryRefusal = $null
         if ($Override) {
             $candidate = Get-PersonalInstallPath $Override $LocalAppData $UserProfile
         } else {
@@ -102,18 +104,13 @@
                     $null = Initialize-PersonalInstall $primary
                     return @{ root = $primary; created = $missing }
                 } catch {
-                    if (-not $alternate -or $alternateExists) { throw }
-                    if ($_.Exception.Data['AgEnDAclPrincipal']) { $primaryRefusal = $_ }
+                    if (-not $_.Exception.Data['AgEnDAclPrincipal'] -or -not $alternate -or $alternateExists) { throw }
                     $candidate = $alternate
                 }
             }
         }
         $missing = -not (Test-Path -LiteralPath $candidate)
-        try { $null = Initialize-PersonalInstall $candidate }
-        catch {
-            if ($primaryRefusal -and -not $_.Exception.Data['AgEnDAclPrincipal']) { throw $primaryRefusal }
-            throw
-        }
+        $null = Initialize-PersonalInstall $candidate
         return @{ root = $candidate; created = $missing }
     }
 

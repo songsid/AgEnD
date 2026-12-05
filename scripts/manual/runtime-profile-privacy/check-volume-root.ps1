@@ -87,14 +87,22 @@ try {
  Assert-ProfileRefused (Join-Path $inheritingChild 'Runtime') '*ancestor can be replaced*' 'AGEND_RUNTIME_ANCESTOR_ACL 1 65810'
  Assert-RootFixture ((Sddl-RootFixture $inheritingChild) -ceq $inheritingBefore) 'The inheriting child DACL changed'
  $cases++
- Assert-ProfileRefused (Join-Path $root 'MissingFirstChild') '*ancestor can be replaced*'
- $cases++
+ foreach ($edition in @('powershell.exe','pwsh.exe')) {
+  $direct = Join-Path $root ('MissingFirstChild-' + $edition)
+  & $edition -NoProfile -NonInteractive -File $PrivacyScript -Directory $direct -RuntimeProfile -Installer
+  Assert-RootFixture ($LASTEXITCODE -eq 0) "$edition refused a new direct child on the verified volume"
+  $directAcl = ([IO.DirectoryInfo]::new($direct)).GetAccessControl()
+  Assert-RootFixture ($directAcl.AreAccessRulesProtected -and
+     $directAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $user.Value) "$edition created an unprotected direct child"
+  Assert-RootFixture ((Sddl-RootFixture $root) -ceq $rootBefore) "$edition changed the volume root ACL"
+  $cases++
+ }
 
  foreach ($right in @('0x40','0x40000','0x80000','GA','GW')) {
   Set-FixtureAcl $root "(A;;$right;;;AU)"
   Write-Host "Volume fixture root right $right"
   $before = Sddl-RootFixture $root
-  Assert-ProfileRefused (Join-Path $protectedChild 'Refused') '*ancestor can be replaced*'
+  Assert-ProfileRefused (Join-Path $root 'RefusedDirectChild') '*ancestor can be replaced*'
   Assert-RootFixture ((Sddl-RootFixture $root) -ceq $before) 'A refused root DACL changed'
   $cases++
  }
@@ -119,7 +127,7 @@ try {
  & subst.exe "${substLetter}:" $aliasTarget
  Assert-RootFixture ($LASTEXITCODE -eq 0) 'Could not create the scratch SUBST alias'
  $aliasCreated = $true
- Assert-ProfileRefused "${substLetter}:\Protected\RefusedAlias" '*ancestor can be replaced*'
+ Assert-ProfileRefused "${substLetter}:\RefusedAlias" '*ancestor can be replaced*'
  $cases++
  # Model the observed system-drive grant on this VHD. No direct user or Administrators
  # ACE supplies add-subdirectory. Authenticated Users has only that creation right on the root.

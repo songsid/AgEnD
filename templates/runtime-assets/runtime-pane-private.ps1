@@ -3,6 +3,11 @@ $ErrorActionPreference = 'Stop'
 # Existing Runtime profiles are verification-only: a parent DACL rewrite can alter unrelated descendants.
 # The creation overload supplies the private DACL to newly created directories, not after their creation.
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+function Get-EntryAcl($entry) {
+ $sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner
+ if ($PSVersionTable.PSEdition -eq 'Core') { return [IO.FileSystemAclExtensions]::GetAccessControl($entry,$sections) }
+ return $entry.GetAccessControl($sections)
+}
 function New-PrivateAcl {
  $value = New-Object Security.AccessControl.DirectorySecurity
  $value.SetAccessRuleProtection($true,$false)
@@ -39,7 +44,7 @@ if ($RuntimeProfile) {
  }
  function Private-Entry($entry) {
   Real-Entry $entry
-  $security = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner)
+  $security = Get-EntryAcl $entry
   $owner = $security.GetOwner([Security.Principal.SecurityIdentifier]).Value
   # Elevated Windows writes may use the Administrators default owner. That principal is already trusted by the DACL policy.
   if ($owner -notin $allowed) { Refuse-Principal $owner 'Runtime profile has a different owner' }
@@ -54,15 +59,15 @@ if ($RuntimeProfile) {
  try { $ancestorAllowed += ([Security.Principal.NTAccount]::new('NT SERVICE','TrustedInstaller')).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
  $namespaceWrite = [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor 0x50000000 # Unmapped GENERIC_ALL / GENERIC_WRITE are mutable too.
  # On an ordinary directory, WriteData and WriteAttributes can affect reparse points.
- # A verified volume root with a checked, existing child has no replaceable parent
- # entry and cannot become a reparse point while nonempty. Keep all other checks.
- $rootControl = [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x50000000
+ # A verified volume root has no replaceable parent entry. If its first child
+ # is missing, create that child relative to a verified handle without following reparse points.
 
  function Get-VerifiedVolumeDevice([string]$rootPath,[string]$existingPath,$rootAcl) {
-  if ($rootPath -cnotmatch '^[a-zA-Z]:\\$' -or $existingPath -eq $rootPath) { return $null }
+  if ($rootPath -cnotmatch '^[a-zA-Z]:\\$') { return $null }
   if (-not ('AgEnD.RuntimeNtfsVolume' -as [type])) {
    Add-Type -TypeDefinition @'
 using System;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Text;
@@ -85,6 +90,77 @@ namespace AgEnD {
       out uint serial, out uint maxComponentSize, out uint flags, StringBuilder fileSystem, uint fileSystemSize);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
   private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct UnicodeString {
+   public ushort Length, MaximumLength;
+   public IntPtr Buffer;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct ObjectAttributes {
+   public int Length;
+   public IntPtr RootDirectory, ObjectName;
+   public uint Attributes;
+   public IntPtr SecurityDescriptor, SecurityQualityOfService;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct IoStatusBlock {
+   public IntPtr Status, Information;
+  }
+
+  [DllImport("ntdll.dll")]
+  private static extern int NtCreateFile(out SafeFileHandle handle, uint access,
+      ref ObjectAttributes attributes, out IoStatusBlock status, IntPtr allocationSize,
+      uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
+  [DllImport("ntdll.dll")]
+  private static extern int RtlNtStatusToDosError(int status);
+
+  public static void CreateRootChild(string root, string device, string child, byte[] acl) {
+   if (String.IsNullOrEmpty(child) || child == "." || child == ".." ||
+       child.IndexOfAny(new[] { '\\', '/', ':', '\0' }) >= 0 || child.Length > 255)
+    throw new ArgumentException("Invalid Runtime directory name");
+   // OPEN_REPARSE_POINT | BACKUP_SEMANTICS. Keep the verified volume handle
+   // open for the relative create, even if the drive letter is remapped.
+   using (var parent = CreateFileW(root, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+    if (parent.IsInvalid || !IsDeviceRoot(device, FinalDevicePath(parent)))
+     throw new InvalidOperationException("Runtime volume root changed before creation");
+    var buffer = IntPtr.Zero;
+    var name = IntPtr.Zero;
+    var descriptor = GCHandle.Alloc(acl, GCHandleType.Pinned);
+    try {
+     buffer = Marshal.StringToHGlobalUni(child);
+     name = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnicodeString)));
+     ushort length = (ushort)(child.Length * 2);
+     Marshal.StructureToPtr(new UnicodeString {
+      Length = length, MaximumLength = (ushort)(length + 2), Buffer = buffer
+     }, name, false);
+     var attributes = new ObjectAttributes {
+      Length = Marshal.SizeOf(typeof(ObjectAttributes)), RootDirectory = parent.DangerousGetHandle(),
+      ObjectName = name, Attributes = 0x1040, // OBJ_DONT_REPARSE | OBJ_CASE_INSENSITIVE
+      SecurityDescriptor = descriptor.AddrOfPinnedObject()
+     };
+     SafeFileHandle created;
+     IoStatusBlock result;
+     // FILE_CREATE: a competing entry is an error. FILE_DIRECTORY_FILE.
+     int status = NtCreateFile(out created, 0x80, ref attributes, out result,
+        IntPtr.Zero, 0, 7, 2, 1, IntPtr.Zero, 0);
+     using (created) {
+      if (status < 0) throw new Win32Exception(RtlNtStatusToDosError(status));
+     }
+    } finally {
+     Marshal.FreeHGlobal(name);
+     Marshal.FreeHGlobal(buffer);
+     descriptor.Free();
+    }
+   }
+  }
+
+  private static bool IsDeviceRoot(string device, string path) {
+   return String.Equals(path, device, StringComparison.OrdinalIgnoreCase) ||
+          String.Equals(path, device + @"\", StringComparison.OrdinalIgnoreCase);
+  }
 
   private static SafeFileHandle OpenDirectory(string path) {
    // FILE_READ_ATTRIBUTES, share read/write/delete, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.
@@ -114,11 +190,10 @@ namespace AgEnD {
         !GetVolumeInformationByHandleW(handle, IntPtr.Zero, 0, out serial, out maxComponentSize,
                                        out flags, fileSystem, (uint)fileSystem.Capacity) ||
         !String.Equals(fileSystem.ToString(), "NTFS", StringComparison.OrdinalIgnoreCase)) return null;
-    string path = FinalDevicePath(handle);
-    if (!String.Equals(path, device, StringComparison.OrdinalIgnoreCase) &&
-        !String.Equals(path, device + @"\", StringComparison.OrdinalIgnoreCase)) return null;
+    if (!IsDeviceRoot(device, FinalDevicePath(handle))) return null;
    }
-   return MatchesPath(device, existing) ? device : null;
+   return String.Equals(root, existing, StringComparison.OrdinalIgnoreCase) ||
+          MatchesPath(device, existing) ? device : null;
   }
 
   // Returns the disallowed rights, or -1 if the raw ACL cannot prove the exception.
@@ -162,7 +237,7 @@ namespace AgEnD {
  }
  function Stable-Ancestor($entry,[int]$distance,[string]$existingPath) {
   Real-Entry $entry
-  $security = $entry.GetAccessControl([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner)
+  $security = Get-EntryAcl $entry
   $owner = $security.GetOwner([Security.Principal.SecurityIdentifier]).Value
   if ($owner -notin $ancestorAllowed) { Refuse-Principal $owner 'Runtime profile ancestor has an untrusted owner' }
   $raw = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(),0)
@@ -178,7 +253,8 @@ namespace AgEnD {
   }
   if ($null -eq $blockedMask) { return }
   if ($null -eq $entry.Parent -and $owner -ne $user.Value) {
-   try { $proof = Get-VerifiedVolumeDevice $entry.FullName $existingPath $raw.DiscretionaryAcl } catch { $proof = $null }
+   try { $proof = Get-VerifiedVolumeDevice $entry.FullName $existingPath $raw.DiscretionaryAcl }
+   catch { if ($Installer) { throw }; $proof = $null }
    if ($proof.device) { return $proof.device }
    if ($proof.blocked -gt 0) { $blockedMask = $proof.blocked; $blockedSid = $proof.principal }
   }
@@ -201,10 +277,17 @@ namespace AgEnD {
  }
  while ($missing.Count -gt 0) {
   $created = [IO.DirectoryInfo]::new($missing.Pop())
-  $created.Create((New-PrivateAcl))
+  $privateAcl = New-PrivateAcl
+  if ($verifiedDevice -and $null -eq $created.Parent.Parent) {
+   [AgEnD.RuntimeNtfsVolume]::CreateRootChild($created.Parent.FullName,$verifiedDevice,$created.Name,$privateAcl.GetSecurityDescriptorBinaryForm())
+  } elseif ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::Create($created,$privateAcl) }
+  else { $created.Create($privateAcl) }
+  if ($verifiedDevice -and -not [AgEnD.RuntimeNtfsVolume]::MatchesPath($verifiedDevice,$created.FullName)) {
+   throw 'Runtime profile path did not match its verified NTFS volume'
+  }
   $entry = Get-Item -LiteralPath $created.FullName -Force
   Private-Entry $entry
-  $createdAcl = $entry.GetAccessControl()
+  $createdAcl = Get-EntryAcl $entry
   $createdRules = @($createdAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
   if (-not $createdAcl.AreAccessRulesProtected -or
       $createdAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value -or
@@ -240,5 +323,6 @@ if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $acl = New-PrivateAcl
 $ownedDirectory = [IO.DirectoryInfo]::new($Directory)
-if ($ownedDirectory.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value) { throw 'Pane profile has a different owner' }
-$ownedDirectory.SetAccessControl($acl)
+if ((Get-EntryAcl $ownedDirectory).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value) { throw 'Pane profile has a different owner' }
+if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl($ownedDirectory,$acl) }
+else { $ownedDirectory.SetAccessControl($acl) }
