@@ -5,9 +5,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import { RuntimeClientStore } from "../src/runtime-client-store.js";
 import { PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE, RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH } from "../src/runtime-protocol.js";
 
 function runCli(home: string, args: string[], stdin?: string) {
@@ -26,6 +26,9 @@ function runCli(home: string, args: string[], stdin?: string) {
 }
 
 it.skipIf(process.platform !== "win32")("the shipped Windows Runtime stops at a retired Hub without opening a new pairing", async () => {
+  // The shipped store locates the staged PowerShell profile guard beside its compiled module.
+  const moduleUrl = pathToFileURL(resolve("dist/runtime-client-store.js")).href;
+  const { RuntimeClientStore } = await import(/* @vite-ignore */ moduleUrl) as typeof import("../src/runtime-client-store.js");
   const home = mkdtempSync(join(tmpdir(), "agend-retired-runtime-"));
   const requests: string[] = [], sockets: string[] = [];
   const token = "agend_enroll_" + randomBytes(32).toString("base64url");
