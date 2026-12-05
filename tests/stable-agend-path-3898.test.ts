@@ -95,6 +95,19 @@ describe.skipIf(uid <= 0 || !["linux", "darwin"].includes(process.platform))("M-
     expect(readFileSync(f.shim, "utf8")).toBe("user script");
   });
 
+  it("recognizes a Volta router to this install and warns if the router selects another one", async () => {
+    const f = fixture(), source = install(join(f.home, "npm prefix")), other = install(join(f.home, "other"));
+    const volta = join(f.home, ".volta/bin");
+    mkdirSync(volta, { recursive: true });
+    writeFileSync(join(volta, "agend"), "#!/bin/sh\nexit 88\n", { mode: 0o700 });
+    const which = (bin: string) => writeFileSync(join(volta, "volta"), `#!/bin/sh\n[ "$*" = "which agend" ] && printf '%s\\n' '${bin}'\n`, { mode: 0o700 });
+    writeFileSync(f.profile, `export PATH="${volta}:/usr/bin:/bin"\n`);
+    which(source.bin);
+    expect(await probeAgendLoginPath(source.bin, f)).toBeNull();
+    which(other.bin);
+    expect(await probeAgendLoginPath(source.bin, f)).toEqual({ kind: "different" });
+  });
+
   it("leaves profile symlinks untouched and never creates a shim from an npm exec copy", async () => {
     const f = fixture(), symlinkTarget = join(f.home, "dotfiles");
     writeFileSync(symlinkTarget, "existing");

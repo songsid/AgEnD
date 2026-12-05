@@ -29,8 +29,17 @@ function account(): LoginPathAccount | null {
 }
 
 const MARK = "AGEND_LOGIN_PATH_1";
-// The login shell initializes and exports PATH. The fixed POSIX child inspects it without running anything found on it.
-const PROBE = `exec /bin/sh -c 'printf "\\n${MARK}\\t%s\\t%s\\n" "$(command -v agend 2>/dev/null)" "${"$"}{NVM_DIR-}"'`;
+// The login shell initializes PATH. Inspect it without running agend. Volta uses a router, so ask its own resolver
+// only when the selected command is in Volta's bin directory.
+const PROBE = `exec /bin/sh -c '
+  selected=$(command -v agend 2>/dev/null)
+  volta_bin="${"$"}{VOLTA_HOME:-$HOME/.volta}/bin"
+  resolved=
+  if [ "$selected" = "$volta_bin/agend" ] && [ -x "$volta_bin/volta" ]; then
+    resolved=$("$volta_bin/volta" which agend 2>/dev/null) || resolved=
+  fi
+  printf "\\n${MARK}\\t%s\\t%s\\t%s\\n" "$selected" "${"$"}{NVM_DIR-}" "$resolved"
+'`;
 
 function loginCommand({ shell, home, user }: LoginPathAccount): Promise<string | null> {
   return new Promise(resolve => {
@@ -68,8 +77,9 @@ export async function probeAgendLoginPath(launcher: string, who: LoginPathAccoun
   const result = await loginCommand(who);
   const marker = result?.split("\n").reverse().find(line => line.startsWith(MARK + "\t"));
   if (!marker) return null;
-  const [, command, nvmDir] = marker.split("\t");
-  if (command && isAbsolute(command) && await realpath(command).catch(() => null) === wanted) return null;
+  const [, command, nvmDir, resolved] = marker.split("\t");
+  const selected = resolved || command;
+  if (selected && isAbsolute(selected) && await realpath(selected).catch(() => null) === wanted) return null;
   const advice: LoginPathAdvice = { kind: command ? "different" : "missing" };
   const installNode = /\/versions\/node\/(v\d+\.\d+\.\d+)\//.exec(wanted)?.[1];
   if (installNode) {
