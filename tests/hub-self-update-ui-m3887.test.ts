@@ -207,8 +207,8 @@ it.each([
   ["en", [1, 2, 3, 4, 5], "Mon–Fri 09:00–18:00"], ["zh-TW", [1, 2, 3, 4, 5], "週一至週五 09:00–18:00"],
   ["en", [6, 0], "Sat, Sun 09:00–18:00"], ["zh-TW", [0, 6], "週六、週日 09:00–18:00"],
   ["en", [5, 6, 0, 1], "Mon, Fri–Sun 09:00–18:00"], ["en", [1, 2, 4, 5, 6], "Mon, Tue, Thu–Sat 09:00–18:00"],
-  ["zh-TW", [0, 1, 2, 3, 4, 5, 6], "週一至週日 09:00–18:00"], ["en", [3, 3, 9, -1, 1.5], "Wed 09:00–18:00"],
-])("%s: pause days %j read as %s (a run of three or more is a range, Monday first)", async (language, days, line) => {
+  ["zh-TW", [0, 1, 2, 3, 4, 5, 6], "每天 09:00–18:00"], ["en", [6, 5, 4, 3, 2, 1, 0], "Every day 09:00–18:00"], ["zh-TW", [1, 2, 3, 4, 5, 6], "週一至週六 09:00–18:00"], ["en", [3, 3, 9, -1, 1.5], "Wed 09:00–18:00"],
+])("%s: pause days %j read as %s (a run of three or more is a range, Monday first; all seven is every day)", async (language, days, line) => {
   const p = page({ storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
   expect(ui.pauseLine({ days, from: "09:00", to: "18:00" })).toBe(line);
 });

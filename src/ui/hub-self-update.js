@@ -33,7 +33,7 @@ register("hubSelfUpdate", {
     readOnly: "Only this Hub's administrator can update it.",
     goBack: "To go back to an earlier version, run {0} on the Hub's computer.", goBackCmd: "agend rollback <version>",
     pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Set on the Hub's computer, in its own AgEnD Settings → Update.",
-    days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ", dayRange: "{0}–{1}",
+    days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ", dayRange: "{0}–{1}", everyDay: "Every day",
     err_preflight: "AgEnD can't update here right now: {0}", err_pinned: "Updates are pinned to one version on this Hub's computer.",
     err_running: "An update is already running.", err_changed: "The offer changed. Here is the current one.", err_denied: "Only this Hub's administrator can update it. Sign in again and retry.",
     err_failed: "That didn't work ({0}). Try again.",
@@ -56,7 +56,7 @@ register("hubSelfUpdate", {
     readOnly: "只有這個 Hub 的管理員可以更新它。",
     goBack: "要回到較早的版本，請在 Hub 的電腦上執行 {0}。", goBackCmd: "agend rollback <版本>",
     pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。",
-    days: "週日,週一,週二,週三,週四,週五,週六", dayJoin: "、", dayRange: "{0}至{1}",
+    days: "週日,週一,週二,週三,週四,週五,週六", dayJoin: "、", dayRange: "{0}至{1}", everyDay: "每天",
     err_preflight: "AgEnD 目前無法在這裡更新：{0}", err_pinned: "這個 Hub 的電腦已把更新固定在某個版本。",
     err_running: "已有更新正在進行。", err_changed: "可用的更新有變動，以下是目前的內容。", err_denied: "只有這個 Hub 的管理員可以更新它。請重新登入後再試。",
     err_failed: "沒有成功（{0}），請再試一次。",
@@ -80,6 +80,7 @@ export function pauseLine(w) {
     const last = runs.at(-1);
     if (last && week.indexOf(d) === week.indexOf(last.at(-1)) + 1) last.push(d); else runs.push([d]);
   }
+  if (set.size === 7) return `${hu("everyDay")} ${w?.from ?? ""}–${w?.to ?? ""}`;
   const parts = runs.flatMap((r) => (r.length >= 3 ? [hu("dayRange", names[r[0]], names[r.at(-1)])] : r.map((d) => names[d])));
   return `${parts.join(hu("dayJoin"))} ${w?.from ?? ""}–${w?.to ?? ""}`;
 }
