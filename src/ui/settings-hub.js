@@ -350,10 +350,10 @@ function HubExposures({ client, pairing }) {
         : row.policy ? html`<small class="hub-exposure-why">${hw("policy", row.policy.dataView, row.policy.tools.join(", ") || "—")}</small>` : null}
       ${!row.enforceable && row.state !== "frozen" && guidanceFor(row.reason)
         ? html`<small class="hub-exposure-why hub-provider-guidance">${hw(guidanceFor(row.reason))}</small>` : null}
-      ${ownerView?.state === "ready" && row.state === "published" && !row.pending && ownerView.summaries.has(row.exposureId) ? html`<div class="shared-agent-row">
+      ${ownerView?.state === "ready" && row.state === "published" && !row.pending && ownerRowLine(ownerView.summaries.get(row.exposureId)) ? html`<div class="shared-agent-row">
         <small class="shared-agent-summary">${ownerRowLine(ownerView.summaries.get(row.exposureId))}</small>
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
-          onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button>
+          aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button>
       </div>
       ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${row.exposureId} client=${client} exposureId=${row.exposureId} /></div>` : null}` : null}
       ${row.state === "published" && row.reason !== "hub_refused" && !row.pending && /^[a-f0-9-]{36}$/.test(row.exposureId || "") && safeWebOrigin(pairing)

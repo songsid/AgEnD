@@ -88,7 +88,10 @@ export function HubOwnerDetail({ client, exposureId }) {
   };
   if (state.loading) return html`<div class="shared-agent-detail" aria-busy="true"><p class="note">${ow("loading")}</p></div>`;
   if (state.error) return html`<div class="shared-agent-detail"><p class="note shared-agent-unreachable" role="status">${readError(state.error)}</p></div>`;
-  const showMore = (list, cursor, error) => html`${error ? html`<p class="note shared-agent-unreachable" role="status">${readError(error)}</p>` : null}
+  // One failure line per open row (UX review): the first failed read in reading order says it; a later one adds no copy.
+  const firstFailed = [["grants", state.grantsMoreError], ["recent", state.activityError], ["rooms", state.roomsError || state.roomsMoreError]].find(([, e]) => e);
+  const failLine = (where) => firstFailed && firstFailed[0] === where ? html`<p class="note shared-agent-unreachable" role="status">${readError(firstFailed[1])}</p>` : null;
+  const showMore = (list, cursor) => html`${failLine(list)}
     ${cursor ? html`<button type="button" class="btn btn-sm shared-agent-more" disabled=${more !== null} onClick=${() => next(list)}>${ow("more")}</button>` : null}`;
   return html`<div class="shared-agent-detail">
     <section class="shared-agent-section shared-agent-grants">
@@ -98,11 +101,11 @@ export function HubOwnerDetail({ client, exposureId }) {
         <span class="shared-agent-name">${g.subject.name}</span>
         <small class="shared-agent-when">${g.expired ? ow("expired") : ow("until", dayText(g.expiresAt))}</small>
       </li>`)}</ul>` : html`<p class="note">${ow("nobodyList")}</p>`}
-      ${showMore("grants", state.grantsCursor, state.grantsMoreError)}
+      ${showMore("grants", state.grantsCursor)}
     </section>
     <section class="shared-agent-section shared-agent-recent">
       <h5>${ow("recent")}</h5>
-      ${state.activityError ? html`<p class="note shared-agent-unreachable" role="status">${readError(state.activityError)}</p>`
+      ${state.activityError ? failLine("recent")
         : state.activity.length ? html`<ul class="shared-agent-list">${state.activity.map((a, i) => html`<li key=${i}>
           <span class="shared-agent-name">${a.askerName}</span><small class="shared-agent-when">${dateTimeText(a.askedAt, { dateStyle: "medium", timeStyle: "short" })}</small>
           <small class="shared-agent-stage">${stageWord(a.stage)}</small>
@@ -115,10 +118,10 @@ export function HubOwnerDetail({ client, exposureId }) {
     </section>` : null}
     <section class="shared-agent-section shared-agent-rooms">
       <h5>${ow("rooms")}</h5>
-      ${state.roomsError ? html`<p class="note shared-agent-unreachable" role="status">${readError(state.roomsError)}</p>`
+      ${state.roomsError ? failLine("rooms")
         : state.rooms.length ? html`<ul class="shared-agent-list">${state.rooms.map(r => html`<li key=${r.id}><span class="shared-agent-name">${r.name}</span></li>`)}</ul>`
         : html`<p class="note">${ow("roomsNone")}</p>`}
-      ${state.rooms ? showMore("rooms", state.roomsCursor, state.roomsMoreError) : null}
+      ${state.rooms ? showMore("rooms", state.roomsCursor) : null}
     </section>
   </div>`;
 }
