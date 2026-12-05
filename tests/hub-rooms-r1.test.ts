@@ -28,6 +28,7 @@ it("keeps the author's deleted room message in place without its content, reacti
   expect(original.status).toBe(200);
   const id = original.json.id;
   expect((await r.call(admin, "PUT", `/hub/v1/rooms/${room}/pins/${id}`)).status).toBe(200);
+  expect((await r.call(admin, "POST", `${messages}/${id}/reactions`, { emoji: "👍", on: true })).status).toBe(200);
   expect((await r.call(admin, "DELETE", `${messages}/${id}`)).status).toBe(403);
   expect((await r.call(author, "DELETE", `${messages}/${id}`)).status).toBe(200);
   expect((await r.call(author, "DELETE", `${messages}/${id}`)).status).toBe(200);
@@ -35,6 +36,7 @@ it("keeps the author's deleted room message in place without its content, reacti
     id, removed: "author", text: "", mentions: [], author: { name: "Alex" }, sequence: original.json.sequence,
   });
   expect((await r.call(admin, "GET", `/hub/v1/rooms/${room}/pins`)).json.pins).toEqual([]);
+  expect(r.db.prepare("SELECT 1 FROM hub_room_reactions WHERE post_id=?").get(id)).toBeUndefined();
   expect((await r.call(admin, "GET", "/hub/v1/rooms?v=2")).json.rooms[0]).toMatchObject({ lastText: "", lastRemoved: "author" });
   const ref = (r.db.prepare("SELECT content_ref FROM hub_room_posts WHERE id=?").get(id) as { content_ref: string }).content_ref;
   expect(r.auditStore?.content.get(ref)).toBeUndefined();

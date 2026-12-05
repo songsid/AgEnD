@@ -75,3 +75,22 @@ it.each(["fleet","owner"] as const)("context input refuses a foreign %s before a
   expect(r!.db.prepare("SELECT * FROM hub_room_context_positions").all()).toEqual(before);
   expect(await w.input(first)).toMatchObject({payload:{ok:true}});
 });
+
+it("redacts deleted context in a saved delivery and refuses a receipt for the deleted parent", async () => {
+  const w = await world();
+  const rig = r!;
+  const author = await rig.signIn("alex");
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  await w.state();
+  const old = await w.post("Private quote to delete");
+  const ask = await w.ask("Question to keep", old.id);
+  expect(ask.context).toContainEqual(expect.objectContaining({ text: "Private quote to delete", repliedTo: true }));
+  expect((await rig.call(author, "DELETE", `${messages}/${old.id}`)).status).toBe(200);
+  const delivery = rig.db.prepare("SELECT parent_id,payload_ref,payload_redacted FROM hub_room_deliveries WHERE id=?")
+    .get(ask.messageId) as { parent_id: string; payload_ref: string; payload_redacted: number };
+  expect(delivery.payload_redacted).toBe(1);
+  expect(rig.auditStore?.content.get(delivery.payload_ref)?.question).not.toContain("Private quote to delete");
+  expect(rig.auditStore?.content.get(delivery.payload_ref)?.question).toContain("Question to keep");
+  expect((await rig.call(author, "DELETE", `${messages}/${delivery.parent_id}`)).status).toBe(200);
+  expect(await w.input(ask)).toMatchObject({ payload: { ok: false, code: "stale" } });
+});

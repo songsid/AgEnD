@@ -1272,8 +1272,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.deleteOwnMessage(ctx, roomId, messageId)));
       const result = await guard(() => rooms.deleteOwnQuestion(ctx, roomId, messageId));
       const audiencePerson = personKeyString(viewer.person);
-      groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId }, audiencePerson });
-      groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: messageId + ":answer" }, audiencePerson });
+      for (const id of result.related ? [messageId, result.related] : [messageId]) {
+        groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id }, audiencePerson });
+        groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id + ":answer" }, audiencePerson });
+      }
       groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
       return send(res, 200, result);
     }

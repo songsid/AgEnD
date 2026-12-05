@@ -616,8 +616,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         const original = st.messages.find(message => message.id === messageId);
         if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], removed: "author" });
         if (st.detail?.room?.kind === "direct") {
-          const answer = st.messages.find(message => message.id === `${messageId}:answer`);
-          if (answer) live({ id: answer.id, roomId, at: answer.at, author: answer.author, sequence: answer.sequence, text: "", mentions: [], removed: "with-question" });
+          const suppressed = [`${messageId}:answer`];
+          if (result.related) suppressed.push(result.related, `${result.related}:answer`);
+          for (const id of suppressed) {
+            const message = st.messages.find(row => row.id === id);
+            if (message) live({ id, roomId, at: message.at, author: message.author, sequence: message.sequence, text: "", mentions: [], removed: "with-question" });
+          }
         }
         if (st.pins) st.pins = st.pins.filter(pin => pin.messageId !== messageId);
         changed();

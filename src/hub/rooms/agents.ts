@@ -144,11 +144,12 @@ export class HubRoomAgents {
       if (!e || exposureOf(e).state !== "published" || !this.sourcePublished(db,d)) return false;
       const binding=JSON.stringify([d.fleet_id,d.owner]),cursor=new RoomContextCursor(db);
       if (cursor.generation(d.exposure_id,binding,link.linkEpoch) !== body.generation) return false;
+      const parent = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND deleted_at IS NULL")
+        .get(d.parent_id, d.room_id) as { sequence: number } | undefined;
+      if (!parent) return false;
       const bytes=this.core.deps.content.get(d.payload_ref)?.question;
       if (bytes===undefined || digest(bytes)!==d.payload_digest) throw new HubProtocolError("uncertain");
       const ask=validated(roomAskSchema,JSON.parse(bytes));
-      const parent=db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=?").get(d.parent_id,d.room_id) as {sequence:number}|undefined;
-      if (!parent) return false;
       const interval=ask.contextState ?? {generation:body.generation,after:0,through:parent.sequence};
       if (interval.through!==parent.sequence) return false;
       const ok=cursor.received(d.room_id,d.exposure_id,binding,body.generation,interval);

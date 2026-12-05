@@ -119,3 +119,25 @@ it("M3977 real direct answer retains three stored buttons in the current view an
   const refreshed=await r!.call(w.a,"GET",`/hub/v1/rooms/${w.roomId}/messages`);
   expect(refreshed.json.messages.find((m:any)=>m.id===`${id}:answer`).buttons).toMatchObject({state:"chosen",chosen:1});
 });
+
+it("deleting an answered question erases the answer and its buttons", async () => {
+  const w = await world(true);
+  const id = await w.ask("Question to erase");
+  const buttons: HubAnswerButtons = { id: randomUUID().replaceAll("-", ""), labels: ["Erase this choice"], values: ["choice"] };
+  await w.answer(id, "Answer to erase", buttons);
+  const rig = r!;
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const visible = await rig.call(w.a, "GET", messages);
+  expect(visible.json.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "Answer to erase", buttons: expect.objectContaining({ id: buttons.id }) }));
+  const clicked = await rig.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/buttons`, { setId: buttons.id, index: 0, idempotencyKey: randomUUID() });
+  expect(clicked.status).toBe(200);
+  const selection = clicked.json.receipt.messageId;
+  const refs = rig.db.prepare("SELECT question_ref,answer_ref FROM hub_messages WHERE id=?").get(id) as { question_ref: string; answer_ref: string };
+  expect((await rig.call(w.a, "DELETE", `${messages}/${id}`)).status).toBe(200);
+  const history = await rig.call(w.a, "GET", messages);
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", text: "" }));
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id: selection, removed: "with-question", text: "" }));
+  expect(JSON.stringify(history.json)).not.toMatch(/Question to erase|Answer to erase|Erase this choice/);
+  for (const ref of Object.values(refs)) expect(rig.auditStore?.content.get(ref)).toBeUndefined();
+  expect(rig.db.prepare("SELECT 1 FROM hub_answer_buttons WHERE id=?").get(buttons.id)).toBeUndefined();
+});
