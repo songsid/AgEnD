@@ -94,7 +94,10 @@ export interface UpdateMarkerIdentity {
 
 export function updateMarkerIdentity(dataDir: string): UpdateMarkerIdentity | null {
   const marker = readMarker(dataDir);
-  if (!marker) return null;
+  return marker ? identityOfMarker(marker) : null;
+}
+
+function identityOfMarker(marker: UpdateMarker): UpdateMarkerIdentity {
   return { startedAt: marker.startedAt, receipt: marker.progress ? updateReceiptOf(marker as UpdateMarker & { progress: UpdateProgressState }) : null };
 }
 
@@ -223,10 +226,46 @@ export function readUpdateProgress(dataDir: string): (UpdateMarker & { progress:
 export function setUpdateProgressStage(
   dataDir: string,
   stage: UpdateProgressStage,
-  details: { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done" } = {},
+  details: StageDetails = {},
 ): boolean {
   const marker = readMarker(dataDir);
   if (!marker?.progress) return false;
+  return writeMarker(dataDir, withStage(marker as UpdateMarker & { progress: UpdateProgressState }, stage, details));
+}
+
+type StageDetails = { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done" };
+
+/**
+ * S-327 (Prism #4876): a stage written only into the record `claimed` names — the one this updater took — from the very
+ * marker read and compared (no second read by path). False: another record is there now (left as it is), or the write failed.
+ */
+export function setClaimedProgressStage(dataDir: string, claimed: UpdateMarkerIdentity, stage: UpdateProgressStage, details: StageDetails = {}): boolean {
+  const marker = readMarker(dataDir);
+  if (!marker?.progress || !sameUpdateMarker(identityOfMarker(marker), claimed)) return false;
+  return writeMarker(dataDir, withStage(marker as UpdateMarker & { progress: UpdateProgressState }, stage, details));
+}
+
+/** S-327 (Prism #4876): take the record `expected` names (a launch's own receipt) for this writer, tagged — only while it is still that record. */
+export function adoptUpdateMarker(dataDir: string, expected: UpdateMarkerIdentity, pid: number): boolean {
+  const marker = readMarker(dataDir);
+  if (!marker || !sameUpdateMarker(identityOfMarker(marker), expected)) return false;
+  return writeMarker(dataDir, { ...marker, pid, writerBound: true });
+}
+
+/**
+ * S-327 (Prism #4876): the transaction's own tagged record, created only where none exists (an exclusive create: a record
+ * a fleet publishes meanwhile is never replaced). "exists": one is there; "failed": it couldn't be written.
+ */
+export function createWriterBoundMarker(dataDir: string, now: number, pid: number): "created" | "exists" | "failed" {
+  try {
+    writeFileSync(markerPath(dataDir), JSON.stringify({ startedAt: now, pid, writerBound: true }), { flag: "wx", mode: 0o600 });
+    return "created";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EEXIST" ? "exists" : "failed";
+  }
+}
+
+function withStage(marker: UpdateMarker & { progress: UpdateProgressState }, stage: UpdateProgressStage, details: StageDetails): UpdateMarker {
   const previousStage = marker.progress.stage;
   marker.pid = process.pid;
   marker.progress = {
@@ -240,7 +279,7 @@ export function setUpdateProgressStage(
     // M-2738 (rig): a second failure (the CLI's, then the launch watcher's) keeps the stage the update failed in.
     ...(stage === "failed" ? { failedStage: previousStage === "failed" ? marker.progress.failedStage ?? previousStage : previousStage } : {}),
   };
-  return writeMarker(dataDir, marker);
+  return marker;
 }
 
 /** Called by `agend update` before it touches anything. */

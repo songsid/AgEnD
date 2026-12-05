@@ -3,7 +3,7 @@
 // the install proven; the opening identity (the current install as `from`, the running fleet as generation old); the
 // update's hands minus the install (no npm) and S-230's guard passed through; no refresh. Go back itself is stubbed here
 // (its own end-to-end test is update-goback-m3770): this pins what the driver gives it and what it says.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,11 +29,22 @@ vi.mock("../src/install-ownership.js", async orig => {
   const real = await orig<typeof import("../src/install-ownership.js")>();
   return { ...real, identityOf: (a: { id: string }) => (a.id === COMMITTED ? { ownership: provenInstall({ home: join(root, "home"), prefix: prefixOf(), service: committedService }).ownership.value } : real.identityOf(a as never)) };
 });
+/** Prism #4876 r2: runs once, right after claimGoBackProgress's busy check — a fleet publishing its receipt at that moment. */
+let afterBusyCheck: (() => void) | null = null;
+vi.mock("../src/update-marker.js", async orig => {
+  const real = await orig<typeof import("../src/update-marker.js")>();
+  return { ...real, isUpdateInProgress: (...a: Parameters<typeof real.isUpdateInProgress>) => {
+    const busy = real.isUpdateInProgress(...a);
+    const hook = afterBusyCheck; afterBusyCheck = null; hook?.();
+    return busy;
+  } };
+});
 vi.mock("../src/update-host.js", async orig => {
   const real = await orig<typeof import("../src/update-host.js")>();
   return { ...real, liveHand: (i: { home: string; prefix: string; service: unknown }) => () => liveOverride?.(i) ?? provenInstall(i) };
 });
 
+import { adoptUpdateMarker, setClaimedProgressStage } from "../src/update-marker.js";
 import { claimGoBackProgress, goBackWords, runGoBackUpdate, type Phase2Env } from "../src/update-phase2.js";
 import type { GoBackGuard } from "../src/update-goback.js";
 import type { HostEnv } from "../src/update-host.js";
@@ -202,53 +213,116 @@ describe("S-327: cli.ts wires --go-back", () => {
     expect(fn).toMatch(/guard: realGoBackGuard,/);
     expect(fn).toMatch(/claimGoBackProgress\(DATA_DIR, UPDATE_LAUNCH\.receipt, readFleetLockRecord\(DATA_DIR\)\?\.pid \?\? null\)/);
     expect(fn).not.toMatch(/markUpdateInProgress|clearUpdateMarker/);
-    expect(fn.match(/setUpdateProgressStage\(/g)).toHaveLength(2);
-    expect(fn).toMatch(/progress: stage => \{ if \(claimed\) setUpdateProgressStage\(/);
-    expect(fn).toMatch(/if \(claimed\) setUpdateProgressStage\(DATA_DIR, words\.exitCode \? "failed" : "complete"/);
+    // Prism #4876 r2: every stage written names the claimed record; none goes by the path alone.
+    expect(fn).not.toMatch(/setUpdateProgressStage\(/);
+    expect(fn.match(/setClaimedProgressStage\(/g)).toHaveLength(2);
+    expect(fn).toMatch(/progress: stage => \{ if \(claimed\) setClaimedProgressStage\(DATA_DIR, claimed, stage\); \}/);
+    expect(fn).toMatch(/if \(claimed\) setClaimedProgressStage\(DATA_DIR, claimed, words\.exitCode \? "failed" : "complete"/);
+    expect(fn).toMatch(/if \("refused" in claim\) return claim\.refused;\s*claimed = claim\.claimed;/);
     expect(fn).toMatch(/if \(service\.kind === "launchd"\) \{/);
     expect(fn).toMatch(/\^\\d\{8\}T\\d\{6\}Z-\[a-f0-9\]\{8\}\$/);
   });
 });
 
-describe("Prism #4876 P2-1: claimGoBackProgress — only a free record, or this launch's own receipt", () => {
-  const recordOf = (home: string) => readFileSync(join(home, "update-in-progress.json"), "utf8");
+describe("Prism #4876 P2-1, r2: claimGoBackProgress — only a free record, or this launch's own receipt; durable; nobody else's touched", () => {
+  const path = (home: string) => join(home, "update-in-progress.json");
+  const recordOf = (home: string) => readFileSync(path(home), "utf8");
   const scratchHome = () => { const h = mkdtempSync(join(tmpdir(), "goback-claim-")); dirs.push(h); return h; };
   const FLEET = 4_200_041, STARTED = Date.now() - 60_000;              // fresh: within the marker's 15 minutes
   const webReceipt = (stage: string, startedAt = STARTED, pid = FLEET) => JSON.stringify({ startedAt, pid,
     progress: { operation: "update", stage, target: { surface: "web", adapterId: "web-update", chatId: "web", messageId: `web-update:${startedAt}` } } });
+  const BUSY = { refused: "another update's progress is on record" }, UNRECORDED = { refused: "the update's progress can't be recorded" };
+  const readOnly = (h: string) => { chmodSync(h, 0o500); undo.push(() => chmodSync(h, 0o700)); };
+  const undo: (() => void)[] = [];
+  afterEach(() => { afterBusyCheck = null; for (const u of undo.splice(0)) u(); });
 
   it("another update's active receipt (downloading): refused, byte-identical", () => {
     const h = scratchHome();
-    writeFileSync(join(h, "update-in-progress.json"), webReceipt("downloading", STARTED, process.pid));
+    writeFileSync(path(h), webReceipt("downloading", STARTED, process.pid));
     const before = recordOf(h);
-    expect(claimGoBackProgress(h, undefined, FLEET)).toBe("another update's progress is on record");
-    expect(claimGoBackProgress(h, STARTED, FLEET)).toBe("another update's progress is on record");      // not "preparing", not the fleet's
+    expect(claimGoBackProgress(h, undefined, FLEET)).toEqual(BUSY);
+    expect(claimGoBackProgress(h, STARTED, FLEET)).toEqual(BUSY);      // not "preparing", not the fleet's
     expect(recordOf(h)).toBe(before);
   });
 
   it("the fleet's preparing receipt, but not this launch's (another startedAt): refused, byte-identical", () => {
     const h = scratchHome();
-    writeFileSync(join(h, "update-in-progress.json"), webReceipt("preparing"));
+    writeFileSync(path(h), webReceipt("preparing"));
     const before = recordOf(h);
-    expect(claimGoBackProgress(h, STARTED + 1, FLEET)).toBe("another update's progress is on record");
-    expect(claimGoBackProgress(h, STARTED, FLEET + 1)).toBe("another update's progress is on record");
+    expect(claimGoBackProgress(h, STARTED + 1, FLEET)).toEqual(BUSY);
+    expect(claimGoBackProgress(h, STARTED, FLEET + 1)).toEqual(BUSY);
     expect(recordOf(h)).toBe(before);
   });
 
-  it("this launch's own receipt: taken — the receipt kept, this writer's pid, tagged", () => {
+  it("this launch's own receipt: taken — the receipt kept, this writer's pid, tagged; the claim names it", () => {
     const h = scratchHome();
-    writeFileSync(join(h, "update-in-progress.json"), webReceipt("preparing"));
-    expect(claimGoBackProgress(h, STARTED, FLEET, STARTED + 5, 4_200_043)).toBeNull();
+    writeFileSync(path(h), webReceipt("preparing"));
+    expect(claimGoBackProgress(h, STARTED, FLEET, STARTED + 5, 4_200_043)).toEqual({ claimed: { startedAt: STARTED, receipt: { startedAt: STARTED, messageId: `web-update:${STARTED}`, operation: "update" } } });
     expect(JSON.parse(recordOf(h))).toMatchObject({ startedAt: STARTED, pid: 4_200_043, writerBound: true, progress: { stage: "preparing", target: { messageId: `web-update:${STARTED}` } } });
   });
 
-  it("no record, or a settled one: a fresh, tagged record of its own", () => {
+  it("no record: a fresh, tagged record of its own, made by an exclusive create", () => {
     const h = scratchHome();
-    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toBeNull();
+    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual({ claimed: { startedAt: 1_000, receipt: null } });
     expect(JSON.parse(recordOf(h))).toEqual({ startedAt: 1_000, pid: 4_200_043, writerBound: true });
-    writeFileSync(join(h, "update-in-progress.json"), webReceipt("complete", Date.now() - 1000));
-    expect(claimGoBackProgress(h, undefined, null, 2_000, 4_200_043)).toBeNull();
-    expect(JSON.parse(recordOf(h))).toEqual({ startedAt: 2_000, pid: 4_200_043, writerBound: true });
+  });
+
+  it("r2: a settled record, or a gone writer's, is left exactly as it is — claimed, with no record to write stages to", () => {
+    const h = scratchHome();
+    for (const record of [webReceipt("complete", Date.now() - 1000), webReceipt("failed", Date.now() - 1000), JSON.stringify({ startedAt: Date.now() - 1000, pid: 4_200_097, writerBound: true })]) {
+      writeFileSync(path(h), record);
+      expect(claimGoBackProgress(h, undefined, null, 2_000, 4_200_043)).toEqual({ claimed: null });
+      expect(recordOf(h)).toBe(record);
+    }
+  });
+
+  it("r2: a fleet's receipt published right after the busy check is kept — refused, byte-identical (no clear, no overwrite)", () => {
+    const h = scratchHome();
+    const published = webReceipt("preparing", Date.now(), FLEET);
+    afterBusyCheck = () => writeFileSync(path(h), published);
+    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual(BUSY);
+    expect(recordOf(h)).toBe(published);
+    // Same over a settled record: the settled one is never cleared first, the new receipt survives.
+    writeFileSync(path(h), webReceipt("complete", Date.now() - 1000));
+    afterBusyCheck = () => writeFileSync(path(h), published);
+    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual(BUSY);
+    expect(recordOf(h)).toBe(published);
+  });
+
+  it("r2: a claim whose record can't be written fails — fresh, and this launch's own receipt (left as it was)", () => {
+    if (process.getuid?.() === 0) return;                              // root writes anyway
+    const h = scratchHome();
+    readOnly(h);
+    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual(UNRECORDED);
+    expect(existsSync(path(h))).toBe(false);
+    const own = scratchHome();
+    writeFileSync(path(own), webReceipt("preparing"));
+    const before = recordOf(own);
+    readOnly(own);
+    expect(claimGoBackProgress(own, STARTED, FLEET, STARTED + 5, 4_200_043)).toEqual(UNRECORDED);
+    expect(recordOf(own)).toBe(before);
+  });
+
+  it("r2: stages are written only into the claimed record — a successor published since is never marked", () => {
+    const h = scratchHome();
+    writeFileSync(path(h), webReceipt("preparing"));
+    const claim = claimGoBackProgress(h, STARTED, FLEET, STARTED + 5, 4_200_043);
+    if (!("claimed" in claim) || !claim.claimed) throw new Error("expected a claim");
+    expect(setClaimedProgressStage(h, claim.claimed, "stopping")).toBe(true);
+    expect(JSON.parse(recordOf(h)).progress.stage).toBe("stopping");
+    // The fleet's watcher settles it and a new update publishes its own receipt: the terminal write leaves that alone.
+    const successor = webReceipt("preparing", STARTED + 10_000, FLEET);
+    writeFileSync(path(h), successor);
+    expect(setClaimedProgressStage(h, claim.claimed, "complete", { version: "2.4.0" })).toBe(false);
+    expect(recordOf(h)).toBe(successor);
+  });
+
+  it("r2: adopting takes only the record it names — another one there is left alone", () => {
+    const h = scratchHome();
+    const other = webReceipt("preparing", STARTED + 10_000, FLEET);
+    writeFileSync(path(h), other);
+    expect(adoptUpdateMarker(h, { startedAt: STARTED, receipt: { startedAt: STARTED, messageId: `web-update:${STARTED}`, operation: "update" } }, 4_200_043)).toBe(false);
+    expect(recordOf(h)).toBe(other);
   });
 });
 

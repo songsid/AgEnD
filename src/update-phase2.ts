@@ -23,7 +23,7 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
-import { clearUpdateMarker, isUpdateInProgress, markUpdateInProgress, readUpdateProgress } from "./update-marker.js";
+import { adoptUpdateMarker, createWriterBoundMarker, isUpdateInProgress, readUpdateProgress, updateReceiptOf, type UpdateMarkerIdentity } from "./update-marker.js";
 import { isOwnLaunchMarker, launchMarkerOf } from "./update-selection-preflight.js";
 
 export interface Phase2Input {
@@ -274,20 +274,33 @@ export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: nu
   return { lines: [`  ✗ Not gone back to v${r.from}: ${res.reason} — ${how}.`], exitCode: 1 };
 }
 
+/** What `claimGoBackProgress` took: the record later stage writes are scoped to (null: none — nothing is written). */
+export type GoBackClaim = { refused: string } | { claimed: UpdateMarkerIdentity | null };
+
 /**
- * Prism #4876 P2-1: `agend update --go-back` takes the update's progress record only when it is free — absent, settled,
- * or a writer's that is gone (not in progress) — or is the one the fleet wrote for THIS launch: its web receipt, still
- * "preparing", written by the running fleet (fleet.lock's pid) at the `startedAt` the fleet named at spawn (`receipt`).
- * Taken: tagged as the transaction's own (S-252), a receipt kept. Otherwise a reason, the record left byte-identical.
+ * Prism #4876 P2-1 (r1, r2): `agend update --go-back` takes the update's progress record only where taking it can't
+ * touch anyone else's. Fleet progress writers take none of the updater's locks, so nothing here deletes or re-reads by
+ * path and writes blind:
+ * - THIS launch's record — the fleet's web receipt, still "preparing", written by the running fleet (fleet.lock's pid) at
+ *   the `startedAt` the fleet named at spawn (`receipt`): adopted, tagged as the transaction's own (S-252), only while it is
+ *   still that record (`adoptUpdateMarker`);
+ * - no record: our own tagged one, by an exclusive create (a receipt a fleet publishes meanwhile is never replaced);
+ * - a record that isn't in progress (settled, or a gone writer's): left exactly as it is, and no stage is written;
+ * - one in progress that isn't ours: refused, the record byte-identical.
+ * A claim succeeds only once its record is durable: a write that fails refuses ("can't be recorded"). Every later stage
+ * write names the claimed record (`setClaimedProgressStage`), so a successor published since is never marked.
  */
-export function claimGoBackProgress(home: string, receipt: number | undefined, fleetPid: number | null, now = Date.now(), pid = process.pid): string | null {
+export function claimGoBackProgress(home: string, receipt: number | undefined, fleetPid: number | null, now = Date.now(), pid = process.pid): GoBackClaim {
+  const unrecorded = { refused: "the update's progress can't be recorded" };
   const marker = readUpdateProgress(home);
   if (marker && receipt !== undefined && fleetPid !== null && isOwnLaunchMarker(launchMarkerOf(marker), receipt, fleetPid)) {
-    markUpdateInProgress(home, now, pid, { writerBound: true });
-    return null;
+    const identity = { startedAt: marker.startedAt, receipt: updateReceiptOf(marker) };
+    return adoptUpdateMarker(home, identity, pid) ? { claimed: identity } : unrecorded;
   }
-  if (isUpdateInProgress(home)) return "another update's progress is on record";
-  clearUpdateMarker(home);
-  markUpdateInProgress(home, now, pid, { writerBound: true });
-  return null;
+  if (isUpdateInProgress(home)) return { refused: "another update's progress is on record" };
+  const created = createWriterBoundMarker(home, now, pid);
+  if (created === "created") return { claimed: { startedAt: now, receipt: null } };
+  if (created === "failed") return unrecorded;
+  // One is there: settled or a gone writer's (left untouched), or one a fleet published since the check above.
+  return isUpdateInProgress(home) ? { refused: "another update's progress is on record" } : { claimed: null };
 }
