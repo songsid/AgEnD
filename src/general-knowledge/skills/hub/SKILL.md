@@ -284,7 +284,9 @@ spaces remain on this Hub. This code allows up to *m* connections; extra connect
 
 **End.** **End this code now** asks first, **End this join code?**: "This code cannot be used again.", the Fleet
 connections still in progress with it stop (it names them), and "Fleets already connected are unchanged." A code also
-ends by itself as **Expired** or **Used up**; ended codes stay listed for 7 days.
+ends by itself as **Expired** or **Used up**; ended codes stay listed for 7 days, under a collapsed **Ended codes (*n*)**
+(「已結束的加入碼（*n*）」) below the live ones. Each shows its state, **Connected** *n* / *max*, who could use it, and
+"Created *time* · Ended *time*". The code itself isn't shown: the Hub deletes an ended code's text.
 
 **Limits.** "At most 8 join codes can be live. End one before creating another." and "At most 10 join codes can be
 created in one hour. Try again later."

@@ -205,7 +205,7 @@ describe("step 2: who can join", () => {
       expect(two.querySelector(".tag.ok")).not.toBeNull(); expect(two.querySelector("[data-step2-by-code]")).not.toBeNull();
       expect(three.querySelector(".hub-join-sentence")).not.toBeNull(); expect(three.querySelectorAll("button")).toHaveLength(1);
       // Lumen #4827 + Prism: done by the code, so step 3 says members who use a code need its own instructions (conditional).
-      expect(three.querySelector("[data-step3-code-only]").textContent).toBe(lang === "en" ? "Members who join with a join code need the code itself: send its own instructions from step 2 (its Copy button)." : "用加入碼加入的成員需要那組碼：請傳步驟 2 那組碼的說明（按那組碼的「複製」）。");
+      expect(three.querySelector("[data-step3-code-only]").textContent).toBe(lang === "en" ? "Members who join with a join code need the code itself: send its own instructions from step 2 (its Copy button)." : "用加入碼連接的成員需要那組碼：請傳步驟 2 那組碼的說明（按那組碼的「複製」）。");   // S-307: 連接 (Lumen)
       // Step 1 off: the lead goes back to the hint (codes don't work then), and the slot stays in step 2.
       await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: false, revision: 5, companyLink: null } })); await settle(20);
       expect(p.root.querySelector("li[data-step='2'] small.note").textContent).not.toBe(either);
