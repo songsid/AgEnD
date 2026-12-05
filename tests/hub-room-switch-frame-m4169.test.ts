@@ -3,15 +3,17 @@
  * on every mount and showed the rail only once that module and the room's read were both in, so the first frames had no
  * rail (the chat full width), no members button, and a box without the room's hints (the list's row was not given to it);
  * the read then brought the rail back and every column moved. Closing the rail lasted one room: the next opened it again.
- * Now a room switch draws the final frame at once:
- * - the rail's place (and the members button) from the first render, a skeleton in it until the members are in;
- * - a room read before: its members, purpose card and hints from that read until its own read answers;
- * - the box's hints from the list's row on a first visit;
+ * Now a room switch draws the final frame at once, and nothing of an earlier visit:
+ * - the rail's place from the first render (a skeleton in it until this visit's read), the members button and ⋯ in the
+ *   header and the box in its full shape (Attach's place, the hint row), all held until that read;
+ * - the members, the purpose card, the box's words and its files from this visit's read only — a room closed or refused
+ *   meanwhile never shows an open box or an old read;
  * - the rail hidden stays hidden on the next room (this device's choice, the one-to-one chat's context rail's key).
  */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
+import { MiniEvent } from "./helpers/mini-dom.js";
 
 let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any;
 const mounted: AppPage[] = [];
@@ -76,38 +78,57 @@ const placeholder = (pg: AppPage, id: string) => String($(pg, `.hub-room-page[da
 /** One render after the switch: what the person sees first. */
 const go = async (path: string) => { router.navigate(path); await settle(0); };
 
+
+const box = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] #msgIn`);
+const held = (el: any) => el?.getAttribute?.("aria-disabled") === "true";
+const off = (el: any) => !!el && (el.disabled === true || el.hasAttribute("disabled"));
+const menuButton = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-menu > button`);
+const card = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-card`);
+const banner = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-dock .hub-banner`);
+/** The room's frame while its read is out: every place kept, nothing of the room's own but what the list's row says. */
+function expectHeldFrame(pg: AppPage, id: string) {
+  expect(roomPage(pg, id).classList.contains("with-rail"), "the chat keeps the rail's column").toBe(true);
+  expect($(pg, `.hub-room-page[data-room="${id}"] > .u-rail .skeleton`), "a skeleton in the rail").toBeTruthy();
+  expect(members(pg, id), "no members before this visit's read").toBeNull();
+  expect(off($(pg, `.hub-room-page[data-room="${id}"] .hub-room-rail-toggle`)), "the members button, held").toBe(true);
+  expect(off(menuButton(pg, id)), "⋯, held").toBe(true);
+  expect(held(box(pg, id)), "the box, held").toBe(true);
+  expect(placeholder(pg, id), "no words of the room's yet").toBe("");
+  expect(off($(pg, `.hub-room-page[data-room="${id}"] #attachBtn`)), "Attach's place, held").toBe(true);
+  expect(off($(pg, `.hub-room-page[data-room="${id}"] #sendBtn`))).toBe(true);
+  expect($(pg, `.hub-room-page[data-room="${id}"] .hub-room-hint`), "the hint row").toBeTruthy();
+  expect(card(pg, id), "no purpose card before the read").toBeNull();
+}
+
 describe("a Hub room switch draws the room's final frame at once (M-4169)", () => {
-  it("first visit: the rail's place and the members button at once, a skeleton until the read; the box has the room's hints", async () => {
-    const { pg, hold, release } = await desk();
+  it("first visit: every place at once, held, a skeleton in the rail; the read fills them", async () => {
+    const { pg, hold, release } = await desk({ patch: groupsTakeFiles });
     await until(() => members(pg, "room-weekly"));
     hold("room-rd");
     await go("/ui/hub?room=room-rd");
     await until(() => roomPage(pg, "room-rd"));
-    const first = roomPage(pg, "room-rd");
-    expect(first.classList.contains("with-rail"), "the chat keeps the rail's column").toBe(true);
-    expect($(pg, '.hub-room-page[data-room="room-rd"] > .u-rail .skeleton'), "a skeleton in the rail while the read is out").toBeTruthy();
-    expect($(pg, '.hub-room-page[data-room="room-rd"] .hub-room-rail-toggle'), "the members button is there from the start").toBeTruthy();
-    expect($(pg, '.hub-room-page[data-room="room-rd"] .hub-room-menu'), "⋯ is there from the start (the header's tools keep their place)").toBeTruthy();
-    expect(placeholder(pg, "room-rd")).toContain("專案例會");                    // the room's own words, from the list's row
-    expect($(pg, '.hub-room-page[data-room="room-rd"] .hub-room-hint'), "the @agent hint under the box").toBeTruthy();
+    expectHeldFrame(pg, "room-rd");
     release("room-rd");
     await until(() => members(pg, "room-rd"));
     expect($(pg, '.hub-room-page[data-room="room-rd"] > .u-rail .skeleton')).toBeNull();
+    expect(off($(pg, '.hub-room-page[data-room="room-rd"] .hub-room-rail-toggle'))).toBe(false);
+    expect(off(menuButton(pg, "room-rd"))).toBe(false);
+    expect(held(box(pg, "room-rd"))).toBe(false);
+    expect(placeholder(pg, "room-rd")).toContain("專案例會");
+    expect(off($(pg, '.hub-room-page[data-room="room-rd"] #attachBtn'))).toBe(false);
   });
 
-  it("back to a room read before: its members at once, from that read, while its own read is out", async () => {
-    const { pg, hold, release } = await desk();
-    await until(() => members(pg, "room-weekly"));
+  it("back to a room read before: the same held frame, nothing of the last visit's read", async () => {
+    const { pg, hold, release } = await desk({ patch: (path, body) => { groupsTakeFiles(path, body); if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = "Plan the week"; } });
+    await until(() => members(pg, "room-weekly") && card(pg, "room-weekly"));
     await go("/ui/hub?room=room-rd");
     await until(() => members(pg, "room-rd"));
     hold("room-weekly");
     await go("/ui/hub?room=room-weekly");
     await until(() => roomPage(pg, "room-weekly"));
-    expect(members(pg, "room-weekly"), "the members from the last read, not a skeleton").toBeTruthy();
-    expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail .skeleton')).toBeNull();
+    expectHeldFrame(pg, "room-weekly");
     release("room-weekly");
-    await settle(20);
-    expect(members(pg, "room-weekly")).toBeTruthy();
+    await until(() => members(pg, "room-weekly") && card(pg, "room-weekly"));
   });
 
   it("the rail hidden stays hidden on the next room (and on a reload: this device's choice)", async () => {
@@ -128,110 +149,114 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     expect(g.localStorage.getItem("agend_hub_context")).toBe("1");
   });
 
-  it("Leave waits for this visit's own read: held, it is there but disabled and sends nothing; after the read it leaves with my id", async () => {
+  it("Leave is this visit's read's: ⋯ is held while it is out; after it, Leave goes with my id", async () => {
     const { pg, hold, release, calls } = await desk();
     await until(() => members(pg, "room-weekly"));
     await go("/ui/hub?room=room-rd");
     await until(() => members(pg, "room-rd"));
     hold("room-weekly");
     await go("/ui/hub?room=room-weekly");
-    await until(() => members(pg, "room-weekly"));                     // the cached read: the frame is the room's
-    const leaveItem = async () => {
-      if (!pg.root.querySelector("[role=menuitem]")) { $(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-menu > button').click(); await settle(10); }
-      return [...pg.root.querySelectorAll("[role=menuitem]")].find((b: any) => /Leave/.test(String(b.textContent))) as any;
-    };
-    const held = await leaveItem();
-    expect(held, "Leave is in ⋯ (the menu keeps its items)").toBeTruthy();
-    expect(held.hasAttribute("disabled") || held.getAttribute("aria-disabled") === "true", "disabled while the read is out").toBe(true);
-    held.click(); await settle(20);
-    expect(calls.filter((c) => c.startsWith("DELETE")), "nothing sent").toEqual([]);
-    release("room-weekly"); await settle(30);
-    const live = await leaveItem();
-    expect(live.hasAttribute("disabled") || live.getAttribute("aria-disabled") === "true").toBe(false);
-    live.click();
+    await until(() => roomPage(pg, "room-weekly"));
+    expect(off(menuButton(pg, "room-weekly")), "⋯ held").toBe(true);
+    menuButton(pg, "room-weekly").click(); await settle(10);
+    expect(pg.root.querySelector("[role=menuitem]"), "nothing opens").toBeNull();
+    release("room-weekly"); await until(() => members(pg, "room-weekly"));
+    menuButton(pg, "room-weekly").click(); await settle(10);
+    const leave = [...pg.root.querySelectorAll("[role=menuitem]")].find((b: any) => /Leave/.test(String(b.textContent))) as any;
+    expect(leave).toBeTruthy();
+    leave.click();
     await until(() => calls.some((c) => c.startsWith("DELETE")));
     expect(calls.filter((c) => c.startsWith("DELETE"))).toEqual(["DELETE /hub/v1/rooms/room-weekly/members/person-wang"]);
   });
 
-  it("a one-to-one chat's Attach is its own row's: a group read before never lends or takes it (read held)", async () => {
-    // The helper's row says nothing about files; the report chat's row says it takes them. Every group read says the Hub does.
-    const { pg, hold } = await desk({ patch: (path, body) => {
+  it("a one-to-one chat's Attach and words are its own read's: held until it answers (its list row says files; a group read said so too)", async () => {
+    let reportFiles = true;
+    const { pg, hold, release } = await desk({ patch: (path, body) => {
       groupsTakeFiles(path, body);
       if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-report") r.features = FILES;
+      if (path === "/hub/v1/rooms/room-report" && body?.room) body.room.features = reportFiles ? FILES : [];
     } });
     await until(() => members(pg, "room-weekly"));
     await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] #attachBtn'));
-    hold("room-helper"); hold("room-report"); hold("room-rd");
+    hold("room-helper");
     await go("/ui/hub?room=room-helper");
     await until(() => roomPage(pg, "room-helper")); await settle(5);
-    expect($(pg, '.hub-room-page[data-room="room-helper"] #attachBtn'), "not lent by the group read").toBeNull();
-    await go("/ui/hub?room=room-report");
-    await until(() => roomPage(pg, "room-report")); await settle(5);
-    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "its own row's").toBeTruthy();
-    // A group's first visit takes the Hub's, from the last group read.
-    await go("/ui/hub?room=room-rd");
-    await until(() => roomPage(pg, "room-rd")); await settle(5);
-    expect($(pg, '.hub-room-page[data-room="room-rd"] #attachBtn')).toBeTruthy();
-  });
-
-  it("…nor takes it: group reads saying no files leave a one-to-one chat's own Attach (read held)", async () => {
-    const { pg, hold } = await desk({ patch: (path, body) => {
-      if (/^\/hub\/v1\/rooms\/[^/]+$/.test(path) && body?.room?.kind === "group") body.room.features = [];
-      if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-report") r.features = FILES;
-    } });
-    await until(() => members(pg, "room-weekly"));
+    expect(held(box(pg, "room-helper"))).toBe(true);
+    expect(off($(pg, '.hub-room-page[data-room="room-helper"] #attachBtn')), "only its place, held").toBe(true);
+    release("room-helper");                                                      // the Hub's reads go one at a time
+    // Its own read says no files (its Fleet link no longer carries them), though its list row still does.
+    reportFiles = false;
     hold("room-report");
     await go("/ui/hub?room=room-report");
     await until(() => roomPage(pg, "room-report")); await settle(5);
-    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "its own row's, not the group's").toBeTruthy();
+    expect(off($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'))).toBe(true);
+    release("room-report");
+    await until(() => !held(box(pg, "room-report")));
+    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "its read's: no files").toBeNull();
   });
 
-  it("a one-to-one chat drawn again is its list row's as it is now, not its last read (read held)", async () => {
-    let reportFiles = true;
-    let reportRead = false;
-    const { pg, hold } = await desk({ patch: (path, body) => {
-      if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-report") r.features = reportFiles ? FILES : [];
-      if (path === "/hub/v1/rooms/room-report" && body?.room) { body.room.features = reportFiles ? FILES : []; reportRead = true; }
-    } });
-    await go("/ui/hub?room=room-report");
-    await until(() => reportRead && $(pg, '.hub-room-page[data-room="room-report"] #attachBtn')); await settle(20);   // read: it takes files
-    await go("/ui/hub?room=room-weekly");
+  it("a room closed meanwhile never shows an open box: held while its read is out, then the closed notice", async () => {
+    const { pg, fx, hold, release } = await desk();
     await until(() => members(pg, "room-weekly"));
-    reportFiles = false; await hubPanel.refreshRooms();                                   // its Fleet link no longer carries them
-    hold("room-report");
-    await go("/ui/hub?room=room-report");
-    await until(() => roomPage(pg, "room-report")); await settle(5);
-    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "the row as it is now").toBeNull();
+    await go("/ui/hub?room=room-rd"); await until(() => members(pg, "room-rd"));
+    await go("/ui/hub?room=room-weekly"); await until(() => members(pg, "room-weekly"));
+    fx.rooms.find((r: any) => r.id === "room-rd")!.archived = true; await hubPanel.refreshRooms();
+    hold("room-rd");
+    await go("/ui/hub?room=room-rd"); await until(() => roomPage(pg, "room-rd")); await settle(5);
+    expect(held(box(pg, "room-rd")), "not an open box").toBe(true);
+    expect(off($(pg, '.hub-room-page[data-room="room-rd"] #sendBtn'))).toBe(true);
+    release("room-rd");
+    await until(() => banner(pg, "room-rd"));
+    expect(box(pg, "room-rd"), "no box once the read says closed").toBeNull();
   });
 
-  it("a group room drawn from its last read takes the list's row as it is now (renamed meanwhile; read held)", async () => {
+  it("a group room's header takes the list's row as it is now (renamed meanwhile; read held)", async () => {
     const { pg, fx, hold } = await desk();
     await until(() => members(pg, "room-weekly"));
     await go("/ui/hub?room=room-rd"); await until(() => members(pg, "room-rd"));
     fx.rooms.find((r: any) => r.id === "room-weekly")!.name = "Weekly (renamed)"; await hubPanel.refreshRooms();
     hold("room-weekly");
     await go("/ui/hub?room=room-weekly"); await until(() => roomPage(pg, "room-weekly")); await settle(5);
-    expect(members(pg, "room-weekly"), "the last read's members").toBeTruthy();
     expect(String($(pg, '.hub-room-page[data-room="room-weekly"] .hub-chat-title strong')?.textContent)).toBe("Weekly (renamed)");
   });
 
-  it("removed from a room after reading it: its members and purpose go at once (before any list read), and are forgotten", async () => {
-    const { pg, fx, hold } = await desk({ patch: (path, body) => { if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = "Plan the week"; } });
-    await until(() => members(pg, "room-weekly"));
-    await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card'));
+  it("removed from a room after reading it: its members, purpose (the list's row has one too), settings and box go at once", async () => {
+    const purpose = (path: string, body: any) => {
+      if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = "Plan the week";
+      if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-weekly") r.purpose = "Plan the week";
+    };
+    const { pg, fx } = await desk({ patch: purpose });
+    await until(() => members(pg, "room-weekly") && card(pg, "room-weekly"));
+    menuButton(pg, "room-weekly").click(); await settle(10);
+    ([...pg.root.querySelectorAll("[role=menuitem]")].find((b: any) => /Room settings/.test(String(b.textContent))) as any).click();
+    await until(() => pg.root.querySelector(".hub-room-settings"));
     fx.emit("room.changed", { roomId: "room-weekly", removed: true }); await settle(10);
     expect(members(pg, "room-weekly"), "no members").toBeNull();
     expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail'), "no rail").toBeNull();
-    expect($(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card'), "no purpose").toBeNull();
-    // And not from the page's memory either: back to it with its read held, nothing of the old read.
-    await go("/ui/hub?room=room-rd"); await until(() => members(pg, "room-rd"));
-    hold("room-weekly");
-    await go("/ui/hub?room=room-weekly"); await until(() => roomPage(pg, "room-weekly")); await settle(5);
-    expect(members(pg, "room-weekly"), "forgotten").toBeNull();
-    expect($(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card')).toBeNull();
+    expect(card(pg, "room-weekly"), "no purpose, though the list's row has one").toBeNull();
+    expect(pg.root.querySelector(".hub-room-settings"), "the settings dialog closes").toBeNull();
+    expect(box(pg, "room-weekly"), "no box").toBeNull();
+    expect(banner(pg, "room-weekly")).toBeTruthy();
   });
 
-  it("a refused read shows none of the last read: no members, purpose or rail; it is forgotten", async () => {
+  it("a refused re-read after the room was read (a member change, or coming back to the page): none of the read stays", async () => {
+    for (const how of ["member.changed", "visible"]) {
+      const { pg, fx, refuse } = await desk({ patch: (path, body) => { if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = "Plan the week"; } });
+      await until(() => members(pg, "room-weekly") && card(pg, "room-weekly"));
+      refuse("room-weekly");
+      if (how === "member.changed") fx.emit("member.changed", { roomId: "room-weekly" });
+      else { (pg.document as any).visibilityState = "visible"; pg.document.dispatchEvent(new MiniEvent("visibilitychange") as any); }
+      await until(() => !members(pg, "room-weekly"));
+      expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail'), `${how}: no rail`).toBeNull();
+      expect(card(pg, "room-weekly"), `${how}: no purpose`).toBeNull();
+      expect(box(pg, "room-weekly"), `${how}: no box`).toBeNull();
+      expect(banner(pg, "room-weekly")).toBeTruthy();
+      for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+      client.setHubClient(null);
+    }
+  });
+
+  it("a refused read shows nothing of the room's but its list row: no members, purpose or rail, and no open box", async () => {
     const { pg, refuse } = await desk();
     await until(() => members(pg, "room-weekly"));
     await go("/ui/hub?room=room-rd");
@@ -240,9 +265,10 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     await go("/ui/hub?room=room-weekly");
     await until(() => roomPage(pg, "room-weekly"));
     await settle(30);
-    expect(members(pg, "room-weekly"), "the last read's members are gone").toBeNull();
+    expect(members(pg, "room-weekly")).toBeNull();
     expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail'), "no rail for a refused room").toBeNull();
-    expect($(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card'), "no purpose card from the last read").toBeNull();
+    expect(card(pg, "room-weekly")).toBeNull();
+    expect(box(pg, "room-weekly"), "no box").toBeNull();
   });
 });
 
