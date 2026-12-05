@@ -280,4 +280,3 @@ describe("M-3770 2.5 wiring part 3: the trial admits nothing durable (Fable (a))
     expect(f.fm.updateTrialUnheld()).toBe(false);
   });
 });
-
