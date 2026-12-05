@@ -301,6 +301,9 @@ describe("the Settings routes", () => {
     expect(await swap({ method: "POST", path: `/api/hub/member/agents/${E}/search`, json: { exposureRevision: 1, kind: "person", q: "ada" }, api: b })).toEqual({ status: 409, body: { ok: false, error: "unavailable" } });
     delete holder.hubMemberOwner;
     expect(await swap({ method: "GET", path: `/api/hub/member/agents/${E}/activity`, api: b })).toEqual({ status: 409, body: { ok: false, error: "unavailable" } });
+    // The list (owner name and every exposure) is fenced the same way.
+    delete holder.hubMemberOwner;
+    expect(await swap({ method: "GET", path: "/api/hub/member/agents", api: b })).toEqual({ status: 409, body: { ok: false, error: "unavailable" } });
   });
 
   it("is a held Settings change on the confirmation layer, routed over the public link for its admin", () => {
@@ -341,6 +344,39 @@ describe("the confirmation layer, before the route", () => {
       expect(await propose()).toMatchObject({ status: 202, body: { result: "pending_confirmation" } });
       expect(preview).toHaveBeenCalledTimes(1);
       expect(store.list("session-1")).toHaveLength(1);
+    } finally { store.close(); }
+  });
+
+  it("keeps the answered items on the pending record when the confirmation goes stale mid-way: the next item is not sent", async () => {
+    const store = new SettingsConfirmationStore({ audit: vi.fn() });
+    try {
+      // The confirming administrator stops being current while the first item's answer is on its way.
+      const confirmer = { on: true }, { api: a, calls } = api(op => { if (op === "grant") confirmer.on = false; return { grantId: G }; });
+      const ctx = { webToken: "tok", webSessions: null, fleetConfig: { instances: {} }, logger: { warn: vi.fn() }, hubMemberOwner: () => a };
+      const gate = new SettingsHttpConfirmation(store, {
+        principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
+        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }), hubOwnerChanges: (raw: unknown) => a.preview(raw) } as never),
+        snapshot: () => ({ instances: {} }),
+      });
+      const body = batch(item("grant", grantInput), item("extend", { grantId: G, revision: 1, days: 3 }));
+      const proposed = await new Promise<{ status: number; body: any }>((resolve) => {
+        const req: any = Object.assign(new EventEmitter(), { method: "POST", url: "/api/hub/member/agents/changes", headers: { "idempotency-key": randomUUID(), "content-type": "application/json" }, destroy: () => {} });
+        let status = 0;
+        const res: any = { destroyed: false, headersSent: false, once: () => {}, setHeader: () => {}, writeHead(code: number) { status = code; }, end(v: string) { resolve({ status, body: JSON.parse(v) }); } };
+        expect(gate.handle(req, res, new URL(req.url, "http://localhost"), (r, s, u) => handleSettingsRequest(r, s, u, ctx as never))).toBe(true);
+        queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify(body))); req.emit("end"); });
+      });
+      expect(proposed).toMatchObject({ status: 202, body: { result: "pending_confirmation" } });
+      const [pending] = store.list("session-1");
+      const view = await store.decide(pending!.id, "confirm", { label: "Owner", current: () => confirmer.on });
+      expect(calls.map(c => c.op)).toEqual(["grant"]);
+      expect(view).toMatchObject({ state: "failed", outcome: { reason_code: "partially_applied", result: { ok: true, partial: true, items: [
+        { ok: true, kind: "grant", operationId: body.items[0]!.operationId, value: { grantId: G } },
+        { ok: false, kind: "extend", operationId: body.items[1]!.operationId, error: "stale", retryable: false },
+      ] } } });
+      // A later read of the record is the store's ordinary one: the requester's session sees it, another session does not.
+      expect(store.get(pending!.id, "session-1")?.outcome?.result).toEqual(view.outcome!.result);
+      expect(store.get(pending!.id, "session-2")).toBeNull();
     } finally { store.close(); }
   });
 });

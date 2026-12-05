@@ -2663,6 +2663,7 @@ function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL
     if (state !== "ready") { json(res, 200, { ok: true, state }); return true; }   // an older Hub: hubTooOld, nothing sent
     void api.read("view", { ...(cursor ? { cursor } : {}) }).then(value => {
       if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      if ((ctx.hubMemberOwner?.() ?? null) !== api) return json(res, 409, { ok: false, error: "unavailable" });
       json(res, 200, { ok: true, state, value });
     }, refused);
     return true;
