@@ -63,7 +63,7 @@ import { DropOverlay, MAX_FILES, PendingFiles, hf, pageCarriesFiles, pasteToAtta
 import { composerCaret, insertQuote, installQuoteSelection, showCaret } from "/assets/chat-quote.js";
 import { installTableSelection } from "/assets/chat-table-select.js";
 import { assetUrl } from "/assets/asset-url.js";
-import { dateTimeText } from "/assets/clock-text.js";
+import { dateTimeText, timeText } from "/assets/clock-text.js";
 register("hubAccess", {
   en: { tag: "Access needs checking", refused: "Asking was refused. Check your access before trying again.", check: "Check access", limited: "Asking was refused; the previous access information needs checking." },
   "zh-TW": { tag: "需要確認權限", refused: "提問遭到拒絕。請先重新檢查權限，再試一次。", check: "重新檢查權限", limited: "提問遭到拒絕，先前的權限資訊需要重新確認。" },
@@ -1379,6 +1379,11 @@ function pendingPairingHelp(pairing) {
   return lines.join(lang() === "zh-TW" ? "" : " ");
 }
 
+function pendingPairingExpiry(at) {
+  const [before, after] = hw("expires", "\u0000").split("\u0000");
+  return html`${before}${dateTimeText(at, { dateStyle: "medium" })} <span class="hub-nowrap">${timeText(at, { timeStyle: "short" })}</span>${after}`;
+}
+
 function HubPendingPairings({ client }) {
   const [result, reload] = useRead(() => client.pairings());
   const [error, setError] = useState("");
@@ -1390,19 +1395,21 @@ function HubPendingPairings({ client }) {
     await reload();
   };
   if (!result?.ok || !result.pairings?.length) return null;
-  return html`<section class="card hub-pairings">
+  return html`<section class="hub-pairings">
     <h3>${ho("pendingPairings")}</h3>
     ${error ? html`<p class="err" role="alert">${error}</p>` : null}
-    <div class="hub-rows">${result.pairings.map(pairing => html`<article key=${pairing.id}>
+    ${result.pairings.map(pairing => html`<article class="card hub-pending-pairing" key=${pairing.id}>
+      ${pairing.label ? html`<strong class="hub-pairing-name">${pairing.label}</strong>` : null}
       <p class="note">${pendingPairingHelp(pairing)}</p>
-      <div class="s-row hub-row">
-        <span class="hub-row-text">${pairing.label ? html`<strong>${pairing.label}</strong>` : null}
+      <div class="hub-pairing-actions">
+        <div class="hub-pairing-details">
           <code class="hub-fp-groups">${compareGroups(pairing.fingerprint)}</code>
-          <small class="note">${hw("expires", when(pairing.expiresAt))}</small></span>
+          <small class="note">${pendingPairingExpiry(pairing.expiresAt)}</small>
+        </div>
         ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
           : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirm(pairing)}>${hw("confirmPairing")}</button>`}
       </div>
-    </article>`)}</div>
+    </article>`)}
   </section>`;
 }
 
