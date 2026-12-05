@@ -206,7 +206,8 @@
  .hub-mb-all { display:block; }
  /* Two rows in both states, so ticking moves nothing: Select all (and the count) above, the actions below. */
  .hub-role-members-bar:has(.hub-mb-all) { display:grid; grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--s-3); row-gap:var(--s-2); }
- .hub-role-members-bar .hub-mb-all { grid-area:1 / 1; }
+ /* Select all's box stands in the rows' box column: the card's 1 px border plus the member block's padding. */
+ .hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }
  .hub-role-members-bar .hub-mb-count { grid-area:1 / 2 / 2 / -1; justify-self:end; }
  .hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }
  .hub-role-members-bar:has(.hub-mb-all) > .btn-primary { grid-column:1 / -1; justify-self:end; }

@@ -205,6 +205,7 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  expect(css).toContain(".hub-perm-top:has(+ .hub-admin-col .hub-role-review) { display:none; }");
  // The vision pass: on a phone the ticked member is one tinted block, and the name keeps the box's 44 px line.
  expect(phone).toContain(".hub-mb-table tbody tr.is-selected { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
+ expect(phone).toContain(".hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }");
  expect(phone).toContain(".hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }");
  // The leader (#4870): Applies to wider, Type narrower.
  expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
