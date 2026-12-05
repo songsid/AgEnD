@@ -68,7 +68,7 @@ describe("the owner's view and its lines", () => {
   });
   it("an older Hub, an unreachable Hub and an owner the Hub no longer allows each say so", async () => {
     const too = await owner.readOwnerView({ ownerManageV1: true, ownerView: async () => ({ ok: true, state: "hub-too-old" }) });
-    expect(owner.ownerHeadingLine(too)).toBe("Ask your Hub administrator to update the Hub to manage who may ask here.");
+    expect(owner.ownerHeadingLine(too)).toBe("To manage who may ask here, ask your Hub administrator to update the Hub.");
     const down = await owner.readOwnerView({ ownerManageV1: true, ownerView: async () => ({ ok: false, error: "unavailable" }) });
     expect(owner.ownerHeadingLine(down)).toMatch(/^Can't reach the Hub right now\./);
     expect(owner.ownerHeadingLine(await owner.readOwnerView({ ownerManageV1: true, ownerView: async () => ({ ok: true, state: "unavailable" }) }))).toMatch(/^Can't reach the Hub/);
@@ -76,7 +76,7 @@ describe("the owner's view and its lines", () => {
     expect(owner.ownerHeadingLine(gone)).toBe("The Hub no longer lets this Fleet's Hub owner manage sharing. Ask your Hub administrator.");
   });
   it("a row's line: paused, stopped on the Hub, nobody yet, one, many; a withdrawn row none (en and zh-TW)", () => {
-    expect(["paused", "frozen", "withdrawn"].map(state => owner.ownerRowLine(summary(E1, { state })))).toEqual(["Paused", "Stopped on the Hub", null]);
+    expect(["paused", "frozen", "withdrawn"].map(state => owner.ownerRowLine(summary(E1, { state })))).toEqual(["Sharing paused", "Sharing stopped on the Hub", null]);
     expect([0, 1, 4].map(grantCount => owner.ownerRowLine(summary(E1, { grantCount })))).toEqual(["Shared · nobody may ask yet", "Shared · 1 may ask", "Shared · 4 may ask"]);
     i18n.setLang("zh-TW", { store: false });
     expect([0, 4].map(grantCount => owner.ownerRowLine(summary(E1, { grantCount })))).toEqual(["已分享 · 還沒有人可以提問", "已分享 · 4 個對象可以提問"]);
@@ -190,7 +190,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
 
   it("an older Hub: today's section with the update line and no Details", async () => {
     const tooOld = await rig({ ownerManageV1: true, ownerView: vi.fn(async () => ({ ok: true, state: "hub-too-old" })) });
-    expect(tooOld.pg.root.querySelector(".shared-agent-heading")!.textContent).toBe("Ask your Hub administrator to update the Hub to manage who may ask here.");
+    expect(tooOld.pg.root.querySelector(".shared-agent-heading")!.textContent).toBe("To manage who may ask here, ask your Hub administrator to update the Hub.");
     expect(tooOld.pg.root.querySelectorAll(".shared-agent-toggle")).toHaveLength(0);
     expect([...tooOld.pg.root.querySelectorAll("a")].some((a: any) => /grant=1/.test(a.getAttribute("href") || ""))).toBe(true);
   });
@@ -204,7 +204,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
   it("the Hub unreachable: one line under the heading, no Details; the Share switch stays", async () => {
     const { pg } = await rig({ ownerManageV1: true, ownerView: vi.fn(async () => ({ ok: false, error: "unavailable" })) });
     const line = pg.root.querySelector(".shared-agent-heading.shared-agent-unreachable")!;
-    expect([line.textContent, line.getAttribute("role")]).toEqual(["Can't reach the Hub right now. Sharing stays as it was; changes are available when the Hub is back.", "status"]);
+    expect([line.textContent, line.getAttribute("role")]).toEqual(["Can't reach the Hub right now. Sharing stays as it is, and you can make changes when the Hub is back.", "status"]);
     expect(pg.root.querySelectorAll(".shared-agent-toggle")).toHaveLength(0);
     expect((pg.root.querySelector(".hub-exposure input") as any).disabled).toBe(false);
   });
@@ -233,7 +233,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
 
   it("zh-TW: the made-as line, a row's line and the open row's section titles", async () => {
     const { pg, rowEl, toggle } = await rig(reads(), undefined, "zh-TW");
-    expect(pg.root.querySelector(".shared-agent-heading")!.textContent).toBe("在這裡所做的變更，都會以這台 Fleet 的 Hub 擁有者 Grace 的名義進行。");
+    expect(pg.root.querySelector(".shared-agent-heading")!.textContent).toBe("在這裡的變更會以這個 Fleet 的 Hub 擁有者 Grace 的名義進行。");
     expect(rowEl("atlas").querySelector(".shared-agent-summary").textContent).toBe("已分享 · 2 個對象可以提問");
     await toggle("atlas");
     expect([...rowEl("atlas").querySelectorAll(".shared-agent-section > h5")].map((x: any) => x.textContent)).toEqual(["誰可以提問", "最近的提問", "簡介", "房間"]);
