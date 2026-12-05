@@ -80,7 +80,7 @@ import { BIND_SECRET_REL, bindSecretPath } from "../init/layout.js";
 import type { HubMountedService } from "../mount.js";
 import { HubPairingService } from "../pairing.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
-import { HubServer, type HubLinkContext } from "../server.js";
+import { HubServer, type HubLinkContext, type HubOwnerOutcome } from "../server.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, type HubOwnerRequest, type HubOwnerResult } from "../owner-manage-model.js";
 import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../store.js";
 import { readHubMemberTls, readHubIdentity } from "../tls.js";
@@ -182,7 +182,7 @@ export interface HubHttp {
   readonly exposureRequestsV1?: true;
   readonly roomAskerIdentityV1?: true;
   /** M-4183 S-317: owner-manage-v1 (absent on an older entry: the Hub then never offers it). */
-  owner?(request: HubOwnerRequest, link: HubLinkContext): Promise<{ result: HubOwnerResult; after?: () => void }>;
+  owner?(request: HubOwnerRequest, link: HubLinkContext): Promise<HubOwnerOutcome>;
   readonly ownerManageV1?: true;
   /** #3298 S-89: what the Hub offers its pages ("group-policy-v1" with group permissions composed). Absent on an older entry. */
   readonly features?: readonly string[];

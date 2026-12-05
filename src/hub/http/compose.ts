@@ -52,7 +52,7 @@ import { causeOf, createLogLimiter, personTag, routePattern } from "../log-lines
 import { parsePersonPrefs, readPersonPrefs, writePersonPrefs } from "../person-prefs.js";
 import { HubEnrolmentCodeLimit } from "../enrolment-code.js";
 import type { HubMemberFrame, HubServerFrame, PersonKey } from "../types.js";
-import type { HubLinkContext } from "../server.js";
+import type { HubLinkContext, HubOwnerOutcome } from "../server.js";
 import type { HubOwnerRequest, HubOwnerResult } from "../owner-manage-model.js";
 import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.js";
 import type { Eligibility } from "../directory/types.js";
@@ -166,7 +166,7 @@ export interface HubHttp {
   readonly exposureRequestsV1?: true;
   readonly roomAskerIdentityV1?: true;
   /** M-4183 S-317: a Fleet's owner-manage-v1 call, answered as its paired owner (HubOwnerManage). */
-  owner(request: HubOwnerRequest, link: HubLinkContext): Promise<{ result: HubOwnerResult; after?: () => void }>;
+  owner(request: HubOwnerRequest, link: HubLinkContext): Promise<HubOwnerOutcome>;
   readonly ownerManageV1: true;
   /** #3298 S-89: what this Hub offers its pages ("group-policy-v1" only with deps.groupHttp). Presentation only. */
   readonly features: readonly string[];
