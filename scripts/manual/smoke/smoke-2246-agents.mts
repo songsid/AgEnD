@@ -2,12 +2,15 @@
 // profile with nothing seeded and an empty board of its own, the person driven only through visible UI. The agents'
 // steps are outside the page and go through the `task` tool (boardToolAction, as both of its doors do): a lead splits
 // the person's main task into a step for a developer and a review step for a reviewer.
-// - The developer blocks on a question: Home lists it, marked as asked of the lead first; the lead answers on the card.
+// - The person opens the main task for the lead from the board (New main task); its steps are the person's hand-out
+//   too. The developer blocks on a question: the main task's tile shows the blocked step, Home's Waiting for you lists
+//   it, and the person answers there.
 // - The developer finishes; the reviewer takes the review step: the main task's tile shows who works on it now (the
-//   reviewer, not the lead who owns it) and the card's Now and Dispatched by rows.
+//   reviewer, not the lead who owns it); the card's page lists the step in progress with the reviewer, and its
+//   Dispatched by row.
 // - The reviewer finishes: the main task reaches the person with its checklist unticked — the count on its tile and on
 //   Home (S-310); Confirm asks first, Confirm anyway with a note confirms it.
-// - The wakes (first case): the lead's question and wrap-up, the developer's answer, the reviewer's ready — each a
+// - The wakes (first case): the lead's assignment and wrap-up, the developer's answer, the reviewer's ready — each a
 //   "[Task board]" notice from AgEnD in the delivery outbox; the person's confirmation tells nobody (#2801). The
 //   gathering window and the wait for an agent's own message are shortened for the smoke.
 // A phone never scrolls sideways. Every page logs no error (CSP violations included).
@@ -64,9 +67,15 @@ async function clickVisible(page: any, selector: string, timeout = 10000): Promi
 }
 async function openTasks(p: FreshPage): Promise<void> {
   await mounted(p.page);
+  // A phone's chat page has no tab bar: Fleet is in the ☰ drawer (#sbOpen); a desk has it in the sidebar.
+  const fleetLink = p.page.locator('a[href="/ui/fleet/org"]');
+  let shown = false;
+  for (let i = 0; i < await fleetLink.count(); i++) if (await fleetLink.nth(i).isVisible()) shown = true;
+  if (!shown) await clickVisible(p.page, "#sbOpen");
   await clickVisible(p.page, 'a[href="/ui/fleet/org"]');
   await p.page.waitForURL("**/ui/fleet/org", { timeout: 10000 });
-  await clickVisible(p.page, '.seg a[href="/ui/fleet"]');
+  // M-2542: the Fleet tabs sit in the header's row when they fit (a wide desk), else in the .seg row under it.
+  await clickVisible(p.page, 'nav[data-trust="panel-navigation"] a[href="/ui/fleet"]');
   await p.page.waitForURL("**/ui/fleet", { timeout: 10000 });
   await p.page.waitForSelector(".tb-home", { timeout: 10000 });
 }
@@ -88,31 +97,53 @@ for (const c of matrix()) {
   const chk: Record<string, boolean> = {};
   const project = labelOf(c, { en: "Leaderboard", zh: "排行榜" });
   const title = labelOf(c, { en: "Weekly leaderboard", zh: "每週排行榜" });
+  const answer = labelOf(c, { en: "Same rank, the person says", zh: "主人說同分同名次" });   // the person's answer, in the case's language
   try {
     await openTasks(p);
-    // The person: a project. Asked in the chat, the lead opens the main task in it and splits it: a step for the
-    // developer, then a review step for the reviewer — it hands them out (their dispatcher).
+    // The person: a project and a main task in it for the lead, who splits it: a step for the developer, then a review
+    // step for the reviewer. The steps are the person's hand-out too (a sub task takes its main task's dispatcher).
     await clickVisible(p.page, ".tb-home .list-head .btn-primary");
     await top(p.page).locator("input").first().fill(project);
     await top(p.page).locator(".btn-primary").click();
     await p.page.waitForSelector(".tb-board-page", { timeout: 10000 });
-    tool(db, LEAD, { action: "create", project, title, acceptance: labelOf(c, { en: "Resets every Monday|Top 100", zh: "每週一重置|前 100 名" }).split("|") });
+    // The person opens the main task for the lead (New main task: title, owner, definition of done); it is theirs to
+    // confirm. A main task an agent opens for itself finishes by itself unless person_confirms_main is on (M-4164).
+    await clickVisible(p.page, `.tb-board-page button.btn-primary:has-text("${labelOf(c, { en: "Main task", zh: "主任務" })}")`);
+    const create = top(p.page);
+    await create.locator(".tb-qc-title").fill(title);
+    await create.locator(".tb-qc-chips select").nth(1).selectOption(LEAD);
+    await create.locator("summary").click();
+    await create.locator("textarea").nth(2).fill(labelOf(c, { en: "Resets every Monday\nTop 100", zh: "每週一重置\n前 100 名" }));
+    await create.locator(".btn-primary").click();
+    chk.personOpensMain = await until(() => db.board.boardCards().some((x: any) => x.title === title));
     const main = db.board.boardCards().find((x: any) => x.title === title)!;
+    chk.mainIsThePersons = main.dispatcher?.kind === "person" && main.needsReview === true && main.assignee === LEAD && main.acceptance.length === 2;
+    await p.page.waitForSelector(".tp-grid", { timeout: 10000 });          // it opens on its page; back to the board
+    await p.page.goBack();
+    await p.page.waitForSelector(".tb-board-page", { timeout: 10000 });
     tool(db, LEAD, { action: "create", parent: main.code, title: labelOf(c, { en: "Build the API", zh: "做 API" }), assignee: DEV });
     tool(db, LEAD, { action: "create", parent: main.code, title: labelOf(c, { en: "Review the API", zh: "審核 API" }), assignee: REVIEWER, depends_on: ["S-1"] });
-    chk.leadDispatches = db.board.getCard("S-1").dispatcher?.name === LEAD && db.board.getCard("S-2").dispatcher?.name === LEAD;
+    chk.stepsAreThePersons = db.board.getCard("S-1").dispatcher?.kind === "person" && db.board.getCard("S-2").dispatcher?.kind === "person";
     await p.page.waitForSelector(`[data-tile="${main.code}"]`, { timeout: 10000 });     // live, no reload
 
-    // The developer starts, then blocks on a question: Home lists it as asked of the lead first.
+    // The developer starts, then blocks on a question. The step is the person's hand-out, so the question is theirs:
+    // the main task's tile shows the blocked step live, Home's Waiting for you lists it, and the person answers there.
     tool(db, DEV, { action: "move", id: "S-1", to: "claimed" });
     tool(db, DEV, { action: "move", id: "S-1", to: "blocked", reason: labelOf(c, { en: "Ties: same rank or by time?", zh: "同分：同名次還是比時間？" }) });
+    const mainTile = `[data-tile="${main.code}"]`;
+    chk.tileShowsBlockedStep = await until(async () => (await p.page.locator(`${mainTile} .tb-now-label.st-blocked`).count()) > 0
+      && (await text(p.page, `${mainTile} .tb-tile-now`)).includes("S-1"));
+    await p.page.screenshot({ path: shotPath(SMOKE, c, "1-tile-blocked-step") });
     await clickVisible(p.page, ".tb-bar-head .btn-ghost");
-    await p.page.waitForSelector(".tb-wait-asked", { timeout: 10000 });
-    chk.askedFirstShown = (await text(p.page, ".tb-wait-asked")).includes(LEAD);
-    await p.page.screenshot({ path: shotPath(SMOKE, c, "1-home-asked-first") });
-    tool(db, LEAD, { action: "move", id: "S-1", to: "claimed", reason: labelOf(c, { en: "Same rank, the person says", zh: "主人說同分同名次" }) });
-    await p.page.waitForSelector(".tb-wait-asked", { state: "detached", timeout: 10000 });
-    chk.answeredLive = db.board.getCard("S-1").status === "claimed";
+    const asked = '.tb-wait-row[data-wait="S-1"]';
+    await p.page.waitForSelector(asked, { timeout: 10000 });
+    chk.homeAsksThePerson = (await text(p.page, asked)).includes(labelOf(c, { en: "Ties: same rank or by time?", zh: "同分：同名次還是比時間？" }));
+    await p.page.screenshot({ path: shotPath(SMOKE, c, "1b-home-asks-you") });
+    await p.page.locator(`${asked} .btn-primary`).click();
+    await p.page.waitForSelector("dialog[open] textarea", { timeout: 10000 });
+    await top(p.page).locator("textarea").fill(answer);
+    await top(p.page).locator(".btn-primary").click();
+    chk.answeredLive = await until(async () => db.board.getCard("S-1").status === "claimed" && (await p.page.locator(asked).count()) === 0);
     // The developer reads the answer (its notice goes out) before it goes on: news finished meanwhile is left out.
     if (first) await until(() => notices().some((n) => n.to === DEV && /answered/.test(n.content)), 5000);
 
@@ -125,14 +156,22 @@ for (const c of matrix()) {
     await clickVisible(p.page, ".tb-project-open");
     const tile = `[data-tile="${main.code}"]`;
     chk.nowShowsReviewStep = await until(async () => (await p.page.locator(`${tile} .tb-tile-now`).count()) > 0 && (await text(p.page, `${tile} .tb-tile-now`)).includes("S-2"));
-    chk.footShowsReviewer = (await text(p.page, `${tile} .tb-tile-foot .tb-who`)) === REVIEWER;
+    // The foot: the owner's chip, then "›" and who works on its sub tasks now (the reviewer).
+    chk.footShowsReviewer = (await text(p.page, `${tile} .tb-tile-foot .tb-people .tb-who`)) === REVIEWER;
     await p.page.screenshot({ path: shotPath(SMOKE, c, "2-tile-who-works-now") });
     await p.page.locator(`${tile} .tb-tile-title`).click();
-    await p.page.waitForSelector("dialog[open] .tc-now", { timeout: 10000 });
-    chk.cardNowRow = (await text(p.page, "dialog[open] .tc-now")).includes(REVIEWER);
-    chk.cardDispatcherRow = (await p.page.locator("dialog[open] .tc-meta").textContent() ?? "").includes(labelOf(c, { en: "Dispatched by", zh: "派工" }));
+    // The card opens as its page (.tp-grid): its sub tasks list the review step in progress with the reviewer, and its
+    // properties have a Dispatched by row.
+    await p.page.waitForSelector(".tp-grid .tc-children", { timeout: 10000 });
+    const step = p.page.locator(".tc-children li").filter({ hasText: "S-2" }).first();
+    chk.cardNowRow = (await step.locator(".tb-pill.st-claimed").count()) > 0 && ((await step.locator(".tb-who").textContent()) ?? "").trim() === REVIEWER;
+    // The Dispatched by row names the person who opened the main task (taskcard.dispatcherPerson).
+    const dispatcherRow = p.page.locator(".tp-row").filter({ has: p.page.locator("dt", { hasText: labelOf(c, { en: "Dispatched by", zh: "派工" }) }) }).first();
+    const by = db.board.getCard(main.code).dispatcher?.name ?? "";
+    chk.cardDispatcherRow = !!by && ((await dispatcherRow.locator("dd").textContent()) ?? "").replace(/\s+/g, " ").trim() === labelOf(c, { en: `${by} (a person)`, zh: `${by}（人）` });
     await p.page.screenshot({ path: shotPath(SMOKE, c, "3-card-now-dispatcher") });
-    await p.page.keyboard.press("Escape");
+    await p.page.goBack();
+    await p.page.waitForSelector(tile, { timeout: 10000 });
 
     // The reviewer finishes: the main task reaches the person with its checklist unticked.
     tool(db, REVIEWER, { action: "move", id: "S-2", to: "done", result: labelOf(c, { en: "Looks good", zh: "沒問題" }) });
@@ -157,8 +196,8 @@ for (const c of matrix()) {
       await new Promise((r) => setTimeout(r, 2_000));        // longer than both shortened windows: a confirmation notice would be in
       const all = notices();
       const to = (who: string) => all.filter((n) => n.to === who).map((n) => n.content).join("\n");
-      chk.leadAskedTheQuestion = /you handed it out and it is blocked/.test(to(LEAD));
-      chk.devHeardTheAnswer = /answered your blocked question: "Same rank, the person says"/.test(to(DEV));
+      chk.leadGotThePersonsTask = /assigned to you by Demo Person/.test(to(LEAD));
+      chk.devHeardTheAnswer = to(DEV).includes(`answered your blocked question: "${answer}"`);
       chk.reviewerReady = /everything it waited for is done/.test(to(REVIEWER));
       chk.leadToldToWrapUp = /went to the person for confirmation by itself, but 2 definition-of-done items unchecked, no result/.test(to(LEAD));
       chk.confirmationTellsNobody = !/confirmed it/.test(all.map((n) => n.content).join("\n"));   // #2801
