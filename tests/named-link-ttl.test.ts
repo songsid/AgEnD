@@ -213,14 +213,25 @@ describe("PublicLinkAutoOpen: once after start, named only", () => {
 });
 
 describe("carry of #2450 (Fable's review P2-3): auto_open is started by the fleet's own start", () => {
-  it("startAll calls it once, after 'fleet ready' and before READY=1, in the same method", () => {
+  it("startAll calls it once, after 'fleet ready' and before READY=1, in the same method; an update trial leaves it to the commit", () => {
     const src = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    const calls = [...src.matchAll(/\n\s+this\.startPublicLinkAutoOpen\(\);/g)].map(m => m.index!);
-    const announce = src.indexOf("await this.sendFleetStartCompletionFallback("), ready = src.indexOf('sdNotify("READY=1");');
+    const calls = [...src.matchAll(/\n\s+(?:if \([^\n]*\) )?this\.startPublicLinkAutoOpen\(\);/g)].map(m => m.index!);
+    const ready = src.indexOf('sdNotify("READY=1");');
+    // startAll's copy: the last call before READY=1, and the last completion fallback before it (M-4168/M-3770: the
+    // update commit's announceUpdateCommitted, above startAll, has one of its own).
+    const inStart = calls.filter(i => i < ready).pop()!;
+    const announce = src.lastIndexOf("await this.sendFleetStartCompletionFallback(", inStart);
     const between = (a: number, b: number) => src.slice(a, b);
     const methodStart = /\n  (?:private |public |protected )?(?:async )?[a-zA-Z]+\([^)]*\)[^{\n]*\{\n/;
-    expect([calls.length, announce > 0 && announce < calls[0]!, calls[0]! < ready, methodStart.test(between(announce, ready))]).toEqual([1, true, true, false]);
+    expect([announce > 0 && announce < inStart, inStart < ready, methodStart.test(between(announce, ready))]).toEqual([true, true, false]);
+    // M-3770 2.5: a trial may be abandoned (the old fleet opens its own links), so startAll skips it there and the commit
+    // opens it once the agents are up — never both, never neither.
+    expect(src.slice(inStart, inStart + 80)).toContain("if (!this.updateTrial) this.startPublicLinkAutoOpen();");
+    const commit = src.slice(src.indexOf("  private startAgentsAfterTrial("), src.indexOf("  private async announceUpdateCommitted("));
+    expect(commit.indexOf("this.startPublicLinkAutoOpen();")).toBeGreaterThan(commit.indexOf("await this.announceUpdateCommitted("));
+    expect(calls.length).toBe(2);
   });
+
 });
 
 describe("the remembered owner", () => {
