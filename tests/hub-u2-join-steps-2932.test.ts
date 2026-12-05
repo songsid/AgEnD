@@ -211,12 +211,18 @@ describe("step 2: who can join", () => {
       expect(p.root.querySelector("li[data-step='2'] small.note").textContent).not.toBe(either);
       expect(p.root.querySelector("li[data-step='2'] #hubEnrolmentCodeSlot")).not.toBeNull();
       // Prism #4827: code-only (the session offers no group permissions, so no allowed-list editor link): the lead never
-      // offers the allowed list as a way; it keeps the hint, and the codes still sit in step 2.
+      // offers the allowed list as a way, and the codes still sit in step 2.
       await p.mount(h(js.HubJoinCard, { ...props, groups: false })); await settle(20);
       const only = p.root.querySelector("li[data-step='2']");
       expect(only.querySelector(".hub-join-groups-link")).toBeNull(); expect(only.querySelector("#hubEnrolmentCodeSlot")).not.toBeNull();
       expect(only.querySelector("small.note").textContent).not.toBe(either);
-      expect(only.querySelector("small.note").textContent).toBe(lang === "en" ? "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too." : "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。");
+      // Leader ruling: its own lead, step2CodeOnly, while step 1 is on.
+      expect(only.querySelector("small.note").textContent).toBe(lang === "en" ? "Create a join code below; a live code completes this step." : "在下方建立加入碼；有一組有效的加入碼，這一步就算完成。");
+      // Step 1 off on that path: the hint and the paused line, not the code-only lead.
+      await p.mount(h(js.HubJoinCard, { ...props, groups: false, view: { enabled: false, revision: 6, companyLink: null } })); await settle(20);
+      const offTwo = p.root.querySelector("li[data-step='2']");
+      expect(offTwo.querySelector("small.note").textContent).toBe(lang === "en" ? "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too." : "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。");
+      expect(offTwo.querySelector("[data-step2-paused]")).not.toBeNull();
     }
   });
   it("S-296: with no live code the empty list still says so, and no reason is shown", async () => {
