@@ -346,7 +346,10 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // order as a read: the newest one applied stands — a refusal clears nothing older than it, a later read clears it.
   const askDetail = () => {
     const req = ++detailAsked, since = detailEvent;
-    return Promise.resolve().then(() => client.room(roomId)).catch(() => null).then((d) => ({ d,
+    // Asked now, not a tick later (M-4170): the client reads one at a time, so the room's read goes ahead of the history
+    // a refresh asks next, and its answer (a failure too) need not wait for that history.
+    let asked; try { asked = Promise.resolve(client.room(roomId)); } catch { asked = Promise.resolve(null); }
+    return asked.catch(() => null).then((d) => ({ d,
       /** Applies it if it is still the newest: true when applied. */
       take: () => {
         if (!st.live || req <= detailApplied) return false;
@@ -390,10 +393,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   const readDetail = async () => { const a = await askDetail(); if (!st.live) return; takeDetail(a); };
   async function refresh() {
     const since = liveTick;
-    const [asked, page] = await Promise.all([askDetail(), client.roomMessages(roomId, { limit: 50 })]);
+    // M-4170 (Prism on #4842): the room's read is taken (through its fence) when it answers, not when the history does too —
+    // a failed read says so, with its retry, while a slow history is still out.
+    const detail = askDetail().then((a) => { if (st.live) { takeDetail(a); changed(); } return a; });
+    const [asked, page] = await Promise.all([detail, client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    takeDetail(asked);
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.pageError = null;

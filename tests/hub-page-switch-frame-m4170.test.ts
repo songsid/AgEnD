@@ -3,12 +3,14 @@
  * - A: the chats and the other pages are different panels. Before, one `.panel-body` was kept and moved under (or out from
  *   under) the page header, a re-layout on every chats ↔ page switch (Administration → Chats scored .148).
  * - B: My agents shows its sections together. Before, each section came in as its read answered, each moving the ones
- *   below. Now its parts render out of sight under one skeleton until the Hub reads they started have answered and no lazy
- *   part is still loading; a part that never answers cannot keep the page hidden past the hold's cap (1 s).
+ *   below. Now its parts render out of sight under one skeleton until its own parts are in (their reads through the page's
+ *   client, lazy modules, loading skeletons) — not the sidebar's reads; a part that never answers cannot keep the page hidden
+ *   past the hold's cap (1 s).
  * - C: a room whose first read failed draws the viewer's own messages as theirs, from the list row's own member id, so
  *   nothing moves sides when the retry answers; its rail keeps its column, empty (no loading skeleton beside the retry).
  * - D: the composer's Attach, held or off, is dimmed like the other off controls.
- * - E: a held box whose read is slow (not failed) says "Loading…" after a second.
+ * - E: a held box whose read is slow (not failed) says "Loading…" after a second; a failed read says so when it fails, while
+ *   the history may still be out.
  * - G: the members panel offers no second "Add a purpose" beside the purpose card; a set purpose still shows there.
  */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -42,7 +44,7 @@ const MINE = [{ id: "exp-mine-1", displayName: "my-notes", state: "published", g
  * A desk on the Hub (the rooms fixture, plus My agents' catalog and pairings). `hold(path)` keeps a GET of that path
  * unanswered until `release(path)`; `fail(path)` answers it 503 until `heal(path)`; `patch` edits an answer's body.
  */
-async function desk({ patch, url = "/ui/hub?room=room-rd" }: { patch?: (path: string, body: any) => void; url?: string } = {}) {
+async function desk({ patch, url = "/ui/hub?room=room-rd", onFetch }: { patch?: (path: string, body: any) => void; url?: string; onFetch?: (method: string, path: string) => void } = {}) {
   const fx = createHubRoomsFixture({ csrf: `csrf-m4170-${++signIns}` });
   const held = new Map<string, Array<() => void>>(), failing = new Set<string>();
   const hold = (path: string) => { held.set(path, []); };
@@ -51,6 +53,7 @@ async function desk({ patch, url = "/ui/hub?room=room-rd" }: { patch?: (path: st
   const json = (body: any) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
   g.fetch = async (input: string, init?: any) => {
     const method = init?.method || "GET", path = new URL(String(input), "http://127.0.0.1:19280").pathname;
+    onFetch?.(method, path);
     let res: any = method === "GET" && failing.has(path) ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "unavailable" }) }
       : method === "GET" && path === "/hub/v1/exposures" ? json({ mine: MINE, shared: [] })
       : method === "GET" && path === "/hub/v1/pairings" ? json({ pairings: [] })
@@ -116,6 +119,48 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     expect($(pg, ".hub-owner > .skeleton"), "the page's skeleton gone").toBeNull();
   });
 
+  it("B: a section that draws nothing while its read is out (Invitations) holds the page through the page's client", async () => {
+    const { pg, hold, release } = await desk();
+    await until(() => members(pg, "room-rd"));
+    hold("/hub/v1/invitations");
+    await go("/ui/hub/exposures");
+    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-shared"));
+    await settle(60);
+    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "no section draws a skeleton").toBeNull();
+    expect(partsHeld(pg), "held while Invitations' read is out").toBe(true);
+    release("/hub/v1/invitations");
+    await until(() => shown(pg));
+    expect($(pg, ".hub-owner > .hub-page-parts .hub-invitations"), "in the first frame shown").toBeTruthy();
+  });
+
+  it("B: a part still drawing a loading skeleton (one reading through the Hub's own client) holds the page until it is in", async () => {
+    let busy = true, shownAt = 0;
+    const hold = hubPanel.createPageHold(() => { shownAt = Date.now(); });
+    hold.st.parts = { querySelector: (sel: string) => (busy && /\.skeleton/.test(sel) ? {} : null) };
+    void hold.watch();
+    await wait(200);
+    expect(shownAt, "held while a skeleton is drawn").toBe(0);
+    busy = false;
+    await wait(150);
+    expect(shownAt, "shown once it is in").toBeGreaterThan(0);
+  });
+
+  it("B: only the page's own work holds it — a sidebar room-list refresh queued behind its reads does not (Prism on #4842)", async () => {
+    let started = 0, armed = false;
+    const { pg, hold } = await desk({ onFetch: (method, path) => {
+      // The page's last read (Invitations) is out: the sidebar's room list is read again behind it, and that read is held.
+      if (armed && method === "GET" && path === "/hub/v1/invitations") { armed = false; hold("/hub/v1/rooms"); started = Date.now(); void hubPanel.refreshRooms(); }
+    } });
+    await until(() => members(pg, "room-rd"));
+    armed = true;
+    await go("/ui/hub/exposures");
+    await until(() => started > 0);
+    await until(() => shown(pg), 120);
+    expect(Date.now() - started, "shown when its own sections are in, not at the cap").toBeLessThan(700);
+    expect($(pg, ".hub-owner > .hub-page-parts .hub-shared")).toBeTruthy();
+    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "nothing of the page still loading").toBeNull();
+  });
+
   it("B: a part that never answers keeps the page hidden no longer than the cap (1 s)", async () => {
     const { pg, hold } = await desk();
     await until(() => members(pg, "room-rd"));
@@ -152,6 +197,22 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     await until(() => members(pg, "room-weekly"));
     await settle(20);
     expect(mine(), "the same messages are mine after the read").toBe(before);
+  });
+
+  it("C/E: a room read that failed while the history is still out says so at once — the retry, an empty rail, no Loading… (Prism on #4842)", async () => {
+    const { pg, hold, release, fail } = await desk();
+    await until(() => members(pg, "room-rd"));
+    fail("/hub/v1/rooms/room-weekly");
+    hold("/hub/v1/rooms/room-weekly/messages");
+    await go("/ui/hub?room=room-weekly");
+    await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] .error-state button'));
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail'), "the rail keeps its column").toBeTruthy();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail .skeleton'), "no loading skeleton in it").toBeNull();
+    await wait(1100); await settle(5);
+    expect(placeholder(pg, "room-weekly"), "a failed read is not loading, history or not").toBe("");
+    release("/hub/v1/rooms/room-weekly/messages");
+    await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] .hub-dock .error-state button'));
+    expect(placeholder(pg, "room-weekly")).toBe("");
   });
 
   it("E: a held box whose read is slow says Loading… after a second; a failed read's box does not", async () => {
