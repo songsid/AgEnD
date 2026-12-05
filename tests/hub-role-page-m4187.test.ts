@@ -26,6 +26,8 @@ async function mount(lang:string,tweak?:(v:any)=>void){
  await p.mount(h(ui.HubRoles,{client}));await settle(15);fire(p.document.querySelector('[data-hub-roles-css="1"]')!,"load");await settle(15);return {p,client};
 }
 const text=(el:any)=>el.textContent.replace(/\s+/g," ").trim();
+// R3 adds a selection column first; these are the four facts after it.
+const cells=(tr:any)=>[...tr.children].filter((c:any)=>!c.classList.contains("hub-mb-check"));
 const open=async(p:AppPage,name:string)=>{fire([...p.root.querySelectorAll(".hub-rm-table thead .hub-rm-name")].find((b:any)=>text(b)===name)!.closest("button")!,"click");await settle(10);};
 const tabs=(p:AppPage)=>[...p.root.querySelectorAll('button[role="tab"]')].map(text);
 const L={
@@ -50,8 +52,8 @@ it.each(["en","zh-TW"] as const)("a role's page: a text link back, the name with
 });
 it.each(["en","zh-TW"] as const)("Members is a table: Name, Type, Applies to, Ends; an AD group by its name; a name opens that assignment (%s)",async lang=>{
  const {p,client}=await mount(lang),l=L[lang];await open(p,l.manager);
- const table=p.root.querySelector(".hub-mb-table")!;expect([...table.querySelectorAll("thead th")].map(text)).toEqual(l.head);
- const rows=[...table.querySelectorAll("tbody tr")].map((tr:any)=>[...tr.children].map(text));
+ const table=p.root.querySelector(".hub-mb-table")!;expect(cells(table.querySelector("thead tr")).map(text)).toEqual(l.head);
+ const rows=[...table.querySelectorAll("tbody tr")].map((tr:any)=>cells(tr).map(text));
  expect(rows).toHaveLength(2);
  expect(rows[0]).toEqual(["Alex Chen",l.person,l.whole,l.noEnd]);
  expect(rows[1]!.slice(0,3)).toEqual(["Support Team",l.group,"Sales, North"]);expect(rows[1]![3]).toMatch(/2027/);
@@ -59,7 +61,7 @@ it.each(["en","zh-TW"] as const)("Members is a table: Name, Type, Applies to, En
  expect(rows[1]![3]).not.toMatch(/\d:\d\d:\d\d/);expect(rows[1]![3]).toMatch(/\d:\d\d/);
  expect(text(table)).not.toContain("OU=Groups");
  // Each cell carries its column's name for the phone layout.
- expect([...table.querySelector("tbody tr")!.children].map((c:any)=>c.getAttribute("data-label"))).toEqual(l.head);
+ expect(cells(table.querySelector("tbody tr")).map((c:any)=>c.getAttribute("data-label"))).toEqual(l.head);
  expect(text(p.root.querySelector(".hub-role-members-bar .btn-primary"))).toBe(l.assign);
  fire([...table.querySelectorAll("tbody tr")][1]!.querySelector("button.hub-mb-name")!,"click");await settle(10);
  const panel=p.root.querySelector(".hub-role-panel")!;expect(panel).toBeTruthy();expect(text(panel)).toContain("Support Team");
@@ -108,10 +110,10 @@ it.each(["en","zh-TW"] as const)("same-named AD groups carry their path; unique 
   v.policy.assignments.push({id:"a4",roleId:manager,subject:{kind:"group",group:team,dn:teamDn},scope:{kind:"group",group:other,dn:"CN=Sales\\, North,OU=EMEA,DC=corp,DC=example"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});}),l=L[lang];
  await open(p,l.manager);
  const rows=[...p.root.querySelectorAll(".hub-mb-table tbody tr")];expect(rows).toHaveLength(3);
- const scopes=rows.slice(1).map((tr:any)=>text(tr.children[2]));
+ const scopes=rows.slice(1).map((tr:any)=>text(cells(tr)[2]));
  expect(scopes).toEqual(["Sales, North OU=Groups,DC=corp,DC=example","Sales, North OU=EMEA,DC=corp,DC=example"]);
  // The subject's name is unique on the page, so it stays short.
- expect(rows.slice(1).map((tr:any)=>text(tr.children[0]))).toEqual(["Support Team","Support Team"]);
+ expect(rows.slice(1).map((tr:any)=>text(cells(tr)[0]))).toEqual(["Support Team","Support Team"]);
  // Members counts holders: Alex and Support Team, though Support Team holds the role twice.
  expect(tabs(p)[0]).toBe(lang==="en"?"Members · 2":"指派對象 · 2");
  // The editor shows the full identity of the subject and the scope before Review.
@@ -124,4 +126,78 @@ it("back from a role's page focuses that role's column head",async()=>{
  const {p}=await mount("en");await open(p,"Manager");
  fire(p.root.querySelector(".hub-role-back")!,"click");await settle(10);
  const active:any=p.document.activeElement;expect(active?.classList.contains("hub-rm-role")).toBe(true);expect(active.getAttribute("data-role")).toBe(builtinRoles().find(r=>r.kind==="manager")!.id);
+});
+// M-4187 R3 (the M-3883 design §3): tick rows, then remove them from the role through the same check-then-save step.
+const R3={
+ en:{selected:(n:number)=>`${n} selected`,remove:"Remove from this role",clear:"Clear selection",all:"Select all",row:"Select Alex Chen"},
+ "zh-TW":{selected:(n:number)=>`已選取 ${n} 項`,remove:"從這個角色移除",clear:"取消選取",all:"全選",row:"選取 Alex Chen"},
+} as const;
+const boxes=(p:AppPage)=>[...p.root.querySelectorAll(".hub-mb-table tbody input[type=checkbox]")] as any[];
+const headBox=(p:AppPage)=>p.root.querySelector(".hub-mb-table thead input[type=checkbox]") as any;
+const bar=(p:AppPage)=>p.root.querySelector(".hub-role-members-bar")!;
+// Preact sets indeterminate as a property in a browser; mini-dom has no such property, so it lands as an attribute.
+const dash=(b:any)=>b.indeterminate===true||b.getAttribute("indeterminate")!=null;
+const tick=async(el:any,on=!el.checked)=>{el.checked=on;fire(el,"change");await settle(10);};
+const previewing={rolePreview:async()=>({ok:true,previewDigest:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",impact:{losingActions:[],suspendedOnSave:[],held:[]}}),roleApply:async()=>({ok:true})};
+async function mountWriting(lang:string,tweak?:(v:any)=>void){const m=await mount(lang,tweak);m.client.rolePreview.mockImplementation(previewing.rolePreview);m.client.roleApply.mockImplementation(previewing.roleApply);return m;}
+it.each(["en","zh-TW"] as const)("ticking rows: the row tints, the bar swaps Add for the count and actions, the head box shows a dash (%s)",async lang=>{
+ const {p}=await mount(lang),l=L[lang],r=R3[lang];await open(p,l.manager);
+ expect(boxes(p)).toHaveLength(2);expect(boxes(p)[0]!.getAttribute("aria-label")).toBe(r.row);expect(headBox(p).getAttribute("aria-label")).toBe(r.all);
+ // Select all for the phone sits in the bar, with its words visible (the header row is hidden there).
+ expect(text(bar(p).querySelector(".hub-mb-all"))).toBe(r.all);expect(text(bar(p).querySelector(".btn-primary"))).toBe(l.assign);
+ await tick(boxes(p)[1]);
+ const rows=[...p.root.querySelectorAll(".hub-mb-table tbody tr")];expect(rows.map((tr:any)=>tr.classList.contains("is-selected"))).toEqual([false,true]);
+ expect(bar(p).querySelector(".btn-primary")).toBeNull();expect(text(bar(p).querySelector(".hub-mb-count"))).toBe(r.selected(1));
+ expect(text(bar(p).querySelector(".btn.danger"))).toBe(r.remove);expect(text(bar(p).querySelector(".hub-mb-clear"))).toBe(r.clear);
+ expect(dash(headBox(p))).toBe(true);expect(headBox(p).checked).toBe(false);
+ await tick(boxes(p)[0]);expect(text(bar(p).querySelector(".hub-mb-count"))).toBe(r.selected(2));expect(headBox(p).checked).toBe(true);expect(dash(headBox(p))).toBe(false);
+ // The head box clears all; ticked again it takes every row.
+ await tick(headBox(p),false);expect(boxes(p).every(b=>!b.checked)).toBe(true);expect(text(bar(p).querySelector(".btn-primary"))).toBe(l.assign);
+ await tick(headBox(p),true);expect(boxes(p).every(b=>b.checked)).toBe(true);
+ fire(bar(p).querySelector(".hub-mb-clear")!,"click");await settle(10);expect(p.root.querySelectorAll(".hub-mb-table tr.is-selected")).toHaveLength(0);expect(bar(p).querySelector(".btn-primary")).toBeTruthy();
+});
+it("Remove from this role previews the policy without the ticked rows; Back keeps the selection; saving clears it",async()=>{
+ const {p,client}=await mountWriting("en");await open(p,"Manager");
+ await tick(boxes(p)[0]);await tick(boxes(p)[1]);fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
+ expect(client.rolePreview).toHaveBeenCalledTimes(1);const sent=client.rolePreview.mock.calls[0]![0];
+ // Only the two Manager rows leave; Alex keeps Administrator, and nothing else changes.
+ expect(sent.assignments.map((a:any)=>a.id)).toEqual(["a3"]);expect(sent.roles).toHaveLength(view().policy.roles.length);
+ expect(p.root.querySelector(".hub-mb-table")).toBeNull();
+ const back=[...p.root.querySelectorAll(".hub-role-actions button")].find((b:any)=>text(b)==="Back")!;fire(back,"click");await settle(10);
+ expect(boxes(p).every(b=>b.checked)).toBe(true);expect(text(bar(p).querySelector(".hub-mb-count"))).toBe("2 selected");
+ fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
+ fire([...p.root.querySelectorAll(".hub-role-actions button")].at(-1)!,"click");await settle(15);
+ expect(client.roleApply).toHaveBeenCalledTimes(1);expect(client.roleApply.mock.calls[0]![0].assignments.map((a:any)=>a.id)).toEqual(["a3"]);
+ expect(p.root.querySelectorAll(".hub-mb-table tr.is-selected")).toHaveLength(0);expect(p.root.querySelector(".hub-mb-count")).toBeNull();
+});
+it.each(["en","zh-TW"] as const)("rows nobody here can act on: your own and the first administrator's boxes are disabled, their reason under the name (%s)",async lang=>{
+ const {p}=await mount(lang,v=>{const admin=v.policy.roles.find((r:any)=>r.kind==="admin")!.id;
+  v.policy.assignments.push({id:"a5",roleId:admin,subject:{kind:"person",person:actor},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});}),l=L[lang];
+ await open(p,l.admin);
+ const rows=[...p.root.querySelectorAll(".hub-mb-table tbody tr")] as any[];expect(rows).toHaveLength(3);
+ expect(rows.map(tr=>tr.querySelector("input[type=checkbox]").disabled)).toEqual([true,false,true]);
+ expect(rows[0].querySelector("th small")).toBeTruthy();expect(rows[2].querySelector("th small")).toBeTruthy();
+ // Select all takes only what can be acted on: Alex. The head box is then fully ticked, not a dash.
+ await tick(headBox(p),true);expect(rows.map(tr=>tr.querySelector("input[type=checkbox]").checked)).toEqual([false,true,false]);
+ expect(headBox(p).checked).toBe(true);expect(dash(headBox(p))).toBe(false);expect(text(bar(p).querySelector(".hub-mb-count"))).toBe(R3[lang].selected(1));
+});
+it("no selection without roles.assign",async()=>{
+ const {p:ro}=await mount("en",v=>{v.management=v.management.filter((m:string)=>m!=="roles.assign");});await open(ro,"Manager");
+ expect(ro.root.querySelectorAll(".hub-mb-table input")).toHaveLength(0);expect(ro.root.querySelector(".hub-mb-table.is-selectable")).toBeNull();expect(ro.root.querySelector(".hub-role-members-bar")).toBeNull();
+});
+it("a selection belongs to one role's page",async()=>{
+ const {p}=await mount("en");await open(p,"Manager");await tick(boxes(p)[0]);
+ fire(p.root.querySelector(".hub-role-back")!,"click");await settle(10);await open(p,"Administrator");
+ expect(p.root.querySelectorAll(".hub-mb-table tr.is-selected")).toHaveLength(0);
+ fire(p.root.querySelector(".hub-role-back")!,"click");await settle(10);await open(p,"Manager");expect(boxes(p).some(b=>b.checked)).toBe(false);
+});
+it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, and on a phone Select all in the bar",()=>{
+ const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");
+ expect(css).toContain(".hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
+ expect(css).toContain(".hub-mb-hit input:indeterminate::after");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
+ const phone=css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody"));
+ expect(phone).toContain(".hub-mb-table thead .hub-mb-hit { visibility:hidden; }");expect(phone).toContain(".hub-mb-all { display:block;");
+ expect(css.slice(0,css.indexOf(phone))).toContain(".hub-mb-all { display:none; }");
+ // The leader (#4870): Applies to wider, Type narrower.
+ expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
 });

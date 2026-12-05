@@ -18,9 +18,11 @@ function Tabs({items,value,onChange,disabled=false,label}){
    before (Prism #4863), so this page imports only what those modules already exported there. */
 register("hubRoleMatrix",{
  en:{corner:"What each role can do",yes:"Allowed",no:"Not allowed",held:"{0} of {1} permissions",fleetLimit:"Default Fleet limit {0}",adminFixed:"Built-in Hub administration permissions, including creating rooms.",
-  members:"Members",memberName:"Name",memberType:"Type",typePerson:"Person",typeGroup:"AD group"},
+  members:"Members",memberName:"Name",memberType:"Type",typePerson:"Person",typeGroup:"AD group",
+  selected:"{0} selected",removeFromRole:"Remove from this role",clearSelection:"Clear selection",selectRow:"Select {0}"},
  "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"預設 Fleet 台數上限 {0}",adminFixed:"內建的 Hub 管理權限，包含開房間。",
-  members:"指派對象",memberName:"名稱",memberType:"類型",typePerson:"人員",typeGroup:"AD 群組"}});
+  members:"指派對象",memberName:"名稱",memberType:"類型",typePerson:"人員",typeGroup:"AD 群組",
+  selected:"已選取 {0} 項",removeFromRole:"從這個角色移除",clearSelection:"取消選取",selectRow:"選取 {0}"}});
 const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
 /** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
@@ -71,20 +73,30 @@ const sameNamed=view=>{const seen=new Map();for(const a of view.policy.assignmen
  return new Set([...seen].filter(([,dns])=>dns.size>1).map(([k])=>k));};
 /** M-4187 R2: a role's members as a table, one row per assignment (the first administrator's fixed row first). A name opens
  *  that assignment to change its scope, end or Fleet limit; your own rows are changed by another administrator. */
-function Members({view,role,busy,canAssign,onAssign,onEdit}){
+function Members({view,role,busy,canAssign,picked,onPick,onAssign,onEdit,onRemove}){
  const rows=view.policy.assignments.filter(a=>a.roleId===role.id),fixed=role.id==="builtin:admin";
  const mine=s=>s.kind==="person"&&personKey(s.person)===personKey(view.actor),you=s=>mine(s)?html` <span class="tag">${hr("you")}</span>`:null;
- const head=[hm("memberName"),hm("memberType"),hr("appliesTo"),hr("ends")],clash=sameNamed(view);
+ const head=[hm("memberName"),hm("memberType"),hr("appliesTo"),hr("ends")],clash=sameNamed(view),cols=["hub-mb-c-name","hub-mb-c-type","hub-mb-c-scope","hub-mb-c-ends"];
  const path=dn=>dn&&clash.has(groupName(dn).toLowerCase())?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null;
- return html`<section class="hub-role-members">${canAssign?html`<div class="hub-role-members-bar"><button type="button" class="btn btn-primary" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button></div>`:null}
-  <table class="hub-mb-table"><thead><tr>${head.map(h=>html`<th scope="col" key=${h}>${h}</th>`)}</tr></thead><tbody>
-   ${fixed?html`<tr class="is-fixed"><th scope="row" data-label=${head[0]}><span class="hub-mb-name">${personName(view,view.root)}${you({kind:"person",person:view.root})}</span><small class="note">${hr("firstAdminHelp")}</small></th>
+ // M-4187 R3 (the M-3883 design §3): rows you may change carry a checkbox; your own rows and the first administrator's are
+ // disabled, their reason already under the name. Ticking swaps the bar for the selection's actions; nothing else moves.
+ const pickable=canAssign?rows.filter(a=>!mine(a.subject)).map(a=>a.id):[],sel=pickable.filter(id=>picked.has(id));
+ const all=pickable.length>0&&sel.length===pickable.length,some=sel.length>0&&!all,setAll=on=>onPick(new Set(on?pickable:[]));
+ const toggle=id=>{const next=new Set(sel);if(next.has(id))next.delete(id);else next.add(id);onPick(next);};
+ // The label is the tap target (44 px on touch); the box itself is drawn small, as in the paste list.
+ const box=(label,checked,disabled,onChange,extra={},text=null)=>html`<label class="hub-mb-hit"><input type="checkbox" aria-label=${text?null:label} checked=${checked} disabled=${disabled} onChange=${onChange} ...${extra}/>${text?html`<span>${text}</span>`:null}</label>`;
+ return html`<section class="hub-role-members">${canAssign?html`<div class="hub-role-members-bar">
+   ${pickable.length?html`<span class="hub-mb-all">${box(hr("selectAll"),all,busy,e=>setAll(e.target.checked),{indeterminate:some},hr("selectAll"))}</span>`:null}
+   ${sel.length?html`<span class="hub-mb-count" role="status">${hm("selected",sel.length)}</span><button type="button" class="btn danger" disabled=${busy} onClick=${()=>onRemove(sel)}>${hm("removeFromRole")}</button><button type="button" class="hub-role-row-open hub-mb-clear" disabled=${busy} onClick=${()=>onPick(new Set())}>${hm("clearSelection")}</button>`
+    :html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button>`}</div>`:null}
+  <table class=${`hub-mb-table${canAssign?" is-selectable":""}`}><thead><tr>${canAssign?html`<th scope="col" class="hub-mb-check">${box(hr("selectAll"),all,busy||!pickable.length,e=>setAll(e.target.checked),{indeterminate:some})}</th>`:null}${head.map((h,i)=>html`<th scope="col" class=${cols[i]} key=${h}>${h}</th>`)}</tr></thead><tbody>
+   ${fixed?html`<tr class="is-fixed">${canAssign?html`<td class="hub-mb-check">${box(hm("selectRow",personName(view,view.root)),false,true,()=>{})}</td>`:null}<th scope="row" data-label=${head[0]}><span class="hub-mb-name">${personName(view,view.root)}${you({kind:"person",person:view.root})}</span><small class="note">${hr("firstAdminHelp")}</small></th>
     <td data-label=${head[1]}>${hm("typePerson")}</td><td data-label=${head[2]}>${hr("wholeHub")}</td><td data-label=${head[3]}>${hr("noEnd")}</td></tr>`:null}
-   ${rows.map(a=>html`<tr key=${a.id}><th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${a.subject.kind==="group"?path(a.subject.dn):null}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}</th>
+   ${rows.map(a=>html`<tr key=${a.id} class=${sel.includes(a.id)?"is-selected":""}>${canAssign?html`<td class="hub-mb-check">${box(hm("selectRow",memberName(view,a.subject)),sel.includes(a.id),busy||mine(a.subject),()=>toggle(a.id))}</td>`:null}<th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${a.subject.kind==="group"?path(a.subject.dn):null}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}</th>
     <td data-label=${head[1]}>${hm(a.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}><span>${appliesTo(a.scope)}${a.scope?.kind==="group"?path(a.scope.dn??a.scope.name):null}</span></td><td data-label=${head[3]}>${a.expiresAt?endText(a.expiresAt):hr("noEnd")}</td></tr>`)}
-   ${!rows.length&&!fixed?html`<tr><td colspan="4" class="hub-mb-empty">${hr("nobodyAssigned")}</td></tr>`:null}</tbody></table></section>`;
+   ${!rows.length&&!fixed?html`<tr><td colspan=${canAssign?5:4} class="hub-mb-empty">${hr("nobodyAssigned")}</td></tr>`:null}</tbody></table></section>`;
 }
-function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDelete,onEditAssignment}){
+function RolePage({view,role,busy,canEdit,canAssign,picked,onPick,onBack,onAssign,onEdit,onDelete,onEditAssignment,onRemoveMany}){
  const [tab,setTab]=useState("members"),editable=canEdit&&!["admin","carried-over"].includes(role.kind)&&!role.id.startsWith("root-self:");
  // Prism (#4870): Members counts holders (a person or group once), as the table's head does; each assignment keeps its row.
  const count=assignedSubjects(view,role.id).length,tally=permissionTally(role);
@@ -94,13 +106,13 @@ function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDel
   <div class="hub-card-head hub-role-titlebar"><div><h2 tabindex="-1">${roleName(role,view)}</h2><p class="hub-role-facts">${kindText(role)} · ${hm("fleetLimit",role.defaultMaxFleets)}</p></div>
   ${editable&&role.kind==="custom"?html`<details class="hub-role-menu"><summary>${hr("more")}</summary><button type="button" class="btn danger" disabled=${busy} onClick=${onDelete}>${hr("delete")}</button></details>`:null}</div><p class="hub-role-desc">${roleDescription(role,view)}</p>
   <${Tabs} label=${roleName(role,view)} items=${[{key:"members",label:hm("members")+" · "+count},{key:"permissions",label:hr("permissions")+" · "+hr("permissionCount",tally.held,tally.total)}]} value=${tab} disabled=${busy} onChange=${setTab}/>
-  ${tab==="members"?html`<${Members} key=${role.id} view=${view} role=${role} busy=${busy} canAssign=${canAssign} onAssign=${onAssign} onEdit=${onEditAssignment}/>`:html`<section class="hub-role-permissions-tab">${editable?html`<div class="hub-role-members-bar"><button type="button" class="btn" disabled=${busy} onClick=${onEdit}>${hr("editPermissions")}</button></div>`:null}
+  ${tab==="members"?html`<${Members} key=${role.id} view=${view} role=${role} busy=${busy} canAssign=${canAssign} picked=${picked} onPick=${onPick} onAssign=${onAssign} onEdit=${onEditAssignment} onRemove=${onRemoveMany}/>`:html`<section class="hub-role-permissions-tab">${editable?html`<div class="hub-role-members-bar"><button type="button" class="btn" disabled=${busy} onClick=${onEdit}>${hr("editPermissions")}</button></div>`:null}
    ${role.kind==="admin"?html`<p class="s-info">${hm("adminFixed")}</p>`:null}${role.kind==="carried-over"?html`<p class="note">${hr("inherited")}</p>`:null}<${PermissionSections} permissions=${grantedPermissions(role)} readOnly=${true} administrator=${true} marks=${{yes:hm("yes"),no:hm("no")}}/></section>`}</section>`;
 }
 // S-299 (Prism): a saved role change (root defaults too) tells Permissions' "Who can do what" to read again.
 const permissionsChanged=()=>{try{globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed"));}catch{/* no window */}};
 export function HubRoles({client}){
- const [back,setBack]=useState(null),[styled,setStyled]=useState(null),[styleRetry,setStyleRetry]=useState(0),[view,setView]=useState(null),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[reload,setReload]=useState(0),[tab,setTab]=useState("roles"),[page,setPage]=useState(null),[wizard,setWizard]=useState(null),[assign,setAssign]=useState(null),[settings,setSettings]=useState(false),[checked,setChecked]=useState(null);
+ const [picked,setPicked]=useState(()=>new Set()),[back,setBack]=useState(null),[styled,setStyled]=useState(null),[styleRetry,setStyleRetry]=useState(0),[view,setView]=useState(null),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[reload,setReload]=useState(0),[tab,setTab]=useState("roles"),[page,setPage]=useState(null),[wizard,setWizard]=useState(null),[assign,setAssign]=useState(null),[settings,setSettings]=useState(false),[checked,setChecked]=useState(null);
  const epoch=useRef(0),writing=useRef(false);
  useEffect(()=>{let live=true;linkRoleCss().then(out=>{if(live)setStyled(out);});return()=>{live=false;};},[styleRetry]);
  useEffect(()=>{let live=true;const mine=++epoch.current;setView(null);setChecked(null);setWizard(null);setAssign(null);setSettings(false);
@@ -114,13 +126,17 @@ export function HubRoles({client}){
  const apply=async()=>{
   if(!checked||writing.current)return;writing.current=true;setBusy(true);setFailure(null);const selected=checked,mine=++epoch.current;let out;try{out=selected.rootSelf?await client.roleRootApply(selected.previewDigest):await client.roleApply(selected.policy,selected.previewDigest);}catch{out={ok:false};}
   if(mine!==epoch.current)return;writing.current=false;setBusy(false);setChecked(null);
-  if(out.ok){permissionsChanged();if(wizard)setPage({kind:"role",id:wizard.id});setWizard(null);setAssign(null);setSettings(false);setSaved(true);setReload(n=>n+1);}else setFailure(roleError(out,true));
+  if(out.ok){permissionsChanged();setPicked(new Set());if(wizard)setPage({kind:"role",id:wizard.id});setWizard(null);setAssign(null);setSettings(false);setSaved(true);setReload(n=>n+1);}else setFailure(roleError(out,true));
  };
  const remember=row=>setView(previous=>({...previous,personLabels:[...(previous.personLabels||[]).filter(p=>p.id!==personKey(row.key)),{id:personKey(row.key),name:row.name}]}));
  const close=()=>{if(busy)return;setChecked(null);setFailure(null);setWizard(null);setAssign(null);setSettings(false);};
  const openAssign=(roleId,assignment=null)=>{setChecked(null);setFailure(null);setAssign({roleId,assignment});};
  const refresh=()=>{setWizard(null);setAssign(null);setSettings(false);setChecked(null);setPage(null);setReload(n=>n+1);};
  const remove=a=>{const next=copy(view.policy);next.assignments=next.assignments.filter(row=>row.id!==a.id);void preview(next);};
+ // M-4187 R3: the ticked assignments leave this role through the same checked preview, then save, as every role change.
+ const removeMany=ids=>{const out=new Set(ids),next=copy(view.policy);next.assignments=next.assignments.filter(row=>!out.has(row.id));void preview(next);};
+ // A selection belongs to one role's page: opening another role (or leaving) starts empty.
+ useEffect(()=>{setPicked(new Set());},[page?.kind,page?.id]);
  const root=view&&personKey(view.root)===personKey(view.actor),canEdit=!!view?.management.includes("hub.admin"),canAssign=!!view?.management.includes("roles.assign"),selectedRole=view?.policy?.roles.find(r=>r.id===page?.id);
  if(styled!==true)return html`<section class="card"><p role="status">${hr(styled===false?"styleFailed":"styleLoading")}</p>${styled===false?html`<button type="button" class="btn" onClick=${()=>{setStyled(null);setStyleRetry(n=>n+1);}}>${hr("retry")}</button>`:null}</section>`;
  return html`<div class="hub-roles"><p class="s-page-lead hub-page-lead">${hr("lead")}</p>
@@ -132,7 +148,7 @@ export function HubRoles({client}){
     wizard?html`<${RoleWizard} key=${wizard.id} view=${view} role=${wizard} checked=${checked?.origin==="wizard"?checked:null} busy=${busy} onCheck=${policy=>preview(policy,"wizard")} onApply=${apply} onBack=${()=>setChecked(null)} onCancel=${close}/>`:
     tab==="audit"?html`<${RoleAudit} key=${reload} client=${client}/>`:
     page?.kind==="person"?html`<${PersonRoles} view=${view} subject=${page.subject} busy=${busy} onBack=${()=>setPage(null)} onEdit=${a=>openAssign(a.roleId,a)} onRemove=${remove}/>`:
-    selectedRole?html`<${RolePage} key=${selectedRole.id} view=${view} role=${selectedRole} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onBack=${()=>{setBack(selectedRole.id);setPage(null);}} onEditAssignment=${a=>openAssign(a.roleId,a)} onAssign=${()=>openAssign(selectedRole.id)} onEdit=${()=>{setChecked(null);setWizard(selectedRole);}} onDelete=${()=>{const next=copy(view.policy);next.roles=next.roles.filter(r=>r.id!==selectedRole.id);next.assignments=next.assignments.filter(a=>a.roleId!==selectedRole.id);preview(next);}}/>`:
+    selectedRole?html`<${RolePage} key=${selectedRole.id} view=${view} role=${selectedRole} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onBack=${()=>{setBack(selectedRole.id);setPage(null);}} picked=${picked} onPick=${setPicked} onRemoveMany=${removeMany} onEditAssignment=${a=>openAssign(a.roleId,a)} onAssign=${()=>openAssign(selectedRole.id)} onEdit=${()=>{setChecked(null);setWizard(selectedRole);}} onDelete=${()=>{const next=copy(view.policy);next.roles=next.roles.filter(r=>r.id!==selectedRole.id);next.assignments=next.assignments.filter(a=>a.roleId!==selectedRole.id);preview(next);}}/>`:
     tab==="people"?html`<${People} view=${view} busy=${busy} onOpen=${subject=>setPage({kind:"person",subject})} onAssign=${canAssign?()=>openAssign(null):null}/>`:
     view.policy?html`<${RoleMatrix} view=${view} busy=${busy} canEdit=${canEdit} focusRole=${back} onFocused=${()=>setBack(null)} onOpen=${id=>setPage({kind:"role",id})} onCreate=${()=>{setFailure(null);setWizard({id:"custom:"+crypto.randomUUID(),kind:"custom",name:"",description:"",permissions:[],defaultMaxFleets:0});}}/>`:html`<p class="note">${hr("noPolicy")}</p>`}
    ${root&&!view.rootSelfUsed&&!wizard&&!checked&&tab==="roles"&&!page?html`<aside class="s-info hub-role-root-notice"><p>${hr("rootHelp")}</p><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>preview(null,"page",true)}>${hr("rootDefaults")}</button></aside>`:null}
