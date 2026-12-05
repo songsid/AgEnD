@@ -110,11 +110,14 @@ describe("one Hub connection card", () => {
     const card = f.p.root.querySelector("#hub-connection");
     expect(card.getAttribute("data-state")).toBe("connecting"); expect(f.p.root.querySelector(".dot.ok")).toBeNull();
     expect(card.textContent).toContain("Hub restarting");
-    expect(card.textContent).toContain("The Hub is restarting to update to v2.4.1-beta.3. This Fleet reconnects by itself, usually within a few minutes.");
+    expect(card.textContent).toContain("The Hub is restarting to update to v2.4.1-beta.3. This Fleet reconnects by itself, usually within a minute or two.");
     expect(card.textContent).not.toContain("Waiting for the Hub link");
     // The restart hint comes first, directly under the tag; a planned restart offers no "reconnect" help or button.
     const kids = [...card.childNodes].filter((n: any) => n.nodeType === 1) as any[];
     expect(kids[0].localName).toBe("header"); expect(kids[1].getAttribute("class")).toContain("hub-restart-hint");
+    // Lumen (M-3887): the Hub is down, so Open Hub is not the primary action while it restarts.
+    const open = [...card.querySelectorAll("a.btn")].find((x: any) => x.textContent === "Open Hub") as any;
+    expect(open).toBeTruthy(); expect(open.getAttribute("class")).toBe("btn");
     await until(() => card.querySelector(".hub-connection-settings"));
     expect(card.querySelector(".hub-reconnect-help")).toBeNull();
     expect(card.textContent).not.toContain("A temporary outage reconnects automatically");
@@ -123,7 +126,7 @@ describe("one Hub connection card", () => {
     const f = await fixture({ enabled: true, language: "zh-TW", pairing: { ...paired("offline"), hubRestart: restart() } }); await until(() => f.p.root.querySelector(".hub-exposures"));
     const text = f.p.root.querySelector("#hub-connection").textContent;
     expect(text).toContain("Hub 重新啟動中");
-    expect(text).toContain("Hub 正在更新到 v2.4.1-beta.3，重新啟動中。這個 Fleet 會自動重新連接，通常幾分鐘內完成。");
+    expect(text).toContain("Hub 正在更新到 v2.4.1-beta.3，重新啟動中。這個 Fleet 會自動重新連接，通常一兩分鐘內完成。");
   });
   it.each([["past its time", { expectedBy: -1 }], ["a markup version", { version: "<b>x</b>" }], ["a non-string version", { version: 7 }]] as const)("M-3887 S3: a notice %s is the plain offline text", async (_, over) => {
     const r = restart(), hubRestart = { ...r, ...over, ...("expectedBy" in over ? { expectedBy: Date.now() - 1 } : {}) };

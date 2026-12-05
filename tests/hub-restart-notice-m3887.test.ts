@@ -63,6 +63,18 @@ describe("hub-restart-notice-v1 on the wire", () => {
     expect(c.state.link).toBe(link);
     expect(link.current()).toBe(true);
   });
+  it("Fable #4865 note: a member whose send never settles does not hold the announce past its bound (default 1 s)", async () => {
+    const caps = [...HUB_OPTIONAL_CAPABILITIES, HUB_RESTART_NOTICE_CAPABILITY];
+    const r = await hubRig({ serverCapabilities: caps }); rigs.push(r);
+    await r.pair();
+    const c = r.client(async () => {}, undefined, caps); await c.value.start();
+    expect(c.state.link!.features.has(HUB_RESTART_NOTICE_CAPABILITY)).toBe(true);
+    vi.spyOn(HubSocket.prototype, "send").mockImplementation(() => new Promise<never>(() => {}));   // the link's send never answers
+    const started = performance.now();
+    expect(await r.server.announceRestart(NOTICE)).toBe(0);
+    const took = performance.now() - started;
+    expect(took).toBeGreaterThanOrEqual(900); expect(took).toBeLessThan(2_000);
+  });
   it("a Hub that doesn't offer it sends nothing even to a member that does", async () => {
     const r = await hubRig({ serverCapabilities: HUB_OPTIONAL_CAPABILITIES }); rigs.push(r);
     await r.pair();
