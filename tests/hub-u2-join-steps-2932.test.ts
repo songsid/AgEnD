@@ -163,6 +163,8 @@ describe("step 2: who can join", () => {
     expect(p.root.querySelector("[data-step1-saved]").getAttribute("data-step1-saved")).toBe("off");
     // Prism #4826: the live code connects no one while step 1 is off, so step 2 neither claims it nor counts it as done.
     expect(p.root.querySelector("[data-step2-by-code]")).toBeNull(); expect(p.root.querySelector("li[data-step='2'] .tag.ok")).toBeNull();
+    // Leader: while paused, step 2 shows only its hint and the paused line (no "a live join code also completes this step").
+    expect(p.root.querySelector("li[data-step='2']").textContent).not.toContain(lang === "en" ? "A live join code also completes this step." : "有一組有效的加入碼，這一步就算完成。");
     const paused = lang === "en" ? "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work." : "步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。";
     expect(p.root.querySelector("[data-step2-paused]").textContent).toBe(paused);
     expect(p.root.querySelector("#hubJoinStep3Off").textContent).toBe(paused);
