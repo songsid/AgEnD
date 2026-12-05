@@ -52,7 +52,7 @@ describe("where the shared chat modules are served (#3226 PR A)", () => {
       "hub-room-favorites.js",   // M-3092 S-145
       "hub-room-pins.js",        // M-3340
       "hub-room-office.js",      // M-3533 R1
-      "hub-room-working.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js",   // S-148
+      "hub-room-working.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js",   // S-148
       "hub-room-search.js",   // M-3127 C: Ctrl K's search dialog
       "hub-fleet-versions.js",   // M-3137: Fleet versions
       "hub-admin-overview.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",   // M3256 source badges

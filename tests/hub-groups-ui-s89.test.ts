@@ -224,11 +224,11 @@ describe("Administration → Group permissions", () => {
     expect(f.calls.filter(c => c[0] === "resolveGroup")).toEqual([["resolveGroup", DN2]]);
     const row = pg.root.querySelector(`[data-group="${ID2}"]`);
     expect(text(row)).toContain(DN2);
-    // A new group starts with chat only and one fleet (#3298 decision 2).
-    expect([...row.querySelectorAll("input[type=checkbox]")].map((b: any) => b.checked)).toEqual([true, false, false, false]);
+    // S-299 (leader Q1): a new entry starts with chat and connect, one Fleet (was chat only, #3298 decision 2).
+    expect([...row.querySelectorAll("input[type=checkbox]")].map((b: any) => b.checked)).toEqual([true, false, true, false]);
     await until(() => pg.root.querySelector(".hub-groups-preview .btn-primary"), 400);
     const sent = f.calls.filter(c => c[0] === "previewGroupPolicy").at(-1)![1];
-    expect(sent.groups.map((x: any) => [x.group.objectId, x.dn, x.allow, x.maxFleets])).toEqual([[ID1, DN1, ["ask_agents"], 0], [ID2, DN2, ["ask_agents"], 1]]);
+    expect(sent.groups.map((x: any) => [x.group.objectId, x.dn, x.allow, x.maxFleets])).toEqual([[ID1, DN1, ["ask_agents"], 0], [ID2, DN2, ["ask_agents", "pair_fleet"], 1]]);
     expect(sent.revision).toBe(4);
     expect(text(pg.root.querySelector(".hub-groups-preview"))).toContain("No one loses anything they can do now.");
     fire(pg.root.querySelector(".hub-groups-preview .btn-primary"), "click"); await settle(20);

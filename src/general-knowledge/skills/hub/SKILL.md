@@ -232,10 +232,10 @@ connected, the same card is also on the administrator's welcome page. Three step
 what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account** — turn on **Allow organization-account Fleet connections**.
-2. **Who can connect a Fleet** — choose an **AD group**, **Team**, or **Person** in the shared picker and add them. Search group/person names; choose an existing team. For
-   each row set **Each person up to** *N* **Fleets**, and whether its members may also **Chat with agents** and
-   **Share agents**. The card shows what the change does before **Save**. A group the search does not find goes under
-   **Add by distinguished name**. A live join code also completes this step.
+2. **Who can connect a Fleet** — the allowed list and roles decide it. The step counts the allowed-list entries that let
+   people connect a Fleet ("1 of 3 allowed-list entries lets people connect a Fleet.", 「允許清單有 3 個項目，其中 1 個可以連接
+   Fleet。」) and shows **Edit the allowed list**, which opens Permissions → **Allowed list** (the one
+   editor, see [Group permissions](#group-permissions)). A live join code also completes this step.
    - Group search needs Active Directory over LDAPS. If the directory cannot list groups the card says so: check it
      with **Edit AD connection** on the Administration page, or use individual invitations or a join code.
 3. **Tell members how to connect** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
@@ -244,8 +244,7 @@ what the Hub has saved.
 
 Under the card: **Individual invitations** (see [Administration](#administration)) and **Link with key fingerprint
 (Advanced)**, a long link that also carries the Hub's identity, for a member who must check the fingerprint by
-hand. Step 2's **Edit the allowed list** opens the full group editor, described under
-[Group permissions](#group-permissions).
+hand. Step 2's **Edit the allowed list** opens the allowed list, described under [Group permissions](#group-permissions).
 
 ## Join codes
 
@@ -652,17 +651,19 @@ Administrators may also select named organization members and AD groups; they re
 
 ## Group permissions
 
-Optional, for the Hub administrator; needs Active Directory over LDAPS (port 636). Step 2 of **Let members connect Fleets**
-covers the everyday case. The full editor (turn off, **Paused**, **People excluded**) is a separate page: on
-**Administration**, step 2 of **Let members connect Fleets** has **Edit the allowed list** (編輯允許清單), which opens it;
+Optional, for the Hub administrator; needs Active Directory over LDAPS (port 636). The allowed list has one editor,
+**Administration → Permissions → Allowed list** (管理 → 權限 → 允許清單); step 2 of **Let members connect Fleets** has
+**Edit the allowed list** (編輯允許清單), which opens it;
 from the dashboard of the Fleet that hosts the Hub, **Settings → Hub**, card **Group permissions** → **Open on the Hub**;
 or, signed in as the administrator, the address `https://<hub address>/ui/hub/admin?view=groups`. Until group permissions
-are turned on, the Hub behaves as before: everyone who signs in can chat, and connecting needs the administrator's
-approval or a join code.
+are turned on there are no limits: everyone who can sign in can chat with agents whose owners allowed them and share
+agents from their own Fleet; connecting a Fleet still needs a join code, an invitation or a Hub administrator's approval.
+Adding the first entry turns the list on when you save ("Turns on when you save.").
 
 - For each selected AD group, **Include nested groups** (包含子群組) is off by default. Changing it previews who gains or loses access. If the directory cannot complete the preview, use **Check again** before saving.
 - The allowed list accepts **AD group · Team · Person** (AD 群組 · 團隊 · 人員), using the same picker as agent grants.
-  Each row allows **Chat with agents**, **Share agents**, and **Connect a Fleet** with **Fleets** (0–8).
+  Each row allows **Chat with agents**, **Share agents**, and **Connect a Fleet** with **Fleets** (0–8). A new row starts
+  with chat and connect, one Fleet; change either before **Save**. AD group members are managed in the organization's directory.
   A person gets the union of applicable rows and the highest Fleet limit, not their sum. **People excluded** win over all rows.
   Sign-in remains governed by AD eligibility; an allowed team never grants sign-in or replaces the owner's ask grant.
 - Team rows show the current member count and leads: their leads decide who belongs. The preview includes the distinct
@@ -678,7 +679,11 @@ approval or a join code.
 
 ## Roles and permissions
 
-On a Hub that offers roles, open **Administration → Permissions** (管理 → 權限) and use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
+On a Hub that offers roles, open **Administration → Permissions** (管理 → 權限). Hub administrators see **Who can do what**
+(誰可以做什麼) first: a read-only table of each ability (chat, share, connect a Fleet, create rooms, AI apps, personal agents)
+and every source that grants it (roles, allowed list entries, people excluded, live join codes, room creators, Hub
+administrators), each a link to where it is edited; any one source is enough. Under it, the **Roles and assignments** and **Allowed list**
+sub-tabs (角色與指派 / 允許清單). In **Roles and assignments**, use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
 
 - **Roles** lists built-in Administrator, Manager and Member (Fleet defaults 8, 2 and 1), role purposes and assigned counts. Open a role for its **People / Permissions** pages. Manager/Member names and purposes can be customized; the Administrator definition is fixed.
 - **Create new role** has three steps: **Role info → Permissions → Review**. You can start from Member, Manager or an existing custom role. Nine permissions can be chosen. `hub.admin` is read-only on Administrator; the two approval permissions are not available. Team roster/usage choices are saved but take effect only when team views open.
@@ -796,7 +801,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Tabs**: Administration opens on **Overview** (總覽) where the Hub serves it. The six tabs are **Overview**,
   **People and Fleets** (成員與 Fleet: who can sign in, Let members connect Fleets with join codes and invitations, checking a
   person, People search, the recommended version, Connected Fleets and manual pairing), **Teams** (團隊), **Permissions**
-  (權限: roles where they are on, otherwise the allowed list), **Features** (功能: Rooms, Room assistant, Personal agents,
+  (權限: Who can do what, then Roles and assignments and Allowed list), **Features** (功能: Rooms, Room assistant, Personal agents,
   AI apps) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
   to show isn't shown. Older addresses (`?view=manage`, `groups`, `roles`, `allowed-list`, `email`) open the tab that now
   holds that card. The page title is **Administration** (管理) on every tab. Overview has **Today** / **7 days**, refreshes every minute, and its line under the
