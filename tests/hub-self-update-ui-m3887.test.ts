@@ -95,7 +95,7 @@ it("Update now asks first; No sends nothing, Yes sends now + confirm with a fres
   expect(q).toHaveLength(1);
   expect(q[0].title).toBe("Update the Hub to v2.4.3?");
   expect(q[0].confirmLabel).toBe("Update the Hub");
-  expect(q[0].message.endsWith("Agents' work on their own Fleets is not affected.")).toBe(true);
+  expect(q[0].message.endsWith("Agents' work on other Fleets is not affected.")).toBe(true);
   C.answerConfirm(q[0].id, false); await settle(6);
   expect(c.answerHubUpdate).not.toHaveBeenCalled();
   await press(p, "Update now");
@@ -189,7 +189,7 @@ it.each([["en", "The Hub restarts once the agents on its computer are idle."], [
   const q = C.confirmStore.get().queue;
   expect(q[0].message.startsWith(idle)).toBe(true);
   expect(q[0].confirmLabel).toBe(language === "en" ? "Update when idle" : "閒置時更新");
-  expect(q[0].message.endsWith(language === "en" ? "Agents' work on their own Fleets is not affected." : "各 Fleet 上 Agent 的工作不受影響。")).toBe(true);
+  expect(q[0].message.endsWith(language === "en" ? "Agents' work on other Fleets is not affected." : "其他 Fleet 上 Agent 的工作不受影響。")).toBe(true);
   C.answerConfirm(q[0].id, true); await settle(10);
   expect(c.answerHubUpdate.mock.calls[0][0]).toMatchObject({ action: "when-idle" });
 });
