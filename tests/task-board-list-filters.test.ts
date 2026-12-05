@@ -247,7 +247,7 @@ describe("the list", () => {
     expect(q(".tb-columns")).toBeNull();
     expect(groups()).toEqual([["To do 1", ["M-2"]], ["In progress 1", ["M-1"]], ["To confirm 1", ["M-3"]], ["Done 1", ["M-4"]]]);
     const m3 = q('[data-row="M-3"]');
-    expect(text(m3.querySelector(".tb-row-tags"))).toBe("Waiting for you To fill in");   // in review without a result
+    expect(text(m3.querySelector(".tb-row-tags"))).toBe("Waiting for you");   // in review without a result: no tag (S-310: a missing result is the agent's gap)
     expect(text(m3.querySelector(".tb-row-prio")), "every row says its priority, not only the urgent and high ones").toBe("Urgent");
     expect(text(q('[data-row="M-2"] .tb-row-prio'))).toBe("Low");
     expect(text(m3.querySelector(".tb-row-who"))).toBe("Unassigned");

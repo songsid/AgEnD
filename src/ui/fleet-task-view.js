@@ -13,7 +13,7 @@ import { RunMark, runOf } from "./fleet-task-run.js";
 import "./fleet-task-files.js";
 import { OwnerChip } from "./fleet-task-owner.js";
 import { UnreadMark, markFor } from "./fleet-task-unread.js";
-import { COLUMNS, ProgressBar, UNASSIGNED, Who, readStored, recentlyDone, relTime, reviewLabel, waitsForYou, waitsList, waitsOn, wrapUpText, writeStored } from "./fleet-task-common.js";
+import { COLUMNS, ProgressBar, UNASSIGNED, Who, readStored, recentlyDone, relTime, reviewLabel, waitsForYou, waitsList, waitsOn, checklistText, writeStored } from "./fleet-task-common.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
@@ -475,7 +475,7 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
   const progress = card.progress;
   const hasSubs = card.kind === "main" && !!progress && progress.total > 0;
   const accepted = card.acceptance.filter((a) => a.done).length;
-  const gap = card.status === "review" ? wrapUpText(card) : "";
+  const gap = card.status === "review" ? checklistText(card) : "";
   const replied = card.lastComment && card.lastComment.authorKind !== "person";
   // Its assignee (or, for a main task, a sub task's) is working on it now.
   const run = runOf(card, runs, subs);
@@ -492,7 +492,7 @@ function Row({ card, subs, main, flash, now, runs, unread = null, subsAsRows, wh
       </span>
       <span class="tb-row-tags">
         ${card.status === "review" ? html`<span class=${`tb-tag st-review${waitsForYou(card) ? " you" : ""}`}>${reviewLabel(card)}</span>` : null}
-        ${gap ? html`<span class="tb-tag wrapup" title=${t("tasks.wrapLine", gap)}>${t("tasks.wrapTag")}</span>` : null}
+        ${gap ? html`<span class="tb-tag wrapup">${gap}</span>` : null}
         ${card.size ? html`<span class="tb-size" title=${t("tasks.size")}>${t(`tasks.size${card.size}`)}</span>` : null}
       </span>
       ${!hasSubs ? null : subsAsRows ? html`<span class="tb-row-progress">${bar}</span>`

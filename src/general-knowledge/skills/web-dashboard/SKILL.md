@@ -481,8 +481,8 @@ The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet ta
   (tile, list row; a main task for a sub task of its own), and the card's page has an **Agent activity** block — who,
   their state, **Open conversation** (their chat) and, for an admin with the agent's `tool_progress` on, the live steps
   since the card was put in progress. That is an inference (card in progress + assignee working): with several cards in
-  progress each says **Busy · N cards** instead. The timeline tags an agent's own entries **Agent**. A card waiting for review that is not wrapped up says
-  **To fill in** and Confirm asks first. A card's **Dispatched by** row: who handed it out (a blocked question goes
+  progress each says **Busy · N cards** instead. The timeline tags an agent's own entries **Agent**. A card waiting for review with unticked checklist items
+  shows the count (**1 of 3 checklist items ticked** / 「清單已勾 1/3 項」) and Confirm asks first. A card's **Dispatched by** row: who handed it out (a blocked question goes
   to them first). An agent with the task board off (Dashboard access) is greyed out as an assignee: the board hands
   it no cards. **Insights** (beside the project's numbers): its cards counted per assignee / status / priority / size,
   each row a bar split by status, priority or size, every card or main tasks only — what the board shows
