@@ -253,6 +253,8 @@ describe("S-307: ended codes in step 2", () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(new URL("../src/ui/shared/hub-owner.css", import.meta.url), "utf8");
     expect(css).toContain(".hub-code-rows > section + section { margin-top: var(--s-2); }");
+    // The rows' paragraphs have no margin, so the list itself clears Create join code above it (capture review).
+    expect(css).toContain(".hub-code-rows { margin-top: var(--s-3); }");
     expect(css).toMatch(/\.hub-codes-ended \{ margin-top: var\(--s-3\); \}/);
   });
 });
