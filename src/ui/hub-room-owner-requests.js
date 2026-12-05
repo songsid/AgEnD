@@ -105,7 +105,7 @@ const validOwnerRequest = row => row && row.kind === "owner-request" && typeof r
 const choiceReason = row => hrq(({ "not-shared": "notShared", paused: "paused", "already-in-room": "inRoom" })[row.reason] || "unavailable");
 function myAgentsHint(text) {
   const label = hrq("myAgents"), at = text.indexOf(label);
-  return at < 0 ? text : html`${text.slice(0, at)}<a href="/ui/hub/exposures">${label}</a>${text.slice(at + label.length)}`;
+  return at < 0 ? text : html`${text.slice(0, at)}<a class="hub-welcome-settings-path" href="/ui/hub/exposures">${label}</a>${text.slice(at + label.length)}`;
 }
 
 /** Feature-gated separately from legacy invitations, so cached readers keep their original API shape. */
@@ -194,8 +194,8 @@ function OwnerRequestCard({ client, scope, item, busy, onAnswer }) {
     <p class="hub-owner-request-title">${hrq("requestLead", request.by?.name || "", request.room.name)}</p>
     ${request.note ? html`<blockquote>${hrq("quotedNote", request.note)}</blockquote>` : null}
     <p class="note">${hrq(request.room.people === 1 ? "requestBodyOne" : "requestBody", Number(request.room.people) || 0)}</p>
-    ${view && !available.length ? html`<p class="note">${myAgentsHint(hrq("noAgents"))}</p>` : null}
-    ${view?.choices.length ? html`<fieldset class="hub-owner-agent-choices" disabled=${busy}><legend>${hrq(available.length > 1 && !chosen ? "chooseAgent" : "which")}</legend>
+    ${view && !view.choices.length ? html`<p class="note">${myAgentsHint(hrq("noAgents"))}</p>` : null}
+    ${view?.choices.length ? html`<fieldset class="hub-owner-agent-choices" disabled=${busy}><legend class="note">${hrq(available.length > 1 && !chosen ? "chooseAgent" : "which")}</legend>
       ${view.choices.map(row => html`<label class="check" key=${row.key}>
         <input type="radio" name=${"owner-request-" + item.id} value=${row.key} disabled=${!row.canAdd} checked=${selected === row.key} onChange=${() => setSelected(row.key)} />
         <span><strong>${row.name}</strong>${row.kind === "classic-room" ? html` <small class="tag">${hrq("classic")}</small>` : null}
