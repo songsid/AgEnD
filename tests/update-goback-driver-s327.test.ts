@@ -29,6 +29,19 @@ vi.mock("../src/install-ownership.js", async orig => {
   const real = await orig<typeof import("../src/install-ownership.js")>();
   return { ...real, identityOf: (a: { id: string }) => (a.id === COMMITTED ? { ownership: provenInstall({ home: join(root, "home"), prefix: prefixOf(), service: committedService }).ownership.value } : real.identityOf(a as never)) };
 });
+/** Prism #4876 r5: while set, each read of the marker file returns the next of these contents (a file changing between reads). */
+let markerReads: string[] | null = null, markerReadCount = 0;
+const GONE = "\0gone";                                                               // a read that finds the path empty
+vi.mock("node:fs", async orig => {
+  const real = await orig<typeof import("node:fs")>();
+  const readFileSync = ((p: unknown, ...rest: unknown[]) => {
+    if (markerReads && typeof p === "string" && p.endsWith("update-in-progress.json")) { markerReadCount++; const next = markerReads.shift();
+      if (next === GONE) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      if (next !== undefined) return next; }
+    return (real.readFileSync as (...a: unknown[]) => unknown)(p, ...rest);
+  }) as typeof real.readFileSync;
+  return { ...real, readFileSync, default: { ...real, readFileSync } };
+});
 /** Prism #4876 r2: runs once, right after claimGoBackProgress's busy check — a fleet publishing its receipt at that moment. */
 let afterBusyCheck: (() => void) | null = null;
 vi.mock("../src/update-marker.js", async orig => {
@@ -44,6 +57,7 @@ vi.mock("../src/update-host.js", async orig => {
   return { ...real, liveHand: (i: { home: string; prefix: string; service: unknown }) => () => liveOverride?.(i) ?? provenInstall(i) };
 });
 
+import { updateMarkerState } from "../src/update-marker.js";
 import { claimGoBackProgress, goBackWords, runGoBackUpdate, type Phase2Env } from "../src/update-phase2.js";
 import type { GoBackGuard } from "../src/update-goback.js";
 import type { HostEnv } from "../src/update-host.js";
@@ -279,6 +293,34 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
       expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress record can't be read");
       expect(recordOf(h)).toBe(record);
     }
+  });
+
+  it("r5: the existing marker is classified from ONE read — active then truncated is busy, never free", () => {
+    const h = scratchHome();
+    writeFileSync(path(h), webReceipt("complete", Date.now() - 1000));                // there, so the create meets EEXIST
+    const active = webReceipt("preparing", Date.now(), FLEET), truncated = active.slice(0, 30);
+    // The busy check sees it settled; the next read (after EEXIST) sees a fleet's active receipt; any read after, truncated.
+    markerReads = [webReceipt("complete", Date.now() - 1000), active, truncated, truncated]; markerReadCount = 0;
+    try { expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe(BUSY); }
+    finally { markerReads = null; }
+    expect(markerReadCount).toBe(2);                                                 // one for the busy check, one after EEXIST
+    // Settled then truncated: refused as unreadable, not free.
+    markerReads = [webReceipt("complete", Date.now() - 1000), truncated, webReceipt("complete", Date.now() - 1000)];
+    try { expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress record can't be read"); }
+    finally { markerReads = null; }
+    // Gone again between the create and the read: nothing was classified, so nothing is free.
+    markerReads = [webReceipt("complete", Date.now() - 1000), GONE];
+    try { expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress record can't be read"); }
+    finally { markerReads = null; }
+  });
+
+  it("updateMarkerState: absent, active, inactive, unverifiable", () => {
+    const h = scratchHome();
+    expect(updateMarkerState(h)).toBe("absent");
+    writeFileSync(path(h), webReceipt("preparing", Date.now(), FLEET)); expect(updateMarkerState(h)).toBe("active");
+    writeFileSync(path(h), webReceipt("complete", Date.now())); expect(updateMarkerState(h)).toBe("inactive");
+    writeFileSync(path(h), "{"); expect(updateMarkerState(h)).toBe("unverifiable");
+    rmSync(path(h)); mkdirSync(path(h)); expect(updateMarkerState(h)).toBe("unverifiable");
   });
 
   it("r2: a record that can't be written refuses the claim", () => {

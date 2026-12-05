@@ -23,7 +23,7 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
-import { createWriterBoundMarker, isUpdateInProgress, updateMarkerReadable } from "./update-marker.js";
+import { createWriterBoundMarker, isUpdateInProgress, updateMarkerState } from "./update-marker.js";
 
 export interface Phase2Input {
   home: string;
@@ -289,8 +289,9 @@ export function claimGoBackProgress(home: string, now = Date.now(), pid = proces
   const created = createWriterBoundMarker(home, now, pid);
   if (created === "failed") return "the update's progress can't be recorded";
   if (created === "created") return null;
-  // One is there. Free only when it reads as a marker that isn't in progress — settled, expired, or a writer's proven gone
-  // (left untouched); one a fleet published since the check above is busy; one that can't be read refuses, unchanged (r4).
-  if (!updateMarkerReadable(home)) return "the update's progress record can't be read";
-  return isUpdateInProgress(home) ? busy : null;
+  // One is there. Classified from ONE read (r5): free only when that read proves it inactive — settled, expired, or a
+  // writer's proven gone (left untouched); active (one a fleet published since the check above) is busy; one that can't
+  // be read, or is gone again, refuses, unchanged (r4).
+  const state = updateMarkerState(home);
+  return state === "inactive" ? null : state === "active" ? busy : "the update's progress record can't be read";
 }
