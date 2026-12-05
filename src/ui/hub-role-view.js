@@ -1,5 +1,6 @@
 /** Display projections only. Policy keys, permissions and checked writes remain server-owned. */
 import {hr} from "./hub-roles-strings.js";
+import {lang} from "/assets/app-i18n.js";
 import { dateTimeText } from "/assets/clock-text.js";
 export const personKey=p=>`${p?.realm}/${p?.objectId}`;
 export const management=["fleets.manage","join.manage","roles.assign","audit.view","hub.admin"];
@@ -72,7 +73,7 @@ export function valueLines(value){
  const lines=[];
  if(value.roleName)lines.push(roleName(value));if(value.description)lines.push(`${hr("rolePurpose")}: ${value.description}`);
  if(value.permissions)lines.push(value.permissions.map(p=>hr(p)).join(" · "));
- if(value.defaultMaxFleets!==undefined)lines.push(`${hr("quota")}: ${value.defaultMaxFleets}`);
+ if(value.defaultMaxFleets!==undefined)lines.push(`${hr("quota")}${lang()==="zh-TW"?"：":": "}${value.defaultMaxFleets}`);
  if(value.subject)lines.push(value.subject.name||hr("unknownPerson"));if(value.scope)lines.push(scopeName(value.scope));
  if(value.startsAt)lines.push(`${hr("start")}: ${dateTimeText(value.startsAt)}`);
  if(value.expiresAt!==undefined)lines.push(`${hr("ends")}: ${value.expiresAt?dateTimeText(value.expiresAt):hr("noEnd")}`);

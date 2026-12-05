@@ -17,7 +17,8 @@
 .hub-rm-wide { overflow-x:auto; border:1px solid var(--border); border-radius:var(--r-md); }
 .hub-rm-table { width:100%; border-collapse:separate; border-spacing:0; background:var(--surface); }
 .hub-rm-table th,.hub-rm-table td { padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); text-align:start; vertical-align:middle; }
-.hub-rm-table thead th { vertical-align:bottom; padding-top:var(--s-3); padding-bottom:var(--s-3); }
+/* Heads align at the top, so role names stay on one line across when a head's holders wrap (a 1024 tablet). */
+.hub-rm-table thead th { vertical-align:top; padding-top:var(--s-3); padding-bottom:var(--s-3); }
 .hub-rm-table thead th:not(.hub-rm-corner),.hub-rm-table td { text-align:center; width:9.5rem; min-width:6.5rem; }
 .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { position:sticky; inset-inline-start:0; z-index:1; background:var(--surface); }
 .hub-rm-corner { color:var(--text-2); font-weight:normal; font-size:var(--fs-sm); }
@@ -31,11 +32,13 @@
 .hub-rm-name { display:block; color:var(--accent); font-weight:var(--fw-semibold); }
 .hub-rm-role:hover .hub-rm-name { text-decoration:underline; }
 .hub-rm-sub { display:block; color:var(--text-2); font-size:var(--fs-sm); font-weight:normal; white-space:nowrap; }
+.hub-rm-part { display:block; white-space:nowrap; }
 .hub-rm-group th { background:var(--surface-2); color:var(--text-2); font-size:var(--fs-sm); font-weight:var(--fw-semibold); padding-top:var(--s-1); padding-bottom:var(--s-1); }
 .hub-rm-table tbody th[scope=row],.hub-rm-table tfoot th { font-weight:normal; }
-/* The team tag sits on its own line under the label as one box (en broke "Takes" off on the label's line); it may wrap
-   inside that box, so it never widens the 11rem names column and squeezes the roles. */
-.hub-rm-table tbody th[scope=row] .tag { display:flex; width:fit-content; max-width:100%; margin-top:var(--s-1); font-weight:normal; white-space:normal; }
+/* The team tag sits on its own line under the label as one box (en broke "Takes" off on the label's line), on one line:
+   Lumen (#4863) saw it wrap inside its pill on a 1024 touch tablet. The names column takes the tag's width there (202 px
+   en), which four roles leave room for (the rig measures no sideways scroll at 1024). */
+.hub-rm-table tbody th[scope=row] .tag { display:flex; width:fit-content; margin-top:var(--s-1); font-weight:normal; white-space:nowrap; }
 /* Role names in the head wrap whole words only (the touch rules' anywhere-wrap broke "Administrat/or" at 1024). */
 .hub-roles .hub-rm-table thead :is(th,.hub-rm-name,.hub-rm-sub) { overflow-wrap:normal; word-break:normal; }
 .hub-rm-table td.is-on { color:var(--text); font-weight:var(--fw-semibold); }
@@ -73,7 +76,11 @@
 .hub-role-permission > span { min-width:0; }
 .hub-role-permission :is(strong,small) { display:block; }
 .hub-role-permission small { margin:var(--s-1) 0; }
-.hub-role-permission-mark { color:var(--text-2); }
+/* M-4187 R2: the mark has a fixed width, so a label reads at the same place after ✓ or – (the leader saw – rows ~3 px off). */
+.hub-role-permission-mark { flex:none; width:1.5em; text-align:center; color:var(--text-2); }
+.hub-role-permission-mark.is-on { color:var(--text); font-weight:var(--fw-semibold); }
+.hub-role-permission-head { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); min-height:var(--tap); margin:0; font-size:var(--fs-md); font-weight:var(--fw-semibold); }
+.hub-role-permission-head > .note { font-weight:normal; }
 .hub-role-permission.is-readonly { cursor:default; }
 .hub-role-future { margin-top:var(--s-4); color:var(--text-2); }
 .hub-role-assignment { display:grid; gap:var(--s-4); }
@@ -125,3 +132,49 @@
 .hub-role-disclosure { flex:none; font-size:var(--fs-lg); line-height:1; }
 .hub-role-permission-section[open] > summary .hub-role-disclosure { transform:rotate(90deg); }
 .hub-role-permission-section > summary > strong { flex:1; }
+/* M-4187 R2 (the M-3883 design): a role's page: a text link back, the name with one line of facts, the description, then
+   Members as a table and Permissions as always-open lists. */
+/* The leader (#4863): a role opened under "Who can do what" and its sub-tabs, halfway down the page, with four tab rows
+   stacked. While a role's page is open, Permissions' summary steps aside (the back link brings it back). */
+.hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
+.hub-role-back { margin-bottom:var(--s-2); }
+.hub-role-detail { scroll-margin-top:var(--s-4); }
+.hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }
+.hub-role-titlebar h2 { margin:0; }
+.hub-role-titlebar h2:focus { outline:none; }
+.hub-role-facts { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); }
+.hub-role-desc { margin:0 0 var(--s-4); }
+.hub-role-members-bar { display:flex; justify-content:flex-end; gap:var(--s-2); margin:var(--s-4) 0 var(--s-3); }
+.hub-role-members-bar > .btn { width:auto; flex:none; }
+.hub-role-permissions-tab { margin-top:var(--s-4); }
+.hub-mb-table { width:100%; border-collapse:separate; border-spacing:0; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.hub-mb-table :is(th,td) { padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); text-align:start; vertical-align:middle; font-weight:normal; }
+.hub-mb-table thead th { color:var(--text-2); font-size:var(--fs-sm); }
+.hub-mb-table tbody tr:last-child > * { border-bottom:0; }
+/* The same column widths on every role's page, so Type and the rest do not move from role to role. */
+.hub-mb-table { table-layout:fixed; }
+.hub-mb-table thead th:nth-child(1) { width:34%; }
+.hub-mb-table thead th:nth-child(2) { width:16%; }
+.hub-mb-table thead th:nth-child(3) { width:26%; }
+.hub-mb-table thead th:nth-child(4) { width:24%; }
+.hub-mb-name { font-weight:var(--fw-semibold); }
+.hub-mb-table tbody th small { display:block; margin-top:var(--s-1); font-weight:normal; }
+.hub-mb-empty { color:var(--text-2); }
+/* Prism (#4870): a same-named AD group carries its path, in small type, under its name. */
+.hub-mb-path { display:block; margin-top:var(--s-1); font-size:var(--fs-xs); overflow-wrap:anywhere; }
+/* The leader (#4870): in the panel a group's path belongs to its chip, tight under it, and is no larger than the chip's label. */
+.hub-role-panel .hub-mb-path { font-size:var(--fs-2xs); }
+/* A phone: each member is one block, the name first, then each fact under its column's name. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+ .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }
+ .hub-mb-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+ .hub-mb-table tbody tr { padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); }
+ .hub-mb-table tbody tr:last-child { border-bottom:0; }
+ .hub-mb-table :is(th,td) { padding:0; border:0; }
+ .hub-mb-table tbody th { display:flex; flex-direction:column; justify-content:center; min-height:var(--tap); }
+ .hub-mb-table tbody td { display:flex; gap:var(--s-2); margin-top:var(--s-1); font-size:var(--fs-sm); }
+ .hub-mb-table tbody td[data-label]::before { content:attr(data-label); flex:none; min-width:6.5rem; color:var(--text-2); }
+ /* The value may shrink, so a long AD path wraps inside the block (the leader saw it pass the card's edge). */
+ .hub-mb-table tbody td > span { min-width:0; overflow-wrap:anywhere; }
+ .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
+}
