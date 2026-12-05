@@ -7,6 +7,7 @@
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Skeleton } from "/assets/ui-states.js";
+import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -24,12 +25,13 @@ register("hubSelfUpdate", {
     updateNow: "Update now", whenIdle: "Update when idle", pickTime: "Pick a time", notNow: "Not now", cancel: "Cancel",
     confirmTitle: "Update the Hub to v{0}?", confirmGo: "Update the Hub",
     confirmNow: "The Hub restarts now. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves.",
+    confirmIdle: "The Hub restarts when its agents are idle. People signed in to the Hub and connected Fleets are then disconnected for about a minute and reconnect by themselves.",
     confirmAt: "The Hub restarts at {1}. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves.",
     scheduled: "The Hub updates to v{0} at {1}.", waiting: "The Hub updates to v{0} when its agents are idle.", notNowUntil: "Hidden until {0}.",
     updating: "Updating to v{0}…", stage_downloading: "Downloading v{0}…", stage_installed: "v{0} installed. Restarting…", restarting: "The Hub is restarting. This page reconnects by itself.",
     updated: "Updated to v{0}.", rolledBack: "The update didn't finish. The Hub is still on v{0} (rolled back).", failed: "The update didn't finish. The Hub is still on v{0}.",
     readOnly: "Only this Hub's administrator can update it.",
-    goBack: "To go back to an earlier version, run agend rollback <version> on the Hub's computer.",
+    goBack: "To go back to an earlier version, run {0} on the Hub's computer.", goBackCmd: "agend rollback <version>",
     pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Set on the Hub's computer, in its own AgEnD Settings → Update.",
     days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ",
     err_preflight: "AgEnD can't update here right now: {0}", err_pinned: "Updates are pinned to one version on this Hub's computer.",
@@ -46,12 +48,13 @@ register("hubSelfUpdate", {
     updateNow: "立即更新", whenIdle: "閒置時更新", pickTime: "選擇時間", notNow: "稍後再說", cancel: "取消",
     confirmTitle: "要把 Hub 更新到 v{0} 嗎？", confirmGo: "更新 Hub",
     confirmNow: "Hub 會立即重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。",
+    confirmIdle: "Hub 會在 Agent 閒置時重新啟動。屆時登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。",
     confirmAt: "Hub 會在 {1} 重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。",
     scheduled: "Hub 會在 {1} 更新到 v{0}。", waiting: "Hub 會在 Agent 閒置時更新到 v{0}。", notNowUntil: "{0} 前不再顯示。",
     updating: "正在更新到 v{0}…", stage_downloading: "正在下載 v{0}…", stage_installed: "v{0} 已安裝，正在重新啟動…", restarting: "Hub 正在重新啟動，這個頁面會自動重新連接。",
     updated: "已更新到 v{0}。", rolledBack: "更新沒有完成，Hub 仍是 v{0}（已還原）。", failed: "更新沒有完成，Hub 仍是 v{0}。",
     readOnly: "只有這個 Hub 的管理員可以更新它。",
-    goBack: "要回到較早的版本，請在 Hub 的電腦上執行 agend rollback <版本>。",
+    goBack: "要回到較早的版本，請在 Hub 的電腦上執行 {0}。", goBackCmd: "agend rollback <版本>",
     pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。",
     days: "日,一,二,三,四,五,六", dayJoin: "、",
     err_preflight: "AgEnD 目前無法在這裡更新：{0}", err_pinned: "這個 Hub 的電腦已把更新固定在某個版本。",
@@ -67,11 +70,21 @@ export function pauseLine(w) {
   const days = [...new Set(Array.isArray(w?.days) ? w.days : [])].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => a - b);
   return `${days.map((d) => names[d]).join(hu("dayJoin"))} ${w?.from ?? ""}–${w?.to ?? ""}`;
 }
+/** A sentence with one slot filled by an element (the slot's words are never parsed as markup). */
+function withSlot(text, node) {
+  const [before, after = ""] = String(text).split("\u0001");
+  return html`${before}${node}${after}`;
+}
+/** The where-to-set line, its quoted menu path kept on one line (「設定 → 更新」, Settings → Update). */
+function keepPath(text) {
+  const m = /「[^」]+」|Settings → Update/.exec(text);
+  return m ? html`${text.slice(0, m.index)}<span class="hub-self-update-path">${m[0]}</span>${text.slice(m.index + m[0].length)}` : text;
+}
 const key = () => `hu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const RESTARTING = new Set(["installed", "stopping", "starting"]);
 
 /** What a refused answer tells the person (the card's own refusals, passed through by the Hub). */
-function refusalText(r, version) {
+export function refusalText(r, version) {
   if (r.status === 412 && r.preflight) { const first = failedChecks(r.preflight)[0]; return hu("err_preflight", first ? checkText(first, version) : ""); }
   if (r.code === "card_changed" && r.error === "pinned") return hu("err_pinned");
   if (r.code === "update_running") return hu("err_running");
@@ -128,7 +141,8 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
   const answer = async (body, ask) => {
     if (ask) {
       const yes = await confirmDialog({ title: hu("confirmTitle", version), confirmLabel: hu("confirmGo"),
-        message: body.at ? hu("confirmAt", version, at(body.at)) : hu("confirmNow") });
+        // Update when idle waits for the agents (its own words); on a Hub-only host it is the "Update now" press and starts at once.
+        message: body.at ? hu("confirmAt", version, at(body.at)) : body.action === "when-idle" && !info.hubOnly ? hu("confirmIdle") : hu("confirmNow") });
       if (!yes) return;
     }
     setBusy(true); setResult(null);
@@ -160,29 +174,37 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
     : c?.state === "waiting-idle" ? hu("waiting", version)
     : c?.state === "not-now" && c.notNowUntil ? hu("notNowUntil", at(c.notNowUntil)) : null;
   const channel = offer?.channel ? hu(`channel_${offer.channel}`) : "";
-  return html`<section class="hub-ov-section hub-self-update" aria-labelledby="hubSelfUpdateTitle">
-    <h3 id="hubSelfUpdateTitle">${hu("title")}</h3>
-    <div class="card hub-self-update-card">
-    <div class="grid2 hub-self-update-versions">
-      <div class="field"><span>${hu("current")}</span><strong>${info.current ? `v${info.current}` : "—"}</strong></div>
-      <div class="field"><span>${hu("available")}</span><strong>${offer ? (channel ? hu("withChannel", offer.version, channel) : `v${offer.version}`) : info.checkedAt ? hu("upToDate") : hu("notChecked")}</strong></div>
-      ${info.recommended ? html`<div class="field"><span>${hu("recommended")}</span><strong>v${info.recommended}</strong></div>` : null}
-    </div>
-    <div class="field-row hub-self-update-checked"><span class="note">${info.checkFailed ? hu("checkFailed") : info.checkedAt ? hu("checked", at(info.checkedAt)) : ""}</span>
-      ${press ? btn(busy ? hu("checking") : hu("check"), check) : null}</div>
-    ${info.preflight ? html`<div class=${`hub-self-update-preflight ${fails.length ? "warn" : "ok"}`} role="status">${fails.length
-      ? html`<p><span aria-hidden="true">✗ </span>${hu("cantUpdate")}</p>${fails.map((f) => html`<p>${checkRich(f, version)}</p>`)}`
-      : html`<p><span aria-hidden="true">✓ </span>${hu("canUpdate")}</p>`}</div>` : null}
-    ${c || restart ? html`<p class="note hub-self-update-outage">${hu("outage")}</p>` : null}
-    ${status ? html`<p class="hub-self-update-status" role="status">${status}</p>` : null}
-    ${result ? html`<p class="hub-self-update-result" role="status">${result}</p>` : null}
-    ${actions.filter(Boolean).length ? html`<div class="field-row hub-self-update-actions">${actions.filter(Boolean)}</div>` : null}
+  // Nothing to decide (no offer, nothing running or just finished): one line and an expander, so Overview's own
+  // figures are not pushed below the fold (leader, M-3887 S2 capture review).
+  const pending = !!(c || offer || running || restart || result || fails.length);
+  const checkedRow = html`<div class="field-row hub-self-update-checked"><span class="note">${info.checkFailed ? hu("checkFailed") : info.checkedAt ? hu("checked", at(info.checkedAt)) : ""}</span>
+      ${press ? btn(busy ? hu("checking") : hu("check"), check) : null}</div>`;
+  const preflightLine = info.preflight ? html`<div class=${`hub-self-update-preflight ${fails.length ? "warn" : "ok"}`} role="status">${fails.length
+      ? html`<p><span class="hub-self-update-mark" aria-hidden="true"><${Icon} name="alert" size=${14} /></span>${hu("cantUpdate")}</p>${fails.map((f) => html`<p>${checkRich(f, version)}</p>`)}`
+      : html`<p><span class="hub-self-update-mark" aria-hidden="true"><${Icon} name="check" size=${14} /></span>${hu("canUpdate")}</p>`}</div>` : null;
+  const tail = html`
     ${Array.isArray(info.pause) ? html`<div class="hub-self-update-pause">
       <p class="hub-self-update-pause-title"><strong>${hu("pauseTitle")}</strong></p>
       ${info.pause.length ? html`<ul class="note hub-self-update-pause-list">${info.pause.map((w, i) => html`<li key=${i}>${pauseLine(w)}</li>`)}</ul>` : html`<p class="note hub-self-update-pause-none">${hu("pauseNone")}</p>`}
-      <p class="note muted hub-self-update-pause-where">${hu("pauseWhere")}</p></div>` : null}
+      <p class="note muted hub-self-update-pause-where">${keepPath(hu("pauseWhere"))}</p></div>` : null}
     ${press ? null : html`<p class="note hub-self-update-readonly">${hu("readOnly")}</p>`}
-    <p class="note muted hub-self-update-help">${hu("goBack")}</p>
+    <p class="note muted hub-self-update-help">${withSlot(hu("goBack", "\u0001"), html`<code>${hu("goBackCmd")}</code>`)}</p>`;
+  const versions = html`<div class="grid2 hub-self-update-versions">
+      <div class="field"><span>${hu("current")}</span><strong>${info.current ? `v${info.current}` : "—"}</strong></div>
+      <div class="field"><span>${hu("available")}</span><strong>${offer ? (channel ? hu("withChannel", offer.version, channel) : `v${offer.version}`) : info.checkedAt ? hu("upToDate") : hu("notChecked")}</strong></div>
+      ${info.recommended ? html`<div class="field"><span>${hu("recommended")}</span><strong>v${info.recommended}</strong></div>` : null}
+    </div>`;
+  return html`<section class="hub-ov-section hub-self-update" aria-labelledby="hubSelfUpdateTitle" data-pending=${pending ? "yes" : "no"}>
+    <h3 id="hubSelfUpdateTitle">${hu("title")}</h3>
+    <div class="card hub-self-update-card">
+    ${pending ? html`${versions}${checkedRow}${preflightLine}
+      ${c || restart ? html`<p class="note hub-self-update-outage">${hu("outage")}</p>` : null}
+      ${status ? html`<p class="hub-self-update-status" role="status">${status}</p>` : null}
+      ${result ? html`<p class="hub-self-update-result" role="status">${result}</p>` : null}
+      ${actions.filter(Boolean).length ? html`<div class="field-row hub-self-update-actions">${actions.filter(Boolean)}</div>` : null}
+      ${tail}`
+    : html`<details class="hub-self-update-compact"><summary><span class="hub-self-update-summary">${info.current ? `v${info.current}` : "—"} · ${info.checkedAt ? hu("upToDate") : hu("notChecked")}</span></summary>
+      ${versions}${checkedRow}${preflightLine}${tail}</details>`}
     ${press ? html`<${PickTimeHost} />` : null}
     </div>
   </section>`;

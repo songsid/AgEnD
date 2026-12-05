@@ -178,7 +178,9 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
       ...(Object.hasOwn(body, "at") ? { at: body.at } : {}) }, stillAllowed);
     if (!answered.ok) {
       try { q.audit({ requestId: q.ctx.requestId, actor, action: audited, result: "denied", reasonCode: refusalCode(answered) }); } catch { /* the held record remains */ }
-      q.send(answered.status, { ok: false, ...answered.body });
+      // Fable #4867 F1: the card's own refusal key as `code` (the Hub web client keeps `code`; the body's fields stay as they were).
+      const refusal = answered.body as { key?: unknown };
+      q.send(answered.status, { ok: false, ...answered.body, code: typeof refusal.key === "string" ? refusal.key : "invalid" });
       return true;
     }
     try { q.audit({ requestId: q.ctx.requestId, actor, action: audited, result: "completed", reasonCode: `${from}->${to}` }); } catch { /* recorded as held */ }

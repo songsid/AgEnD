@@ -402,3 +402,16 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-perm-table tbody td { padding-top: 0; }
   .hub-person-perm-table tbody td:first-of-type { width: auto; padding-bottom: var(--s-1); border-bottom: 0; }   /* the stacked tag: no stray 7rem rule */
 }
+/* M-3887 S2: Overview → AgEnD on this Hub. */
+.hub-self-update-card { display: flex; flex-direction: column; gap: var(--s-2); }
+.hub-self-update-card p, .hub-self-update-card ul { margin: 0; }
+.hub-self-update-pause-list { padding-inline-start: var(--s-4); }
+.hub-self-update-mark { display: inline-flex; vertical-align: -2px; margin-inline-end: var(--s-1); }
+.hub-self-update-preflight.ok .hub-self-update-mark { color: var(--ok); }
+.hub-self-update-preflight.warn .hub-self-update-mark { color: var(--warn); }
+.hub-self-update-path { white-space: nowrap; }
+.hub-self-update-checked { flex-wrap: wrap; gap: var(--s-2); }
+.hub-self-update-actions { flex-wrap: wrap; gap: var(--s-2); }
+.hub-self-update .btn:not(.btn-primary) { border-color: var(--border-strong); }
+.hub-self-update-compact > summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.hub-self-update-compact[open] > summary { margin-bottom: var(--s-2); }

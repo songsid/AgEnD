@@ -4,7 +4,7 @@
  * only the configured administrator (canPress) sees buttons; Update now asks first and sends now + confirm (when-idle on a
  * Hub-only host); a refused pre-flight shows the failing check; nothing is drawn on an older Hub or client. en and zh-TW.
  */
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 let ui: any, words: any, C: any;
@@ -117,4 +117,77 @@ it("the module is served by the Hub, and imports nothing from the fleet dashboar
   expect(compose.slice(compose.indexOf("HUB_UI_MODULES ="), compose.indexOf("]);", compose.indexOf("HUB_UI_MODULES =")))).toContain('"hub-self-update.js"');
   const src = readFileSync(new URL("../src/ui/hub-self-update.js", import.meta.url), "utf8");
   for (const m of src.matchAll(/from\s+"([^"]+)"/g)) expect(m[1].startsWith("/assets/") || m[1].startsWith("./hub-")).toBe(true);
+});
+
+it.each([["en", "v2.4.2 · Up to date", "agend rollback <version>", "Settings → Update"], ["zh-TW", "v2.4.2 · 已是最新版本", "agend rollback <版本>", "「設定 → 更新」"]])(
+  "%s: nothing pending is one line with an expander; the rest is inside, the command as code, the menu path kept on one line", async (language, summary, cmd, path) => {
+    const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ offer: null, card: null, pause: [{ days: [0], from: "01:00", to: "02:00" }] })) });
+    expect(p.root.querySelector(".hub-self-update").getAttribute("data-pending")).toBe("no");
+    expect(text(p, ".hub-self-update-compact > summary")).toBe(summary);
+    expect(p.root.querySelector(".hub-self-update-compact .hub-self-update-versions")).not.toBeNull();
+    expect(p.root.querySelector(".hub-self-update-outage")).toBeNull();
+    expect(buttons(p)).toEqual([]);
+    expect(text(p, ".hub-self-update-help code")).toBe(cmd);
+    expect(text(p, ".hub-self-update-help")).not.toContain("\u0001");
+    expect(text(p, ".hub-self-update-path")).toBe(path);
+  });
+
+it("an update offered is the full card (not folded); the pre-flight mark is the app's check icon; a saved recommendation is its own row", async () => {
+  const { p } = await mount("en", { hubUpdate: vi.fn(async () => view({ recommended: "2.4.3" })) });
+  expect(p.root.querySelector(".hub-self-update").getAttribute("data-pending")).toBe("yes");
+  expect(p.root.querySelector(".hub-self-update-compact")).toBeNull();
+  expect(p.root.querySelector(".hub-self-update-preflight.ok .hub-self-update-mark svg")).not.toBeNull();
+  expect(text(p, ".hub-self-update-preflight")).toBe("AgEnD can update itself here.");
+  expect(text(p, ".hub-self-update-versions")).toContain("Recommended for Fleets");
+  expect(text(p, ".hub-self-update-versions")).toContain("v2.4.3");
+});
+
+it.each([
+  ["en", { ok: false, status: 409, code: "card_changed", error: "pinned" }, "Updates are pinned to one version on this Hub's computer."],
+  ["en", { ok: false, status: 409, code: "update_running" }, "An update is already running."],
+  ["en", { ok: false, status: 409, code: "card_changed", error: "nothing_offered" }, "The offer changed. Here is the current one."],
+  ["en", { ok: false, status: 412, code: "preflight", preflight: { checks: [{ id: "P5", ok: false, code: "linger-off" }] } }, "AgEnD can't update here right now: "],
+  ["zh-TW", { ok: false, status: 409, code: "card_changed", error: "pinned" }, "這個 Hub 的電腦已把更新固定在某個版本。"],
+  ["zh-TW", { ok: false, status: 409, code: "update_running" }, "已有更新正在進行。"],
+])("%s: a refusal as the real client returns it (Fable #4867 F1) is said in its own words: %j", async (language, r, said) => {
+  const p = page({ storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
+  expect(ui.refusalText(r, "2.4.3").startsWith(said)).toBe(true);
+});
+
+it.each([["en", "The Hub restarts when its agents are idle."], ["zh-TW", "Hub 會在 Agent 閒置時重新啟動。"]])("%s: Update when idle asks in its own words, not \"restarts now\" (Fable #4867 F2)", async (language, idle) => {
+  const { p, c } = await mount(language);
+  await press(p, language === "en" ? "Update when idle" : "閒置時更新");
+  const q = C.confirmStore.get().queue;
+  expect(q[0].message.startsWith(idle)).toBe(true);
+  C.answerConfirm(q[0].id, true); await settle(10);
+  expect(c.answerHubUpdate.mock.calls[0][0]).toMatchObject({ action: "when-idle" });
+});
+
+describe("the mount on Administration → Overview (Fable #4867 F3)", () => {
+  let panel: any, clients: any;
+  beforeAll(async () => { const p = page(); panel = await import("/ui/js/panel-hub.js"); clients = await import("/ui/js/hub-client.js"); p.restore(); });
+  afterEach(() => { panel.resetHubSession(); clients.setHubClient(null); vi.unstubAllGlobals(); });
+  async function overview(features: string[], v1 = true) {
+    const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+    const session = { ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "c", features };
+    const c: any = { stub: false, web: true, onSignedOut: () => () => {}, session: vi.fn(async () => session), rooms: async () => ({ ok: true, rooms: [] }), catalog: async () => ({ ok: true, askable: [] }),
+      adminOverview: vi.fn(async () => ({ ok: true, fleets: [], pairings: [] })), adminDashboard: vi.fn(async () => ({ ok: false, status: 503 })), hubUpdate: vi.fn(async () => view()),
+      ...(v1 ? { hubSelfUpdateV1: true } : {}) };
+    clients.setHubClient(c);
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) })));
+    await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } })); await settle(40);
+    return { p, c };
+  }
+  it("a Hub that offers hub-self-update-v1 and a client that can ask: the card is drawn at the top of Overview", async () => {
+    const { p, c } = await overview(["admin-dashboard-v1", "hub-self-update-v1"]);
+    for (let i = 0; i < 60 && !p.root.querySelector(".hub-self-update h3"); i++) await settle(5);
+    expect(p.root.querySelector(".hub-self-update h3")?.textContent).toBe("AgEnD on this Hub");
+    expect(c.hubUpdate).toHaveBeenCalled();
+  });
+  it.each([["a Hub without the feature", ["admin-dashboard-v1"], true], ["an older client", ["admin-dashboard-v1", "hub-self-update-v1"], false]])("%s: no card and no read", async (_why, features, v1) => {
+    const { p, c } = await overview(features as string[], v1 as boolean);
+    await settle(40);
+    expect(p.root.querySelector(".hub-self-update")).toBeNull();
+    expect(c.hubUpdate).not.toHaveBeenCalled();
+  });
 });

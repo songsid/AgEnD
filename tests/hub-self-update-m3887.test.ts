@@ -12,6 +12,8 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { UpdateOfferCard, type UpdateCardDeps } from "../src/update-card.js";
 import type { UpdatesSettings } from "../src/update-settings.js";
+import { createHubWebClient } from "/ui/js/hub-client.js";
+import { FleetManager } from "../src/fleet-manager.js";
 import { HUB_SELF_UPDATE_FEATURE, hubUpdateLabel, recordHubUpdateOutcome, type HubSelfUpdateHost } from "../src/hub/self-update-api.js";
 
 const dirs: string[] = [], cards: UpdateOfferCard[] = [];
@@ -28,10 +30,11 @@ function realCard() {
   const launchNow = vi.fn(async (_by: string, _still: () => boolean): Promise<{ ok: true }> => ({ ok: true }));
   const launchIdle = vi.fn(async (_v: string, control: { claim(): boolean }) => control.claim());
   const deps: UpdateCardDeps = { dataDir: dir, now: () => Date.now(), settings: () => settings, busyNames: () => [], agentsIdle: () => agentsIdle,
-    externalBusy: () => false, launchNow, launchHubNow: async () => ({ ok: true }), cancelHub: () => {}, launchIdle, currentVersion: () => "2.4.0-beta.26",
+    externalBusy: () => externalBusy, launchNow, launchHubNow: async () => ({ ok: true }), cancelHub: () => {}, launchIdle, currentVersion: () => "2.4.0-beta.26",
     preflight: () => blocked };
   const card = new UpdateOfferCard(deps); cards.push(card);
   const answers: Array<{ key: string; by: string; body: unknown; still: boolean }> = [];
+  let externalBusy = false;
   let pause: Array<{ days: number[]; from: string; to: string }> | undefined;
   let checks = 0, checkResult: { ok: true } | { ok: false; status: number; error: string } = { ok: true };
   const host: HubSelfUpdateHost = {
@@ -45,7 +48,7 @@ function realCard() {
     pin: (on: boolean) => { settings = on ? { pin: "2.4.0-beta.26" } as UpdatesSettings : {}; },
     block: (b: { preflight: unknown } | null) => { blocked = b; },
     failCheck: (r: typeof checkResult) => { checkResult = r; },
-    setIdle: (v: boolean) => { agentsIdle = v; }, setPause: (p: typeof pause) => { pause = p; } };
+    setIdle: (v: boolean) => { agentsIdle = v; }, setPause: (p: typeof pause) => { pause = p; }, setBusy: (v: boolean) => { externalBusy = v; } };
 }
 
 let duringAuthority: (() => Promise<void>) | undefined, rolesCard: ReturnType<typeof realCard>;
@@ -201,6 +204,40 @@ describe("AgEnD on this Hub: a press is the card's own answer", () => {
       expect(r.json).toMatchObject({ ok: false, key: "card_changed", error: "pinned" });
       expect(r2.audits.at(-1)).toMatchObject({ action: "hub.update.pick-time", result: "denied", reasonCode: "pinned" });
     } finally { await r2.close(); }
+  });
+  it("Fable #4867 F1: the real refusal bodies, through the real Hub web client, keep the card's reason and pre-flight", async () => {
+    const fresh = realCard(); fresh.offer();
+    const r2 = await s3bRig({ selfUpdate: fresh.host });
+    try {
+      const a = await r2.signIn("admin");
+      const fetchImpl = async (path: string, init: any) => {
+        const r = await r2.call(a, init.method, path, init.body === undefined ? undefined : JSON.parse(init.body));
+        return { ok: r.status >= 200 && r.status < 300, status: r.status, headers: new Headers(), json: async () => r.json };
+      };
+      const client: any = createHubWebClient({ fetchImpl } as any);
+      fresh.pin(true);
+      expect(await client.answerHubUpdate({ action: "not-now", key: "press-0101" })).toMatchObject({ ok: false, status: 409, code: "card_changed", error: "pinned" });
+      fresh.pin(false); fresh.setBusy(true);
+      expect(await client.answerHubUpdate({ action: "now", confirm: "update-agend", key: "press-0102" })).toMatchObject({ ok: false, status: 409, code: "update_running" });
+      fresh.setBusy(false);
+      fresh.block({ preflight: { class: "blocked", pressHere: false, checks: [{ id: "P5", ok: false, code: "linger-off" }] } });
+      const pf = await client.answerHubUpdate({ action: "when-idle", key: "press-0103" });
+      expect(pf).toMatchObject({ ok: false, status: 412, code: "preflight", preflight: { checks: [{ id: "P5", ok: false, code: "linger-off" }] } });
+      fresh.block(null);
+      expect(await client.answerHubUpdate({ action: "now", key: "press-0104" })).toMatchObject({ ok: false, status: 400, code: "invalid" });
+      expect((await client.answerHubUpdate({ action: "now", key: "press-0104" })).error).toBeUndefined();    // a sentence is never passed on
+    } finally { await r2.close(); }
+  });
+  it("Fable #4867 F3: the fleet's host passes its own updates.pause into the Hub's read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "m3887-fm-")); dirs.push(dir);
+    const fm = new FleetManager(dir) as any;
+    Object.defineProperty(fm, "webUpdate", { value: { updateState: () => ({ current: "2.4.2", offer: null, checkedAt: 0, checkFailed: false, preflight: null }), updateProgress: () => null, card: () => null } });
+    fm.fleetConfig = { instances: {}, updates: { pause: [{ days: [1, 3], from: "09:00", to: "18:00" }] } };
+    const host = fm.hubSelfUpdateHost();
+    expect(host.state().pause).toEqual([{ days: [1, 3], from: "09:00", to: "18:00" }]);
+    expect(host.state().hubOnly).toBe(true);
+    fm.fleetConfig = { instances: { a: {} } };
+    expect(host.state().pause).toEqual([]);
   });
   it("writes need CSRF and a well-formed key and action; nothing reaches the card otherwise", async () => {
     const n = h.answers.length;
