@@ -184,7 +184,7 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
       const l = launched();
       const port = await launchingFleet(l.home, "tok", () => l.launch, () => l.claim, host);
       const { r, choice } = await phaseFor(port, l.launch.key);
-      expect([r.source === "fleet" && r.preflight.checks.find(c => c.id === "P8")?.code, choice.phase], JSON.stringify(host)).toEqual(["update-running", 1]);
+      expect([r.source === "fleet" && r.preflight.checks.find(c => c.id === "P8")?.code, "phase" in choice ? choice.phase : choice], JSON.stringify(host)).toEqual(["update-running", 1]);
     }
   });
 
