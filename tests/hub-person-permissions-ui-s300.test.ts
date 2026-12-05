@@ -105,7 +105,7 @@ it("CSS: Allowed is the ok colour in both themes, other outcomes keep theirs; th
   expect(css).toContain(".hub-person-perm-table .tag.ok { background: var(--ok-bg); color: var(--ok); }");
   expect(css).not.toMatch(/\.hub-person-perm-table \.tag(?!\.ok)[^{]*\{/);
   expect(tokens.match(/--ok-bg:/g)?.length).toBeGreaterThanOrEqual(2);
-  expect(css).toMatch(/\.card \.hub-person-perms h4 \{[^}]*font-weight: var\(--fw-semibold\);[^}]*color: var\(--text\);/);
+  expect(css).toMatch(/\.card \.hub-person-perms h4 \{[^}]*font-weight: var\(--fw-bold\);[^}]*color: var\(--text\);/);
   // The tag classes: allow → ok, unknown → warn, deny and code → plain.
   const { p } = await mount({ view: { ...VIEW, connect: { outcome: "allow", maxFleets: 0, sources: [{ kind: "paused" }] } } });
   const tag = (k: string) => p.root.querySelector(`tr[data-ability="${k}"] .tag`).getAttribute("class");
