@@ -243,6 +243,7 @@ describe("M-4164: the checklist note's boundaries", () => {
     fm.fleetConfig = { defaults: {}, instances: { "dev-a": {} } };
     const scheduler = new Scheduler(join(d, "scheduler.db"), () => {}, { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => false);
     fm.scheduler = scheduler;
+    try {
     const board = scheduler.db.board;
     const ann = { kind: "person" as const, name: "Ann" }, dev = { kind: "instance" as const, name: "dev-a" };
     const [done, part] = board.createCards(ann, { cards: [
@@ -258,5 +259,6 @@ describe("M-4164: the checklist note's boundaries", () => {
       [done!.code, "", null],
       [part!.code, "1 of 2 checklist items ticked", { unchecked: 1, total: 2 }],
     ]);
+    } finally { scheduler.db.close(); }
   });
 });
