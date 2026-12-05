@@ -75,14 +75,16 @@ describe("S-252: a CLI update's marker counts only while its writer runs", () =>
     expect(isUpdateInProgress(d)).toBe(true);
   });
 
-  it("cli.ts: only the transaction (Phase 2) writes the tagged marker; today's updater's writes don't", () => {
+  it("cli.ts: only the transaction writes the tagged marker — Phase 2's update and its Go back (S-327); today's updater's writes don't", () => {
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const at = cli.indexOf("── M-3770 2.5: the update transaction (Phase 2)"), end = cli.indexOf("── #2264: the target release installs itself ──");
+    const goBack = cli.indexOf("async function goBackFromCli("), goBackEnd = cli.indexOf("\n}\n", goBack);
     const tagged = [...cli.matchAll(/markUpdateInProgress\(DATA_DIR, Date\.now\(\), process\.pid, \{ writerBound: true \}\)/g)].map(m => m.index!);
-    expect(tagged).toHaveLength(1);
-    expect(tagged[0]!).toBeGreaterThan(at);
-    expect(tagged[0]!).toBeLessThan(end);
+    expect(tagged).toHaveLength(2);
+    expect(tagged.filter(t => t > at && t < end)).toHaveLength(1);
+    expect(tagged.filter(t => t > goBack && t < goBackEnd)).toHaveLength(1);
     expect(cli.slice(at, end)).toMatch(/markUpdateInProgress\(DATA_DIR, Date\.now\(\), process\.pid, \{ writerBound: true \}\);[^\n]*\n\s*const r = runTransactionUpdate\(/);
-    expect(cli.match(/writerBound/g)).toHaveLength(1);
+    expect(cli.slice(goBack, goBackEnd)).toMatch(/markUpdateInProgress\(DATA_DIR, Date\.now\(\), process\.pid, \{ writerBound: true \}\);\n\s*const r = runGoBackUpdate\(/);
+    expect(cli.match(/writerBound/g)).toHaveLength(2);
   });
 });
