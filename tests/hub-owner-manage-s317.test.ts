@@ -98,6 +98,13 @@ it("answers only for this Fleet's own exposures, never a personal agent (G4)", a
   expect(await w.call(w.link, "detail", { exposureId: personal })).toEqual(w.refused("not-found"));
   expect(await w.call(w.link, "intro", { exposureId: personal, revision: 1, text: "Hi" }, randomUUID())).toEqual(w.refused("not-found"));
   expect((await w.call(w.link, "view", {})).exposures.map((e: { id: string }) => e.id)).toEqual([w.e1]);
+  // An exposure on this Fleet that belongs to someone else (a row left from an earlier owner) is not this owner's.
+  db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(personKeyString(w.r.people.get("second")!.key), w.e1);
+  expect(await w.call(w.link, "detail", { exposureId: w.e1 })).toEqual(w.refused("not-found"));
+  db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(owner, w.e1);
+  // A withdrawn exposure leaves the list.
+  await w.snapshot(2, w.link, []);
+  expect((await w.call(w.link, "view", {})).exposures).toEqual([]);
 });
 
 it("records a write with its effect and replays it only to the same Fleet, generation, owner and input (G10)", async () => {
@@ -234,7 +241,7 @@ it("pages rooms past 100 by name then id, and refuses a forged cursor", async ()
 
 it("keeps every page under its byte bound and its row cap, and pages grants with a cursor", async () => {
   const big = Array.from({ length: 300 }, (_, i) => ({ i, pad: "x".repeat(1000) }));
-  const capped = ownerPage(big, 100);
+  const capped = ownerPage(big, 1000);
   expect(capped.rows.length).toBeLessThan(big.length); expect(capped.more).toBe(true);
   expect(Buffer.byteLength(JSON.stringify(capped.rows))).toBeLessThan(OWNER_PAGE_BYTES);
   expect(ownerPage(big.slice(0, 10), 100)).toEqual({ rows: big.slice(0, 10), more: false });
@@ -247,6 +254,10 @@ it("keeps every page under its byte bound and its row cap, and pages grants with
   expect(rest.grants).toHaveLength(30); expect(rest.cursor).toBeUndefined();
   expect(new Set([...detail.grants, ...rest.grants].map((g: { id: string }) => g.id)).size).toBe(130);
   for (const page of [detail, rest]) expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(OWNER_PAGE_BYTES);
+  // A new exposure revision starts with no grants: the earlier revision's are not shown as current.
+  await w.snapshot(2, w.link, [w.exposure(w.e1, w.fleetId, 2)]);
+  const fresh = await w.call(w.link, "detail", { exposureId: w.e1 });
+  expect(fresh.grants).toEqual([]); expect(fresh.exposure.grantCount).toBe(0);
 });
 
 it("pauses sharing and reconnects the Fleets only after the result is sent", async () => {
