@@ -102,8 +102,35 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     expect(hubConnectorPrompt(url, "codex", ha)).toBe("Connect Codex to my Hub: add the remote HTTP MCP server below, then sign in and approve in the browser. "
       + "This setting is all it needs, and the certificate is checked as usual.\n\nRemote MCP configuration:\n" + codex);
     i18n.setLang("zh-TW", { store: false });
-    expect(hubConnectorPrompt(url, "claude", ha)).toBe("請把 Claude Code 連到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連線時照常檢查憑證。\n\n遠端 MCP 設定:\n" + claude);
-    expect(hubConnectorPrompt(url, "codex", ha)).toBe("請把 Codex 連到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連線時照常檢查憑證。\n\n遠端 MCP 設定:\n" + codex);
+    expect(hubConnectorPrompt(url, "claude", ha)).toBe("請把 Claude Code 連到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連線時照常檢查憑證。\n\n遠端 MCP 設定：\n" + claude);
+    expect(hubConnectorPrompt(url, "codex", ha)).toBe("請把 Codex 連到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連線時照常檢查憑證。\n\n遠端 MCP 設定：\n" + codex);
     expect(claude).toContain('"type": "http"');
+  });
+
+  it("the config label takes its language's colon, in the Hub's prompt and the Fleet's connector prompt alike", async () => {
+    const { hubConnectorPrompt, connectorPrompt } = await import("/assets/connector-prompt.js");
+    const info = { local: { command: "agend", args: ["connect", "--home", "/scratch"] }, windows: null };
+    const zh = (k: string) => ({ prompt: "請把 {app} 連上", config: "MCP 伺服器設定", claude: "Claude Code", codex: "Codex", generic: "其他" } as Record<string, string>)[k] ?? k;
+    const en = (k: string) => ({ prompt: "Set up {app}", config: "MCP server configuration", claude: "Claude Code", codex: "Codex", generic: "Other" } as Record<string, string>)[k] ?? k;
+    for (const app of ["claude", "codex"]) {
+      expect(hubConnectorPrompt("https://hub.example.com/mcp", app, zh).split("\n")[2]).toBe("MCP 伺服器設定：");
+      expect(hubConnectorPrompt("https://hub.example.com/mcp", app, en).split("\n")[2]).toBe("MCP server configuration:");
+      expect(connectorPrompt(info, app, "local", zh).split("\n")[2]).toBe("MCP 伺服器設定：");
+      expect(connectorPrompt(info, app, "local", en).split("\n")[2]).toBe("MCP server configuration:");
+    }
+  });
+
+  it("the manual text shows whole: rows for every line (7 rows cut Claude Code's JSON after its first lines), and it sizes to its content", async () => {
+    const { hubConnectorPrompt } = await import("/assets/connector-prompt.js");
+    const { ha } = await import("/ui/js/hub-ai-apps-strings.js");
+    const { manualRows } = await import("/ui/js/hub-ai-apps.js");
+    for (const lang of ["en", "zh-TW"]) for (const app of ["claude", "codex"]) {
+      i18n.setLang(lang, { store: false });
+      const text = hubConnectorPrompt("https://hub.example.com/mcp", app, ha), lines = text.split("\n").length;
+      expect(manualRows(text), `${lang} ${app}`).toBeGreaterThanOrEqual(lines + 2);
+    }
+    expect(manualRows("")).toBe(7);
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-ai-apps.css"), "utf8");
+    expect(css).toMatch(/\.hub-ai-apps textarea \{[^}]*field-sizing: content;/);
   });
 });

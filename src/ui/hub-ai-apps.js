@@ -47,6 +47,8 @@ export function AppConsentPage({client,request,person,returnTo=url=>location.ass
    <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||!scopes.length||!destination} onClick=${()=>finish(false)}>${ha("allow")}</button><button type="button" class="btn hub-app-button" disabled=${busy} onClick=${()=>finish(true)}>${ha("cancel")}</button></div>`}
    ${error?html`<p class="err" role="alert">${error}</p>`:null}</section></div>`;
 }
+/** M-4181: the manual text shows whole — its config block's last line too (7 rows cut Claude Code's JSON after `"agend_hub": {`); two rows spare for the prompt's wrapping. */
+export const manualRows=text=>Math.max(7,String(text||"").split("\n").length+2);
 function SetupCard({address}){
  const[app,setApp]=useState("claude"),[note,setNote]=useState("");const prompt=hubConnectorPrompt(address,app,ha);
  const copy=async text=>{try{await navigator.clipboard.writeText(text);setNote(ha("copied"));}catch{setNote(ha("copyFailed"));}};
@@ -55,7 +57,7 @@ function SetupCard({address}){
   <label class="field"><span>${ha("appChoice")}</span><select value=${app} onChange=${e=>setApp(e.target.value)}>${["claude","codex","generic"].map(key=>html`<option value=${key}>${ha(key)}</option>`)}</select></label>
   <p class="note">${app==="generic"?ha("genericHint"):ha("promptHint",ha(app))}</p>
   ${app!=="generic"?html`<div class="hub-app-actions"><button type="button" class="btn hub-app-button" disabled=${!prompt} onClick=${()=>copy(prompt)}>${ha("copyPrompt")}</button></div>`:null}<p class="note" role="status">${note}</p>
-  <details class="s-ui-disclosure" open=${note===ha("copyFailed")?true:undefined}><summary>${ha("manual")}</summary><div class="s-disclosure-body"><textarea readonly=${true} rows="7" aria-label=${ha("config")} value=${prompt}/></div></details></section>`;
+  <details class="s-ui-disclosure" open=${note===ha("copyFailed")?true:undefined}><summary>${ha("manual")}</summary><div class="s-disclosure-body"><textarea readonly=${true} rows=${manualRows(prompt)} aria-label=${ha("config")} value=${prompt}/></div></details></section>`;
 }
 export function appConnectionDates(connected,lastUsed,now=Date.now()){
  const locale=lang()==="zh-TW"?"zh-TW":"en-GB",at=Number(connected),last=Number(lastUsed);
