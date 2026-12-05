@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { procUidBy } from "../src/update-readiness-host.js";
 import { mergePreflight, preflightAllows, preflightClass, preflightRefusal, runUpdatePreflight, summarize, type PreflightCheck, type ReadinessDeps } from "../src/update-readiness.js";
 import { setLocale, t } from "../src/locale.js";
+import { selectUpdatePhase } from "../src/update-phase.js";
 import { renderLaunchdPlist, renderSystemdUnit } from "../src/service-installer.js";
 
 const PREFIX = "/home/u/.nvm/versions/node/v22.14.0";
@@ -458,6 +459,55 @@ describe("M-3770 P2: one fleet per install and per home, proven", () => {
       expect(byId(p, "P2")).toEqual({ id: "P2", ok: false, code: "unknown-owner", detail: { path: "/home/u/.agend/fleet.lock" } });
       expect(p.class).toBe("stop");
     }
+  });
+
+  // S-252: `agend update` with no fleet on this home asks itself. P2 and P3 judge "no fleet" (never the updater's own pid
+  // or parent) and say so; every other fleet and service is still judged.
+  it("S-252: no fleet on this home — P2 and P3 pass as 'no fleet', other fleets on this home still stop it", async () => {
+    const UNIT = { manager: "user" as const, unit: "com.agend.fleet.service" };
+    const stopped = { status: 0, stdout: "LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\n" };   // no fleet: not active
+    for (const fleetLockPid of [null, 999]) {
+      const r = rig({ fleetLockPid, cgroup: "0::/user.slice/user-1000.slice/session-3.scope\n", ppid: 777, unit: stopped });
+      const p = await runUpdatePreflight({ localOnly: true, noFleet: true, noFleetUnit: UNIT }, r.d);
+      expect([byId(p, "P2"), byId(p, "P3"), p.class]).toEqual([{ id: "P2", ok: true, detail: { fleet: "none" } }, { id: "P3", ok: true, detail: { fleet: "none" } }, "self"]);
+      expect(r.runs).toContain("systemctl --user show com.agend.fleet.service -p LoadState -p ActiveState -p NeedDaemonReload");
+    }
+    const shared = await runUpdatePreflight({ localOnly: true, noFleet: true }, rig({ fleetLockPid: null, texts: OTHER_PKG,
+      procs: [{ pid: 77, argv: fleetArgv(OTHER), env: { HOME: "/home/u" } }] }).d);
+    expect(byId(shared, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: OTHER, home: "/home/u/.agend" } });
+  });
+
+  // Fable #4854 R1: with no fleet, Phase 2 still starts the new generation through the service — the unit half of P3 holds.
+  it("S-252: no fleet — a masked, missing, reload-pending or linger-less unit, or none at all, is not self (Phase 1)", async () => {
+    const UNIT = { manager: "user" as const, unit: "com.agend.fleet.service" };
+    const show = (load: string, reload = "no") => ({ status: 0, stdout: `LoadState=${load}\nActiveState=inactive\nNeedDaemonReload=${reload}\n` });
+    const cases: Array<[Parameters<typeof rig>[0], typeof UNIT | null, string]> = [
+      [{ unit: show("masked") }, UNIT, "service-unknown"],
+      [{ unit: show("not-found") }, UNIT, "service-unknown"],
+      [{ unit: show("loaded", "yes") }, UNIT, "unit-reload-pending"],
+      [{ unit: { status: 1, stdout: "" } }, UNIT, "service-unknown"],
+      [{ unit: show("loaded"), linger: false }, UNIT, "linger-off"],
+      [{ unit: show("loaded") }, { manager: "system" as never, unit: "agend.service" }, "system-unit-not-root"],
+      [{ unit: show("loaded") }, null, "not-service"],
+    ];
+    for (const [o, unit, code] of cases) {
+      const p = await runUpdatePreflight({ localOnly: true, noFleet: true, noFleetUnit: unit }, rig({ fleetLockPid: null, ...o }).d);
+      expect([byId(p, "P3")?.ok, byId(p, "P3")?.code, byId(p, "P3")?.detail?.fleet], `${code} ${JSON.stringify(o)}`).toEqual([false, code, "none"]);
+      expect(selectUpdatePhase({ switchedOn: true, runningTx: 1, targetTx: 1, service: "systemd", requestContext: "off", journal: "none", preflightClass: p.class }))
+        .toMatchObject({ phase: 1 });
+    }
+  });
+
+  // S-252 rig: `bash -c "cd ~ && agend fleet start &"` names a fleet in its words but isn't one (the fleet is its own
+  // process); the launcher's `agend.cjs` is an entry (the fleet runs as it).
+  it("S-252: a shell's -c command line is not a fleet; a fleet run as launcher/agend.cjs is read by its package", async () => {
+    const wrapper = await runUpdatePreflight({ localOnly: true }, rig({ procs: [
+      { pid: 2084, argv: ["-bash", "-c", "cd ~ && nohup agend fleet start > /tmp/out 2>&1 &"], env: { HOME: "/home/u" } },
+      { pid: 2083, argv: ["/bin/sh", "-c", `${AGEND} fleet start`], env: { HOME: "/home/u" } }] }).d);
+    expect(byId(wrapper, "P2")).toEqual({ id: "P2", ok: true });
+    const viaLauncher = await runUpdatePreflight({ localOnly: true }, rig({ texts: OTHER_PKG,
+      procs: [{ pid: 2085, argv: ["/usr/bin/node", `${OTHER}/launcher/agend.cjs`, "fleet", "start"], env: { HOME: "/home/u" } }] }).d);
+    expect(byId(viaLauncher, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: OTHER, home: "/home/u/.agend" } });
   });
 
   it("another live fleet on this home, or this package with another home, is shared-home (stop)", async () => {

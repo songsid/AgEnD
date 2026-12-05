@@ -32,7 +32,7 @@ async function world() {
   vi.spyOn(fm, "getInstanceInteraction").mockReturnValue(null);
   vi.spyOn(fm, "hasPendingIdleGatedDelivery").mockReturnValue(false);
   const child = Object.assign(new EventEmitter(), { unref() {} });
-  const launcher = vi.spyOn(fm, "launchInstalledUpdate").mockImplementation(async (_origin: unknown, current: unknown) => (current as () => boolean)() ? child : null);
+  const launcher = vi.spyOn(fm, "launchInstalledUpdate").mockImplementation(async (_origin: unknown, _claim: unknown, current: unknown) => (current as () => boolean)() ? child : null);
   const db = new Database(":memory:"); cleanup.push(() => { db.close(); }); IDLE_UPDATE_MIGRATION.up(db); HUB_MEMBER_UPDATES_MIGRATION.up(db);
   let now = Date.now();
   const options: MemberUpdatesOptions = { db, binding: "profile-A", hubName: "Team Hub", version: "2.3.5", current: () => true, service: () => true,
@@ -74,14 +74,14 @@ it("starts the same waiting request once after the owner's explicit confirmation
   expect((await raw(w.port, "POST", "/ui/update/start", a.write, { ...body, recommended: { revision: 1, version: "9.9.9" } })).status).toBe(400);
   expect((await raw(w.port, "POST", "/ui/update/start", a.write, body)).status).toBe(202);
   expect((await raw(w.port, "POST", "/ui/update/start", a.write, body)).status).toBe(202);
-  expect(w.launcher).toHaveBeenCalledTimes(1); expect(w.launcher.mock.calls[0]![2]).toBe(request.version);
+  expect(w.launcher).toHaveBeenCalledTimes(1); expect(w.launcher.mock.calls[0]![3]).toBe(request.version);
   expect(w.updates.view(request.id)?.state).toBe("updating");
   expect((await raw(w.port, "POST", `${reqPath(request.id)}/cancel`, a.write, {})).status).toBe(409);
 });
 it("honors session revocation during launch preparation without consuming the update claim", async () => {
   const w = await world(), a = w.session(), request = await w.admit();
   let release!: () => void, entered = false;
-  w.launcher.mockImplementation(async (_origin, current) => { entered = true; await new Promise<void>(r => { release = r; }); return (current as () => boolean)() ? w.child : null; });
+  w.launcher.mockImplementation(async (_origin, _claim, current) => { entered = true; await new Promise<void>(r => { release = r; }); return (current as () => boolean)() ? w.child : null; });
   const start = raw(w.port, "POST", "/ui/update/start", a.write, { confirm: "update-agend", hubRequestId: request.id });
   await vi.waitFor(() => expect(entered).toBe(true)); try { w.fm.webSessions.revokeById(a.id); } finally { release(); }
   expect((await start).status).toBe(409); expect(w.updates.view(request.id)?.state).toBe("waiting");
@@ -90,7 +90,7 @@ it("uses an expired request's verified target as a new local update without reop
   const w = await world(), a = w.session(), request = await w.admit(); w.advance(86_400_000); await w.updates.tick();
   expect(w.updates.view(request.id)?.state).toBe("expired");
   expect((await raw(w.port, "POST", "/ui/update/start", a.write, { confirm: "update-agend", hubRequestId: request.id })).status).toBe(202);
-  expect(w.launcher.mock.calls.at(-1)![2]).toBe(request.version); expect(w.updates.view(request.id)?.state).toBe("expired");
+  expect(w.launcher.mock.calls.at(-1)![3]).toBe(request.version); expect(w.updates.view(request.id)?.state).toBe("expired");
 });
 it("treats unknown execution, approval and an in-flight delivery as busy", async () => {
   const w = await world();
@@ -129,7 +129,7 @@ it("keeps a request-bound chat button for an administrator after refusing a stra
   const id = alerts[0].choices[0].id as string, nonce = id.slice("hub-fleet-update:".length, "hub-fleet-update:".length + 32);
   const press = (userId: string) => w.fm.handleHubFleetUpdateCallback({ callbackData: id, userId, chatId: "-100", messageId: "m1", ack: vi.fn() }, "tg", adapter);
   expect(await press("9")).toBe(true); expect(w.launcher).not.toHaveBeenCalled(); expect(w.fm.pendingHubFleetUpdates.get(nonce)).toBe(request.id);
-  expect(await press("1")).toBe(true); expect(w.launcher).toHaveBeenCalledTimes(1); expect(w.launcher.mock.calls[0]![2]).toBe(request.version);
+  expect(await press("1")).toBe(true); expect(w.launcher).toHaveBeenCalledTimes(1); expect(w.launcher.mock.calls[0]![3]).toBe(request.version);
 });
 
 it("keeps exact boot progress for a late Hub mount after startup clears the ordinary marker", async () => {
@@ -154,8 +154,8 @@ it("M-3770 (#4480 §4.1): the idle launch of a Hub request is unattended — its
   w.fm.getInstanceExecutionState.mockReturnValue("idle");
   await w.updates.tick();
   await vi.waitFor(() => expect(w.launcher).toHaveBeenCalledTimes(1));
-  expect(w.launcher.mock.calls[0]![3]).toBe("unattended");
+  expect(w.launcher.mock.calls[0]![4]).toBe("unattended");
   const p = await world(), owner = p.session(), asked = await p.admit();
   expect((await raw(p.port, "POST", "/ui/update/start", owner.write, { confirm: "update-agend", hubRequestId: asked.id })).status).toBe(202);
-  expect(p.launcher.mock.calls[0]![3]).toBe("press");
+  expect(p.launcher.mock.calls[0]![4]).toBe("press");
 });
