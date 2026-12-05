@@ -44,7 +44,6 @@ vi.mock("../src/update-host.js", async orig => {
   return { ...real, liveHand: (i: { home: string; prefix: string; service: unknown }) => () => liveOverride?.(i) ?? provenInstall(i) };
 });
 
-import { adoptUpdateMarker, setClaimedProgressStage } from "../src/update-marker.js";
 import { claimGoBackProgress, goBackWords, runGoBackUpdate, type Phase2Env } from "../src/update-phase2.js";
 import type { GoBackGuard } from "../src/update-goback.js";
 import type { HostEnv } from "../src/update-host.js";
@@ -207,71 +206,50 @@ describe("S-327: cli.ts wires --go-back", () => {
     expect(cli.slice(at, at + 600)).toMatch(/--go-back takes no other update option[\s\S]*gateFleetControl\(DATA_DIR, "update", \{ yes: opts\.yes \}\)[\s\S]*await goBackFromCli\(opts\.goBack\);\s*return;/);
   });
 
-  it("goBackFromCli: S-230's real guard, the progress record only through claimGoBackProgress and only once claimed, no launchd", () => {
+  it("goBackFromCli: S-230's real guard, an update marked running only through claimGoBackProgress, no stage written, no launchd", () => {
     const fn = cli.slice(cli.indexOf("async function goBackFromCli("), cli.indexOf("\n}\n", cli.indexOf("async function goBackFromCli(")));
     expect(fn).toMatch(/import\("\.\/update-goback-guard\.js"\)/);
     expect(fn).toMatch(/guard: realGoBackGuard,/);
-    expect(fn).toMatch(/claimGoBackProgress\(DATA_DIR, UPDATE_LAUNCH\.receipt, readFleetLockRecord\(DATA_DIR\)\?\.pid \?\? null\)/);
     expect(fn).not.toMatch(/markUpdateInProgress|clearUpdateMarker/);
-    // Prism #4876 r2: every stage written names the claimed record; none goes by the path alone.
-    expect(fn).not.toMatch(/setUpdateProgressStage\(/);
-    expect(fn.match(/setClaimedProgressStage\(/g)).toHaveLength(2);
-    expect(fn).toMatch(/progress: stage => \{ if \(claimed\) setClaimedProgressStage\(DATA_DIR, claimed, stage\); \}/);
-    expect(fn).toMatch(/if \(claimed\) setClaimedProgressStage\(DATA_DIR, claimed, words\.exitCode \? "failed" : "complete"/);
-    expect(fn).toMatch(/if \("refused" in claim\) return claim\.refused;\s*claimed = claim\.claimed;/);
+    // Prism #4876 r3: the CLI writes no stage at all (the web's progress comes with PR B), and never reads a launch receipt.
+    expect(fn).not.toMatch(/setUpdateProgressStage\(|setClaimedProgressStage|adoptUpdateMarker|UPDATE_LAUNCH\.receipt|progress: stage/);
+    expect(fn).toMatch(/claimProgress: \(\) => claimGoBackProgress\(DATA_DIR\),/);
     expect(fn).toMatch(/if \(service\.kind === "launchd"\) \{/);
     expect(fn).toMatch(/\^\\d\{8\}T\\d\{6\}Z-\[a-f0-9\]\{8\}\$/);
   });
 });
 
-describe("Prism #4876 P2-1, r2: claimGoBackProgress — only a free record, or this launch's own receipt; durable; nobody else's touched", () => {
+describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only; nobody else's record touched", () => {
   const path = (home: string) => join(home, "update-in-progress.json");
   const recordOf = (home: string) => readFileSync(path(home), "utf8");
   const scratchHome = () => { const h = mkdtempSync(join(tmpdir(), "goback-claim-")); dirs.push(h); return h; };
   const FLEET = 4_200_041, STARTED = Date.now() - 60_000;              // fresh: within the marker's 15 minutes
   const webReceipt = (stage: string, startedAt = STARTED, pid = FLEET) => JSON.stringify({ startedAt, pid,
     progress: { operation: "update", stage, target: { surface: "web", adapterId: "web-update", chatId: "web", messageId: `web-update:${startedAt}` } } });
-  const BUSY = { refused: "another update's progress is on record" }, UNRECORDED = { refused: "the update's progress can't be recorded" };
-  const readOnly = (h: string) => { chmodSync(h, 0o500); undo.push(() => chmodSync(h, 0o700)); };
+  const BUSY = "another update's progress is on record";
   const undo: (() => void)[] = [];
   afterEach(() => { afterBusyCheck = null; for (const u of undo.splice(0)) u(); });
 
-  it("another update's active receipt (downloading): refused, byte-identical", () => {
+  it("a receipt in progress — another update's, or even the fleet's preparing one for a web launch: refused, byte-identical", () => {
     const h = scratchHome();
-    writeFileSync(path(h), webReceipt("downloading", STARTED, process.pid));
-    const before = recordOf(h);
-    expect(claimGoBackProgress(h, undefined, FLEET)).toEqual(BUSY);
-    expect(claimGoBackProgress(h, STARTED, FLEET)).toEqual(BUSY);      // not "preparing", not the fleet's
-    expect(recordOf(h)).toBe(before);
-  });
-
-  it("the fleet's preparing receipt, but not this launch's (another startedAt): refused, byte-identical", () => {
-    const h = scratchHome();
-    writeFileSync(path(h), webReceipt("preparing"));
-    const before = recordOf(h);
-    expect(claimGoBackProgress(h, STARTED + 1, FLEET)).toEqual(BUSY);
-    expect(claimGoBackProgress(h, STARTED, FLEET + 1)).toEqual(BUSY);
-    expect(recordOf(h)).toBe(before);
-  });
-
-  it("this launch's own receipt: taken — the receipt kept, this writer's pid, tagged; the claim names it", () => {
-    const h = scratchHome();
-    writeFileSync(path(h), webReceipt("preparing"));
-    expect(claimGoBackProgress(h, STARTED, FLEET, STARTED + 5, 4_200_043)).toEqual({ claimed: { startedAt: STARTED, receipt: { startedAt: STARTED, messageId: `web-update:${STARTED}`, operation: "update" } } });
-    expect(JSON.parse(recordOf(h))).toMatchObject({ startedAt: STARTED, pid: 4_200_043, writerBound: true, progress: { stage: "preparing", target: { messageId: `web-update:${STARTED}` } } });
+    for (const record of [webReceipt("downloading", STARTED, process.pid), webReceipt("preparing")]) {
+      writeFileSync(path(h), record);
+      expect(claimGoBackProgress(h)).toBe(BUSY);
+      expect(recordOf(h)).toBe(record);
+    }
   });
 
   it("no record: a fresh, tagged record of its own, made by an exclusive create", () => {
     const h = scratchHome();
-    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual({ claimed: { startedAt: 1_000, receipt: null } });
+    expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBeNull();
     expect(JSON.parse(recordOf(h))).toEqual({ startedAt: 1_000, pid: 4_200_043, writerBound: true });
   });
 
-  it("r2: a settled record, or a gone writer's, is left exactly as it is — claimed, with no record to write stages to", () => {
+  it("r2: a settled record, or a gone writer's, is left exactly as it is", () => {
     const h = scratchHome();
     for (const record of [webReceipt("complete", Date.now() - 1000), webReceipt("failed", Date.now() - 1000), JSON.stringify({ startedAt: Date.now() - 1000, pid: 4_200_097, writerBound: true })]) {
       writeFileSync(path(h), record);
-      expect(claimGoBackProgress(h, undefined, null, 2_000, 4_200_043)).toEqual({ claimed: null });
+      expect(claimGoBackProgress(h, 2_000, 4_200_043)).toBeNull();
       expect(recordOf(h)).toBe(record);
     }
   });
@@ -280,59 +258,20 @@ describe("Prism #4876 P2-1, r2: claimGoBackProgress — only a free record, or t
     const h = scratchHome();
     const published = webReceipt("preparing", Date.now(), FLEET);
     afterBusyCheck = () => writeFileSync(path(h), published);
-    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual(BUSY);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe(BUSY);
     expect(recordOf(h)).toBe(published);
-    // Same over a settled record: the settled one is never cleared first, the new receipt survives.
+    // Over a settled record too: it is never cleared first, so the new receipt survives.
     writeFileSync(path(h), webReceipt("complete", Date.now() - 1000));
     afterBusyCheck = () => writeFileSync(path(h), published);
-    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual(BUSY);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe(BUSY);
     expect(recordOf(h)).toBe(published);
   });
 
-  it("r2: a claim whose record can't be written fails — fresh, and this launch's own receipt (left as it was)", () => {
+  it("r2: a record that can't be written refuses the claim", () => {
     if (process.getuid?.() === 0) return;                              // root writes anyway
     const h = scratchHome();
-    readOnly(h);
-    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toEqual(UNRECORDED);
+    chmodSync(h, 0o500); undo.push(() => chmodSync(h, 0o700));
+    expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress can't be recorded");
     expect(existsSync(path(h))).toBe(false);
-    const own = scratchHome();
-    writeFileSync(path(own), webReceipt("preparing"));
-    const before = recordOf(own);
-    readOnly(own);
-    expect(claimGoBackProgress(own, STARTED, FLEET, STARTED + 5, 4_200_043)).toEqual(UNRECORDED);
-    expect(recordOf(own)).toBe(before);
-  });
-
-  it("r2: stages are written only into the claimed record — a successor published since is never marked", () => {
-    const h = scratchHome();
-    writeFileSync(path(h), webReceipt("preparing"));
-    const claim = claimGoBackProgress(h, STARTED, FLEET, STARTED + 5, 4_200_043);
-    if (!("claimed" in claim) || !claim.claimed) throw new Error("expected a claim");
-    expect(setClaimedProgressStage(h, claim.claimed, "stopping")).toBe(true);
-    expect(JSON.parse(recordOf(h)).progress.stage).toBe("stopping");
-    // The fleet's watcher settles it and a new update publishes its own receipt: the terminal write leaves that alone.
-    const successor = webReceipt("preparing", STARTED + 10_000, FLEET);
-    writeFileSync(path(h), successor);
-    expect(setClaimedProgressStage(h, claim.claimed, "complete", { version: "2.4.0" })).toBe(false);
-    expect(recordOf(h)).toBe(successor);
-  });
-
-  it("r2: adopting takes only the record it names — another one there is left alone", () => {
-    const h = scratchHome();
-    const other = webReceipt("preparing", STARTED + 10_000, FLEET);
-    writeFileSync(path(h), other);
-    expect(adoptUpdateMarker(h, { startedAt: STARTED, receipt: { startedAt: STARTED, messageId: `web-update:${STARTED}`, operation: "update" } }, 4_200_043)).toBe(false);
-    expect(recordOf(h)).toBe(other);
-  });
-});
-
-describe("Prism #4876 P2-1: the launch names its receipt — read once, removed from the environment", () => {
-  it("takeUpdateLaunch: the receipt's startedAt (digits only), taken out like the key", async () => {
-    const { takeUpdateLaunch, UPDATE_LAUNCH_RECEIPT_ENV } = await import("../src/update-selection-preflight.js");
-    const env: NodeJS.ProcessEnv = { [UPDATE_LAUNCH_RECEIPT_ENV]: "1796000000123" };
-    expect(takeUpdateLaunch(env)).toEqual({ key: undefined, chat: false, receipt: 1796000000123 });
-    expect(env).toEqual({});
-    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "12x" })).toEqual({ key: undefined, chat: false });
-    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "99999999999999999" })).toEqual({ key: undefined, chat: false });
   });
 });
