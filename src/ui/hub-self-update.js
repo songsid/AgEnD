@@ -189,7 +189,7 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
       : html`<p><span class="hub-self-update-mark" aria-hidden="true"><${Icon} name="check" size=${14} /></span>${hu("canUpdate")}</p>`}</div>` : null;
   const tail = html`
     ${Array.isArray(info.pause) ? html`<div class="hub-self-update-pause">
-      <p class="hub-self-update-pause-title"><strong>${hu("pauseTitle")}</strong></p>
+      <p class="hub-self-update-pause-title">${hu("pauseTitle")}</p>
       ${info.pause.length ? html`<ul class="note hub-self-update-pause-list">${info.pause.map((w, i) => html`<li key=${i}>${pauseLine(w)}</li>`)}</ul>` : html`<p class="note hub-self-update-pause-none">${hu("pauseNone")}</p>`}
       <p class="note muted hub-self-update-pause-where">${keepPath(hu("pauseWhere"))}</p></div>` : null}
     ${press ? null : html`<p class="note hub-self-update-readonly">${hu("readOnly")}</p>`}
@@ -208,7 +208,7 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
       ${result ? html`<p class="hub-self-update-result" role="status">${result}</p>` : null}
       ${actions.filter(Boolean).length ? html`<div class="field-row hub-self-update-actions">${actions.filter(Boolean)}</div>` : null}
       ${tail}`
-    : html`<details class="hub-self-update-compact"><summary><span class="hub-self-update-summary">${info.current ? `v${info.current}` : "—"} · ${info.checkedAt ? hu("upToDate") : hu("notChecked")}</span></summary>
+    : html`<details class="hub-self-update-compact"><summary><span class="hub-self-update-chevron" aria-hidden="true"><${Icon} name="chevron" size=${14} /></span><span class="hub-self-update-summary">${info.current ? `v${info.current}` : "—"} · ${info.checkedAt ? hu("upToDate") : hu("notChecked")}</span></summary>
       ${versions}${checkedRow}${preflightLine}${tail}</details>`}
     ${press ? html`<${PickTimeHost} />` : null}
     </div>

@@ -196,3 +196,9 @@ it.each([["en", /^Last checked \d{2}:\d{2}( [AP]M)?$/], ["zh-TW", /^上次檢查
   const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ checkedAt: Date.now() - 60_000 })) });
   expect(text(p, ".hub-self-update-checked .note")).toMatch(shape);
 });
+
+it("the pause label is a plain label (not bold), and the folded line opens with the app's chevron icon", async () => {
+  const { p } = await mount("zh-TW", { hubUpdate: vi.fn(async () => view({ offer: null, card: null })) });
+  expect(p.root.querySelector(".hub-self-update-pause-title strong")).toBeNull();
+  expect(p.root.querySelector(".hub-self-update-compact > summary .hub-self-update-chevron svg")).not.toBeNull();
+});

@@ -406,8 +406,9 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 /* The surface and corners of Overview's own tiles (.hub-ov-card), so the section reads as one of them. */
 .hub-self-update-card { display: flex; flex-direction: column; gap: var(--s-2); background: var(--surface-2); border-radius: var(--r-md); }
 .hub-self-update-pause { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-1); }
-.hub-self-update-pause-title { font-size: var(--fs-sm); color: var(--text-2); }
-.hub-self-update-help code { white-space: nowrap; font-family: var(--font-mono); background: var(--inline-code); border-radius: var(--r-sm); padding: 0 var(--s-1); }
+.hub-self-update-pause-title { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-2); }
+/* The page's own background on the tile surface (--inline-code is the tile's colour here, so it would not show). */
+.hub-self-update-help code { white-space: nowrap; font-family: var(--font-mono); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 0.3em; margin: 0; }
 /* Fill the width: Administration's text-wrap: pretty and CJK word-break: keep-all (both rules above) kept a long zh run
    such as 「的人和已連接的」 whole and left a third of a 360 px line empty here. The command and the menu path stay nowrap. */
 .hub-admin-col .hub-self-update-card :is(p, .note) { text-wrap: wrap; word-break: normal; }
@@ -420,5 +421,9 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 .hub-self-update-checked { flex-wrap: wrap; gap: var(--s-2); }
 .hub-self-update-actions { flex-wrap: wrap; gap: var(--s-2); }
 .hub-self-update .btn:not(.btn-primary) { border-color: var(--border-strong); }
-.hub-self-update-compact > summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.hub-self-update-compact > summary { cursor: pointer; font-weight: var(--fw-semibold); list-style: none; display: flex; align-items: center; gap: var(--s-1); }
+.hub-self-update-compact > summary::-webkit-details-marker { display: none; }
+/* The app's chevron (points down): turned to point right while folded. */
+.hub-self-update-chevron { display: inline-flex; color: var(--text-3); transform: rotate(-90deg); transition: transform .15s; }
+.hub-self-update-compact[open] .hub-self-update-chevron { transform: none; }
 .hub-self-update-compact[open] > summary { margin-bottom: var(--s-2); }
