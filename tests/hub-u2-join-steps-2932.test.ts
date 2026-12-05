@@ -175,8 +175,8 @@ describe("step 2: who can join", () => {
     expect(p.root.querySelector("[data-step2-paused]")).toBeNull();
     expect(p.root.querySelector("[data-step2-by-code]")).toBeTruthy();
   });
-  it.each([["en", "A live join code you make in step 3 counts for this step.", "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work."],
-    ["zh-TW", "你在步驟 3 建立的有效加入碼也算完成這一步。", "步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。"]])("Prism #4826: a Manage joining holder's paused step 2 makes no code claim (%s)", async (lang, claim, paused) => {
+  it.each([["en", "A live join code you make below counts for this step.", "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work."],
+    ["zh-TW", "你在下方建立的有效加入碼也算完成這一步。", "步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。"]])("Prism #4826: a Manage joining holder's paused step 2 makes no code claim (%s)", async (lang, claim, paused) => {
     const c = client({ codes: [{ id: "c1", state: "live" }] });
     const props: any = { view: { enabled: false, revision: 4, companyLink: null }, groups: false, listElsewhere: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" };
     const p = await mount(js.HubJoinCard, props, lang); await settle(10);
@@ -186,8 +186,44 @@ describe("step 2: who can join", () => {
     expect(step().textContent).not.toContain(claim); expect(step().querySelector("[data-step2-paused]").textContent).toBe(paused);
     expect(step().querySelector("[data-step2-by-code]")).toBeNull(); expect(step().querySelector(".tag.ok")).toBeNull();
     await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: true, revision: 5, companyLink: null } })); await settle(10);
-    expect(step().querySelector("small.note").textContent).toBe(lang === "en" ? "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step." : "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。");
+    expect(step().querySelector("small.note").textContent).toBe(lang === "en" ? "Hub administrators set who can connect a Fleet. A live join code you make below counts for this step." : "誰可以連接 Fleet 由 Hub 管理員設定。你在下方建立的有效加入碼也算完成這一步。");
     expect(step().querySelector("[data-step2-paused]")).toBeNull();
+  });
+  // S-306 (Lumen, S-304 point 3): step 2 holds both ways (allowed list, then join codes); step 3 only the instructions.
+  it.each([["en", "Use the allowed list or a join code; either is enough."], ["zh-TW", "用允許清單或加入碼，兩種都可以。"]])("S-306: join codes are step 2's second way; step 3 is the instructions only (%s)", async (lang, either) => {
+    const c = client({ codes: [{ id: "c1", state: "live" }] });
+    const props: any = { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" };
+    {
+      const p = await mount(js.HubJoinCard, props, lang); await settle(20);
+      const two = p.root.querySelector("li[data-step='2']"), three = p.root.querySelector("li[data-step='3']");
+      // The slot keeps its id (links to it still land), now inside step 2, after the allowed-list block.
+      const slot = p.root.querySelector("#hubEnrolmentCodeSlot");
+      expect(slot && two.contains(slot)).toBe(true); expect(three.querySelector("#hubEnrolmentCodeSlot")).toBeNull();
+      const all = [...two.querySelectorAll("*")]; expect(all.indexOf(slot)).toBeGreaterThan(all.indexOf(two.querySelector(".hub-join-groups-link")));
+      expect(two.querySelector("small.note").textContent).toBe(either);
+      // Done by the live code; step 3 is ready: the sentence and its copy button only.
+      expect(two.querySelector(".tag.ok")).not.toBeNull(); expect(two.querySelector("[data-step2-by-code]")).not.toBeNull();
+      expect(three.querySelector(".hub-join-sentence")).not.toBeNull(); expect(three.querySelectorAll("button")).toHaveLength(1);
+      // Lumen #4827 + Prism: done by the code, so step 3 says members who use a code need its own instructions (conditional).
+      expect(three.querySelector("[data-step3-code-only]").textContent).toBe(lang === "en" ? "Members who join with a join code need the code itself: send its own instructions from step 2 (its Copy button)." : "用加入碼加入的成員需要那組碼：請傳步驟 2 那組碼的說明（按那組碼的「複製」）。");
+      // Step 1 off: the lead goes back to the hint (codes don't work then), and the slot stays in step 2.
+      await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: false, revision: 5, companyLink: null } })); await settle(20);
+      expect(p.root.querySelector("li[data-step='2'] small.note").textContent).not.toBe(either);
+      expect(p.root.querySelector("li[data-step='2'] #hubEnrolmentCodeSlot")).not.toBeNull();
+      // Prism #4827: code-only (the session offers no group permissions, so no allowed-list editor link): the lead never
+      // offers the allowed list as a way, and the codes still sit in step 2.
+      await p.mount(h(js.HubJoinCard, { ...props, groups: false })); await settle(20);
+      const only = p.root.querySelector("li[data-step='2']");
+      expect(only.querySelector(".hub-join-groups-link")).toBeNull(); expect(only.querySelector("#hubEnrolmentCodeSlot")).not.toBeNull();
+      expect(only.querySelector("small.note").textContent).not.toBe(either);
+      // Leader ruling: its own lead, step2CodeOnly, while step 1 is on.
+      expect(only.querySelector("small.note").textContent).toBe(lang === "en" ? "Create a join code below; a live code completes this step." : "在下方建立加入碼；有一組有效的加入碼，這一步就算完成。");
+      // Step 1 off on that path: the hint and the paused line, not the code-only lead.
+      await p.mount(h(js.HubJoinCard, { ...props, groups: false, view: { enabled: false, revision: 6, companyLink: null } })); await settle(20);
+      const offTwo = p.root.querySelector("li[data-step='2']");
+      expect(offTwo.querySelector("small.note").textContent).toBe(lang === "en" ? "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too." : "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。");
+      expect(offTwo.querySelector("[data-step2-paused]")).not.toBeNull();
+    }
   });
   it("S-296: with no live code the empty list still says so, and no reason is shown", async () => {
     const c = client({ codes: [] });
@@ -203,6 +239,14 @@ describe("step 2: who can join", () => {
     expect([...p.root.querySelectorAll("li[data-step] .tag.ok")].length).toBe(2);
     expect(p.root.querySelector("li[data-step='3'] button").disabled).toBe(false);
     expect(p.root.querySelector(".hub-join-sentence").textContent).toBe("In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the organization account.");
+    expect(p.root.querySelector("[data-step3-code-only]")).toBeNull();   // Lumen #4827: the allowed list lets people in
+  });
+  it("Lumen #4827: a live code beside an allowing entry keeps step 3 as it is", async () => {
+    const c = client({ codes: [{ id: "c1", state: "live" }], policy: { state: "enabled", groups: [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }] } });
+    const p = await mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" });
+    await settle(20);
+    expect(p.root.querySelector(".hub-join-sentence")).not.toBeNull();
+    expect(p.root.querySelector("[data-step2-by-code]")).toBeNull(); expect(p.root.querySelector("[data-step3-code-only]")).toBeNull();
   });
 });
 

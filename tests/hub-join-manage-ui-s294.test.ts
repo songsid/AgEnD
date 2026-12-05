@@ -58,9 +58,9 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     expect(f.p.root.textContent).not.toContain("Manage joining");
     expect(f.p.root.querySelector(".hub-join-card .err")).toBeNull();
     expect(f.p.root.textContent).not.toContain("Could not refresh the Hub settings");
-    // Join codes are theirs: step 3's code list is read and its Create button is live (step 1 is on). The code module loads
+    // Join codes are theirs: step 2's code list (S-306) is read and its Create button is live (step 1 is on). The code module loads
     // lazily, so wait for it (under a loaded machine it can land after the switch).
-    const create = () => [...f.p.root.querySelectorAll('li[data-step="3"] button')].find((b: any) => b.textContent === "Create join code") as any;
+    const create = () => [...f.p.root.querySelectorAll('li[data-step="2"] button')].find((b: any) => b.textContent === "Create join code") as any;
     await until(() => create());
     expect(f.c.enrolmentCodes).toHaveBeenCalled();
     expect(create().disabled).toBe(false);
@@ -78,8 +78,8 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     // In place of the editor's instructions (add, save): who sets it, and what counts instead. No editor, no other note.
     const step2 = f.p.root.querySelector('li[data-step="2"]');
     expect(step2.querySelector("small.note").textContent).toBe(lang === "en"
-      ? "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step."
-      : "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。");
+      ? "Hub administrators set who can connect a Fleet. A live join code you make below counts for this step."
+      : "誰可以連接 Fleet 由 Hub 管理員設定。你在下方建立的有效加入碼也算完成這一步。");
     expect(step2.textContent).not.toContain(lang === "en" ? "then save" : "然後儲存");
     expect(step2.querySelector('.note[role="status"]')).toBeNull();
   });
@@ -98,7 +98,7 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
   it.each(["admin", "join.manage"] as const)("the join-code dialog as %s: an AD-group scope only for the administrator; a directory-wide code is made", async (who) => {
     const f = await mount(who);
     f.c.createEnrolmentCode.mockImplementation(async () => ({ ok: true, freeFleetRows: 200 }));
-    const createButton = () => [...f.p.root.querySelectorAll('li[data-step="3"] button')].find((b: any) => b.textContent === "Create join code") as any;
+    const createButton = () => [...f.p.root.querySelectorAll('li[data-step="2"] button')].find((b: any) => b.textContent === "Create join code") as any;
     await until(() => createButton() && !createButton().disabled);
     fire(createButton(), "click"); await settle(10);
     await until(() => f.p.root.querySelector("#hubEnrolmentCreate"));

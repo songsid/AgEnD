@@ -240,13 +240,20 @@ what the Hub has saved.
 2. **Who can connect a Fleet** — the allowed list and roles decide it. The step counts the allowed-list entries that let
    people connect a Fleet ("1 of 3 allowed-list entries lets people connect a Fleet.", 「允許清單有 3 個項目，其中 1 個可以連接
    Fleet。」) and shows **Edit the allowed list**, which opens Permissions → **Allowed list** (the one
-   editor, see [Group permissions](#group-permissions)). A live join code also completes this step.
+   editor, see [Group permissions](#group-permissions)). Under it are the join codes (**Create join code** and the
+   list): "Use the allowed list or a join code; either is enough." (「用允許清單或加入碼，兩種都可以。」) A live join code
+   also completes this step.
    - Group search needs Active Directory over LDAPS. If the directory cannot list groups the card says so: check it
      with **Edit AD connection** on the Administration page, or use individual invitations or a join code.
+   - When the allowed list isn't available on this page, step 2 says "Create a join code below; a live code
+     completes this step." (「在下方建立加入碼；有一組有效的加入碼，這一步就算完成。」)
+   - Someone whose role has **Manage joining** sees "Hub administrators set who can connect a Fleet." and can still
+     create join codes in this step, for anyone in the organization directory.
 3. **Tell members how to connect** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
    AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account.") and **Copy these
    instructions**. Before that the button is off and says what is missing ("Finish step 2 first.", or the paused line
-   while step 1 is off). Join codes are created here too.
+   while step 1 is off). This step holds only the instructions. When a join code completes step 2, a line says members
+   who join with a join code need the code itself: send its own instructions (its **Copy** in step 2).
 
 Under the card: **Individual invitations** (see [Administration](#administration)) and **Link with key fingerprint
 (Advanced)**, a long link that also carries the Hub's identity, for a member who must check the fingerprint by
@@ -255,9 +262,11 @@ hand. Step 2's **Edit the allowed list** opens the allowed list, described under
 ## Join codes
 
 A join code (加入碼) lets many people connect at once without adding a group first, for example everyone at a workshop.
-Only the configured Hub administrator can manage them.
+The Hub administrator and anyone whose role has **Manage joining** (「管理加入方式」) can manage them. A **Manage
+joining** holder makes codes for anyone in the organization directory; only the administrator can limit a code to one AD
+group.
 
-**Create.** In step 3 of the card, **Create join code**:
+**Create.** In step 2 of the card, under the allowed list, **Create join code**:
 - **Valid until:** In 1 hour, End of today (the default), or In 7 days. A code cannot be extended.
 - **Maximum Fleets:** 1–200, 30 by default. It is how many Fleets in total can connect with this code.
 - **Who can use it:** Anyone in the organization directory, or One AD group (search, or **Use the group's

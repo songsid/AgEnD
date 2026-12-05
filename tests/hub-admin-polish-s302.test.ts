@@ -72,7 +72,7 @@ describe("S-303: the numbered steps keep their spacing", () => {
 describe("S-303: step 2 says \"too\" once", () => {
   it("en and zh-TW", () => {
     const src = read("src/ui/hub-join-steps.js");
-    for (const s of ['step2Code: " A live join code also completes this step."', 'step2Code: "有一組有效的加入碼，這一步就算完成。"']) expect(src).toContain(s);
+    expect(src).not.toContain("step2Code:");   // S-306 (Prism #4827): step2Either replaced it
     for (const s of ["A live join code counts too.", "有效的加入碼也算完成。"]) expect(src).not.toContain(s);
   });
 });
