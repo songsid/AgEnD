@@ -14,9 +14,9 @@ register("hubCodeScopeLine", {
 // S-305 (Lumen, S-304 point 11): the create dialog's own lines, with their consumer.
 register("hubCodeCreate", {
   en: { maxHint: "How many Fleets in total can connect with this code (1–200).",
-    noGroups: "This directory can't list groups for permissions: that needs Active Directory over LDAPS." },
+    noGroups: "One AD group isn't available: this directory can't list groups (that needs Active Directory over LDAPS)." },
   "zh-TW": { maxHint: "這組碼總共可以連接幾台 Fleet（1–200）。",
-    noGroups: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。" },
+    noGroups: "無法選「一個 AD 群組」：這個目錄無法列出群組（需要 Active Directory 並使用 LDAPS）。" },
 });
 const hc = key => t(`hubCodeCreate.${key}`);
 import { jf } from "./hub-joincode-flow-strings.js";

@@ -71,7 +71,7 @@ describe("<GroupSearch>", () => {
     const client = { searchGroups: vi.fn(async () => answers.shift()) }, onUnsupported = vi.fn();
     const p = await mount(client, { onUnsupported });
     const note = () => p.root.querySelector("#hubGroupSearchNote")?.textContent;
-    await type(p, "zz"); await wait(); await settle(8); expect(p.root.querySelector("[data-group-use-dn]")).toBeNull(); expect(note()).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base. If you know the group's distinguished name, add it by that.");
+    await type(p, "zz"); await wait(); await settle(8); expect(p.root.querySelector("[data-group-use-dn]")).toBeNull(); expect(p.root.querySelector("[data-group-none-dn]")).toBeNull(); expect(note()).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base.");
     await type(p, "aa"); await wait(); await settle(8); expect(note()).toBe("More groups match. Type more of the name.");
     await type(p, "ab"); await wait(); await settle(8); expect(note()).toBe("Too many searches. Try again in 60 seconds.");
     await type(p, "ac"); await wait(); await settle(8); expect(note()).toContain("could not be searched");
@@ -82,8 +82,21 @@ describe("<GroupSearch>", () => {
     const client = { searchGroups: vi.fn(async () => ({ ok: true, groups: [], truncated: false })) }, onUseDn = vi.fn();
     const p = await mount(client, { onUseDn });
     await type(p, "zz"); await wait(); await settle(8);
+    expect(p.root.querySelector("#hubGroupSearchNote").textContent).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base.");
+    expect(p.root.querySelector("[data-group-none-dn]").textContent).toBe("If you know the group's distinguished name, add it by that instead.");
     const b = p.root.querySelector("[data-group-use-dn]"); expect(b.textContent).toBe("Add by distinguished name");
     fire(b, "click"); expect(onUseDn).toHaveBeenCalledTimes(1);
+  });
+  it("S-305: the zh-TW no-match lines", async () => {
+    const i18n = await import("/assets/app-i18n.js"); i18n.setLang("zh-TW", { store: false });
+    try {
+      const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: "zh-TW" } }); mounted.push(p);
+      await p.mount(h(gs.GroupSearch, { client: { searchGroups: vi.fn(async () => ({ ok: true, groups: [], truncated: false })) }, onUseDn: () => {} })); await settle(6);
+      await type(p, "zz"); await wait(); await settle(8);
+      expect(p.root.querySelector("#hubGroupSearchNote").textContent).toBe("沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。");
+      expect(p.root.querySelector("[data-group-none-dn]").textContent).toBe("如果你知道群組的辨別名稱，可以改用它新增。");
+      expect(p.root.querySelector("[data-group-use-dn]").textContent).toBe("用辨別名稱新增");
+    } finally { i18n.setLang("en", { store: false }); }
   });
   it("two pickers on one page (U2's step 2 under B2's scope dialog): each takes its own id; its label and note follow it", async () => {
     expect(gs.groupSearchIdV1).toBe(true);
@@ -95,7 +108,7 @@ describe("<GroupSearch>", () => {
     const second = p.root.querySelector("#hubEnrolmentScopeSearch"); second.value = "zz"; fire(second, "input"); await settle(4);
     await new Promise(r => setTimeout(r, 330)); await settle(8);
     expect(second.getAttribute("aria-describedby")).toBe("hubEnrolmentScopeSearchNote");
-    expect(p.root.querySelector("#hubEnrolmentScopeSearchNote")?.textContent).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base. If you know the group's distinguished name, add it by that.");
+    expect(p.root.querySelector("#hubEnrolmentScopeSearchNote")?.textContent).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base.");
     expect(p.root.querySelector("#hubGroupSearchNote")).toBeNull();
   });
 });

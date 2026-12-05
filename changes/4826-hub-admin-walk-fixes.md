@@ -2,7 +2,7 @@
 section: Fixed
 ---
 - **Hub:** Administration is clearer:
-  - Turning off "Let members connect Fleets" now asks first, because requests in progress end and join codes stop working. The card then says what was saved.
+  - Turning off **Allow organization-account Fleet connections** now asks first, because requests in progress end and join codes stop working. The card then says what was saved.
   - While it is off, steps 2 and 3 say they are paused.
   - An AD group search that finds nothing explains why and offers **Add by distinguished name**.
   - Personal agents, when off, show only the off line.

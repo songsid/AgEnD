@@ -37,17 +37,23 @@ describe("S-305: the create dialog's hints (Lumen, S-304 point 11)", () => {
     expect(p.root.querySelector("#hubCodeMax").getAttribute("aria-describedby")).toBe("hubCodeMaxHint");
     const box = p.root.querySelector("#hubEnrolmentScopeSearch"); box.value = "zz"; fire(box, "input");
     await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
-    expect(p.root.querySelector("#hubEnrolmentScopeSearchNote").textContent).toContain("If you know the group's distinguished name, add it by that.");
+    expect(p.root.querySelector("#hubEnrolmentScopeSearchNote").textContent).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base.");
+    expect(p.root.querySelector("dialog [data-group-none-dn]").textContent).toBe("If you know the group's distinguished name, add it by that instead.");
     fire(p.root.querySelector("dialog [data-group-use-dn]"), "click"); await settle(8);
     expect(p.root.querySelector("#hubEnrolmentScopeSearch")).toBeNull(); expect(p.root.querySelector("#hubCodeGroupDn")).not.toBeNull();
   });
-  it("a directory that cannot list groups: One AD group is disabled and the dialog says why", async () => {
+  it.each([["en", "One AD group isn't available: this directory can't list groups (that needs Active Directory over LDAPS).", "How many Fleets in total can connect with this code (1–200).", "Create join code"],
+    ["zh-TW", "無法選「一個 AD 群組」：這個目錄無法列出群組（需要 Active Directory 並使用 LDAPS）。", "這組碼總共可以連接幾台 Fleet（1–200）。", "建立加入碼"]])("a directory that cannot list groups: One AD group is disabled and the dialog says why (%s)", async (lang, said, hint, create) => {
     const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: false })) });
-    const p = page({ url: "https://hub.example.test/ui/hub/admin" }); mounted.push(p); i18n.setLang("en", { store: false });
-    await p.mount(h(codes.HubEnrolmentCode, { client: c, enabled: true, host: "hub.example.test" })); await settle(15);
-    fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Create join code"), "click"); await settle(15);
-    expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(true);
-    expect(p.root.querySelector("[data-code-no-groups]").textContent).toBe("This directory can't list groups for permissions: that needs Active Directory over LDAPS.");
+    const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: lang } }); mounted.push(p); i18n.setLang(lang, { store: false });
+    try {
+      await p.mount(h(codes.HubEnrolmentCode, { client: c, enabled: true, host: "hub.example.test" })); await settle(15);
+      const open = [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === create);
+      fire(open, "click"); await settle(15);
+      expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(true);
+      expect(p.root.querySelector("[data-code-no-groups]").textContent).toBe(said);
+      expect(p.root.querySelector("#hubCodeMaxHint").textContent).toBe(hint);
+    } finally { i18n.setLang("en", { store: false }); }
   });
   it("a directory that lists groups keeps the option", async () => {
     const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: true })) }), p = await mount(c);

@@ -262,7 +262,7 @@ Only the configured Hub administrator can manage them.
 - **Who can use it:** Anyone in the organization directory, or One AD group (search, or **Use the group's
   distinguished name** → **Find group**). Search finds security groups by the start of their name inside the
   directory's search base; when it finds nothing it says so and offers **Add by distinguished name**. A directory that
-  cannot list groups disables One AD group and says why.
+  cannot list groups disables **One AD group** and says why.
 - Under **More**, **Fleets per person:** 1–8, 1 by default.
 
 The card then shows the code (8 characters, `XXXX-XXXX`) and "In AgEnD Settings → Hub, enter *hub.example.com* and this
