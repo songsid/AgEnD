@@ -16,7 +16,7 @@ import type Database from "better-sqlite3";
 import { canonicalArguments, personKeyString, sha256 } from "./identity.js";
 import { HubProtocolError, validated } from "./validation.js";
 import type { HubActor, HubRequestContext, HubTx, PersonKey } from "./types.js";
-import type { HubLinkContext } from "./server.js";
+import type { HubLinkContext, HubOwnerOutcome } from "./server.js";
 import type { HubCore } from "./http/core.js";
 import { exposureOf, groupGrantName, HubGrantNotLonger, readExposure, readGrant, type ExposureRow, type HubCatalogService, type HubOwnerRecord } from "./catalog.js";
 import type { HubGrantSearch } from "./grant-search.js";
@@ -54,7 +54,7 @@ export interface HubOwnerManageDeps {
   sharingChanged?(exposureId: string): void;
 }
 
-type Out = { result: HubOwnerResult; after?: () => void };
+type Out = HubOwnerOutcome;
 interface Recorded { generation: number; owner: string; digest: string; exposure_id: string | null; groups: number; result: string }
 const ENVELOPE = 8 * 1024;
 
@@ -83,32 +83,49 @@ export function ownerPage<T>(rows: readonly T[], limit: number, budget = OWNER_P
 export class HubOwnerManage {
   constructor(private readonly d: HubOwnerManageDeps) {}
 
+  /** Calls with the same Fleet and operation id run one after another, so a retry racing its original gets its answer. */
+  private readonly running = new Map<string, Promise<unknown>>();
+
   async receive(incoming: HubOwnerRequest, link: HubLinkContext): Promise<Out> {
-    let after: (() => void) | undefined;
+    let after: (() => void) | undefined, acknowledgeAt: number | undefined;
     try {
       const request = validated(ownerRequestSchema, incoming);
       if (!link.current() || !this.d.core.live()) throw new HubProtocolError("stale");
       const ctx = this.context(link), owner = personKeyString(link.owner), generation = this.generation(link);
       await ctx.current();                                                     // G3 before anything is read
-      if (!isOwnerWrite(request.op)) return { result: this.ok(request.op, await this.read(request, ctx, link)) };
+      if (!isOwnerWrite(request.op)) {
+        const value = await this.read(request, ctx, link);
+        this.assertOwner(link);                                                // G3 again before anything is disclosed
+        return { result: this.ok(request.op, value) };
+      }
       const write = request as Extract<HubOwnerRequest, { operationId: string }>;
-      const digest = sha256(canonicalArguments({ op: write.op, input: write.input }));
-      const replay = await this.replay(write.operationId, digest, generation, owner, ctx, link);
-      if (replay) return { result: replay };
-      this.prune();
-      const value = await this.write(write, ctx, link, { generation, owner, digest }, fn => { after = fn; });
-      return { result: this.ok(write.op, value), after };
+      const key = `${link.fleetId}\u0000${write.operationId}`, earlier = this.running.get(key);
+      const run = (async () => {
+        await earlier?.catch(() => {});
+        const digest = sha256(canonicalArguments({ op: write.op, input: write.input }));
+        this.prune();                                                          // G10: past 24 hours an id answers nothing
+        const replay = await this.replay(write.operationId, digest, generation, owner, ctx, link);
+        if (replay) return replay;
+        const value = await this.write(write, ctx, link, { generation, owner, digest }, fn => { after = fn; }, v => { acknowledgeAt = v; });
+        return this.ok(write.op, value);
+      })();
+      this.running.set(key, run);
+      try { return { result: await run, after, ...(acknowledgeAt !== undefined ? { acknowledgeAt } : {}) }; }
+      finally { if (this.running.get(key) === run) this.running.delete(key); }
     } catch (error) {
-      return { result: this.refusal(error), after };
+      return { result: this.refusal(error, link), after, ...(acknowledgeAt !== undefined ? { acknowledgeAt } : {}) };
     }
   }
 
   // G3: the request context for the link's owner, never for anything the Fleet sent.
-  private context(link: HubLinkContext): HubRequestContext {
+  private context(link: HubLinkContext, linkCurrent: () => boolean = () => link.current()): HubRequestContext {
     const person = link.owner, key = personKeyString(person), sessionId = `member:${link.fleetId}`;
-    const live = () => this.d.core.live() && link.current();
+    // The link, and the owner's account as the Hub holds it now: once a directory answer marks it disabled, every fence
+    // of this call fails (current() reads the directory itself when the kept answer is old or unknown).
+    const linkLive = () => this.d.core.live() && linkCurrent();
+    const live = () => linkLive() && this.ownerStatus(link.owner) !== "disabled";
     const current = async (): Promise<HubActor> => {
-      if (!live()) throw new HubProtocolError("stale");
+      if (!linkLive()) throw new HubProtocolError("stale");
       if (!await this.d.core.eligible(person)) throw new HubOwnerIneligible();
       if (!live()) throw new HubProtocolError("stale");
       return { kind: "directory", person, sessionId };
@@ -122,6 +139,19 @@ export class HubOwnerManage {
         if (personKeyString(this.d.core.deps.config.administrator) !== key) throw new HubProtocolError("denied");
         return actor;
       } };
+  }
+  private ownerStatus(person: PersonKey): string | undefined {
+    return this.d.core.atomic(db => (db.prepare("SELECT status FROM hub_people WHERE person=?").get(personKeyString(person)) as { status: string } | undefined)?.status);
+  }
+  /** G3 at disclosure: a disabled owner is refused as such, a stale link as stale. */
+  private assertOwner(link: HubLinkContext): void {
+    if (this.ownerStatus(link.owner) === "disabled") throw new HubOwnerIneligible();
+    if (!this.d.core.live() || !link.current()) throw new HubProtocolError("stale");
+  }
+  /** G6: the directory profile group grants need (M-4147): GUID-bound AD groups the Hub can resolve. */
+  private groupCapable(): boolean {
+    const directory = this.d.core.deps.directory;
+    return directory.groupPolicy === "ad-direct-guid" && !!directory.resolvePolicyGroup;
   }
   private generation(link: HubLinkContext): number {
     const fleet = this.d.core.deps.store.read().fleets.find(f => f.id === link.fleetId);
@@ -143,14 +173,23 @@ export class HubOwnerManage {
 
   /** G10: a recorded result, after the checks a fresh call would pass; null when there is none. */
   private async replay(operationId: string, digest: string, generation: number, owner: string, ctx: HubRequestContext, link: HubLinkContext): Promise<HubOwnerResult | null> {
-    const row = this.d.core.atomic(db => db.prepare("SELECT generation,owner,digest,exposure_id,groups,result FROM hub_owner_operations WHERE fleet_id=? AND operation_id=?")
-      .get(link.fleetId, operationId) as Recorded | undefined);
+    const read = () => this.d.core.atomic(db => db.prepare("SELECT generation,owner,digest,exposure_id,groups,result FROM hub_owner_operations WHERE fleet_id=? AND operation_id=? AND at>=?")
+      .get(link.fleetId, operationId, this.d.core.now() - OWNER_REPLAY_MS) as Recorded | undefined);
+    const row = read();
     if (!row) return null;
     if (row.generation !== generation || row.owner !== owner) throw new HubProtocolError("stale");
     if (row.digest !== digest) throw new HubProtocolError("conflict");
-    if (row.exposure_id) this.d.core.atomic(db => this.bound(db, row.exposure_id!, link));
-    if (row.groups) await hubAdminForGroups(this.d.core, ctx);
-    if (!link.current()) throw new HubProtocolError("stale");
+    // A group write's answer only to a Hub admin, on the group profile, now: the permit is held to the disclosure below.
+    let admin: (() => void) | null = null;
+    if (row.groups) { if (!this.groupCapable()) throw new HubProtocolError("incompatible"); admin = await hubAdminForGroups(this.d.core, ctx); }
+    // After that await: the same row, still this Fleet's exposure, the profile, the permit, the owner and the link.
+    this.d.core.atomic(db => {
+      if (JSON.stringify(read()) !== JSON.stringify(row)) throw new HubProtocolError("stale");
+      if (row.exposure_id) this.bound(db, row.exposure_id, link);
+    });
+    if (row.groups && !this.groupCapable()) throw new HubProtocolError("incompatible");
+    admin?.();
+    this.assertOwner(link);
     return validated(ownerResultSchema, JSON.parse(row.result));
   }
   private prune(): void {
@@ -160,6 +199,8 @@ export class HubOwnerManage {
   private recorder<T, O extends OwnerOp>(link: HubLinkContext, op: O, operationId: string, w: { generation: number; owner: string; digest: string },
     ctx: HubRequestContext, exposureId: string, map: (raw: T) => OwnerValue<O>, groups: (raw: T) => boolean = () => false): HubOwnerRecord<T> {
     return (db: Database.Database, tx: HubTx, raw: T) => {
+      // G6 at the effect: a write that grants or keeps a whole AD group needs the group profile as it is now.
+      if (groups(raw) && !this.groupCapable()) throw new HubProtocolError("incompatible");
       const result = validated(ownerResultSchema, { ok: true, op, value: map(raw) });
       db.prepare("INSERT INTO hub_owner_operations(fleet_id,operation_id,generation,owner,op,digest,exposure_id,groups,result,at) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(link.fleetId, operationId, w.generation, w.owner, op, w.digest, exposureId, groups(raw) ? 1 : 0, JSON.stringify(result), this.d.core.now());
@@ -172,7 +213,7 @@ export class HubOwnerManage {
   }
 
   private async write(request: Extract<HubOwnerRequest, { operationId: string }>, ctx: HubRequestContext, link: HubLinkContext,
-    w: { generation: number; owner: string; digest: string }, defer: (refresh: () => void) => void): Promise<unknown> {
+    w: { generation: number; owner: string; digest: string }, defer: (refresh: () => void) => void, acknowledge: (version: number) => void): Promise<unknown> {
     const id = request.operationId;
     switch (request.op) {
       case "grant": {
@@ -184,7 +225,8 @@ export class HubOwnerManage {
         return { grantId: g.id, revision: g.revision, expiresAt: g.expiresAt };
       }
       case "extend": {
-        const input = request.input, { exposure } = this.d.core.atomic(db => this.boundGrant(db, input.grantId, link));
+        const input = request.input, { grant, exposure } = this.d.core.atomic(db => this.boundGrant(db, input.grantId, link));
+        if (grant.subject_kind === "group" && !this.groupCapable()) throw new HubProtocolError("incompatible");
         const g = await this.d.catalog.extendGrant(ctx, input,
           this.recorder(link, "extend", id, w, ctx, exposure.id, x => ({ grantId: x.id, revision: x.revision, expiresAt: x.expiresAt }), x => x.subject.kind === "group"));
         return { grantId: g.id, revision: g.revision, expiresAt: g.expiresAt };
@@ -197,8 +239,19 @@ export class HubOwnerManage {
       case "sharing": {
         const input = request.input;
         this.d.core.atomic(db => this.bound(db, input.exposureId, link));
-        await this.d.sharing.change(ctx, input.exposureId, { revision: input.revision, sharingEpoch: input.sharingEpoch, paused: input.paused },
-          { record: this.recorder<void, "sharing">(link, "sharing", id, w, ctx, input.exposureId, () => ({})), deferRefresh: defer });
+        // Pause and Resume advance the transport authorization version in their own transaction, which makes this link
+        // stale by design. Their fence and acknowledgment accept exactly the admitted version, or the one version this
+        // very transaction committed (admitted + 1) on this same connection; every other frame stays fenced.
+        const base = link.authorizationVersion, at = link.currentAt;
+        let advanced: number | undefined;
+        const transition = base === undefined || !at ? ctx : this.context(link, () => {
+          const now = this.d.core.deps.store.read().revocationVersion;
+          return now === base ? at(base) : advanced !== undefined && advanced === base + 1 && now === advanced && at(advanced);
+        });
+        await this.d.sharing.change(transition, input.exposureId, { revision: input.revision, sharingEpoch: input.sharingEpoch, paused: input.paused },
+          { record: this.recorder<void, "sharing">(link, "sharing", id, w, ctx, input.exposureId, () => ({})), deferRefresh: defer,
+            authorizationAdvanced: version => { advanced = version; } });
+        if (advanced !== undefined) acknowledge(advanced);
         try { this.d.sharingChanged?.(input.exposureId); } catch { /* the room agents re-read on their own sweep */ }
         return {};
       }
@@ -208,7 +261,9 @@ export class HubOwnerManage {
         const proof = { person: link.owner, assertCurrent: () => { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("stale"); } };
         const groups = this.d.previousAccess.ownerView(proof, input.exposureId).previous?.groupCount ?? 0;
         let admin: (() => void) | null = null;
-        if (groups) try { admin = await hubAdminForGroups(this.d.core, ctx); } catch (e) { if (!(e instanceof HubProtocolError && e.code === "denied") || e instanceof HubOwnerIneligible) throw e; }
+        // G6: without the group profile, or for an owner who is no Hub admin, the list's groups are skipped (not refused).
+        if (groups && this.groupCapable()) try { admin = await hubAdminForGroups(this.d.core, ctx); }
+        catch (e) { if (!(e instanceof HubProtocolError && e.code === "denied")) throw e; this.assertOwner(link); }
         return this.d.previousAccess.ownerUse(ctx, proof, input.exposureId, { revision: input.revision, digest: input.digest }, admin,
           this.recorder(link, "previous-use", id, w, ctx, input.exposureId, x => x, () => !!admin && groups > 0));
       }
@@ -248,7 +303,7 @@ export class HubOwnerManage {
     switch (request.op) {
       case "view": {
         const after = decodeCursor(request.input.cursor, idCursor);
-        const canGrantGroups = await this.canGrantGroups(ctx);
+        const canGrantGroups = await this.canGrantGroups(ctx, link);
         return this.d.core.atomic(db => {
           const rows = db.prepare(`SELECT * FROM hub_exposures WHERE fleet_id=? AND owner=? AND state<>'withdrawn' ${fleetOnly(db)}
             ${after ? "AND id>?" : ""} ORDER BY id LIMIT ?`).all(...[link.fleetId, personKeyString(link.owner), ...(after ? [after.id] : []), OWNER_VIEW_PAGE + 1]) as ExposureRow[];
@@ -272,14 +327,23 @@ export class HubOwnerManage {
       case "search": {
         const { exposureId, ...query } = request.input;
         this.d.core.atomic(db => this.bound(db, exposureId, link));
-        return this.d.grantSearch.search(ctx, exposureId, query);
+        const found = await this.d.grantSearch.search(ctx, exposureId, query) as Record<string, unknown>;
+        // A pasted list answers in entry order within the page's byte bound; `remaining` counts the entries left at its
+        // end, which the Fleet sends again on their own (one entry's answer always fits).
+        if (Array.isArray(found.resolved)) {
+          const page = ownerPage(found.resolved as unknown[], found.resolved.length);
+          return page.more ? { ...found, resolved: page.rows, remaining: found.resolved.length - page.rows.length } : found;
+        }
+        return found;
       }
       case "grant-preview": {
         const input = request.input;
         this.d.core.atomic(db => this.bound(db, input.exposureId, link));
         const view = await this.d.catalog.previewGrant(ctx, input) as { digest: string; gained: { id: string; name: string }[]; lost: { id: string; name: string }[] };
+        if (!this.groupCapable()) throw new HubProtocolError("incompatible");
+        const half = Math.floor((OWNER_PAGE_BYTES - ENVELOPE) / 2);
         return { digest: view.digest, gainedCount: view.gained.length, lostCount: view.lost.length,
-          gained: view.gained.slice(0, OWNER_PREVIEW_NAMES), lost: view.lost.slice(0, OWNER_PREVIEW_NAMES) };
+          gained: ownerPage(view.gained, OWNER_PREVIEW_NAMES, half).rows, lost: ownerPage(view.lost, OWNER_PREVIEW_NAMES, half).rows };
       }
       case "previous-view": {
         const id = request.input.exposureId;
@@ -305,11 +369,11 @@ export class HubOwnerManage {
   }
 
   private fence(ctx: HubRequestContext) { return { assertCurrent: () => { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("stale"); } }; }
-  private async canGrantGroups(ctx: HubRequestContext): Promise<boolean> {
-    const directory = this.d.core.deps.directory;
-    if (directory.groupPolicy !== "ad-direct-guid" || !directory.resolvePolicyGroup) return false;
+  private async canGrantGroups(ctx: HubRequestContext, link: HubLinkContext): Promise<boolean> {
+    if (!this.groupCapable()) return false;
     try { await hubAdminForGroups(this.d.core, ctx); return true; }
-    catch (e) { if (e instanceof HubProtocolError && e.code === "denied" && !(e instanceof HubOwnerIneligible)) return false; throw e; }
+    // hubAdminForGroups reports any denial as a plain one: a disabled owner is told so, never shown a "no groups" hint.
+    catch (e) { if (!(e instanceof HubProtocolError && e.code === "denied")) throw e; this.assertOwner(link); return false; }
   }
   private summary(db: Database.Database, row: ExposureRow, link: HubLinkContext) {
     const e = exposureOf(row), now = this.d.core.now();
@@ -342,8 +406,11 @@ export class HubOwnerManage {
   private ok(op: OwnerOp, value: unknown): HubOwnerResult {
     return validated(ownerResultSchema, { ok: true, op, value });
   }
-  private refusal(error: unknown): HubOwnerResult {
-    const code: OwnerErrorCode = error instanceof HubOwnerIneligible ? "owner-ineligible"
+  private refusal(error: unknown, link: HubLinkContext): HubOwnerResult {
+    // G3: an authority loss (a denial, a stale fence) while the Hub now holds the owner as disabled is that refusal.
+    let disabled = false;
+    if (error instanceof HubProtocolError && ["denied", "stale", "revoked"].includes(error.code)) { try { disabled = this.ownerStatus(link.owner) === "disabled"; } catch { /* closing */ } }
+    const code: OwnerErrorCode = error instanceof HubOwnerIneligible || disabled ? "owner-ineligible"
       : error instanceof HubGrantNotLonger ? "not-longer"
       : error instanceof HubRoomRefusal ? (error.status === 404 ? "not-found" : error.status === 403 ? "denied" : error.status === 409 ? "conflict" : "unavailable")
       : error instanceof HubProtocolError ? ({ invalid: "invalid", "not-found": "not-found", conflict: "conflict", denied: "denied", stale: "stale", revoked: "stale",

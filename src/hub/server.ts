@@ -42,7 +42,11 @@ import type { HubRelocation } from "./types.js";
 /** #3429 B: a matched relocation ack — what the decision rechecks (the link object is the server's own Connection). */
 export interface HubRelocationAck { fleetId: string; linkEpoch: number; digest: string; revision: number; readonly link: object }
 /** Optional operations negotiated at hello, plus the Hub-only fleet-info receiver offer. */
-export interface HubLinkContext { fleetId: string; owner: PersonKey; linkEpoch: number; current(): boolean; readonly features: ReadonlySet<string> }
+export interface HubLinkContext { fleetId: string; owner: PersonKey; linkEpoch: number; current(): boolean; readonly features: ReadonlySet<string>;
+  /** The transport authorization version this link was admitted at (absent on a context not made by HubServer). */
+  readonly authorizationVersion?: number;
+  /** current(), at a given authorization version instead of the admitted one: only for a transition this link's own call commits. */
+  currentAt?(revocationVersion: number): boolean }
 /** fleet-update-v1 is the existing explicit signal that this peer accepts a 32-name welcome. */
 export function hubWelcomeCapabilities(configured:readonly string[],member:readonly string[]):string[]{
   // The review marker is bilateral. Keep it out of a legacy member's bounded welcome.
@@ -104,9 +108,14 @@ export interface HubServerOptions {
    * M-4183 owner-manage-v1: one owner call. `after` runs once the result was sent (or 1 s at most): an authorization
    * refresh that reconnects every Fleet must not swallow the reply that reports it.
    */
-  owner?(request: HubOwnerRequest, context: HubLinkContext): Promise<{ result: HubOwnerResult; after?: () => void }>;
+  /**
+   * M-4183 owner-manage-v1. `acknowledgeAt`: the authorization version this call's own transition committed (Pause/Resume
+   * advance it, which makes the link stale); its result alone is still sent on this connection at exactly that version.
+   */
+  owner?(request: HubOwnerRequest, context: HubLinkContext): Promise<HubOwnerOutcome>;
 }
 /** Owner calls one link may have running at once; another is answered `limited` (retryable). */
+export interface HubOwnerOutcome { result: HubOwnerResult; after?: () => void; acknowledgeAt?: number }
 export const OWNER_IN_FLIGHT = 4;
 export class HubServer {
   private server: Server | null = null;
@@ -190,7 +199,9 @@ export class HubServer {
         if (!this.current() || !this.options.pairing.bindingCurrent(binding.fleetId, binding.generation, binding.revocationVersion)) { ws.terminate(); return; }
         let connection!: Connection;
         const context: HubLinkContext = { fleetId: binding.fleetId, owner: binding.owner, linkEpoch: binding.linkEpoch, features: new Set<string>(),
-          current: () => this.current() && this.connections.get(binding.fleetId) === connection && this.options.pairing.bindingCurrent(binding.fleetId, binding.generation, binding.revocationVersion) };
+          current: () => this.current() && this.connections.get(binding.fleetId) === connection && this.options.pairing.bindingCurrent(binding.fleetId, binding.generation, binding.revocationVersion),
+          authorizationVersion: binding.revocationVersion,
+          currentAt: version => this.current() && this.connections.get(binding.fleetId) === connection && this.options.pairing.bindingCurrent(binding.fleetId, binding.generation, version) };
         const link = new HubSocket(ws, { current: context.current, parse: parseMemberFrame, encode: encodeServerFrame,
           receive: frame => this.receive(frame, connection, binding.revocationVersion), closed: code => {
             for (const w of [...this.relocations.values()]) if (w.connection === connection) w.settle(null);   // #3429 B: its ack can no longer come
@@ -288,16 +299,20 @@ export class HubServer {
       connection.ownerInFlight = (connection.ownerInFlight ?? 0) + 1;
       const owner = this.options.owner, request = frame.payload;
       void (async () => {
-        let out: { result: HubOwnerResult; after?: () => void };
+        let out: HubOwnerOutcome;
         try { out = await owner(request, context); }
         catch (error) {
           try { this.options.log?.("warn", "Hub owner call failed", { fleetId: context.fleetId, op: request.op, error: error instanceof Error ? error.constructor.name : typeof error }); } catch { /* diagnostics only */ }
           out = { result: { ok: false, code: "unavailable", retryable: true } };
         } finally { connection.ownerInFlight = Math.max(0, (connection.ownerInFlight ?? 1) - 1); }
         try {
-          if (context.current()) {
+          // Every other frame on this link stays fenced by the admitted version; only this exact acknowledgment may use the
+          // version its own transition committed (admitted + 1), and only on this very connection.
+          const ack = out.acknowledgeAt, base = context.authorizationVersion, at = context.currentAt;
+          const own = ack !== undefined && base !== undefined && at && ack === base + 1 ? () => at(ack) : undefined;
+          if (own ? own() : context.current()) {
             let timer: NodeJS.Timeout | undefined;
-            await Promise.race([link.send(reply(out.result)).catch(() => {}), new Promise<void>(resolve => { timer = setTimeout(resolve, 1_000); timer.unref?.(); })]);
+            await Promise.race([link.send(reply(out.result), own).catch(() => {}), new Promise<void>(resolve => { timer = setTimeout(resolve, 1_000); timer.unref?.(); })]);
             clearTimeout(timer);
           }
         } finally { try { out.after?.(); } catch { /* the refresh owns its own failure */ } }

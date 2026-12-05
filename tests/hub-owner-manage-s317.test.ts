@@ -1,7 +1,8 @@
 // M-4183 S-317: the Hub side of owner-manage-v1 (docs/design/hub-owner-management-in-fleet.md §2 G3–G10, §5).
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
+import { person } from "./helpers/hub-s3b-rig.js";
+import { asGroup, DAY, FEATURES, groupProfile, groupRoom, rigs, world } from "./helpers/hub-owner-manage-world.js";
 import { hubRig } from "./helpers/hub-rig.js";
 import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { personKeyString } from "../src/hub/identity.js";
@@ -10,66 +11,24 @@ import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { hubWelcomeCapabilities, OWNER_IN_FLIGHT } from "../src/hub/server.js";
 import { HUB_FLEET_UPDATE_CAPABILITY, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_PAGE_BYTES, ownerResultSchema, type HubOwnerResult } from "../src/hub/owner-manage-model.js";
+import { HubGrantSearch } from "../src/hub/grant-search.js";
+import { createPrivateKey, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { applyHubMigrations, createHubUnitOfWork, hubTxDatabase } from "../src/hub/db.js";
+import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../src/hub/http/compose.js";
+import { createHubAudit, HUB_AUDIT_MIGRATION } from "../src/hub/audit/index.js";
+import { signAsker } from "../src/hub/identity.js";
 import { ownerPage } from "../src/hub/owner-manage.js";
 import { HubGroupRooms } from "../src/hub/rooms/service.js";
 import { HubRoomAgents } from "../src/hub/rooms/agents.js";
-import type { HubLinkContext } from "../src/hub/server.js";
-import type { PersonKey } from "../src/hub/types.js";
 
-type Rig = Awaited<ReturnType<typeof s3bRig>>;
-const rigs: Rig[] = [];
 let net: Awaited<ReturnType<typeof hubRig>> | undefined, ports: ReturnType<typeof hubListenerPorts> | undefined;
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const r of rigs.splice(0)) await r.close();
   await net?.close(); await ports?.close(); net = undefined; ports = undefined;
 });
-const DAY = 86_400_000;
-const FEATURES = ["welcome-caps-v1", HUB_FLEET_UPDATE_CAPABILITY, HUB_OWNER_MANAGE_CAPABILITY];
-
-async function world(o: { ownerAdmin?: boolean } = {}) {
-  let now = 1_800_000_000_000;
-  const ownerKey = person();
-  const r = await s3bRig({ now: () => now, ...(o.ownerAdmin ? { administrator: ownerKey } : {}) }); rigs.push(r);
-  const owner = r.addPerson("owner", "Owner", ownerKey); r.addPerson("reader", "Reader"); r.addPerson("second", "Second");
-  for (const login of ["owner", "reader", "second"]) await r.signIn(login);   // a grant names people the Hub has seen
-  const fleetId = randomUUID(), fleet2 = randomUUID();
-  r.store.mutate({ requestId: randomUUID(), at: now, actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => {
-    state.fleets.push({ id: fleetId, owner, generation: 1, credentialHash: "a".repeat(64), status: "active" },
-      { id: fleet2, owner, generation: 1, credentialHash: "b".repeat(64), status: "active" });
-  });
-  const link = r.link(fleetId, owner, 1, FEATURES), link2 = r.link(fleet2, owner, 1, FEATURES);
-  const e1 = randomUUID(), e2 = randomUUID();
-  const exposure = (id: string, fleet: string, revision = 1) => ({ id, fleetId: fleet, owner, revision, displayName: "Documents", state: "published" as const,
-    dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) });
-  const snapshot = (revision: number, l: HubLinkContext, rows: ReturnType<typeof exposure>[]) => r.http.receive(r.frame("exposure.snapshot", { revision, exposures: rows }, l) as never, l);
-  await snapshot(1, link, [exposure(e1, fleetId)]); await snapshot(1, link2, [exposure(e2, fleet2)]);
-  const raw = (l: HubLinkContext, op: string, input: unknown, operationId?: string) => r.http.owner({ op, input, ...(operationId ? { operationId } : {}) } as never, l);
-  const call = async (l: HubLinkContext, op: string, input: unknown, operationId?: string): Promise<any> => {
-    const out = (await raw(l, op, input, operationId)).result;
-    expect(ownerResultSchema.safeParse(out).success).toBe(true);
-    return out.ok ? out.value : out;
-  };
-  const grant = (login = "reader", operationId = randomUUID(), extra: Record<string, unknown> = {}) =>
-    call(link, "grant", { exposureId: e1, exposureRevision: 1, subject: { kind: "person", person: r.people.get(login)!.key }, login, days: 7, ...extra }, operationId);
-  const refused = (code: string) => expect.objectContaining({ ok: false, code });
-  return { r, owner, link, link2, fleetId, fleet2, e1, e2, exposure, snapshot, raw, call, grant, refused, now: () => now, advance: (ms: number) => { now += ms; } };
-}
-type World = Awaited<ReturnType<typeof world>>;
-/** A group grant, as M-4147's admin route leaves it (the person grant's row re-pointed at a GUID-bound group). */
-function asGroup(w: World, grantId: string): PersonKey {
-  const group = { realm: "corp", objectId: randomUUID() };
-  w.r.db.prepare("UPDATE hub_grants SET subject_kind='group', subject=?, subject_label='CN=Ops,DC=corp' WHERE id=?").run(personKeyString(group), grantId);
-  return group;
-}
-function groupRoom(w: World, name: string, exposureId = w.e1, owner = personKeyString(w.owner)) {
-  const id = randomUUID(), db = w.r.db;
-  db.prepare("INSERT INTO hub_group_rooms(id,name,created_by,created_at) VALUES(?,?,?,?)").run(id, name, owner, w.now());
-  db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES(?,?,'person',?,'manager',0)").run(randomUUID(), id, personKeyString(w.r.people.get("reader")!.key));
-  db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,owner_at_join) VALUES(?,?,'agent',?,'member',0,?)").run(randomUUID(), id, exposureId, owner);
-  return id;
-}
-
 it("negotiates owner-manage-v1 only with a member that reads the newer welcome", () => {
   const caps = hubLinkCapabilities({ ownerManageV1: true, features: [HUB_FLEET_UPDATE_CAPABILITY] });
   expect(caps).toContain(HUB_OWNER_MANAGE_CAPABILITY);
@@ -130,9 +89,18 @@ it("records a write with its effect and replays it only to the same Fleet, gener
   w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleet2, w.e1);
   expect(await w.grant("reader", op)).toEqual(w.refused("not-found"));
   w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleetId, w.e1);
+  // Two copies of one call at once: one effect, and both get its answer; a changed copy still conflicts.
+  const twin = randomUUID();
+  const [x, y, z] = await Promise.all([w.grant("second", twin), w.grant("second", twin), w.grant("second", twin, { days: 9 })]);
+  expect(y).toEqual(x); expect(x).toHaveProperty("grantId"); expect(z).toEqual(w.refused("conflict"));
+  expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants WHERE state='active' AND id=?").get(x.grantId)).toEqual({ n: 1 });
+  // Past 24 hours the same id answers nothing recorded: the call runs again as new.
+  w.advance(DAY + 1);
+  const again = await w.grant("reader", op);
+  expect(again).toHaveProperty("grantId"); expect(again.grantId).not.toBe(first.grantId);
   // Kept a day: the next write prunes it.
   w.advance(DAY + 1);
-  expect(await w.call(w.link, "revoke", { grantId: first.grantId, revision: 1 }, randomUUID())).toEqual({});
+  expect(await w.call(w.link, "revoke", { grantId: again.grantId, revision: 1 }, randomUUID())).toEqual({});
   expect(w.r.db.prepare("SELECT op FROM hub_owner_operations").all()).toEqual([{ op: "revoke" }]);
 });
 
@@ -153,14 +121,22 @@ it("refuses stale revisions and a shorter extension; an extension keeps the room
 });
 
 it("leaves AD groups to a Hub administrator: Roles off reads the configured administrator", async () => {
-  const plain = await world(), g = await plain.grant(); asGroup(plain, g.grantId);
+  const plain = await world(), g = await plain.grant(); asGroup(plain, g.grantId); groupProfile(plain);
   expect(await plain.call(plain.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, randomUUID())).toEqual(plain.refused("denied"));
   const admin = await world({ ownerAdmin: true }), h = await admin.grant(); asGroup(admin, h.grantId);
-  expect(await admin.call(admin.link, "extend", { grantId: h.grantId, revision: 1, days: 30 }, randomUUID())).toMatchObject({ revision: 2 });
+  // G6: without the GUID-bound group profile not even a Hub admin extends a group grant; revoking it stays the owner's.
+  expect(await admin.call(admin.link, "extend", { grantId: h.grantId, revision: 1, days: 30 }, randomUUID())).toEqual(admin.refused("unsupported"));
+  groupProfile(admin);
+  const op = randomUUID();
+  expect(await admin.call(admin.link, "extend", { grantId: h.grantId, revision: 1, days: 30 }, op)).toMatchObject({ revision: 2 });
+  // Its replay needs the profile as it is now.
+  groupProfile(admin, false);
+  expect(await admin.call(admin.link, "extend", { grantId: h.grantId, revision: 1, days: 30 }, op)).toEqual(admin.refused("unsupported"));
+  expect(await admin.call(admin.link, "revoke", { grantId: h.grantId, revision: 2 }, randomUUID())).toEqual({});
 });
 
 it("leaves AD groups to a Hub administrator: Roles on asks the authority with the owner's own context", async () => {
-  const w = await world(), g = await w.grant(); asGroup(w, g.grantId);
+  const w = await world(), g = await w.grant(); asGroup(w, g.grantId); groupProfile(w);
   const seen: unknown[] = []; let allow = false;
   (w.r.httpDeps as { management?: unknown }).management = { require: async (ctx: any, permission: string) => {
     const actor = await ctx.current(); seen.push({ actor, permission, identity: ctx.isIdentityCurrent(actor.person, actor.sessionId),
@@ -182,17 +158,18 @@ it("leaves AD groups to a Hub administrator: Roles on asks the authority with th
 });
 
 it("restores a previous list's people and teams and skips its AD groups for an owner who is no Hub administrator", async () => {
-  for (const ownerAdmin of [false, true]) {
-    const w = await world({ ownerAdmin });
+  for (const [ownerAdmin, profile] of [[false, true], [true, true], [true, false]] as const) {
+    const w = await world({ ownerAdmin }); groupProfile(w, profile);
     await w.grant(); const g = await w.grant("second"); asGroup(w, g.grantId);
     await w.snapshot(2, w.link, []); await w.snapshot(3, w.link, [w.exposure(w.e1, w.fleetId, 3)]);
     const view = await w.call(w.link, "previous-view", { exposureId: w.e1 });
     expect(view.previous).toMatchObject({ count: 2, groupCount: 1 });
     expect((await w.call(w.link, "view", {})).exposures[0].previousList).toBe(true);
     const used = await w.call(w.link, "previous-use", { exposureId: w.e1, revision: 3, digest: view.previous.digest }, randomUUID());
-    expect(used).toEqual(ownerAdmin ? { count: 2, groupsSkipped: 0 } : { count: 1, groupsSkipped: 1 });
+    const restored = ownerAdmin && profile;
+    expect(used).toEqual(restored ? { count: 2, groupsSkipped: 0 } : { count: 1, groupsSkipped: 1 });
     expect(w.r.db.prepare("SELECT subject_kind FROM hub_grants WHERE state='active' ORDER BY subject_kind").all())
-      .toEqual(ownerAdmin ? [{ subject_kind: "group" }, { subject_kind: "person" }] : [{ subject_kind: "person" }]);
+      .toEqual(restored ? [{ subject_kind: "group" }, { subject_kind: "person" }] : [{ subject_kind: "person" }]);
   }
 });
 
@@ -200,13 +177,15 @@ it("refuses a disabled owner with owner-ineligible before reading anything (G3)"
   const w = await world();
   w.r.setEligible("owner", false); w.r.forgetEligibility("owner");
   expect(await w.call(w.link, "view", {})).toEqual({ ok: false, code: "owner-ineligible", retryable: false });
+  w.r.setEligible("owner", true); await w.r.refreshPerson("owner");
+  expect(await w.call(w.link, "view", {})).toHaveProperty("exposures");
   w.link.current = () => false;
   expect(await w.call(w.link, "view", {})).toEqual({ ok: false, code: "stale", retryable: true });
 });
 
 it("removes only the owner's own agent row from a room, then sweeps and tells the room", async () => {
   const w = await world();
-  const emit = vi.spyOn(HubGroupRooms.prototype as never, "emit" as never), sweep = vi.spyOn(HubRoomAgents.prototype, "sweep");
+  const emit = vi.spyOn(HubGroupRooms.prototype as unknown as { emit(event: unknown): void }, "emit"), sweep = vi.spyOn(HubRoomAgents.prototype, "sweep");
   const room = groupRoom(w, "Alpha"), empty = groupRoom(w, "Beta", w.e2);
   const otherAgent = randomUUID(); w.r.db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,owner_at_join) VALUES(?,?,'agent',?,'member',0,?)")
     .run(randomUUID(), room, otherAgent, personKeyString(w.r.people.get("second")!.key));
@@ -222,7 +201,7 @@ it("removes only the owner's own agent row from a room, then sweeps and tells th
   expect(w.r.db.prepare("SELECT kind, subject FROM hub_room_members WHERE room_id=? ORDER BY kind").all(room))
     .toEqual([{ kind: "agent", subject: otherAgent }, { kind: "person", subject: personKeyString(w.r.people.get("reader")!.key) }]);
   expect(sweep).toHaveBeenCalledWith(room);
-  expect(emit.mock.calls.map(c => c[0] as any)).toContainEqual({ type: "member.changed", roomId: room, data: { roomId: room } });
+  expect(emit.mock.calls.map(c => c[0])).toContainEqual({ type: "member.changed", roomId: room, data: { roomId: room } });
   expect(w.r.audits.filter(a => a.action === "room.member-removed" || a.action === "owner.fleet-request").map(a => a.action)).toEqual(["room.member-removed", "owner.fleet-request"]);
   expect(await w.call(w.link, "room-remove", { exposureId: w.e1, roomId: room }, randomUUID())).toEqual(w.refused("not-found"));
 });
@@ -296,4 +275,103 @@ it("answers over a real link, caps calls in flight, and ends an older member's l
   const oldLink = old.state.link!;
   await expect(oldLink.exchange({ v: 1, type: "owner.request", requestId: randomUUID(), linkEpoch: oldLink.linkEpoch, payload: { op: "activity", input: { exposureId: randomUUID() } } } as never, "owner.result" as never)).rejects.toBeTruthy();
   expect(calls).toBe(OWNER_IN_FLIGHT);
+});
+
+/** Roles on, with an authority whose answer waits on the test (`hold`) and can be refused (`allow`). */
+async function heldAuthority(w: Awaited<ReturnType<typeof world>>) {
+  const a = { allow: true, hold: null as Promise<void> | null, entered: 0, during: (() => {}) as () => void };
+  (w.r.httpDeps as { management?: unknown }).management = { require: async (ctx: any) => {
+    const actor = await ctx.current(); a.entered++;
+    if (a.hold) { a.during(); await a.hold; }
+    if (!a.allow) throw new HubProtocolError("denied");
+    return { actor, assertCurrent: () => { if (!a.allow) throw new HubProtocolError("revoked"); } };
+  } };
+  await w.r.restartHttp();
+  return a;
+}
+
+it("tells a disabled owner so even when a group check is what found it (G3)", async () => {
+  const w = await world(); groupProfile(w);
+  const a = await heldAuthority(w);
+  a.hold = Promise.resolve(); a.allow = false;
+  a.during = () => { w.r.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(personKeyString(w.owner)); };
+  expect(await w.call(w.link, "view", {})).toEqual({ ok: false, code: "owner-ineligible", retryable: false });
+});
+
+it("checks the group profile and the admin permit at the effect, after a pending authority check (G6)", async () => {
+  const w = await world(), g = await w.grant(); asGroup(w, g.grantId); groupProfile(w);
+  const a = await heldAuthority(w);
+  let release!: () => void; a.hold = new Promise<void>(r => { release = r; });
+  a.during = () => { groupProfile(w, false); release(); };
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, randomUUID())).toEqual(w.refused("unsupported"));
+  expect(w.r.db.prepare("SELECT revision FROM hub_grants WHERE id=?").get(g.grantId)).toEqual({ revision: 1 });
+  // The control: the same pending check with the profile kept extends it.
+  groupProfile(w); a.hold = new Promise<void>(r => { release = r; }); a.during = () => { release(); };
+  const op = randomUUID();
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toMatchObject({ revision: 2 });
+  // A group replay re-checks the exposure's binding after its authority await.
+  a.hold = new Promise<void>(r => { release = r; });
+  a.during = () => { w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleet2, w.e1); release(); };
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("not-found"));
+  w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleetId, w.e1);
+  a.hold = null; a.allow = false;
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("denied"));
+});
+
+it("keeps a pasted search within the byte bound and says how many entries to send again", async () => {
+  const w = await world(), long = "名".repeat(85);   // 255 bytes: the longest valid name
+  const candidate = () => ({ person: { realm: "corp", objectId: randomUUID() }, login: long, displayName: long });
+  vi.spyOn(HubGrantSearch.prototype, "search").mockResolvedValue({ ok: true,
+    resolved: Array.from({ length: 50 }, (_, i) => ({ entry: `person ${i}`, match: "choose" as const, candidates: Array.from({ length: 10 }, candidate) })) } as never);
+  const out = (await w.raw(w.link, "search", { exposureId: w.e1, exposureRevision: 1, kind: "person", entries: ["person 0"] })).result as any;
+  expect(ownerResultSchema.safeParse(out).success).toBe(true);
+  const value = out.value;
+  expect(value.resolved.length).toBeGreaterThan(0); expect(value.resolved.length).toBeLessThan(50);
+  expect(value.remaining).toBe(50 - value.resolved.length);
+  expect(value.resolved.map((r: { entry: string }) => r.entry)).toEqual(Array.from({ length: value.resolved.length }, (_, i) => `person ${i}`));
+  expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThan(OWNER_PAGE_BYTES);
+});
+
+it("pauses and resumes over a real link: commits, acknowledges on that link, reconnects, and fences the old link", async () => {
+  ports = hubListenerPorts();
+  let http!: ReturnType<typeof createHubHttp>;
+  net = await hubRig({ memberPort: await ports.next(), serverCapabilities: hubLinkCapabilities({ ownerManageV1: true, features: [HUB_FLEET_UPDATE_CAPABILITY] }),
+    serverOwner: (request, link) => http.owner(request, link) });
+  const r = net; await r.pair();
+  applyHubMigrations(r.db, [HUB_AUDIT_MIGRATION, ...HUB_HTTP_MIGRATIONS]);
+  const audit = createHubAudit({ db: r.db, contentKey: randomBytes(32) });
+  const issuerKey = createPrivateKey(readFileSync(join(r.root, "hub/keys/issuer-key.pem")));
+  http = createHubHttp({ uow: createHubUnitOfWork(r.db), audit, content: audit.content, directory: r.directory, pairing: r.pairing, store: r.store,
+    config: { hubId: r.identity.hubId, name: "Example Hub", webOrigin: "https://hub.example.test", memberOrigin: r.memberOrigin, administrator: r.owner },
+    current: () => ({ serverEnabled: () => true, memberEnabled: () => false, epoch: () => 0 }),
+    issuer: { keyId: r.identity.issuerKeyId, sign: envelope => signAsker(envelope, issuerKey) }, transport: () => r.server,
+    refreshAuthorization: () => r.server.refreshAuthorization() }, hubTxDatabase);
+  r.setReceive((frame, link) => http.receive(frame, link));
+  try {
+    const member = r.client(undefined, undefined, [...HUB_OPTIONAL_CAPABILITIES, HUB_FLEET_UPDATE_CAPABILITY, HUB_OWNER_MANAGE_CAPABILITY]); await member.value.start();
+    const first = member.state.link!, fleetId = r.store.read().fleets[0]!.id, exposureId = randomUUID();
+    await first.send({ v: 1, type: "exposure.snapshot", requestId: randomUUID(), linkEpoch: first.linkEpoch, payload: { revision: 1, exposures: [{ id: exposureId, fleetId, owner: r.owner,
+      displayName: "Example helper", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] } });
+    await vi.waitFor(() => expect(r.db.prepare("SELECT COUNT(*) n FROM hub_exposures").get()).toEqual({ n: 1 }));
+    const ask = (l: typeof first, payload: unknown) => l.exchange({ v: 1, type: "owner.request", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload } as never, "owner.result" as never)
+      .then(f => (f as { payload: unknown }).payload);
+    const pause = { op: "sharing", input: { exposureId, revision: 1, sharingEpoch: 0, paused: true }, operationId: randomUUID() };
+    const version = r.store.read().revocationVersion;
+    expect(await ask(first, pause)).toEqual({ ok: true, op: "sharing", value: {} });
+    expect(r.db.prepare("SELECT sharing_paused, sharing_epoch FROM hub_exposures").get()).toEqual({ sharing_paused: 1, sharing_epoch: 1 });
+    expect(r.store.read().revocationVersion).toBe(version + 1);
+    // Every other call on the old link is refused; the member reconnects at the new version.
+    await expect(ask(first, { op: "view", input: {} })).rejects.toBeTruthy();
+    await vi.waitFor(() => expect(member.state.link && member.state.link !== first && member.state.link.revocationVersion === version + 1).toBe(true), { timeout: 10_000 });
+    const second = member.state.link!;
+    expect(((await ask(second, { op: "view", input: {} })) as any).value.exposures[0].state).toBe("paused");
+    expect(await ask(second, pause)).toEqual({ ok: true, op: "sharing", value: {} });   // the recorded answer, no second change
+    expect(r.store.read().revocationVersion).toBe(version + 1);
+    const resume = { op: "sharing", input: { exposureId, revision: 1, sharingEpoch: 1, paused: false }, operationId: randomUUID() };
+    expect(await ask(second, resume)).toEqual({ ok: true, op: "sharing", value: {} });
+    expect(r.db.prepare("SELECT sharing_paused, sharing_epoch FROM hub_exposures").get()).toEqual({ sharing_paused: 0, sharing_epoch: 2 });
+    await expect(ask(second, { op: "view", input: {} })).rejects.toBeTruthy();
+    await vi.waitFor(() => expect(member.state.link && member.state.link !== second).toBe(true), { timeout: 10_000 });
+    expect(((await ask(member.state.link!, { op: "view", input: {} })) as any).value.exposures[0].state).toBe("published");
+  } finally { await http.close(); }
 });

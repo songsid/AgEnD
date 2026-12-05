@@ -426,8 +426,10 @@ export class HubCatalogService {
   async previewGrant(ctx: HubRequestContext, incoming: unknown) {
     const input = validated(grantInput, incoming), owner = await ctx.requirePerson();
     if (input.subject?.kind !== "group") throw new HubProtocolError("invalid");
-    await hubAdminForGroups(this.core, ctx);   // M-4147: a group grant (and its preview of who gains access) is a Hub admin's
-    return (await prepareGroupGrantChange(this.core, ctx, owner, input.exposureId, input.exposureRevision, input.days, input.subject)).view;
+    const admin = await hubAdminForGroups(this.core, ctx);   // M-4147: a group grant (and its preview of who gains access) is a Hub admin's
+    const prepared = await prepareGroupGrantChange(this.core, ctx, owner, input.exposureId, input.exposureRevision, input.days, input.subject);
+    admin();   // still a Hub admin once the directory has answered, before any name is disclosed
+    return prepared.view;
   }
 
   /**

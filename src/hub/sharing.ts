@@ -16,7 +16,9 @@ export class HubSharingService {
    * `call` (M-4183): an owner call over the link records its replay row in the same transaction, and takes the
    * authorization refresh to run itself once its reply is sent (the refresh reconnects that very link).
    */
-  async change(ctx: HubRequestContext, incomingId: string, incoming: unknown, call?: { record?: HubOwnerRecord<void>; deferRefresh?: (refresh: () => void) => void }): Promise<void> {
+  async change(ctx: HubRequestContext, incomingId: string, incoming: unknown, call?: { record?: HubOwnerRecord<void>; deferRefresh?: (refresh: () => void) => void;
+    /** M-4183: the authorization version this transaction advanced to (inside it, before commit). */
+    authorizationAdvanced?: (version: number) => void }): Promise<void> {
     const id = validated(uuid, incomingId), request = validated(input, incoming);
     const refresh = this.core.deps.refreshAuthorization;
     if (!refresh) throw new HubProtocolError("unavailable");
@@ -58,6 +60,7 @@ export class HubSharingService {
         action: "exposure.sharing-authorization-changed", result: "completed", fleetId: row.fleet_id??undefined, exposureId: id }, (state, owningDb) => {
         if (owningDb !== db) throw new HubProtocolError("unavailable");
         state.revocationVersion++;
+        call?.authorizationAdvanced?.(state.revocationVersion);
       }, () => permit.assertCurrent());
       authorizationImage = JSON.stringify(this.core.deps.store.read());
       call?.record?.(db, tx, undefined);
