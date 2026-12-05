@@ -3364,6 +3364,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** S3c (S-55): the member's exposure API, attached by S5's member composition (null: no Hub member here). */
   private hubMemberExposureApi: import("./hub/member/exposure-api.js").HubMemberExposureApi | null = null;
   hubMemberExposures(): import("./hub/member/exposure-api.js").HubMemberExposureApi | null { return this.hubMemberExposureApi; }
+  /** M-4183 S-322: Settings → Hub → Shared agents over owner-manage-v1, attached by the member composition (null: none). */
+  private hubMemberOwnerApi: import("./hub/member/owner-manage.js").HubMemberOwnerApi | null = null;
+  hubMemberOwner(): import("./hub/member/owner-manage.js").HubMemberOwnerApi | null { return this.hubMemberOwnerApi ?? null; }
   attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void {
     this.hubMemberExposureApi = api;
     this.hubPolicyAttentionOf()?.reconcile();
@@ -4059,6 +4062,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** This process's local idle launch. Its own claim must not look like some other update holding the machine. */
   private localIdleOwned: { startedAt: number } | null = null;
   private localIdleBootProgress: ReturnType<typeof readUpdateProgress> = null;
+  /** M-3887 §6: this boot's update outcome is in the Hub audit (once per process, across Hub remounts). */
+  private hubSelfUpdateOutcomeRecorded = false;
   private pendingHubFleetUpdates = new Map<string, string>();
   hubFleetUpdates(): import("./hub/member/updates.js").HubMemberUpdates | null { return this.hubUpdates; }
   /** `ownClaim` is this caller's launch, so that launch does not look busy to itself. The Hub queue passes its claim; the local card passes its own. */
@@ -4662,6 +4667,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         directorySettings: () => this.hubDirectorySettings(),
         readConfig: () => this.rawFleetConfig as { hub?: unknown; hub_member?: unknown },
         version: agendVersion(),
+        selfUpdate: this.hubSelfUpdateHost(),
         log: (level, message, meta) => this.logger[level](meta ?? {}, message),
         onHoldsChanged: holds => { this.hubHolds = holds; this.needsYou?.poke(); },
         // S-51 PR 2b: the fleet's side of a Hub membership (pairing binding, local agents, attachment points).
@@ -4673,6 +4679,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           pictureSources: agent => this.hubPictureSources(agent),
           sharingNotice: value => this.recordHubSharingNotice(value),
           attachSharing: controller => { this.hubSharingController = controller; },
+          attachOwnerManage: api => { this.hubMemberOwnerApi = api; },
           maxCrossInstanceMessageBytes: () => this.fleetConfig?.defaults?.max_cross_instance_message_bytes,
           // P1 representative mode (docs/design/hub-representative-agent.md): ordinary delivery + the report_result hook.
           representative: {
@@ -6437,6 +6444,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       },
       hubExposure: (input: unknown) => {
         const api = this.hubMemberExposureApi;
+        if (!api) throw Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" });
+        return api.preview(input);
+      },
+      // M-4183 S-322: a held change to the shared agents on the Hub — its summary from the request alone.
+      hubOwnerChanges: (input: unknown) => {
+        const api = this.hubMemberOwnerApi ?? null;
         if (!api) throw Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" });
         return api.preview(input);
       },
@@ -35689,7 +35702,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
-  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number }): Promise<import("./update-readiness.js").UpdatePreflight> {
+  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
     const { defaultReadinessDeps, runUpdatePreflight } = await import("./update-readiness.js");
     return runUpdatePreflight(opts, { ...defaultReadinessDeps(), home: this.dataDir });
   }
@@ -35699,14 +35712,20 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * version it judged: if the offer moved meanwhile its result is not published (Prism #4483 3) and the run starts again
    * for the new one. What it finds is merged by check (mergePreflight): a launch's fresher local rows are kept.
    */
-  refreshUpdatePreflight(): Promise<void> {
+  refreshUpdatePreflight(allowLoginPath?: () => boolean): Promise<void> {
     if (this.updatePreflightRunning) return this.updatePreflightRunning;
     const running = (async () => {
       const { mergePreflight } = await import("./update-readiness.js");
+      let loginPathRead = false;
+      const checkLoginPath = allowLoginPath && (() => {
+        if (loginPathRead || this.shuttingDown || !allowLoginPath()) return false;
+        loginPathRead = true;
+        return true;
+      });
       for (let attempt = 0; attempt < 3; attempt++) {
         const target = this.updateCheckState?.offer?.version ?? null;
         let fresh: import("./update-readiness.js").UpdatePreflight;
-        try { fresh = await this.probeUpdatePreflight({ target }); }
+        try { fresh = await this.probeUpdatePreflight({ target, ...(checkLoginPath ? { checkLoginPath } : {}) }); }
         catch (err) { this.logger.warn({ err }, "Update pre-flight could not run"); return; }
         const now = this.updateCheckState?.offer?.version ?? null;
         if (now !== target) continue;                                     // the offer changed: judge the new one
@@ -36031,7 +36050,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const s = this.updateCheckState;
         return { current, offer: s?.offer ?? null, hubRecommendation: this.hubRecommendedUpdate(), checkedAt: s?.checkedAt ?? null, checkFailed: s?.failed ?? false, preflight: this.updatePreflight };
       },
-      checkUpdateNow: () => this.checkUpdateNow(),
+      checkUpdateNow: allowLoginPath => this.checkUpdateNow(allowLoginPath),
       updateProgress: (): WebUpdateProgress | null => webProgressOf(readUpdateProgress(this.dataDir)),
       startWebUpdate: (key, person, stillAllowed, pin) => this.startWebUpdateOnce(key, person, stillAllowed, pin),
       startHubRequestedUpdate: (key, person, stillAllowed, id) => this.startHubRequestedUpdateOnce(key, person, stillAllowed, id),
@@ -36042,8 +36061,37 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     };
   }
 
+  /**
+   * M-3887: the same update card, answered from Hub Administration ("AgEnD on this Hub"). Nothing new launches here: state,
+   * check and answer are webUpdate's own, so pin, pause, pre-flight, the idle wait and the single launch all apply unchanged.
+   */
+  private hubSelfUpdateHost(): import("./hub/self-update-api.js").HubSelfUpdateHost {
+    const host = this.webUpdate;
+    return {
+      state: () => {
+        const st = host.updateState();
+        return { current: st.current, offer: st.offer ? { version: st.offer.version, channel: st.offer.channel } : null, checkedAt: st.checkedAt,
+          checkFailed: st.checkFailed, preflight: st.preflight ?? null, progress: host.updateProgress(), card: host.card?.() ?? null,
+          // Nothing to wait for on a Hub-only host: the page labels Update when idle "Update now" there (design §2).
+          hubOnly: Object.keys(this.fleetConfig?.instances ?? {}).length === 0 };
+      },
+      check: () => host.checkUpdateNow(),
+      answer: (key, by, body, stillAllowed) => host.answerUpdate!(key, by, body, stillAllowed),
+      // §6: the marker this boot adopted (read before startup cleared it), judged as the idle launch's own leftover is.
+      outcome: () => {
+        const marker = this.localIdleBootProgress, version = marker?.progress.version;
+        if (this.hubSelfUpdateOutcomeRecorded || !marker || !version) return null;
+        let current: string | null = null;
+        try { current = this.runningAgendVersion(); } catch { /* unknown: not "updated" */ }
+        const state = idleClaimOutcome(version, current, marker);
+        return { version, result: state === "done" ? "updated" : state };
+      },
+      outcomeRecorded: () => { this.hubSelfUpdateOutcomeRecorded = true; },
+    };
+  }
+
   /** "Check for updates": look now, no chat notice. One a minute; a second ask while one runs waits for it. */
-  private async checkUpdateNow(): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  private async checkUpdateNow(allowLoginPath?: () => boolean): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     const c = this.updateCheckNow;
     if (c.running) { await c.running; return { ok: true }; }
     if (Date.now() - c.lastAt < 60_000 && Date.now() >= c.lastAt) return { ok: false, status: 429, error: "checked_recently" };
@@ -36053,7 +36101,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       try { currentVersion = this.runningAgendVersion(); } catch { return; }
       try { this.recordUpdateCheck(currentVersion, await this.lookUpUpdateTarget(currentVersion)); }
       catch { this.recordUpdateCheck(currentVersion, null); }
-      await this.refreshUpdatePreflight();                      // M-3770: answered with the page's next view
+      await this.refreshUpdatePreflight(allowLoginPath);         // Answer with the page's next view
     })();
     try { await c.running; } finally { c.running = null; }
     return { ok: true };

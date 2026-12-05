@@ -13,6 +13,7 @@ import { HUB_AGENT_CHARACTERS_CAPABILITY, HUB_AGENT_PICTURES_CAPABILITY } from "
 import { HUB_AGENT_CATALOG_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY, HUB_EXPOSURE_REQUEST_CAPABILITY } from "./agent-catalog-model.js";
 import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "./room-mention-feedback-model.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
+import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_REQUEST_TIMEOUT_MS } from "./owner-manage-model.js";
 /** Outbound-only pinned member connection. Reconnect reconciles; it never repeats an input/tool operation. */
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
@@ -62,6 +63,8 @@ export interface HubClientOptions {
   agentCharacters?: boolean;
   exposureRequests?: boolean;
   roomMentionFeedback?: boolean;
+  /** M-4183 S-322: manage this Fleet's shared agents on the Hub (owner-manage-v1) when the Hub offers it; no hello slot. */
+  ownerManage?: boolean;
   fleetInfo?: import("./types.js").HubFleetInfo;
   home: string; hubId: string; memberOrigin: string; current(): boolean;
   /** M-3205: the member's durable revocation floor (its journal's), sent on each connect so a restored Hub can catch up. */
@@ -238,6 +241,8 @@ export class HubMemberClient implements HubMemberTransport {
       if(features.has(HUB_ROOM_POST_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_MEMBERS_CAPABILITY))features.add(HUB_ROOM_MEMBERS_CAPABILITY);
       if(features.has(HUB_ROOM_CONTEXT_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_BRIEF_CAPABILITY))features.add(HUB_ROOM_BRIEF_CAPABILITY);
       if(this.options.roomMentionFeedback&&features.has(HUB_ROOM_ASK_CAPABILITY)&&frame.payload.capabilities?.includes(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY))features.add(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY);
+      // M-4183 S-322: the Hub offers owner-manage-v1 only to a member that offers fleet-update-v1 (no hello slot of its own).
+      if (this.options.ownerManage && features.has(HUB_FLEET_UPDATE_CAPABILITY) && frame.payload.capabilities?.includes(HUB_OWNER_MANAGE_CAPABILITY)) features.add(HUB_OWNER_MANAGE_CAPABILITY);
       if (canReceiveRecommendation) (features as Set<string>).add(HUB_RECOMMENDATION_CAPABILITY);
       const view: HubMemberLink = { profile: structuredClone(profile), linkEpoch: epoch, endpoint, features, get revocationVersion() { return self.revocation; },
         current: () => this.current() && this.link === link && this.view === view && this.epoch === epoch && link.current(),
@@ -245,6 +250,7 @@ export class HubMemberClient implements HubMemberTransport {
           if (!view.current() || value.linkEpoch !== epoch || value.type === "hello") return Promise.reject(new HubAuthorizationError("stale", "stale"));
           if (value.type === "question.close" && !features.has(HUB_QUESTION_CLOSE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if(value.type === "agent.intro" && !features.has(HUB_AGENT_INTRO_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));
+          if (value.type === "owner.request" && !features.has(HUB_OWNER_MANAGE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if ((value.type === "agent.pictures" || value.type === "agent.picture") && !features.has(HUB_AGENT_PICTURES_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "agent.catalog" && !features.has(HUB_AGENT_CATALOG_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "agent.catalog" && value.payload.requests && !features.has(HUB_EXPOSURE_REQUEST_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
@@ -291,6 +297,7 @@ export class HubMemberClient implements HubMemberTransport {
     if ((frame.type === "exposure.request" || frame.type === "exposure.request-ack" || frame.type === "exposure.undo-result")
       && !view.features.has(HUB_EXPOSURE_REQUEST_CAPABILITY)) throw new HubProtocolError("incompatible");
     if(frame.type === "agent.intro-result" && !view.features.has(HUB_AGENT_INTRO_CAPABILITY))throw new HubProtocolError("incompatible");
+    if (frame.type === "owner.result" && !view.features.has(HUB_OWNER_MANAGE_CAPABILITY)) throw new HubProtocolError("incompatible");
     if ((frame.type === "agent.pictures-result" || frame.type === "agent.picture-result") && !view.features.has(HUB_AGENT_PICTURES_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "room.react-result" && (!view.features.has(HUB_ROOM_REACT_CAPABILITY) || !view.features.has(HUB_ROOM_ASK_CAPABILITY) || frame.payload.acknowledged && !view.features.has(HUB_ROOM_REACT_ACK_CAPABILITY))) throw new HubProtocolError("incompatible");
     if(frame.type==="room.history-result"&&!view.features.has(HUB_ROOM_HISTORY_CAPABILITY))throw new HubProtocolError("incompatible");
@@ -301,6 +308,8 @@ export class HubMemberClient implements HubMemberTransport {
       clearTimeout(pending.timer); this.pending.delete(frame.requestId); pending.resolve(frame); return;
     }
     if (frame.type === "authorize.result" || frame.type === "reconcile") throw new HubProtocolError();
+    // An owner result after its call timed out (the Fleet reported "not confirmed" and re-reads): dropped, never a link error.
+    if (frame.type === "owner.result") return;
     if (!this.ready) {
       const bytes = Buffer.byteLength(JSON.stringify(frame));
       if (this.deferred.length + this.queuedWork >= HUB_LIMITS.pending || this.deferredBytes + this.queuedWorkBytes + bytes > HUB_LIMITS.sendQueue) throw new HubProtocolError("backpressure");
@@ -404,7 +413,9 @@ export class HubMemberClient implements HubMemberTransport {
   private async exchange(frame: HubMemberFrame, expected: HubServerFrame["type"], view: HubMemberLink): Promise<HubServerFrame> {
     if (!view.current() || this.pending.has(frame.requestId) || this.pending.size >= HUB_LIMITS.pending) throw new HubAuthorizationError("unavailable", "backpressure");
     const result = new Promise<HubServerFrame>((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(frame.requestId); reject(new HubAuthorizationError("unavailable", "uncertain")); }, HUB_LIMITS.rpcTimeout); timer.unref();
+      // An owner call can wait on the directory (a group grant re-resolves its GUID), so it gets the owner bound.
+      const bound = frame.type === "owner.request" ? OWNER_REQUEST_TIMEOUT_MS : HUB_LIMITS.rpcTimeout;
+      const timer = setTimeout(() => { this.pending.delete(frame.requestId); reject(new HubAuthorizationError("unavailable", "uncertain")); }, bound); timer.unref();
       this.pending.set(frame.requestId, { expected, resolve, reject, timer });
     });
     void view.send(frame).catch(error => {

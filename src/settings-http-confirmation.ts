@@ -167,6 +167,10 @@ export class SettingsHttpConfirmation {
     // M-3278 (decision 7933bf90): the public link's admin session too (its source is "public_link"); it is confirmed as any admin off the AgEnD computer is.
     if (isCliInstallPath(url.pathname) && (!principal?.requester || (principal.source !== "web_session" && principal.source !== "public_link") || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "install_needs_a_local_admin");
+    // M-4183 S-322 (G1): only an administrator proposes a change to who may ask this Fleet's shared agents — no summary
+    // (it names this Fleet's agents) and no pending change for anyone else, before the route's own replay check.
+    if (url.pathname === "/api/hub/member/agents/changes" && (!principal?.current() || localAdmin?.() !== true))
+      throw new SettingsConfirmationError(403, "admin_required");
     if (companyStart && (principal?.source !== "web_session" || localAdmin?.() !== true || !principal.localSession?.current()))
       throw new SettingsConfirmationError(403, "private_session_required");
     const key = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"]

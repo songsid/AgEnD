@@ -40,6 +40,8 @@ import { HubGroupPolicyError } from "../group-policy/errors.js";
 import { GROUP_POLICY_FEATURE, handleGroupHttp } from "../group-policy/admin-api.js";
 import { handleHubDirectorySettingsHttp, HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE } from "../settings-directory-http.js";
 import { handleHubSettingsHttp } from "../settings-api.js";
+import { handleHubSelfUpdateHttp, HUB_SELF_UPDATE_FEATURE, recordHubUpdateOutcome } from "../self-update-api.js";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -526,6 +528,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
+    if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
     const features = offered.length ? { features: offered } : {};
     let r: RegExpExecArray | null;
@@ -1409,6 +1412,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       ctx: { requestId: ctx.requestId, current: () => live() && ctx.isCurrent?.() === true, requireAdmin: () => ctx.requireAdmin() },
       audit: (event) => core.atomic((_db, tx) => core.audit(tx, { requestId: event.requestId, actor: { kind: "person", person: event.actor.person }, action: event.action,
         result: event.result, ...(event.reasonCode ? { reasonCode: event.reasonCode } : {}) })) })) return;
+    // M-3887: AgEnD on this Hub — the host's own update card; a press is the configured administrator's only.
+    if (await handleHubSelfUpdateHttp(deps.selfUpdate, { path, method, signedIn, csrf, body,
+      send: (status, value) => send(res, status, value),
+      recommended: () => recommendations.settings().recommendedVersion ?? null,
+      ctx: { requestId: ctx.requestId, current: () => live() && ctx.isCurrent?.() === true, requireAdmin: () => ctx.requireAdmin(),
+        isConfiguredAdmin: person => personKeyString(person) === personKeyString(deps.config.administrator),
+        requireReader: () => guard(async () => { const permit = await core.management(ctx, "hub.admin"); permit.assertCurrent(); return permit; }) },
+      audit: (event) => core.atomic((_db, tx) => core.audit(tx, { requestId: event.requestId, actor: { kind: "person", person: event.actor.person }, action: event.action,
+        result: event.result, ...(event.reasonCode ? { reasonCode: event.reasonCode } : {}) })) })) return;
     if (path === "/hub/v1/admin/dashboard") {
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn(); const permit = await guard(() => core.management(ctx, "hub.admin"));
@@ -1754,6 +1766,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
 
   personal?.turns.start({direct:rooms.personalQuestions(id=>directChanged(id,true)),room:groupRooms.agents.personalQuestions()});
   rooms.buttons.start(); groupRooms.agents.wake(); groupRooms.assistant.start();
+  // M-3887 §6: the update this host came back from, once, into the Hub audit.
+  recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
+    action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
   return {
     ...(roomAgentRequests ? { retainedContentRefs: () => roomAgentRequests.retainedNoteRefs() } : {}),
     refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),

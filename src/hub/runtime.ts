@@ -41,7 +41,7 @@ export const MEMBER_COMPONENTS: HubMemberComponents = {
 };
 
 /** What the fleet gives the member side (FleetManager): its binding, agents and attachment points. */
-export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "sharingNotice" | "attachSharing" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "recommendationChanged" | "pokeAttention" | "linkState" | "hubRestarting"> & {
+export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "sharingNotice" | "attachSharing" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "recommendationChanged" | "pokeAttention" | "linkState" | "hubRestarting"> & {
   views?: HubViewSource;
 };
 
@@ -87,6 +87,8 @@ export interface HubRuntimeOptions {
   readConfig?(): { hub?: unknown; hub_member?: unknown };
   /** This AgEnD's version (Hub Administration → This Hub). */
   version?: string | null;
+  /** M-3887: this process's own update card, answered from Hub Administration ("AgEnD on this Hub"). */
+  selfUpdate?: import("./self-update-api.js").HubSelfUpdateHost;
 }
 
 function runtimeRunsAsService(): boolean {
@@ -356,6 +358,7 @@ export class HubRuntime {
           createDirectory: options.createDirectory ?? ((config, secrets) => createHubDirectory(config, secrets, { onDiagnostic: hubDirectoryDiagnostics(options.log) })),
           directoryResponses: this.directoryResponses,
           ...(options.settingsWriter ? { settingsWriter: options.settingsWriter } : {}),
+          ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
           ...(options.directorySettings ? { directorySettings: options.directorySettings } : {}),
           directoryReady: directory => {
             this.mountedDirectory = directory;

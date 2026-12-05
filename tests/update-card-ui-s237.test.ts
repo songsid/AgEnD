@@ -63,6 +63,46 @@ const typeInto = async (el: any, value: string) => { el.value = value; el.dispat
 const advancedInputs = () => [...p.root.querySelectorAll(".uc-advanced input")] as any[];
 const text = () => line()?.textContent ?? "";
 
+it("shows the nvm login-PATH advisory on the update preflight in both languages", async () => {
+  const command = String.raw`'/opt/example'\''s prefix/bin/agend' doctor --fix-path`;
+  try {
+    for (const [lang, suffix] of [
+      ["en", ". nvm default is 22. This copy is installed under Node v22.14.0."],
+      ["zh-TW", "。nvm 的預設版本是 22，這份 AgEnD 安裝在 Node v22.14.0 下。"],
+    ]) {
+      i18n.setLang(lang, { store: false });
+      for (const kind of ["missing", "different"]) {
+        const info = ADMIN({ preflight: { ...SELF, install: "/opt/example's prefix/bin/agend", loginPath: { kind, nvmDefault: "22", installNode: "v22.14.0" } } });
+        await p.mount(h(uc.MachineLine, { info }));
+        expect(p.root.querySelector(".uc-cmd")?.textContent).toBe(command);
+        expect(p.root.querySelector(".uc-machine .muted")?.textContent).toContain(command + suffix);
+        expect(p.root.querySelector(".uc-self")).not.toBeNull();
+        await p.unmount();
+      }
+    }
+  } finally { i18n.setLang("en", { store: false }); }
+});
+
+it("shows a muted incomplete PATH check in both languages and leaves a successful check quiet", async () => {
+  try {
+    for (const [lang, phrase] of [
+      ["en", "The PATH check didn't finish this time."],
+      ["zh-TW", "這次的 PATH 檢查沒有完成"],
+    ]) {
+      i18n.setLang(lang, { store: false });
+      const render = (loginPath: { kind: "unavailable" } | null) => h(uc.MachineLine, { info: ADMIN({ preflight: { ...SELF, loginPath } }) });
+      await p.mount(render({ kind: "unavailable" }));
+      expect(p.root.querySelector(".uc-machine .muted")?.textContent).toContain(phrase);
+      expect(p.root.querySelector(".uc-cmd")?.textContent).toBe("agend doctor");
+      await p.unmount();
+      await p.mount(render(null));
+      expect(p.root.textContent).not.toContain(phrase);
+      expect(p.root.querySelector(".uc-cmd")).toBeNull();
+      await p.unmount();
+    }
+  } finally { i18n.setLang("en", { store: false }); }
+});
+
 describe("M-3770 1.4: the card on the banner", () => {
   it("offered on a service install: two sentences, Update when idle / Pick a time / Not now; Update when idle answers once with a key", async () => {
     let info = ADMIN();
@@ -243,6 +283,15 @@ describe("M-3770 1.4: the leader's copy pass", () => {
 });
 
 describe("M-3770 1.4: Settings → Version and update", () => {
+  it("requests the login shell probe only when the administrator presses Check for updates", async () => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    answer = r => r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: ADMIN() } : undefined;
+    await p.mount(h(UpdateSection, {})); await settle(10);
+    expect(posts()).not.toContain("/ui/update/check");
+    await press("Check for updates");
+    expect(reqs.find(r => r.url === "/ui/update/check")?.body).toEqual({ loginPath: true });
+  });
+
   it("the state, Updates on this machine, the pause windows and Advanced → PUT /api/settings/fleet/updates", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "not-now", notNowUntil: Date.UTC(2026, 11, 2, 9) }),

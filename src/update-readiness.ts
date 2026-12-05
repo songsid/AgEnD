@@ -34,6 +34,7 @@ import { launchMarkerOf } from "./update-selection-preflight.js";
 import { readCurrent } from "./update-journal.js";
 import { launchdSessionType } from "./launchd-service-domain.js";
 import { createRequire } from "node:module";
+import { checkAgendLoginPath, type LoginPathAdvice, type LoginPathProbeResult } from "./agend-login-path.js";
 
 export type PreflightClass = "self" | "admin-only" | "stop";
 export type PreflightId = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9" | "P10";
@@ -61,6 +62,8 @@ export interface UpdatePreflight {
   target: string | null;
   /** The proven install's `agend` (null: not proven): P7 and P10 hold only for this install. */
   install: string | null;
+  /** Advisory only. Undefined means this run did not probe the login shell. */
+  loginPath?: LoginPathAdvice | { kind: "unavailable" } | null;
 }
 
 /** What a failing check makes the machine (design §4.1's table). */
@@ -120,7 +123,8 @@ export function mergePreflight(prev: UpdatePreflight | null, fresh: UpdatePrefli
   // A P10 the fresh run made is for the version it was asked about: kept only while that is still the one offered.
   if (rows.get("P10") && fresh.checks.includes(rows.get("P10")!) && fresh.target !== target) rows.delete("P10");
   const checks = [...rows.values()].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  return summarize(checks, fresh.checkedAt, { target: rows.has("P10") ? target : null, install: fresh.install });
+  const loginPath = fresh.loginPath !== undefined ? fresh.loginPath : prev?.install === fresh.install ? prev?.loginPath : undefined;
+  return { ...summarize(checks, fresh.checkedAt, { target: rows.has("P10") ? target : null, install: fresh.install }), loginPath };
 }
 
 /** Whether `origin` may start an update on a machine with this result: a press needs pressHere; anything unattended, self. */
@@ -146,6 +150,7 @@ export interface ReadinessDeps extends HostDeps {
   readText(path: string): Promise<string | null>;
   /** A bounded command: its exit status (null: it could not run, or timed out — `timedOut`), stdout and stderr. */
   run(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string; timedOut?: boolean }>;
+  loginPath?(launcher: string): Promise<LoginPathProbeResult>;
   host(): RuntimeHost;
   now(): number;
 }
@@ -171,6 +176,7 @@ export const defaultReadinessDeps = (): ReadinessDeps => ({
       resolve({ status: typeof code === "number" ? code : null, stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), ...(timedOut ? { timedOut } : {}) });
     });
   }),
+  loginPath: checkAgendLoginPath,
   host: () => runtimePlatform.hostPlatform(),
   now: () => Date.now(),
   pid: process.pid,
@@ -406,7 +412,7 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * through), never the updater's own pid and parent. With a
  * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number; checkLoginPath?: () => boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -427,7 +433,12 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
     if (opts.target) seen(await checkTarget(d, install, opts.target));
   }
   checks.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  return summarize(checks, d.now(), { target: checks.some(c => c.id === "P10") ? opts.target ?? null : null, install: install?.agend ?? null });
+  const result = summarize(checks, d.now(), { target: checks.some(c => c.id === "P10") ? opts.target ?? null : null, install: install?.agend ?? null });
+  if (!opts.localOnly && install && !install.linked && d.loginPath && opts.checkLoginPath?.()) {
+    const loginPath = await d.loginPath(install.agend).catch(() => null);
+    if (loginPath !== "skipped") result.loginPath = loginPath === "ready" ? null : loginPath ?? { kind: "unavailable" };
+  }
+  return result;
 }
 
 /** One failing check in words (the fleet's language): its fixed code, with only the values its sentence names. */

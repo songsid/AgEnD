@@ -4,8 +4,9 @@
  *   1. takes the three locks in order — home, prefix, service — and proves the install and its artifact tuple;
  *   2. opens the attempt with that identity and the running fleet as generation `old`;
  *   3. drives it with `runUpdate` and the real hands (update-hands, update-host);
- *   4. committed: refreshes the service definition from the committed install — after the terminal write, before the
- *      locks go (Fable) — a failure being a warning and a notice, never a rollback;
+ *   4. committed: refreshes the service definition from the committed install — after the terminal write, the service
+ *      lock released first (the refresh takes it itself), before the home and prefix locks go (Fable) —
+ *      a failure being a warning and a notice, never a rollback;
  *   5. releases the state lease and the locks in reverse.
  * Every effect is injected, so the whole sequence runs against a scratch home with stand-in fleets.
  */
@@ -130,8 +131,12 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     const result = runUpdate(i.home, opened.attempt, { target: { name: i.target.name, version: i.target.version, integrity: null },
       // The intent records what the install hand runs (the rig found an empty command made the intent malformed).
       command: ["npm", "exec", "--yes", "--package", spec, "--", "agend-install", "--install-only", "--target", i.target.version] }, deps);
-    // 4. Committed: the service definition from the committed install, under the locks still held.
+    // 4. Committed: the service definition from the committed install, under the home and prefix locks still held. The
+    // service lock goes first: the refresh is the new install's `agend install`, whose own service guard admits no
+    // other process while a live update holds it (S-252 rig: every systemd commit's refresh was refused, exit 1).
     if (result.ok) {
+      held.splice(held.indexOf(service), 1);
+      service.release();
       const refresh = refreshServiceDefinition({ bin, version: i.target.version, service: i.service }, { run: x.host.run, readFile: x.host.readFile, uid: x.host.uid });
       return { ran: true, result, refresh };
     }

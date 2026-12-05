@@ -1,0 +1,183 @@
+/**
+ * M-4183 S-322 (design docs/design/hub-owner-management-in-fleet.md §5 "Fleet side"): the member side of
+ * `owner-manage-v1`. A Fleet admin manages this Fleet's shared agents on the Hub, acting as the Fleet's Hub owner (the
+ * Hub reads the owner from the link, never from here).
+ *
+ * - `HubMemberOwnerManage` sends one `owner.request` per call over the current link and reads its `owner.result`. It
+ *   sends nothing to a Hub that did not offer the capability (`hub-too-old`), and a write whose answer did not arrive is
+ *   reported `uncertain` ("not confirmed"): the caller re-reads, and a retry with the same operation id is replay-safe (G10).
+ * - `createHubMemberOwnerApi` is what the Settings routes call. Widening goes through one held change (`changes`, G2):
+ *   up to 50 items, each with its own operation id carried in the held request, applied one by one in order. An item that
+ *   fails does not stop the rest and nothing is retried behind the owner's back; the answer lists every item's outcome.
+ *
+ * Importing this file creates no state.
+ */
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { HubMemberLink } from "../client.js";
+import {
+  HUB_OWNER_MANAGE_CAPABILITY, ownerRequestSchema, isOwnerWrite,
+  type HubOwnerRequest, type HubOwnerResult, type OwnerErrorCode, type OwnerOp,
+} from "../owner-manage-model.js";
+import { settingsSummary, summaryLine, summaryMessage } from "../../settings-summary.js";
+import type { SettingsSummaryPresentation } from "../../settings-summary.js";
+
+export type HubOwnerState = "unavailable" | "hub-too-old" | "ready";
+/** The Hub's own refusal codes, plus what the Fleet itself decides before or around a call. */
+export type HubOwnerRefusalCode = OwnerErrorCode | "uncertain" | "hub-too-old";
+type OkResult = Extract<HubOwnerResult, { ok: true }>;
+export type HubOwnerValue<O extends OwnerOp> = Extract<OkResult, { op: O }>["value"];
+
+export class HubOwnerRefusal extends Error {
+  constructor(readonly code: HubOwnerRefusalCode, readonly retryable: boolean) { super(`Hub owner call refused: ${code}`); }
+}
+
+export class HubMemberOwnerManage {
+  private link: HubMemberLink | null = null;
+  constructor(private readonly options: { current(): boolean }) {}
+  connected(link: HubMemberLink | null): void { this.link = link; }
+  close(): void { this.link = null; }
+  state(): HubOwnerState {
+    const link = this.link;
+    if (!link || !this.options.current() || !link.current()) return "unavailable";
+    return link.features.has(HUB_OWNER_MANAGE_CAPABILITY) ? "ready" : "hub-too-old";
+  }
+  /**
+   * One owner call. A write needs its operation id (the caller keeps it, so a retry replays); a read takes none. The
+   * request is checked against the protocol's own schema before anything is sent.
+   */
+  async call<O extends OwnerOp>(op: O, input: unknown, operationId?: string): Promise<HubOwnerValue<O>> {
+    const link = this.link;
+    if (!link || !this.options.current() || !link.current()) throw new HubOwnerRefusal("unavailable", true);
+    if (!link.features.has(HUB_OWNER_MANAGE_CAPABILITY)) throw new HubOwnerRefusal("hub-too-old", false);
+    const write = isOwnerWrite(op);
+    if (write !== (operationId !== undefined)) throw new HubOwnerRefusal("invalid", false);
+    const parsed = ownerRequestSchema.safeParse({ op, input, ...(write ? { operationId } : {}) });
+    if (!parsed.success) throw new HubOwnerRefusal("invalid", false);
+    const request: HubOwnerRequest = parsed.data;
+    let frame;
+    try {
+      frame = await link.exchange({ v: 1, type: "owner.request", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: request }, "owner.result");
+    } catch {
+      // Timed out, or the link ended with the call in flight: a write may or may not have happened.
+      throw new HubOwnerRefusal(write ? "uncertain" : "unavailable", true);
+    }
+    if (frame.type !== "owner.result") throw new HubOwnerRefusal(write ? "uncertain" : "unavailable", true);
+    const result = frame.payload;
+    if (!result.ok) throw new HubOwnerRefusal(result.code, result.retryable);
+    if (result.op !== op) throw new HubOwnerRefusal(write ? "uncertain" : "unavailable", true);
+    return result.value as HubOwnerValue<O>;
+  }
+}
+
+// The held change (G2): the widening items, each with the operation id it keeps across a retried Apply.
+const uuid = z.string().uuid();
+const epoch = z.number().int().min(0);
+export const OWNER_CHANGES_MAX = 50;
+const changeItem = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("grant"), operationId: uuid, input: z.unknown() }),
+  z.strictObject({ kind: z.literal("extend"), operationId: uuid, input: z.unknown() }),
+  z.strictObject({ kind: z.literal("resume"), operationId: uuid, input: z.strictObject({ exposureId: uuid, revision: epoch, sharingEpoch: epoch }) }),
+  z.strictObject({ kind: z.literal("findable"), operationId: uuid, input: z.strictObject({ exposureId: uuid, exposureRevision: epoch.min(1), ifRevision: epoch }) }),
+  z.strictObject({ kind: z.literal("previous"), operationId: uuid, input: z.unknown() }),
+]);
+const changesSchema = z.strictObject({ items: z.array(changeItem).min(1).max(OWNER_CHANGES_MAX) })
+  .refine(v => new Set(v.items.map(i => i.operationId)).size === v.items.length);
+export type HubOwnerChangeKind = z.infer<typeof changeItem>["kind"];
+type Planned = { kind: HubOwnerChangeKind; operationId: string; request: Extract<HubOwnerRequest, { operationId: string }> };
+
+/** Each item as the owner call it becomes, checked against the protocol schema; anything else refuses the whole change. */
+export function ownerChanges(raw: unknown): Planned[] {
+  const parsed = changesSchema.safeParse(raw);
+  if (!parsed.success) throw new HubOwnerRefusal("invalid", false);
+  return parsed.data.items.map(item => {
+    const call = item.kind === "grant" ? { op: "grant", input: item.input }
+      : item.kind === "extend" ? { op: "extend", input: item.input }
+      : item.kind === "resume" ? { op: "sharing", input: { ...item.input, paused: false } }
+      : item.kind === "findable" ? { op: "room-discovery", input: { ...item.input, findable: true } }
+      : { op: "previous-use", input: item.input };
+    const request = ownerRequestSchema.safeParse({ ...call, operationId: item.operationId });
+    if (!request.success || !("operationId" in request.data)) throw new HubOwnerRefusal("invalid", false);
+    return { kind: item.kind, operationId: item.operationId, request: request.data as Planned["request"] };
+  });
+}
+
+export type HubOwnerItemOutcome = { operationId: string; kind: HubOwnerChangeKind } & ({ ok: true; value: unknown } | { ok: false; error: HubOwnerRefusalCode; retryable: boolean });
+
+export interface HubMemberOwnerApi {
+  state(): HubOwnerState;
+  read<O extends "view" | "detail" | "grants" | "search" | "grant-preview" | "previous-view" | "activity" | "rooms">(op: O, input: unknown): Promise<HubOwnerValue<O>>;
+  /** A narrowing or own-agent write that runs at once (G2 leaves it out of the held change). */
+  write<O extends "revoke" | "sharing" | "intro" | "quota" | "room-discovery" | "room-remove">(op: O, input: unknown, operationId: string): Promise<HubOwnerValue<O>>;
+  /** The held change's confirmation summary, from the request alone (no Hub call). */
+  preview(raw: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
+  /**
+   * Apply a confirmed held change: every item in order, each on its own. `current` is the Fleet's own authority for this
+   * change (the Settings execution, its live administrator, the same member), asked again before each item is sent: the
+   * Hub authenticates the paired owner and cannot see it. Once it fails, nothing more is sent; the items already answered
+   * keep their outcomes and the rest are `stale` (not sent).
+   */
+  apply(raw: unknown, current?: () => boolean): Promise<{ partial: boolean; items: HubOwnerItemOutcome[] }>;
+}
+
+type GrantRequest = Extract<HubOwnerRequest, { op: "grant" }>["input"];
+/**
+ * A grant's summary line from what the Hub itself checks again, never a free-text name: a person's login; a group's full
+ * DN and realm (two groups may share a CN) and whether members of nested groups are included; a team's id.
+ */
+function grantLine(r: GrantRequest, agent: string) {
+  const s = r.subject;
+  if (s.kind === "group") {
+    const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
+    const scope = s.includeNested ? "including nested groups" : "direct members only";
+    return summaryLine(`Allow the group ${s.dn} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days} days`, summaryMessage(key, s.dn, s.group.realm, agent, r.days));
+  }
+  if (s.kind === "team") return summaryLine(`Allow a team (${s.teamId.slice(0, 8)}) to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grantTeam", s.teamId.slice(0, 8), agent, r.days));
+  const login = r.login ?? "";
+  return summaryLine(`Allow ${login} to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grant", login, agent, r.days));
+}
+
+export function createHubMemberOwnerApi(deps: {
+  owner: HubMemberOwnerManage;
+  /** This Fleet's shared agent behind an exposure id, for the summary (the Hub's G4 decides whose it really is). */
+  exposureName(exposureId: string): string | undefined;
+}): HubMemberOwnerApi {
+  const name = (id: string) => deps.exposureName(id) ?? id.slice(0, 8);
+  return {
+    state: () => deps.owner.state(),
+    read: (op, input) => deps.owner.call(op, input),
+    write: (op, input, operationId) => {
+      // Findable on widens who can reach the agent: only through the held change.
+      if (op === "room-discovery" && (input as { findable?: unknown } | null)?.findable !== false) return Promise.reject(new HubOwnerRefusal("denied", false));
+      if (op === "sharing" && (input as { paused?: unknown } | null)?.paused !== true) return Promise.reject(new HubOwnerRefusal("denied", false));
+      return deps.owner.call(op, input, operationId);
+    },
+    preview(raw) {
+      const lines = ownerChanges(raw).map(({ request: r }) => {
+        switch (r.op) {
+          case "grant": return grantLine(r.input, name(r.input.exposureId));
+          case "extend": return summaryLine(`Extend grant ${r.input.grantId.slice(0, 8)} to ${r.input.days} days from now`,
+            summaryMessage("hub.owner.summary.extend", r.input.grantId.slice(0, 8), r.input.days));
+          case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));
+          case "room-discovery": return summaryLine(`Let rooms find "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.findable", name(r.input.exposureId)));
+          case "previous-use": return summaryLine(`Add back the people who could ask "${name(r.input.exposureId)}" before sharing stopped`, summaryMessage("hub.owner.summary.previous", name(r.input.exposureId)));
+          default: throw new HubOwnerRefusal("invalid", false);
+        }
+      });
+      return settingsSummary([...lines, summaryLine("These changes are made as this Fleet's Hub owner.", summaryMessage("hub.owner.summary.madeAs"))]);
+    },
+    async apply(raw, current = () => true) {
+      const items: HubOwnerItemOutcome[] = [];
+      let fenced = false;
+      for (const { kind, operationId, request } of ownerChanges(raw)) {
+        if (fenced || !current()) { fenced = true; items.push({ operationId, kind, ok: false, error: "stale", retryable: false }); continue; }
+        try { items.push({ operationId, kind, ok: true, value: await deps.owner.call(request.op, request.input, operationId) }); }
+        catch (err) {
+          const r = err instanceof HubOwnerRefusal ? err : new HubOwnerRefusal("uncertain", true);
+          items.push({ operationId, kind, ok: false, error: r.code, retryable: r.retryable });
+        }
+      }
+      return { partial: items.some(i => !i.ok), items };
+    },
+  };
+}

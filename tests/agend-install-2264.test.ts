@@ -35,16 +35,15 @@ afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true
 
 function release(dir: string, version: string, opts: { brokenVersion?: string } = {}): string {
   const pkg = join(dir, `src-${version}`);
-  mkdirSync(join(pkg, "bin"), { recursive: true });
   mkdirSync(join(pkg, "launcher"), { recursive: true });
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@songsid/agend", version, bin: { agend: "bin/agend", "agend-install": "launcher/agend-install.cjs" } }));
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@songsid/agend", version, bin: { agend: "launcher/agend", "agend-install": "launcher/agend-install.cjs" } }));
   // The fake agend: its version, and a log of the service calls the installer makes through it.
-  writeFileSync(join(pkg, "bin", "agend"), `#!/bin/sh
+  writeFileSync(join(pkg, "launcher", "agend"), `#!/bin/sh
 [ "$1" = "--version" ] && { echo ${opts.brokenVersion ?? version}; exit 0; }
 echo "$*" >> "\${AGEND_HOME}/agend-calls.log"
 exit 0
 `);
-  chmodSync(join(pkg, "bin", "agend"), 0o755);
+  chmodSync(join(pkg, "launcher", "agend"), 0o755);
   cpSync(join(REPO, "launcher", "fleet-service-owner.cjs"), join(pkg, "launcher", "fleet-service-owner.cjs"));
   cpSync(join(REPO, "launcher", "launchd-session-type.cjs"), join(pkg, "launcher", "launchd-session-type.cjs"));
   cpSync(join(REPO, "launcher", "agend-install.cjs"), join(pkg, "launcher", "agend-install.cjs"));
@@ -52,6 +51,7 @@ exit 0
   cpSync(join(REPO, "launcher", "npm-allow-scripts.cjs"), join(pkg, "launcher", "npm-allow-scripts.cjs"));   // M-3805
   cpSync(join(REPO, "launcher", "npm-global-prefix.cjs"), join(pkg, "launcher", "npm-global-prefix.cjs"));   // M-3806
   cpSync(join(REPO, "launcher", "install-admission.cjs"), join(pkg, "launcher", "install-admission.cjs"));   // the lock's process readers
+  cpSync(join(REPO, "launcher", "stable-agend-path.cjs"), join(pkg, "launcher", "stable-agend-path.cjs"));
   chmodSync(join(pkg, "launcher", "agend-install.cjs"), 0o755);
   const packed = spawnSync("npm", ["pack", "--silent", "--pack-destination", dir], { cwd: pkg, encoding: "utf8", env: npmEnv(dir) });
   if (packed.status !== 0) throw new Error(`npm pack: ${packed.stderr}`);
@@ -94,7 +94,7 @@ function scratch() {
   const root = mkdtempSync(join(tmpdir(), "agend-2264-")); roots.push(root);
   const home = join(root, "agend-home"); mkdirSync(home, { recursive: true });
   mkdirSync(join(root, "prefix"), { recursive: true });
-  mkdirSync(join(root, "user-home"), { recursive: true });
+  mkdirSync(join(root, "user-home"), { recursive: true, mode: 0o700 });
   const npm = (args: string[], env: NodeJS.ProcessEnv = npmEnv(root, home)) => spawnSync("npm", args, { encoding: "utf8", env, timeout: 120_000 });
   const pkgDir = join(root, "prefix", "lib", "node_modules", "@songsid", "agend");
   const bin = join(root, "prefix", "bin", "agend");
@@ -147,7 +147,12 @@ describe("#2264 the user's interrupted update, with real npm", { timeout: 240_00
     const run = s.npm(["exec", "--yes", "--package", v2, "--", "agend-install", "--upgrade", "--spec", v2]);
     expect(run.status, run.stdout + run.stderr).toBe(0);
     expect(s.version()).toBe("2.0.0");
-    expect(readlinkSync(s.bin)).toContain("@songsid/agend/bin/agend");
+    expect(readlinkSync(s.bin)).toContain("@songsid/agend/launcher/agend");
+    if ((process.getuid?.() ?? 0) > 0 && ["linux", "darwin"].includes(process.platform)) {
+      const shortcut = join(s.root, "user-home", ".local/bin/agend");
+      expect(realpathSync(shortcut)).toBe(realpathSync(s.bin));
+      expect(existsSync(join(s.root, "user-home", ".profile"))).toBe(false);
+    }
     expect(existsSync(sibling), "npm's sibling is out of the way").toBe(false);
     expect(readdirSync(dirname(s.pkgDir)).filter(n => n.startsWith(".agend-"))).toEqual([]);
     // Nothing is deleted: the lock, the partial new package, npm's retired bin link — kept in quarantine as evidence.
