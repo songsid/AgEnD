@@ -163,6 +163,7 @@ export interface HubHttpDeps {
   config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; administrator: PersonKey; loginWithEmail?: boolean }>;
   /** M-2682: Hub Administration → This Hub — what it is (read-only) and, with the host's writer, its rename. */
   hubSettings?: Readonly<{ info: Readonly<{ hubId: string; memberSpkiSha256: string; issuerKeyId: string; version: string | null; coexistence?: string | null }>; writer?: HubSettingsWriter }>;
+  selfUpdate?: import("../self-update-api.js").HubSelfUpdateHost;
   issuer: import("../http/deps.js").HubIssuer;
   /** null before the member listener runs and after fence/close: S3 answers "unavailable", never queues. */
   transport(): Pick<HubServerTransport, "send"> | null;
@@ -223,6 +224,8 @@ export interface HubServerFactoryOptions {
   browserCertificateReady?(control: HubBrowserCertificateControl): () => void;
   /** M-2682: the host's one writer for sealed settings (settings-commit.ts); absent: Hub Administration can't rename. */
   settingsWriter?: HubSettingsWriter;
+  /** M-3887: the host process's own update card, answered from Hub Administration. Absent: the routes are 404. */
+  selfUpdate?: import("../self-update-api.js").HubSelfUpdateHost;
   /** Private owning-generation publication; its disposer withdraws this exact instance. */
   directoryReady?(directory: HubMountedDirectory): () => void;
   /** Physical participant remains owned until this exact database generation is closed. */
@@ -703,6 +706,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         hubSettings: Object.freeze({ info: Object.freeze({ hubId: identity.hubId, memberSpkiSha256: identity.spkiSha256, issuerKeyId: identity.issuerKeyId, version: options.version ?? null,
           coexistence: typeof cfg.coexistence === "string" ? cfg.coexistence : null }),
           ...(options.settingsWriter ? { writer: options.settingsWriter } : {}) }),
+        ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
         issuer: { keyId: identity.issuerKeyId, sign: (envelope) => signAsker(envelope, issuerKey),signRoomAsker:envelope=>signRoomAsker(envelope,issuerKey) },
         transport: () => (live() && memberServer ? (memberServer as unknown as Pick<HubServerTransport, "send">) : null),
       });

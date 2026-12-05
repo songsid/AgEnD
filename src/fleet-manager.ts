@@ -4055,6 +4055,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** This process's local idle launch. Its own claim must not look like some other update holding the machine. */
   private localIdleOwned: { startedAt: number } | null = null;
   private localIdleBootProgress: ReturnType<typeof readUpdateProgress> = null;
+  /** M-3887 §6: this boot's update outcome is in the Hub audit (once per process, across Hub remounts). */
+  private hubSelfUpdateOutcomeRecorded = false;
   private pendingHubFleetUpdates = new Map<string, string>();
   hubFleetUpdates(): import("./hub/member/updates.js").HubMemberUpdates | null { return this.hubUpdates; }
   /** `ownClaim` is this caller's launch, so that launch does not look busy to itself. The Hub queue passes its claim; the local card passes its own. */
@@ -4658,6 +4660,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         directorySettings: () => this.hubDirectorySettings(),
         readConfig: () => this.rawFleetConfig as { hub?: unknown; hub_member?: unknown },
         version: agendVersion(),
+        selfUpdate: this.hubSelfUpdateHost(),
         log: (level, message, meta) => this.logger[level](meta ?? {}, message),
         onHoldsChanged: holds => { this.hubHolds = holds; this.needsYou?.poke(); },
         // S-51 PR 2b: the fleet's side of a Hub membership (pairing binding, local agents, attachment points).
@@ -36016,6 +36019,35 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       card: () => this.refreshUpdateCard(),
       answerUpdate: (key, by, body, stillAllowed) => this.ensureUpdateCard().answer(key, by, body, stillAllowed),
       fixUpdate: (key, person, fix, stillAllowed) => this.fixUpdateOnce(key, person, fix, stillAllowed),
+    };
+  }
+
+  /**
+   * M-3887: the same update card, answered from Hub Administration ("AgEnD on this Hub"). Nothing new launches here: state,
+   * check and answer are webUpdate's own, so pin, pause, pre-flight, the idle wait and the single launch all apply unchanged.
+   */
+  private hubSelfUpdateHost(): import("./hub/self-update-api.js").HubSelfUpdateHost {
+    const host = this.webUpdate;
+    return {
+      state: () => {
+        const st = host.updateState();
+        return { current: st.current, offer: st.offer ? { version: st.offer.version, channel: st.offer.channel } : null, checkedAt: st.checkedAt,
+          checkFailed: st.checkFailed, preflight: st.preflight ?? null, progress: host.updateProgress(), card: host.card?.() ?? null,
+          // Nothing to wait for on a Hub-only host: the page labels Update when idle "Update now" there (design §2).
+          hubOnly: Object.keys(this.fleetConfig?.instances ?? {}).length === 0 };
+      },
+      check: () => host.checkUpdateNow(),
+      answer: (key, by, body, stillAllowed) => host.answerUpdate!(key, by, body, stillAllowed),
+      // §6: the marker this boot adopted (read before startup cleared it), judged as the idle launch's own leftover is.
+      outcome: () => {
+        const marker = this.localIdleBootProgress, version = marker?.progress.version;
+        if (this.hubSelfUpdateOutcomeRecorded || !marker || !version) return null;
+        let current: string | null = null;
+        try { current = this.runningAgendVersion(); } catch { /* unknown: not "updated" */ }
+        const state = idleClaimOutcome(version, current, marker);
+        return { version, result: state === "done" ? "updated" : state };
+      },
+      outcomeRecorded: () => { this.hubSelfUpdateOutcomeRecorded = true; },
     };
   }
 
