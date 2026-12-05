@@ -306,13 +306,13 @@ describe("M-2738: /ui/update on the dashboard", () => {
       const control = { current: () => true, claim: () => true };
       expect((await answer("k-kind-0001", { action: "when-idle" })).status).toBe(200);
       await card.deps.launchIdle("2.3.5-beta.3", control, "row-1");
-      expect(launches.mock.calls.at(-1)![3]).toBe("press");
+      expect(launches.mock.calls.at(-1)![4]).toBe("press");
       setUpdateProgressStage(f.dir, "failed", { error: "stub" });                       // the stubbed launch ended (a real one fails its marker)
       expect((await answer("k-kind-0002", { action: "cancel" })).status).toBe(200);
       expect((await answer("k-kind-0003", { action: "pick-time", at: Date.now() + 3_600_000 })).status).toBe(200);
       await card.deps.launchIdle("2.3.5-beta.3", control, "row-2");
       expect(launches).toHaveBeenCalledTimes(2);
-      expect(launches.mock.calls.at(-1)![3]).toBe("unattended");
+      expect(launches.mock.calls.at(-1)![4]).toBe("unattended");
     } finally { await f.stop(); }
   });
 
