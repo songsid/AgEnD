@@ -275,6 +275,21 @@ describe("M-3770 1.4: the leader's copy pass", () => {
     nav.navStore.set({ route: { panel: "fleet" } }); await settle(6);
     expect(line()).not.toBeNull();
   });
+  it("the dashboard's Pick a time keeps its own hint; a caller's note replaces it for that opening only (M-3887 follow-up)", async () => {
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : undefined);
+    await mountShell();
+    await press("Pick a time");
+    const hint = () => p.document.querySelector("dialog .uc-pick-hint")?.textContent;
+    expect(hint()).toBe("It still waits until your agents are idle at that time. Within the next 7 days.");
+    (p.document.querySelector("dialog .btn:not(.btn-primary)") as any).click(); await settle(4);
+    const asked = uc.pickTimeDialog({ note: "The Hub's own words." }); await settle(4);
+    expect(hint()).toBe("The Hub's own words.");
+    (p.document.querySelector("dialog .btn:not(.btn-primary)") as any).click(); await settle(4);
+    expect(await asked).toBeNull();
+    void uc.pickTimeDialog(); await settle(4);
+    expect(hint()).toBe("It still waits until your agents are idle at that time. Within the next 7 days.");
+    (p.document.querySelector("dialog .btn:not(.btn-primary)") as any).click(); await settle(4);
+  });
   it("Tomorrow morning is always tomorrow's 08:00, never a morning that has begun", () => {
     const night = new Date(2026, 10, 26, 1, 0, 0);
     const d = new Date(uc.tomorrowAt(8, night));
