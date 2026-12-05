@@ -154,7 +154,7 @@ it.each([
   expect(ui.refusalText(r, "2.4.3").startsWith(said)).toBe(true);
 });
 
-it.each([["en", "The Hub restarts when its agents are idle."], ["zh-TW", "Hub 會在 Agent 閒置時重新啟動。"]])("%s: Update when idle asks in its own words, not \"restarts now\" (Fable #4867 F2)", async (language, idle) => {
+it.each([["en", "The Hub restarts once the agents on its computer are idle."], ["zh-TW", "等 Hub 這台電腦上的 Agent 都閒置後，Hub 會重新啟動。"]])("%s: Update when idle asks in its own words, not \"restarts now\" (Fable #4867 F2)", async (language, idle) => {
   const { p, c } = await mount(language);
   await press(p, language === "en" ? "Update when idle" : "閒置時更新");
   const q = C.confirmStore.get().queue;
