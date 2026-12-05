@@ -114,6 +114,9 @@ register("hubPersonal",{
     "notConnectedYet": "Not connected yet. It can take a minute after the command finishes.",
     "showCommand": "Show the command",
     "needHelp": "Need help?",
+    "copyAlternateFolder": "Copy command to install in a different folder",
+    "alternateFolderHint": "If Windows PowerShell says it could not find a private install location, use this command. It asks for a new private folder on that computer.",
+    "alternateFolderPrompt": "Enter the full path to a new private folder, or press Enter to cancel",
     "folderDisclosure": "It can read only the Hub agent folder on that computer. People you let ask can get anything in it. Your own AI account pays for answers.",
     "sharingDisclosure": "Whoever you choose can get anything in the Hub agent folder.",
     "offlineRecovery": "If you turned automatic start off, double-click connect-agend.bat in the folder the installer showed you, then press Refresh."
@@ -232,6 +235,9 @@ register("hubPersonal",{
     "notConnectedYet": "還沒有連接。指令執行完成後，可能需要一分鐘。",
     "showCommand": "顯示指令",
     "needHelp": "需要協助？",
+    "copyAlternateFolder": "複製安裝到其他資料夾的指令",
+    "alternateFolderHint": "如果 Windows PowerShell 顯示找不到安全的安裝位置，請使用這個指令。執行時會請你在那台電腦上指定新的私人資料夾。",
+    "alternateFolderPrompt": "輸入新私人資料夾的完整路徑，或按 Enter 取消",
     "folderDisclosure": "它只能讀取那台電腦上的「Hub agent」資料夾。你允許提問的人，可能取得資料夾內的任何內容。回答使用你自己的 AI 帳號額度。",
     "sharingDisclosure": "你選擇的人可以取得「Hub agent」資料夾內的任何內容。",
     "offlineRecovery": "如果你關閉了自動啟動，請在安裝程式顯示的資料夾裡，按兩下 connect-agend.bat，再按「重新整理」。"

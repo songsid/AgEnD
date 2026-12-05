@@ -8,7 +8,7 @@ import { join, resolve, sep } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeBundle } from "../src/runtime-bundle.js";
 import { RUNTIME_BUNDLE_PATH, RUNTIME_INSTALL_SCRIPT_PATH, RuntimeInstallService } from "../src/runtime-install.js";
-import { runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand } from "../src/ui/runtime-commands.js";
+import { runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand, runtimePersonalFolderEnrollCommand } from "../src/ui/runtime-commands.js";
 import { runtimeFreshInstallCommand } from "../src/ui/runtime-update-commands.js";
 import { extractPsFunction } from "./support/installer-ps-extract.js";
 import { acquireRuntimeInstallLock, parseRuntimeInstallLock, RUNTIME_INSTALL_LOCK } from "../src/runtime-update-lock.js";
@@ -94,6 +94,7 @@ function scratch() {
     "  else { Invoke-Expression $env:T_COMMAND }",
     "} catch { Write-Host ('COMMAND-ERROR: ' + $_.Exception.Message) }",
     "'VARS=[' + $agendEnroll + '|' + $agendFingerprint + ']'",
+    "if ($env:T_SHOW_FOLDER) { 'RESTORED-FOLDER=' + $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR }",
     "'LASTEXITCODE=' + $LASTEXITCODE",
   ].join("\n"));
   return { root, local, harness, install: join(local, "agend-runtime"), marker: join(root, "script-ran.txt") };
@@ -151,6 +152,59 @@ const serveScript = (bytes: Buffer, status = 200) => (req: IncomingMessage, res:
 };
 
 describe.skipIf(!pwsh)("with pwsh: the page's command and install.ps1, run against a loopback server", { timeout: 180_000 }, () => {
+  describe("Personal Runtime alternate-folder command", () => {
+    const token = "agend_enroll_" + "a".repeat(43), fingerprint = "b".repeat(64);
+    const prompt = "Choose a folder, or don't continue";
+    const preset = "function Read-Host { param([string]$Prompt) Write-Host ('FOLDER-PROMPT=' + $Prompt); $env:T_FOLDER }";
+    const personal = new RuntimeInstallService({personal:true,bundle:()=>bundleA,template:()=>TEMPLATE,now:()=>clock});
+    const command = (hash = personal.installer().scriptSha256) => runtimePersonalFolderEnrollCommand(origin(), hash, token, fingerprint, prompt);
+    const env = (folder:string) => ({ T_FOLDER:folder, T_PRESET:preset, T_SHOW_FOLDER:"1", AGEND_PERSONAL_RUNTIME_INSTALL_DIR:"prior-folder" });
+
+    it("prompts once and cancels before the download or enrollment", async () => {
+      active = personal;
+      const s = scratch(), r = await run(s, { ...env(" "), T_COMMAND:command(), USERPROFILE:s.root });
+      expect(r.out.match(/FOLDER-PROMPT=/g)).toHaveLength(1);
+      expect(r.out).toContain(prompt);
+      expect(r.out).toContain("RESTORED-FOLDER=prior-folder");
+      expect(r.out).toContain("VARS=[|]");
+      expect(r.out).not.toContain(token);
+      expect(seen).toEqual([]);
+    });
+
+    it("uses the pinned installer check and restores the override when it refuses the path", async () => {
+      active = personal;
+      const s = scratch(), r = await run(s, { ...env("relative-path"), T_COMMAND:command(), USERPROFILE:s.root });
+      expect(r.code,r.out).toBe(1);
+      expect(r.out).toContain("AGEND_PERSONAL_RUNTIME_INSTALL_DIR must be a full path");
+      expect(r.out).toContain("RESTORED-FOLDER=prior-folder");
+      expect(r.out).toContain("VARS=[|]");
+      expect(r.out).not.toContain(token);
+      expect(seen).toEqual([`GET ${RUNTIME_INSTALL_SCRIPT_PATH}`]);
+      expect(tree(s.local)).toEqual([]);
+    });
+
+    it("passes the typed path as data only to the verified script and restores a prior override", async () => {
+      const chosen = "D:\\Private folder's data";
+      const inert = Buffer.from("Write-Host ('INSTALL-FOLDER=' + $env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR)");
+      behaviour = serveScript(inert);
+      const s = scratch(), r = await run(s, {...env(chosen), T_COMMAND:command(sha(inert))});
+      expect(r.out,r.out).toContain("INSTALL-FOLDER=" + chosen);
+      expect(r.out).toContain("RESTORED-FOLDER=prior-folder");
+      expect(r.out).toContain("VARS=[|]");
+      expect(r.out).not.toContain(token);
+      expect(seen).toEqual([`GET ${RUNTIME_INSTALL_SCRIPT_PATH}`]);
+    });
+
+    it("does not execute an unverified download and restores the override", async () => {
+      behaviour = serveScript(Buffer.from("Write-Host 'UNVERIFIED-FILE-RAN'"));
+      const s = scratch(), r = await run(s, {...env("D:\\Private"), T_COMMAND:command("f".repeat(64))});
+      expect(r.out,r.out).toContain("install.ps1 was not run");
+      expect(r.out).not.toContain("UNVERIFIED-FILE-RAN");
+      expect(r.out).toContain("RESTORED-FOLDER=prior-folder");
+      expect(r.out).toContain("VARS=[|]");
+      expect(r.out).not.toContain(token);
+    });
+  });
   it("the fresh-root repair command runs only in a new folder with the pinned script; blocked controls never fall back", async () => {
     const s=scratch(), sentinel="Write-Output ('FRESH-RAN:' + $env:AGEND_RUNTIME_INSTALL_DIR + ':' + $env:AGEND_RUNTIME_NO_PATH + ':' + $env:AGEND_RUNTIME_REPAIR)", quoted=(value:string)=>`'${value.replace(/'/g,"''")}'`;
     const file=join(s.root,"fresh-command.ps1");writeFileSync(file,runtimeFreshInstallCommand("https://paired.example.test",sha(Buffer.from(sentinel))));

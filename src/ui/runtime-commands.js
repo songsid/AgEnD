@@ -78,6 +78,16 @@ export function runtimeEnrollCommand(server, scriptSha256, token, fingerprint, m
   return `$global:LASTEXITCODE = 0; $agendEnroll = '${token}'; $agendFingerprint = '${fingerprint}'; try { ${body} } finally { $agendEnroll = $null; $agendFingerprint = $null }; `
     + `if ($LASTEXITCODE) { Write-Error 'The AgEnD Runtime was not installed or did not connect (the message above says why).' -ErrorAction SilentlyContinue }`;
 }
+/** Ask on the Windows computer and keep the selected location in the local process only. */
+export function runtimePersonalFolderEnrollCommand(server, scriptSha256, token, fingerprint, prompt) {
+  const body = runtimeEnrollCommand(server, scriptSha256, token, fingerprint, "personal");
+  if (!body) return "";
+  const path = "$env:AGEND_PERSONAL_RUNTIME_INSTALL_DIR";
+  return `& { $folder = $null; $folder = Read-Host -Prompt '${prompt.replaceAll("'", "''")}'; `
+    + `if ([string]::IsNullOrWhiteSpace($folder)) { return }; $previous = ${path}; `
+    + `try { ${path} = $folder; if (${path} -ceq $folder) { ${body} } else { throw 'Runtime install folder was not set' } } `
+    + `finally { ${path} = $previous } }`;
+}
 /** After the install script: agend-runtime is on the user's PATH. The pairing code is typed into the terminal, never here. */
 export function runtimeWindowsConnectCommand(server) {
   const origin = safeRuntimeOrigin(server);

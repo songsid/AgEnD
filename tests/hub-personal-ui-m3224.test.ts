@@ -39,6 +39,24 @@ it("keeps the enrollment command private until the owner requests one",async()=>
  expect(client.personalEnrollment).toHaveBeenCalledWith("captured-signin");expect(p.root.querySelector("pre")?.textContent).toContain("agend_enroll_");expect(p.root.textContent).toContain("15 minutes");expect(p.root.querySelectorAll("button").filter((b:any)=>b.textContent==="New command")).toHaveLength(1);expect(button(p,"New command")?.className).toContain("btn-ghost");
  data.computer.id="replacement";fire(button(p,"Refresh"),"click");await settle(20);expect(p.root.querySelector("pre")).toBeNull();expect(p.root.querySelector("form")).toBeTruthy();
 });
+it.each([
+ ["en","Copy command to install in a different folder","Enter the full path to a new private folder"],
+ ["zh-TW","複製安裝到其他資料夾的指令","輸入新私人資料夾的完整路徑"],
+])("copies the local folder prompt with the current private enrollment (%s)",async(language,label,prompt)=>{
+ const data=view();data.computer=null as any;
+ const {p,client}=await fixture(language,data);
+ const copy=vi.fn(async(_text:string)=>{});
+ Object.defineProperty(globalThis.navigator,"clipboard",{configurable:true,value:{writeText:copy}});
+ expect(button(p,label)).toBeUndefined();
+ fire(button(p,language==="en"?"Get install command":"取得安裝指令"),"click");await settle(20);
+ fire(button(p,label),"click");await settle();
+ expect(copy).toHaveBeenCalledOnce();
+ const [command]=copy.mock.calls[0]!;
+ expect(command).toContain(`Read-Host -Prompt '${prompt}`);
+ expect(command).toContain("AGEND_PERSONAL_RUNTIME_INSTALL_DIR");
+ expect(command).toContain(p.root.querySelector("pre")?.textContent);
+ expect(client.personalEnrollment).toHaveBeenCalledExactlyOnceWith("captured-signin");
+});
 it("does not call enrollment while disabled or while the owner lacks permission",async()=>{
  const value=view();value.enabled=false;const f=await fixture("en",value);expect(button(f.p,"Use a different computer")).toBeUndefined();expect(f.client.personalEnrollment).not.toHaveBeenCalled();
 });
