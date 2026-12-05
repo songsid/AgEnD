@@ -2848,4 +2848,29 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    expect((await ask(auditor)).status,"audit.view only").toBe(403);
   }finally{installer.mockRestore();await r.runtime.close();}
  },60000);
+ // Fable R1 (#4825): the personal-agent row follows prepareCreator — a role-assigned Hub administrator not on the creator
+ // list can add one (#4816), and the view says so from the same hub.admin decision; a member can't, and the view agrees.
+ it("S-300: personal agents for a second Hub administrator who isn't on the creator list: the view and the decision agree",async()=>{
+  const installer=vi.spyOn(RuntimeInstallService.prototype,"installer").mockReturnValue({
+   version:"2.4.0-test",scriptSha256:"a".repeat(64),scriptBytes:10,bundleSha256:"b".repeat(64),
+  });
+  const r=await directoryRuntimeRig(undefined,{people:[NOTICE_READER,NOTICE_OTHER]});
+  try{
+   const root=await directoryBrowser(r.hub,undefined,{login:ADMIN.login,password:"Dummy-browser-only"});expect(root.status).toBe(200);
+   const read=await directoryBrowser(r.hub,root.cookie,undefined,"/hub/v1/roles"),headers={"X-AgEnD-Hub-CSRF":root.json.csrf};
+   const proposal=structuredClone(read.json.view.policy);
+   proposal.assignments.push({id:"second-admin",roleId:"builtin:admin",subject:{kind:"person",person:NOTICE_READER.key},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:ADMIN.key,assignedAt:0});
+   const preview=await directoryBrowser(r.hub,root.cookie,{policy:proposal},"/hub/v1/roles/preview",{headers});
+   expect((await directoryBrowser(r.hub,root.cookie,{policy:proposal,previewDigest:preview.json.previewDigest},"/hub/v1/roles/apply",{headers})).json).toMatchObject({ok:true});
+   expect((await directoryBrowser(r.hub,root.cookie,{enabled:true,people:[],teams:[]},"/hub/v1/admin/personal-agents",{method:"PUT",headers})).status).toBe(200);
+   const second=await directoryBrowser(r.hub,undefined,{login:NOTICE_READER.login,password:"Dummy-browser-only"}),member=await noticeSignInForDirectory(r,NOTICE_OTHER);
+   const view=async(who:typeof ADMIN.key)=>(await directoryBrowser(r.hub,root.cookie,{person:`${who.realm}/${who.objectId}`},"/hub/v1/admin/people/permissions",{headers})).json.personal;
+   const canAdd=async(b:{cookie:string})=>(await directoryBrowser(r.hub,b.cookie,undefined,"/hub/v1/me/personal-agent")).json.canAdd;
+   expect(await canAdd(second)).toBe(true);
+   expect(await view(NOTICE_READER.key)).toMatchObject({enabled:true,outcome:"allow",sources:[{kind:"role",roleId:"builtin:admin",roleName:"Administrator",via:"person"}]});
+   expect(await canAdd(member)).toBe(false);
+   expect(await view(NOTICE_OTHER.key)).toMatchObject({enabled:true,outcome:"deny",sources:[]});
+   expect(await view(ADMIN.key)).toMatchObject({outcome:"allow",sources:[{kind:"administrator"}]});
+  }finally{installer.mockRestore();await r.runtime.close();}
+ },60000);
 });

@@ -420,10 +420,6 @@ export class HubCore {
     return read;
   }
   /**
-   * M-4150 B: drop a person's kept group facts, in the caller's transaction, and advance their drop generation so a read
-   * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
-   */
-  /**
    * S-300: the person's kept group facts only — never a directory read, never a write (not even the last-used touch). An
    * answer older than HUB_ELIGIBILITY_STALE_MS, none, or a person not 'active' → { kind: "unknown" }. For an
    * administrator's read-only view of someone else's permissions.
@@ -443,6 +439,10 @@ export class HubCore {
     if (row?.status !== "active" || row.last_checked_at <= this.now() - HUB_ELIGIBILITY_STALE_MS) return { eligible: false, reason: "unavailable" };
     return { eligible: true, person: Object.freeze({ key, login: row.login_label, dn: "", groups: Object.freeze([]), ...(row.display_name ? { displayName: row.display_name } : {}) }) };
   }
+  /**
+   * M-4150 B: drop a person's kept group facts, in the caller's transaction, and advance their drop generation so a read
+   * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
+   */
   dropKeptGroups(db: Database.Database, id: string): void {
     db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
     db.prepare(`INSERT INTO hub_people_groups_generation(person, generation) VALUES(?, 1)

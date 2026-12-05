@@ -17,7 +17,7 @@ const VIEW = { ok: true, facts: "complete",
   connect: { outcome: "allow", maxFleets: 1, sources: [{ kind: "list-team", teamId: T, name: "Design" }] },
   rooms: { sources: [{ kind: "team", teamId: T }], everyone: false, roles: null },
   apps: { outcome: "unknown", sources: [], enabled: true },
-  personal: { enabled: false, sources: [] } };
+  personal: { enabled: false, outcome: "deny", sources: [] } };
 async function mount(o: { language?: string; view?: any; personPerms?: boolean } = {}) {
   const language = o.language ?? "en", p = page({ url: "http://127.0.0.1/ui/hub/admin", storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
   const c = { searchKnownPeople: vi.fn(async () => ({ ok: true, people: [DANA] })), checkPersonWithDirectory: vi.fn(async () => ({ eligible: true, sessionsEnded: 0 })),
@@ -86,4 +86,8 @@ it("rows (pure): never-on, paused (connect by code or approval), rooms by everyo
   expect(rooms("deny", false, { outcome: "allow", sources: [{ kind: "role", roleName: "Room starters", via: "person", expiresAt: null }] })).toMatchObject({ outcome: "allow", sources: [{ text: "Role: Room starters" }] });
   expect(rooms("deny", false, { outcome: "unknown", sources: [] }).outcome).toBe("unknown");
   expect(perms.personRows({ apps: { outcome: "deny", sources: [], enabled: false } })[0].sources).toEqual([{ text: "Off for everyone", to: "features" }]);
+  // Fable R1: a second Hub administrator (by role, not on the creator list) can add a personal agent — the server says so.
+  expect(perms.personRows({ personal: { enabled: true, outcome: "allow", sources: [{ kind: "role", roleId: "builtin:admin", roleName: "Administrator", via: "person", expiresAt: null }] } })[0])
+    .toMatchObject({ outcome: "allow", sources: [{ text: "Role: Administrator", to: "permissions" }] });
+  expect(perms.personRows({ personal: { enabled: true, outcome: "unknown", sources: [] } })[0]).toMatchObject({ outcome: "unknown", why: "No recent directory answer for this person, so this can’t be shown yet. It appears after they next sign in." });
 });

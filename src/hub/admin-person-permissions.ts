@@ -84,14 +84,31 @@ export function selfSources(policy: PolicyLike, who: PersonKey, cap: GroupCapabi
  * a Hub-administrator assignment allows it, or an assignment of a role with rooms.create. Same evaluateRolePolicy calls.
  */
 export function roomRoleSources(policy: unknown, who: PersonKey, facts: RolePersonFacts, now: number, root: PersonKey): PersonAbility | null {
+  return rolePermissionSources(policy, who, ["hub.admin", "rooms.create"], facts, now, root);
+}
+/**
+ * S-300 (Fable R1): a Hub-administrator role assignment — what the management authority's core.management(ctx, "hub.admin")
+ * decides while roles are on (#4816: it lets that holder add a personal agent). Roles off: null (only the first
+ * administrator, who the named-creator rule already names).
+ */
+export function hubAdminSources(policy: unknown, who: PersonKey, facts: RolePersonFacts, now: number, root: PersonKey): PersonAbility | null {
+  return rolePermissionSources(policy, who, ["hub.admin"], facts, now, root);
+}
+function rolePermissionSources(policy: unknown, who: PersonKey, permissions: readonly ("hub.admin" | "rooms.create")[], facts: RolePersonFacts, now: number, root: PersonKey): PersonAbility | null {
   const p = policy as PolicyLike & { rolesActive?: boolean };
   if (!p || p.rolesActive !== true) return null;
-  const admin = evaluateRolePolicy(policy, who, "hub.admin", null, { subject: facts }, now, root);
-  const create = evaluateRolePolicy(policy, who, "rooms.create", null, { subject: facts }, now, root);
-  const roleOf = (decision: typeof admin) => selfSources(p, who, "ask_agents", { ...decision, outcome: decision.outcome as PersonAbility["outcome"] }).sources.filter((x) => x.kind === "role");
-  const sources = [...(admin.outcome === "allow" ? roleOf(admin) : []), ...(create.outcome === "allow" ? roleOf(create) : [])];
-  const outcome = sources.length ? "allow" : admin.outcome === "unknown" || create.outcome === "unknown" ? "unknown" : "deny";
+  const decisions = permissions.map((cap) => evaluateRolePolicy(policy, who, cap, null, { subject: facts }, now, root));
+  const roleOf = (decision: (typeof decisions)[number]) => selfSources(p, who, "ask_agents", { ...decision, outcome: decision.outcome as PersonAbility["outcome"] }).sources.filter((x) => x.kind === "role");
+  const sources = decisions.flatMap((d) => d.outcome === "allow" ? roleOf(d) : []);
+  const outcome = decisions.some((d) => d.outcome === "allow") ? "allow" : decisions.some((d) => d.outcome === "unknown") ? "unknown" : "deny";
   return Object.freeze({ outcome, sources: Object.freeze(sources), maxFleets: 0 });
+}
+
+/** S-300 (Fable R1): prepareCreator's rule — feature on, and a named source or a current hub.admin decision. */
+export function personalAbility(named: { enabled: boolean; sources: readonly { kind: string }[] }, admin: PersonAbility | null) {
+  const sources = [...named.sources, ...(admin?.outcome === "allow" ? admin.sources : [])];
+  const outcome: PersonAbility["outcome"] = !named.enabled ? "deny" : named.sources.length || admin?.outcome === "allow" ? "allow" : admin?.outcome === "unknown" ? "unknown" : "deny";
+  return { enabled: named.enabled, outcome, sources };
 }
 
 /**
@@ -116,6 +133,11 @@ export function explainPersonPermissions(o: { core: HubCore; who: PersonKey; sto
     const s = o.mcp.read(), facts = s.subjects.some((x) => x.kind === "group") ? core.peekKeptGroups(who) : null;
     apps = { ...aiAppSources(s, s.subjects, key, member, facts?.kind === "complete" ? facts.groups : null), enabled: s.enabled };
   }
-  const personal = o.personal ? core.atomic((db) => o.personal!.creatorSources(db, key)) : null;
+  // Fable R1: prepareCreator also lets a current hub.admin holder add one while the feature is on (#4816).
+  const personal = o.personal ? (() => {
+    const named = core.atomic((db) => o.personal!.creatorSources(db, key));
+    const admin = described ? hubAdminSources(described.policy, who, facts, core.now(), core.deps.config.administrator) : null;
+    return personalAbility(named, admin);
+  })() : null;
   return { facts: described?.facts ?? "unknown", chat: self?.ask_agents ?? null, share: self?.publish_agents ?? null, connect: self?.pair_fleet ?? null, rooms, apps, personal };
 }

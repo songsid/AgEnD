@@ -95,8 +95,9 @@ export function personRows(view, teams = new Map()) {
     rows.push({ key: "apps", outcome: view.apps.outcome, sources });
   }
   if (view.personal) {
-    rows.push({ key: "personal", outcome: view.personal.enabled && view.personal.sources.length ? "allow" : "deny",
-      sources: view.personal.enabled ? view.personal.sources.map((s) => named(s, teams)).filter(Boolean) : [{ text: tp("off"), to: PERSON_SOURCE_VIEWS.features }] });
+    // Fable R1: the outcome is the server's (a Hub-administrator role can add one too); a role source reads as a role.
+    rows.push({ key: "personal", outcome: view.personal.outcome,
+      sources: view.personal.enabled ? view.personal.sources.map((s) => s.kind === "role" ? selfSource("personal", s) : named(s, teams)).filter(Boolean) : [{ text: tp("off"), to: PERSON_SOURCE_VIEWS.features }] });
   }
   return rows.map((row) => row.outcome === "unknown" ? { ...row, why: tp("unknownWhy") } : row);
 }

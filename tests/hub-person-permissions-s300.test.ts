@@ -69,3 +69,17 @@ describe("S-300 AI apps: aiAppSources is the rule authorize() decides with", () 
     expect(aiAppSources({ enabled: true, everyone: false }, rules.slice(0, 2), "corp/other", () => false, null)).toEqual({ outcome: "deny", sources: [] });
   });
 });
+
+import { personalAbility } from "../src/hub/admin-person-permissions.js";
+describe("S-300 personal agents (Fable R1): prepareCreator's rule — feature on, and a named source or a hub.admin decision", () => {
+  const role = { kind: "role", roleId: "builtin:admin", roleName: "Administrator", via: "person", expiresAt: null } as const;
+  const admin = (outcome: any, sources: any[] = []) => ({ outcome, sources, maxFleets: 0 });
+  it("off: denied even for the first administrator; on: named, or a Hub administrator role; unknown only when nothing else allows", () => {
+    expect(personalAbility({ enabled: false, sources: [{ kind: "administrator" }] }, admin("allow", [role]))).toMatchObject({ outcome: "deny" });
+    expect(personalAbility({ enabled: true, sources: [{ kind: "team" }] }, admin("unknown"))).toMatchObject({ outcome: "allow", sources: [{ kind: "team" }] });
+    expect(personalAbility({ enabled: true, sources: [] }, admin("allow", [role]))).toMatchObject({ outcome: "allow", sources: [role] });
+    expect(personalAbility({ enabled: true, sources: [] }, admin("unknown"))).toMatchObject({ outcome: "unknown", sources: [] });
+    expect(personalAbility({ enabled: true, sources: [] }, admin("deny"))).toMatchObject({ outcome: "deny", sources: [] });
+    expect(personalAbility({ enabled: true, sources: [] }, null)).toMatchObject({ outcome: "deny" });
+  });
+});
