@@ -1,0 +1,11 @@
+---
+section: Fixed
+---
+- **Hub:** Administration is clearer:
+  - Turning off "Let members connect Fleets" now asks first, because requests in progress end and join codes stop working. The card then says what was saved.
+  - While it is off, steps 2 and 3 say they are paused.
+  - An AD group search that finds nothing explains why and offers **Add by distinguished name**.
+  - Personal agents, when off, show only the off line.
+  - Administrator is listed last under Roles.
+  - Teams no longer show an empty Department field on a directory without AD groups.
+  - The join-code dialog explains Maximum Fleets.
