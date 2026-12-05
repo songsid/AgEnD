@@ -70,15 +70,17 @@ export class HubQuotaService {
     });
     return allowed ? this.projection(room.exposureId) : {};
   }
-  async setVisible(ctx: HubRequestContext, exposureId: string, revision: number, visible: boolean): Promise<void> {
+  async setVisible(ctx: HubRequestContext, exposureId: string, revision: number, visible: boolean, record?: import("./catalog.js").HubOwnerRecord<{ visible: boolean }>): Promise<void> {
     const owner = personKeyString(await ctx.requirePerson());
-    this.core.atomic(db => {
+    const permit = { assertCurrent: () => { if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked"); } };
+    this.core.atomic((db, tx) => {
       const e = readExposure(db, exposureId);
       if (!e || e.owner !== owner) throw new HubProtocolError("not-found");
       if (e.revision !== revision) throw new HubProtocolError("conflict");
       db.prepare(`INSERT INTO hub_quota_preferences(exposure_id, visible) VALUES(?,?)
         ON CONFLICT(exposure_id) DO UPDATE SET visible=excluded.visible`).run(exposureId, visible ? 1 : 0);
-    });
+      record?.(db, tx, { visible });
+    }, permit);
   }
   prune(): void {
     this.core.atomic(db => {
