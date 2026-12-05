@@ -20,9 +20,9 @@ function view(){
    {id:"a3",roleId:admin.id,subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1}]},
   permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"},{id:`${alex.realm}/${alex.objectId}`,name:"Alex Chen"}],rootSelfUsed:false};
 }
-async function mount(lang:string){
+async function mount(lang:string,tweak?:(v:any)=>void){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});
- const client={roleAuditFiltersV1:true,roles:vi.fn(async()=>({ok:true,view:view()})),roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),roleSearch:vi.fn(async()=>({ok:true,candidates:[]})),roleNotices:vi.fn(async()=>({ok:true,notices:[]})),rolePreview:vi.fn(),roleApply:vi.fn(),onSignedOut:()=>()=>{}};
+ const client={roleAuditFiltersV1:true,roles:vi.fn(async()=>{const v=view();tweak?.(v);return {ok:true,view:v};}),roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),roleSearch:vi.fn(async()=>({ok:true,candidates:[]})),roleNotices:vi.fn(async()=>({ok:true,notices:[]})),rolePreview:vi.fn(),roleApply:vi.fn(),onSignedOut:()=>()=>{}};
  await p.mount(h(ui.HubRoles,{client}));await settle(15);fire(p.document.querySelector('[data-hub-roles-css="1"]')!,"load");await settle(15);return {p,client};
 }
 const text=(el:any)=>el.textContent.replace(/\s+/g," ").trim();
@@ -100,4 +100,27 @@ it("the members table stacks at the shared PHONE query; the mark keeps one width
  expect(readFileSync(new URL("../src/ui/panel-hub.js",import.meta.url),"utf8")).toMatch(/hub-perm-top[^]*\$\{top\}<div class="col hub-owner hub-admin-col">/);
  const phone=css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody");
  expect(phone).toBeGreaterThan(0);expect(css.slice(phone)).toContain("content:attr(data-label)");
+});
+// Prism (#4870) P2: two AD groups that share a name (Sales North in two OUs) are told apart by their path, in the table and
+// in the editor; a name nobody shares stays short.
+it.each(["en","zh-TW"] as const)("same-named AD groups carry their path; unique names stay short (%s)",async lang=>{
+ const {p}=await mount(lang,v=>{const manager=v.policy.roles.find((r:any)=>r.kind==="manager")!.id,other={realm:"corp",objectId:"44444444-4444-4444-8444-444444444444"};
+  v.policy.assignments.push({id:"a4",roleId:manager,subject:{kind:"group",group:team,dn:teamDn},scope:{kind:"group",group:other,dn:"CN=Sales\\, North,OU=EMEA,DC=corp,DC=example"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});}),l=L[lang];
+ await open(p,l.manager);
+ const rows=[...p.root.querySelectorAll(".hub-mb-table tbody tr")];expect(rows).toHaveLength(3);
+ const scopes=rows.slice(1).map((tr:any)=>text(tr.children[2]));
+ expect(scopes).toEqual(["Sales, North OU=Groups,DC=corp,DC=example","Sales, North OU=EMEA,DC=corp,DC=example"]);
+ // The subject's name is unique on the page, so it stays short.
+ expect(rows.slice(1).map((tr:any)=>text(tr.children[0]))).toEqual(["Support Team","Support Team"]);
+ // Members counts holders: Alex and Support Team, though Support Team holds the role twice.
+ expect(tabs(p)[0]).toBe(lang==="en"?"Members · 2":"指派對象 · 2");
+ // The editor shows the full identity of the subject and the scope before Review.
+ fire(rows[2]!.querySelector("button.hub-mb-name")!,"click");await settle(10);
+ const panel=text(p.root.querySelector(".hub-role-panel")!);expect(panel).toContain(teamDn);expect(panel).toContain("CN=Sales\\, North,OU=EMEA,DC=corp,DC=example");
+});
+// Prism (#4870) P3: back from a role's page, focus returns to that role's button.
+it("back from a role's page focuses that role's column head",async()=>{
+ const {p}=await mount("en");await open(p,"Manager");
+ fire(p.root.querySelector(".hub-role-back")!,"click");await settle(10);
+ const active:any=p.document.activeElement;expect(active?.classList.contains("hub-rm-role")).toBe(true);expect(active.getAttribute("data-role")).toBe(builtinRoles().find(r=>r.kind==="manager")!.id);
 });

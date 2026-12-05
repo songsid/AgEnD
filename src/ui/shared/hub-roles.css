@@ -160,6 +160,8 @@
 .hub-mb-name { font-weight:var(--fw-semibold); }
 .hub-mb-table tbody th small { display:block; margin-top:var(--s-1); font-weight:normal; }
 .hub-mb-empty { color:var(--text-2); }
+/* Prism (#4870): a same-named AD group carries its path, in small type, under its name. */
+.hub-mb-path { display:block; margin-top:var(--s-1); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 /* A phone: each member is one block, the name first, then each fact under its column's name. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }

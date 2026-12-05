@@ -3,7 +3,7 @@ import {html,useEffect,useRef,useState} from "/assets/app-html.js";
 import {register,t} from "/assets/app-i18n.js";
 import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
-import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,endText} from "./hub-role-forms.js";
+import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,groupPath,endText} from "./hub-role-forms.js";
 import {RoleAudit} from "./hub-role-audit.js";
 import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -34,15 +34,18 @@ const kindText=role=>hr(role.kind==="custom"?"custom":role.kind==="carried-over"
 /** Holders in a column head: each part on its own line, no separator ("1 person" / "1 AD group"), so a role with both never
  *  widens its column past a 1024 tablet or leaves a "·" at a line end (the leader, R2 captures). */
 const holders=(view,role)=>assignmentCount(view,role).split(" · ").map(part=>html`<span class="hub-rm-part">${part}</span>`);
-function RoleMatrix({view,busy,canEdit,onOpen,onCreate}){
- const roles=adminLast(view.policy.roles),groups=shownGroups();
- return html`<section class="card hub-rm"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
+function RoleMatrix({view,busy,canEdit,onOpen,onCreate,focusRole=null,onFocused}){
+ const roles=adminLast(view.policy.roles),groups=shownGroups(),box=useRef(null);
+ // Prism (#4870): back from a role's page, focus returns to that role's button in the layout on screen.
+ useEffect(()=>{if(!focusRole)return;const phone=globalThis.window?.matchMedia?.("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)")?.matches;
+  [...(box.current?.querySelectorAll(phone?".hub-rm-row":".hub-rm-role")||[])].find(b=>b.getAttribute("data-role")===focusRole)?.focus?.();onFocused?.();},[]);
+ return html`<section class="card hub-rm" ref=${box}><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
   <div class="hub-rm-wide"><table class="hub-rm-table"><thead><tr><th scope="col" class="hub-rm-corner">${hm("corner")}</th>${roles.map(role=>html`<th scope="col" key=${role.id}>
-    <button type="button" class="hub-rm-role" disabled=${busy} onClick=${()=>onOpen(role.id)}><span class="hub-rm-name">${roleName(role,view)}</span> <span class="hub-rm-sub">${kindText(role)}</span> <span class="hub-rm-sub">${holders(view,role)}</span></button></th>`)}</tr></thead>
+    <button type="button" class="hub-rm-role" data-role=${role.id} disabled=${busy} onClick=${()=>onOpen(role.id)}><span class="hub-rm-name">${roleName(role,view)}</span> <span class="hub-rm-sub">${kindText(role)}</span> <span class="hub-rm-sub">${holders(view,role)}</span></button></th>`)}</tr></thead>
    ${groups.map(group=>html`<tbody key=${group.key}><tr class="hub-rm-group"><th scope="colgroup" colspan=${roles.length+1}>${hr(group.key)}</th></tr>
     ${group.permissions.map(p=>html`<tr key=${p}><th scope="row" title=${hr("description_"+p)}>${hr(p)}${p.startsWith("team.")?html` <span class="tag">${hr("teamFuture")}</span>`:null}</th>${roles.map(role=>{const on=grantedPermissions(role).includes(p);return html`<td key=${role.id} class=${on?"is-on":"is-off"}><span aria-hidden="true">${on?"✓":"–"}</span><span class="sr-only">${hm(on?"yes":"no")}</span></td>`;})}</tr>`)}</tbody>`)}
    <tfoot><tr><th scope="row">${hr("quota")}</th>${roles.map(role=>html`<td key=${role.id}>${role.defaultMaxFleets}</td>`)}</tr></tfoot></table></div>
-  <ul class="hub-rm-narrow">${roles.map(role=>{const n=permissionTally(role);return html`<li key=${role.id}><button type="button" class="hub-rm-row" disabled=${busy} onClick=${()=>onOpen(role.id)}>
+  <ul class="hub-rm-narrow">${roles.map(role=>{const n=permissionTally(role);return html`<li key=${role.id}><button type="button" class="hub-rm-row" data-role=${role.id} disabled=${busy} onClick=${()=>onOpen(role.id)}>
     <span class="hub-rm-row-main"><strong>${roleName(role,view)}</strong><span class="hub-rm-sub">${kindText(role)} · ${assignmentCount(view,role)}</span>
      <span class="hub-rm-sub">${hm("held",n.held,n.total)} · ${hm("fleetLimit",role.defaultMaxFleets)}</span></span><span aria-hidden="true" class="hub-rm-chev">›</span></button></li>`;})}</ul></section>`;
 }
@@ -63,23 +66,28 @@ function PersonRoles({view,subject,busy,onBack,onEdit,onRemove}){
 }
 const memberName=(view,s)=>s.kind==="person"?personName(view,s.person):groupName(s.dn);
 const appliesTo=scope=>scope?.kind==="group"?groupName(scope.dn??scope.name):hr("wholeHub");
+/** Prism (#4870): AD groups that share a name (Sales North in two OUs) are told apart by their path, wherever either shows. */
+const sameNamed=view=>{const seen=new Map();for(const a of view.policy.assignments)for(const dn of [a.subject.kind==="group"?a.subject.dn:null,a.scope?.kind==="group"?a.scope.dn??a.scope.name:null])if(dn){const k=groupName(dn).toLowerCase();if(!seen.has(k))seen.set(k,new Set());seen.get(k).add(dn.toLowerCase());}
+ return new Set([...seen].filter(([,dns])=>dns.size>1).map(([k])=>k));};
 /** M-4187 R2: a role's members as a table, one row per assignment (the first administrator's fixed row first). A name opens
  *  that assignment to change its scope, end or Fleet limit; your own rows are changed by another administrator. */
 function Members({view,role,busy,canAssign,onAssign,onEdit}){
  const rows=view.policy.assignments.filter(a=>a.roleId===role.id),fixed=role.id==="builtin:admin";
  const mine=s=>s.kind==="person"&&personKey(s.person)===personKey(view.actor),you=s=>mine(s)?html` <span class="tag">${hr("you")}</span>`:null;
- const head=[hm("memberName"),hm("memberType"),hr("appliesTo"),hr("ends")];
+ const head=[hm("memberName"),hm("memberType"),hr("appliesTo"),hr("ends")],clash=sameNamed(view);
+ const path=dn=>dn&&clash.has(groupName(dn).toLowerCase())?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null;
  return html`<section class="hub-role-members">${canAssign?html`<div class="hub-role-members-bar"><button type="button" class="btn btn-primary" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button></div>`:null}
   <table class="hub-mb-table"><thead><tr>${head.map(h=>html`<th scope="col" key=${h}>${h}</th>`)}</tr></thead><tbody>
    ${fixed?html`<tr class="is-fixed"><th scope="row" data-label=${head[0]}><span class="hub-mb-name">${personName(view,view.root)}${you({kind:"person",person:view.root})}</span><small class="note">${hr("firstAdminHelp")}</small></th>
     <td data-label=${head[1]}>${hm("typePerson")}</td><td data-label=${head[2]}>${hr("wholeHub")}</td><td data-label=${head[3]}>${hr("noEnd")}</td></tr>`:null}
-   ${rows.map(a=>html`<tr key=${a.id}><th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}</th>
-    <td data-label=${head[1]}>${hm(a.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}>${appliesTo(a.scope)}</td><td data-label=${head[3]}>${a.expiresAt?endText(a.expiresAt):hr("noEnd")}</td></tr>`)}
+   ${rows.map(a=>html`<tr key=${a.id}><th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${a.subject.kind==="group"?path(a.subject.dn):null}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}</th>
+    <td data-label=${head[1]}>${hm(a.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}><span>${appliesTo(a.scope)}${a.scope?.kind==="group"?path(a.scope.dn??a.scope.name):null}</span></td><td data-label=${head[3]}>${a.expiresAt?endText(a.expiresAt):hr("noEnd")}</td></tr>`)}
    ${!rows.length&&!fixed?html`<tr><td colspan="4" class="hub-mb-empty">${hr("nobodyAssigned")}</td></tr>`:null}</tbody></table></section>`;
 }
 function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDelete,onEditAssignment}){
  const [tab,setTab]=useState("members"),editable=canEdit&&!["admin","carried-over"].includes(role.kind)&&!role.id.startsWith("root-self:");
- const count=view.policy.assignments.filter(a=>a.roleId===role.id).length+(role.id==="builtin:admin"?1:0),tally=permissionTally(role);
+ // Prism (#4870): Members counts holders (a person or group once), as the table's head does; each assignment keeps its row.
+ const count=assignedSubjects(view,role.id).length,tally=permissionTally(role);
  // The leader (#4863 captures): the role opened halfway down the page, under "Who can do what". Bring its top into view.
  const top=useRef(null);useEffect(()=>{top.current?.scrollIntoView?.({block:"start"});top.current?.querySelector("h2")?.focus?.({preventScroll:true});},[]);
  return html`<section class="hub-role-detail" ref=${top}><button type="button" class="hub-role-row-open hub-role-back" disabled=${busy} onClick=${onBack}>‹ ${hr("roles")}</button>
@@ -92,7 +100,7 @@ function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDel
 // S-299 (Prism): a saved role change (root defaults too) tells Permissions' "Who can do what" to read again.
 const permissionsChanged=()=>{try{globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed"));}catch{/* no window */}};
 export function HubRoles({client}){
- const [styled,setStyled]=useState(null),[styleRetry,setStyleRetry]=useState(0),[view,setView]=useState(null),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[reload,setReload]=useState(0),[tab,setTab]=useState("roles"),[page,setPage]=useState(null),[wizard,setWizard]=useState(null),[assign,setAssign]=useState(null),[settings,setSettings]=useState(false),[checked,setChecked]=useState(null);
+ const [back,setBack]=useState(null),[styled,setStyled]=useState(null),[styleRetry,setStyleRetry]=useState(0),[view,setView]=useState(null),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[reload,setReload]=useState(0),[tab,setTab]=useState("roles"),[page,setPage]=useState(null),[wizard,setWizard]=useState(null),[assign,setAssign]=useState(null),[settings,setSettings]=useState(false),[checked,setChecked]=useState(null);
  const epoch=useRef(0),writing=useRef(false);
  useEffect(()=>{let live=true;linkRoleCss().then(out=>{if(live)setStyled(out);});return()=>{live=false;};},[styleRetry]);
  useEffect(()=>{let live=true;const mine=++epoch.current;setView(null);setChecked(null);setWizard(null);setAssign(null);setSettings(false);
@@ -124,9 +132,9 @@ export function HubRoles({client}){
     wizard?html`<${RoleWizard} key=${wizard.id} view=${view} role=${wizard} checked=${checked?.origin==="wizard"?checked:null} busy=${busy} onCheck=${policy=>preview(policy,"wizard")} onApply=${apply} onBack=${()=>setChecked(null)} onCancel=${close}/>`:
     tab==="audit"?html`<${RoleAudit} key=${reload} client=${client}/>`:
     page?.kind==="person"?html`<${PersonRoles} view=${view} subject=${page.subject} busy=${busy} onBack=${()=>setPage(null)} onEdit=${a=>openAssign(a.roleId,a)} onRemove=${remove}/>`:
-    selectedRole?html`<${RolePage} key=${selectedRole.id} view=${view} role=${selectedRole} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onBack=${()=>setPage(null)} onEditAssignment=${a=>openAssign(a.roleId,a)} onAssign=${()=>openAssign(selectedRole.id)} onEdit=${()=>{setChecked(null);setWizard(selectedRole);}} onDelete=${()=>{const next=copy(view.policy);next.roles=next.roles.filter(r=>r.id!==selectedRole.id);next.assignments=next.assignments.filter(a=>a.roleId!==selectedRole.id);preview(next);}}/>`:
+    selectedRole?html`<${RolePage} key=${selectedRole.id} view=${view} role=${selectedRole} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onBack=${()=>{setBack(selectedRole.id);setPage(null);}} onEditAssignment=${a=>openAssign(a.roleId,a)} onAssign=${()=>openAssign(selectedRole.id)} onEdit=${()=>{setChecked(null);setWizard(selectedRole);}} onDelete=${()=>{const next=copy(view.policy);next.roles=next.roles.filter(r=>r.id!==selectedRole.id);next.assignments=next.assignments.filter(a=>a.roleId!==selectedRole.id);preview(next);}}/>`:
     tab==="people"?html`<${People} view=${view} busy=${busy} onOpen=${subject=>setPage({kind:"person",subject})} onAssign=${canAssign?()=>openAssign(null):null}/>`:
-    view.policy?html`<${RoleMatrix} view=${view} busy=${busy} canEdit=${canEdit} onOpen=${id=>setPage({kind:"role",id})} onCreate=${()=>{setFailure(null);setWizard({id:"custom:"+crypto.randomUUID(),kind:"custom",name:"",description:"",permissions:[],defaultMaxFleets:0});}}/>`:html`<p class="note">${hr("noPolicy")}</p>`}
+    view.policy?html`<${RoleMatrix} view=${view} busy=${busy} canEdit=${canEdit} focusRole=${back} onFocused=${()=>setBack(null)} onOpen=${id=>setPage({kind:"role",id})} onCreate=${()=>{setFailure(null);setWizard({id:"custom:"+crypto.randomUUID(),kind:"custom",name:"",description:"",permissions:[],defaultMaxFleets:0});}}/>`:html`<p class="note">${hr("noPolicy")}</p>`}
    ${root&&!view.rootSelfUsed&&!wizard&&!checked&&tab==="roles"&&!page?html`<aside class="s-info hub-role-root-notice"><p>${hr("rootHelp")}</p><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>preview(null,"page",true)}>${hr("rootDefaults")}</button></aside>`:null}
    ${assign?html`<${AssignPanel} view=${view} client=${client} roleId=${assign.roleId} assignment=${assign.assignment} checked=${checked?.origin==="assign"?checked:null} busy=${busy} failure=${failure} onReload=${refresh} onCheck=${policy=>preview(policy,"assign")} onApply=${apply} onBack=${()=>setChecked(null)} onClose=${close} onRemember=${remember}/>`:null}
    ${settings?html`<${Dialog} title=${checked?hr("review"):hr("rolesSettings")} busy=${busy} onClose=${close} wide=${true} cls="hub-role-panel" actions=${checked?html`<button type="button" class="btn" disabled=${busy} onClick=${()=>setChecked(null)}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy} onClick=${apply}>${hr("apply")}</button>`:null}>
