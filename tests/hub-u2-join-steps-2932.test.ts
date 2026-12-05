@@ -181,10 +181,13 @@ describe("step 2: who can join", () => {
     const props: any = { view: { enabled: false, revision: 4, companyLink: null }, groups: false, listElsewhere: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" };
     const p = await mount(js.HubJoinCard, props, lang); await settle(10);
     const step = () => p.root.querySelector("li[data-step='2']");
+    // Leader: step2Admin's first sentence stays; step2AdminCode only while step 1 is on (the step2Code rule).
+    expect(step().querySelector("small.note").textContent).toBe(lang === "en" ? "Hub administrators set who can connect a Fleet." : "誰可以連接 Fleet 由 Hub 管理員設定。");
     expect(step().textContent).not.toContain(claim); expect(step().querySelector("[data-step2-paused]").textContent).toBe(paused);
     expect(step().querySelector("[data-step2-by-code]")).toBeNull(); expect(step().querySelector(".tag.ok")).toBeNull();
     await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: true, revision: 5, companyLink: null } })); await settle(10);
-    expect(step().textContent).toContain(claim); expect(step().querySelector("[data-step2-paused]")).toBeNull();
+    expect(step().querySelector("small.note").textContent).toBe(lang === "en" ? "Hub administrators set who can connect a Fleet. A live join code you make in step 3 counts for this step." : "誰可以連接 Fleet 由 Hub 管理員設定。你在步驟 3 建立的有效加入碼也算完成這一步。");
+    expect(step().querySelector("[data-step2-paused]")).toBeNull();
   });
   it("S-296: with no live code the empty list still says so, and no reason is shown", async () => {
     const c = client({ codes: [] });
