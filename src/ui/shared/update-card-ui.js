@@ -522,11 +522,12 @@ export function MachineLine({ info, deps }) {
   const fails = failedChecks(pf);
   const loginPath = pf.loginPath;
   const launcher = loginPath && typeof pf.install === "string" ? "'" + pf.install.replace(/'/g, "'\\''") + "'" : "~/.local/bin/agend";
+  const pathFixCommand = `${launcher} doctor --fix-path`;
   return html`<div class=${`uc-machine uc-${cls}`}>
     <div><strong>${tc("machine")}</strong> <span class="uc-mark" aria-hidden="true">${mark}</span> <span>${tc(cls === "self" ? "self" : cls === "admin-only" ? "adminOnly" : "stop")}</span></div>
     ${fails.length ? html`<ul class="uc-checks">${fails.map((f) => html`<${CheckItem} key=${f.id} check=${f} version=${info.card ? info.card.version : ""} deps=${deps} checkedAt=${pf.checkedAt} />`)}</ul>`
       : cls !== "self" ? html`<p class="muted uc-checks">${tc("notAllChecked")}</p>` : null}
-    ${loginPath ? html`<p class="muted">${tc(loginPath.kind === "missing" ? "loginPathMissing" : "loginPathDifferent")} <code class="uc-cmd">${launcher} doctor --fix-path</code>.
+    ${loginPath ? html`<p class="muted">${tc(loginPath.kind === "missing" ? "loginPathMissing" : "loginPathDifferent")} <code class="uc-cmd">${pathFixCommand}</code>.
       ${loginPath.nvmDefault && loginPath.installNode ? tc("loginPathNvm", loginPath.nvmDefault, loginPath.installNode) : ""}</p>` : null}
   </div>`;
 }
