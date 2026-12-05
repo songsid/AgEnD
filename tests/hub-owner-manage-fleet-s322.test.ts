@@ -7,7 +7,7 @@ import { hubRig } from "./helpers/hub-rig.js";
 import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { HUB_FLEET_UPDATE_CAPABILITY, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
-import { HUB_OWNER_MANAGE_CAPABILITY, type HubOwnerRequest, type HubOwnerResult } from "../src/hub/owner-manage-model.js";
+import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_REQUEST_TIMEOUT_MS, type HubOwnerRequest, type HubOwnerResult } from "../src/hub/owner-manage-model.js";
 import { createHubMemberOwnerApi, HubMemberOwnerManage, HubOwnerRefusal, OWNER_CHANGES_MAX, type HubMemberOwnerApi } from "../src/hub/member/owner-manage.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
@@ -30,13 +30,13 @@ const grantInput = { exposureId: E, exposureRevision: 1, subject: person, login:
 const FLEET_OFFER = [...HUB_OPTIONAL_CAPABILITIES, HUB_FLEET_UPDATE_CAPABILITY];
 
 describe("over a real link", () => {
-  async function rig(o: { hubOffers: boolean; seen?: HubOwnerRequest[]; answer?: (r: HubOwnerRequest) => HubOwnerResult }) {
+  async function rig(o: { hubOffers: boolean; optIn?: boolean; seen?: HubOwnerRequest[]; answer?: (r: HubOwnerRequest) => HubOwnerResult }) {
     ports ??= hubListenerPorts();
-    const r = await hubRig({ memberPort: await ports.next(), clientOwnerManage: true,
+    const r = await hubRig({ memberPort: await ports.next(), clientOwnerManage: o.optIn !== false,
       serverCapabilities: hubLinkCapabilities({ ...(o.hubOffers ? { ownerManageV1: true as const } : {}), features: [HUB_FLEET_UPDATE_CAPABILITY] }),
       ...(o.hubOffers ? { serverOwner: async (request: HubOwnerRequest) => { o.seen?.push(request); return { result: o.answer!(request) }; } } : {}) });
     await r.pair();
-    const member = r.client(undefined, undefined, FLEET_OFFER); await member.value.start();
+    const member = r.client(async frame => { throw new Error(`unexpected ${frame.type} frame`); }, undefined, FLEET_OFFER); await member.value.start();
     return { r, link: member.state.link! as HubMemberLink };
   }
 
@@ -49,7 +49,11 @@ describe("over a real link", () => {
     expect(link.features.has(HUB_OWNER_MANAGE_CAPABILITY)).toBe(true);
     const owner = new HubMemberOwnerManage({ current: () => true }); owner.connected(link);
     expect(owner.state()).toBe("ready");
+    const timers = vi.spyOn(globalThis, "setTimeout");
     expect(await owner.call("view", {})).toEqual({ exposures: [], canGrantGroups: false, ownerName: "Owner" });
+    // An owner call waits the owner bound (a group grant re-resolves against the directory), not the 5 s RPC bound.
+    expect(timers.mock.calls.map(c => c[1])).toContain(OWNER_REQUEST_TIMEOUT_MS);
+    timers.mockRestore();
     const op = randomUUID(), grantId = randomUUID();
     expect(await owner.call("revoke", { grantId, revision: 2 }, op)).toEqual({});
     await expect(owner.call("extend", { grantId, revision: 2, days: 7 }, randomUUID())).rejects.toMatchObject({ code: "conflict", retryable: false });
@@ -66,6 +70,11 @@ describe("over a real link", () => {
     const owner = new HubMemberOwnerManage({ current: () => true }); owner.connected(link);
     expect(await owner.call("activity", { exposureId: E })).toEqual({ activity: [] });
     expect(link.current()).toBe(true);
+  });
+
+  it("leaves owner-manage-v1 off for a member that did not opt in, even when the Hub offers it", async () => {
+    const { r, link } = await rig({ hubOffers: true, optIn: false, answer: () => ({ ok: false, code: "denied", retryable: false }) }); net = r;
+    expect(link.features.has(HUB_OWNER_MANAGE_CAPABILITY)).toBe(false);
   });
 
   it("sends no owner frame to an older Hub: the state is hub-too-old (hubTooOld)", async () => {
