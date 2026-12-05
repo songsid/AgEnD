@@ -40,18 +40,21 @@ afterEach(async () => {
  */
 async function desk({ patch, url = "/ui/hub?room=room-weekly" }: { patch?: (path: string, body: any) => void; url?: string } = {}) {
   const fx = createHubRoomsFixture({ csrf: `csrf-${++signIns}` });   // each case its own sign-in: the page's reads are not shared
-  const held = new Map<string, Array<() => void>>(), refused = new Set<string>(), calls: string[] = [];
+  const held = new Map<string, Array<() => void>>(), refused = new Set<string>(), failing = new Set<string>(), calls: string[] = [];
   const hold = (id: string) => { held.set(id, []); };
   const release = (id: string) => { const waiting = held.get(id) || []; held.delete(id); for (const go of waiting) go(); };
   /** The oldest held read of the room alone; the room stays held. */
   const releaseOne = (id: string) => { held.get(id)?.shift()?.(); };
   const refuse = (id: string) => { refused.add(id); };
+  /** The room's read fails (503) until `heal`. */
+  const fail = (id: string) => { failing.add(id); }, heal = (id: string) => { failing.delete(id); };
   g.fetch = async (input: string, init?: any) => {
     const method = init?.method || "GET", path = new URL(String(input), "http://127.0.0.1:19280").pathname;
     calls.push(`${method} ${path}`);
     const id = path.match(/^\/hub\/v1\/rooms\/([^/]+)$/)?.[1];
     let res: any = id && method === "GET" && refused.has(id)
       ? { ok: false, status: 403, headers: { get: () => null }, json: async () => ({ code: "denied" }) }
+      : id && method === "GET" && failing.has(id) ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "unavailable" }) }
       : await fx.fetch(input, init);
     if (patch && res.ok) { const body = await res.json(); patch(path, body); const bytes = JSON.stringify(body); res = { ...res, json: async () => JSON.parse(bytes) }; }
     if (id && method === "GET" && held.has(id)) await new Promise<void>((go) => held.get(id)!.push(go));
@@ -65,7 +68,7 @@ async function desk({ patch, url = "/ui/hub?room=room-weekly" }: { patch?: (path
   i18n.setLang("en", { store: false });
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
-  return { pg, fx, hold, release, releaseOne, refuse, calls };
+  return { pg, fx, hold, release, releaseOne, refuse, fail, heal, calls };
 }
 /** The Hub's file store, as a group room's read says it (every group room) and as a one-to-one chat's own row says it. */
 let signIns = 0;
@@ -282,6 +285,23 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     }
   });
 
+  it("the room's read failing (503) while its messages are in keeps the frame held, with the retry; the retry fills it", async () => {
+    const { pg, fail, heal } = await desk();
+    await until(() => members(pg, "room-weekly"));
+    fail("room-rd");
+    await go("/ui/hub?room=room-rd");
+    const retry = () => $(pg, '.hub-room-page[data-room="room-rd"] .hub-dock .error-state button');
+    await until(retry);
+    expect(held(box(pg, "room-rd")), "never an open box without the room's read").toBe(true);
+    expect(off($(pg, '.hub-room-page[data-room="room-rd"] #sendBtn'))).toBe(true);
+    expect(off(menuButton(pg, "room-rd"))).toBe(true);
+    heal("room-rd");
+    retry().click();
+    await until(() => members(pg, "room-rd"));
+    expect(held(box(pg, "room-rd"))).toBe(false);
+    expect(retry()).toBeNull();
+  });
+
   it("a refused read shows nothing of the room's but its list row: no members, purpose or rail, and no open box", async () => {
     const { pg, refuse } = await desk();
     await until(() => members(pg, "room-weekly"));
@@ -329,5 +349,68 @@ describe("another sign-in on the same room (M-4169, Prism on #4841)", () => {
     await until(() => people() === "4");                                          // the new sign-in's own read
     await until(() => box.querySelector(".u-rail .hub-room-members"));
     render(null, box);
+  });
+});
+
+describe("a room's reads land in the order they were asked (M-4169, Prism on #4841)", () => {
+  /** A client whose reads wait for the case: `answer(kind, value, "newest")` answers the newest such read still out. */
+  function slowClient() {
+    const asked: Array<{ kind: string; go: (v: any) => void }> = [], on: Record<string, (d: any) => void> = {};
+    const wait = (kind: string) => new Promise((go) => asked.push({ kind, go }));
+    const client = { room: () => wait("room"), roomMessages: () => wait("page"), subscribeRooms: (h: any) => { Object.assign(on, h); return () => {}; } };
+    const answer = async (kind: string, value: any, which: "oldest" | "newest" = "oldest") => {
+      await settle(5);
+      const all = asked.map((x, i) => [x, i] as const).filter(([x]) => x.kind === kind);
+      expect(all.length, `a ${kind} read is out`).toBeGreaterThan(0);
+      const [x, i] = which === "oldest" ? all[0]! : all.at(-1)!;
+      asked.splice(i, 1); x.go(value); await settle(5);
+    };
+    return { client, on, answer };
+  }
+  const read = (members: string[]) => ({ ok: true, room: { id: "r1", kind: "group", name: "Weekly" }, me: { id: "m-me", role: "member" }, members: members.map((id) => ({ id, kind: "person", name: id })) });
+  const page = { ok: true, messages: [], more: false };
+  const denied = { ok: false, status: 403, code: "denied" };
+  async function loaded() {
+    const thread = await import("/ui/js/hub-room-thread.js") as any;
+    const c = slowClient(), store = thread.createRoomStore("r1", { client: c.client });
+    await c.answer("room", read(["a"])); await c.answer("page", page);
+    expect(store.detail()?.members?.map((m: any) => m.id)).toEqual(["a"]);
+    // A full refresh (older), then a member change's read (newer): both room reads are out.
+    void store.refresh();
+    c.on["member.changed"]({ roomId: "r1" });
+    await settle(5);
+    return { ...c, store };
+  }
+
+  it("a full refresh's refusal landing after a newer read's success does not hide the room", async () => {
+    const { store, answer } = await loaded();
+    await answer("room", read(["a", "b"]), "newest");
+    await answer("room", denied);                            // the refresh's, older
+    await answer("page", page);
+    expect(store.error(), "the newer read stands").toBeNull();
+    expect(store.detail()?.members?.map((m: any) => m.id)).toEqual(["a", "b"]);
+    store.stop();
+  });
+
+  it("a full refresh's success landing after a newer read's refusal does not clear it", async () => {
+    const { store, answer } = await loaded();
+    await answer("room", denied, "newest");
+    expect(store.error()).toBe("denied");
+    await answer("room", read(["a", "b"]));                  // the refresh's, older
+    await answer("page", page);
+    expect(store.error(), "the newer refusal stands").toBe("denied");
+    store.stop();
+  });
+
+  it("a message page that fails never writes over the room read's refusal, nor clears it when it succeeds", async () => {
+    const { store, answer } = await loaded();
+    await answer("room", denied, "newest");
+    await answer("room", denied);
+    await answer("page", { ok: false, status: 503, code: "unavailable" });
+    expect(store.error()).toBe("denied");
+    void store.refresh(); await settle(5);
+    await answer("room", denied); await answer("page", page);
+    expect(store.error()).toBe("denied");
+    store.stop();
   });
 });

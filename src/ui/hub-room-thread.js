@@ -17,7 +17,7 @@ import { agentStopText, hra } from "./hub-room-agent-strings.js";
 import { WorkBarView } from "/assets/chat-composer.js";
 import { RailFrame } from "/assets/side-rail.js";
 import { Icon } from "/assets/ui-icons.js";
-import { Empty, Skeleton } from "/assets/ui-states.js";
+import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
@@ -314,7 +314,9 @@ const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
 export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = {}) {
   const subs = new Set(), ids = new Map(), expanded = new Set();
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
-  const st = { live: true, detail: null, messages: [], loaded: false, error: null, removed: false, more: false, view: [], pins: null };
+  // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
+  // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
+  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
   let loadingOlder = false;
   // The room's committed order (Ridge: `sequence`, from the stored row): a waiting answer replaced in place, or an event that
   // arrives out of order, is drawn where the room has it. Rows without it (a direct chat, an older Hub) keep arrival order.
@@ -350,7 +352,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         if (!st.live || req <= detailApplied) return false;
         if (d?.ok) {
           if (since !== detailEvent && st.detail) return false;
-          detailApplied = req; st.detail = d; if (REFUSALS.has(st.error)) st.error = null; return true;
+          detailApplied = req; st.detail = d; st.error = null; return true;
         }
         if (!REFUSALS.has(d?.code)) return false;
         detailApplied = req; st.error = d.code; return true;
@@ -383,17 +385,19 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
     if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
-  const readDetail = async () => { const a = await askDetail(); if (!st.live) return; if (!a.take() && !a.d?.ok && !st.detail) st.error = a.d?.code || "failed"; };
+  /** A room read's outcome, through the order fence; a read that failed (not a refusal) is said only while nothing is read. */
+  const takeDetail = (a) => { if (!a.take() && !a.d?.ok && !st.detail && !REFUSALS.has(st.error)) st.error = a.d?.code || "failed"; };
+  const readDetail = async () => { const a = await askDetail(); if (!st.live) return; takeDetail(a); };
   async function refresh() {
     const since = liveTick;
     const [asked, page] = await Promise.all([askDetail(), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    if (d.ok) asked.take(); else st.error = d.code || "failed";
-    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
+    takeDetail(asked);
+    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
-      st.messages = []; st.more = false; st.loaded = true; st.error = null;
-    } else st.error = page.code || "failed";
+      st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
+    } else st.pageError = page.code || "failed";
     changed();
     if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
     void readPins();
@@ -515,7 +519,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   void refresh();
   return {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
-    detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error,
+    detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
     closed: closedNow, removed: () => st.removed, more: () => st.more,
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
@@ -708,7 +712,9 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const read = store.detail();
   const gone = store.removed() || REFUSALS.has(store.error());
   const detail = gone ? null : read;
-  const waiting = !read && !store.error() && !store.closed();
+  // A read that failed (not a refusal) keeps the frame held, with the retry (Prism on #4841): never an open box unread.
+  const waiting = !read && !gone && !store.closed();
+  const readFailed = waiting && !!store.readError();
   const closed = gone || store.closed();
   const room = detail?.room || listed || {}, group = room.kind === "group";
   // The purpose card: this visit's read; while it is out, the list's row as it is now (its purpose and my own role there).
@@ -970,6 +976,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf} />` : null)
           : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
+        ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
+        ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
         <${RoomComposer} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
