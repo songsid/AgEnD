@@ -44,8 +44,8 @@ const MINE = [{ id: "exp-mine-1", displayName: "my-notes", state: "published", g
  * A desk on the Hub (the rooms fixture, plus My agents' catalog and pairings). `hold(path)` keeps a GET of that path
  * unanswered until `release(path)`; `fail(path)` answers it 503 until `heal(path)`; `patch` edits an answer's body.
  */
-async function desk({ patch, url = "/ui/hub?room=room-rd", onFetch }: { patch?: (path: string, body: any) => void; url?: string; onFetch?: (method: string, path: string) => void } = {}) {
-  const fx = createHubRoomsFixture({ csrf: `csrf-m4170-${++signIns}` });
+async function desk({ patch, url = "/ui/hub?room=room-rd", onFetch, features }: { patch?: (path: string, body: any) => void; url?: string; onFetch?: (method: string, path: string) => void; features?: string[] } = {}) {
+  const fx = createHubRoomsFixture({ csrf: `csrf-m4170-${++signIns}`, ...(features ? { features } : {}) });
   const held = new Map<string, Array<() => void>>(), failing = new Set<string>();
   const hold = (path: string) => { held.set(path, []); };
   const release = (path: string) => { const waiting = held.get(path) || []; held.delete(path); for (const go of waiting) go(); };
@@ -57,6 +57,8 @@ async function desk({ patch, url = "/ui/hub?room=room-rd", onFetch }: { patch?: 
     let res: any = method === "GET" && failing.has(path) ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "unavailable" }) }
       : method === "GET" && path === "/hub/v1/exposures" ? json({ mine: MINE, shared: [] })
       : method === "GET" && path === "/hub/v1/pairings" ? json({ pairings: [] })
+      : method === "GET" && path === "/hub/v1/me/welcome" ? json({ mode: "groups", connect: { state: "allow", fleets: [], maxFleets: 3 }, publish: { state: "allow" } })
+      : method === "GET" && path === "/hub/v1/join/metadata" ? json({ features: ["company-join-v1"] })
       : await fx.fetch(input, init);
     if (patch && res.ok) { const body = await res.json(); patch(path, body); const bytes = JSON.stringify(body); res = { ...res, json: async () => JSON.parse(bytes) }; }
     if (method === "GET" && held.has(path)) await new Promise<void>((go) => held.get(path)!.push(go));
@@ -159,6 +161,21 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     expect(Date.now() - started, "shown when its own sections are in, not at the cap").toBeLessThan(700);
     expect($(pg, ".hub-owner > .hub-page-parts .hub-shared")).toBeTruthy();
     expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "nothing of the page still loading").toBeNull();
+  });
+
+  it("B: the Fleets card's own read of the join metadata holds the page, through the page's client (Prism on #4842)", async () => {
+    // Rooms off (as Prism's control): no Invitations section, so no read of the page's own client queues behind the metadata.
+    const { pg, hold, release } = await desk({ url: "/ui/hub/admin", features: ["attachments-v1", "group-policy-v1", "company-join-v1"] });
+    await until(() => $(pg, '[data-effect-panel="hub"] > .panel-body.hub-page-body'));
+    hold("/hub/v1/join/metadata");
+    await go("/ui/hub/exposures");
+    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-my-fleets") && !$(pg, ".hub-owner > .hub-page-parts .hub-my-fleets .skeleton"));
+    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-shared"));
+    await settle(60);
+    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "nothing draws a skeleton: only the metadata read is out").toBeNull();
+    expect(partsHeld(pg), "held while the Fleets card's metadata read is out").toBe(true);
+    release("/hub/v1/join/metadata");
+    await until(() => shown(pg));
   });
 
   it("B: a part that never answers keeps the page hidden no longer than the cap (1 s)", async () => {

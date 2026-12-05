@@ -143,8 +143,10 @@ function AddressChip({ host }) {
  * pair from here). `admin` never reads the "your Hub administrator connects fleets" line. The pairing steps show while no Fleet is
  * connected, else behind 「＋ 連接另一個 Fleet」; at the limit, the limit line instead.
  */
-export function MyFleetsCard({ quick = false, admin = false, features = [], compact = false }) {
-  const c = hubClient(), { w, error, load, refresh } = useWelcome();
+export function MyFleetsCard({ quick = false, admin = false, features = [], compact = false, client = null }) {
+  // M-4170 (Prism on #4842): `client` — a held page's own (panel-hub.js PageHold), so its read of the join metadata holds the
+  // page too; the welcome read below shows its skeleton until it is in, which holds it already.
+  const c = client || hubClient(), { w, error, load, refresh } = useWelcome();
   const companyJoin = Array.isArray(features) && features.includes("company-join-v1");
   const [joinOn, setJoinOn] = useState(false), [adding, setAdding] = useState(false);
   // #3698 r1 (Fable): the session's company-join-v1 says joining is composed, not that it is switched on — the public metadata says.
