@@ -202,9 +202,9 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
   });
   it("#1: Classic sharing explains private routing and the one-memory cost", () => {
     expect(T("en", "hub.classicRoomLead")).toContain("one agent with one memory");
-    expect(T("en", "hub.classicRoomLead")).toContain("room's chat is not copied to the Hub");
+    expect(T("en", "hub.classicRoomLead")).toContain("room's chat stays in its Discord or Telegram room");
     expect(T("zh-TW", "hub.classicRoomLead")).toContain("同一個 Agent、同一份記憶");
-    expect(T("zh-TW", "hub.classicRoomLead")).toContain("房間的聊天也不會複製到 Hub");
+    expect(T("zh-TW", "hub.classicRoomLead")).toContain("房間的聊天留在它的 Discord 或 Telegram 房間");
   });
   it("#11: the administrator is told why and what to do, not to ask the administrator", () => {
     for (const lang of ["en", "zh-TW"]) {

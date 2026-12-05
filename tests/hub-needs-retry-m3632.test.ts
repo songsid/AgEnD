@@ -90,7 +90,7 @@ describe("M-3632 the Try again button", () => {
   const tryButton = () => p.root.querySelectorAll("button").find((b: any) => /Try again|Trying again/.test(b.textContent));
   const mount = () => p.mount(h(N.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:|1|en" }));
   const button = (text: string) => p.root.querySelectorAll("button").find((b: any) => b.textContent.includes(text));
-  it.each([["en", "Try again", "nothing is sent without its OK"], ["zh-TW", "再試一次", "未經 Hub 同意不會送出"]])("%s: the held item explains and offers Try again", async (lang, label, words) => {
+  it.each([["en", "Try again", "waits for the Hub's OK"], ["zh-TW", "再試一次", "要等 Hub 同意才會交給 Agent"]])("%s: the held item explains and offers Try again", async (lang, label, words) => {
     i18n.setLang(lang, { store: false });
     await mount(); await settle(4);
     expect(button(label)).toBeTruthy();
@@ -146,7 +146,7 @@ describe("M-3632 the Try again button", () => {
     i18n.setLang(lang,{store:false});app.appStore.set({needs:[{...ITEM,hubRetry:undefined,hubClose:true}]});
     await mount();await settle(4);const C:any=await import("/assets/ui-confirm.js");
     button(label).click();await settle(3);expect(C.confirmStore.get().queue).toHaveLength(1);
-    expect(C.confirmStore.get().queue[0].message).toContain(lang==="en"?"This can't be undone.":"關閉後無法復原。");
+    expect(C.confirmStore.get().queue[0].message).toContain(lang==="en"?"closing is final.":"結束後無法復原。");
     expect(reqs.filter(r=>r.url==="/ui/needs/hub-close")).toHaveLength(0);
     expect(p.root.textContent).not.toContain(lang==="en"?"Closing…":"結束中…");
     C.answerConfirm(C.confirmStore.get().queue[0].id,false);await settle(3);expect(button(label).disabled).toBe(false);

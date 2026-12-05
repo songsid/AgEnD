@@ -162,8 +162,8 @@ describe("Claude Code 2.1.334: the trust dialog in a subfolder of a git reposito
     }
 
     it.each([
-      ["en", /whole git repository/, /entire repository/, /pane on the host/, /No, exit/, /no dashboard button/],
-      ["zh-TW", /整個 git 儲存庫/, /信任整個儲存庫/, /主機上它的窗格/, /No, exit/, /儀表板上沒有對應的按鈕/],
+      ["en", /whole git repository/, /entire repository/, /pane on the host/, /No, exit/, /You answer this one/],
+      ["zh-TW", /整個 git 儲存庫/, /信任整個儲存庫/, /主機上它的窗格/, /No, exit/, /這個對話框請你到主機上它的窗格回答/],
     ] as const)("%s: the notice says what accepting means, that AgEnD will not answer, and where to choose — not 'not recognised'", (lang, ...want) => {
       setLocale(lang);
       const d = (backend.getRuntimeDialogs() as Dialog[]).find(x => x.parkedAdvice === "claude-repo-trust")!;

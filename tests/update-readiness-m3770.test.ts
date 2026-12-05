@@ -358,7 +358,7 @@ describe("M-3770: the launch's refusal, in words", () => {
   it("a press is refused by stop or by P4, naming why; unattended is refused by admin-only too", () => {
     setLocale("en");
     try {
-      expect(preflightRefusal(summarize([{ id: "P1", ok: false, code: "checkout" }], 1), "press", tr)).toMatch(/^This machine can't be updated from here: this AgEnD runs from a source checkout.*Nothing was changed\.$/);
+      expect(preflightRefusal(summarize([{ id: "P1", ok: false, code: "checkout" }], 1), "press", tr)).toMatch(/^This machine can't be updated from here: this AgEnD runs from a source checkout.*It keeps its current version\.$/);
       expect(preflightRefusal(summarize([{ id: "P4", ok: false, code: "no-write", detail: { path: "/usr/local" } }], 1), "press", tr)).toContain("(/usr/local isn't writable): run `sudo agend update`");
       const service = summarize([{ id: "P3", ok: false, code: "linger-off", detail: { user: "u" } }], 1);
       expect(preflightRefusal(service, "press", tr)).toBeNull();
@@ -372,7 +372,7 @@ describe("M-3770: the launch's refusal, in words", () => {
     try {
       const codes = ["checkout", "other-copy", "path-shadow", "unreadable", "not-service", "linger-off", "system-unit-not-root", "unit-reload-pending", "no-write", "linked", "vendored", "npm-unreachable", "scripts-off", "container", "windows-runtime", "node-too-old"];
       for (const code of codes) expect(t(`update.preflight.code.${code}`, "x", "y")).not.toContain("update.preflight");
-      expect(preflightRefusal(summarize([{ id: "P9", ok: false, code: "container" }], 1), "press", tr)).toBe("這台電腦無法從這裡更新：AgEnD 在容器裡執行；請更新映像檔。 沒有做任何變更。");
+      expect(preflightRefusal(summarize([{ id: "P9", ok: false, code: "container" }], 1), "press", tr)).toBe("這台電腦無法從這裡更新：AgEnD 在容器裡執行；請更新映像檔。 目前的版本照常執行。");
     } finally { setLocale("en"); }
   });
 });
@@ -583,7 +583,7 @@ describe("M-3770 1.3: the words for P2, P6 and P8", () => {
     setLocale("en");
     try {
       expect(preflightRefusal(summarize([{ id: "P6", ok: false, code: "low-disk", detail: { need: "900 MB", have: "210 MB", path: "/home" } }], 1), "press", tr))
-        .toBe("This machine can't be updated from here: updating needs about 900 MB free on /home; there's 210 MB. Nothing was changed.");
+        .toBe("This machine can't be updated from here: updating needs about 900 MB free on /home; there's 210 MB. It keeps its current version.");
       expect(preflightRefusal(summarize([{ id: "P2", ok: false, code: "shared-home", detail: { path: "/usr/local/lib/node_modules/@songsid/agend", home: "/home/u/.agend" } }], 1), "press", tr))
         .toContain("another AgEnD fleet or service shares this install or this home (/usr/local/lib/node_modules/@songsid/agend, home /home/u/.agend)");
       setLocale("zh-TW");

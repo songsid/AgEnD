@@ -45,5 +45,5 @@ it("the words: EN blocked matches zh; zh asks to wait for the agents' work; the 
   words.setLang("en", { store: false });
   const { setLocale, t } = await import("../src/locale.js");
   setLocale("zh-TW");
-  try { expect(t("settings_confirm.result.request_context_blocked")).toBe("尚未開啟：還在等候「設定 → 存取與安全」裡列出的項目。"); } finally { setLocale("en"); }
+  try { expect(t("settings_confirm.result.request_context_blocked")).toBe("「設定 → 存取與安全」列出的項目完成後就會開啟。"); } finally { setLocale("en"); }
 });

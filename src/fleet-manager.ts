@@ -251,7 +251,7 @@ import { Scheduler } from "./scheduler/index.js";
 import { boardActivity, boardCardLimit, boardCommentWakesOn, boardLeader, boardPersonConfirmsMain, boardPersonNewsOn, boardProgressWakesOn, boardToolAction } from "./task-board-tool.js";
 import { TaskBoardWaker, cardsOfKey } from "./task-board-waker.js";
 import { DispatcherLiveness, LIVENESS_STARTUP_GRACE_MS, livenessSettings, questionNotices, turnQuestion, type AssigneeFacts, type LivenessCard } from "./dispatcher-liveness.js";
-import { TaskBoardError, waitsForPerson, wrapUpGap, type Actor, type PersonNews, type Wake } from "./scheduler/task-board.js";
+import { TaskBoardError, waitsForPerson, type Actor, type PersonNews, type Wake } from "./scheduler/task-board.js";
 import type { SchedulerDb } from "./scheduler/db.js";
 import type { Schedule, ScheduleRetry, ScheduleRetryDrop, SchedulerConfig } from "./scheduler/index.js";
 import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./scheduler/retry-label.js";
@@ -23824,14 +23824,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!board) return [];
     const leads = new Map(board.listProjects(true).map((p) => [p.id, p.leadInstance] as const));
     return board.waitingForPerson(this.dispatcherGone).map(({ card, since }) => {
-      const gap = card.status === "review" ? wrapUpGap(card) : null;
+      // M-4164 (rule 7093bf80): the person deciding done or send-back sees one fact, the checklist count, and only while
+      // items are unticked. "Not wrapped up" and "no result" are the agent's gaps and stay off the person's text.
+      const unchecked = card.status === "review" ? card.acceptance.filter((a) => !a.done).length : 0;
+      const gap = unchecked ? { unchecked, total: card.acceptance.length } : null;
       const lane = this.needsYouLane(card, leads);
       return {
         uuid: card.uuid, code: card.code, title: card.title, status: card.status as "review" | "blocked", version: card.version,
         assignee: card.assignee, since: Date.parse(since) || 0, ...(gap ? { gap } : {}), ...(lane ? { lane } : {}),
-        note: card.status === "blocked" ? card.blockedReason : gap ? t("needs.task_gap", [
-          gap.unchecked ? t("needs.task_gap_unchecked", gap.unchecked) : "", gap.noResult ? t("needs.task_gap_no_result") : "",
-        ].filter(Boolean).join(t("needs.task_gap_join"))) : "",
+        note: card.status === "blocked" ? card.blockedReason : gap ? t("needs.task_checklist", gap.total - gap.unchecked, gap.total) : "",
       };
     });
   }

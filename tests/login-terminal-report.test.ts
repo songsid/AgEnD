@@ -86,14 +86,14 @@ describe("post-login recovery always reports an outcome", () => {
       await announcePostLoginRecovery("codex", async () => ({ woken: ["agent-a"], restarted: [], pending: [] }), async (x) => { lines.push(x); }, 90_000, undefined, () => { throw new Error("label broke"); });
       expect(lines).toEqual(lang === "en" ? [
         "Reloaded to use it: agent-b, Weaver, 砌光. You can talk to them again now.",
-        "No agent uses it yet, so nothing needed reloading.",
-        "Still reloading after 90s: Weaver. They come back on their own — no need to restart anything by hand.",
+        "Ready: no agent uses it at the moment.",
+        "Still reloading after 90s: Weaver. They come back on their own.",
         "The agents that use it could not be reloaded automatically (fleet busy). If one does not answer, use /restart.",
         "Reloaded to use it: agent-a. You can talk to them again now.",
       ] : [
         "已重新載入，改用這個帳號：agent-b, Weaver, 砌光。現在可以正常對話了。",
-        "目前沒有 Agent 使用它，不需要重新載入。",
-        "等了 90 秒還在重新載入：Weaver。它們會自己恢復，不需要手動重啟。",
+        "已就緒：目前沒有 Agent 使用它。",
+        "等了 90 秒還在重新載入：Weaver。它們會自己恢復。",
         "無法自動重新載入使用它的 Agent（fleet busy）。如果有 Agent 沒有回應，請用 /restart。",
         "已重新載入，改用這個帳號：agent-a。現在可以正常對話了。",
       ]);

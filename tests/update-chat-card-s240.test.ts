@@ -311,7 +311,7 @@ describe("M-3770 1.5: the update card in General's chat", () => {
       f.fm.updatePreflight = { checks: [{ id: "P3", ok: true }] };
       expect(f.fm.updateChatCardText(view, "2.3.5-beta.2")).toBe("🆕 AgEnD 2.3.5-beta.3 is ready.\nYour work continues; if the new version won't start, AgEnD tries to roll back to 2.3.5-beta.2.");
       f.fm.updatePreflight = { checks: [{ id: "P3", ok: false, code: "not-service" }] };
-      expect(f.fm.updateChatCardText(view, "2.3.5-beta.2")).toContain("this setup can't restart AgEnD by itself");
+      expect(f.fm.updateChatCardText(view, "2.3.5-beta.2")).toContain("this setup needs AgEnD restarted by hand");
       f.fm.updatePreflight = null;
       expect(f.fm.updateChatCardText(view, "2.3.5-beta.2")).toBe("🆕 AgEnD 2.3.5-beta.3 is ready.\nYour work continues.");
       setLocale("zh-TW");
@@ -368,7 +368,7 @@ describe("M-3864 R1: the chat card offers what this machine allows, and says why
       offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
       f.fm.updatePreflight = STOP;                                                       // found since the card was posted
       expect(await press(f, g, "when-idle").run).toBe(true);
-      expect(g.retired.at(-1)).toBe("This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed.");
+      expect(g.retired.at(-1)).toBe("This machine can't be updated from here: AgEnD runs in a container; update the image. It keeps its current version.");
       expect(f.fm.updateOfferView().state).toBe("offered");
       const before = g.retired.length;
       await f.fm.syncUpdateChatCard();
@@ -390,7 +390,7 @@ describe("M-3864 R1: the chat card offers what this machine allows, and says why
       f.fm.updatePreflight = STOP;
       const id = g.alerts[0].choices.find((c: any) => c.id.endsWith(":when-idle")).id as string;
       await f.fm.handleUpdateCardCallback({ callbackData: id, userId: "1", username: "Example owner", chatId: "-100", threadId: "7", messageId: "m-real", ack: vi.fn() }, "tg", g.adapter);
-      expect(g.retired.at(-1)).toBe("This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed.");
+      expect(g.retired.at(-1)).toBe("This machine can't be updated from here: AgEnD runs in a container; update the image. It keeps its current version.");
       const before = g.retired.length;
       release();
       await vi.waitFor(() => expect(g.alerts).toHaveLength(2));                           // posted again, with what the machine allows

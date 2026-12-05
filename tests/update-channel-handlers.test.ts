@@ -184,7 +184,7 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond }, "discord-main");
       expect(spawned).toEqual([]);
       expect(failed).toEqual([expect.stringContaining(reason)]);
-      expect(failed[0]).toContain("AgEnD could not finish the update automatically. Manual repair is not available here.");
+      expect(failed[0]).toContain("AgEnD could not finish the update automatically; finish it on the AgEnD computer with `agend update`.");
     } finally { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
   });
 
