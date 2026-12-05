@@ -906,6 +906,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // M-3591: the panel takes the members rail's place while it shows a page (the members button brings the rail back).
   // M-4169: its place is kept while the panel or the room's read is on the way (no frame without it, then with it).
   const showRail = wide && rail && Panel !== false && group && !gone && !(panelOpen && !inOffice);
+  // M-4170 (Lumen): a failed read's rail keeps its column, empty — its skeleton would say the members are coming; the retry
+  // under the thread says what is wrong.
   // The Fleet chat's working bar (Lumen): 「Notes 正在處理」, or 「2 個 Agent 正在處理」 — the answer row only when it arrives.
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
   const working = workingLine({ members: store.workers().map((w) => ({ ...w, presence: "working" })) });
@@ -986,7 +988,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}
     ${inOffice ? null : html`<${PreviewPanel} name=${panelKey} split=${split} msgs=${() => store.messages()} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />`}
-    ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || html`<${Skeleton} variant="rows" lines=${4} />`}</${RailFrame}>` : null}
+    ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || (readFailed ? null : html`<${Skeleton} variant="rows" lines=${4} />`)}</${RailFrame}>` : null}
     ${!wide && sheet && panel && group ? html`<${Dialog} title=${hroom("members")} label=${hroom("members")} onClose=${() => setSheet(false)}><div class="hub-rail-sheet">${panel}</div></${Dialog}>` : null}
     ${ownAgents && detail ? html`<${ownAgents} key=${roomId} client=${client} roomId=${roomId} detail=${detail} onClose=${() => setOwnAgents(null)} onChanged=${() => { void store.refresh(); }} />` : null}
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}

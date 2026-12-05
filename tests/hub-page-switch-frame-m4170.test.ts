@@ -6,7 +6,7 @@
  *   below. Now its parts render out of sight under one skeleton until the Hub reads they started have answered and no lazy
  *   part is still loading; a part that never answers cannot keep the page hidden past the hold's cap (1 s).
  * - C: a room whose first read failed draws the viewer's own messages as theirs, from the list row's own member id, so
- *   nothing moves sides when the retry answers.
+ *   nothing moves sides when the retry answers; its rail keeps its column, empty (no loading skeleton beside the retry).
  * - D: the composer's Attach, held or off, is dimmed like the other off controls.
  * - E: a held box whose read is slow (not failed) says "Loading…" after a second.
  * - G: the members panel offers no second "Add a purpose" beside the purpose card; a set purpose still shows there.
@@ -144,6 +144,9 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     const mine = () => $$(pg, '.hub-room-page[data-room="room-weekly"] .msg.user').length;
     const before = mine();
     expect(before, "my own messages, on my side, before the room's read").toBeGreaterThan(0);
+    const rail = () => $(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail');
+    expect(rail(), "the rail keeps its column").toBeTruthy();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail .skeleton'), "no loading skeleton beside a failed read").toBeNull();
     heal("/hub/v1/rooms/room-weekly");
     retry().click();
     await until(() => members(pg, "room-weekly"));
