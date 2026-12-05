@@ -1184,12 +1184,18 @@ program
   .action(async (check: string | undefined, opts: { fixPath?: boolean }) => {
     const packageDir = fileURLToPath(new URL("..", import.meta.url));
     if (!check && opts.fixPath) {
-      const { offerAgendPathFix, AGEND_PATH_LINE } = await import("./agend-login-path.js");
+      const { offerAgendPathFix, AGEND_PATH_LINE, checkAgendLoginPath, profileForAgendPath } = await import("./agend-login-path.js");
       const { ensureStableAgendPath } = await import("../launcher/stable-agend-path.cjs");
       const uid = process.getuid?.() ?? -1;
       const home = homedir();
       const interactive = !!(process.stdin.isTTY && process.stdout.isTTY);
       try {
+        const profile = interactive ? await profileForAgendPath(home, userInfo().shell) : null;
+        if (interactive && profile !== "~/.profile") {
+          console.log(AGEND_PATH_LINE);
+          console.log(profile ? t("doctor.path_manual_file", profile) : t("doctor.path_manual_shell"));
+          return;
+        }
         const outcome = await offerAgendPathFix({
           home, uid, print: line => { if (!interactive) console.log(line); },
           confirm: async () => {
@@ -1203,6 +1209,13 @@ program
           },
           ensureShortcut: () => ["ready", "created", "updated"].includes(ensureStableAgendPath(home, packageDir, uid, process.platform)),
         });
+        if (outcome === "saved" || outcome === "already") {
+          const verified = await checkAgendLoginPath(join(packageDir, "launcher", "agend"), home);
+          if (verified !== "ready") {
+            console.log(t(outcome === "saved" ? "doctor.path_saved_unverified" : "doctor.path_existing_unverified"));
+            return;
+          }
+        }
         if (outcome !== "manual") console.log(t(`doctor.path_${outcome}`));
       } catch {
         console.error(t("doctor.path_profile_refused"));
@@ -1219,7 +1232,7 @@ program
       const { collectDoctorReport, formatDoctorReport } = await import("./doctor.js");
       const { checkAgendLoginPath } = await import("./agend-login-path.js");
       const loginPath = installPrefixOf(packageDir) ? await checkAgendLoginPath(join(packageDir, "launcher", "agend")) : null;
-      const report = await collectDoctorReport(DATA_DIR, inspectService(), { loginPath });
+      const report = await collectDoctorReport(DATA_DIR, inspectService(), { loginPath: loginPath === "ready" ? null : loginPath });
       console.log(formatDoctorReport(report));
       if (report.errors > 0) process.exitCode = 1;
     }

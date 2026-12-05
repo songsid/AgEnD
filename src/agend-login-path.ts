@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { spawn } from "./child-process.js";
 
 export const AGEND_PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"';
@@ -66,12 +66,12 @@ function loginCommand({ shell, home, user }: LoginPathAccount): Promise<string |
   });
 }
 
-export async function checkAgendLoginPath(launcher: string): Promise<LoginPathAdvice | null> {
+export async function checkAgendLoginPath(launcher: string, home?: string): Promise<LoginPathAdvice | "ready" | null> {
   const who = account();
-  return who ? await probeAgendLoginPath(launcher, who) : null;
+  return who ? await probeAgendLoginPath(launcher, { ...who, home: home ?? who.home }) : null;
 }
 
-export async function probeAgendLoginPath(launcher: string, who: LoginPathAccount): Promise<LoginPathAdvice | null> {
+export async function probeAgendLoginPath(launcher: string, who: LoginPathAccount): Promise<LoginPathAdvice | "ready" | null> {
   const wanted = await realpath(launcher).catch(() => null);
   if (!wanted) return null;
   const result = await loginCommand(who);
@@ -79,7 +79,7 @@ export async function probeAgendLoginPath(launcher: string, who: LoginPathAccoun
   if (!marker) return null;
   const [, command, nvmDir, resolved] = marker.split("\t");
   const selected = resolved || command;
-  if (selected && isAbsolute(selected) && await realpath(selected).catch(() => null) === wanted) return null;
+  if (selected && isAbsolute(selected) && await realpath(selected).catch(() => null) === wanted) return "ready";
   const advice: LoginPathAdvice = { kind: command ? "different" : "missing" };
   const installNode = /\/versions\/node\/(v\d+\.\d+\.\d+)\//.exec(wanted)?.[1];
   if (installNode) {
@@ -91,13 +91,35 @@ export async function probeAgendLoginPath(launcher: string, who: LoginPathAccoun
       try {
         const stat = await file.stat();
         if (stat.isFile() && stat.size <= 128) {
-          const value = (await file.readFile("utf8")).trim();
+          const buffer = Buffer.alloc(129);
+          const { bytesRead } = await file.read(buffer);
+          const value = bytesRead <= 128 ? buffer.toString("utf8", 0, bytesRead).trim() : "";
           if (/^[A-Za-z0-9_./*-]{1,80}$/.test(value)) advice.nvmDefault = value;
         }
       } finally { await file.close(); }
     } catch { /* nvm alias is optional */ }
   }
   return advice;
+}
+
+/** The approved automatic edit is to ~/.profile. Name a different startup file for manual setup only. */
+export async function profileForAgendPath(home: string, shell: string | null): Promise<string | null> {
+  switch (shell && basename(shell)) {
+    case "bash":
+      for (const name of [".bash_profile", ".bash_login"]) {
+        try { await lstat(join(home, name)); return `~/${name}`; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null; }
+      }
+      return "~/.profile";
+    case "sh":
+    case "dash":
+    case "ksh":
+      return "~/.profile";
+    case "zsh":
+      return "~/.zprofile";
+    default:
+      return null;
+  }
 }
 
 export async function appendAgendProfilePath(home: string, uid: number): Promise<boolean> {

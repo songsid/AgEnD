@@ -176,14 +176,18 @@ it("a login-shell warning is advisory and survives the local admission recheck",
   const { d } = rig();
   const baseline = await runUpdatePreflight({}, d);
   d.loginPath = vi.fn(async () => ({ kind: "missing" as const, nvmDefault: "22", installNode: "v22.14.0" }));
-  const full = await runUpdatePreflight({}, d);
+  await runUpdatePreflight({}, d);
+  await runUpdatePreflight({ checkLoginPath: () => false }, d);
+  expect(d.loginPath).not.toHaveBeenCalled();
+  const full = await runUpdatePreflight({ checkLoginPath: () => true }, d);
   expect(d.loginPath).toHaveBeenCalledExactlyOnceWith(AGEND);
   expect(full.loginPath).toEqual({ kind: "missing", nvmDefault: "22", installNode: "v22.14.0" });
   expect(full).toMatchObject({ class: baseline.class, pressHere: baseline.pressHere, checks: baseline.checks });
-  const local = await runUpdatePreflight({ localOnly: true }, d);
+  const local = await runUpdatePreflight({ localOnly: true, checkLoginPath: () => true }, d);
   expect(d.loginPath).toHaveBeenCalledTimes(1);
   expect(mergePreflight(full, local, null).loginPath).toEqual(full.loginPath);
   expect(mergePreflight(full, { ...local, loginPath: null }, null).loginPath).toBeNull();
+  expect(mergePreflight(full, { ...local, install: "/different/bin/agend" }, null).loginPath).toBeUndefined();
 });
 
 describe("M-3770 P3: the service brings it back", () => {
@@ -297,7 +301,9 @@ describe("M-3770 P4 and P5: writing the install, and a linked or vendored copy",
   it("the global entry linked to a development folder is linked (admin-only), a registry install is not", async () => {
     // Node runs a linked package from its real path: the running folder is the development folder the entry links to.
     const linkedRig = rig({ packageDir: "/home/u/src/agend", realPkg: "/home/u/src/agend", symlink: true, linkTarget: "/home/u/src/agend" });
-    const p = await runUpdatePreflight({}, linkedRig.d);
+    linkedRig.d.loginPath = vi.fn();
+    const p = await runUpdatePreflight({ checkLoginPath: () => true }, linkedRig.d);
+    expect(linkedRig.d.loginPath).not.toHaveBeenCalled();
     expect(byId(p, "P1")).toEqual({ id: "P1", ok: true });
     expect(byId(p, "P5")).toEqual({ id: "P5", ok: false, code: "linked", detail: { path: "/home/u/src/agend" } });
     expect(p).toMatchObject({ class: "admin-only", pressHere: true });

@@ -64,12 +64,12 @@ const advancedInputs = () => [...p.root.querySelectorAll(".uc-advanced input")] 
 const text = () => line()?.textContent ?? "";
 
 it("shows the nvm login-PATH advisory on the update preflight in both languages", async () => {
-  const info = ADMIN({ preflight: { ...SELF, install: "/opt/example prefix/bin/agend", loginPath: { kind: "missing", nvmDefault: "22", installNode: "v22.14.0" } } });
+  const info = ADMIN({ preflight: { ...SELF, install: "/opt/example's prefix/bin/agend", loginPath: { kind: "missing", nvmDefault: "22", installNode: "v22.14.0" } } });
   try {
     for (const [lang, phrase] of [["en", "nvm default is 22"], ["zh-TW", "nvm 的預設版本是 22"]]) {
       i18n.setLang(lang, { store: false });
       await p.mount(h(uc.MachineLine, { info }));
-      expect(p.root.querySelector(".uc-cmd")?.textContent).toBe("'/opt/example prefix/bin/agend' doctor --fix-path");
+      expect(p.root.querySelector(".uc-cmd")?.textContent).toBe(String.raw`'/opt/example'\''s prefix/bin/agend' doctor --fix-path`);
       expect(p.root.textContent).toContain(phrase);
       expect(p.root.textContent).toContain("v22.14.0");
       expect(p.root.querySelector(".uc-self")).not.toBeNull();
@@ -258,6 +258,15 @@ describe("M-3770 1.4: the leader's copy pass", () => {
 });
 
 describe("M-3770 1.4: Settings → Version and update", () => {
+  it("requests the login shell probe only when the administrator presses Check for updates", async () => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    answer = r => r.url === "/ui/update" || r.url === "/ui/update/check" ? { body: ADMIN() } : undefined;
+    await p.mount(h(UpdateSection, {})); await settle(10);
+    expect(posts()).not.toContain("/ui/update/check");
+    await press("Check for updates");
+    expect(reqs.find(r => r.url === "/ui/update/check")?.body).toEqual({ loginPath: true });
+  });
+
   it("the state, Updates on this machine, the pause windows and Advanced → PUT /api/settings/fleet/updates", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "not-now", notNowUntil: Date.UTC(2026, 11, 2, 9) }),

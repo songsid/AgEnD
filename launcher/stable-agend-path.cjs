@@ -29,6 +29,7 @@ function ownedDirectory(dir, uid) {
   try { fs.mkdirSync(dir, { mode: 0o700 }); }
   catch (error) { if (error.code !== "EEXIST") throw error; }
   var s = fs.lstatSync(dir);
+  // Other writers could replace the entry between checking it and renaming our link.
   return s.isDirectory() && s.uid === uid && (s.mode & 0o022) === 0;
 }
 

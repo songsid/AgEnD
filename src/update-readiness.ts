@@ -150,7 +150,7 @@ export interface ReadinessDeps extends HostDeps {
   readText(path: string): Promise<string | null>;
   /** A bounded command: its exit status (null: it could not run, or timed out — `timedOut`), stdout and stderr. */
   run(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string; timedOut?: boolean }>;
-  loginPath?(launcher: string): Promise<LoginPathAdvice | null>;
+  loginPath?(launcher: string): Promise<LoginPathAdvice | "ready" | null>;
   host(): RuntimeHost;
   now(): number;
 }
@@ -412,7 +412,7 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * through), never the updater's own pid and parent. With a
  * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number; checkLoginPath?: () => boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -434,7 +434,10 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   }
   checks.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
   const result = summarize(checks, d.now(), { target: checks.some(c => c.id === "P10") ? opts.target ?? null : null, install: install?.agend ?? null });
-  if (!opts.localOnly && install && !install.linked && d.loginPath) result.loginPath = await d.loginPath(install.agend);
+  if (!opts.localOnly && install && !install.linked && d.loginPath && opts.checkLoginPath?.()) {
+    const loginPath = await d.loginPath(install.agend).catch(() => null);
+    result.loginPath = loginPath === "ready" ? null : loginPath ?? undefined;
+  }
   return result;
 }
 

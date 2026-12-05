@@ -121,7 +121,7 @@ export interface WebUpdateHost {
     /** M-3770: this machine's last pre-flight (admin only; null until the first one ran). */
     preflight?: import("./update-readiness.js").UpdatePreflight | null };
   /** Look now (no chat notice); rate-limited by the caller's host. */
-  checkUpdateNow(): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
+  checkUpdateNow(allowLoginPath?: () => boolean): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   updateProgress(): WebUpdateProgress | null;
   /**
    * Start the update for `person` (a fleet admin's web session); the same answer again for the same `key`. `stillAllowed`
