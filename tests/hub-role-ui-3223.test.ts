@@ -7,8 +7,9 @@ let ui:any,words:any;const pages:AppPage[]=[];
 beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-roles.js");words=await import("/assets/app-i18n.js");p.restore();});
 afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
 const button=(root:any,text:string)=>[...root.querySelectorAll("button")].find((b:any)=>b.textContent===text);
-// S-305: Administrator is the last row, so a test that assigns it presses that row's own Assign.
-const assignFor=async(p:any,name:string)=>{fire([...[...p.root.querySelectorAll("tr")].find((tr:any)=>tr.querySelector("td,th")?.textContent.startsWith(name))!.querySelectorAll("button")].at(-1)!,"click");await settle(10);};
+// M-4187 R1: the Roles page is the comparison table; assigning opens the role (its column head) and presses the role page's own
+// "Assign people or AD groups" (the People tab's primary button), so the role is preselected as the old row Assign did.
+const assignFor=async(p:any,name:string)=>{fire([...p.root.querySelectorAll(".hub-rm-role")].find((b:any)=>b.textContent===name)!,"click");await settle(10);fire(p.root.querySelector(".hub-role-people .hub-card-head .btn-primary")!,"click");await settle(10);};
 const view=()=>({policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments:[],denies:[]},permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}],rootSelfUsed:false});
 async function mount(lang="en",overrides:any={}){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});const ends=new Set<()=>void>();
@@ -20,7 +21,7 @@ async function newRole(p:AppPage,name="Helpers"){
  await click(p.root,"Create new role");const form=p.root.querySelector(".hub-role-info")!,input=form.querySelector('input[maxlength="120"]')!;input.value=name;fire(input,"input");await settle(5);return form;
 }
 it.each(["en","zh-TW"])("opens built-in role details, keeps all13 permissions readable and exposes no Administrator editor (%s)",async lang=>{
- const {p}=await mount(lang);expect(p.root.querySelector(".hub-role-list")!.querySelectorAll("tbody tr")).toHaveLength(3);
+ const {p}=await mount(lang);expect(p.root.querySelectorAll(".hub-rm-table thead .hub-rm-role")).toHaveLength(3);
  expect(button(p.root,lang==="en"?"Edit":"編輯")).toBeUndefined();
  await click(p.root,lang==="en"?"Administrator":"管理員");
  const permissionTab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith(lang==="en"?"Permissions":"權限"));fire(permissionTab!,"click");await settle(10);
@@ -41,11 +42,11 @@ it("an empty quota cannot silently become zero or advance the info step",async()
  expect(button(form,"Continue").disabled).toBe(true);fire(form,"submit");await settle(5);expect(p.root.querySelector(".hub-role-editor")).toBeNull();expect(client.rolePreview).not.toHaveBeenCalled();
 });
 it("management assignment cannot pick a group and root defaults use their dedicated checked operation",async()=>{
- const {p,client}=await mount();await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,roleSelect=panel.querySelector("select")!;
- // S-305: the first row's Assign is Manager's, Administrator is listed last; a management role has no subject choice at all (people only).
+ const {p,client}=await mount();await assignFor(p,"Manager");const panel=p.root.querySelector(".hub-role-panel")!,roleSelect=panel.querySelector("select")!;
+ // S-305: Manager's own Assign preselects it, Administrator is listed last; a management role has no subject choice at all (people only).
  expect(roleSelect.value).toBe(builtinRoles().find(r=>r.kind==="manager")!.id);expect([...roleSelect.querySelectorAll("option")].at(-1)!.textContent).toBe("Administrator");expect(panel.querySelectorAll("select")[1]!.querySelectorAll("option")).toHaveLength(2);
  roleSelect.value=builtinRoles().find(r=>r.kind==="admin")!.id;fire(roleSelect,"change");await settle(5);expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelectorAll("select")).toHaveLength(1);expect(panel.querySelector("[data-assign-people-only]")!.textContent).toBe("The Administrator role can be given to people only, not to AD groups.");
- await click(panel,"Cancel");await click(p.root,"Apply new defaults for myself");await click(p.root,"Save changes");expect(client.roleRootApply).toHaveBeenCalledWith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");expect(client.roleApply).not.toHaveBeenCalled();
+ await click(panel,"Cancel");await click(p.root,"‹ Roles");await click(p.root,"Apply new defaults for myself");await click(p.root,"Save changes");expect(client.roleRootApply).toHaveBeenCalledWith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");expect(client.roleApply).not.toHaveBeenCalled();
 });
 it.each([["en","This role manages the Hub, so it can be given to people only, not to AD groups."],["zh-TW","這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。"]])("S-305: a custom role with management permissions says why it is people only (%s)",async(lang,said)=>{
  const current=view();current.policy.roles.unshift({id:"hub-keepers",name:"Hub keepers",kind:"custom",permissions:[MANAGEMENT_PERMISSIONS[0]!],defaultMaxFleets:0} as any);
@@ -90,7 +91,7 @@ it("keeps metadata-only named audit rows and sends the selected filters to the s
 
 it("keeps the original AD group realm/key when the shared picker normalizes a batch selection",async()=>{
  const group={kind:"group",key:{realm:"corp",objectId:"33333333-3333-4333-8333-333333333333"},name:"Product leads",dn:"CN=Product leads,DC=test"};
- const {p,client}=await mount("en",{roleSearch:vi.fn(async()=>({ok:true,candidates:[group]}))});await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");selects[0]!.value="builtin:member";fire(selects[0]!,"change");await settle(10);selects[1]!.value="group";fire(selects[1]!,"change");await settle(10);
+ const {p,client}=await mount("en",{roleSearch:vi.fn(async()=>({ok:true,candidates:[group]}))});await assignFor(p,"Manager");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");selects[0]!.value="builtin:member";fire(selects[0]!,"change");await settle(10);selects[1]!.value="group";fire(selects[1]!,"change");await settle(10);
  const input=panel.querySelector('input[type="search"]')!;input.value="Product";fire(input,"input");await vi.waitFor(()=>expect(button(panel,"Add")).toBeTruthy());await click(panel,"Add");await click(panel,"Review");expect(client.rolePreview.mock.calls[0][0].assignments[0].subject).toEqual({kind:"group",group:group.key,dn:group.dn});
 });
 it("shows the specific last-administrator refusal in Roles settings",async()=>{
@@ -103,12 +104,12 @@ it("a retained older client cannot silently ignore audit filters or export an un
 
 it("shows permission disclosure cues and uses a recipient label in the zh-TW assignment drawer",async()=>{
  const {p}=await mount("zh-TW");await click(p.root,"主管");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("權限"))!;fire(tab,"click");await settle(10);expect(p.root.querySelectorAll(".hub-role-disclosure")).toHaveLength(3);
- await click(p.root,"‹ 角色");await click(p.root,"指派");const panel=p.root.querySelector(".hub-role-panel")!;expect(panel.textContent).toContain("指派對象");expect(panel.textContent).not.toContain("操作者");
+ await click(p.root,"‹ 角色");await assignFor(p,"主管");const panel=p.root.querySelector(".hub-role-panel")!;expect(panel.textContent).toContain("指派對象");expect(panel.textContent).not.toContain("操作者");
 });
 
 it("supports arrow and Home navigation between the Roles, People and Audit tabs",async()=>{
  const {p}=await mount();const roles=p.root.querySelector('.hub-role-top [role="tab"]')!;fire(roles,"keydown",{key:"ArrowRight"});await settle(10);expect(p.root.querySelector(".hub-role-people")).toBeTruthy();
- const people=[...p.root.querySelectorAll('.hub-role-top [role="tab"]')].find((el:any)=>el.getAttribute("aria-selected")==="true")!;fire(people,"keydown",{key:"Home"});await settle(10);expect(p.root.querySelector(".hub-role-list")).toBeTruthy();
+ const people=[...p.root.querySelectorAll('.hub-role-top [role="tab"]')].find((el:any)=>el.getAttribute("aria-selected")==="true")!;fire(people,"keydown",{key:"Home"});await settle(10);expect(p.root.querySelector(".hub-rm-table")).toBeTruthy();
 });
 
 it("does not call audit for a limited Fleet manager without role or audit permission",async()=>{
@@ -146,7 +147,7 @@ it("allows an AD-group recipient for a room-only member role without weakening m
  const current=view();current.policy.roles.push({id:"room-creators",name:"Room creators",kind:"custom",permissions:["rooms.create"],defaultMaxFleets:0});
  const group={kind:"group",key:{realm:"corp",objectId:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},name:"Example Creators",dn:"CN=Example Creators,DC=example,DC=test"};
  const {p,client}=await mount("en",{roles:vi.fn(async()=>({ok:true,view:current})),roleSearch:vi.fn(async()=>({ok:true,candidates:[group]}))});
- await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");
+ await assignFor(p,"Manager");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");
  selects[0]!.value="room-creators";fire(selects[0]!,"change");await settle(10);
  expect(selects[1]!.querySelectorAll("option")[1]!.disabled).toBe(false);selects[1]!.value="group";fire(selects[1]!,"change");await settle(10);
  expect(panel.textContent).not.toContain("people only");const input=panel.querySelector('input[type="search"]')!;input.value="Example";fire(input,"input");

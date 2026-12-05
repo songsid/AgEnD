@@ -1,22 +1,41 @@
 /** Role navigation/presentation. Every mutation still uses the server's single checked policy proposal. */
 import {html,useEffect,useRef,useState} from "/assets/app-html.js";
+import {register,t} from "/assets/app-i18n.js";
 import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
 import {RoleWizard,AssignPanel,PermissionSections,Review} from "./hub-role-forms.js";
 import {RoleAudit} from "./hub-role-audit.js";
-import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError} from "./hub-role-view.js";
+import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 const copy=value=>structuredClone(value);
-// S-305: the Administrator role is listed last, so the first Assign on the page is never the most powerful one.
+// S-305: the Administrator role is listed last (the last column, the last phone row), so the first role is never the most powerful one.
 const adminLast=roles=>[...roles.filter(r=>r.kind!=="admin"),...roles.filter(r=>r.kind==="admin")];
 function Tabs({items,value,onChange,disabled=false,label}){
  return html`<div class="hub-role-tabs" role="tablist" aria-label=${label}>${items.map(item=>html`<button key=${item.key} type="button" role="tab" tabindex=${item.key===value?0:-1} onKeyDown=${e=>{const at=items.findIndex(row=>row.key===value),keys={ArrowRight:(at+1)%items.length,ArrowLeft:(at+items.length-1)%items.length,Home:0,End:items.length-1};if(Object.hasOwn(keys,e.key)){e.preventDefault();const next=keys[e.key];onChange(items[next].key);(e.currentTarget||e.target).parentNode.querySelectorAll('[role="tab"]')[next]?.focus();}}} aria-selected=${item.key===value} class=${item.key===value?"is-active":""} disabled=${disabled} onClick=${()=>onChange(item.key)}>${item.label}</button>`)}</div>`;
 }
-function RoleList({view,busy,canEdit,canAssign,onOpen,onAssign,onCreate}){
- return html`<section class="card hub-role-list-page"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
-  <div class="hub-team-table-wrap"><table class="hub-team-table hub-role-list"><thead><tr><th>${hr("role")}</th><th>${hr("rolePurpose")}</th><th>${hr("assignedTo")}</th><th></th></tr></thead><tbody>${adminLast(view.policy.roles).map(role=>html`<tr key=${role.id} onClick=${()=>{if(!busy)onOpen(role.id);}}>
-   <td><button type="button" class="hub-role-row-open" disabled=${busy} onClick=${e=>{e.stopPropagation();onOpen(role.id);}}>${roleName(role,view)}</button><span class="tag">${hr(role.kind==="custom"?"custom":role.kind==="carried-over"?"carried":"builtin")}</span></td>
-   <td class="hub-role-purpose">${roleDescription(role,view)}</td><td class="hub-role-assigned-count">${assignmentCount(view,role)}</td><td>${canAssign?html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${e=>{e.stopPropagation();onAssign(role.id);}}>${hr("assign")}</button>`:null}</td></tr>`)}</tbody></table></div></section>`;
+/* M-4187 R1 (the M-3883 design): the roles page is one table that compares them. New words live in this module's own namespace:
+   hub-roles-strings.js is shared with Permissions' summary, which an open tab may hold from the release before. */
+register("hubRoleMatrix",{
+ en:{corner:"What each role can do",yes:"Allowed",no:"Not allowed",held:"{0} of {1} permissions",fleetLimit:"Fleet limit {0}"},
+ "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"Fleet 上限 {0}"}});
+const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
+/** Every permission the pages show, in their three groups (the Administrator's own "Edit roles and Hub settings" under Running the Hub). */
+export const shownGroups=()=>permissionGroups.map(g=>g.key==="runningHub"?{...g,permissions:[...g.permissions,"hub.admin"]}:g);
+/** One permission count everywhere: of the permissions the pages show (reserved ones are never shown, so never counted). */
+export const permissionTally=role=>{const shown=shownGroups().flatMap(g=>g.permissions);return {held:role.permissions.filter(p=>shown.includes(p)).length,total:shown.length};};
+const kindText=role=>hr(role.kind==="custom"?"custom":role.kind==="carried-over"?"carried":"builtin");
+function RoleMatrix({view,busy,canEdit,onOpen,onCreate}){
+ const roles=adminLast(view.policy.roles),groups=shownGroups();
+ return html`<section class="card hub-rm"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
+  <div class="hub-rm-wide"><table class="hub-rm-table"><thead><tr><th scope="col" class="hub-rm-corner">${hm("corner")}</th>${roles.map(role=>html`<th scope="col" key=${role.id}>
+    <button type="button" class="hub-rm-role" disabled=${busy} onClick=${()=>onOpen(role.id)}>${roleName(role,view)}</button>
+    <span class="hub-rm-sub">${kindText(role)}</span><button type="button" class="hub-rm-count" disabled=${busy} onClick=${()=>onOpen(role.id)}>${assignmentCount(view,role)}</button></th>`)}</tr></thead>
+   ${groups.map(group=>html`<tbody key=${group.key}><tr class="hub-rm-group"><th scope="colgroup" colspan=${roles.length+1}>${hr(group.key)}</th></tr>
+    ${group.permissions.map(p=>html`<tr key=${p}><th scope="row" title=${hr("description_"+p)}>${hr(p)}</th>${roles.map(role=>{const on=role.permissions.includes(p);return html`<td key=${role.id} class=${on?"is-on":"is-off"}><span aria-hidden="true">${on?"✓":"–"}</span><span class="sr-only">${hm(on?"yes":"no")}</span></td>`;})}</tr>`)}</tbody>`)}
+   <tfoot><tr><th scope="row">${hr("quota")}</th>${roles.map(role=>html`<td key=${role.id}>${role.defaultMaxFleets}</td>`)}</tr></tfoot></table></div>
+  <ul class="hub-rm-narrow">${roles.map(role=>{const n=permissionTally(role);return html`<li key=${role.id}><button type="button" class="hub-rm-row" disabled=${busy} onClick=${()=>onOpen(role.id)}>
+    <span class="hub-rm-row-main"><strong>${roleName(role,view)}</strong><span class="hub-rm-sub">${kindText(role)} · ${assignmentCount(view,role)}</span>
+     <span class="hub-rm-sub">${hm("held",n.held,n.total)} · ${hm("fleetLimit",role.defaultMaxFleets)}</span></span><span aria-hidden="true" class="hub-rm-chev">›</span></button></li>`;})}</ul></section>`;
 }
 function People({view,roleId=null,busy,onOpen,onAssign}){
  const [filter,setFilter]=useState("all"),rows=assignedSubjects(view,roleId).filter(row=>filter==="all"||row.subject.kind===filter);
@@ -38,7 +57,7 @@ function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDel
  const count=assignedSubjects(view,role.id).length;
  return html`<section class="hub-role-detail"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${onBack}>‹ ${hr("roles")}</button><div class="hub-card-head"><h2>${roleName(role,view)} <span class="tag">${hr(["custom","carried-over"].includes(role.kind)?role.kind==="custom"?"custom":"carried":"builtin")}</span></h2>
   ${editable&&role.kind==="custom"?html`<details class="hub-role-menu"><summary>${hr("more")}</summary><button type="button" class="btn danger" disabled=${busy} onClick=${onDelete}>${hr("delete")}</button></details>`:null}</div><p>${roleDescription(role,view)}</p><p class="note">${hr("quota")}: ${role.defaultMaxFleets}</p>
-  <${Tabs} label=${roleName(role,view)} items=${[{key:"people",label:hr("people")+" · "+count},{key:"permissions",label:hr("permissions")+" · "+hr("permissionCount",role.permissions.length,view.permissions.length)}]} value=${tab} disabled=${busy} onChange=${setTab}/>
+  <${Tabs} label=${roleName(role,view)} items=${[{key:"people",label:hr("people")+" · "+count},{key:"permissions",label:hr("permissions")+" · "+hr("permissionCount",permissionTally(role).held,permissionTally(role).total)}]} value=${tab} disabled=${busy} onChange=${setTab}/>
   ${tab==="people"?html`<${People} key=${role.id} view=${view} roleId=${role.id} busy=${busy} onOpen=${onPerson} onAssign=${canAssign?onAssign:null}/>`:html`<section class="card"><div class="hub-card-head"><h3>${hr("permissions")}</h3>${editable?html`<button type="button" class="btn" disabled=${busy} onClick=${onEdit}>${hr("editPermissions")}</button>`:null}</div>
    ${role.kind==="admin"?html`<p class="s-info">${hr("adminFixed")}</p>`:null}${role.kind==="carried-over"?html`<p class="note">${hr("inherited")}</p>`:null}<${PermissionSections} permissions=${role.permissions} readOnly=${true} administrator=${role.kind==="admin"}/></section>`}</section>`;
 }
@@ -78,7 +97,7 @@ export function HubRoles({client}){
     page?.kind==="person"?html`<${PersonRoles} view=${view} subject=${page.subject} busy=${busy} onBack=${()=>setPage(null)} onEdit=${a=>openAssign(a.roleId,a)} onRemove=${remove}/>`:
     selectedRole?html`<${RolePage} key=${selectedRole.id} view=${view} role=${selectedRole} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onBack=${()=>setPage(null)} onPerson=${subject=>setPage({kind:"person",subject})} onAssign=${()=>openAssign(selectedRole.id)} onEdit=${()=>{setChecked(null);setWizard(selectedRole);}} onDelete=${()=>{const next=copy(view.policy);next.roles=next.roles.filter(r=>r.id!==selectedRole.id);next.assignments=next.assignments.filter(a=>a.roleId!==selectedRole.id);preview(next);}}/>`:
     tab==="people"?html`<${People} view=${view} busy=${busy} onOpen=${subject=>setPage({kind:"person",subject})} onAssign=${canAssign?()=>openAssign(null):null}/>`:
-    view.policy?html`<${RoleList} view=${view} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onOpen=${id=>setPage({kind:"role",id})} onAssign=${openAssign} onCreate=${()=>{setFailure(null);setWizard({id:"custom:"+crypto.randomUUID(),kind:"custom",name:"",description:"",permissions:[],defaultMaxFleets:0});}}/>`:html`<p class="note">${hr("noPolicy")}</p>`}
+    view.policy?html`<${RoleMatrix} view=${view} busy=${busy} canEdit=${canEdit} onOpen=${id=>setPage({kind:"role",id})} onCreate=${()=>{setFailure(null);setWizard({id:"custom:"+crypto.randomUUID(),kind:"custom",name:"",description:"",permissions:[],defaultMaxFleets:0});}}/>`:html`<p class="note">${hr("noPolicy")}</p>`}
    ${root&&!view.rootSelfUsed&&!wizard&&!checked&&tab==="roles"&&!page?html`<aside class="s-info hub-role-root-notice"><p>${hr("rootHelp")}</p><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>preview(null,"page",true)}>${hr("rootDefaults")}</button></aside>`:null}
    ${assign?html`<${AssignPanel} view=${view} client=${client} roleId=${assign.roleId} assignment=${assign.assignment} checked=${checked?.origin==="assign"?checked:null} busy=${busy} failure=${failure} onReload=${refresh} onCheck=${policy=>preview(policy,"assign")} onApply=${apply} onBack=${()=>setChecked(null)} onClose=${close} onRemember=${remember}/>`:null}
    ${settings?html`<${Dialog} title=${checked?hr("review"):hr("rolesSettings")} busy=${busy} onClose=${close} wide=${true} cls="hub-role-panel" actions=${checked?html`<button type="button" class="btn" disabled=${busy} onClick=${()=>setChecked(null)}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy} onClick=${apply}>${hr("apply")}</button>`:null}>

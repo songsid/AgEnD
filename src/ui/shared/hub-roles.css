@@ -12,14 +12,33 @@
 .hub-role-menu > summary { min-width:var(--tap); min-height:var(--tap); display:flex; align-items:center; justify-content:center; cursor:pointer; border-radius:var(--r-md); }
 .hub-role-menu[open] > .btn { position:absolute; inset-inline-end:0; z-index:2; min-width:max-content; box-shadow:var(--shadow-1); background:var(--surface); }
 .hub-role-row-open { display:inline-flex; align-items:center; min-height:var(--tap); padding:0; border:0; background:none; color:var(--accent); font:inherit; font-weight:var(--fw-semibold); cursor:pointer; text-align:start; }
-.hub-role-list tr { cursor:pointer; }
-.hub-role-list tr:hover { background:var(--surface-2); }
-.hub-role-list td:first-child { min-width:0; }
-/* S-297: a display:table badge left its padding out of its width (「內建」 measured 22 px for 22 px of text), so the word
-   ran over its own padding; a flex box of max-content width keeps the badge on its own line with the padding outside it. */
-.hub-role-list td:first-child .tag { display:flex; margin-top:var(--s-1); width:max-content; }
-.hub-role-list .hub-role-purpose { max-width:24rem; color:var(--text-2); }
-.hub-role-assigned-count { font-size:var(--fs-sm); }
+/* M-4187 R1 (the M-3883 design): roles as columns, permissions as rows; a phone gets one row per role instead. More roles than
+   fit across scroll sideways with the permission names held in view. */
+.hub-rm-wide { overflow-x:auto; border:1px solid var(--border); border-radius:var(--r-md); }
+.hub-rm-table { width:100%; border-collapse:separate; border-spacing:0; background:var(--surface); }
+.hub-rm-table th,.hub-rm-table td { padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); text-align:start; vertical-align:middle; }
+.hub-rm-table thead th { vertical-align:bottom; padding-top:var(--s-3); padding-bottom:var(--s-3); }
+.hub-rm-table thead th:not(.hub-rm-corner),.hub-rm-table td { text-align:center; width:9.5rem; min-width:8.5rem; }
+.hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { position:sticky; inset-inline-start:0; z-index:1; background:var(--surface); }
+.hub-rm-corner { color:var(--text-2); font-weight:normal; font-size:var(--fs-sm); }
+.hub-rm-role,.hub-rm-count { display:block; width:100%; border:0; background:none; padding:0; font:inherit; cursor:pointer; }
+.hub-rm-role { color:var(--accent); font-weight:var(--fw-semibold); }
+.hub-rm-count { color:var(--text-2); font-size:var(--fs-sm); white-space:nowrap; }
+.hub-rm-role:hover,.hub-rm-count:hover { text-decoration:underline; }
+.hub-rm-sub { display:block; color:var(--text-2); font-size:var(--fs-sm); font-weight:normal; white-space:nowrap; }
+.hub-rm-group th { background:var(--surface-2); color:var(--text-2); font-size:var(--fs-sm); font-weight:var(--fw-semibold); padding-top:var(--s-1); padding-bottom:var(--s-1); }
+.hub-rm-table tbody th[scope=row],.hub-rm-table tfoot th { font-weight:normal; }
+.hub-rm-table td.is-on { color:var(--text); font-weight:var(--fw-semibold); }
+.hub-rm-table td.is-off { color:var(--text-2); }
+.hub-rm-table tfoot :is(th,td) { border-bottom:0; color:var(--text-2); }
+.hub-rm-narrow { display:none; list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.hub-rm-narrow li + li { border-top:1px solid var(--border); }
+.hub-rm-row { display:flex; align-items:center; gap:var(--s-3); width:100%; min-height:var(--tap); padding:var(--s-3) var(--s-4); border:0; background:none; color:inherit; font:inherit; text-align:start; cursor:pointer; }
+.hub-rm-row-main { flex:1; min-width:0; }
+.hub-rm-row-main strong { display:block; }
+.hub-rm-row .hub-rm-sub { white-space:normal; }
+.hub-rm-chev { color:var(--text-2); font-size:var(--fs-lg); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .hub-rm-wide { display:none; } .hub-rm-narrow { display:block; } }
 .hub-roles .s-actions { flex-wrap:nowrap; }
 .hub-roles .hub-row-text { flex:1; min-width:0; }
 .hub-roles .hub-row-text strong { white-space:normal; overflow:visible; }
@@ -70,11 +89,6 @@
  .hub-roles .field :is(input,select),.hub-role-panel .field :is(input,select) { min-width:0; font-size:var(--fs-md); }
  .hub-role-tabs { gap:var(--s-3); }
  .hub-role-top { gap:var(--s-2); }
- .hub-role-list tr { display:grid; gap:var(--s-3); padding:var(--s-4) 0; }
- .hub-role-list td { padding:0; }
- .hub-role-list td:last-child { align-self:auto; }
- .hub-role-list td:last-child .btn { width:100%; }
- .hub-role-list .hub-role-purpose { max-width:none; }
  .hub-role-stepper { display:none; }
  .hub-role-step-mobile { display:block; }
  .hub-role-wizard-actions { position:sticky; bottom:0; z-index:2; background:var(--bg); padding:var(--s-3) 0; border-top:1px solid var(--border); }
@@ -95,6 +109,8 @@
 
 .hub-role-future > summary { min-height:var(--tap); display:flex; align-items:center; cursor:pointer; }
 @media (max-width:899px),(pointer:coarse) { .hub-role-review details > summary,.hub-role-audit summary { min-height:var(--tap); } }
+/* A touch tablet keeps the table (wide enough); its role name and member count are tap targets there. */
+@media (max-width:899px),(pointer:coarse) { .hub-rm-role,.hub-rm-count { min-height:var(--tap); } }
 
 .hub-role-disclosure { flex:none; font-size:var(--fs-lg); line-height:1; }
 .hub-role-permission-section[open] > summary .hub-role-disclosure { transform:rotate(90deg); }

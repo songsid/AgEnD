@@ -1,0 +1,64 @@
+// M-4187 R1 (the M-3883 design): the Roles page is the comparison table itself; a phone shows a role list; one permission count.
+import {readFileSync} from "node:fs";
+import {afterEach,beforeAll,expect,it,vi} from "vitest";
+import {page,h,settle,type AppPage} from "./helpers/app-harness.js";
+import {fire} from "./helpers/mini-dom.js";
+import {builtinRoles,ROLE_PERMISSIONS,MANAGEMENT_PERMISSIONS} from "../src/hub/roles/model.js";
+const actor={realm:"corp",objectId:"00000000-0000-4000-8000-000000000000"},alex={realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"};
+let ui:any,words:any;const pages:AppPage[]=[];
+beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-roles.js");words=await import("/assets/app-i18n.js");p.restore();});
+afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
+function view(){
+ const roles=builtinRoles();roles.push({id:"helpers",name:"Helpers",kind:"custom",permissions:["ask_agents","team.view"],defaultMaxFleets:1} as any);
+ const manager=roles.find(r=>r.kind==="manager")!;
+ return {policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles,denies:[],
+  assignments:[{id:"a1",roleId:manager.id,subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1}]},
+  permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"},{id:`${alex.realm}/${alex.objectId}`,name:"Alex Chen"}],rootSelfUsed:false};
+}
+async function mount(lang:string){
+ const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});
+ const client={roleAuditFiltersV1:true,roles:vi.fn(async()=>({ok:true,view:view()})),roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),roleSearch:vi.fn(async()=>({ok:true,candidates:[]})),roleNotices:vi.fn(async()=>({ok:true,notices:[]})),rolePreview:vi.fn(),roleApply:vi.fn(),onSignedOut:()=>()=>{}};
+ await p.mount(h(ui.HubRoles,{client}));await settle(15);fire(p.document.querySelector('[data-hub-roles-css="1"]')!,"load");await settle(15);return {p,client};
+}
+const text=(el:any)=>el.textContent.replace(/\s+/g," ").trim();
+const L={
+ en:{roles:["Manager","Member","Helpers","Administrator"],corner:"What each role can do",groups:["Using the Hub","Their team","Running the Hub"],held:"2 of 11 permissions",admin:"10 of 11 permissions",tab:"Permissions · 10 of 11",yes:"Allowed",no:"Not allowed"},
+ "zh-TW":{roles:["主管","成員","Helpers","管理員"],corner:"各角色可以做什麼",groups:null,held:"2／11 項權限",admin:"10／11 項權限",tab:null,yes:"可以",no:"不可以"},
+} as const;
+it.each(["en","zh-TW"] as const)("the page is the comparison table: roles as columns (Administrator last), the 11 shown permissions as rows, no per-role Assign (%s)",async lang=>{
+ const {p}=await mount(lang),l=L[lang],table=p.root.querySelector(".hub-rm-table")!;
+ expect(table).toBeTruthy();expect(text(table.querySelector(".hub-rm-corner"))).toBe(l.corner);
+ expect([...table.querySelectorAll("thead .hub-rm-role")].map(text)).toEqual(l.roles);
+ // One row per shown permission (the two reserved ones never show), grouped in three.
+ const rows=[...table.querySelectorAll("tbody tr:not(.hub-rm-group)")];expect(rows).toHaveLength(11);
+ const groups=[...table.querySelectorAll("tbody .hub-rm-group")].map(text);expect(groups).toHaveLength(3);if(l.groups)expect(groups).toEqual(l.groups);
+ // Administrator (the last column) holds every shown permission but creating rooms (set under Features → Rooms); Helpers its two.
+ expect(rows.filter((tr:any)=>tr.querySelectorAll("td")[3].className==="is-off").map((tr:any)=>tr.getAttribute("key")??text(tr.querySelector("th")))).toHaveLength(1);
+ expect(rows.filter((tr:any)=>tr.querySelectorAll("td")[2].className==="is-on")).toHaveLength(2);
+ // Each cell says its answer to a screen reader in words, not only by a mark.
+ const cell=rows[0]!.querySelectorAll("td")[3];expect(text(cell.querySelector(".sr-only"))).toBe(l.yes);expect(cell.querySelector('[aria-hidden="true"]')).toBeTruthy();
+ expect(rows.some((tr:any)=>[...tr.querySelectorAll(".sr-only")].some((s:any)=>text(s)===l.no))).toBe(true);
+ // Every row says what the permission does on hover, and the head shows who holds each role.
+ expect(rows.every((tr:any)=>(tr.querySelector("th").getAttribute("title")||"").length>10)).toBe(true);
+ expect(text(table.querySelectorAll("thead .hub-rm-count")[0])).toMatch(lang==="en"?/1 person/:/1/);
+ expect([...p.root.querySelectorAll("button")].filter((b:any)=>/^(Assign|指派)$/.test(text(b)))).toHaveLength(0);
+ expect(p.root.textContent).not.toMatch(/hubRoleMatrix\.|description_/);
+});
+it.each(["en","zh-TW"] as const)("a phone gets one list row per role with the same permission count the role page shows (%s)",async lang=>{
+ const {p}=await mount(lang),l=L[lang],items=[...p.root.querySelectorAll(".hub-rm-narrow > li")];
+ expect(items.map((li:any)=>text(li.querySelector("strong")))).toEqual(l.roles);
+ expect(text(items[2])).toContain(l.held);expect(text(items[3])).toContain(l.admin);
+ fire(items[3]!.querySelector("button.hub-rm-row")!,"click");await settle(10);
+ const tab=[...p.root.querySelectorAll('button[role="tab"]')].map(text).find((s:string)=>/10/.test(s))!;
+ expect(tab).toBeTruthy();if(l.tab)expect(tab).toBe(l.tab);else expect(tab).toContain("10／11");
+});
+it("the table and the list swap at the shared PHONE query, and the old list rules are gone",()=>{
+ const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");
+ expect(css).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .hub-rm-wide { display:none; } .hub-rm-narrow { display:block; } }");
+ expect(css).toMatch(/\.hub-rm-narrow\s*\{[^}]*display:\s*none/);
+ expect(css).not.toContain(".hub-role-list");
+});
+it("one permission count: the tally counts only shown permissions",()=>{
+ expect(ui.permissionTally({permissions:[...ROLE_PERMISSIONS]})).toEqual({held:11,total:11});
+ expect(ui.permissionTally({permissions:["ask_agents","not-shown"]})).toEqual({held:1,total:11});
+});

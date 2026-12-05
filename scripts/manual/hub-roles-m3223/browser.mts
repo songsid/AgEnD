@@ -37,7 +37,7 @@ try{
    const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
    await page.goto(origin+"/ui/hub/admin?view=groups");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");
    await page.locator(current?".hub-roles":".hub-groups").waitFor();
-   await page.locator(current?".hub-roles .hub-role-list":".hub-groups .hub-groups-state").first().waitFor();
+   await page.locator(current?".hub-roles .hub-rm-table":".hub-groups .hub-groups-state").first().waitFor();
    await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(out,tag+".png"),fullPage:true});receipt.screens.push({tag,file:tag+".png",sha256:hash(readFileSync(join(out,tag+".png")))});
    const geometry=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-innerWidth,buttons:[...document.querySelectorAll(".hub-roles button,.hub-roles input,.hub-roles select")].map(el=>({text:el.textContent,box:el.getBoundingClientRect().toJSON()}))}));
    check(tag+" no horizontal overflow",geometry.overflow<=1);
