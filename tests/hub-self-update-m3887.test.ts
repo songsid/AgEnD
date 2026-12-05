@@ -59,10 +59,11 @@ beforeAll(async () => {
   let rolesRig: any;
   const management = { require: async (ctx: any, permission: string) => {
     const person = await ctx.requirePerson();
+    const actor = await ctx.current();                       // proven before the wait: only the press's own current() can catch an end during it
     await duringAuthority?.();
     const root = person.objectId === rolesRig.admin.objectId, delegated = person.objectId === rolesRig.people.get("bo")?.key?.objectId;
     if (!root && !(delegated && permission === "hub.admin")) throw new HubProtocolError("denied");
-    return { actor: await ctx.current(), assertCurrent: () => {} };
+    return { actor, assertCurrent: () => {} };
   } };
   // Roles really mounted (Fable #4864 F1): with roleAdmin + management, the session's requireAdmin is management.require(…, "hub.admin").
   rolesCard = realCard();
