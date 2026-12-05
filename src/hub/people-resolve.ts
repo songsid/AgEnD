@@ -13,7 +13,7 @@ import { GRANT_RESOLVE_MAX, type GrantPersonResolve } from "./directory/types.js
  * the index per minute than ordinary searching. A search is 1; a 50-entry list is 5.
  */
 export function pasteUnits(entries: readonly unknown[] | undefined): number { return entries ? Math.max(1, Math.ceil(entries.length / 10)) : 1; }
-export const resolveEntries = z.array(z.string().max(256).regex(/^[^\u0000-\u001f\u007f]*$/)).min(1).max(GRANT_RESOLVE_MAX);
+export { resolveEntries } from "./people-entries.js";
 const text = plain(1024).max(256).regex(/^[^\u0000-\u001f\u007f]*$/);
 const row = z.strictObject({
   entry: z.string().max(256), match: z.enum(["exact", "possible", "choose", "none"]),

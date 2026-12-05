@@ -215,6 +215,15 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       CREATE INDEX hub_people_groups_due ON hub_people_groups(observed_at);
       CREATE TABLE hub_people_groups_generation (person TEXT PRIMARY KEY, generation INTEGER NOT NULL);`);
   } }),
+  // M-4183 S-317 (G10): a Fleet's owner-manage write and its result, recorded with the effect, so a retry of the same
+  // operation id from the same Fleet, credential generation and owner gets the first answer. Kept 24 hours.
+  Object.freeze({ component: "s3-owner-operations", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_owner_operations (
+      fleet_id TEXT NOT NULL, operation_id TEXT NOT NULL, generation INTEGER NOT NULL, owner TEXT NOT NULL,
+      op TEXT NOT NULL, digest TEXT NOT NULL, exposure_id TEXT, groups INTEGER NOT NULL DEFAULT 0, result TEXT NOT NULL, at INTEGER NOT NULL,
+      PRIMARY KEY (fleet_id, operation_id));
+      CREATE INDEX hub_owner_operations_at ON hub_owner_operations(at);`);
+  } }),
   Object.freeze({ component: "s3-message-deletion", version: 1, up(db: Database.Database) {
     db.exec("ALTER TABLE hub_room_posts ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_answer INTEGER NOT NULL DEFAULT 0; ALTER TABLE hub_room_deliveries ADD COLUMN payload_redacted INTEGER NOT NULL DEFAULT 0;");
   } }),

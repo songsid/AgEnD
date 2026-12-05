@@ -10,7 +10,7 @@ const inputSchema = z.strictObject({ findable: z.boolean(), ifRevision: z.number
 export class HubRoomAgentDiscovery {
   constructor(private readonly core: HubCore) {}
   private fence(ctx: HubRequestContext) { return { assertCurrent: () => { this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } }; }
-  async setting(ctx: HubRequestContext, id: string, input?: unknown) {
+  async setting(ctx: HubRequestContext, id: string, input?: unknown, record?: import("./catalog.js").HubOwnerRecord<ReturnType<typeof roomDiscoveryView>>) {
     validated(uuid, id); const actor = await ctx.requirePerson(), owner = personKeyString(actor);
     const owned = (db: Database.Database) => {
       const row = readExposure(db, id); if (!row || row.owner !== owner) throw new HubProtocolError("not-found"); return row;
@@ -28,7 +28,7 @@ export class HubRoomAgentDiscovery {
       const row = owned(db), e = exposureOf(row);
       if (JSON.stringify(row) !== JSON.stringify(before.row) || JSON.stringify(roomDiscoverySnapshot(db, e)) !== JSON.stringify(before.snapshot)) throw new HubProtocolError("stale");
       const view = roomDiscoveryView(db, e); if (!view.available) throw new HubProtocolError("denied");
-      if (view.findable === body.findable) return view;
+      if (view.findable === body.findable) { record?.(db, tx, view); return view; }
       if (!Number.isSafeInteger(view.revision + 1)) throw new HubProtocolError("unavailable");
       db.prepare(`INSERT INTO hub_room_agent_discovery VALUES(?,?,?,?,?,?) ON CONFLICT(exposure_id) DO UPDATE SET
         owner=excluded.owner,exposure_revision=excluded.exposure_revision,findable=excluded.findable,revision=excluded.revision,updated_at=excluded.updated_at`)
@@ -42,6 +42,7 @@ export class HubRoomAgentDiscovery {
       if (JSON.stringify(final.accepting) !== JSON.stringify(before.snapshot.accepting)
         || final.preference?.owner !== owner || final.preference.exposure_revision !== e.revision
         || final.preference.findable !== Number(body.findable)) throw new HubProtocolError("stale");
+      record?.(db, tx, after);
       return after;
     }, { assertCurrent: () => { this.fence(ctx).assertCurrent(); permission.assertCurrent(); } });
   }

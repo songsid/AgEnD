@@ -9,6 +9,10 @@ import { HubProtocolError, hash, uuid, validated } from "./validation.js";
 import type { HubCore } from "./http/core.js";
 import type { HubRequestContext } from "./types.js";
 import type { RetainedGrant, StoppedImage } from "./sharing-retention.js";
+import type { HubOwnerRecord } from "./catalog.js";
+import type { PersonKey } from "./types.js";
+/** Who restores: the browser session's owner, or the owner a Fleet's link authenticated (M-4183). */
+interface OwnerProof { person: PersonKey; assertCurrent(): void }
 interface Kept { owner: string; fleet_id: string; generation: number; revision: number; expires_at: number; image: string; grants: string; digest: string }
 const inputSchema = z.strictObject({ revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), digest: hash });
 export class HubPreviousAccess {
@@ -36,8 +40,31 @@ export class HubPreviousAccess {
       peopleCount: value.previous.grants.every(g => g.subject_kind === "person") ? value.previous.grants.length : null,
     } : null };
   }
+  /** M-4183 owner-manage-v1 `previous-view`: the same answer for the linked owner, with how many entries are AD groups. */
+  ownerView(owner: OwnerProof, id: string) {
+    validated(uuid, id); owner.assertCurrent();
+    const value = this.read(id, personKeyString(owner.person)); owner.assertCurrent();
+    return { exposureId: id, revision: value.exposure.revision, previous: value.previous ? {
+      digest: value.previous.kept.digest, expiresAt: value.previous.kept.expires_at, count: value.previous.grants.length,
+      groupCount: value.previous.grants.filter(g => g.subject_kind === "group").length,
+    } : null };
+  }
   async use(ctx: HubRequestContext, id: string, value: unknown) {
-    validated(uuid, id); const input = validated(inputSchema, value), browser = await this.catalogs.owner(ctx), owner = personKeyString(browser.person);
+    const browser = await this.catalogs.owner(ctx);
+    const { count } = await this.restore(ctx, browser, id, value, { groups: "all" });
+    return { count };
+  }
+  /**
+   * M-4183 owner-manage-v1 `previous-use` (design §5, G6): restoring an AD-group entry grants a whole group, which is a
+   * Hub admin's (M-4147). `groupAdmin`: the caller's Hub-admin re-check, or null when it is not one; then its group
+   * entries are skipped and counted, and its people and teams are restored.
+   */
+  ownerUse(ctx: HubRequestContext, owner: OwnerProof, id: string, value: unknown, groupAdmin: (() => void) | null, record?: HubOwnerRecord<{ count: number; groupsSkipped: number }>) {
+    return this.restore(ctx, owner, id, value, groupAdmin ? { groups: "all", admin: groupAdmin } : { groups: "skip" }, record);
+  }
+  private async restore(ctx: HubRequestContext, browser: OwnerProof, id: string, value: unknown,
+    mode: { groups: "all"; admin?: () => void } | { groups: "skip" }, record?: HubOwnerRecord<{ count: number; groupsSkipped: number }>) {
+    validated(uuid, id); const input = validated(inputSchema, value), owner = personKeyString(browser.person);
     const groups = this.core.deps.groups;
     let permit: { assertCurrent(): void } | null = null;
     if (groups) try {
@@ -45,13 +72,14 @@ export class HubPreviousAccess {
         { requestId: ctx.requestId, current: () => { try { browser.assertCurrent(); return true; } catch { return false; } } });
     } catch (error) { throw new HubProtocolError(error instanceof HubGroupAuthorizationError && error.reason === "denied" ? "denied" : "unavailable"); }
     return this.core.atomic((db, tx) => {
-      browser.assertCurrent(); permit?.assertCurrent();
+      browser.assertCurrent(); permit?.assertCurrent(); if (mode.groups === "all") mode.admin?.();
       if (this.core.deps.groups !== groups) throw new HubProtocolError("unavailable");
       const { exposure, previous } = this.read(id, owner);
       if (!previous || exposure.revision <= previous.kept.revision || exposure.revision !== input.revision || previous.kept.digest !== input.digest) throw new HubProtocolError("conflict");
       if (exposure.state !== "published" || exposure.frozen_through >= exposure.revision || exposure.sharing_paused) throw new HubProtocolError("denied");
-      let count = 0;
+      let count = 0, groupsSkipped = 0;
       for (const grant of previous.grants) {
+        if (mode.groups === "skip" && grant.subject_kind === "group") { groupsSkipped++; continue; }
         // Stable new ID makes uncertain retries recover without re-enabling a subsequently revoked grant.
         const h = sha256(canonicalArguments([id, exposure.revision, previous.kept.digest, grant.id]));
         const freshId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -64,7 +92,8 @@ export class HubPreviousAccess {
         count++;
       }
       if (count) this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: browser.person }, action: "grant.previous-list-selected", result: "completed", exposureId: id, ownerAtEvent: browser.person });
-      return { count };
+      record?.(db, tx, { count, groupsSkipped });
+      return { count, groupsSkipped };
     });
   }
 }
