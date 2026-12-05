@@ -4,8 +4,9 @@
  * agents. The person is now told (docs/design/task-board.md, "The person is told"):
  *   1. The board names what to tell with each committed write (`BoardChange.news`): a main task that finished by itself because
  *      nobody had to confirm it (`done`), or that waits for the person (`review`: one they handed out). Not a sub task, not a main task moved by hand to done, not what waits for an agent, not what the person did.
- *   2. A web-only fleet keeps it as a Notice (`task`: the card to open, its owner) and pushes it to the dashboard; the words say what
- *      is still missing and who is asked to fill it in, in English and 繁體中文.
+ *   2. A web-only fleet keeps it as a Notice (`task`: the card to open, its owner) and pushes it to the dashboard, in plain words
+ *      (S-308): "is ready for your confirmation", in English and 繁體中文. A main task that finished by itself is not told (the Tasks
+ *      page's unread `finished` keeps it), and what a card still lacks is the owner's to hear, on the board.
  *   3. A chat fleet says it in General; a card that waits for the person is left to Needs you when the fleet asked for it there.
  *   4. The store keeps the card with the notice, and does not believe a card that is not a card number.
  *   5. `defaults.task_board.person_news: false` (#4626 review) sends none of it, on either kind of fleet; on by default.
@@ -185,113 +186,113 @@ function fleet(config: Record<string, unknown> = {}) {
 const CHAT = { channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } };
 
 describe("2. a web-only fleet: a Notice about the card", () => {
-  it("a main task that finished by itself: kept (kind task, its card and owner) and pushed, with what is missing and who is asked", () => {
+  it("S-308: a main task that finished by itself: no Notice and nothing pushed (the Tasks page's unread `finished` keeps it)", () => {
     const f = fleet();
     const p = plan(f.board);
+    finishBoth(f.board, p);
+    expect(f.board.getCard(p.main.code).status).toBe("done");
+    expect(f.notices()).toEqual([]);
+    expect(f.sse.filter(([e]) => e === "notice")).toEqual([]);
+  });
+
+  it("one that waits for the person (a main task they handed out): kept (kind task, its card and owner) and pushed, in plain words — never what is missing or who fills it in", () => {
+    const f = fleet();
+    const p = plan(f.board, ANN);
     finishBoth(f.board, p);
     const [n] = f.notices();
     expect(f.notices()).toHaveLength(1);
     expect([n!.kind, n!.card, n!.instance]).toEqual(["task", p.main.code, "lead"]);
-    expect(n!.text).toBe(`✅ ${p.main.code} "Publish the report" finished by itself: every sub task is done, and nobody had to confirm it. Not wrapped up yet: 0 of 2 definition-of-done items ticked, no result. lead is asked to fill that in.`);
+    // Its definition of done is unticked and it has no result: the owner is told on the board, the person is not.
+    expect(n!.text).toBe(`🔔 ${p.main.code} "Publish the report" is ready for your confirmation: all its sub tasks are finished.`);
     expect(f.sse.filter(([e]) => e === "notice")).toEqual([["notice", { notice: expect.objectContaining({ kind: "task", card: p.main.code }), unread: 1 }]]);
   });
 
-  it("nothing lacking: no 'not wrapped up' line", () => {
-    const f = fleet();
-    const p = plan(f.board);
-    f.board.updateCard(LEAD, p.main.code, { check: [1, 2], result: "All delivered." });
-    finishBoth(f.board, p);
-    expect(f.notices()[0]!.text).toBe(`✅ ${p.main.code} "Publish the report" finished by itself: every sub task is done, and nobody had to confirm it.`);
-  });
-
-  it("one that waits for the person (a main task they handed out)", () => {
-    const f = fleet();
-    const p = plan(f.board, ANN);
-    finishBoth(f.board, p);
-    expect(f.notices().map((n) => [n.kind, n.card, n.text.startsWith(`🔔 ${p.main.code} "Publish the report" waits for your confirmation: every sub task is done.`)])).toEqual([["task", p.main.code, true]]);
-  });
-
-  it("one its owner sent to review by hand does not say its sub tasks are done (it may have none)", () => {
+  it("one its owner sent to review by hand does not say its sub tasks are finished (it may have none)", () => {
     const f = fleet();
     const main = f.board.createCards(ANN, { cards: [{ title: "Alone", assignee: "lead" }] }).cards[0]!;
     f.board.moveCard(LEAD, main.code, "claimed");
     f.board.updateCard(LEAD, main.code, { result: "ok" });
     f.board.moveCard(LEAD, main.code, "review");
-    expect(f.notices().map((n) => [n.kind, n.card, n.text])).toEqual([["task", main.code, `🔔 ${main.code} "Alone" waits for your confirmation.`]]);
+    expect(f.notices().map((n) => [n.kind, n.card, n.text])).toEqual([["task", main.code, `🔔 ${main.code} "Alone" is ready for your confirmation.`]]);
     setLocale("zh-TW");
-    expect(f.any.taskNewsText({ kind: "review", auto: false, uuid: main.uuid, code: main.code, title: "Alone", assignee: "lead", by: "lead", gap: null, checked: 0, total: 0 })).toBe(`🔔 ${main.code}「Alone」等你確認。`);
-    expect(f.any.taskNewsText({ kind: "review", auto: true, uuid: main.uuid, code: main.code, title: "Alone", assignee: "lead", by: "qa", gap: null, checked: 0, total: 0 })).toBe(`🔔 ${main.code}「Alone」等你確認：子任務都完成了。`);
+    const gap = { unchecked: true, noResult: true };
+    expect(f.any.taskNewsText({ kind: "review", auto: false, uuid: main.uuid, code: main.code, title: "Alone", assignee: "lead", by: "lead", gap, checked: 0, total: 2 })).toBe(`🔔 ${main.code}「Alone」等你確認。`);
+    expect(f.any.taskNewsText({ kind: "review", auto: true, uuid: main.uuid, code: main.code, title: "Alone", assignee: "lead", by: "qa", gap, checked: 0, total: 2 })).toBe(`🔔 ${main.code}「Alone」的子任務全部做完，等你確認。`);
   });
 
   it("in 繁體中文 when the fleet speaks it, and a long title is cut", () => {
     setLocale("zh-TW");
     const f = fleet();
-    const p = plan(f.board, LEAD, { title: "T".repeat(95) });
+    const p = plan(f.board, ANN, { title: "T".repeat(95) });
     finishBoth(f.board, p);
     const text = String(f.notices()[0]!.text);
-    expect(text).toContain("已自動完成：子任務都完成了，不需要任何人確認。");
-    expect(text).toContain("還沒收尾：完成定義 2 項只勾了 0 項、還沒有結果。已請 lead 補上。");
-    expect(text).toContain(`${"T".repeat(79)}…`);
-    expect(text).not.toContain("T".repeat(80));
+    expect(text).toBe(`🔔 ${p.main.code}「${"T".repeat(79)}…」的子任務全部做完，等你確認。`);
   });
 
-  it("an owner who is not an agent of this fleet is not named as asked", () => {
+  it("an owner who is not an agent of this fleet is not kept on the Notice, and no owner is named in its words", () => {
     const f = fleet();
-    const main = f.board.createCards(LEAD, { cards: [{ title: "Ghost's", assignee: "ghost", acceptance: ["a"] }] }).cards[0]!;
+    const main = f.board.createCards(ANN, { cards: [{ title: "Ghost's", assignee: "ghost", acceptance: ["a"] }] }).cards[0]!;
     const sub = f.board.createCards(LEAD, { parent: main.code, cards: [{ title: "Only", assignee: "dev-a" }] }).cards[0]!;
     f.board.moveCard(DEV, sub.code, "claimed");
     f.board.moveCard(DEV, sub.code, "done", { result: "ok" });
     expect(f.notices()).toHaveLength(1);
-    expect(f.notices()[0]!.text).not.toContain("is asked to fill that in");
+    expect(f.notices()[0]!.text).toBe(`🔔 ${main.code} "Ghost's" is ready for your confirmation: all its sub tasks are finished.`);
     expect(f.notices()[0]!.instance).toBeUndefined();
   });
 });
 
 describe("2b. a web-only fleet whose Needs you lists the waiting cards: not said twice", () => {
-  it("a card that waits for the person is left to Needs you; one that finished by itself is said either way", () => {
+  it("a card that waits for the person is left to Needs you; one that finished by itself is not said at all", () => {
     const f = fleet({ needs_you: { task_board: true } });
     finishBoth(f.board, plan(f.board, ANN));
+    finishBoth(f.board, plan(f.board));
     expect(f.notices()).toEqual([]);
-    const done = plan(f.board);
-    finishBoth(f.board, done);
-    expect(f.notices().map((n) => [n.kind, n.card, String(n.text).startsWith("✅")])).toEqual([["task", done.main.code, true]]);
   });
 });
 
 describe("3. a chat fleet: said in General; what Needs you lists is left to it", () => {
-  it("a main task that finished by itself is posted once, with where to open it", () => {
+  it("S-308: a main task that finished by itself is not posted in General", () => {
     const f = fleet(CHAT);
     const said = vi.spyOn(f.fm, "notifyFleetError").mockReturnValue(true);
     const p = plan(f.board);
     finishBoth(f.board, p);
-    expect(said).toHaveBeenCalledTimes(1);
-    expect(said.mock.calls[0]![0]).toContain(`✅ ${p.main.code} "Publish the report" finished by itself`);
-    expect(said.mock.calls[0]![0]).toContain("Open it in Fleet › Tasks.");
-    expect(said.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+    expect(f.board.getCard(p.main.code).status).toBe("done");
+    expect(said).not.toHaveBeenCalled();
     expect(f.fm.webNoticesFeed()).toBeNull();
   });
 
-  it("one that waits for the person is posted, unless Needs you already lists it (needs_you.task_board)", () => {
+  it("one that waits for the person is posted once, with where to open it, unless Needs you already lists it (needs_you.task_board)", () => {
     const a = fleet(CHAT);
     const sa = vi.spyOn(a.fm, "notifyFleetError").mockReturnValue(true);
-    finishBoth(a.board, plan(a.board, ANN));
-    expect(sa.mock.calls.map((c) => String(c[0]).startsWith("🔔"))).toEqual([true]);
+    const p = plan(a.board, ANN);
+    finishBoth(a.board, p);
+    expect(sa).toHaveBeenCalledTimes(1);
+    expect(sa.mock.calls[0]![0]).toBe(`🔔 ${p.main.code} "Publish the report" is ready for your confirmation: all its sub tasks are finished. Open it in Fleet › Tasks.`);
+    expect(sa.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
 
     const b = fleet({ ...CHAT, needs_you: { task_board: true } });
     const sb = vi.spyOn(b.fm, "notifyFleetError").mockReturnValue(true);
     finishBoth(b.board, plan(b.board, ANN));
-    expect(sb).not.toHaveBeenCalled();
-    // …but one that finished by itself is not in Needs you: it is posted either way.
     finishBoth(b.board, plan(b.board));
-    expect(sb.mock.calls.map((c) => String(c[0]).startsWith("✅"))).toEqual([true]);
+    expect(sb).not.toHaveBeenCalled();
+  });
+
+  it("in 繁體中文, General gets the line and where to open it, with no space between", () => {
+    setLocale("zh-TW");
+    const f = fleet(CHAT);
+    const said = vi.spyOn(f.fm, "notifyFleetError").mockReturnValue(true);
+    const p = plan(f.board, ANN);
+    finishBoth(f.board, p);
+    expect(said.mock.calls[0]![0]).toBe(`🔔 ${p.main.code}「Publish the report」的子任務全部做完，等你確認。到「Fleet › Tasks」查看。`);
   });
 
   it("a notice that cannot be delivered never fails the write that finished the card", () => {
     const f = fleet(CHAT);
-    vi.spyOn(f.fm, "notifyFleetError").mockImplementation(() => { throw new Error("no adapter"); });
-    const p = plan(f.board);
+    const said = vi.spyOn(f.fm, "notifyFleetError").mockImplementation(() => { throw new Error("no adapter"); });
+    const p = plan(f.board, ANN);
     expect(() => finishBoth(f.board, p)).not.toThrow();
-    expect(f.board.getCard(p.main.code).status).toBe("done");
+    expect(said).toHaveBeenCalledTimes(1);
+    expect(f.board.getCard(p.main.code).status).toBe("review");
   });
 });
 
@@ -299,7 +300,7 @@ describe("5. the off switch (defaults.task_board.person_news)", () => {
   it("on by default, and with an explicit true", () => {
     for (const tb of [undefined, {}, { person_news: true }]) {
       const f = fleet({ defaults: tb === undefined ? {} : { task_board: tb } });
-      finishBoth(f.board, plan(f.board));
+      finishBoth(f.board, plan(f.board, ANN));
       expect(f.notices()).toHaveLength(1);
     }
     expect([boardPersonNewsOn(null), boardPersonNewsOn({}), boardPersonNewsOn({ defaults: { task_board: { person_news: true } } })]).toEqual([true, true, true]);
@@ -330,10 +331,10 @@ describe("5. the off switch (defaults.task_board.person_news)", () => {
   it("read at each write: turned off then on again, only what happened while on is told", () => {
     const f = fleet();
     (f.fm.fleetConfig as any).defaults = { task_board: { person_news: false } };
-    finishBoth(f.board, plan(f.board));
+    finishBoth(f.board, plan(f.board, ANN));
     expect(f.notices()).toEqual([]);
     (f.fm.fleetConfig as any).defaults = { task_board: {} };
-    const p = plan(f.board);
+    const p = plan(f.board, ANN);
     finishBoth(f.board, p);
     expect(f.notices().map((n) => n.card)).toEqual([p.main.code]);
   });
@@ -346,7 +347,7 @@ describe("6. a card title pings nobody in General", () => {
     for (const title of TITLES) {
       const f = fleet(CHAT);
       const said = vi.spyOn(f.fm, "notifyFleetError").mockReturnValue(true);
-      finishBoth(f.board, plan(f.board, LEAD, { title }));
+      finishBoth(f.board, plan(f.board, ANN, { title }));
       expect(said).toHaveBeenCalledTimes(1);
       expect(String(said.mock.calls[0]![0])).toContain(title);
       expect(said.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
@@ -357,7 +358,7 @@ describe("6. a card title pings nobody in General", () => {
     const f = fleet({ ...CHAT, instances: { lead: { working_directory: "/w/l" }, "dev-a": { working_directory: "/w/d" }, qa: { working_directory: "/w/q" }, general: { working_directory: "/w/g", general_topic: true, topic_id: 7 } } });
     const sendText = vi.fn(async () => ({ messageId: "1", chatId: "-100" }));
     f.any.adapter = { type: "telegram", sendText };
-    finishBoth(f.board, plan(f.board, LEAD, { title: "@everyone @here <@&123456789012345678>" }));
+    finishBoth(f.board, plan(f.board, ANN, { title: "@everyone @here <@&123456789012345678>" }));
     expect(sendText).toHaveBeenCalledTimes(1);
     const [chat, text, opts] = sendText.mock.calls[0]! as unknown as [string, string, Record<string, unknown>];
     expect([chat, opts.threadId, opts.allowedMentions]).toEqual(["-100", "7", { parse: [] }]);
@@ -369,7 +370,7 @@ describe("6. a card title pings nobody in General", () => {
     const sendText = vi.fn(async () => ({ messageId: "1", chatId: "-100" }));
     f.any.adapter = { type: "telegram", sendText };
     vi.spyOn(f.any, "fleetNoticeTarget").mockReturnValue({ chatId: "-100", opts: { threadId: "1" } });
-    finishBoth(f.board, plan(f.board, LEAD, { title: "@everyone" }));
+    finishBoth(f.board, plan(f.board, ANN, { title: "@everyone" }));
     expect(sendText).toHaveBeenCalledTimes(1);
     expect((sendText.mock.calls[0]! as unknown as [string, string, Record<string, unknown>])[2]).toEqual({ threadId: "1", allowedMentions: { parse: [] } });
   });

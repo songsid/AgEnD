@@ -179,7 +179,7 @@ describe("4. Settings → Shared agent settings: when finished cards are archive
   it("is drawn in the Advanced drawer after the wake switches: a number of days, 3 unless set, with a line on what it does", async () => {
     await show();
     const card = $("#g-archive");
-    // #4626: "Tell me when main tasks finish" sits between the wake switches and this field (both task board settings).
+    // #4626: "Tell me when a main task is ready for my confirmation" sits between the wake switches and this field (both task board settings).
     expect([!!card, !!card.closest("details"), card.previousElementSibling?.id ?? card.previousSibling?.id]).toEqual([true, true, "g-news"]);
     const news = $("#g-news");
     expect(news.previousElementSibling?.id ?? news.previousSibling?.id).toBe("g-wakes");
