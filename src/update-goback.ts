@@ -237,6 +237,9 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
       const reason = hubGoBackRefusal(home, kept.snapshotDir);
       if (reason) return { ok: false, reason };
       const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
+      // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
+      // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).
+      if (!target.ok && target.definitive) cacheRetainedUnavailable(home, committedId, target.reason, io);
       return target.ok ? goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard) : target;
     },
     install: () => {

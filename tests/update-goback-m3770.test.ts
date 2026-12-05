@@ -266,9 +266,9 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(readCurrent(w.home).state).toBe("none");
   });
 
-  it("the guard refuses at snapshotted → installing (On changed meanwhile): rolled back to now, the entry still offered", () => {
+  it("the guard refuses the fresh snapshot of now at snapshotted → installing: rolled back to now, the entry still offered", () => {
     const w = committed();
-    const { guard } = guardOf([true, false]);
+    const { guard } = guardOf([true, true, false]);                                                // the retained image passes; the fresh one doesn't
     const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
     expect(r).toMatchObject({ ok: false, outcome: "rolled-back" });
     expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe("version: new\nedited: later\n");
@@ -297,7 +297,20 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe("version: new\nedited: later\n");
     expect(existsSync(join(w.home, "after-commit.json"))).toBe(true);
     expect(JSON.parse(readFileSync(join(w.o.packagePath, "package.json"), "utf8")).version).toBe("2.4.1");
-    expect(readGoBackOffer(w.home).eligible.map(e => e.attemptId)).toEqual([ID]);                   // not used
+    // Prism #4874: the guard's own false about that image is permanent — cached, the offer no longer shows it.
+    const offer = readGoBackOffer(w.home);
+    expect(offer.eligible).toEqual([]);
+    expect(offer.unavailable).toEqual([{ attemptId: ID, reason: expect.stringMatching(/a contact-approval change after this update .* ended its Go back/) }]);
+  });
+
+  it("S-252 (Prism #4874): the restore's own image can't be read at the recheck — rolled back, nothing cached, the entry still offered", () => {
+    const w = committed();
+    const { guard: base, calls } = guardOf([]);
+    const guard: GoBackGuard = (...a) => { base(...a); if (calls.length === 2) throw new Error("database is locked"); return true; };
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
+    expect(r).toMatchObject({ ok: false, outcome: "rolled-back" });
+    expect(calls).toHaveLength(2);
+    expect(readGoBackOffer(w.home).eligible.map(e => e.attemptId)).toEqual([ID]);
   });
 
   it("the offer refuses: expired, an old-protocol from-version, a missing snapshot, a used entry", () => {
