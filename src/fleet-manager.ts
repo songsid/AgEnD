@@ -2269,6 +2269,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const classic = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
       if (others.length > 0 || classic.length > 0) await this.startInstancesWithConcurrency(others, topicMode, () => {}, classic);
       await this.announceUpdateCommitted(fleet, topicMode);
+      if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // as startAll does, after the ready line
       this.clearSettledUpdateMarker(this.updateTrialBootMarker);                                  // now the post-update fleet
       this.updateTrialBootMarker = null;
     })();
@@ -16809,7 +16810,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         );
       }
       // #named-link-ttl: a named link with auto_open comes back now — after the web listener and the chat connections.
-      this.startPublicLinkAutoOpen();
+      // M-3770 2.5: not in an update trial, which may still be abandoned (the old fleet then opens its own): the commit
+      // opens it, once the agents are up (startAgentsAfterTrial).
+      if (!this.updateTrial) this.startPublicLinkAutoOpen();
     } else {
       await this.announceWebRestartDone(pendingUpdateProgress);
     }
