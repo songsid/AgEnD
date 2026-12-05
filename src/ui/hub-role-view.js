@@ -3,6 +3,9 @@ import {hr} from "./hub-roles-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 export const personKey=p=>`${p?.realm}/${p?.objectId}`;
 export const management=["fleets.manage","join.manage","roles.assign","audit.view","hub.admin"];
+/** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
+ *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it. Display only. */
+export const grantedPermissions=role=>role.permissions.includes("hub.admin")&&!role.permissions.includes("rooms.create")?[...role.permissions,"rooms.create"]:role.permissions;
 export const permissionGroups=[{key:"usingHub",permissions:["ask_agents","publish_agents","pair_fleet","rooms.create"]},{key:"theirTeam",permissions:["team.view","team.usage"]},{key:"runningHub",permissions:["fleets.manage","join.manage","roles.assign","audit.view"]}];
 const builtinNames={admin:"Administrator",manager:"Manager",member:"Member"};
 export function roleName(role,view){

@@ -22,8 +22,8 @@ async function mount(lang:string){
 }
 const text=(el:any)=>el.textContent.replace(/\s+/g," ").trim();
 const L={
- en:{roles:["Manager","Member","Helpers","Administrator"],corner:"What each role can do",groups:["Using the Hub","Their team","Running the Hub"],held:"2 of 11 permissions",admin:"10 of 11 permissions",tab:"Permissions · 10 of 11",yes:"Allowed",no:"Not allowed"},
- "zh-TW":{roles:["主管","成員","Helpers","管理員"],corner:"各角色可以做什麼",groups:null,held:"2／11 項權限",admin:"10／11 項權限",tab:null,yes:"可以",no:"不可以"},
+ en:{roles:["Manager","Member","Helpers","Administrator"],corner:"What each role can do",groups:["Using the Hub","Their team","Running the Hub"],held:"2 of 11 permissions",admin:"11 of 11 permissions",tab:"Permissions · 11 of 11",yes:"Allowed",no:"Not allowed"},
+ "zh-TW":{roles:["主管","成員","Helpers","管理員"],corner:"各角色可以做什麼",groups:null,held:"2／11 項權限",admin:"11／11 項權限",tab:null,yes:"可以",no:"不可以"},
 } as const;
 it.each(["en","zh-TW"] as const)("the page is the comparison table: roles as columns (Administrator last), the 11 shown permissions as rows, no per-role Assign (%s)",async lang=>{
  const {p}=await mount(lang),l=L[lang],table=p.root.querySelector(".hub-rm-table")!;
@@ -32,8 +32,9 @@ it.each(["en","zh-TW"] as const)("the page is the comparison table: roles as col
  // One row per shown permission (the two reserved ones never show), grouped in three.
  const rows=[...table.querySelectorAll("tbody tr:not(.hub-rm-group)")];expect(rows).toHaveLength(11);
  const groups=[...table.querySelectorAll("tbody .hub-rm-group")].map(text);expect(groups).toHaveLength(3);if(l.groups)expect(groups).toEqual(l.groups);
- // Administrator (the last column) holds every shown permission but creating rooms (set under Features → Rooms); Helpers its two.
- expect(rows.filter((tr:any)=>tr.querySelectorAll("td")[3].className==="is-off").map((tr:any)=>tr.getAttribute("key")??text(tr.querySelector("th")))).toHaveLength(1);
+ // Administrator (the last column) holds every shown permission, creating rooms included (it comes with Hub administration,
+ // server roles/authority.ts adminCanCreate, though the stored role never lists rooms.create); Helpers exactly its two.
+ expect(rows.every((tr:any)=>tr.querySelectorAll("td")[3].className==="is-on")).toBe(true);
  expect(rows.filter((tr:any)=>tr.querySelectorAll("td")[2].className==="is-on")).toHaveLength(2);
  // Each cell says its answer to a screen reader in words, not only by a mark.
  const cell=rows[0]!.querySelectorAll("td")[3];expect(text(cell.querySelector(".sr-only"))).toBe(l.yes);expect(cell.querySelector('[aria-hidden="true"]')).toBeTruthy();
@@ -49,8 +50,8 @@ it.each(["en","zh-TW"] as const)("a phone gets one list row per role with the sa
  expect(items.map((li:any)=>text(li.querySelector("strong")))).toEqual(l.roles);
  expect(text(items[2])).toContain(l.held);expect(text(items[3])).toContain(l.admin);
  fire(items[3]!.querySelector("button.hub-rm-row")!,"click");await settle(10);
- const tab=[...p.root.querySelectorAll('button[role="tab"]')].map(text).find((s:string)=>/10/.test(s))!;
- expect(tab).toBeTruthy();if(l.tab)expect(tab).toBe(l.tab);else expect(tab).toContain("10／11");
+ const tab=[...p.root.querySelectorAll('button[role="tab"]')].map(text).find((s:string)=>/11/.test(s))!;
+ expect(tab).toBeTruthy();if(l.tab)expect(tab).toBe(l.tab);else expect(tab).toContain("11／11");
 });
 it("the table and the list swap at the shared PHONE query, and the old list rules are gone",()=>{
  const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");
@@ -61,4 +62,17 @@ it("the table and the list swap at the shared PHONE query, and the old list rule
 it("one permission count: the tally counts only shown permissions",()=>{
  expect(ui.permissionTally({permissions:[...ROLE_PERMISSIONS]})).toEqual({held:11,total:11});
  expect(ui.permissionTally({permissions:["ask_agents","not-shown"]})).toEqual({held:1,total:11});
+});
+it.each(["en","zh-TW"] as const)("Administrator reads 11 of 11 everywhere and its role page marks Create rooms, though the stored role omits it (%s)",async lang=>{
+ const admin=builtinRoles().find(r=>r.kind==="admin")!;expect(admin.permissions).not.toContain("rooms.create");expect(admin.permissions).toContain("hub.admin");
+ expect(ui.permissionTally(admin)).toEqual({held:11,total:11});
+ const {p,client}=await mount(lang),l=L[lang];
+ const items=[...p.root.querySelectorAll(".hub-rm-narrow > li")];expect(text(items.at(-1))).toContain(l.admin);
+ fire([...p.root.querySelectorAll(".hub-rm-table thead .hub-rm-role")].at(-1)!,"click");await settle(10);
+ const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((b:any)=>text(b).startsWith(lang==="en"?"Permissions":"權限"))!;
+ expect(text(tab)).toContain(lang==="en"?"11 of 11":"11／11");fire(tab,"click");await settle(10);
+ const marks=[...p.root.querySelectorAll(".hub-role-permission-mark")];expect(marks).toHaveLength(11);expect(marks.every((m:any)=>text(m)==="✓")).toBe(true);
+ expect(p.root.textContent).toContain(lang==="en"?"Built-in Hub administration permissions, including creating rooms.":"內建的 Hub 管理權限，包含開房間。");
+ // Display only: nothing was written.
+ expect(client.rolePreview).not.toHaveBeenCalled();expect(client.roleApply).not.toHaveBeenCalled();
 });
