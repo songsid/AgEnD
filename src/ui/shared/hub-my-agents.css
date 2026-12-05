@@ -39,3 +39,6 @@
 .hub-agent-link::after { content: "›"; margin-inline-start: var(--s-1); }
 .hub-agent-link:hover strong, .hub-agent-link:focus-visible strong { text-decoration: underline; }
 .hub-agent-who { display: inline-flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; }
+/* M-4181 (Lumen): the empty state's My AI apps link on a line of its own, in the ordinary text-link look, so it reads as something to click. */
+.hub-my-agents .hub-text-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.hub-my-agents .hub-text-link:hover { text-decoration-thickness: 2px; }

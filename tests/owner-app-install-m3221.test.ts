@@ -23,6 +23,7 @@ describe("owner app install prompt", () => {
       expect(prompt).toContain(where === "windows" ? "wsl.exe" : "agend");
       expect(prompt).toContain("--home");
       expect(prompt).toContain(app === "codex" ? "[mcp_servers.agend]" : '"mcpServers"');
+      expect(prompt.split("\n")[2], "M-4181: the label's colon is its language's").toBe(locale === "en" ? "MCP server configuration:" : "MCP 伺服器設定：");
     }
     expect(Object.keys(strings.en!).sort()).toEqual(Object.keys(strings["zh-TW"]!).sort());
   });
