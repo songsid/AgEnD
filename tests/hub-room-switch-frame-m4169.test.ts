@@ -41,6 +41,8 @@ async function desk({ patch, url = "/ui/hub?room=room-weekly" }: { patch?: (path
   const held = new Map<string, Array<() => void>>(), refused = new Set<string>(), calls: string[] = [];
   const hold = (id: string) => { held.set(id, []); };
   const release = (id: string) => { const waiting = held.get(id) || []; held.delete(id); for (const go of waiting) go(); };
+  /** The oldest held read of the room alone; the room stays held. */
+  const releaseOne = (id: string) => { held.get(id)?.shift()?.(); };
   const refuse = (id: string) => { refused.add(id); };
   g.fetch = async (input: string, init?: any) => {
     const method = init?.method || "GET", path = new URL(String(input), "http://127.0.0.1:19280").pathname;
@@ -61,7 +63,7 @@ async function desk({ patch, url = "/ui/hub?room=room-weekly" }: { patch?: (path
   i18n.setLang("en", { store: false });
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
-  return { pg, fx, hold, release, refuse, calls };
+  return { pg, fx, hold, release, releaseOne, refuse, calls };
 }
 /** The Hub's file store, as a group room's read says it (every group room) and as a one-to-one chat's own row says it. */
 let signIns = 0;
@@ -184,6 +186,51 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "its own row's, not the group's").toBeTruthy();
   });
 
+  it("a one-to-one chat drawn again is its list row's as it is now, not its last read (read held)", async () => {
+    let reportFiles = true;
+    let reportRead = false;
+    const { pg, hold } = await desk({ patch: (path, body) => {
+      if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-report") r.features = reportFiles ? FILES : [];
+      if (path === "/hub/v1/rooms/room-report" && body?.room) { body.room.features = reportFiles ? FILES : []; reportRead = true; }
+    } });
+    await go("/ui/hub?room=room-report");
+    await until(() => reportRead && $(pg, '.hub-room-page[data-room="room-report"] #attachBtn')); await settle(20);   // read: it takes files
+    await go("/ui/hub?room=room-weekly");
+    await until(() => members(pg, "room-weekly"));
+    reportFiles = false; await hubPanel.refreshRooms();                                   // its Fleet link no longer carries them
+    hold("room-report");
+    await go("/ui/hub?room=room-report");
+    await until(() => roomPage(pg, "room-report")); await settle(5);
+    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "the row as it is now").toBeNull();
+  });
+
+  it("a group room drawn from its last read takes the list's row as it is now (renamed meanwhile; read held)", async () => {
+    const { pg, fx, hold } = await desk();
+    await until(() => members(pg, "room-weekly"));
+    await go("/ui/hub?room=room-rd"); await until(() => members(pg, "room-rd"));
+    fx.rooms.find((r: any) => r.id === "room-weekly")!.name = "Weekly (renamed)"; await hubPanel.refreshRooms();
+    hold("room-weekly");
+    await go("/ui/hub?room=room-weekly"); await until(() => roomPage(pg, "room-weekly")); await settle(5);
+    expect(members(pg, "room-weekly"), "the last read's members").toBeTruthy();
+    expect(String($(pg, '.hub-room-page[data-room="room-weekly"] .hub-chat-title strong')?.textContent)).toBe("Weekly (renamed)");
+  });
+
+  it("removed from a room after reading it: its members and purpose go at once (before any list read), and are forgotten", async () => {
+    const { pg, fx, hold } = await desk({ patch: (path, body) => { if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = "Plan the week"; } });
+    await until(() => members(pg, "room-weekly"));
+    await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card'));
+    fx.emit("room.changed", { roomId: "room-weekly", removed: true }); await settle(10);
+    expect(members(pg, "room-weekly"), "no members").toBeNull();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail'), "no rail").toBeNull();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card'), "no purpose").toBeNull();
+    // And not from the page's memory either: back to it with its read held, nothing of the old read.
+    await go("/ui/hub?room=room-rd"); await until(() => members(pg, "room-rd"));
+    hold("room-weekly");
+    await go("/ui/hub?room=room-weekly"); await until(() => roomPage(pg, "room-weekly")); await settle(5);
+    expect(members(pg, "room-weekly"), "forgotten").toBeNull();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card')).toBeNull();
+  });
+
   it("a refused read shows none of the last read: no members, purpose or rail; it is forgotten", async () => {
     const { pg, refuse } = await desk();
     await until(() => members(pg, "room-weekly"));
@@ -202,23 +249,33 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
 describe("another sign-in on the same room (M-4169, Prism on #4841)", () => {
   it("a sign-in change keeps the room but not the last sign-in's read, nor a read it had in flight", async () => {
     const thread = await import("/ui/js/hub-room-thread.js") as any;
-    const { pg, fx, hold, release } = await desk({ url: "/ui/hub?view=new" });
+    const { pg, fx, hold, release, releaseOne, calls } = await desk({ url: "/ui/hub?view=new" });
     const listed = (await (await g.fetch("/hub/v1/rooms")).json()).rooms.find((r: any) => r.id === "room-weekly");
     const at = (scope: string) => h(thread.HubRoomPage, { roomId: "room-weekly", listed, Thread: () => null, client: client.hubClient(), scope });
     const box = pg.document.createElement("div"); pg.root.appendChild(box);
     const { render } = await import("/assets/app-html.js") as any;
+    const reads = () => calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly").length;
+    const people = () => String(box.querySelector(".hub-chat-title")?.textContent).match(/(\d+) people/)?.[1];
     render(at("wang\ncsrf-1"), box);
     await until(() => box.querySelector(".u-rail .hub-room-members"));
-    // Signed in again: the first sign-in's read is still out (answered before a fourth person joined).
+    // The first sign-in's store reads the room again (a member changed) and that read is held: answered with 3 people.
     hold("room-weekly");
-    render(at("wang\ncsrf-1"), box); await settle(5);
+    const before = reads();
+    fx.emit("member.changed", { roomId: "room-weekly" });
+    await until(() => reads() === before + 1);
+    // A fourth person joins; then another sign-in on the same room: its own store asks again (answered with 4).
     fx.rooms.find((r: any) => r.id === "room-weekly")!.members.push({ id: "person-lin", kind: "person", name: "林小華", role: "member", presence: "online" });
-    void client.hubClient().signIn("lee", "pw-lee");             // the client retires the reads it had out (another person now)
-    render(at("lee\ncsrf-2"), box); await settle(5);
+    void client.hubClient().signIn("lee", "pw-lee");
+    render(at("lee\ncsrf-2"), box);
+    await until(() => reads() === before + 2);
     expect(box.querySelector(".u-rail .hub-room-members"), "nothing read for the last sign-in").toBeNull();
-    release("room-weekly"); await settle(30);
+    // The last sign-in's read lands first: nothing of it is shown.
+    releaseOne("room-weekly"); await settle(30);
+    expect(box.querySelector(".u-rail .hub-room-members"), "the old store's answer lands nowhere").toBeNull();
+    expect(people(), "the list's row, not the old read").toBe("3");
+    release("room-weekly");
+    await until(() => people() === "4");                                          // the new sign-in's own read
     await until(() => box.querySelector(".u-rail .hub-room-members"));
-    await until(() => /4 people/.test(String(box.querySelector(".hub-chat-title")?.textContent)));   // the new sign-in's own read
     render(null, box);
   });
 });

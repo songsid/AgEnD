@@ -627,15 +627,18 @@ function useMembersPanel() {
 const LAST_DETAILS_MAX = 50;
 const lastDetails = new Map(), lastFeatures = new Map();
 function keepDetail(scope, roomId, d) {
-  if (!scope || !d) return;
+  // Group rooms only: a one-to-one chat's frame is its list row's (its files and state are its Fleet link's, and change).
+  if (!scope || !d || d.room?.kind !== "group") return;
   const key = `${scope}\n${roomId}`;
   lastDetails.delete(key); lastDetails.set(key, d);
   if (lastDetails.size > LAST_DETAILS_MAX) lastDetails.delete(lastDetails.keys().next().value);
-  // A group room's files are the Hub's (its file store); a one-to-one chat's are its own Fleet link's, so only a group's are kept.
-  if (d.room?.kind === "group" && Array.isArray(d.room.features)) lastFeatures.set(scope, d.room.features);
+  // A group room's files are the Hub's (its file store), so the next group's first visit may take them.
+  if (Array.isArray(d.room.features)) lastFeatures.set(scope, d.room.features);
 }
 const keptDetail = (scope, roomId) => (scope ? lastDetails.get(`${scope}\n${roomId}`) || null : null);
 const forgetDetail = (scope, roomId) => { if (scope) lastDetails.delete(`${scope}\n${roomId}`); };
+/** The Hub's answers that end this person's access to a room (hub-client.js codes), as against a read that failed. */
+const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
 const RAIL_KEY = "agend_hub_context";
 const roomRailOpen = () => { try { return localStorage.getItem(RAIL_KEY) !== "0"; } catch { return true; } };
 const setRoomRailPref = (open) => { try { localStorage.setItem(RAIL_KEY, open ? "1" : "0"); } catch { /* not remembered */ } };
@@ -702,12 +705,15 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     const r = await m.leaveRoom(client, roomId, id);
     if (r.ok) onLeft(); else setLeaveError(r.text);
   };
-  // M-4169: the room's own read, else what this page last read for it (above) while that read is on the way; the list's
-  // row until either is here. A refused read (or a room I am no longer in) shows none of it and forgets it.
+  // M-4169: the room's own read, else (a group room) what this page last read for it while that read is on the way, under
+  // the list's current row; the list's row until either is here. Removed from the room, or refused it — now, or after an
+  // earlier read — none of it is shown and it is forgotten (an archived room I may still read keeps its history).
   const read = store.detail();
-  const refused = !read && (!!store.error() || store.closed());
-  useEffect(() => { if (read) keepDetail(scope, roomId, read); else if (refused) forgetDetail(scope, roomId); }, [read, refused]);
-  const detail = read || (refused ? null : keptDetail(scope, roomId));
+  const gone = store.removed() || REFUSALS.has(store.error());
+  const refused = gone || (!read && (!!store.error() || store.closed()));
+  useEffect(() => { if (refused) forgetDetail(scope, roomId); else if (read) keepDetail(scope, roomId, read); }, [read, refused]);
+  const cached = refused || read || listed?.kind !== "group" ? null : keptDetail(scope, roomId);
+  const detail = refused ? null : read || (cached && { ...cached, room: { ...cached.room, ...listed } });
   const kept = !detail && !refused && listed?.kind === "group" && lastFeatures.get(scope);
   const room = detail?.room || (kept ? { ...listed, features: kept } : listed) || {}, group = room.kind === "group";
   // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
