@@ -370,7 +370,7 @@ function HubExposures({ client, pairing }) {
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
           aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button>
       </div>
-      ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${row.exposureId} client=${client} exposureId=${row.exposureId} /></div>` : null}` : null}
+      ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${`${row.exposureId}:${row.revision}`} client=${client} exposureId=${row.exposureId} /></div>` : null}` : null}
       ${row.state === "published" && row.reason !== "hub_refused" && !row.pending && /^[a-f0-9-]{36}$/.test(row.exposureId || "") && safeWebOrigin(pairing)
         ? html`<div class="field-row"><a class="btn btn-sm" href=${`${safeWebOrigin(pairing)}/ui/hub/exposures?agent=${encodeURIComponent(row.exposureId)}&grant=1`} target="_blank" rel="noopener noreferrer">${allowOnHubLabel()}</a></div>` : null}
     </li>`)}</ul>` : null}

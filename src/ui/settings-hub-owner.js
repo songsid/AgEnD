@@ -60,7 +60,8 @@ export function stageWord(stage) {
 const dayText = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric" }).format(new Date(ms));
 const readError = (error) => ow(error === "owner-ineligible" ? "ownerIneligible" : error === "hub_too_old" ? "hubTooOld" : "unreachable");
 
-/** One open row's sections, read when it opens (keyed by the exposure: another row is another mount). */
+/** One open row's sections, read when it opens. Keyed by the exposure and its revision: another row or a new revision of
+ * the same exposure is another mount, whose unmount retires the old reads and Show more cursors (Prism #4871 r2). */
 export function HubOwnerDetail({ client, exposureId }) {
   const [state, setState] = useState({ loading: true });
   const [more, setMore] = useState(null);

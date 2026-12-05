@@ -267,6 +267,32 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     expect(pg.root.querySelectorAll(".shared-agent-toggle")).toHaveLength(0);
   });
 
+  it("a new revision of the open agent reads its detail afresh; the old revision's late answer and Show more never land", async () => {
+    const listeners = new Set<(p: any) => void>();
+    let rows = [row("atlas", E1), row("bolt", E2)];
+    let releaseOld: (v: any) => void = () => {};
+    const owner = reads();
+    const { rowEl, c, toggle } = await rig({ ...owner, subscribe: (fn: (p: any) => void) => { listeners.add(fn); return () => listeners.delete(fn); } }, rows);
+    c.exposures = async () => rows;
+    await toggle("atlas");
+    expect(rowEl("atlas").querySelector(".shared-agent-grants").textContent).toContain("Ada Lovelace");
+    // Show more on the old revision is still on its way when the revision changes.
+    owner.ownerGrants.mockImplementation((() => new Promise(r => { releaseOld = r; })) as any);
+    fire(rowEl("atlas").querySelector(".shared-agent-grants .shared-agent-more"), "click"); await settle(10);
+    owner.ownerDetail.mockImplementation(async () => ({ ok: true, value: { exposure: summary(E1, { revision: 3, grantCount: 0 }), intro: null, grants: [] } }) as any);
+    owner.ownerView.mockImplementation(async () => ({ ok: true, state: "ready", value: { exposures: [summary(E1, { revision: 3, grantCount: 0 }), summary(E2)], canGrantGroups: false, ownerName: "Grace" } }) as any);
+    rows = [row("atlas", E1, { revision: 3 }), row("bolt", E2)];
+    for (const fn of [...listeners]) fn(structuredClone(PAIRED));
+    for (let i = 0; i < 40; i++) { await settle(10); if (rowEl("atlas").querySelector(".shared-agent-grants")?.textContent.includes("Nobody may ask yet.")) break; }
+    releaseOld({ ok: true, value: { grants: [grant(G3, { kind: "group", group: { realm: "corp", objectId: G3 }, name: "Release managers" })] } });
+    await settle(30);
+    const grants = rowEl("atlas").querySelector(".shared-agent-grants");
+    expect(grants.textContent).toContain("Nobody may ask yet.");
+    expect(grants.textContent).not.toContain("Ada Lovelace");
+    expect(grants.textContent).not.toContain("Release managers");
+    expect(grants.querySelector(".shared-agent-more")).toBeNull();
+  });
+
   it("a newly shared agent reads the owner view again; a poll with the same shared rows doesn't", async () => {
     const listeners = new Set<(p: any) => void>();
     let rows = [row("atlas", E1), row("bolt", E2, { state: "private" })];
