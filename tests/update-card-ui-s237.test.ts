@@ -63,6 +63,21 @@ const typeInto = async (el: any, value: string) => { el.value = value; el.dispat
 const advancedInputs = () => [...p.root.querySelectorAll(".uc-advanced input")] as any[];
 const text = () => line()?.textContent ?? "";
 
+it("shows the nvm login-PATH advisory on the update preflight in both languages", async () => {
+  const info = ADMIN({ preflight: { ...SELF, loginPath: { kind: "missing", nvmDefault: "22", installNode: "v22.14.0" } } });
+  try {
+    for (const [lang, phrase] of [["en", "nvm default is 22"], ["zh-TW", "nvm 的預設版本是 22"]]) {
+      i18n.setLang(lang, { store: false });
+      await p.mount(h(uc.MachineLine, { info }));
+      expect(p.root.textContent).toContain("doctor --fix-path");
+      expect(p.root.textContent).toContain(phrase);
+      expect(p.root.textContent).toContain("v22.14.0");
+      expect(p.root.querySelector(".uc-self")).not.toBeNull();
+      await p.unmount();
+    }
+  } finally { i18n.setLang("en", { store: false }); }
+});
+
 describe("M-3770 1.4: the card on the banner", () => {
   it("offered on a service install: two sentences, Update when idle / Pick a time / Not now; Update when idle answers once with a key", async () => {
     let info = ADMIN();
