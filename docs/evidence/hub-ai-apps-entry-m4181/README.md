@@ -1,6 +1,6 @@
 # My AI apps entry (M-4181, PR #4855)
 
-Every frame comes from one run at source `956c2010` (the product source of this PR; the evidence commit adds only this folder). The pages are the real Hub web app, served by a scratch Hub over its own HTTPS on 127.0.0.1, in one headless Chromium. The scratch Hub has a member account, AI apps turned on by its administrator, and no apps connected. The run had no page errors. Desk frames are 1366 px wide and phone frames are 390 px.
+Every frame comes from source `956c2010` (the product source of this PR; the evidence commit adds only this folder), taken in one browser slot: one run for sheets 1, 2, 4 and 5, and a second pass for sheet 3 on its own scratch Hub, so its port differs. The pages are the real Hub web app, served by a scratch Hub over its own HTTPS on 127.0.0.1, in one headless Chromium. The scratch Hub has a member account, AI apps turned on by its administrator, and no apps connected. The run had no page errors. Desk frames are 1366 px wide and phone frames are 390 px.
 
 | file | what it shows |
 |---|---|

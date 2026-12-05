@@ -163,5 +163,6 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     expect(manualRows("")).toBe(7);
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-ai-apps.css"), "utf8");
     expect(css).toMatch(/\.hub-ai-apps textarea \{[^}]*field-sizing: content;/);
+    expect(css, "M-4185: the config block reads as code").toMatch(/\.hub-ai-apps textarea \{[^}]*font-family: var\(--font-mono\);/);
   });
 });
