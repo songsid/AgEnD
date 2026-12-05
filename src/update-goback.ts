@@ -229,10 +229,15 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
   const steps: Substeps = { done: n => done.has(n), record: n => { done.add(n); } };
   return runUpdate(home, opened.attempt, { target: { name: init.from.name, version: kept.from, integrity: null }, command: ["agend-go-back", committedId] }, {
     ...d,
-    // Blocking 2 (Fable): the guard again, right before anything is restored, against the snapshot just taken of now.
+    // Blocking 2 (Fable): the guard again, right before anything is restored, under the locks and with the fleet stopped.
+    // First against the image the restore actually puts back (`kept.snapshotDir`): the check before the attempt opened
+    // ran while the fleet was still live, so On (or a Stop/Retire) may have landed since (Sentinel, S-252). Then against
+    // the snapshot just taken of now, which recovery would restore.
     beforeInstall: () => {
       const reason = hubGoBackRefusal(home, kept.snapshotDir);
-      return reason ? { ok: false, reason } : goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
+      if (reason) return { ok: false, reason };
+      const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
+      return target.ok ? goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard) : target;
     },
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");
