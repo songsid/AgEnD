@@ -144,6 +144,7 @@ it("refuses stale revisions and a shorter extension; an extension keeps the room
   expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 2, days: 30 }, randomUUID())).toEqual(w.refused("conflict"));
   const longer = await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, randomUUID());
   expect(longer).toEqual({ grantId: g.grantId, revision: 2, expiresAt: w.now() + 30 * DAY });
+  expect(w.r.audits.filter(a => a.action === "grant.extended")).toEqual([expect.objectContaining({ exposureId: w.e1 })]);
   expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 2, days: 3 }, randomUUID())).toEqual(w.refused("not-longer"));
   expect(w.r.db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=?").get(room.json.room.id)).toEqual({ state: "active", grant_id: g.grantId });
   expect(await w.call(w.link, "revoke", { grantId: g.grantId, revision: 1 }, randomUUID())).toEqual(w.refused("conflict"));
