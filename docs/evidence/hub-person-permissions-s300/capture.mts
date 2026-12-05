@@ -92,7 +92,7 @@ try{
      await page.locator('[data-person-perms] table').waitFor({timeout:20000});
      const rows=await page.locator('[data-person-perms] tbody tr').evaluateAll((rs:any[])=>rs.map(r=>r.innerText.replace(/\s+/g,' ').trim()));receipt.notes.push({tag,name,rows});
      const conn=await page.locator('[data-person-perms] tr[data-ability=connect]').evaluate((r:any)=>({outcome:r.dataset.outcome,text:r.innerText}));check(tag+': connect never Allowed beside code/approval',!(/join code|加入碼/.test(conn.text)&&conn.outcome==='allow'));check(tag+': no double brackets',!rows.some((r:string)=>/\(\(|（（|\)\)|））/.test(r)));
-     if(name==='mixed'){check(tag+': role via AD group with end date',/AD|群組/.test(rows[0])&&/until|為止/.test(rows[0]));check(tag+': allowed-list team',rows.some((r:string)=>/team Design|團隊 Design/.test(r)));check(tag+': named list',rows.some((r:string)=>/Named list|名單：/.test(r)));}
+     if(name==='mixed'){check(tag+': role via AD group with end date',/AD|群組/.test(rows[0])&&/until|為止/.test(rows[0]));check(tag+': built-in role in the page language',c.lang==='zh-TW'?/角色：成員/.test(rows[0]):/Role: Member/.test(rows[0]));check(tag+': allowed-list team',rows.some((r:string)=>/team Design|團隊 Design/.test(r)));check(tag+': named list',rows.some((r:string)=>/Named list|名單：/.test(r)));}
      else check(tag+": can't-tell rows show only the reason",(await page.locator('[data-person-perms] tr[data-outcome=unknown] .hub-perm-sources').count())===0),check(tag+": can't-tell reason",(await page.locator('[data-person-perms] [data-why]').count())>0);
      await page.locator('.hub-directory-check').scrollIntoViewIfNeeded();await shot(name,page.locator('.hub-directory-check'));
     }

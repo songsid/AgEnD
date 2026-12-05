@@ -1,5 +1,5 @@
 {
-  "source": "41c43f65f632207291b6c9fc1c76cb677e907e40",
+  "source": "8ce86853356040a20917b3260481079ebb06d21e",
   "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
   "checks": [
     {
@@ -16,6 +16,10 @@
     },
     {
       "name": "desk-light-zh-TW: role via AD group with end date",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: built-in role in the page language",
       "ok": true
     },
     {
@@ -52,6 +56,10 @@
     },
     {
       "name": "phone-dark-zh-TW: role via AD group with end date",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: built-in role in the page language",
       "ok": true
     },
     {
@@ -94,7 +102,7 @@
   "pictures": [
     {
       "path": "desk-light-zh-TW-mixed.png",
-      "sha256": "2d1be5c65c9a5a609e5e9b5e7120222d26ecc07a9a7dd2dd921b99645d12206a"
+      "sha256": "d8d904556714bc6ecb1257bd10d94e1e87c9b7bfe9240a2dde7edd3baea23f40"
     },
     {
       "path": "desk-light-zh-TW-cant-tell.png",
@@ -102,7 +110,7 @@
     },
     {
       "path": "phone-dark-zh-TW-mixed.png",
-      "sha256": "abc87cbd5962810f6ccdab791f24592f7e09c9c7d4fac3b31eb6ac3408f74512"
+      "sha256": "33e183a81979f13bef3284122a3dbd9807b02404eb265279a7efad877a4ef910"
     },
     {
       "path": "phone-dark-zh-TW-cant-tell.png",
@@ -112,11 +120,11 @@
   "notes": [
     {
       "signedIn": "morgan",
-      "url": "https://hub.example.test:33615/ui/hub"
+      "url": "https://hub.example.test:39871/ui/hub"
     },
     {
       "signedIn": "riley",
-      "url": "https://hub.example.test:33615/ui/hub"
+      "url": "https://hub.example.test:39871/ui/hub"
     },
     {
       "signedIn": "riley",
@@ -145,7 +153,7 @@
       "seed": {
         "team": {
           "status": 201,
-          "teamId": "d24d03c1-eede-468f-bdb6-6c1f64efef37"
+          "teamId": "39a54399-75ba-479a-9398-106229d02ecd"
         },
         "policy": {
           "preview": 200,
@@ -165,9 +173,9 @@
       "tag": "desk-light-zh-TW",
       "name": "mixed",
       "rows": [
-        "和 Agent 聊天 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
-        "分享 Agent 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
-        "連接 Fleet 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止",
+        "和 Agent 聊天 可以 角色：成員（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "分享 Agent 可以 角色：成員（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "連接 Fleet 可以 角色：成員（AD 群組 Design-Team），到 2027/3/31 為止",
         "開房間 可以 名單：他自己的項目",
         "用自己的 AI App 不可以 全部關閉",
         "個人 Agent 不可以 全部關閉"
@@ -189,9 +197,9 @@
       "tag": "phone-dark-zh-TW",
       "name": "mixed",
       "rows": [
-        "和 Agent 聊天 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
-        "分享 Agent 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
-        "連接 Fleet 可以 角色：Member（AD 群組 Design-Team），到 2027/3/31 為止",
+        "和 Agent 聊天 可以 角色：成員（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "分享 Agent 可以 角色：成員（AD 群組 Design-Team），到 2027/3/31 為止 允許清單：團隊 Design",
+        "連接 Fleet 可以 角色：成員（AD 群組 Design-Team），到 2027/3/31 為止",
         "開房間 可以 名單：他自己的項目",
         "用自己的 AI App 不可以 全部關閉",
         "個人 Agent 不可以 全部關閉"
