@@ -460,6 +460,30 @@ describe("M-3770 P2: one fleet per install and per home, proven", () => {
     }
   });
 
+  // S-252: `agend update` with no fleet on this home asks itself. P2 and P3 judge "no fleet" (never the updater's own pid
+  // or parent) and say so; every other fleet and service is still judged.
+  it("S-252: no fleet on this home — P2 and P3 pass as 'no fleet', other fleets on this home still stop it", async () => {
+    for (const fleetLockPid of [null, 999]) {
+      const p = await runUpdatePreflight({ localOnly: true, noFleet: true }, rig({ fleetLockPid, cgroup: "0::/user.slice/user-1000.slice/session-3.scope\n", ppid: 777 }).d);
+      expect([byId(p, "P2"), byId(p, "P3"), p.class]).toEqual([{ id: "P2", ok: true, detail: { fleet: "none" } }, { id: "P3", ok: true, detail: { fleet: "none" } }, "self"]);
+    }
+    const shared = await runUpdatePreflight({ localOnly: true, noFleet: true }, rig({ fleetLockPid: null, texts: OTHER_PKG,
+      procs: [{ pid: 77, argv: fleetArgv(OTHER), env: { HOME: "/home/u" } }] }).d);
+    expect(byId(shared, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: OTHER, home: "/home/u/.agend" } });
+  });
+
+  // S-252 rig: `bash -c "cd ~ && agend fleet start &"` names a fleet in its words but isn't one (the fleet is its own
+  // process); the launcher's `agend.cjs` is an entry (the fleet runs as it).
+  it("S-252: a shell's -c command line is not a fleet; a fleet run as launcher/agend.cjs is read by its package", async () => {
+    const wrapper = await runUpdatePreflight({ localOnly: true }, rig({ procs: [
+      { pid: 2084, argv: ["-bash", "-c", "cd ~ && nohup agend fleet start > /tmp/out 2>&1 &"], env: { HOME: "/home/u" } },
+      { pid: 2083, argv: ["/bin/sh", "-c", `${AGEND} fleet start`], env: { HOME: "/home/u" } }] }).d);
+    expect(byId(wrapper, "P2")).toEqual({ id: "P2", ok: true });
+    const viaLauncher = await runUpdatePreflight({ localOnly: true }, rig({ texts: OTHER_PKG,
+      procs: [{ pid: 2085, argv: ["/usr/bin/node", `${OTHER}/launcher/agend.cjs`, "fleet", "start"], env: { HOME: "/home/u" } }] }).d);
+    expect(byId(viaLauncher, "P2")).toEqual({ id: "P2", ok: false, code: "shared-home", detail: { path: OTHER, home: "/home/u/.agend" } });
+  });
+
   it("another live fleet on this home, or this package with another home, is shared-home (stop)", async () => {
     const onMyHome = await runUpdatePreflight({ localOnly: true }, rig({ texts: OTHER_PKG,
       procs: [{ pid: 77, argv: fleetArgv(OTHER), env: { HOME: "/home/u" } }] }).d);            // no AGEND_HOME: ~/.agend, mine

@@ -1862,9 +1862,25 @@ program
       const service = await transactionServiceOf();
       const switchedOn = process.env.AGEND_UPDATE_TX === "1";
       const runQuiet = (command: string, args: string[]) => { const r = spawnSync(command, args, { encoding: "utf-8", timeout: 60_000, stdio: ["ignore", "pipe", "ignore"] }); return { status: r.status, stdout: r.stdout ?? "" }; };
+      // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
+      // process's with no fleet on this home. Asked only with the switch on and a known target.
+      let readiness: import("./update-selection-preflight.js").SelectionPreflight | null = null;
+      if (switchedOn && targetVersion) {
+        const [sel, rd, { readFleetLockRecord }, { loadFleetConfig }] = await Promise.all([import("./update-selection-preflight.js"), import("./update-readiness.js"), import("./fleet-lock.js"), import("./config.js")]);
+        let port = 19280;
+        try { port = loadFleetConfig(FLEET_CONFIG_PATH).health_port ?? 19280; } catch { /* the default port */ }
+        let token = "";
+        try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* no answer without it */ }
+        readiness = await sel.selectionPreflight(targetVersion, {
+          readLock: () => readFleetLockRecord(DATA_DIR),
+          alive: pid => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; } },
+          askFleet: target => sel.askFleetPreflight(port, token, target),
+          runLocal: opts => rd.runUpdatePreflight(opts, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
+        });
+      }
       const choice = phase.selectUpdatePhase({
         switchedOn,
-        preflightClass: switchedOn && targetVersion ? (await (await import("./update-readiness.js")).runUpdatePreflight({ target: targetVersion }, { ...(await import("./update-readiness.js")).defaultReadinessDeps(), home: DATA_DIR })).class : "stop",
+        preflightClass: readiness ? (await import("./update-selection-preflight.js")).selectionClass(readiness) : "stop",
         runningTx: phase.updateTxOf((() => { try { return JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-8")); } catch { return null; } })()),
         targetTx: switchedOn && targetVersion ? phase.targetUpdateTx(runQuiet, "npm", "@songsid/agend", targetVersion) : 0,
         service: service.kind,
@@ -1874,6 +1890,10 @@ program
         journal: journal.state,
         ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}),
       });
+      // With the switch on, say why today's updater runs (a readiness check that had no answer says that too).
+      if (switchedOn && "phase" in choice && choice.phase === 1) {
+        console.log(`  ℹ Today's updater runs: ${readiness?.source === "none" ? readiness.reason : choice.why}.`);
+      }
       if ("refuse" in choice) {
         console.error(`\n  ✗ Not updated: ${choice.why}\n`);
         setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${choice.why}` });

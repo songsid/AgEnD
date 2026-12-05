@@ -1,0 +1,75 @@
+/**
+ * S-252 (M-3770 2.5): the readiness check `agend update`'s Phase 1/2 selection reads.
+ *
+ * P2 ("this home's fleet is this process") and P3 ("a service manager started this process") judge the process that
+ * runs them. Run inside `agend update` they judged the updater itself — P2 was always unknown-owner (a stop), so Phase
+ * 2 could never be selected from a terminal, a card or the web (found by the scratch rig). So:
+ * - a fleet runs on this home (fleet.lock's holder is alive, role fleet): the FLEET answers, from its own process, over
+ *   its local HTTP port with the host's header token (GET /update/preflight?target=<exact version>);
+ * - no fleet runs (no record, or its holder is gone): this process asks itself, P2 and P3 judging "no fleet";
+ * - anything else (an update or recovery holds fleet.lock, the fleet doesn't answer): no readiness result — selection
+ *   keeps today's updater, and says why.
+ */
+import type { UpdatePreflight } from "./update-readiness.js";
+
+/** An exact version (never a dist-tag): what the route accepts and what `agend update` asks for. */
+export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export interface SelectionPreflightDeps {
+  /** fleet.lock's record (null: none or unreadable). */
+  readLock(): { pid: number; role?: string } | null;
+  alive(pid: number): boolean;
+  /** The running fleet's answer, or null when it gave none. */
+  askFleet(target: string): Promise<UpdatePreflight | null>;
+  /** This process's own run, with no fleet on this home. */
+  runLocal(opts: { target: string; noFleet: true }): Promise<UpdatePreflight>;
+}
+
+export type SelectionPreflight =
+  | { source: "fleet" | "no-fleet"; preflight: UpdatePreflight }
+  | { source: "none"; reason: string };
+
+export async function selectionPreflight(target: string, d: SelectionPreflightDeps): Promise<SelectionPreflight> {
+  const rec = d.readLock();
+  if (!rec || !d.alive(rec.pid)) return { source: "no-fleet", preflight: await d.runLocal({ target, noFleet: true }) };
+  if ((rec.role ?? "fleet") !== "fleet") return { source: "none", reason: `fleet.lock is held by ${rec.role} (pid ${rec.pid})` };
+  const answer = await d.askFleet(target);
+  return answer ? { source: "fleet", preflight: answer } : { source: "none", reason: `the running fleet (pid ${rec.pid}) didn't answer the readiness check` };
+}
+
+/** The class selection reads: a missing result is a stop (today's updater runs). */
+export function selectionClass(r: SelectionPreflight): UpdatePreflight["class"] {
+  return r.source === "none" ? "stop" : r.preflight.class;
+}
+
+/**
+ * Ask the fleet on `port`. The token goes in the header only (never the URL). Any failure — refused, a timeout, not 200,
+ * a body that isn't a preflight — is no answer. The bound covers the fleet's own run (its npm ping is bounded at 90 s).
+ */
+export async function askFleetPreflight(port: number, token: string, target: string,
+  fetchImpl: typeof fetch = fetch, timeoutMs = 120_000): Promise<UpdatePreflight | null> {
+  if (!EXACT_VERSION.test(target) || !token) return null;
+  try {
+    const resp = await fetchImpl(`http://127.0.0.1:${port}/update/preflight?target=${encodeURIComponent(target)}`, {
+      headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (resp.status !== 200) return null;
+    const body = await resp.json() as { preflight?: Partial<UpdatePreflight> };
+    const p = body?.preflight;
+    return p && typeof p.class === "string" && Array.isArray(p.checks) ? p as UpdatePreflight : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fleet side's rules for GET /update/preflight: the host's header token only (the credential a local `agend
+ * update` has — never a browser session, never the public link's gateway), and an exact target version.
+ */
+export function updatePreflightRequest(via: "session" | "header-token" | null, throughGateway: boolean, url: URL):
+  { ok: true; target: string } | { ok: false; status: 400 | 403; error: string } {
+  if (via !== "header-token" || throughGateway) return { ok: false, status: 403, error: "the host's token is required" };
+  const target = url.searchParams.get("target") ?? "";
+  if (!EXACT_VERSION.test(target)) return { ok: false, status: 400, error: "target must be an exact version" };
+  return { ok: true, target };
+}

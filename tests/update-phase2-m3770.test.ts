@@ -72,7 +72,9 @@ describe("M-3770 2.5 wiring part 5: agend update selects its path first", () => 
     expect(installer).toBeGreaterThan(at);
     const block = cli.slice(at, installer);
     expect(block).toMatch(/const switchedOn = process\.env\.AGEND_UPDATE_TX === "1";/);
-    expect(block).toMatch(/preflightClass: switchedOn && targetVersion \? /);
+    // S-252: the readiness check (the fleet's own, or no-fleet) is asked only with the switch on and a target.
+    expect(block).toMatch(/if \(switchedOn && targetVersion\) \{[\s\S]*?readiness = await sel\.selectionPreflight\(targetVersion,/);
+    expect(block).toMatch(/preflightClass: readiness \? /);
     expect(block).toMatch(/targetTx: switchedOn && targetVersion \? phase\.targetUpdateTx\(/);
     expect(block).toMatch(/if \("refuse" in choice\) \{[\s\S]*?process\.exitCode = 1;\s*return;\s*\}/);
     expect(block).toMatch(/if \(choice\.phase === 2 && targetVersion && npmPrefixFound && !needsSudo\) \{[\s\S]*runTransactionUpdate\([\s\S]*?return;\s*\}/);

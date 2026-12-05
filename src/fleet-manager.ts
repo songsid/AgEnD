@@ -446,6 +446,7 @@ import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
+import { updatePreflightRequest } from "./update-selection-preflight.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -36371,6 +36372,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // Public: the health probe, /agent (instance-token auth of its own), the
       // sign-in surface, and /view's reads unless web.view_access says otherwise (#2855: never a guest's, which go
       // through the guest gate and its limits on either listener).
+      // S-252: which credential the gate admitted (null: a public route), for a route that takes the host's token only.
+      let gateVia: "session" | "header-token" | null = null;
       if (bypassesWebGate(req, requestPath, this.fleetConfig, p => !gatewayRequestContext(req) && (isViewPath(p) || isUsagePath(p)) && !this.presentsGuestSession(req))) {
         // fall through to the handlers below
       } else {
@@ -36379,6 +36382,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         // /ui/* will also re-check in web-api.ts, which is harmless.
         const parsedUrl = new URL(req.url ?? "/", `http://localhost:${port}`);
         const decision = decideWebGate(req, parsedUrl, this.webToken, this.webSessions);
+        if (decision.kind === "allow") gateVia = decision.via;
         if (decision.kind === "reject") {
           // A browser navigating to a panel with no cookie gets the sign-in page,
           // not a JSON error: a SameSite=Strict cookie is not sent on a link
@@ -36441,6 +36445,21 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           // No cookie header is set before this gate; auth routes own their headers separately.
           if (upgrade) res.setHeader("Set-Cookie", upgrade);
         }
+      }
+
+      // S-252: `agend update`'s readiness check, run by this fleet in this process (P2 and P3 judge the fleet, not the
+      // updater). The host's header token only; never through the public link.
+      if (req.method === "GET" && requestPath === "/update/preflight") {
+        const asked = updatePreflightRequest(gateVia, !!gatewayRequestContext(req), new URL(req.url ?? "/", `http://localhost:${port}`));
+        if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
+        this.probeUpdatePreflight({ target: asked.target }).then(preflight => {
+          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ preflight }));
+        }, err => {
+          this.logger.warn({ err }, "Update pre-flight could not run for agend update");
+          if (!res.headersSent) { res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "preflight_unavailable" })); }
+        });
+        return;
       }
 
       if (req.method === "GET" && req.url === "/health") {

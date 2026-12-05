@@ -11,7 +11,7 @@
  *         launch's own re-proof) an update in progress.
  * Every probe is bounded and read-only; a check that can't be evaluated is absent, never passing.
  */
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { PreflightCheck } from "./update-readiness.js";
 import { serviceDefinitionAgendHome, systemdWords } from "./service-installer.js";
 
@@ -53,6 +53,16 @@ async function canonicalHome(d: HostDeps, home: string): Promise<string | null> 
   try { return await d.realpath(home); } catch { return null; }
 }
 const FLEET_START = /\b(?:agend|(?:cli|daemon-entry)\.(?:js|ts))\b.*\bfleet\s+start\b/;
+/** An AgEnD entry an argv word names: a bin link, `dist/cli.js`, or the launcher's `agend.cjs` (S-252 rig: the fleet runs as it). */
+const FLEET_ENTRY = /(?:^|\/)(?:cli\.js|agend|agend\.cjs)$/;
+/**
+ * S-252 rig: a shell running a command line (`bash -c "cd ~ && agend fleet start &"`) is not a fleet, though its words
+ * name one; the fleet it started is its own process. Only `<shell> -c …` is skipped: a launcher run by a shell
+ * (`sh …/launcher/agend fleet start`) is still counted.
+ */
+function shellCommandLine(argv: string[]): boolean {
+  return argv.length >= 2 && /^-?(?:sh|bash|zsh|dash|ksh|fish)$/.test(basename(argv[0]!)) && argv[1] === "-c";
+}
 
 /** The AgEnD package directory a path leads to (a bin link, `dist/cli.js`, a launcher), by its package.json; or null. */
 async function packageOf(d: HostDeps, path: string): Promise<{ dir: string; version: string | null } | null> {
@@ -95,11 +105,11 @@ async function liveFleets(d: HostDeps): Promise<{ complete: boolean; fleets: Arr
         if (uid === "gone" || (typeof uid === "number" && uid !== d.uid)) continue;
         return { complete: false, fleets };
       }
-      if (!FLEET_START.test(argv.join(" "))) continue;
+      if (!FLEET_START.test(argv.join(" ")) || shellCommandLine(argv)) continue;
       const owner = await d.procUid(pid);
       if (owner === "gone" || (typeof owner === "number" && owner !== d.uid)) continue;   // gone, or another user's state
       if (owner === null) return { complete: false, fleets };                // a fleet whose owner can't be told (Prism #4489 R2)
-      const entry = argv.find(a => /(?:^|\/)(?:cli\.js|agend)$/.test(a) && a.startsWith("/")) ?? null;
+      const entry = argv.find(a => FLEET_ENTRY.test(a) && a.startsWith("/")) ?? null;
       const pkg = entry ? await packageOf(d, entry) : null;
       const env = await d.procEnv(pid);
       const home = env ? (env.AGEND_HOME || (env.HOME ? join(env.HOME, ".agend") : null)) : null;
@@ -112,8 +122,8 @@ async function liveFleets(d: HostDeps): Promise<{ complete: boolean; fleets: Arr
     if (ps.status !== 0) return { complete: false, fleets };
     for (const line of ps.stdout.split("\n")) {
       const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-      if (!m || Number(m[1]) === d.pid || Number(m[2]) !== d.uid || !FLEET_START.test(m[3]!)) continue;
-      const entry = m[3]!.split(/\s+/).find(a => /(?:^|\/)(?:cli\.js|agend)$/.test(a) && a.startsWith("/")) ?? null;
+      if (!m || Number(m[1]) === d.pid || Number(m[2]) !== d.uid || !FLEET_START.test(m[3]!) || shellCommandLine(m[3]!.split(/\s+/))) continue;
+      const entry = m[3]!.split(/\s+/).find(a => FLEET_ENTRY.test(a) && a.startsWith("/")) ?? null;
       fleets.push({ pid: Number(m[1]), package: entry ? (await packageOf(d, entry))?.dir ?? null : null, home: null });   // macOS: no other process's environment
     }
     return { complete: true, fleets };
@@ -180,15 +190,17 @@ async function globalRoots(d: HostDeps): Promise<string[]> {
 
 /**
  * P2. `home`: this fleet's AgEnD home; `ownPackage`: the realpath of the package this fleet runs (null: not proven by P1,
- * and then nothing here can be proven either).
+ * and then nothing here can be proven either). `noFleet` (S-252): no fleet runs on this home (`agend update` proved
+ * fleet.lock's holder gone or absent) — nothing has to be this process, but every other fleet and service is judged
+ * the same; a pass says so (`detail.fleet: "none"`).
  */
-export async function checkSharing(d: HostDeps, home: string, ownPackage: string | null): Promise<PreflightCheck> {
+export async function checkSharing(d: HostDeps, home: string, ownPackage: string | null, noFleet = false): Promise<PreflightCheck> {
   // This home's live fleet is this process: its fleet.lock names this pid.
   const lockText = await d.readText(join(home, "fleet.lock"));
   let lockPid: number | null = null;
   try { const r = lockText ? JSON.parse(lockText) as { pid?: unknown } : null; lockPid = typeof r?.pid === "number" ? r.pid : null; } catch { lockPid = null; }
   const ownHome = await canonicalHome(d, home);
-  if (lockPid !== d.pid || ownPackage === null || ownHome === null) return { id: "P2", ok: false, code: "unknown-owner", detail: { path: join(home, "fleet.lock") } };
+  if ((!noFleet && lockPid !== d.pid) || ownPackage === null || ownHome === null) return { id: "P2", ok: false, code: "unknown-owner", detail: { path: join(home, "fleet.lock") } };
   const others: Other[] = [];
   const scan = await liveFleets(d);
   if (!scan.complete) return { id: "P2", ok: false, code: "unknown-owner", detail: { path: d.platform === "darwin" ? "ps" : "/proc" } };
@@ -224,7 +236,7 @@ export async function checkSharing(d: HostDeps, home: string, ownPackage: string
     return { id: "P2", ok: false, code: "other-install", detail: {
       path: first.package, ...(first.home ? { home: first.home } : {}), ...(first.version ? { version: first.version } : {}), count: others.length } };
   }
-  return { id: "P2", ok: true };
+  return noFleet ? { id: "P2", ok: true, detail: { fleet: "none" } } : { id: "P2", ok: true };
 }
 
 const fmtBytes = (n: number): string => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ceil(n / 1e6)} MB`);

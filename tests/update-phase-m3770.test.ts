@@ -9,7 +9,6 @@ const all: PhaseInputs = { switchedOn: true, preflightClass: "self", runningTx: 
 describe("M-3770 2.5 wiring part 1: which update path", () => {
   it("Phase 2 only when every condition holds; each failing condition alone keeps Phase 1, and says why", () => {
     expect(selectUpdatePhase(all)).toEqual({ phase: 2, why: "both versions speak the update transaction" });
-    expect(selectUpdatePhase({ ...all, service: null })).toMatchObject({ phase: 2 });                              // a detached fleet
     const cases: [Partial<PhaseInputs>, RegExp][] = [
       [{ switchedOn: false }, /isn't switched on yet/],
       [{ preflightClass: "admin-only" }, /says admin-only, not self/],
@@ -17,12 +16,21 @@ describe("M-3770 2.5 wiring part 1: which update path", () => {
       [{ runningTx: 0 }, /running AgEnD doesn't speak/],
       [{ targetTx: 0 }, /target AgEnD doesn't speak/],
       [{ service: "launchd" }, /S-260/],
+      [{ service: null }, /hand-started fleet keeps today's updater/],                                   // S-252: detached
       [{ requestContext: "on" }, /request-based contact approvals are on/],
       [{ requestContext: "unknown" }, /can't be read/],
     ];
     for (const [over, why] of cases) {
       const r = selectUpdatePhase({ ...all, ...over });
       expect(r, JSON.stringify(over)).toMatchObject({ phase: 1, why: expect.stringMatching(why) });
+    }
+  });
+
+  // S-252 rig (leader 12-05): a detached updater that dies mid-attempt has no way back (fleet start refuses, --recover
+  // refuses a detached attempt). Nothing else on the input may let a hand-started fleet into the transaction.
+  it("S-252 guard: a hand-started (detached) fleet never enters the transaction, whatever else holds", () => {
+    for (const over of [{}, { systemUnit: true, root: true }, { systemUnit: false, root: false }] as Partial<PhaseInputs>[]) {
+      expect(selectUpdatePhase({ ...all, ...over, service: null })).toEqual({ phase: 1, why: "a hand-started fleet keeps today's updater (no service to recover it through)" });
     }
   });
 

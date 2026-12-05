@@ -375,7 +375,12 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * Run the checks. `target`: the offered version, for P10 (absent: P10 is not reported). `localOnly`: the checks a launch
  * re-proves (P1, P3, P4, P5, P9): no network, since `agend update` pings and checks the target itself.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+/**
+ * `noFleet` (S-252): `agend update` with no fleet running on this home asks this itself — P2 and P3 then judge "no
+ * fleet" (nothing has to be this process, no fleet to bring back), never the updater's own pid and parent. With a
+ * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
+ */
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -383,10 +388,10 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   seen(await checkPlatform(d));
   const { check: p1, install, runningRoot } = await checkInstall(d);
   seen(p1);
-  seen(await checkService(d));
+  seen(opts.noFleet && d.platform !== "win32" ? { id: "P3", ok: true, detail: { fleet: "none" } } : await checkService(d));
   let ownPackage: string | null = null;
   if (install) { try { ownPackage = await d.realpath(install.packageDir); } catch { ownPackage = null; } }
-  seen(await checkSharing(d, d.home, ownPackage));
+  seen(await checkSharing(d, d.home, ownPackage, !!opts.noFleet));
   if (install) seen(await checkWrite(d, install));
   seen(await checkCopy(d, install, runningRoot));
   seen(await checkSpace(d, d.home, install));
