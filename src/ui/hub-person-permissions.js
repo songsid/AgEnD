@@ -9,37 +9,37 @@ import { register, t } from "/assets/app-i18n.js";
 
 register("hubPersonPerms", {
   en: {
-    title: "What this person can do", lead: "Read only. Each ability lists where it comes from; any one source is enough.",
+    title: "What this person can do", lead: "Read only. Each ability shows why it is or isn’t allowed.",
     loading: "Reading…", failed: "Couldn’t read this person’s permissions. Try again.", denied: "Only a Hub administrator can see this.",
     chat: "Chat with agents", share: "Share agents", connect: "Connect a Fleet", rooms: "Create rooms", apps: "Use their own AI app", personal: "Personal agents",
-    allow: "Allowed", deny: "Not allowed", unknown: "Can’t tell", legacy: "Allowed",
+    allow: "Allowed", deny: "Not allowed", unknown: "Can’t tell", legacy: "Allowed", code: "With a code or approval",
     unknownWhy: "No recent directory answer for this person, so this can’t be shown yet. It appears after they next sign in.",
-    role: "Role: {0}", roleGroup: "Role: {0} (AD group {1})", until: "until {0}",
+    role: "Role: {0}", roleGroup: "Role: {0} (AD group {1})", until: ", until {0}",
     listGroup: "Allowed list: AD group {0}", listTeam: "Allowed list: team {0}", listPerson: "Allowed list: their own entry",
-    excluded: "Excluded on the allowed list", paused: "Nobody: the allowed list is paused",
+    excluded: "Excluded on the allowed list", paused: "The allowed list is paused, so it gives this to no one",
     pausedConnect: "Only with a join code, an invitation or a Hub administrator’s approval: the allowed list is paused",
     legacyChat: "No limits yet: everyone who can sign in (the agent’s owner must still allow them)", legacyShare: "No limits yet: everyone who can sign in, from their own Fleet",
-    legacyConnect: "A join code, an invitation or a Hub administrator’s approval",
+    legacyConnect: "No limits yet; connecting still needs a join code, an invitation or a Hub administrator’s approval",
     ineligible: "The directory says this person can no longer use the Hub",
     administrator: "The first administrator", namedPerson: "Named list: their own entry", namedTeam: "Named list: team {0}", namedGroup: "Named list: AD group {0}",
     roomsEveryone: "Everyone who can chat with agents may create rooms", appsEveryone: "Everyone who can sign in", off: "Off for everyone",
     none: "Nothing grants it", aTeam: "a team",
   },
   "zh-TW": {
-    title: "這個人可以做什麼", lead: "只能查看。每一種能力列出它從哪裡來，任何一個來源允許就算允許。",
+    title: "這個人可以做什麼", lead: "只能查看。每一種能力都列出可以或不可以的原因。",
     loading: "讀取中…", failed: "無法讀取這個人的權限，請再試一次。", denied: "只有 Hub 管理員可以查看。",
     chat: "和 Agent 聊天", share: "分享 Agent", connect: "連接 Fleet", rooms: "開房間", apps: "用自己的 AI App", personal: "個人 Agent",
-    allow: "可以", deny: "不可以", unknown: "無法判斷", legacy: "可以",
+    allow: "可以", deny: "不可以", unknown: "無法判斷", legacy: "可以", code: "需加入碼或核准",
     unknownWhy: "這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。",
-    role: "角色：{0}", roleGroup: "角色：{0}（AD 群組 {1}）", until: "到 {0}",
+    role: "角色：{0}", roleGroup: "角色：{0}（AD 群組 {1}）", until: "，到 {0} 為止",
     listGroup: "允許清單：AD 群組 {0}", listTeam: "允許清單：團隊 {0}", listPerson: "允許清單：他自己的項目",
-    excluded: "在允許清單上被排除", paused: "沒有人：允許清單已暫停",
+    excluded: "在允許清單上被排除", paused: "允許清單已暫停，清單目前不給任何人這項權限",
     pausedConnect: "只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停",
     legacyChat: "目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
-    legacyConnect: "加入碼、邀請或 Hub 管理員核准",
+    legacyConnect: "目前沒有限制；連接仍需要加入碼、邀請或 Hub 管理員核准",
     ineligible: "組織目錄表示這個人已不能使用 Hub",
     administrator: "第一位管理員", namedPerson: "名單：他自己的項目", namedTeam: "名單：團隊 {0}", namedGroup: "名單：AD 群組 {0}",
-    roomsEveryone: "所有可以和 Agent 聊天的人都可以開房間", appsEveryone: "所有可以登入的人", off: "對所有人關閉",
+    roomsEveryone: "所有可以和 Agent 聊天的人都可以開房間", appsEveryone: "所有可以登入的人", off: "全部關閉",
     none: "沒有任何來源允許", aTeam: "一個團隊",
   },
 });
@@ -53,7 +53,7 @@ const day = (ms) => { try { return new Date(ms).toLocaleDateString(); } catch { 
 /** One self-service source (chat / share / connect) → { text, to }. */
 function selfSource(key, s) {
   switch (s.kind) {
-    case "role": return { text: `${s.via === "group" ? tp("roleGroup", s.roleName, dnName(s.group?.dn) || s.group?.objectId) : tp("role", s.roleName)}${s.expiresAt ? ` (${tp("until", day(s.expiresAt))})` : ""}`, to: PERSON_SOURCE_VIEWS.roles };
+    case "role": return { text: `${s.via === "group" ? tp("roleGroup", s.roleName, dnName(s.group?.dn) || s.group?.objectId) : tp("role", s.roleName)}${s.expiresAt ? tp("until", day(s.expiresAt)) : ""}`, to: PERSON_SOURCE_VIEWS.roles };
     case "list-group": return { text: tp("listGroup", dnName(s.dn) || s.objectId), to: PERSON_SOURCE_VIEWS.list };
     case "list-team": return { text: tp("listTeam", s.name || tp("aTeam")), to: PERSON_SOURCE_VIEWS.list };
     case "list-person": return { text: tp("listPerson"), to: PERSON_SOURCE_VIEWS.list };
@@ -77,7 +77,9 @@ export function personRows(view, teams = new Map()) {
   for (const key of ["chat", "share", "connect"]) {
     const a = view[key]; if (!a) continue;
     const sources = (a.sources ?? []).map((s) => selfSource(key, s)).filter(Boolean);
-    rows.push({ key, outcome: a.outcome, sources });
+    // Leader: connecting while the list is never on or paused still works with a join code or an approval — a third tag.
+    const byCode = key === "connect" && (a.sources ?? []).some((s) => s.kind === "legacy" || s.kind === "paused");
+    rows.push({ key, outcome: byCode ? "code" : a.outcome, sources });
   }
   if (view.rooms) {
     const chat = view.chat?.outcome, r = view.rooms, sources = (r.sources ?? []).map((s) => named(s, teams)).filter(Boolean);

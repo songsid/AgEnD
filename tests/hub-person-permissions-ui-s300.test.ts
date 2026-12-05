@@ -12,7 +12,7 @@ afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.
 const DANA = { person: { realm: "corp", objectId: "0d7a7c1e-1111-4111-8111-111111111111" }, login: "dana", displayName: "Dana Example" };
 const G = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001", T = "11111111-1111-4111-8111-111111111111";
 const VIEW = { ok: true, facts: "complete",
-  chat: { outcome: "allow", maxFleets: 0, sources: [{ kind: "role", roleId: "builtin:member", roleName: "Member", via: "person", expiresAt: null }, { kind: "list-group", objectId: G, dn: "CN=All Staff,OU=Groups,DC=corp" }] },
+  chat: { outcome: "allow", maxFleets: 0, sources: [{ kind: "role", roleId: "builtin:member", roleName: "Member", via: "group", group: { objectId: G, dn: "CN=All Staff,OU=Groups,DC=corp" }, expiresAt: Date.UTC(2027, 0, 15, 12) }, { kind: "list-group", objectId: G, dn: "CN=All Staff,OU=Groups,DC=corp" }] },
   share: { outcome: "deny", maxFleets: 0, sources: [{ kind: "excluded" }] },
   connect: { outcome: "allow", maxFleets: 1, sources: [{ kind: "list-team", teamId: T, name: "Design" }] },
   rooms: { sources: [{ kind: "team", teamId: T }], everyone: false, roles: null },
@@ -36,10 +36,12 @@ it("on pick: each ability, its outcome and every source as a link — without ru
   expect(c.checkPersonWithDirectory).not.toHaveBeenCalled();
   const section = p.root.querySelector("[data-person-perms]");
   expect(section.querySelector("h4").textContent).toBe("What this person can do");
+  expect(section.querySelector("p.note").textContent).toBe("Read only. Each ability shows why it is or isn’t allowed.");
   expect([...section.querySelectorAll("tr")].map((tr: any) => [tr.getAttribute("data-ability"), tr.getAttribute("data-outcome"), tr.querySelector("th").textContent, tr.querySelector(".tag").textContent]))
     .toEqual([["chat", "allow", "Chat with agents", "Allowed"], ["share", "deny", "Share agents", "Not allowed"], ["connect", "allow", "Connect a Fleet", "Allowed"],
       ["rooms", "allow", "Create rooms", "Allowed"], ["apps", "unknown", "Use their own AI app", "Can’t tell"], ["personal", "deny", "Personal agents", "Not allowed"]]);
-  expect(cells(p, "chat")).toEqual([["Role: Member", "/ui/hub/admin?view=permissions"], ["Allowed list: AD group All Staff", "/ui/hub/admin?view=allowed-list"]]);
+  const until = new Date(Date.UTC(2027, 0, 15, 12)).toLocaleDateString();
+  expect(cells(p, "chat")).toEqual([[`Role: Member (AD group All Staff), until ${until}`, "/ui/hub/admin?view=permissions"], ["Allowed list: AD group All Staff", "/ui/hub/admin?view=allowed-list"]]);
   expect(cells(p, "share")).toEqual([["Excluded on the allowed list", "/ui/hub/admin?view=allowed-list"]]);
   expect(cells(p, "rooms")).toEqual([["Named list: team Design", "/ui/hub/admin?view=features"]]);
   expect(cells(p, "personal")).toEqual([["Off for everyone", "/ui/hub/admin?view=features"]]);
@@ -50,7 +52,10 @@ it("on pick: each ability, its outcome and every source as a link — without ru
 it("zh-TW: the words, and Can't tell's reason", async () => {
   const { p } = await mount({ language: "zh-TW" });
   expect(p.root.querySelector("[data-person-perms] h4").textContent).toBe("這個人可以做什麼");
-  expect(cells(p, "chat").map((x) => x[0])).toEqual(["角色：Member", "允許清單：AD 群組 All Staff"]);
+  expect(p.root.querySelector("[data-person-perms] > p.note").textContent).toBe("只能查看。每一種能力都列出可以或不可以的原因。");
+  const until = new Date(Date.UTC(2027, 0, 15, 12)).toLocaleDateString();
+  expect(cells(p, "chat").map((x) => x[0])).toEqual([`角色：Member（AD 群組 All Staff），到 ${until} 為止`, "允許清單：AD 群組 All Staff"]);
+  expect(cells(p, "personal").map((x) => x[0])).toEqual(["全部關閉"]);
   expect(p.root.querySelector('tr[data-ability="apps"] [data-why]').textContent).toBe("這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。");
 });
 it("an older Hub (no person-permissions-v1): no section and no request", async () => {
@@ -63,9 +68,18 @@ it.each([[403, "Only a Hub administrator can see this."], [503, "Couldn’t read
 it("rows (pure): never-on, paused (connect by code or approval), rooms by everyone-who-can-chat and by role, AI apps off", () => {
   words.setLang("en", { store: false });
   const legacy = perms.personRows({ chat: { outcome: "legacy", sources: [{ kind: "legacy" }] }, share: { outcome: "legacy", sources: [{ kind: "legacy" }] }, connect: { outcome: "legacy", sources: [{ kind: "legacy" }] } });
-  expect(legacy.map((r: any) => r.sources[0].text)).toEqual(["No limits yet: everyone who can sign in (the agent’s owner must still allow them)", "No limits yet: everyone who can sign in, from their own Fleet", "A join code, an invitation or a Hub administrator’s approval"]);
+  expect(legacy.map((r: any) => r.sources[0].text)).toEqual(["No limits yet: everyone who can sign in (the agent’s owner must still allow them)", "No limits yet: everyone who can sign in, from their own Fleet", "No limits yet; connecting still needs a join code, an invitation or a Hub administrator’s approval"]);
+  // Leader: connect, never on or paused, gets a neutral third tag (chat and share keep their own outcome).
+  expect(legacy.map((r: any) => r.outcome)).toEqual(["legacy", "legacy", "code"]);
   const paused = perms.personRows({ chat: { outcome: "deny", sources: [{ kind: "paused" }] }, connect: { outcome: "deny", sources: [{ kind: "paused" }, { kind: "explicit-connect" }] } });
-  expect(paused.map((r: any) => r.sources.map((s: any) => s.text))).toEqual([["Nobody: the allowed list is paused"], ["Only with a join code, an invitation or a Hub administrator’s approval: the allowed list is paused"]]);
+  expect(paused.map((r: any) => r.sources.map((s: any) => s.text))).toEqual([["The allowed list is paused, so it gives this to no one"], ["Only with a join code, an invitation or a Hub administrator’s approval: the allowed list is paused"]]);
+  expect(paused.map((r: any) => r.outcome)).toEqual(["deny", "code"]);
+  words.setLang("zh-TW", { store: false });
+  expect(perms.personRows({ chat: { outcome: "deny", sources: [{ kind: "paused" }] }, connect: { outcome: "legacy", sources: [{ kind: "legacy" }] } }).map((r: any) => r.sources[0].text))
+    .toEqual(["允許清單已暫停，清單目前不給任何人這項權限", "目前沒有限制；連接仍需要加入碼、邀請或 Hub 管理員核准"]);
+  expect([words.t("hubPersonPerms.code"), words.t("hubPersonPerms.off")]).toEqual(["需加入碼或核准", "全部關閉"]);
+  words.setLang("en", { store: false });
+  expect(words.t("hubPersonPerms.code")).toBe("With a code or approval");
   const rooms = (chat: string, everyone: boolean, roles: any = null) => perms.personRows({ chat: { outcome: chat, sources: [] }, rooms: { sources: [], everyone, roles } }).find((r: any) => r.key === "rooms");
   expect(rooms("allow", true)).toMatchObject({ outcome: "allow", sources: [{ text: "Everyone who can chat with agents may create rooms" }] });
   expect(rooms("deny", true).outcome).toBe("deny"); expect(rooms("unknown", true).outcome).toBe("unknown");

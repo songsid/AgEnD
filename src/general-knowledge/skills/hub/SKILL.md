@@ -794,7 +794,8 @@ are separate UI work; do not claim those screens or a remote-update switch from 
   (「*name* 已不能使用 Hub，已將其登出。」). Administrators only; each check is in the audit log.
   Picking a person also shows **What this person can do** (這個人可以做什麼), read only: each ability (chat with agents,
   share agents, connect a Fleet, create rooms, use their own AI app, personal agents) is **Allowed**, **Not allowed** or
-  **Can't tell** (可以／不可以／無法判斷), with every source that grants it (a role, an allowed-list entry, a named list, the
+  **Can't tell** (可以／不可以／無法判斷); connecting a Fleet while the allowed list is never on or paused reads **With a code
+  or approval** (需加入碼或核准). Each ability lists every source that grants it (a role, an allowed-list entry, a named list, the
   first administrator) linked to where it is edited. Exclusions are shown, not edited here. It uses the Hub's last directory
   answer for the person and never asks the directory or signs anyone out; with no recent answer it says "No recent directory
   answer for this person, so this can't be shown yet. It appears after they next sign in." Hub administrators only.
