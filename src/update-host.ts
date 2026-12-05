@@ -16,7 +16,7 @@ import { spawn } from "./child-process.js";
 import { readFleetLockRecord } from "./fleet-lock.js";
 import { FLEET_STOP_TIMEOUT_MS } from "./fleet-stop-budget.js";
 import { fsOwnershipDeps, proveOwnership, readArtifactTuple, type OwnedService, type Ownership, type OwnershipDeps, type Proven, type TupleRead } from "./install-ownership.js";
-import { parsePlist, readLoadedUnit, systemdPeerBus, type PeerBus } from "./service-activation.js";
+import { parsePlist, readLoadedStart, systemdPeerBus, type PeerBus } from "./service-activation.js";
 import { takeExclusiveLease, type Lease } from "./state-lease.js";
 import type { KitSources } from "./update-recovery/kit.js";
 import type { RollbackDeps } from "./update-rollback.js";
@@ -86,8 +86,9 @@ const inside = (dir: string, path: string) => { const rel = relative(dir, path);
  */
 export function serviceExecStart(service: OwnedService, x: HostEnv): string[] | null {
   if (service.kind === "systemd") {
-    const loaded = readLoadedUnit((c, a) => { const r = x.run(c, a); return { status: r.status, signal: r.signal ?? null, stdout: r.stdout, stderr: r.stderr ?? "" }; }, x.uid() !== 0, service.unit, x.peerBus);
-    return loaded.ok ? [loaded.unit.tuple.program, ...loaded.unit.tuple.argv.slice(1)] : null;
+    // S-252: the start command only — the update's own recovery drop-in adds an EnvironmentFile= while it runs.
+    const loaded = readLoadedStart((c, a) => { const r = x.run(c, a); return { status: r.status, signal: r.signal ?? null, stdout: r.stdout, stderr: r.stderr ?? "" }; }, x.uid() !== 0, service.unit, x.peerBus);
+    return loaded.ok ? [loaded.program, ...loaded.argv.slice(1)] : null;
   }
   const xml = x.readFile(service.fragmentPath);
   const tuple = xml === null ? null : parsePlist(xml);

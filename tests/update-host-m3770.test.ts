@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Ownership } from "../src/install-ownership.js";
-import { drainHand, interpreterOf, kitSources, updaterManager, waitTakeover, type HostEnv } from "../src/update-host.js";
+import { drainHand, interpreterOf, kitSources, serviceExecStart, updaterManager, waitTakeover, type HostEnv } from "../src/update-host.js";
+import { readLoadedUnit } from "../src/service-activation.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -104,5 +105,56 @@ describe("M-3770 2.5 wiring part 5: the drain and the kit", () => {
 
   it("the kit: this install's Node and the runner bundled beside its CLI", () => {
     expect(kitSources(`${PKG}/dist/cli.js`, host().x)).toEqual({ nodePath: "/usr/local/bin/node", bundlePath: `${PKG}/dist/recover.cjs` });
+  });
+});
+
+// S-252 step 2 (systemd rig, release e27a5a00): during an update the unit carries the transaction's own recovery drop-in
+// (ExecStartPre=recover.cjs --pre-start, EnvironmentFile=-<attempt>/handoff.env). The tuple's ExecStart was read through
+// readLoadedUnit, whose environment proof refuses any EnvironmentFile= — so at "installing" the install read as partial
+// with no intent, and every systemd Phase 2 update went to manual recovery with the fleet stopped.
+describe("S-252: the tuple's ExecStart is the unit's start command, whatever environment the update's drop-in adds", () => {
+  const NODE_S = "/p/lib/node_modules/@songsid/agend/node_modules/@songsid/agend-node-linux-x64/bin/node";
+  const ARGV = [NODE_S, `${PKG}/dist/cli.js`, "fleet", "start"];
+  const DROPIN_ENV: [string, boolean] = ["/h/.update-journal/attempts/20261205T171920Z-761dc933/handoff.env", true];
+  function systemdHost(o: { envFiles?: Array<[string, boolean]>; execCount?: number; pass?: string[]; loadState?: string } = {}) {
+    const json = (type: string, data: unknown) => ({ status: 0, stdout: JSON.stringify({ type, data }) });
+    const exec = Array.from({ length: o.execCount ?? 1 }, () => [ARGV[0], ARGV, false, 0, 0, 0, 0, 0, 0, 0]);
+    const answers: Array<[RegExp, { status: number; stdout: string }]> = [
+      [/LoadUnit/, json("o", ["/org/freedesktop/systemd1/unit/com_2eagend_2efleet_2eservice"])],
+      [/Unit LoadState$/, json("s", o.loadState ?? "loaded")],
+      [/Service ExecStart$/, json("a(sasbttttuii)", exec)],
+      [/Service EnvironmentFiles$/, json("a(sb)", o.envFiles ?? [])],
+      [/Service PassEnvironment$/, json("as", o.pass ?? [])],
+      [/Service UnsetEnvironment$/, json("as", [])],
+      [/Service Environment$/, json("as", [])],
+      [/Manager Environment$/, json("as", ["PATH=/usr/bin:/bin"])],
+      [/Unit NeedDaemonReload$/, json("b", false)],
+    ];
+    const h = host();
+    h.x.uid = () => 1001;
+    h.x.run = (command, args) => answers.find(([re]) => re.test([command, ...args].join(" ")))?.[1] ?? { status: 1, stdout: "" };
+    return h.x;
+  }
+  const unit = { kind: "systemd" as const, unit: "com.agend.fleet.service", fragmentPath: "/u/com.agend.fleet.service" };
+
+  it("with the recovery drop-in's EnvironmentFile= the start command still reads (and the install's Node is proven)", () => {
+    const x = systemdHost({ envFiles: [DROPIN_ENV] });
+    expect(serviceExecStart(unit, x)).toEqual(ARGV);
+    expect(interpreterOf(owned(unit), x)).toBe(NODE_S);
+    expect(serviceExecStart(unit, systemdHost())).toEqual(ARGV);                                   // control: no drop-in
+  });
+
+  it("only the environment is out of scope: not exactly one ExecStart, an unknown unit, or no answer still read as nothing", () => {
+    expect(serviceExecStart(unit, systemdHost({ execCount: 2 }))).toBeNull();
+    expect(serviceExecStart(unit, systemdHost({ execCount: 0 }))).toBeNull();
+    expect(serviceExecStart(unit, systemdHost({ loadState: "not-found" }))).toBeNull();
+    const silent = host().x; silent.uid = () => 1001;
+    expect(serviceExecStart(unit, silent)).toBeNull();
+  });
+
+  it("activation's proof is unchanged: the loaded unit with an EnvironmentFile= is still refused there", () => {
+    const x = systemdHost({ envFiles: [DROPIN_ENV] });
+    const run = (c: string, a: string[]) => { const r = x.run(c, a); return { status: r.status, signal: null, stdout: r.stdout, stderr: "" }; };
+    expect(readLoadedUnit(run, true, unit.unit)).toEqual({ ok: false, reason: "it reads EnvironmentFile=, whose effect cannot be proven here" });
   });
 });
