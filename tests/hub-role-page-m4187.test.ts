@@ -55,6 +55,8 @@ it.each(["en","zh-TW"] as const)("Members is a table: Name, Type, Applies to, En
  expect(rows).toHaveLength(2);
  expect(rows[0]).toEqual(["Alex Chen",l.person,l.whole,l.noEnd]);
  expect(rows[1]!.slice(0,3)).toEqual(["Support Team",l.group,"Sales, North"]);expect(rows[1]![3]).toMatch(/2027/);
+ // The leader (R2 captures): the end to the minute, no seconds.
+ expect(rows[1]![3]).not.toMatch(/\d:\d\d:\d\d/);expect(rows[1]![3]).toMatch(/\d:\d\d/);
  expect(text(table)).not.toContain("OU=Groups");
  // Each cell carries its column's name for the phone layout.
  expect([...table.querySelector("tbody tr")!.children].map((c:any)=>c.getAttribute("data-label"))).toEqual(l.head);
@@ -85,9 +87,10 @@ it.each(["en","zh-TW"] as const)("one name for the Fleet limit: the phone list s
  const {p}=await mount(lang),l=L[lang];
  const manager=[...p.root.querySelectorAll(".hub-rm-narrow > li")].find((li:any)=>text(li.querySelector("strong"))===l.manager)!;
  expect(text(manager)).toContain(l.phone);
- // A head with both people and AD groups breaks only between its parts (it widened the column past a 1024 tablet).
- const parts=[...p.root.querySelector(".hub-rm-table thead th:not(.hub-rm-corner)")!.querySelectorAll(".hub-rm-part")].map(text);
- expect(parts).toEqual(lang==="en"?["1 person ·","1 AD group"]:parts.length===2?parts:["?"]);expect(text(p.root.querySelector(".hub-rm-table tfoot th"))).toBe(l.phone.replace(/ 2$/,""));
+ // A head with both people and AD groups puts each part on its own line with no separator (it widened the column past a
+ // 1024 tablet, then left a "·" at the line end).
+ const head=p.root.querySelector(".hub-rm-table thead th:not(.hub-rm-corner)")!,parts=[...head.querySelectorAll(".hub-rm-part")].map(text);
+ expect(parts).toEqual(lang==="en"?["1 person","1 AD group"]:["1 人","1 個 AD 群組"]);expect(text(head)).not.toContain("·");expect(text(p.root.querySelector(".hub-rm-table tfoot th"))).toBe(l.phone.replace(/ 2$/,""));
 });
 it("the members table stacks at the shared PHONE query; the mark keeps one width",()=>{
  const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");

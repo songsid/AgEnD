@@ -3,7 +3,7 @@ import {html,useEffect,useRef,useState} from "/assets/app-html.js";
 import {register,t} from "/assets/app-i18n.js";
 import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
-import {RoleWizard,AssignPanel,PermissionSections,Review} from "./hub-role-forms.js";
+import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,endText} from "./hub-role-forms.js";
 import {RoleAudit} from "./hub-role-audit.js";
 import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -31,9 +31,9 @@ export const shownGroups=()=>permissionGroups.map(g=>g.key==="runningHub"?{...g,
 /** One permission count everywhere: of the permissions the pages show (reserved ones are never shown, so never counted). */
 export const permissionTally=role=>{const shown=shownGroups().flatMap(g=>g.permissions);return {held:grantedPermissions(role).filter(p=>shown.includes(p)).length,total:shown.length};};
 const kindText=role=>hr(role.kind==="custom"?"custom":role.kind==="carried-over"?"carried":"builtin");
-/** Holders in a column head ("1 person · 1 AD group") break only between their parts, each part whole, so a role with both
- *  never widens its column past a 1024 tablet. */
-const holders=(view,role)=>assignmentCount(view,role).split(" · ").map((part,i,all)=>html`${i?" ":""}<span class="hub-rm-part">${part}${i<all.length-1?" ·":""}</span>`);
+/** Holders in a column head: each part on its own line, no separator ("1 person" / "1 AD group"), so a role with both never
+ *  widens its column past a 1024 tablet or leaves a "·" at a line end (the leader, R2 captures). */
+const holders=(view,role)=>assignmentCount(view,role).split(" · ").map(part=>html`<span class="hub-rm-part">${part}</span>`);
 function RoleMatrix({view,busy,canEdit,onOpen,onCreate}){
  const roles=adminLast(view.policy.roles),groups=shownGroups();
  return html`<section class="card hub-rm"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
@@ -61,8 +61,6 @@ function PersonRoles({view,subject,busy,onBack,onEdit,onRemove}){
    ${row?.assignments.map(a=>html`<li class="s-row hub-row" key=${a.id}><span class="hub-row-text"><strong>${roleName(view.policy.roles.find(r=>r.id===a.roleId),view)}</strong><small class="note">${scopeName(a.scope)} · ${a.expiresAt?dateTimeText(a.expiresAt):hr("noEnd")}</small></span>
     ${canAssign?html`<div class="s-actions"><button type="button" class="btn btn-sm" disabled=${busy||own} onClick=${()=>onEdit(a)}>${hr("edit")}</button><button type="button" class="btn btn-sm danger" disabled=${busy||own} onClick=${()=>onRemove(a)}>${hr("remove")}</button></div>`:null}</li>`)}</ul></section>`;
 }
-/** An AD group by its name (the first part of its path), not the whole path. */
-const groupName=dn=>{const m=/^cn=((?:\\.|[^,])+)/i.exec(dn||"");return m?m[1].replace(/\\(.)/g,"$1"):dn||"";};
 const memberName=(view,s)=>s.kind==="person"?personName(view,s.person):groupName(s.dn);
 const appliesTo=scope=>scope?.kind==="group"?groupName(scope.dn??scope.name):hr("wholeHub");
 /** M-4187 R2: a role's members as a table, one row per assignment (the first administrator's fixed row first). A name opens
@@ -76,7 +74,7 @@ function Members({view,role,busy,canAssign,onAssign,onEdit}){
    ${fixed?html`<tr class="is-fixed"><th scope="row" data-label=${head[0]}><span class="hub-mb-name">${personName(view,view.root)}${you({kind:"person",person:view.root})}</span><small class="note">${hr("firstAdminHelp")}</small></th>
     <td data-label=${head[1]}>${hm("typePerson")}</td><td data-label=${head[2]}>${hr("wholeHub")}</td><td data-label=${head[3]}>${hr("noEnd")}</td></tr>`:null}
    ${rows.map(a=>html`<tr key=${a.id}><th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}</th>
-    <td data-label=${head[1]}>${hm(a.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}>${appliesTo(a.scope)}</td><td data-label=${head[3]}>${a.expiresAt?dateTimeText(a.expiresAt):hr("noEnd")}</td></tr>`)}
+    <td data-label=${head[1]}>${hm(a.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}>${appliesTo(a.scope)}</td><td data-label=${head[3]}>${a.expiresAt?endText(a.expiresAt):hr("noEnd")}</td></tr>`)}
    ${!rows.length&&!fixed?html`<tr><td colspan="4" class="hub-mb-empty">${hr("nobodyAssigned")}</td></tr>`:null}</tbody></table></section>`;
 }
 function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDelete,onEditAssignment}){

@@ -15,6 +15,10 @@ register("hubRoleAssign", {
   en: { adminPeopleOnly: "The Administrator role can be given to people only, not to AD groups.", rolePeopleOnly: "This role manages the Hub, so it can be given to people only, not to AD groups." },
   "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。" },
 });
+/** An AD group by its name (the first part of its path), never the whole path (M-4187 R2). */
+export const groupName=dn=>{const m=/^cn=((?:\\.|[^,])+)/i.exec(dn||"");return m?m[1].replace(/\\(.)/g,"$1"):dn||"";};
+/** An assignment's end to the minute ("3/31/2027, 6:00 PM"; zh 「2027/3/31 18:00」), without seconds. */
+export const endText=at=>dateTimeText(at,{year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"});
 const copy=value=>structuredClone(value);
 const dateValue=at=>at?new Date(at-new Date(at).getTimezoneOffset()*60000).toISOString().slice(0,16):"";
 export function RoleSearch({client,kind,onPick,disabled,id,multiple=false,already,room=50}){
@@ -95,8 +99,8 @@ export function RoleWizard({view,role,checked,busy,onCheck,onApply,onBack,onCanc
 }
 export function AssignPanel({view,client,roleId:initialRole,assignment,checked,busy,failure,onReload,onCheck,onApply,onBack,onClose,onRemember}){
  const subjectId=assignment?.subject.kind==="person"?assignment.subject.person:assignment?.subject.group;
- const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||(view.policy.roles.find(r=>r.kind==="member")||adminLast(view.policy.roles)[0])?.id),[kind,setKind]=useState(assignment?.subject.kind||"person"),[selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectId,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):assignment.subject.dn,dn:assignment.subject.dn}]:[]);
- const [whole,setWhole]=useState(assignment?.scope.kind==="hub"),[scope,setScope]=useState(assignment?.scope.kind==="group"?{key:assignment.scope.group,dn:assignment.scope.dn,name:assignment.scope.dn}:null),[start,setStart]=useState(dateValue(assignment?.startsAt)),[end,setEnd]=useState(dateValue(assignment?.expiresAt)),[limit,setLimit]=useState(assignment?.maxFleets==null?"":String(assignment.maxFleets));
+ const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||(view.policy.roles.find(r=>r.kind==="member")||adminLast(view.policy.roles)[0])?.id),[kind,setKind]=useState(assignment?.subject.kind||"person"),[selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectId,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):groupName(assignment.subject.dn),dn:assignment.subject.dn}]:[]);
+ const [whole,setWhole]=useState(assignment?.scope.kind==="hub"),[scope,setScope]=useState(assignment?.scope.kind==="group"?{key:assignment.scope.group,dn:assignment.scope.dn,name:groupName(assignment.scope.dn)}:null),[start,setStart]=useState(dateValue(assignment?.startsAt)),[end,setEnd]=useState(dateValue(assignment?.expiresAt)),[limit,setLimit]=useState(assignment?.maxFleets==null?"":String(assignment.maxFleets));
  const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(p=>management.includes(p)),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start?new Date(start).getTime():0,expiresAt=end?new Date(end).getTime():null;
  const valid=selected.length>0&&selected.length<=50&&(!adminRole||selected.every(s=>s.kind==="person"))&&(!teamRole||adminRole||whole&&view.management.includes("hub.admin")||scope)&&Number.isFinite(startsAt)&&(expiresAt===null||Number.isFinite(expiresAt)&&expiresAt>startsAt)&&(limit===""||Number.isInteger(Number(limit))&&Number(limit)>=0&&Number(limit)<=8);
  const pick=row=>{if(assignment)setSelected([row]);else setSelected(old=>old.some(s=>s.kind===row.kind&&personKey(s.key)===personKey(row.key))?old:[...old,row]);if(row.kind==="person")onRemember(row);};

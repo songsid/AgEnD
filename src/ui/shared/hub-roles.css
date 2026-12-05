@@ -32,8 +32,7 @@
 .hub-rm-name { display:block; color:var(--accent); font-weight:var(--fw-semibold); }
 .hub-rm-role:hover .hub-rm-name { text-decoration:underline; }
 .hub-rm-sub { display:block; color:var(--text-2); font-size:var(--fs-sm); font-weight:normal; white-space:nowrap; }
-.hub-rm-table thead .hub-rm-sub { white-space:normal; }
-.hub-rm-part { white-space:nowrap; }
+.hub-rm-part { display:block; white-space:nowrap; }
 .hub-rm-group th { background:var(--surface-2); color:var(--text-2); font-size:var(--fs-sm); font-weight:var(--fw-semibold); padding-top:var(--s-1); padding-bottom:var(--s-1); }
 .hub-rm-table tbody th[scope=row],.hub-rm-table tfoot th { font-weight:normal; }
 /* The team tag sits on its own line under the label as one box (en broke "Takes" off on the label's line), on one line:
