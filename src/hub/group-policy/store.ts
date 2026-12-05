@@ -71,6 +71,10 @@ export function assertHubSelfUseDecisionCurrent(decision: HubSelfUseDecision | u
   if (decision) teamDecisionFences.get(decision)?.();
   if (decision && "nextExpiry" in decision && decision.nextExpiry !== null && at >= decision.nextExpiry) throw new HubGroupPolicyError("conflict");
 }
+export interface KeptPeek {
+  groups(person: PersonKey, nested: readonly string[]): RolePersonFacts;
+  eligibility(person: PersonKey): { eligible: true } | { eligible: false; reason: string };
+}
 export interface HubGroupPolicyStore {
   read(): HubGroupPolicy;
   /** Complete canonical image for converted consumers; legacy injected drivers may omit it. */
@@ -91,6 +95,11 @@ export interface HubGroupPolicyStore {
    * permit. Shares `check`'s in-flight bounds and freshness rule; unknown stays unknown.
    */
   describe(subject: PersonKey, context: GroupCheckContext): Promise<{ readonly policy: HubOperationalPolicy; readonly decisions: Readonly<Record<GroupCapability, HubSelfUseDecision>> }>;
+  /**
+   * S-300: describe() from the person's kept directory answer only (`peek`: never a directory read, never a write, no audit),
+   * for an administrator's read-only view. No kept answer → facts "unknown" (the decisions say unknown, never a guess).
+   */
+  describeKept(subject: PersonKey, peek: KeptPeek): { readonly policy: HubOperationalPolicy; readonly decisions: Readonly<Record<GroupCapability, HubSelfUseDecision>>; readonly teams: readonly string[]; readonly facts: RolePersonFacts["kind"] };
 }
 export function createHubGroupPolicyStore(options: {
   db: Database.Database; hubId: string; realm: string; generation: string; directory: HubDirectory;
@@ -279,6 +288,23 @@ export function createHubGroupPolicyStore(options: {
         assertHubSelfUseDecisionCurrent(decision, now()); return decision;
       }).immediate();
     });
+  }, describeKept(subject, peek) {
+    const who = validated(person, subject), p = operational();
+    const memberships = readAllowedListTeams(db, p).memberships(who);
+    let facts: RolePersonFacts = { kind: "unknown" };
+    if (p.state === "enabled") {
+      const selected = groupRules(p, GROUP_CAPABILITIES, now());
+      if (needsGroupsFor(p, selected)) {
+        if (directory.groupPolicy === "ad-direct-guid" && groupsMethod) facts = peek.groups(Object.freeze({ ...who }), selected.filter(rule => rule.includeNested).map(rule => rule.group.objectId));
+      } else {
+        const result = peek.eligibility(Object.freeze({ ...who }));
+        facts = result.eligible === true ? { kind: "eligible", person: who, observedAt: now() }
+          : result.reason === "disabled" ? { kind: "ineligible", person: who, reason: "disabled", observedAt: now() } : { kind: "unknown" };
+      }
+    }
+    const snapshot = snapshotRolePersonFacts(facts, who, now()) ?? { kind: "unknown" as const };
+    const decisions = Object.freeze(Object.fromEntries(GROUP_CAPABILITIES.map(cap => [cap, evaluate(p, who, cap, snapshot)]))) as Readonly<Record<GroupCapability, HubSelfUseDecision>>;
+    return Object.freeze({ policy: p, decisions, teams: Object.freeze([...memberships]), facts: snapshot.kind });
   }, async describe(subject, incoming) {
     const who = validated(person, subject), ctx = context(incoming);
     assert(ctx.current); const before = operational();

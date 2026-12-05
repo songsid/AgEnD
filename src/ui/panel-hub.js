@@ -1673,7 +1673,7 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
       ${fullAdmin ? html`<${WhoCanSignInCard} directory=${directory} />` : null}
       ${canJoin && companyJoin ? html`<${CompanyJoinAdminCard} entry=${accessEntry} groups=${groups} />` : null}
       ${/* M-4143: ask the directory about one person now (found by the admin people search). */ ""}
-      ${fullAdmin && groups && session?.features?.includes("person-directory-check-v1") && typeof hubClient().checkPersonWithDirectory === "function" && typeof hubClient().searchKnownPeople === "function" ? html`<${LazyRoomPart} load=${() => import("./hub-directory-check.js")} name="HubDirectoryCheckCard" props=${{ client: hubClient() }} />` : null}
+      ${fullAdmin && groups && session?.features?.includes("person-directory-check-v1") && typeof hubClient().checkPersonWithDirectory === "function" && typeof hubClient().searchKnownPeople === "function" ? html`<${LazyRoomPart} load=${() => import("./hub-directory-check.js")} name="HubDirectoryCheckCard" props=${{ client: hubClient(), personPerms: session?.features?.includes("person-permissions-v1") === true }} />` : null}
       ${/* M-3975: the people list for search, on a Hub that offers it. */ ""}
       ${fullAdmin && session?.features?.includes("people-index-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-people-index.js")} name="HubPeopleIndexCard" props=${{ client: hubClient() }} />` : null}
       ${view.error ? html`<${ErrorState} message=${view.error} onRetry=${reload} />` : null}

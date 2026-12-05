@@ -6,6 +6,7 @@
 import { html, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { PeopleSearch } from "./hub-subject-picker.js";
+import { PersonPermissions } from "./hub-person-permissions.js";
 
 register("hubDirectoryCheck", {
   en: {
@@ -40,7 +41,7 @@ const refusal = (r) => r?.status === 401 || r?.status === 403 ? td("denied") : r
 
 /** The card. `client.checkPersonWithDirectory(person)` takes "realm/objectId". People come from `client.searchKnownPeople(q)`:
  * the Hub's own people (anyone who has signed in), not the directory search, which leaves out people it has disabled or removed. */
-export function HubDirectoryCheckCard({ client }) {
+export function HubDirectoryCheckCard({ client, personPerms = false }) {
   const [picked, setPicked] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
   const [searchKey, setSearchKey] = useState(0);   // a pick clears the search: the person is shown once, below
   const epoch = useRef(0);
@@ -65,5 +66,7 @@ export function HubDirectoryCheckCard({ client }) {
       <button type="button" class="btn btn-sm btn-primary hub-directory-check-go" disabled=${busy} onClick=${check}>${td(busy ? "checking" : "check")}</button></div>` : null}
     ${/* The answer in body text (not the muted hint style): "can no longer use the Hub" is news, not a hint. */ ""}
     ${msg ? html`<p class=${msg.ok ? "hub-directory-check-result" : "err"} role=${msg.ok ? "status" : "alert"} data-result=${msg.ok ? (msg.eligible ? "eligible" : "not-eligible") : "error"}>${msg.text}</p>` : null}
+    ${/* S-300: read only, loaded on pick (no directory check needed; leader D1). Older Hub: no route, no section. */ ""}
+    ${picked && typeof client.personPermissions === "function" && personPerms ? html`<${PersonPermissions} key=${`${picked.person.realm}/${picked.person.objectId}`} client=${client} person=${`${picked.person.realm}/${picked.person.objectId}`} />` : null}
   </section>`;
 }

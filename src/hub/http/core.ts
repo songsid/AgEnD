@@ -420,6 +420,26 @@ export class HubCore {
     return read;
   }
   /**
+   * S-300: the person's kept group facts only — never a directory read, never a write (not even the last-used touch). An
+   * answer older than HUB_ELIGIBILITY_STALE_MS, none, or a person not 'active' → { kind: "unknown" }. For an
+   * administrator's read-only view of someone else's permissions.
+   */
+  peekKeptGroups(person: PersonKey, nestedIds: readonly string[] = []): PolicyGroupFacts {
+    const who = Object.freeze(validated(personSchema, person)), nested = Object.freeze([...new Set(nestedIds)].sort());
+    if (nested.length > MAX_POLICY_MEMBERSHIPS || nested.some((g) => !uuid.safeParse(g).success)) return { kind: "unknown" };
+    const kept = this.keptGroupRow(personKeyString(who), who, nested);
+    return kept && kept.observedAt > this.now() - HUB_ELIGIBILITY_STALE_MS ? kept : { kind: "unknown" };
+  }
+  /** S-300: the person's kept eligibility only (hub_people), never a directory read or a write; older than the bound → unknown. */
+  peekKeptEligibility(person: PersonKey): Eligibility {
+    const key = Object.freeze(validated(personSchema, person));
+    const row = this.atomic((db) => db.prepare("SELECT status, login_label, display_name, last_checked_at FROM hub_people WHERE person=?").get(personKeyString(key)) as
+      { status: string; login_label: string; display_name: string; last_checked_at: number } | undefined);
+    if (row?.status === "disabled") return { eligible: false, reason: "disabled" };
+    if (row?.status !== "active" || row.last_checked_at <= this.now() - HUB_ELIGIBILITY_STALE_MS) return { eligible: false, reason: "unavailable" };
+    return { eligible: true, person: Object.freeze({ key, login: row.login_label, dn: "", groups: Object.freeze([]), ...(row.display_name ? { displayName: row.display_name } : {}) }) };
+  }
+  /**
    * M-4150 B: drop a person's kept group facts, in the caller's transaction, and advance their drop generation so a read
    * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
    */
