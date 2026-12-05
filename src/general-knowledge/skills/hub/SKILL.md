@@ -261,7 +261,7 @@ Only the configured Hub administrator can manage them.
 - **Maximum Fleets:** 1–200, 30 by default. It is how many Fleets in total can connect with this code.
 - **Who can use it:** Anyone in the organization directory, or One AD group (search, or **Use the group's
   distinguished name** → **Find group**). Search finds security groups by the start of their name inside the
-  directory's search base; when it finds nothing it says so and offers **Add by distinguished name**. A directory that
+  directory's search base; when it finds nothing it says so and points to the distinguished name (on the allowed list, **Add by distinguished name**). A directory that
   cannot list groups disables **One AD group** and says why.
 - Under **More**, **Fleets per person:** 1–8, 1 by default.
 

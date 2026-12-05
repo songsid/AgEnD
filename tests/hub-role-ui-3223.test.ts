@@ -44,7 +44,7 @@ it("management assignment cannot pick a group and root defaults use their dedica
  const {p,client}=await mount();await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,roleSelect=panel.querySelector("select")!;
  // S-305: the first row's Assign is Manager's, Administrator is listed last; a management role has no subject choice at all (people only).
  expect(roleSelect.value).toBe(builtinRoles().find(r=>r.kind==="manager")!.id);expect([...roleSelect.querySelectorAll("option")].at(-1)!.textContent).toBe("Administrator");expect(panel.querySelectorAll("select")[1]!.querySelectorAll("option")).toHaveLength(2);
- roleSelect.value=builtinRoles().find(r=>r.kind==="admin")!.id;fire(roleSelect,"change");await settle(5);expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelectorAll("select")).toHaveLength(1);expect(panel.textContent).toContain("people only");
+ roleSelect.value=builtinRoles().find(r=>r.kind==="admin")!.id;fire(roleSelect,"change");await settle(5);expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelectorAll("select")).toHaveLength(1);expect(panel.querySelector("[data-assign-people-only]")!.textContent).toBe("The Administrator role can be given to people only, not to AD groups.");
  await click(panel,"Cancel");await click(p.root,"Apply new defaults for myself");await click(p.root,"Save changes");expect(client.roleRootApply).toHaveBeenCalledWith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");expect(client.roleApply).not.toHaveBeenCalled();
 });
 it("drops a held settings preview after sign-out and never offers its Save",async()=>{

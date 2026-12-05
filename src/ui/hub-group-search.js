@@ -52,8 +52,9 @@ export async function searchGroups(client, q) {
 }
 
 /** The search box: 300 ms after typing stops, the newest answer for the text in the box only. */
-/** S-305: `onUseDn` — the caller's distinguished-name route, offered as a button under a search that found nothing. */
-export function GroupSearch({ client, disabled = false, exclude = [], label, onPick, onUnsupported, unknownHint, id = "hubGroupSearch", onUseDn } = {}) {
+/** S-305: `onUseDn` — the caller's distinguished-name route, offered as a button under a search that found nothing.
+ * `dnRoute` — the caller already shows its own route right below (the join-code dialog): the no-match line points at it, no button. */
+export function GroupSearch({ client, disabled = false, exclude = [], label, onPick, onUnsupported, unknownHint, id = "hubGroupSearch", onUseDn, dnRoute = false } = {}) {
   const noteId = `${id}Note`;
   const [q, setQ] = useState(""), [answer, setAnswer] = useState(null), [busy, setBusy] = useState(false);
   const seq = useRef(0), told = useRef(false), live = useRef(true);
@@ -81,7 +82,7 @@ export function GroupSearch({ client, disabled = false, exclude = [], label, onP
       <input id=${id} type="search" value=${q} disabled=${disabled} autocomplete="off" spellcheck=${false} placeholder=${g("placeholder")}
         aria-describedby=${noteId} onInput=${(e) => setQ(e.target.value)} /></label>
     ${message ? html`<p class="note" id=${noteId} role="status">${message}</p>` : null}
-    ${onUseDn && !busy && answer?.ok && !hits.length ? html`<p class="note" data-group-none-dn>${g("noneDn")}</p><div class="n-actions"><button type="button" class="btn btn-sm" data-group-use-dn disabled=${disabled} onClick=${onUseDn}>${g("useDn")}</button></div>` : null}
+    ${(onUseDn || dnRoute) && !busy && answer?.ok && !hits.length ? html`<p class="note" data-group-none-dn>${g("noneDn")}</p>${onUseDn ? html`<div class="n-actions"><button type="button" class="btn btn-sm" data-group-use-dn disabled=${disabled} onClick=${onUseDn}>${g("useDn")}</button></div>` : null}` : null}
     ${hits.length ? html`<ul class="hub-group-hits" role="list">${hits.map((h) => { const has = exclude.includes(h.objectId);
       return html`<li class="s-row" key=${h.objectId}><span class="hub-row-text"><strong>${h.cn} <small class="note hub-kind-tag">${g("kindTag")}</small></strong><small class="note"><code>${h.dn}</code></small></span>
         <button type="button" class="btn btn-sm" disabled=${disabled || has} aria-label=${g("add", h.cn)} onClick=${() => onPick?.(h)}>${has ? g("added") : g("addShort")}</button></li>`; })}</ul>` : null}

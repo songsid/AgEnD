@@ -157,6 +157,12 @@ it.each([[false,null],[true,"Department"],[undefined,"Department"]])("S-305: dep
   const head=[...p.root.querySelectorAll(".hub-team-head p.note")].find((n:any)=>n.textContent.startsWith("Department"));
   if(line===null) expect(head).toBeUndefined(); else expect(head.textContent).toBe("Department: Choose a department");
 });
+it.each([["en","Leads (up to 5): ","Up to 200 members, including the lead. Leads are members."],["zh-TW","負責人（最多 5 位）：","最多 200 位成員，包含負責人。負責人也是成員。"]])("S-305: the editor's colon and sentence join follow the language (%s)", async (lang,lead,limit) => {
+  const {p}=await mount("admin",lang,{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],departments:true}}))});
+  fire(button(p,lang==="en"?"New team":"新增團隊"),"click"); await settle(15);
+  expect([...p.root.querySelectorAll(".hub-team-head p")].some((n:any)=>n.textContent.startsWith(lead))).toBe(true);
+  expect([...p.root.querySelectorAll("p.note")].some((n:any)=>n.textContent.startsWith(limit))).toBe(true);
+});
 it("S-305: a team that already has a department keeps its line even where none can be listed", async () => {
   const {p}=await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],departments:false}}))});
   await open(p); expect([...p.root.querySelectorAll(".hub-team-head p.note")].map((n:any)=>n.textContent)).toContain("Department: Engineering");

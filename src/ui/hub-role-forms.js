@@ -9,6 +9,12 @@ import { dateTimeText } from "/assets/clock-text.js";
 const adminLast=roles=>[...roles.filter(r=>r.kind!=="admin"),...roles.filter(r=>r.kind==="admin")];
 import { pasteText } from "./hub-people-paste.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
+import { register, t } from "/assets/app-i18n.js";
+// S-305 (leader, frame 12): the assign form has no permission list above it, so its people-only line names the role.
+register("hubRoleAssign", {
+  en: { adminPeopleOnly: "The Administrator role can be given to people only, not to AD groups.", rolePeopleOnly: "This role manages the Hub, so it can be given to people only, not to AD groups." },
+  "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。" },
+});
 const copy=value=>structuredClone(value);
 const dateValue=at=>at?new Date(at-new Date(at).getTimezoneOffset()*60000).toISOString().slice(0,16):"";
 export function RoleSearch({client,kind,onPick,disabled,id,multiple=false,already,room=50}){
@@ -101,7 +107,7 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
   ${checked?html`<${Review} view=${view} checked=${checked}/>`:html`<div class="hub-role-assignment">
    <label class="field"><span>${hr("role")}</span><select value=${roleId} disabled=${busy} onChange=${e=>{setRoleId(e.target.value);setSelected([]);setKind("person");}}>${adminLast(view.policy.roles).map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>
    ${adminRole?html`<div class="field" data-subject-fixed="person"><span>${hr("subject")}</span><strong>${hr("people")}</strong></div>`:html`<label class="field"><span>${hr("subject")}</span><select value=${kind} disabled=${busy} onChange=${e=>setKind(e.target.value)}><option value="person">${hr("people")}</option><option value="group">${hr("groups")}</option></select></label>`}
-   ${adminRole?html`<p class="s-info">${hr("personOnly")}</p>`:kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`:null}
+   ${adminRole?html`<p class="s-info" data-assign-people-only>${t(role.kind==="admin"?"hubRoleAssign.adminPeopleOnly":"hubRoleAssign.rolePeopleOnly")}</p>`:kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`:null}
    ${selected.length?html`<div class="chips hub-role-selected">${selected.map(s=>html`<span class="tag" key=${s.kind+personKey(s.key)}>${s.name}<button type="button" class="icon-btn" disabled=${busy} aria-label=${hr("removeSelection",s.name)} onClick=${()=>setSelected(old=>old.filter(row=>row!==s))}>×</button></span>`)}</div>`:null}
    <${RoleSearch} key=${kind} client=${client} kind=${kind} disabled=${busy||selected.length>=50} id="hubRoleSubject" onPick=${pick} multiple=${!assignment} room=${50-selected.length}
     already=${row=>selected.some(s=>s.kind==="person"&&personKey(s.key)===personKey(row.person))}/>

@@ -39,8 +39,25 @@ describe("S-305: the create dialog's hints (Lumen, S-304 point 11)", () => {
     await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
     expect(p.root.querySelector("#hubEnrolmentScopeSearchNote").textContent).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base.");
     expect(p.root.querySelector("dialog [data-group-none-dn]").textContent).toBe("If you know the group's distinguished name, add it by that instead.");
-    fire(p.root.querySelector("dialog [data-group-use-dn]"), "click"); await settle(8);
+    // Leader (a): the dialog's own "Use the group's distinguished name" right below is the route, so no second button.
+    expect(p.root.querySelector("dialog [data-group-use-dn]")).toBeNull();
+    fire([...p.root.querySelectorAll("dialog button")].find((b: any) => b.textContent === "Use the group's distinguished name"), "click"); await settle(8);
     expect(p.root.querySelector("#hubEnrolmentScopeSearch")).toBeNull(); expect(p.root.querySelector("#hubCodeGroupDn")).not.toBeNull();
+  });
+  it("zh-TW: the dialog names the DN 辨別名稱 like the allowed list (leader b)", async () => {
+    const c = fake({ searchGroups: vi.fn(async () => ({ ok: true, groups: [], truncated: false })) });
+    const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: "zh-TW" } }); mounted.push(p); i18n.setLang("zh-TW", { store: false });
+    try {
+      await p.mount(h(codes.HubEnrolmentCode, { client: c, enabled: true, host: "hub.example.test" })); await settle(15);
+      fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "建立加入碼"), "click"); await settle(10);
+      const select = p.root.querySelector("#hubCodeScope"); select.value = "group"; fire(select, "change"); await settle(8);
+      const box = p.root.querySelector("#hubEnrolmentScopeSearch"); box.value = "zz"; fire(box, "input"); await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
+      expect(p.root.querySelector("dialog [data-group-none-dn]").textContent).toBe("如果你知道群組的辨別名稱，可以改用它新增。");
+      const route = [...p.root.querySelectorAll("dialog button")].find((b: any) => b.textContent === "使用群組的辨別名稱"); expect(route).toBeTruthy();
+      fire(route, "click"); await settle(8);
+      expect(p.root.querySelector("label[for=hubCodeGroupDn]").textContent).toBe("群組的辨別名稱（DN）");
+      expect(p.root.textContent).not.toContain("完整名稱");
+    } finally { i18n.setLang("en", { store: false }); }
   });
   it.each([["en", "One AD group isn't available: this directory can't list groups (that needs Active Directory over LDAPS).", "How many Fleets in total can connect with this code (1–200).", "Create join code"],
     ["zh-TW", "無法選「一個 AD 群組」：這個目錄無法列出群組（需要 Active Directory 並使用 LDAPS）。", "這組碼總共可以連接幾台 Fleet（1–200）。", "建立加入碼"]])("a directory that cannot list groups: One AD group is disabled and the dialog says why (%s)", async (lang, said, hint, create) => {
