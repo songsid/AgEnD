@@ -73,10 +73,10 @@ const named = (s, teams) => s.kind === "administrator" ? { text: tp("administrat
 export function personRows(view, teams = new Map()) {
   if (!view) return [];
   const rows = [];
-  // The self-service sources of a "connect" paused decision also name the code/approval path (S-299 wording).
+  // A paused "connect" names the code/approval path in its own text (S-299 wording); "explicit-connect" adds no line.
   for (const key of ["chat", "share", "connect"]) {
     const a = view[key]; if (!a) continue;
-    const sources = (a.sources ?? []).filter((s) => !(key === "connect" && s.kind === "explicit-connect")).map((s) => selfSource(key, s)).filter(Boolean);
+    const sources = (a.sources ?? []).map((s) => selfSource(key, s)).filter(Boolean);
     rows.push({ key, outcome: a.outcome, sources });
   }
   if (view.rooms) {
