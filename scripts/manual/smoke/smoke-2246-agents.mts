@@ -97,6 +97,7 @@ for (const c of matrix()) {
   const chk: Record<string, boolean> = {};
   const project = labelOf(c, { en: "Leaderboard", zh: "排行榜" });
   const title = labelOf(c, { en: "Weekly leaderboard", zh: "每週排行榜" });
+  const answer = labelOf(c, { en: "Same rank, the person says", zh: "主人說同分同名次" });   // the person's answer, in the case's language
   try {
     await openTasks(p);
     // The person: a project and a main task in it for the lead, who splits it: a step for the developer, then a review
@@ -140,7 +141,7 @@ for (const c of matrix()) {
     await p.page.screenshot({ path: shotPath(SMOKE, c, "1b-home-asks-you") });
     await p.page.locator(`${asked} .btn-primary`).click();
     await p.page.waitForSelector("dialog[open] textarea", { timeout: 10000 });
-    await top(p.page).locator("textarea").fill(labelOf(c, { en: "Same rank, the person says", zh: "主人說同分同名次" }));
+    await top(p.page).locator("textarea").fill(answer);
     await top(p.page).locator(".btn-primary").click();
     chk.answeredLive = await until(async () => db.board.getCard("S-1").status === "claimed" && (await p.page.locator(asked).count()) === 0);
     // The developer reads the answer (its notice goes out) before it goes on: news finished meanwhile is left out.
@@ -164,7 +165,10 @@ for (const c of matrix()) {
     await p.page.waitForSelector(".tp-grid .tc-children", { timeout: 10000 });
     const step = p.page.locator(".tc-children li").filter({ hasText: "S-2" }).first();
     chk.cardNowRow = (await step.locator(".tb-pill.st-claimed").count()) > 0 && ((await step.locator(".tb-who").textContent()) ?? "").trim() === REVIEWER;
-    chk.cardDispatcherRow = (await p.page.locator(".tp-row dt").allTextContents()).map((s) => s.trim()).includes(labelOf(c, { en: "Dispatched by", zh: "派工" }));
+    // The Dispatched by row names the person who opened the main task (taskcard.dispatcherPerson).
+    const dispatcherRow = p.page.locator(".tp-row").filter({ has: p.page.locator("dt", { hasText: labelOf(c, { en: "Dispatched by", zh: "派工" }) }) }).first();
+    const by = db.board.getCard(main.code).dispatcher?.name ?? "";
+    chk.cardDispatcherRow = !!by && ((await dispatcherRow.locator("dd").textContent()) ?? "").replace(/\s+/g, " ").trim() === labelOf(c, { en: `${by} (a person)`, zh: `${by}（人）` });
     await p.page.screenshot({ path: shotPath(SMOKE, c, "3-card-now-dispatcher") });
     await p.page.goBack();
     await p.page.waitForSelector(tile, { timeout: 10000 });
@@ -193,7 +197,7 @@ for (const c of matrix()) {
       const all = notices();
       const to = (who: string) => all.filter((n) => n.to === who).map((n) => n.content).join("\n");
       chk.leadGotThePersonsTask = /assigned to you by Demo Person/.test(to(LEAD));
-      chk.devHeardTheAnswer = /answered your blocked question: "Same rank, the person says"/.test(to(DEV));
+      chk.devHeardTheAnswer = to(DEV).includes(`answered your blocked question: "${answer}"`);
       chk.reviewerReady = /everything it waited for is done/.test(to(REVIEWER));
       chk.leadToldToWrapUp = /went to the person for confirmation by itself, but 2 definition-of-done items unchecked, no result/.test(to(LEAD));
       chk.confirmationTellsNobody = !/confirmed it/.test(all.map((n) => n.content).join("\n"));   // #2801
