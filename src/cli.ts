@@ -72,6 +72,7 @@ import {
 } from "./update-check.js";
 import { clearUpdateMarker, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
+import { takeUpdateLaunchKey } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
 import { FLEET_STOP_TIMEOUT_MS, stopDetachedOwner, systemdStopTimeoutMs, detachedProcessStart, detachedProcessExited, type DetachedOwnerState } from "./fleet-stop-budget.js";
 import { fleetServiceOwner } from "./fleet-service-owner.js";
@@ -94,6 +95,11 @@ import { requestSettingsConfirmation, type SettingsInspection } from "./settings
 import { canonicalCliEntry, selfCommand } from "./cli-entry.js";
 import { DIRECT_FLEET_START_ENV, redirectsToService, serviceRunsHome, startedByServiceManager } from "./service-owner.js";
 import { handOff, shouldHandOff } from "./launchd-handoff.js";
+
+// S-252 (Prism #4854 r2): the key a fleet hands the `agend update` it launched, taken out of this process's environment
+// before any command or hook runs — so no npm or other subprocess, on any path, inherits it. Only update's readiness
+// check reads it (the fleet's /update/preflight header).
+const UPDATE_LAUNCH_KEY = takeUpdateLaunchKey();
 
 /** This fleet's tmux socket (and, with the bundled tmux, its config) in front of `args` (tmux-binary.ts). */
 const tmuxArgs = (args: string[]): string[] => tmuxArgsFor(args);
@@ -1865,9 +1871,6 @@ program
       // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
       // process's with no fleet on this home. Asked only with the switch on and a known target.
       let readiness: import("./update-selection-preflight.js").SelectionPreflight | null = null;
-      // The key a fleet hands the updater it launched: read once, and not passed on to anything this updater starts.
-      const launchKey = process.env.AGEND_UPDATE_LAUNCH_KEY;
-      delete process.env.AGEND_UPDATE_LAUNCH_KEY;
       if (switchedOn && targetVersion) {
         const [sel, rd, { readFleetLockRecord }, { loadFleetConfig }] = await Promise.all([import("./update-selection-preflight.js"), import("./update-readiness.js"), import("./fleet-lock.js"), import("./config.js")]);
         let port = 19280;
@@ -1877,8 +1880,10 @@ program
         readiness = await sel.selectionPreflight(targetVersion, {
           readLock: () => readFleetLockRecord(DATA_DIR),
           alive: pid => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; } },
-          askFleet: target => sel.askFleetPreflight(port, token, target, fetch, 120_000, launchKey),
-          runLocal: opts => rd.runUpdatePreflight(opts, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
+          askFleet: target => sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH_KEY),
+          // Fable #4854 R1: with no fleet, P3 judges the unit this update would start the new generation through.
+          runLocal: opts => rd.runUpdatePreflight({ ...opts, noFleetUnit: service.kind === "systemd" && service.owned?.kind === "systemd"
+            ? { manager: service.system ? "system" : "user", unit: service.owned.unit } : null }, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
         });
       }
       const choice = phase.selectUpdatePhase({

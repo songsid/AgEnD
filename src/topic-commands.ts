@@ -1843,6 +1843,8 @@ export class TopicCommands {
     const logPath = updateLogPath(this.ctx.dataDir);
     const ts = new Date().toISOString();
     const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);
+    // S-252 (Prism #4854 r2): typed /update launches with no claim and no launch key — its own marker is another update
+    // to the readiness check, so it stays on today's updater (Phase 1), deliberately, until S-315.
     const child = spawn(launch.command, launch.args, {
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"], env: withOrigin(origin),
     });

@@ -446,7 +446,7 @@ import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
-import { ownLaunchMarker, updatePreflightRequest } from "./update-selection-preflight.js";
+import { boundLaunch, ownLaunchMarker, UPDATE_LAUNCH_KEY_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -3681,6 +3681,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const by = data.userId ?? "";
     await this.retireNonceButtons(entry, messageId, t("update.progress.preparing", 0));
     if (messageId && entry.adapter) this.beginUpdateProgress(entry.adapter, entry.chatId, entry.threadId, messageId);
+    // S-252: no claim, so no launch key: this chat launch stays on today's updater (Phase 1), as slash /update does.
     await this.launchInstalledUpdate(`hub-recommended /update by ${adapterId}:${by}`,
       () => this.fleetAdminGate(by, adapterId) === "ok" && !this.shuttingDown && this.hubRecommendationFor(pin) !== null, advice.version);
     return true;
@@ -10890,6 +10891,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.beginUpdateProgress(adapter, place.chatId, place.threadId ?? data.channelId, messageId);
     }
     this.beginUpdateRun();
+    // S-252 (Prism #4854 r2): a chat /update holds no claim, so its updater gets no launch key: its own marker is
+    // another update to the readiness check, and it stays on today's updater (Phase 1) — deliberately, until S-315.
     // Plain `agend update`: the CLI picks the channel from the version it is about to replace (a beta install
     // stays on beta). Deciding here, from the package.json next to THIS code, read a source checkout's 1.22.0 as
     // "not a beta" and sent a beta install to @latest. #1450 C5: the INSTALLED agend, verified, by absolute path.
@@ -10904,6 +10907,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   private async launchInstalledUpdate(origin: string, stillAllowed: () => boolean, pin?: string, kind: "press" | "unattended" = "press"): Promise<import("node:child_process").ChildProcess | null> {
     const { spawn } = await import("./child-process.js");
+    // S-252 (Prism #4854 r2): this launch's claim and its own marker, as they are now — proved unchanged before the key.
+    const atEntry = { claim: this.webUpdateOwned, marker: readUpdateProgress(this.dataDir)?.startedAt };
     // M-3770 (#4480 §4): the machine's pre-flight, proven again now — before the installed agend is resolved or run.
     const refused = await this.updatePreflightGate(kind);
     if (refused) {
@@ -10930,12 +10935,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const ts = new Date().toISOString();
     const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);
     // S-252: the launch's own marker, bound to this claim by a key only its updater gets (never logged or printed).
-    const markerStartedAt = readUpdateProgress(this.dataDir)?.startedAt;
-    this.updateLaunch = this.webUpdateOwned && typeof markerStartedAt === "number"
-      ? { key: randomBytes(16).toString("hex"), claim: this.webUpdateOwned, markerStartedAt } : null;
+    this.updateLaunch = boundLaunch(atEntry, { claim: this.webUpdateOwned, marker: readUpdateProgress(this.dataDir)?.startedAt },
+      () => randomBytes(16).toString("hex"));
     const child = spawn(launch.command, launch.args, {
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
-      env: { ...withOrigin(origin), ...(this.updateLaunch ? { AGEND_UPDATE_LAUNCH_KEY: this.updateLaunch.key } : {}) },
+      env: { ...withOrigin(origin), ...(this.updateLaunch ? { [UPDATE_LAUNCH_KEY_ENV]: this.updateLaunch.key } : {}) },
     });
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
     watchUpdateLaunch(child, message => this.failUpdateProgress(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);

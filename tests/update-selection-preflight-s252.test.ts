@@ -14,7 +14,7 @@ import { summarize, type PreflightCheck, type UpdatePreflight } from "../src/upd
 import { checkQuiet, type HostDeps } from "../src/update-readiness-host.js";
 import { beginUpdateProgress, isUpdateInProgress, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { webUpdateTarget } from "../src/web-update.js";
-import { askFleetPreflight, ownLaunchMarker, selectionClass, selectionPreflight, updatePreflightRequest, type OwnLaunch, type SelectionPreflightDeps } from "../src/update-selection-preflight.js";
+import { askFleetPreflight, boundLaunch, ownLaunchMarker, takeUpdateLaunchKey, UPDATE_LAUNCH_KEY_ENV, selectionClass, selectionPreflight, updatePreflightRequest, type OwnLaunch, type SelectionPreflightDeps } from "../src/update-selection-preflight.js";
 
 const SELF: UpdatePreflight = { class: "self", checkedAt: 1, checks: [{ id: "P2", ok: true }, { id: "P3", ok: true }], pressHere: true, target: "2.5.1", install: "/u/bin/agend" };
 const ready: Omit<PhaseInputs, "preflightClass"> = { switchedOn: true, runningTx: 1, targetTx: 1, service: "systemd", requestContext: "off", journal: "none" };
@@ -108,6 +108,8 @@ describe("S-252: a CLI-launched update reads the fleet's readiness check", () =>
     expect(block).toContain("sel.selectionPreflight(targetVersion,");
     expect(block).toContain("preflightClass: readiness ?");
     expect(block).not.toMatch(/preflightClass:[^\n]*runUpdatePreflight/);
+    // Fable #4854 R1: with no fleet, P3 judges the unit this update picked (transactionServiceOf), never no unit at all.
+    expect(block).toMatch(/runLocal: opts => rd\.runUpdatePreflight\(\{ \.\.\.opts, noFleetUnit: service\.kind === "systemd" && service\.owned\?\.kind === "systemd"\s*\? \{ manager: service\.system \? "system" : "user", unit: service\.owned\.unit \} : null \}/);
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
     expect(fm).toContain('requestPath === "/update/preflight"');
     expect(fm).toMatch(/updatePreflightRequest\(gateVia, !!gatewayRequestContext\(req\)/);
@@ -188,9 +190,76 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
 
   it("the fleet hands the key to its updater only, in the environment; the updater reads it once and passes it on to nothing", () => {
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(this\.updateLaunch \? \{ AGEND_UPDATE_LAUNCH_KEY: this\.updateLaunch\.key \} : \{\}\) \}/);
+    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(this\.updateLaunch \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: this\.updateLaunch\.key \} : \{\}\) \}/);
     expect(fm).toMatch(/ownLaunchMarker\(req\.headers\["x-agend-update-launch"\], this\.updateLaunch, this\.webUpdateOwned\)/);
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
-    expect(cli).toMatch(/const launchKey = process\.env\.AGEND_UPDATE_LAUNCH_KEY;\s*delete process\.env\.AGEND_UPDATE_LAUNCH_KEY;/);
+    expect(cli).not.toContain("AGEND_UPDATE_LAUNCH_KEY");                                       // read nowhere else
+    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH_KEY)");
+  });
+});
+
+// Prism #4854 r2: three boundaries of the launch key.
+describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the environment first, and chat launches get none", () => {
+  const home = () => { const h = mkdtempSync(join(tmpdir(), "agend-s252-bind-")); cleanup.push(() => rmSync(h, { recursive: true, force: true })); return h; };
+  const snap = (h: string, claim: { startedAt: number } | null) => ({ claim, marker: readUpdateProgress(h)?.startedAt });
+  const key = () => "k".repeat(32);
+
+  it("a claimed launch: its claim and its own marker, unchanged from entry to spawn, get the key (through the real marker)", () => {
+    const h = home(); const startedAt = Date.now(); const claim = { startedAt };
+    beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h, "preparing", { version: "2.5.1" });
+    const atEntry = snap(h, claim);
+    expect(boundLaunch(atEntry, snap(h, claim), key)).toEqual({ key: key(), claim, markerStartedAt: startedAt });
+  });
+
+  it("another update's marker written between entry and spawn is never exempted; nor a marker that wasn't the claim's at entry, or a claim replaced", () => {
+    const h = home(); const startedAt = Date.now() - 5000; const claim = { startedAt };
+    beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt);
+    const atEntry = snap(h, claim);
+    beginUpdateProgress(h, webUpdateTarget(startedAt + 1234), startedAt + 1234);               // replaced before the spawn
+    expect(boundLaunch(atEntry, snap(h, claim), key)).toBeNull();
+    expect(boundLaunch(snap(h, claim), snap(h, claim), key)).toBeNull();                       // on disk at entry already: not the claim's
+    expect(boundLaunch({ claim, marker: startedAt + 1234 }, { claim, marker: startedAt }, key)).toBeNull();   // put back by spawn: still not
+    const h2 = home(); beginUpdateProgress(h2, webUpdateTarget(startedAt), startedAt);
+    expect(boundLaunch(snap(h2, claim), snap(h2, { startedAt }), key)).toBeNull();              // another claim object, same time
+    expect(boundLaunch(snap(h2, claim), snap(h2, null), key)).toBeNull();                       // released before the spawn
+  });
+
+  it("a chat /update (slash, typed, the Hub notice's Update now) holds no claim: no key, its own marker refuses P8, Phase 1", async () => {
+    const h = home();
+    beginUpdateProgress(h, { adapterId: "discord", chatId: "c1", threadId: "t1", messageId: "m1" });
+    const launch = boundLaunch(snap(h, null), snap(h, null), key);
+    expect(launch).toBeNull();
+    const d = { env: {}, pid: 4321, exists: async () => false, lockHolder: () => ({ state: "free" }), journalState: () => "none",
+      updateInProgress: (x: string) => isUpdateInProgress(x), updateMarkerStartedAt: (x: string) => readUpdateProgress(x)?.startedAt ?? null } as unknown as HostDeps;
+    const p8 = await checkQuiet(d, h, null, false, ownLaunchMarker(key(), launch, null) ?? undefined);
+    expect(p8).toMatchObject({ ok: false, code: "update-running" });
+    const others: PreflightCheck[] = (["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P9", "P10"] as const).map(id => ({ id, ok: true }));
+    expect(selectUpdatePhase({ ...ready, preflightClass: summarize([...others, p8], 1).class })).toMatchObject({ phase: 1 });
+    // The source: typed /update spawns with the origin only; slash /update and the Hub notice launch with no claim.
+    const tc = readFileSync(join(process.cwd(), "src", "topic-commands.ts"), "utf8");
+    expect(tc).not.toContain("LAUNCH_KEY");
+    expect(tc).toMatch(/until S-315\.\n\s*const child = spawn\(launch\.command, launch\.args, \{\n[^\n]*env: withOrigin\(origin\),\n/);
+    const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
+    expect(fm).toMatch(/const atEntry = \{ claim: this\.webUpdateOwned, marker: readUpdateProgress\(this\.dataDir\)\?\.startedAt \};\n[^\n]*\n\s*const refused = await this\.updatePreflightGate\(kind\);/);
+    expect(fm).toMatch(/this\.updateLaunch = boundLaunch\(atEntry, \{ claim: this\.webUpdateOwned, marker: readUpdateProgress\(this\.dataDir\)\?\.startedAt \},/);
+  });
+
+  it("agend update takes the key out of its environment before anything runs: a child it starts afterwards never sees it", async () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, [UPDATE_LAUNCH_KEY_ENV]: "s".repeat(32) };
+    expect(takeUpdateLaunchKey(env)).toBe("s".repeat(32));
+    const seen = await new Promise<string>((resolve, reject) => {
+      const c = spawn(process.execPath, ["-e", `process.stdout.write(String(process.env.${UPDATE_LAUNCH_KEY_ENV}))`], { env });
+      let out = ""; c.stdout.on("data", b => { out += b; }); c.on("error", reject); c.on("close", () => resolve(out));
+    });
+    expect(seen).toBe("undefined");
+    expect(takeUpdateLaunchKey({})).toBeUndefined();
+    // The ordering: in cli.ts it is the first statement after the imports — before DATA_DIR, the preAction hooks
+    // (start-failure's subprocesses), npm config/ping/view, and --resolve/--recover's early return.
+    const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
+    const take = cli.indexOf("const UPDATE_LAUNCH_KEY = takeUpdateLaunchKey();");
+    expect(take).toBeGreaterThan(cli.lastIndexOf("\nimport "));
+    const between = cli.slice(cli.indexOf("\n", cli.lastIndexOf("\nimport ") + 1), take);
+    expect(between.split("\n").filter(l => l.trim() && !l.trim().startsWith("//"))).toEqual([]);
+    expect(take).toBeLessThan(cli.indexOf("program.hook(\"preAction\""));
   });
 });
