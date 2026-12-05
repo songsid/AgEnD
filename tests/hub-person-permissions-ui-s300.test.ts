@@ -98,3 +98,16 @@ it("rows (pure): never-on, paused (connect by code or approval), rooms by everyo
     .toMatchObject({ outcome: "allow", sources: [{ text: "Role: Administrator", to: "permissions" }] });
   expect(perms.personRows({ personal: { enabled: true, outcome: "unknown", sources: [] } })[0]).toMatchObject({ outcome: "unknown", why: "No recent directory answer for this person, so this can’t be shown yet. It appears after they next sign in." });
 });
+
+it("CSS: Allowed is the ok colour in both themes, other outcomes keep theirs; the heading reads above the ability names", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/ui/shared/hub-owner.css", import.meta.url), "utf8"), tokens = readFileSync(new URL("../src/ui/shared/tokens.css", import.meta.url), "utf8");
+  expect(css).toContain(".hub-person-perm-table .tag.ok { background: var(--ok-bg); color: var(--ok); }");
+  expect(css).not.toMatch(/\.hub-person-perm-table \.tag(?!\.ok)[^{]*\{/);
+  expect(tokens.match(/--ok-bg:/g)?.length).toBeGreaterThanOrEqual(2);
+  expect(css).toMatch(/\.card \.hub-person-perms h4 \{[^}]*font-weight: var\(--fw-semibold\);[^}]*color: var\(--text\);/);
+  // The tag classes: allow → ok, unknown → warn, deny and code → plain.
+  const { p } = await mount({ view: { ...VIEW, connect: { outcome: "allow", maxFleets: 0, sources: [{ kind: "paused" }] } } });
+  const tag = (k: string) => p.root.querySelector(`tr[data-ability="${k}"] .tag`).getAttribute("class");
+  expect([tag("chat"), tag("share"), tag("connect"), tag("apps")]).toEqual(["tag ok", "tag ", "tag ", "tag warn"]);
+});

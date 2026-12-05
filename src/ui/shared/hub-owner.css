@@ -381,7 +381,8 @@
 .hub-perm-top + .hub-groups { padding-top: var(--s-4); }   /* the Allowed list heading clears the sub-tab underline */
 /* S-300: What this person can do, under the picked person on the directory-check card (reuses the table above). */
 .hub-person-perms { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--border); }
-.hub-person-perms h4 { margin: 0 0 var(--s-1); }
+.card .hub-person-perms h4 { margin: 0 0 var(--s-1); font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text); }   /* above the ability names, not under them (leader) */
+.hub-person-perm-table .tag.ok { background: var(--ok-bg); color: var(--ok); }   /* Allowed reads green; Not allowed and code stay neutral, Can't tell stays warn */
 .hub-person-perm-table tbody td:first-of-type { width: 7rem; padding-inline-end: var(--s-3); white-space: nowrap; }
 .hub-person-perm-table [data-why] { margin: var(--s-1) 0 0; }
 @media (max-width: 599px) {
