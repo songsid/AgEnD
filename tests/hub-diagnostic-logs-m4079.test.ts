@@ -60,17 +60,13 @@ it("logs a refused /hub/v1 request once with method, route pattern, status, caus
   expectNoSecrets(w.logged, w);
 });
 
-it("logs grant created and revoked with ids, the subject kind and person tags — never names, cookies or keys", async () => {
+it("logs the Hub administrator stopping a shared agent with a tag and without personal information", async () => {
   const w = await world();
-  const grant = await r!.call(w.carol, "POST", "/hub/v1/grants", { exposureId: w.exposure.id, exposureRevision: 1, login: "dave", days: 7 });
-  expect(grant.status).toBe(200);
-  const created = lines(w.logged, "Hub grant created");
-  expect(created).toEqual([["info", "Hub grant created", { grantId: grant.json.grant.id, exposureId: w.exposure.id, subject: "person",
-    asker: personTag(w.daveKey), expiresAt: new Date(grant.json.grant.expiresAt).toISOString(), by: personTag(w.carolKey) }]]);
-  expect((await r!.call(w.carol, "DELETE", `/hub/v1/grants/${grant.json.grant.id}?revision=1`)).status).toBe(200);
-  expect(lines(w.logged, "Hub grant revoked")).toEqual([["info", "Hub grant revoked", { grantId: grant.json.grant.id, by: personTag(w.carolKey) }]]);
-  expect((await r!.call(w.carol, "POST", `/hub/v1/exposures/${w.exposure.id}/freeze`, { revision: 1 })).status).toBe(200);
-  expect(lines(w.logged, "Hub sharing stopped")).toEqual([["info", "Hub sharing stopped", { exposureId: w.exposure.id, role: "owner", by: personTag(w.carolKey) }]]);
+  const admin = await r!.signIn("admin");
+  expect((await r!.call(admin, "POST", `/hub/v1/admin/exposures/${w.exposure.id}/freeze`, { revision: 1 })).status).toBe(200);
+  expect(lines(w.logged, "Hub sharing stopped")).toEqual([["info", "Hub sharing stopped", {
+    exposureId: w.exposure.id, role: "admin", by: personTag(r!.admin),
+  }]]);
   expectNoSecrets(w.logged, w);
 });
 

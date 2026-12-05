@@ -2,6 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { ownerServiceFixture } from "./helpers/hub-owner-service-fixture.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubSessions } from "../src/hub/sessions.js";
@@ -32,10 +33,11 @@ async function world() {
   const exposureId = randomUUID(), link = r.link(randomUUID(), owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
     displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-  const grant = (extra: Record<string, unknown> = {}, b = browser) => r.call(b, "POST", "/hub/v1/grants", {
+  const ownerService = ownerServiceFixture(core);
+  const grant = (extra: Record<string, unknown> = {}, b = browser) => ownerService.grant(b, {
     exposureId, exposureRevision: 1, days: 90, subject: { kind: "team", teamId: team.id }, ...extra });
   const read = (id: string) => grantOf(r.db.prepare("SELECT * FROM hub_grants WHERE id=?").get(id) as Parameters<typeof grantOf>[0]);
-  return { r, core, teams, ctx, team, browser, asker, other, owner, recipient, outsider, exposureId, grant, read,
+  return { r, ownerService, core, teams, ctx, team, browser, asker, other, owner, recipient, outsider, exposureId, grant, read,
     now: () => at, advance: (ms: number) => { at += ms; } };
 }
 
@@ -94,8 +96,7 @@ it("a finite durable operation proof needs its exact asker, current roster and p
 
 it("Team grant feedback is bounded, owner/exposure-scoped, and conveys no permission", async () => {
   const w = await world();
-  const search = (browser = w.browser, revision = 1) => w.r.call(browser, "POST", `/hub/v1/exposures/${w.exposureId}/grant-subjects/search`,
-    { exposureRevision: revision, kind: "team", q: "Pro" });
+  const search = (browser = w.browser, revision = 1) => w.ownerService.search(browser, w.exposureId, { exposureRevision: revision, kind: "team", q: "Pro" });
   expect((await search()).json).toEqual({ ok: true, teams: [{ id: w.team.id, name: "Project", people: 2 }], truncated: false });
   expect((await search(w.other)).status).toBe(404); expect((await search(w.browser, 2)).status).toBe(409);
   expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
@@ -153,13 +154,13 @@ it("policy impact observes live Team grants for known Hub people only and invali
 
 it("reuses the asker's closed direct room only when they open with a current team grant", async () => {
   const w = await world();
-  const initial = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, days: 7, login: "alex" });
+  const initial = await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, days: 7, login: "alex" });
   const open = (who: typeof w.asker, grantId: string) => w.r.call(who, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
   const room = (await open(w.asker, initial.json.grant.id)).json.room.id;
   const key = randomUUID();
   const ask = (idempotencyKey: string) => w.r.call(w.asker, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey, text: "Hello" });
   expect((await ask(key)).status).toBe(200);
-  expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${initial.json.grant.id}?revision=1`)).status).toBe(200);
+  expect((await w.ownerService.revoke(w.browser, initial.json.grant.id, 1)).status).toBe(200);
   const fresh = (await w.grant()).json.grant.id;
   expect((await open(w.other, fresh)).status).not.toBe(200);
   expect(w.r.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room)).toEqual({ state: "closed" });
@@ -178,8 +179,7 @@ it("reuses the asker's closed direct room only when they open with a current tea
 it("hides unrelated teams from owner feedback and refuses new grants to them like nonexistent teams", async () => {
   const w = await world();
   const hidden = await w.teams.create(w.ctx, { name: "Project hidden", members: [personKeyString(w.outsider)] });
-  const search = () => w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/grant-subjects/search`,
-    { exposureRevision: 1, kind: "team", q: "Pro" });
+  const search = () => w.ownerService.search(w.browser, w.exposureId, { exposureRevision: 1, kind: "team", q: "Pro" });
   expect((await search()).json.teams.map((row: { id: string }) => row.id)).toEqual([w.team.id]);
   const grant = (teamId: string) => w.grant({ subject: { kind: "team", teamId } });
   const missing = await grant(randomUUID());

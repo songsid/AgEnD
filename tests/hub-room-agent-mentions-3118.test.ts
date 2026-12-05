@@ -226,7 +226,9 @@ it("uses the same owner-visible person search, strips directory-only fields and 
   groupPolicyMigration(r!.hubId,"corp","directory-v1").up(r!.db);
   const policy=createHubGroupPolicyStore({db:r!.db,hubId:r!.hubId,realm:"corp",generation:"directory-v1",directory:r!.directory,audit:{appendInTransaction(){}} as never,current:()=>true});
   r!.httpDeps.grantDirectory={policy:()=>policy,binding:()=>({kind:"ready"})} as any;
-  const ui=await r!.call(w.admin,"POST",`/hub/v1/exposures/${w.a.id}/grant-subjects/search`,{exposureRevision:1,kind:"person",q:"Al"});
+  const { ownerServiceFixture } = await import("./helpers/hub-owner-service-fixture.js");
+  const { HubCore } = await import("../src/hub/http/core.js");
+  const ui = await ownerServiceFixture(new HubCore(r!.httpDeps, r!.sql)).search(w.admin, w.a.id, { exposureRevision: 1, kind: "person", q: "Al" });
   expect(ui.status).toBe(200);
   const found=await r!.http.receive(r!.frame("people.search",{exposureId:w.a.id,q:"Al"},w.link) as never,w.link);
   expect(found).toMatchObject({type:"people.search-result",payload:{ok:true,people:[{id:personKeyString(person),name:ui.json.people[0].displayName,login:ui.json.people[0].login}]}});

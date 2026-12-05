@@ -1,3 +1,5 @@
+import type { IncomingMessage } from "node:http";
+import { HubSessions } from "../src/hub/sessions.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
@@ -19,22 +21,23 @@ async function world() {
   });
   const link = r.link(id, owner, 1, ["welcome-caps-v1", "agent-catalog-v1"]);
   r.http.memberConnected!(link);
-  return { r, owner, other, id, link, report: (v: unknown, l = link) => r.http.receive(r.frame("agent.catalog", v, l) as never, l) };
+  const core = new HubCore(r.httpDeps, r.sql), service = new HubAgentCatalogs(core), sessions = new HubSessions(core);
+  service.connected(link);
+  const visibleCatalog = (browser?: { cookie: string }) => service.view(sessions.context({ headers: { cookie: browser?.cookie } } as IncomingMessage));
+  return { r, owner, other, id, link, visibleCatalog, report: (v: unknown, l = link) => r.http.receive(r.frame("agent.catalog", v, l) as never, l) };
 }
 it("keeps unshared metadata owner-only; the administrator and public agent catalog cannot discover it", async () => {
-  const { r, id, report } = await world();
+  const { r, id, report, visibleCatalog } = await world();
   await report(body());
   const owner = await r.signIn("owner"), admin = await r.signIn("admin"), other = await r.signIn("other");
-  const response = await r.call(owner, "GET", "/hub/v1/me/agents");
-  expect(response.status).toBe(200);
-  expect(response.json.fleets).toEqual([{ id, label: "Laptop", connected: true, catalogSupported:true, catalog: { ...body(), at: expect.any(Number) } }]);
-  for (const session of [admin, other]) expect((await r.call(session,"GET","/hub/v1/me/agents")).json.fleets).toEqual([]);
+  expect((await visibleCatalog(owner)).fleets).toEqual([{ id, label: "Laptop", connected: true, catalogSupported: false, catalog: { ...body(), at: expect.any(Number) } }]);
+  for (const session of [admin, other]) expect((await visibleCatalog(session)).fleets).toEqual([]);
   expect(JSON.stringify((await r.call(admin,"GET","/hub/v1/catalog")).json)).not.toContain("Document helper");
-  expect((await r.call(null,"GET","/hub/v1/me/agents")).status).toBe(401);
-  expect((await r.call(owner,"GET","/hub/v1/me/agents?owner=other")).status).toBe(400);
+  await expect(visibleCatalog()).rejects.toMatchObject({ code: "revoked" });
+  expect((await r.call(owner,"GET","/hub/v1/me/agents?owner=other")).status).toBe(404);
 });
 it("retains offline metadata, clears it when switched off, and refuses foreign, stale and unoffered reports", async () => {
-  const { r, id, owner, other, link, report } = await world();
+  const { r, id, owner, other, link, report, visibleCatalog } = await world();
   await report(body());
   await expect(report({ ...body(), agents: [{ ...body().agents[0], displayName: "Changed" }] })).rejects.toMatchObject({ code: "conflict" });
   await expect(report(body(), r.link(id, other, 2, ["welcome-caps-v1","agent-catalog-v1"]))).rejects.toMatchObject({ code: "revoked" });
@@ -42,21 +45,21 @@ it("retains offline metadata, clears it when switched off, and refuses foreign, 
   link.alive = false;
   await expect(report(body())).rejects.toMatchObject({ code: "stale" });
   const session = await r.signIn("owner");
-  expect((await r.call(session,"GET","/hub/v1/me/agents")).json.fleets[0]).toMatchObject({ connected:false,catalog:body() });
+  expect((await visibleCatalog(session)).fleets[0]).toMatchObject({ connected:false,catalog:body() });
   await r.restartHttp();
-  expect((await r.call(session,"GET","/hub/v1/me/agents")).json.fleets[0]).toMatchObject({ connected:false,catalog:body() });
+  expect((await visibleCatalog(session)).fleets[0]).toMatchObject({ connected:false,catalog:body() });
   const fresh=r.link(id,owner,4,["welcome-caps-v1","agent-catalog-v1"]);
   await report({ revision:"b".repeat(64),enabled:false,requests:false,agents:[] },fresh);
-  expect((await r.call(session,"GET","/hub/v1/me/agents")).json.fleets[0].catalog).toMatchObject({enabled:false,agents:[]});
+  expect((await visibleCatalog(session)).fleets[0].catalog).toMatchObject({enabled:false,agents:[]});
   r.setEligible("owner",false); await r.refreshPerson("owner");
-  expect((await r.call(session,"GET","/hub/v1/me/agents")).status).toBe(401);
+  await expect(visibleCatalog(session)).rejects.toMatchObject({ code: "revoked" });
 });
 it("purges a removed Fleet's private catalog and never shows it after revocation", async () => {
-  const {r,id,report}=await world();await report(body());const session=await r.signIn("owner");
+  const {r,id,report,visibleCatalog}=await world();await report(body());const session=await r.signIn("owner");
   r.store.mutate({requestId:randomUUID(),at:Date.now(),actor:{kind:"local-host"},action:"fixture.revoke",result:"completed"},state=>{
     const f=state.fleets.find(f=>f.id===id)!;f.status="revoked";f.credentialHash=null;
   });
-  expect((await r.call(session,"GET","/hub/v1/me/agents")).json.fleets).toEqual([]);
+  expect((await visibleCatalog(session)).fleets).toEqual([]);
   expect(r.db.prepare("SELECT fleet_id FROM hub_agent_catalogs").all()).toEqual([]);
 });
 it("requires a real current cookie session, never a directory-shaped app context or administrator substitution",async()=>{

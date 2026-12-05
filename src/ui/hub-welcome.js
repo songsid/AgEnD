@@ -104,5 +104,5 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
     ${w && (legacy || chat.state === "allow") ? emptyState : roomActions}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`
-      : html`${hg("footNone")} ${shareHint}`}</p>` : null}`;
+      : html`${shareHint}`}</p>` : null}`;
 }

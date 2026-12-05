@@ -1,6 +1,11 @@
 /** Exact owner-scoped grant selection; real HTTP/session/SQLite fences and an inert directory. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import { createHubDirectoryAdmission } from "../src/hub/directory/admission.js";
+import { HubCatalogService } from "../src/hub/catalog.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import type { DirectoryLookupResult } from "../src/hub/directory/types.js";
@@ -18,11 +23,28 @@ async function world() {
       : { ok: false, reason: p ? "not-eligible" : "not-found" };
   });
   r.directory.lookupForGrant = lookup;
+  r.httpDeps.directoryReads = createHubDirectoryAdmission(() => r.httpDeps.current().serverEnabled());
+  await r.restartHttp();
   const browser = await r.signIn("olivia"), exposureId = randomUUID(), link = r.link(randomUUID(), owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
     displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const input = { exposureId, exposureRevision: 1, login: "alex", days: 7 };
-  const grant = (over: Partial<typeof input> = {}, b: typeof browser | null = browser, headers: Record<string, string> = {}) => r.call(b, "POST", "/hub/v1/grants", { ...input, ...over }, headers);
+  const core = new HubCore(r.httpDeps, r.sql), sessions = new HubSessions(core), catalog = new HubCatalogService(core);
+  const status: Record<string, number> = { invalid: 400, denied: 403, revoked: 403, "not-found": 404,
+    conflict: 409, stale: 409, backpressure: 429, unavailable: 503 };
+  const grant = async (over: Partial<typeof input> = {}, caller: typeof browser | null = browser) => {
+    const ctx = sessions.context({ headers: { cookie: caller?.cookie } } as IncomingMessage);
+    try {
+      const granted = await catalog.grant(ctx, { ...input, ...over });
+      const json: any = { grant: granted };
+      return { status: 200, json, text: JSON.stringify(json) };
+    } catch (error) {
+      const code = error instanceof HubProtocolError ? error.code : "unavailable";
+      const result = code === "revoked" && !sessions.session(ctx.token) ? 401 : error instanceof HubProtocolError ? status[code] ?? 400 : 500;
+      const json: any = { code };
+      return { status: result, json, text: JSON.stringify(json) };
+    }
+  };
   const selected: DirectoryLookupResult = { ok: true, person: { key: recipient, login: "alex", dn: "private directory data", groups: [] } };
   return { r, owner, recipient, other, lookup, browser, exposureId, grant, selected, link };
 }
@@ -95,14 +117,14 @@ describe("#3370 directory grant recipients", () => {
     const shared = await w.r.call(member, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: grant.id });
     expect(shared.status).toBe(200);
     expect(shared.json.room.id).not.toBe(own.json.room.id);
-    expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${grant.id}?revision=1`)).status).toBe(200);
+    expect((await w.r.fixtureRevokeGrant(w.browser, grant.id, 1)).status).toBe(200);
     const ask = (who: typeof member, roomId: string) => w.r.call(who, "POST", `/hub/v1/rooms/${roomId}/messages`, {
       text: "Hello", idempotencyKey: randomUUID(),
     });
     expect((await ask(member, shared.json.room.id)).status).toBe(403);
     expect((await ask(member, own.json.room.id)).status).toBe(404);
     expect((await ask(w.browser, own.json.room.id)).json.receipt.stage).toBe("queued");
-    expect((await w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/freeze`, { revision: 1 })).status).toBe(200);
+    await w.r.fixtureFreeze(w.browser, w.exposureId, 1);
     expect((await w.r.call(w.browser, "GET", "/hub/v1/exposures")).json.mine[0].canAskAsOwner).toBeUndefined();
     expect((await w.r.call(w.browser, "POST", "/hub/v1/rooms", { exposureId: w.exposureId })).status).toBe(404);
     expect((await ask(w.browser, own.json.room.id)).status).toBeGreaterThanOrEqual(400);
@@ -162,15 +184,15 @@ describe("#3370 directory grant recipients", () => {
     else if (change !== "session") expect(response.json.mine).toEqual([]);
     expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_people").get()).toEqual({ n: 1 });
   });
-  it("refuses unsigned-in, CSRF, cross-origin, non-owner, unknown, stale and frozen exposure requests before selection", async () => {
+  it("the browser write is gone and the grant service checks authorization before selection", async () => {
     const w = await world(), stranger = await w.r.signIn("other");
     expect((await w.grant({}, null)).status).toBe(401);
-    expect((await w.grant({}, w.browser, { "X-AgEnD-Hub-CSRF": "" })).status).toBe(403);
-    expect((await w.grant({}, w.browser, { Origin: "https://elsewhere.example.test" })).status).toBe(403);
+    expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", {})).status).toBe(404);
+    expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", {}, { Origin: "https://elsewhere.example.test" })).status).toBe(403);
     expect((await w.grant({}, stranger)).status).toBe(404);
     expect((await w.grant({ exposureId: randomUUID() })).status).toBe(404);
     expect((await w.grant({ exposureRevision: 2 })).status).toBe(409);
-    expect((await w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/freeze`, { revision: 1 })).status).toBe(200);
+    await w.r.fixtureFreeze(w.browser, w.exposureId, 1);
     expect((await w.grant()).status).toBe(403);
     expect(w.lookup).not.toHaveBeenCalled(); expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
   });

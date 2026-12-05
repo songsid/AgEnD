@@ -1,5 +1,6 @@
 import {afterEach,expect,it} from "vitest";
 import {randomUUID} from "node:crypto";
+import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import {s3bRig} from "./helpers/hub-s3b-rig.js";
 let rig:Awaited<ReturnType<typeof s3bRig>>|undefined;
 afterEach(async()=>{await rig?.close();rig=undefined;});
@@ -46,10 +47,15 @@ it("shows one persistent owner notice for existing-share defaults, never for pri
 });
 it("keeps the daily counter across service recreation and does not rate-limit the owner",async()=>{
  const w=await world();for(let n=0;n<5;n++)await w.send(`Line ${n}`);
+ w.r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at: Date.now() }, state => {
+   state.fleets.push({ id: w.link.fleetId, owner: w.link.owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+ });
+ for (const feature of FEATURES) (w.link.features as Set<string>).add(feature);
  const {HubAgentIntroTool}=await import("../src/hub/agent-intro-tool.js"),{HubCore}=await import("../src/hub/http/core.js");
  const restarted=new HubAgentIntroTool(new HubCore(w.r.httpDeps,w.r.sql));
  expect(restarted.receive({exposureId:w.e.id,revision:1,text:"Six",source:"agent"},w.link,randomUUID())).toMatchObject({ok:false,code:"limit"});
- expect((await w.r.call(w.o,"PUT",`/hub/v1/exposures/${w.e.id}/intro`,{revision:1,text:"Owner override"})).status).toBe(200);
+ expect((await w.r.http.owner({ op: "intro", operationId: randomUUID(), input: { exposureId: w.e.id, revision: 1, text: "Owner override" } }, w.link)).result)
+  .toMatchObject({ ok: true });
  expect((await w.read()).intro).toBe("Owner override");
 });
 it("the migration marks only pre-existing Fleet shares without an explicit introduction",async()=>{

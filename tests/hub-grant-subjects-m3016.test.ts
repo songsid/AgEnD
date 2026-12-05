@@ -1,10 +1,12 @@
 /** Shared owner grants: actual HTTP/session/SQLite with inert AD GUID facts. No account or live directory. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { ownerServiceFixture } from "./helpers/hub-owner-service-fixture.js";
 import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/kept-age.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
+import { createHubDirectoryAdmission } from "../src/hub/directory/admission.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubPolicyService, messageFacts, readMessage } from "../src/hub/policy.js";
 import { buildHubGroupImpact } from "../src/hub/group-policy/admin-impact.js";
@@ -40,15 +42,18 @@ async function world() {
   const policy = createHubGroupPolicyStore({ db: r.db, hubId: r.hubId, realm: "corp", generation: "directory-v1", directory: r.directory,
     audit: { appendInTransaction() {} } as never, current: () => true, now: () => at });
   (r.httpDeps as any).grantDirectory = { policy: () => policy, binding: () => ({ kind: "ready" }) };
+  r.httpDeps.directoryReads = createHubDirectoryAdmission(() => r.httpDeps.current().serverEnabled());
+  await r.restartHttp();
   const browser = await r.signIn("olivia"), other = await r.signIn("outsider"), asker = await r.signIn("alex");
   const exposureId = randomUUID(), link = r.link(randomUUID(), owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
     displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-  const grant = (extra: Record<string, unknown> = {}, b = browser) => r.call(b, "POST", "/hub/v1/grants", {
+  const ownerService = ownerServiceFixture(new HubCore(r.httpDeps, r.sql));
+  const grant = (extra: Record<string, unknown> = {}, b = browser) => ownerService.grant(b, {
     exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn }, ...extra,
   });
-  const search = (kind: "person" | "group", b = browser, extra: Record<string, unknown> = {}) => r.call(b, "POST", `/hub/v1/exposures/${exposureId}/grant-subjects/search`, { exposureRevision: 1, kind, q: "Al", ...extra });
-  return { r, owner, recipient, stranger, group, dn, browser, other, asker, exposureId, link, grant, search,
+  const search = (kind: "person" | "group", b = browser, extra: Record<string, unknown> = {}) => ownerService.search(b, exposureId, { exposureRevision: 1, kind, q: "Al", ...extra });
+  return { r, ownerService, owner, recipient, stranger, group, dn, browser, other, asker, exposureId, link, grant, search,
     // M-4150 B: the Hub keeps each person's AD group facts (up to 13 h) and reads them again in the background or at an
     // administrator's "Check with directory now". A membership change in these tests stands for the directory's change
     // reaching the Hub that way: the kept facts go, so the next check reads the directory.
@@ -73,10 +78,10 @@ describe("M-3016 owner person/group grants", () => {
     expect((await r.call(w.asker, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
     expect((await w.grant({ login: "alex", subject: { kind: "person", person: recipient } })).status).toBe(200);
     const input = { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn, includeNested: true } };
-    const preview = (body = input) => r.call(w.browser, "POST", "/hub/v1/grants/preview", body);
+    const preview = (body = input) => w.ownerService.preview(w.browser, body);
     const first = await preview();
     expect(first.status).toBe(200);
-    expect((await r.call(w.other, "POST", "/hub/v1/grants/preview", input)).status).toBe(403);   // M-4147: not a Hub admin — refused before any exposure lookup
+    expect((await w.ownerService.preview(w.other, input)).status).toBe(403);   // M-4147: not a Hub admin — refused before any exposure lookup
     expect((await w.grant(input)).status).toBe(409);
     expect(first.json.gained).toEqual([{ id: personKeyString(stranger), name: "Sam" }]);
     expect(first.json.lost).toEqual([]);
@@ -148,7 +153,7 @@ describe("M-3016 owner person/group grants", () => {
   });
   it("keeps a person's display name intact even if it looks like a group DN", async () => {
     const w = await world();
-    const out = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 });
+    const out = await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 });
     expect(out.status).toBe(200);
     const name = "CN=Alex,DC=Personal name";
     w.r.db.prepare("UPDATE hub_people SET display_name=? WHERE person=?").run(name, `${w.recipient.realm}/${w.recipient.objectId}`);
@@ -158,12 +163,12 @@ describe("M-3016 owner person/group grants", () => {
   });
   it("caps all new person grants at90d while a90d control still works", async () => {
     const w = await world();
-    const make = (days: number) => w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days });
+    const make = (days: number) => w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days });
     expect((await make(91)).status).toBe(400);
     expect((await make(90)).status).toBe(200);
   });
   it("preserves the recorded expiry of an existing longer personal grant", async () => {
-    const w = await world(), out = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 });
+    const w = await world(), out = await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 });
     expect(out.status).toBe(200);
     const expiry = w.now() + 365 * 86_400_000;
     w.r.db.prepare("UPDATE hub_grants SET expires_at=? WHERE id=?").run(expiry, out.json.grant.id);
@@ -179,7 +184,7 @@ describe("M-3016 owner person/group grants", () => {
   });
   it("selection binds the selected person key instead of silently retargeting a reused login", async () => {
     const w = await world();
-    const out = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7,
+    const out = await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7,
       subject: { kind: "person", person: { ...w.recipient, objectId: randomUUID() } } });
     expect(out.status).toBe(409); expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
   });
@@ -227,7 +232,7 @@ describe("M-3016 owner person/group grants", () => {
   it.each(["person", "group"].flatMap(kind => ["within-window", "expired", "rollback"].map(clock => ({ kind, clock }))))(
     "permanently retires a $kind action proof after $clock clock regression, while a fresh proof works", async ({ kind, clock }) => {
       const w = await world(), out = kind === "group" ? await w.grant()
-        : await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 });
+        : await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 });
       expect(out.status).toBe(200);
       const core = new HubCore(w.r.httpDeps, w.r.sql), context = { requestId: randomUUID(), current: () => true };
       const grant = grantOf(w.r.db.prepare("SELECT * FROM hub_grants WHERE id=?").get(out.json.grant.id) as never);
@@ -279,7 +284,7 @@ describe("M-3016 owner person/group grants", () => {
   it("shows one askable agent for overlapping grants, retaining its still-authorized conversation", async () => {
     const w = await world(), first = await w.grant(); expect(first.status).toBe(200);
     const room = await w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId: first.json.grant.id }); expect(room.status).toBe(200);
-    const personal = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 90 }); expect(personal.status).toBe(200);
+    const personal = await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 90 }); expect(personal.status).toBe(200);
     expect((await w.r.call(w.asker, "GET", "/hub/v1/exposures")).json.askable.map((x: any) => x.grant.id)).toEqual([first.json.grant.id]);
     w.setMembership([]);
     expect((await w.r.call(w.asker, "GET", "/hub/v1/exposures")).json.askable.map((x: any) => x.grant.id)).toEqual([personal.json.grant.id]);
@@ -297,7 +302,7 @@ describe("M-3016 owner person/group grants", () => {
   it("bounds feedback per real session and rejects malformed/CSRF/frozen reads before directory work", async () => {
     const w = await world(), lookup = vi.mocked(w.r.directory.searchGrantPeople!);
     for (const q of ["a", "a".repeat(65), " a", "a\u0000b"]) expect((await w.search("person", w.browser, { q })).status).toBe(400);
-    expect((await w.r.call(w.browser,"POST",`/hub/v1/exposures/${w.exposureId}/grant-subjects/search`,{exposureRevision:1,kind:"person",q:"Al"},{"X-AgEnD-Hub-CSRF":"wrong"})).status).toBe(403);
+    expect((await w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/grant-subjects/search`, { exposureRevision: 1, kind: "person", q: "Al" })).status).toBe(404);
     expect(lookup).not.toHaveBeenCalled();
     for (let i=0;i<30;i++) expect((await w.search("person")).json.ok).toBe(true);
     const limited = await w.search("person"); expect(limited.status).toBe(429); expect(limited.json).toEqual({ ok:false, reason:"limited" }); expect(lookup).toHaveBeenCalledTimes(30);
@@ -351,7 +356,7 @@ describe("M-3016 owner person/group grants", () => {
 
   it("without a chat, an overlapping grant uses the longer valid window", async () => {
     const w=await world(), group=await w.grant({days:7});expect(group.status).toBe(200);
-    const personal=await w.r.call(w.browser,"POST","/hub/v1/grants",{exposureId:w.exposureId,exposureRevision:1,login:"alex",days:90});expect(personal.status).toBe(200);
+    const personal=await w.ownerService.grant(w.browser, {exposureId:w.exposureId,exposureRevision:1,login:"alex",days:90});expect(personal.status).toBe(200);
     expect((await w.r.call(w.asker,"GET","/hub/v1/exposures")).json.askable.map((x:any)=>x.grant.id)).toEqual([personal.json.grant.id]);
   });
 
@@ -450,13 +455,13 @@ it("M-4150 B: a group-granted asker's AD facts are read once, then kept — cata
 
 it("reuses the asker's closed direct room only when they open with a current group grant", async () => {
   const w = await world();
-  const initial = await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, days: 7, login: "alex" });
+  const initial = await w.ownerService.grant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, days: 7, login: "alex" });
   const open = (who: typeof w.asker, grantId: string) => w.r.call(who, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
   const room = (await open(w.asker, initial.json.grant.id)).json.room.id;
   const key = randomUUID();
   const ask = (idempotencyKey: string) => w.r.call(w.asker, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey, text: "Hello" });
   expect((await ask(key)).status).toBe(200);
-  expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${initial.json.grant.id}?revision=1`)).status).toBe(200);
+  expect((await w.ownerService.revoke(w.browser, initial.json.grant.id, 1)).status).toBe(200);
   const fresh = (await w.grant()).json.grant.id;
   expect((await open(w.other, fresh)).status).not.toBe(200);
   expect(w.r.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(room)).toEqual({ state: "closed" });
@@ -475,7 +480,7 @@ it("reuses the asker's closed direct room only when they open with a current gro
 describe("M-4077 direct chat grant and owner bindings", () => {
   async function personalChat() {
     const w = await world();
-    const allowPerson = () => w.r.call(w.browser, "POST", "/hub/v1/grants", {
+    const allowPerson = () => w.ownerService.grant(w.browser, {
       exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7,
     });
     const open = (grantId: string) => w.r.call(w.asker, "POST", "/hub/v1/rooms", { exposureId: w.exposureId, grantId });
@@ -515,7 +520,7 @@ describe("M-4077 direct chat grant and owner bindings", () => {
 
   it.each(["person", "group"])("keeps a different original owner's chat closed on a fresh %s grant", async kind => {
     const w = await personalChat();
-    expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${w.personalGrant}?revision=1`)).status).toBe(200);
+    expect((await w.ownerService.revoke(w.browser, w.personalGrant, 1)).status).toBe(200);
     w.r.db.prepare("UPDATE hub_rooms SET owner_at_creation=? WHERE id=?").run(personKeyString(w.stranger), w.room);
     const fresh = (await (kind === "person" ? w.allowPerson() : w.grant())).json.grant;
     const opened = await w.open(fresh.id);
