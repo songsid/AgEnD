@@ -255,6 +255,8 @@ describe("S-307: ended codes in step 2", () => {
     expect(css).toContain(".hub-code-rows > section + section { margin-top: var(--s-2); }");
     // The rows' paragraphs have no margin, so the list itself clears Create join code above it (capture review).
     expect(css).toContain(".hub-code-rows { margin-top: var(--s-3); }");
+    // Prism: on touch layouts the Ended codes heading has the shared tap height.
+    expect(css).toMatch(/@media \(max-width: 899px\), \(pointer: coarse\) \{[^}]*\}[^@]*\.hub-codes-ended > summary \{ min-height: var\(--tap\); \}/);
     expect(css).toMatch(/\.hub-codes-ended \{ margin-top: var\(--s-3\); \}/);
   });
 });
