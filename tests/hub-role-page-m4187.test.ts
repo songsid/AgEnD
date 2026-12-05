@@ -84,7 +84,10 @@ it.each(["en","zh-TW"] as const)("Permissions: three groups always open, each ma
 it.each(["en","zh-TW"] as const)("one name for the Fleet limit: the phone list says it as the role page and the table foot do (%s)",async lang=>{
  const {p}=await mount(lang),l=L[lang];
  const manager=[...p.root.querySelectorAll(".hub-rm-narrow > li")].find((li:any)=>text(li.querySelector("strong"))===l.manager)!;
- expect(text(manager)).toContain(l.phone);expect(text(p.root.querySelector(".hub-rm-table tfoot th"))).toBe(l.phone.replace(/ 2$/,""));
+ expect(text(manager)).toContain(l.phone);
+ // A head with both people and AD groups breaks only between its parts (it widened the column past a 1024 tablet).
+ const parts=[...p.root.querySelector(".hub-rm-table thead th:not(.hub-rm-corner)")!.querySelectorAll(".hub-rm-part")].map(text);
+ expect(parts).toEqual(lang==="en"?["1 person ·","1 AD group"]:parts.length===2?parts:["?"]);expect(text(p.root.querySelector(".hub-rm-table tfoot th"))).toBe(l.phone.replace(/ 2$/,""));
 });
 it("the members table stacks at the shared PHONE query; the mark keeps one width",()=>{
  const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");

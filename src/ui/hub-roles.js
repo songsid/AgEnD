@@ -31,11 +31,14 @@ export const shownGroups=()=>permissionGroups.map(g=>g.key==="runningHub"?{...g,
 /** One permission count everywhere: of the permissions the pages show (reserved ones are never shown, so never counted). */
 export const permissionTally=role=>{const shown=shownGroups().flatMap(g=>g.permissions);return {held:grantedPermissions(role).filter(p=>shown.includes(p)).length,total:shown.length};};
 const kindText=role=>hr(role.kind==="custom"?"custom":role.kind==="carried-over"?"carried":"builtin");
+/** Holders in a column head ("1 person · 1 AD group") break only between their parts, each part whole, so a role with both
+ *  never widens its column past a 1024 tablet. */
+const holders=(view,role)=>assignmentCount(view,role).split(" · ").map((part,i,all)=>html`${i?" ":""}<span class="hub-rm-part">${part}${i<all.length-1?" ·":""}</span>`);
 function RoleMatrix({view,busy,canEdit,onOpen,onCreate}){
  const roles=adminLast(view.policy.roles),groups=shownGroups();
  return html`<section class="card hub-rm"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
   <div class="hub-rm-wide"><table class="hub-rm-table"><thead><tr><th scope="col" class="hub-rm-corner">${hm("corner")}</th>${roles.map(role=>html`<th scope="col" key=${role.id}>
-    <button type="button" class="hub-rm-role" disabled=${busy} onClick=${()=>onOpen(role.id)}><span class="hub-rm-name">${roleName(role,view)}</span> <span class="hub-rm-sub">${kindText(role)}</span> <span class="hub-rm-sub">${assignmentCount(view,role)}</span></button></th>`)}</tr></thead>
+    <button type="button" class="hub-rm-role" disabled=${busy} onClick=${()=>onOpen(role.id)}><span class="hub-rm-name">${roleName(role,view)}</span> <span class="hub-rm-sub">${kindText(role)}</span> <span class="hub-rm-sub">${holders(view,role)}</span></button></th>`)}</tr></thead>
    ${groups.map(group=>html`<tbody key=${group.key}><tr class="hub-rm-group"><th scope="colgroup" colspan=${roles.length+1}>${hr(group.key)}</th></tr>
     ${group.permissions.map(p=>html`<tr key=${p}><th scope="row" title=${hr("description_"+p)}>${hr(p)}${p.startsWith("team.")?html` <span class="tag">${hr("teamFuture")}</span>`:null}</th>${roles.map(role=>{const on=grantedPermissions(role).includes(p);return html`<td key=${role.id} class=${on?"is-on":"is-off"}><span aria-hidden="true">${on?"✓":"–"}</span><span class="sr-only">${hm(on?"yes":"no")}</span></td>`;})}</tr>`)}</tbody>`)}
    <tfoot><tr><th scope="row">${hr("quota")}</th>${roles.map(role=>html`<td key=${role.id}>${role.defaultMaxFleets}</td>`)}</tr></tfoot></table></div>
