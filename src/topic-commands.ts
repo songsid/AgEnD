@@ -7,6 +7,7 @@ import { LOOPBACK_HOST_NAMES } from "./web-host-guard.js";
 import { closeSync, readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { exec, spawn } from "./child-process.js";
+import { UPDATE_CHAT_LAUNCH_ENV } from "./update-selection-preflight.js";
 import { promisify } from "node:util";
 import { join, basename } from "node:path";
 import { homedir, release } from "node:os";
@@ -1843,8 +1844,10 @@ export class TopicCommands {
     const logPath = updateLogPath(this.ctx.dataDir);
     const ts = new Date().toISOString();
     const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);
+    // S-252 (Prism #4854 r2/r3): typed /update launches with no claim and no launch key, marked as a chat launch: it keeps
+    // today's updater (Phase 1), deliberately, until S-315 — with or without its progress marker.
     const child = spawn(launch.command, launch.args, {
-      detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"], env: withOrigin(origin),
+      detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"], env: { ...withOrigin(origin), [UPDATE_CHAT_LAUNCH_ENV]: "1" },
     });
     if (logFd) closeSync(logFd.fd);
     watchUpdateLaunch(child, message => this.ctx.failUpdateProgress?.(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);

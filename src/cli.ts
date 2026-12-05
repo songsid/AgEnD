@@ -72,6 +72,7 @@ import {
 } from "./update-check.js";
 import { clearUpdateMarker, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
+import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
 import { FLEET_STOP_TIMEOUT_MS, stopDetachedOwner, systemdStopTimeoutMs, detachedProcessStart, detachedProcessExited, type DetachedOwnerState } from "./fleet-stop-budget.js";
 import { fleetServiceOwner } from "./fleet-service-owner.js";
@@ -94,6 +95,11 @@ import { requestSettingsConfirmation, type SettingsInspection } from "./settings
 import { canonicalCliEntry, selfCommand } from "./cli-entry.js";
 import { DIRECT_FLEET_START_ENV, redirectsToService, serviceRunsHome, startedByServiceManager } from "./service-owner.js";
 import { handOff, shouldHandOff } from "./launchd-handoff.js";
+
+// S-252 (Prism #4854 r2): the key a fleet hands the `agend update` it launched, and its mark on a chat /update's,
+// taken out of this process's environment before any command or hook runs — so no npm or other subprocess, on any path,
+// inherits them. Only update's selection reads them (the key: the fleet's /update/preflight header).
+const UPDATE_LAUNCH = takeUpdateLaunch();
 
 /** This fleet's tmux socket (and, with the bundled tmux, its config) in front of `args` (tmux-binary.ts). */
 const tmuxArgs = (args: string[]): string[] => tmuxArgsFor(args);
@@ -1862,9 +1868,29 @@ program
       const service = await transactionServiceOf();
       const switchedOn = process.env.AGEND_UPDATE_TX === "1";
       const runQuiet = (command: string, args: string[]) => { const r = spawnSync(command, args, { encoding: "utf-8", timeout: 60_000, stdio: ["ignore", "pipe", "ignore"] }); return { status: r.status, stdout: r.stdout ?? "" }; };
+      // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
+      // process's with no fleet on this home. Asked only with the switch on and a known target.
+      let readiness: import("./update-selection-preflight.js").SelectionPreflight | null = null;
+      // S-315 (Prism #4854 r3): a chat /update (slash, typed, the Hub notice) keeps today's updater — nothing is asked,
+      // whether or not its progress marker was written.
+      if (switchedOn && targetVersion && !UPDATE_LAUNCH.chat) {
+        const [sel, rd, { readFleetLockRecord }, { loadFleetConfig }] = await Promise.all([import("./update-selection-preflight.js"), import("./update-readiness.js"), import("./fleet-lock.js"), import("./config.js")]);
+        let port = 19280;
+        try { port = loadFleetConfig(FLEET_CONFIG_PATH).health_port ?? 19280; } catch { /* the default port */ }
+        let token = "";
+        try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* no answer without it */ }
+        readiness = await sel.selectionPreflight(targetVersion, {
+          readLock: () => readFleetLockRecord(DATA_DIR),
+          alive: pid => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; } },
+          askFleet: target => sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key),
+          // Fable #4854 R1: with no fleet, P3 judges the unit this update would start the new generation through.
+          runLocal: opts => rd.runUpdatePreflight({ ...opts, noFleetUnit: service.kind === "systemd" && service.owned?.kind === "systemd"
+            ? { manager: service.system ? "system" : "user", unit: service.owned.unit } : null }, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
+        });
+      }
       const choice = phase.selectUpdatePhase({
         switchedOn,
-        preflightClass: switchedOn && targetVersion ? (await (await import("./update-readiness.js")).runUpdatePreflight({ target: targetVersion }, { ...(await import("./update-readiness.js")).defaultReadinessDeps(), home: DATA_DIR })).class : "stop",
+        preflightClass: readiness ? (await import("./update-selection-preflight.js")).selectionClass(readiness) : "stop",
         runningTx: phase.updateTxOf((() => { try { return JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-8")); } catch { return null; } })()),
         targetTx: switchedOn && targetVersion ? phase.targetUpdateTx(runQuiet, "npm", "@songsid/agend", targetVersion) : 0,
         service: service.kind,
@@ -1874,6 +1900,10 @@ program
         journal: journal.state,
         ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}),
       });
+      // With the switch on, say why today's updater runs (a readiness check that had no answer says that too).
+      if (switchedOn && "phase" in choice && choice.phase === 1) {
+        console.log(`  ℹ Today's updater runs: ${UPDATE_LAUNCH.chat ? "a chat /update keeps it for now" : readiness?.source === "none" ? readiness.reason : choice.why}.`);
+      }
       if ("refuse" in choice) {
         console.error(`\n  ✗ Not updated: ${choice.why}\n`);
         setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${choice.why}` });

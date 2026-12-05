@@ -1,12 +1,15 @@
 /** Person-owned app connections. All authority remains in the Hub; names are display data. */
 import {html,useEffect,useMemo,useRef,useState} from "/assets/app-html.js";
-import {lang} from "/assets/app-i18n.js";
+import {lang,register,t} from "/assets/app-i18n.js";
 import {hubConnectorPrompt} from "/assets/connector-prompt.js";
 import {SubjectPicker,subjectText} from "./hub-subject-picker.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { pasteText } from "./hub-people-paste.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
+/* M-4181 (Lumen, the leader's copy): the list card says what it lists; the page keeps the title My AI apps. Its own namespace — a new key is
+   never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
+register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
 export const APP_SCOPES=Object.freeze(["rooms:read","rooms:post","agents:ask"]);
 const keys={"rooms:read":"read","rooms:post":"post","agents:ask":"ask"};
@@ -47,6 +50,8 @@ export function AppConsentPage({client,request,person,returnTo=url=>location.ass
    <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||!scopes.length||!destination} onClick=${()=>finish(false)}>${ha("allow")}</button><button type="button" class="btn hub-app-button" disabled=${busy} onClick=${()=>finish(true)}>${ha("cancel")}</button></div>`}
    ${error?html`<p class="err" role="alert">${error}</p>`:null}</section></div>`;
 }
+/** M-4181: the manual text shows whole — its config block's last line too (7 rows cut Claude Code's JSON after `"agend_hub": {`); two rows spare for the prompt's wrapping. */
+export const manualRows=text=>Math.max(7,String(text||"").split("\n").length+2);
 function SetupCard({address}){
  const[app,setApp]=useState("claude"),[note,setNote]=useState("");const prompt=hubConnectorPrompt(address,app,ha);
  const copy=async text=>{try{await navigator.clipboard.writeText(text);setNote(ha("copied"));}catch{setNote(ha("copyFailed"));}};
@@ -55,7 +60,7 @@ function SetupCard({address}){
   <label class="field"><span>${ha("appChoice")}</span><select value=${app} onChange=${e=>setApp(e.target.value)}>${["claude","codex","generic"].map(key=>html`<option value=${key}>${ha(key)}</option>`)}</select></label>
   <p class="note">${app==="generic"?ha("genericHint"):ha("promptHint",ha(app))}</p>
   ${app!=="generic"?html`<div class="hub-app-actions"><button type="button" class="btn hub-app-button" disabled=${!prompt} onClick=${()=>copy(prompt)}>${ha("copyPrompt")}</button></div>`:null}<p class="note" role="status">${note}</p>
-  <details class="s-ui-disclosure" open=${note===ha("copyFailed")?true:undefined}><summary>${ha("manual")}</summary><div class="s-disclosure-body"><textarea readonly=${true} rows="7" aria-label=${ha("config")} value=${prompt}/></div></details></section>`;
+  <details class="s-ui-disclosure" open=${note===ha("copyFailed")?true:undefined}><summary>${ha("manual")}</summary><div class="s-disclosure-body"><textarea readonly=${true} rows=${manualRows(prompt)} aria-label=${ha("config")} value=${prompt}/></div></details></section>`;
 }
 export function appConnectionDates(connected,lastUsed,now=Date.now()){
  const locale=lang()==="zh-TW"?"zh-TW":"en-GB",at=Number(connected),last=Number(lastUsed);
@@ -71,7 +76,7 @@ export function MyAiAppsPage({client}){
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
-  <section class="card"><h3>${ha("title")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",APP_SCOPES.filter(scope=>app.scopes?.includes(scope)).map(scope=>ha(keys[scope])).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
+  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",APP_SCOPES.filter(scope=>app.scopes?.includes(scope)).map(scope=>ha(keys[scope])).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
 }
 export function AiAppsAdminCard({client}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"aiAppsSettings",undefined,scope),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();

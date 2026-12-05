@@ -202,7 +202,8 @@ skipped because the directory has no email address.
 
 ## Connecting your own AI app
 
-When the Hub offers **My AI apps** (我的 AI App), open it from the person's menu. **Connect your app** shows the
+When the Hub offers **My AI apps** (我的 AI App), open it from its sidebar row, under **My agents** (on a phone, in the
+☰ drawer). **Connect your app** shows the
 **Hub MCP address** with **Copy address** as the main action. For Claude Code or Codex, choose the app, use **Copy setup prompt** and
 paste it into that app. For another MCP app, add the address as a remote MCP server directly; no
 prompt button is offered. **Set it up by hand** opens the manual configuration. The member adds only the Hub's

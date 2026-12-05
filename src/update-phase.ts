@@ -67,6 +67,10 @@ export function selectUpdatePhase(i: PhaseInputs): PhaseChoice {
   if (i.preflightClass !== "self") return one(`the readiness check says ${i.preflightClass}, not self`);
   if (i.runningTx < MIN_UPDATE_TX) return one("the running AgEnD doesn't speak the update transaction");
   if (i.targetTx < MIN_UPDATE_TX) return one("the target AgEnD doesn't speak the update transaction");
+  // S-252 rig (leader 12-05): a hand-started fleet has no service to recover through — an updater that dies mid-attempt
+  // would leave a fleet that refuses to start and a `--recover` that refuses it (no way back). It keeps today's updater
+  // until that path exists.
+  if (i.service === null) return one("a hand-started fleet keeps today's updater (no service to recover it through)");
   if (i.service === "launchd") return one("macOS service installs keep today's updater for now (S-260)");
   // Fable part 5 (c): selection, not the readiness check — the P-checks weren't written for this route.
   if (i.service === "systemd" && i.systemUnit && !i.root) return one("the system service needs root; today's updater handles it");

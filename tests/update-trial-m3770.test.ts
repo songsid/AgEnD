@@ -17,9 +17,12 @@ import { QuiescenceBarrier } from "../src/update-quiescence.js";
 const dirs: string[] = [], outboxes: DeliveryOutbox[] = [];
 afterEach(() => { for (const o of outboxes.splice(0)) o.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const ID = newAttemptId(new Date("2026-11-27T15:00:00Z"), "f0f0f0f0");
-const OLD = { nonce: "a".repeat(32), pid: 5100 };
+const OLD = { nonce: "a".repeat(32), pid: 4_200_005 };
 const TRIAL = { nonce: "b".repeat(32), pid: process.pid };
-const DRIVER = { pid: 4343, token: "t".repeat(32) };
+// Pids that are never this process's (TRIAL.pid) — nor OLD's, DRIVER's: above Linux's pid_max ceiling (2^22) and macOS's
+// 99999, and odd (a Windows pid is a multiple of 4). A fixed 9999 collided with a CI worker whose pid was 9999 (#4855's run 47542135679).
+const NOT_TRIAL = 4_200_001, NOT_TRIAL_2 = 4_200_003;
+const DRIVER = { pid: 4_200_007, token: "t".repeat(32) };
 const turn = (text: string) => ({ type: "fleet_inbound", content: text, meta: { chat_id: "c1", message_id: text, user: "u" } });
 
 /** An attempt walked to `stage`, its old generation acknowledged and, from trial on, its trial generation acknowledged. */
@@ -207,14 +210,14 @@ describe("M-3770 2.5 wiring part 3: trial.prove", () => {
     const f = trialFleet("proving");
     startTrial(f);
     // Asked as the trial but recorded with another pid: the fleet itself refuses.
-    expect(f.fm.proveUpdateTrial(f.attempt, { nonce: TRIAL.nonce, pid: 9999 })).toEqual({ status: "refused", why: `the trial was acknowledged as pid ${TRIAL.pid}, not 9999` });
+    expect(f.fm.proveUpdateTrial(f.attempt, { nonce: TRIAL.nonce, pid: NOT_TRIAL })).toEqual({ status: "refused", why: `the trial was acknowledged as pid ${TRIAL.pid}, not ${NOT_TRIAL}` });
     // A fleet that isn't in trial mode (no updateTrial) refuses.
     const g = trialFleet("proving");
     expect(g.fm.proveUpdateTrial(g.attempt, TRIAL)).toEqual({ status: "refused", why: "this fleet isn't the attempt's trial" });
     // Addressed to another generation's nonce: nobody answers; the bound runs out.
     expect(prove(f, { nonce: OLD.nonce, pid: TRIAL.pid })).toEqual({ ok: false, reason: "the fleet didn't answer request 2 (trial.prove) in time" });
     // The driver expects another pid than the one that answers.
-    expect(prove(f, { nonce: TRIAL.nonce, pid: 7777 })).toEqual({ ok: false, reason: `the trial's answer came from pid ${TRIAL.pid}, not 7777` });
+    expect(prove(f, { nonce: TRIAL.nonce, pid: NOT_TRIAL_2 })).toEqual({ ok: false, reason: `the trial's answer came from pid ${TRIAL.pid}, not ${NOT_TRIAL_2}` });
   });
 });
 

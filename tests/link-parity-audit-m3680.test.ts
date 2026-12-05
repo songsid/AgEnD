@@ -58,7 +58,6 @@ const NAMED: Record<string, string> = {
   "/ui/devices/x": "/ui/devices/<lookup|approve|deny|signout>: routed",
   "/ui/file": "a prefix (/ui/file/<id> is routed)",
   "/ui/fleet/x": "a page address (the shell)",
-  "/ui/hub/ai-apps": "a page on a Hub's own listener, not the Fleet dashboard",
   "/ui/img/emoji": "a prefix (/ui/img/emoji/<name> is routed)",
   "/ui/img/…": "an ellipsis in a comment",
   "/ui/js/x/fleet-route-worker.js": "/ui/js/v-<V>/… is checked as its plain path (M-3314): routed",

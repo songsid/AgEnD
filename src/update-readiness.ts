@@ -29,7 +29,8 @@ import { isExactVersion } from "./update-check.js";
 import { startedByServiceManager, systemdServiceOf } from "./service-owner.js";
 import { checkQuiet, checkSharing, checkSpace, procUidBy, type HostDeps } from "./update-readiness-host.js";
 import { lockHolderAt } from "./home-update-lock.js";
-import { isUpdateInProgress } from "./update-marker.js";
+import { isUpdateInProgress, readUpdateProgress } from "./update-marker.js";
+import { launchMarkerOf } from "./update-selection-preflight.js";
 import { readCurrent } from "./update-journal.js";
 import { launchdSessionType } from "./launchd-service-domain.js";
 import { createRequire } from "node:module";
@@ -189,6 +190,7 @@ export const defaultReadinessDeps = (): ReadinessDeps => ({
   freeBytes: async path => { try { const s = await statfs(path); return Number(s.bavail) * Number(s.bsize); } catch { return null; } },
   lockHolder: path => lockHolderAt(path, admission()),
   updateInProgress: home => { try { return isUpdateInProgress(home); } catch { return false; } },
+  updateMarker: home => { try { return launchMarkerOf(readUpdateProgress(home)); } catch { return null; } },
   journalState: home => readCurrent(home).state,
 });
 
@@ -257,15 +259,38 @@ async function checkService(d: ReadinessDeps): Promise<PreflightCheck | null> {
   if (d.platform !== "linux" || cgroup === null) return { id: "P3", ok: false, code: "service-unknown" };
   const manager = serviceManagerOf(cgroup), unit = systemdServiceOf(cgroup);
   if (!manager || !unit) return { id: "P3", ok: false, code: "service-unknown" };
+  return checkUnit(d, manager, unit, true);
+}
+
+/**
+ * The unit half of P3: the manager may run it (a system unit as root, a user unit with linger), and it is loaded with no
+ * reload pending. `running`: it must also be active (a fleet runs in it); with no fleet (S-252) it need not be.
+ */
+async function checkUnit(d: ReadinessDeps, manager: "user" | "system", unit: string, running: boolean): Promise<PreflightCheck> {
   if (manager === "system" && d.uid !== 0) return { id: "P3", ok: false, code: "system-unit-not-root" };
   if (manager === "user" && (!d.user || !await d.exists(`/var/lib/systemd/linger/${d.user}`))) return { id: "P3", ok: false, code: "linger-off", detail: { user: d.user } };
   const r = await d.run("systemctl", [...(manager === "user" ? ["--user"] : []), "show", `${unit}.service`, "-p", "LoadState", "-p", "ActiveState", "-p", "NeedDaemonReload"], 5000);
   const props = new Map(r.status === 0 ? r.stdout.split("\n").map(l => /^(\w+)=(.*)$/.exec(l.trim())).filter((m): m is RegExpExecArray => !!m).map(m => [m[1]!, m[2]!.trim()]) : []);
-  if (props.get("LoadState") !== "loaded" || !["active", "reloading"].includes(props.get("ActiveState") ?? "") || !["yes", "no"].includes(props.get("NeedDaemonReload") ?? "")) {
+  if (props.get("LoadState") !== "loaded" || (running && !["active", "reloading"].includes(props.get("ActiveState") ?? "")) || !["yes", "no"].includes(props.get("NeedDaemonReload") ?? "")) {
     return { id: "P3", ok: false, code: "service-unknown" };
   }
   if (props.get("NeedDaemonReload") === "yes") return { id: "P3", ok: false, code: "unit-reload-pending" };
   return { id: "P3", ok: true };
+}
+
+/** The systemd unit `agend update` would start the new generation through, with no fleet running (S-252). */
+export interface NoFleetUnit { manager: "user" | "system"; unit: string }
+
+/**
+ * P3 with no fleet (Fable #4854 R1): nothing runs to be brought back, but Phase 2 still starts the new generation through
+ * the service — so the unit `agend update` picked must be one the manager can start now: loaded (not masked, not
+ * found), no reload pending, linger for a user unit. Only then does it pass, as "no fleet". No unit, or not Linux: not-service.
+ */
+async function checkNoFleetService(d: ReadinessDeps, unit: NoFleetUnit | null | undefined): Promise<PreflightCheck | null> {
+  if (d.platform === "win32") return null;                                       // P9's (the Runtime updates itself)
+  if (d.platform !== "linux" || !unit) return { id: "P3", ok: false, code: "not-service", detail: { fleet: "none" } };
+  const c = await checkUnit(d, unit.manager, unit.unit.replace(/\.service$/, ""), false);
+  return c.ok ? { id: "P3", ok: true, detail: { fleet: "none" } } : { ...c, detail: { ...(c.detail ?? {}), fleet: "none" } };
 }
 
 const LAUNCHD_LABEL = "com.agend.fleet";
@@ -375,7 +400,13 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * Run the checks. `target`: the offered version, for P10 (absent: P10 is not reported). `localOnly`: the checks a launch
  * re-proves (P1, P3, P4, P5, P9): no network, since `agend update` pings and checks the target itself.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+/**
+ * `noFleet` (S-252): `agend update` with no fleet running on this home asks this itself — P2 and P3 then judge "no
+ * fleet" (nothing has to be this process; P3 judges `noFleetUnit`, the unit the update would start the new generation
+ * through), never the updater's own pid and parent. With a
+ * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
+ */
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -383,14 +414,14 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   seen(await checkPlatform(d));
   const { check: p1, install, runningRoot } = await checkInstall(d);
   seen(p1);
-  seen(await checkService(d));
+  seen(opts.noFleet ? await checkNoFleetService(d, opts.noFleetUnit) : await checkService(d));
   let ownPackage: string | null = null;
   if (install) { try { ownPackage = await d.realpath(install.packageDir); } catch { ownPackage = null; } }
-  seen(await checkSharing(d, d.home, ownPackage));
+  seen(await checkSharing(d, d.home, ownPackage, !!opts.noFleet));
   if (install) seen(await checkWrite(d, install));
   seen(await checkCopy(d, install, runningRoot));
   seen(await checkSpace(d, d.home, install));
-  seen(await checkQuiet(d, d.home, install, !!opts.localOnly));
+  seen(await checkQuiet(d, d.home, install, !!opts.localOnly, opts.ownLaunchMarker));
   if (install && !opts.localOnly) {
     seen(await checkSource(d, install));
     if (opts.target) seen(await checkTarget(d, install, opts.target));
