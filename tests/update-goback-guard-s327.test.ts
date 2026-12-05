@@ -2,7 +2,7 @@
 // acceptance 3): an ordinary read-only open of the live outbox behind the boot check's confinement, a missing live DB a
 // refusal for now (thrown, never an empty handle or a created DB), the live handle closed even when the copy's open throws.
 import Database from "better-sqlite3";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -51,7 +51,21 @@ describe("S-327: Go back's real S-230 guard", () => {
     const snap = join(mkdtempSync(join(tmpdir(), "gb-snap-")), "delivery-outbox.db"); dirs.push(join(snap, ".."));
     copyFileSync(join(before, "delivery-outbox.db"), snap);
     const h = home(activate([]));
+    const close = vi.spyOn(Database.prototype, "close");
     expect(realGoBackGuard(join(h, "delivery-outbox.db"), ID, AT, snap)).toBe(false);
+    expect(close.mock.contexts.filter(db => (db as Database.Database).name === snap)).toHaveLength(1);   // Fable P3-1: the copy's handle closed
+  });
+
+  it("Fable #4876 P2-3: the live read is SQLite's current WAL view — an activation committed but not checkpointed, its writer still open, gives false", () => {
+    const h = home();
+    const writer = new Database(join(h, "delivery-outbox.db"));
+    try {
+      writer.pragma("journal_mode = WAL");
+      writer.pragma("wal_autocheckpoint = 0");
+      activate([ID])(writer);
+      expect(statSync(join(h, "delivery-outbox.db-wal")).size).toBeGreaterThan(0);                 // only in the WAL
+      expect(realGoBackGuard(join(h, "delivery-outbox.db"), ID, AT, null)).toBe(false);
+    } finally { writer.close(); }
   });
 
   it("the live DB redirected through a symlink is refused (the boot check's confinement)", () => {

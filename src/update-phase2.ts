@@ -14,7 +14,7 @@ import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
 import { acquireInstallLock, type InstallLock, type InstallLockDeps } from "./install-lock.js";
-import { identityOf, openingIdentity, type OwnedService } from "./install-ownership.js";
+import { identityOf, openingIdentity, ownershipDiff, type OwnedService } from "./install-ownership.js";
 import { acquireServiceLock } from "./service-lock.js";
 import type { Lease } from "./state-lease.js";
 import { defaultJournalIo, newAttemptId, openAttempt, readAttemptRecord, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
@@ -23,6 +23,8 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
+import { clearUpdateMarker, isUpdateInProgress, markUpdateInProgress, readUpdateProgress } from "./update-marker.js";
+import { isOwnLaunchMarker, launchMarkerOf } from "./update-selection-preflight.js";
 
 export interface Phase2Input {
   home: string;
@@ -168,7 +170,11 @@ export interface GoBackInput {
   home: string;
   /** The committed attempt to go back from (its retained entry). */
   committedId: string;
-  /** The attempt's service (systemd), or null for a detached fleet. */
+  /**
+   * The host's service now (systemd), or null for a detached fleet — the CLI passes what it finds. Safe because the driver
+   * proves it is the committed update's own (its recorded ownership, service included: ownershipDiff, Prism #4876) and
+   * that it runs the fleet (MainPID = fleet.lock's holder) before anything stops.
+   */
   service: OwnedService | null;
   cliEntry: string;
 }
@@ -185,7 +191,14 @@ export type GoBackRunResult =
  * and S-230's real guard (update-goback-guard.ts) under the locks. No service refresh after: the restored unit is the
  * old version's own. Locks and the state lease are released whatever happens.
  */
-export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & { guard: GoBackGuard }): GoBackRunResult {
+export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
+  guard: GoBackGuard;
+  /**
+   * Take the update's progress record for this Go back (Prism #4876 P2-1), once the locks are held and the install and
+   * the entry are proven — before the attempt opens. A reason refuses, the record untouched; null: it's this Go back's.
+   */
+  claimProgress?(): string | null;
+}): GoBackRunResult {
   const io = x.io ?? defaultJournalIo;
   const offer = readGoBackOffer(i.home, x.date().getTime(), io);
   const entry = offer.eligible.find(e => e.attemptId === i.committedId);
@@ -220,6 +233,12 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & { guard: GoBackGu
     if (!now.ownership.ok) return { ran: false, reason: `the install can't be proven: ${now.ownership.reason}` };
     if (now.tuple.state !== "complete") return { ran: false, reason: `the installed AgEnD can't be read whole: ${now.tuple.reason}` };
     const ownership = now.ownership.value, old = now.tuple.tuple;
+    // Prism #4876 P2-2: the retained artifacts are that install's — the same user, home, prefix, package, bins and service
+    // (a detached update's retained entry has no unit preimage for a service attached since). Refused before anything stops.
+    const changed = ownershipDiff(identity.ownership, ownership);
+    if (changed.length) return { ran: false, reason: `the install changed since that update (${changed.join(", ")})` };
+    const claimed = x.claimProgress?.() ?? null;
+    if (claimed !== null) return { ran: false, reason: claimed };
     x.log(`  Going back from AgEnD v${old.version} to v${entry.from} (go-back ${id} of ${i.committedId})`);
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
     const result = runGoBack(i.home, i.committedId, { id, updater: x.self, from: { name, version: old.version, integrity: old.integrity },
@@ -253,4 +272,22 @@ export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: nu
   const how = res.outcome === "refused" || res.outcome === "abandoned" ? "nothing was changed" : res.outcome === "rolled-back" ? "the current version runs again"
     : res.outcome === "manual" ? "it needs a person: run `agend update --resolve`" : "it resumes on the next fleet start";
   return { lines: [`  ✗ Not gone back to v${r.from}: ${res.reason} — ${how}.`], exitCode: 1 };
+}
+
+/**
+ * Prism #4876 P2-1: `agend update --go-back` takes the update's progress record only when it is free — absent, settled,
+ * or a writer's that is gone (not in progress) — or is the one the fleet wrote for THIS launch: its web receipt, still
+ * "preparing", written by the running fleet (fleet.lock's pid) at the `startedAt` the fleet named at spawn (`receipt`).
+ * Taken: tagged as the transaction's own (S-252), a receipt kept. Otherwise a reason, the record left byte-identical.
+ */
+export function claimGoBackProgress(home: string, receipt: number | undefined, fleetPid: number | null, now = Date.now(), pid = process.pid): string | null {
+  const marker = readUpdateProgress(home);
+  if (marker && receipt !== undefined && fleetPid !== null && isOwnLaunchMarker(launchMarkerOf(marker), receipt, fleetPid)) {
+    markUpdateInProgress(home, now, pid, { writerBound: true });
+    return null;
+  }
+  if (isUpdateInProgress(home)) return "another update's progress is on record";
+  clearUpdateMarker(home);
+  markUpdateInProgress(home, now, pid, { writerBound: true });
+  return null;
 }

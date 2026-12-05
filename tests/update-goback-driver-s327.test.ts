@@ -27,20 +27,24 @@ vi.mock("../src/update-journal.js", async orig => {
 });
 vi.mock("../src/install-ownership.js", async orig => {
   const real = await orig<typeof import("../src/install-ownership.js")>();
-  return { ...real, identityOf: (a: { id: string }) => (a.id === COMMITTED ? { ownership: { prefix: prefixOf() } } : real.identityOf(a as never)) };
+  return { ...real, identityOf: (a: { id: string }) => (a.id === COMMITTED ? { ownership: provenInstall({ home: join(root, "home"), prefix: prefixOf(), service: committedService }).ownership.value } : real.identityOf(a as never)) };
 });
 vi.mock("../src/update-host.js", async orig => {
   const real = await orig<typeof import("../src/update-host.js")>();
-  return { ...real, liveHand: (i: { home: string; prefix: string; service: unknown }) => () => provenInstall(i) };
+  return { ...real, liveHand: (i: { home: string; prefix: string; service: unknown }) => () => liveOverride?.(i) ?? provenInstall(i) };
 });
 
-import { goBackWords, runGoBackUpdate, type Phase2Env } from "../src/update-phase2.js";
+import { claimGoBackProgress, goBackWords, runGoBackUpdate, type Phase2Env } from "../src/update-phase2.js";
 import type { GoBackGuard } from "../src/update-goback.js";
 import type { HostEnv } from "../src/update-host.js";
 
 const COMMITTED = "20261127T180000Z-a1b2c3d4";
 const START = { processStart: "Thu Nov 27 18:00:00 2026" };
 let root = "";
+/** The service the committed update ran under (null: a detached fleet). */
+let committedService: unknown = null;
+/** The live read, when a case needs it unproven. */
+let liveOverride: ((i: { home: string; prefix: string; service: unknown }) => unknown) | null = null;
 const prefixOf = () => join(root, "prefix");
 const committedRecord = { id: COMMITTED, to: { name: "@songsid/agend", version: "2.5.1", integrity: null } };
 function provenInstall(i: { home: string; prefix: string; service: unknown }) {
@@ -53,7 +57,7 @@ function provenInstall(i: { home: string; prefix: string; service: unknown }) {
 }
 
 const dirs: string[] = [];
-afterEach(() => { goBackCalls.length = 0; offer.eligible = []; offer.unavailable = []; goBackResult = null; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { committedService = null; liveOverride = null; goBackCalls.length = 0; offer.eligible = []; offer.unavailable = []; goBackResult = null; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 function world() {
   root = mkdtempSync(join(tmpdir(), "goback-driver-")); dirs.push(root);
   const home = join(root, "home");
@@ -119,6 +123,58 @@ describe("S-327: agend update --go-back's driver", () => {
     expect(existsSync(join(prefixOf(), ".agend-install.lock"))).toBe(false);
   });
 
+  it("Prism #4876 P2-2: the retained update was a detached fleet's, the install now runs a service — refused before anything stops or is claimed", () => {
+    const w = world(); offered();
+    let claims = 0;
+    const service = { kind: "systemd" as const, unit: "com.agend.fleet.service", fragmentPath: join(root, "com.agend.fleet.service") };
+    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, claimProgress: () => { claims++; return null; } });
+    expect(r).toEqual({ ran: false, reason: "the install changed since that update (service)" });
+    expect(goBackCalls).toEqual([]);
+    expect(claims).toBe(0);
+    for (const lock of [join(w.home, ".update.lock"), join(w.home, ".service.lock"), join(prefixOf(), ".agend-install.lock")]) expect(existsSync(lock), lock).toBe(false);
+  });
+
+  it("Prism #4876 P2-1: the progress record is claimed under all three locks, after the proofs, before Go back; a refusal there runs nothing", () => {
+    const w = world(); offered();
+    const atClaim: string[] = [];
+    goBackResult = { ok: true, attempt: { id: "x" } };
+    const claimProgress = () => { atClaim.push(...[join(w.home, ".update.lock"), join(w.home, ".service.lock"), join(prefixOf(), ".agend-install.lock")].filter(existsSync)); return null; };
+    expect(runGoBackUpdate(w.input, { ...w.env, claimProgress }).ran).toBe(true);
+    expect(atClaim).toHaveLength(3);
+    // Not offered: never claimed.
+    offer.eligible = [];
+    let claims = 0;
+    runGoBackUpdate(w.input, { ...w.env, claimProgress: () => { claims++; return null; } });
+    expect(claims).toBe(0);
+    // Claimed elsewhere: not run.
+    offered(); goBackCalls.length = 0;
+    expect(runGoBackUpdate(w.input, { ...w.env, claimProgress: () => "another update's progress is on record" })).toEqual({ ran: false, reason: "another update's progress is on record" });
+    expect(goBackCalls).toEqual([]);
+  });
+
+  it("Fable #4876 P2-1: the running fleet (fleet.lock's holder) isn't the service's MainPID — not run, Go back never asked, locks released", () => {
+    const w = world(); offered();
+    const service = { kind: "systemd" as const, unit: "com.agend.fleet.service", fragmentPath: join(root, "com.agend.fleet.service") };
+    committedService = service;
+    writeFileSync(join(w.home, "fleet.lock"), JSON.stringify({ pid: process.pid, nonce: "n".repeat(32), createdAt: new Date().toISOString(), role: "fleet" }));
+    const host: HostEnv = { ...w.env.host, run: (command, args) => (command === "systemctl" && args.includes("MainPID") ? { status: 0, stdout: "4200045\n" } : { status: 1, stdout: "" }) };
+    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, host });
+    expect(r).toEqual({ ran: false, reason: `the running fleet (pid ${process.pid}) isn't com.agend.fleet.service's (its MainPID is 4200045)` });
+    expect(goBackCalls).toEqual([]);
+    for (const lock of [join(w.home, ".update.lock"), join(w.home, ".service.lock"), join(prefixOf(), ".agend-install.lock")]) expect(existsSync(lock), lock).toBe(false);
+  });
+
+  it.each([
+    ["the install can't be proven", { ownership: { ok: false, reason: "the bin link is someone else's" }, tuple: { state: "partial", reason: "x" } }, "the install can't be proven: the bin link is someone else's"],
+    ["the installed AgEnD can't be read whole", null, "the installed AgEnD can't be read whole: its entry is missing"],
+  ] as const)("Fable #4876 P2-2: %s — not run, Go back never asked, locks released", (_label, read, reason) => {
+    const w = world(); offered();
+    liveOverride = read ? () => read : i => ({ ...provenInstall(i), tuple: { state: "partial", reason: "its entry is missing", paths: [], interpreter: null, execStart: null, unresolved: [] } });
+    expect(runGoBackUpdate(w.input, w.env)).toEqual({ ran: false, reason });
+    expect(goBackCalls).toEqual([]);
+    for (const lock of [join(w.home, ".update.lock"), join(w.home, ".service.lock"), join(prefixOf(), ".agend-install.lock")]) expect(existsSync(lock), lock).toBe(false);
+  });
+
   it("the words: not run, refused, each way back, gone back", () => {
     const at = { id: "x" } as never;
     expect(goBackWords({ ran: false, reason: "no Go back is offered for x" })).toEqual({ lines: ["  ✗ Not gone back: no Go back is offered for x. Nothing was changed."], exitCode: 1 });
@@ -140,11 +196,69 @@ describe("S-327: cli.ts wires --go-back", () => {
     expect(cli.slice(at, at + 600)).toMatch(/--go-back takes no other update option[\s\S]*gateFleetControl\(DATA_DIR, "update", \{ yes: opts\.yes \}\)[\s\S]*await goBackFromCli\(opts\.goBack\);\s*return;/);
   });
 
-  it("goBackFromCli: S-230's real guard, the transaction's tagged marker, no launchd", () => {
+  it("goBackFromCli: S-230's real guard, the progress record only through claimGoBackProgress and only once claimed, no launchd", () => {
     const fn = cli.slice(cli.indexOf("async function goBackFromCli("), cli.indexOf("\n}\n", cli.indexOf("async function goBackFromCli(")));
     expect(fn).toMatch(/import\("\.\/update-goback-guard\.js"\)/);
     expect(fn).toMatch(/guard: realGoBackGuard,/);
+    expect(fn).toMatch(/claimGoBackProgress\(DATA_DIR, UPDATE_LAUNCH\.receipt, readFleetLockRecord\(DATA_DIR\)\?\.pid \?\? null\)/);
+    expect(fn).not.toMatch(/markUpdateInProgress|clearUpdateMarker/);
+    expect(fn.match(/setUpdateProgressStage\(/g)).toHaveLength(2);
+    expect(fn).toMatch(/progress: stage => \{ if \(claimed\) setUpdateProgressStage\(/);
+    expect(fn).toMatch(/if \(claimed\) setUpdateProgressStage\(DATA_DIR, words\.exitCode \? "failed" : "complete"/);
     expect(fn).toMatch(/if \(service\.kind === "launchd"\) \{/);
     expect(fn).toMatch(/\^\\d\{8\}T\\d\{6\}Z-\[a-f0-9\]\{8\}\$/);
+  });
+});
+
+describe("Prism #4876 P2-1: claimGoBackProgress — only a free record, or this launch's own receipt", () => {
+  const recordOf = (home: string) => readFileSync(join(home, "update-in-progress.json"), "utf8");
+  const scratchHome = () => { const h = mkdtempSync(join(tmpdir(), "goback-claim-")); dirs.push(h); return h; };
+  const FLEET = 4_200_041, STARTED = Date.now() - 60_000;              // fresh: within the marker's 15 minutes
+  const webReceipt = (stage: string, startedAt = STARTED, pid = FLEET) => JSON.stringify({ startedAt, pid,
+    progress: { operation: "update", stage, target: { surface: "web", adapterId: "web-update", chatId: "web", messageId: `web-update:${startedAt}` } } });
+
+  it("another update's active receipt (downloading): refused, byte-identical", () => {
+    const h = scratchHome();
+    writeFileSync(join(h, "update-in-progress.json"), webReceipt("downloading", STARTED, process.pid));
+    const before = recordOf(h);
+    expect(claimGoBackProgress(h, undefined, FLEET)).toBe("another update's progress is on record");
+    expect(claimGoBackProgress(h, STARTED, FLEET)).toBe("another update's progress is on record");      // not "preparing", not the fleet's
+    expect(recordOf(h)).toBe(before);
+  });
+
+  it("the fleet's preparing receipt, but not this launch's (another startedAt): refused, byte-identical", () => {
+    const h = scratchHome();
+    writeFileSync(join(h, "update-in-progress.json"), webReceipt("preparing"));
+    const before = recordOf(h);
+    expect(claimGoBackProgress(h, STARTED + 1, FLEET)).toBe("another update's progress is on record");
+    expect(claimGoBackProgress(h, STARTED, FLEET + 1)).toBe("another update's progress is on record");
+    expect(recordOf(h)).toBe(before);
+  });
+
+  it("this launch's own receipt: taken — the receipt kept, this writer's pid, tagged", () => {
+    const h = scratchHome();
+    writeFileSync(join(h, "update-in-progress.json"), webReceipt("preparing"));
+    expect(claimGoBackProgress(h, STARTED, FLEET, STARTED + 5, 4_200_043)).toBeNull();
+    expect(JSON.parse(recordOf(h))).toMatchObject({ startedAt: STARTED, pid: 4_200_043, writerBound: true, progress: { stage: "preparing", target: { messageId: `web-update:${STARTED}` } } });
+  });
+
+  it("no record, or a settled one: a fresh, tagged record of its own", () => {
+    const h = scratchHome();
+    expect(claimGoBackProgress(h, undefined, null, 1_000, 4_200_043)).toBeNull();
+    expect(JSON.parse(recordOf(h))).toEqual({ startedAt: 1_000, pid: 4_200_043, writerBound: true });
+    writeFileSync(join(h, "update-in-progress.json"), webReceipt("complete", Date.now() - 1000));
+    expect(claimGoBackProgress(h, undefined, null, 2_000, 4_200_043)).toBeNull();
+    expect(JSON.parse(recordOf(h))).toEqual({ startedAt: 2_000, pid: 4_200_043, writerBound: true });
+  });
+});
+
+describe("Prism #4876 P2-1: the launch names its receipt — read once, removed from the environment", () => {
+  it("takeUpdateLaunch: the receipt's startedAt (digits only), taken out like the key", async () => {
+    const { takeUpdateLaunch, UPDATE_LAUNCH_RECEIPT_ENV } = await import("../src/update-selection-preflight.js");
+    const env: NodeJS.ProcessEnv = { [UPDATE_LAUNCH_RECEIPT_ENV]: "1796000000123" };
+    expect(takeUpdateLaunch(env)).toEqual({ key: undefined, chat: false, receipt: 1796000000123 });
+    expect(env).toEqual({});
+    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "12x" })).toEqual({ key: undefined, chat: false });
+    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "99999999999999999" })).toEqual({ key: undefined, chat: false });
   });
 });

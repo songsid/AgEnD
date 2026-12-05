@@ -281,7 +281,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const service = await transactionServiceOf();
   if (service.kind === "launchd") { console.error("  ✗ Not gone back: Go back on macOS comes with launchd's update transaction. Nothing was changed."); process.exitCode = 1; return; }
   const { spawnSync } = await import("node:child_process");
-  const [{ runGoBackUpdate, goBackWords }, { realGoBackGuard }, { realHostEnv }, { realHands }, { randomBytes }, { createRequire }] = await Promise.all([
+  const [{ runGoBackUpdate, goBackWords, claimGoBackProgress }, { realGoBackGuard }, { realHostEnv }, { realHands }, { randomBytes }, { createRequire }] = await Promise.all([
     import("./update-phase2.js"), import("./update-goback-guard.js"), import("./update-host.js"), import("./update-recovery/recover.js"), import("node:crypto"), import("node:module")]);
   const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
   const processStart = admission.processStart(process.pid);
@@ -290,21 +290,29 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const self = { pid: process.pid, start: { processStart, ...(ticks !== null && boot !== null ? { startTicks: ticks, bootId: boot } : {}) } };
   const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
   const hands = realHands(DATA_DIR);
-  markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });
+  const { readFleetLockRecord } = await import("./fleet-lock.js");
+  // Prism #4876 P2-1: the progress record is taken only under the locks, once everything is proven (claimGoBackProgress).
+  let claimed = false;
+  const claimProgress = (): string | null => {
+    const refused = claimGoBackProgress(DATA_DIR, UPDATE_LAUNCH.receipt, readFleetLockRecord(DATA_DIR)?.pid ?? null);
+    claimed = refused === null;
+    return refused;
+  };
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry() }, {
     host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
     installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
     proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
     waitHandedBack: done => hands.waitHandedBack(done),
-    progress: stage => { setUpdateProgressStage(DATA_DIR, stage); },
+    progress: stage => { if (claimed) setUpdateProgressStage(DATA_DIR, stage); },
     log: line => console.log(line),
     guard: realGoBackGuard,
+    claimProgress,
   });
   const words = goBackWords(r);
   for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
-  setUpdateProgressStage(DATA_DIR, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() } : r.ran ? { version: r.from } : {});
-  // A marker left behind (nothing ran, or refused before the stop) is this writer's, tagged: once it exits, no update (S-252).
+  // Only a record this Go back took (a web launch's unclaimed receipt is failed by the fleet's launch watcher on our exit).
+  if (claimed) setUpdateProgressStage(DATA_DIR, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() } : r.ran ? { version: r.from } : {});
   process.exitCode = words.exitCode;
 }
 
