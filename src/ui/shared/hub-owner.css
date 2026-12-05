@@ -191,6 +191,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-groups .field input, .hub-groups .field select, .hub-join-step2 .field input,
   .hub-join-step2 .field select, .hub-subject-picker input, .hub-subject-picker select { min-height: var(--tap); }
   .hub-group-cap, .hub-join-step2 .check { min-height: var(--tap); }
+  .hub-codes-ended > summary { min-height: var(--tap); }   /* S-307 (Prism): the Ended codes heading is a touch target too */
 }
 
 /* The granting administrator must see a Team's size and leads at every width. */
@@ -385,6 +386,13 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 .hub-person-perms { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--border); }
 .card .hub-person-perms h4 { margin: 0 0 var(--s-1); font-size: var(--fs-md); font-weight: var(--fw-bold); color: var(--text); }   /* above the ability names, not under them; 700 because CJK fonts have no 600 (leader) */
 .hub-person-perm-table .tag.ok { background: var(--ok-bg); color: var(--ok); }   /* Allowed reads green; Not allowed and code stay neutral, Can't tell stays warn */
+/* S-307: join codes in step 2 — about 8px between code rows (Lumen); ended codes under their own collapsed heading. */
+.hub-code-rows { margin-top: var(--s-3); }   /* clear of Create join code above */
+.hub-code-rows > section + section { margin-top: var(--s-2); }
+.hub-code-rows > section > p { margin: 0; }
+.hub-codes-ended { margin-top: var(--s-3); }
+.hub-codes-ended > summary { cursor: pointer; color: var(--text-2); }
+.hub-codes-ended > .hub-code-rows { margin-top: var(--s-2); }
 .hub-person-perm-table tbody td:first-of-type { width: 7rem; padding-inline-end: var(--s-3); white-space: nowrap; }
 .hub-person-perm-table [data-why] { margin: var(--s-1) 0 0; }
 @media (max-width: 599px) {

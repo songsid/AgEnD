@@ -19,6 +19,15 @@ register("hubCodeCreate", {
     noGroups: "無法選「一個 AD 群組」：這個目錄無法列出群組（需要 Active Directory 並使用 LDAPS）。" },
 });
 const hc = key => t(`hubCodeCreate.${key}`);
+// S-307: ended codes, grouped under their own collapsed heading. An ended code's text is wiped by the Hub (by design), so a
+// row says when it was created and when it ended instead (leader: option A).
+register("hubCodeEnded", {
+  en: { heading: "Ended codes ({0})", created: "Created {0}", ended: "Ended {0}" },
+  "zh-TW": { heading: "已結束的加入碼（{0}）", created: "建立於 {0}", ended: "結束於 {0}" },
+});
+const hx = (key, ...args) => t(`hubCodeEnded.${key}`, ...args);
+// When it ended: the Hub's endedAt; an older Hub without it still knows an expired code ended at its expiry.
+const endedAt = row => Number.isFinite(row.endedAt) ? row.endedAt : row.state === "expired" && Number.isFinite(row.expiresAt) ? row.expiresAt : null;
 import { jf } from "./hub-joincode-flow-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
@@ -156,6 +165,18 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
   };
   if (!usable) return null;
   const rows = data?.client === client ? data.codes : [];
+  const liveRows = rows.filter(row => row.state === "live"), ended = rows.filter(row => row.state !== "live");
+  const codeRow = row => { const isLive = row.state === "live", end = isLive ? null : endedAt(row);
+    return html`<section key=${row.id} data-enrolment-code=${row.id} data-code-state=${row.state}>
+      <p><span class="tag">${he(["live", "expired", "exhausted", "revoked"].includes(row.state) ? row.state : "expired")}</span> <span>${he("used", row.uses, row.maxUses)}</span></p>
+      ${isLive && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note">${he("handoff", host)}</p>` : null}
+      <p class="note">${t(row.perPersonFleets === 1 ? "hubCodeScopeLine.one" : "hubCodeScopeLine.many", he("scope"), row.scope?.kind === "group" ? row.scope.dn : he("directory"), row.perPersonFleets)}</p>
+      ${isLive ? html`<p class="note">${he("until", time(row.expiresAt))}${row.inFlight ? html` · ${he("pending", row.inFlight)}` : null}</p>`
+        : html`<p class="note" data-code-times>${[Number.isFinite(row.createdAt) ? hx("created", time(row.createdAt)) : null, end !== null ? hx("ended", time(end)) : null].filter(Boolean).join(" · ")}</p>`}
+      ${isLive && row.code ? html`<div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => copy(row)}>${he(copied === row.id ? "copied" : "copy")}</button>
+        <button type="button" class="btn btn-sm btn-danger" disabled=${busy || !!endingRow} onClick=${() => setEnding({ client, id: row.id })}>${he("end")}</button></div>` : null}
+      ${row.recent?.length ? html`<details><summary>${he("recent")}</summary><ul>${row.recent.slice(0, 50).map((use, index) => html`<li key=${index}>${use.label} · ${use.owner?.name || use.owner?.login || ""} · ${time(use.at)}</li>`)}</ul></details>` : null}
+    </section>`; };
   const endingRow = ending?.client === client ? rows.find(row => row.id === ending.id && row.state === "live") : null;
   const joining = endingRow && Number.isSafeInteger(endingRow.inFlight) && endingRow.inFlight >= 0 ? endingRow.inFlight : 0;
   const names = Array.isArray(endingRow?.inFlightLabels) ? endingRow.inFlightLabels.filter(name => typeof name === "string").slice(0, 3) : [];
@@ -166,15 +187,9 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
     ${success ? html`<p class="note" role="status">${success}</p>` : null}
     ${capacity ? html`<p class="note" role="status">${he("capacity", capacity.free, capacity.max)}</p>` : null}
     ${loading ? html`<${Skeleton} variant="rows" lines=${2} />` : !rows.length && !error ? html`<${Empty} title=${he("empty")} hint=${he("emptyHint")} />` : null}
-    ${rows.map(row => html`<section key=${row.id} data-enrolment-code=${row.id}>
-      <p><span class="tag">${he(["live", "expired", "exhausted", "revoked"].includes(row.state) ? row.state : "expired")}</span> <span>${he("used", row.uses, row.maxUses)}</span></p>
-      ${row.state === "live" && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note">${he("handoff", host)}</p>` : null}
-      <p class="note">${t(row.perPersonFleets === 1 ? "hubCodeScopeLine.one" : "hubCodeScopeLine.many", he("scope"), row.scope?.kind === "group" ? row.scope.dn : he("directory"), row.perPersonFleets)}</p>
-      <p class="note">${he("until", time(row.expiresAt))}${row.inFlight ? html` · ${he("pending", row.inFlight)}` : null}</p>
-      <div class="n-actions">${row.state === "live" && row.code ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => copy(row)}>${he(copied === row.id ? "copied" : "copy")}</button>
-        <button type="button" class="btn btn-sm btn-danger" disabled=${busy || !!endingRow} onClick=${() => setEnding({ client, id: row.id })}>${he("end")}</button>` : null}</div>
-      ${row.recent?.length ? html`<details><summary>${he("recent")}</summary><ul>${row.recent.slice(0, 50).map((use, index) => html`<li key=${index}>${use.label} · ${use.owner?.name || use.owner?.login || ""} · ${time(use.at)}</li>`)}</ul></details>` : null}
-    </section>`)}
+    ${liveRows.length ? html`<div class="hub-code-rows">${liveRows.map(codeRow)}</div>` : null}
+    ${ended.length ? html`<details class="hub-codes-ended" data-ended-codes=${ended.length}><summary>${hx("heading", ended.length)}</summary>
+      <div class="hub-code-rows">${ended.map(codeRow)}</div></details>` : null}
     ${copied === "failed" ? html`<p class="note" role="status">${he("copyFailed")}</p>` : null}
     ${open ? html`<${CreateCode} client=${client} busy=${busy} enabled=${enabled} groupScope=${groupScope} onCreate=${input => mutate("create", input)} onClose=${() => { if (!writing.current) setOpen(false); }} />` : null}
     ${endingRow ? html`<${Dialog} title=${jf("endTitle")} busy=${busy} onClose=${() => { if (!writing.current) setEnding(null); }} actions=${html`

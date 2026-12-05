@@ -156,8 +156,10 @@ export class HubEnrolmentCodes {
     if (rows.length > 4096) throw new HubProtocolError("uncertain");
     return rows.map(row).flatMap(c => {
       this.end(c); const state = this.state(c);
-      if (state !== "live" && (c.endedAt ?? (c.revokedAt ?? (this.state(c) === "expired" ? c.expiresAt : this.deps.now()))) <= this.deps.now() - 7 * 86400000) return [];
-      return [{ id: c.id, code: state === "live" ? this.open(c) : null, state, createdAt: c.createdAt, expiresAt: c.expiresAt,
+      // S-307: when it ended, as end() records it (the row read before end() may not carry it yet).
+      const endedAt = state === "live" ? null : c.endedAt ?? (c.revokedAt ?? (state === "expired" ? c.expiresAt : this.deps.now()));
+      if (endedAt !== null && endedAt <= this.deps.now() - 7 * 86400000) return [];
+      return [{ id: c.id, code: state === "live" ? this.open(c) : null, state, createdAt: c.createdAt, expiresAt: c.expiresAt, endedAt,
         maxUses: c.maxUses, uses: c.uses, perPersonFleets: c.perPersonFleets, scope: structuredClone(c.scope) }];
     });
   }

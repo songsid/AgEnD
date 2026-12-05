@@ -53,7 +53,7 @@ register("hubJoinSteps", {
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
     step2: "誰可以連接 Fleet", step2Hint: "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。", step2CountAllOne: "允許清單有 1 個項目可以連接 Fleet。", step2CountAll: "允許清單有 {0} 個項目可以連接 Fleet。", step2CountOne: "允許清單有 {0} 個項目，其中 1 個可以連接 Fleet。", step2Count: "允許清單有 {1} 個項目，其中 {0} 個可以連接 Fleet。", step2CountNone: "允許清單還沒有項目", step2CountPaused: "允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。",
     step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。", step2AdminCode: "你在下方建立的有效加入碼也算完成這一步。",
-    step2Either: "用允許清單或加入碼，兩種都可以。", step2CodeOnly: "在下方建立加入碼；有一組有效的加入碼，這一步就算完成。", step3CodeOnly: "用加入碼加入的成員需要那組碼：請傳步驟 2 那組碼的說明（按那組碼的「複製」）。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。",
+    step2Either: "用允許清單或加入碼，兩種都可以。", step2CodeOnly: "在下方建立加入碼；有一組有效的加入碼，這一步就算完成。", step3CodeOnly: "用加入碼連接的成員需要那組碼：請傳步驟 2 那組碼的說明（按那組碼的「複製」）。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。",
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
