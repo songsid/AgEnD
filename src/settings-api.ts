@@ -62,7 +62,7 @@ import { authorizeExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "
 import { isSettingsPage } from "./web-shell-routes.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync, statSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { CompanyIdentityChanged } from "./hub/join/trust.js";
 import { CompanyBrowserHostnameConflict } from "./hub/join/protocol.js";
 import { HubProtocolError, validated, uuid } from "./hub/validation.js";
@@ -152,6 +152,8 @@ export interface SettingsApiContext extends AppShellContext {
   /** S3c (S-55): the member's exposures (null: no Hub member composed here — the routes answer 404 "unavailable"). */
   hubSharing?(): import("./hub-sharing-notice.js").HubSharingController | null;
   hubMemberExposures?(): import("./hub/member/exposure-api.js").HubMemberExposureApi | null;
+  /** M-4183 S-322: managing this Fleet's shared agents on the Hub (owner-manage-v1); null: no Hub member composed here. */
+  hubMemberOwner?(): import("./hub/member/owner-manage.js").HubMemberOwnerApi | null;
   /** S3c PR B: the member's pairing (null: no Hub member composed here — the routes answer 404 "unavailable"). */
   hubMemberPairing?(): ReturnType<typeof import("./hub/member/pairing-api.js").createHubMemberPairingApi> | null;
   hubMemberPairingView?(): Promise<import("./hub-pairing-summary.js").HubPairingView>;
@@ -1356,6 +1358,8 @@ export function handleSettingsRequest(
     }
     json(res, 405, { error: "method_not_allowed" }); return true;
   }
+
+  if (path === "/api/hub/member/agents" || path.startsWith("/api/hub/member/agents/")) return hubMemberOwnerRoute(req, res, url, ctx, method, path);
 
   // #3423: an original private cookie session owns each company-join operation. No header token or Hub identity is Fleet authority.
   const companyRoute = path.match(/^\/api\/hub\/member\/company-join(?:\/(start|resume|cancel|bridge|repair-trust|probe|reconnect|remove))?$/);
@@ -2582,4 +2586,105 @@ export function handleSettingsRequest(
 
   json(res, 404, { error: "not found" });
   return true;
+}
+
+/**
+ * M-4183 S-322 (design §2 G1/G2, §5 "Fleet side"): Settings → Hub → Shared agents, over owner-manage-v1. Every route is an
+ * admin's (an admin session on any listener, or the header token: G1). Reads and narrowing run at once. Widening (add,
+ * extend, resume, findable on, use the previous list) is one held change, POST /api/hub/member/agents/changes, accepted
+ * only as a confirmed Settings replay — the header token alone gets `admin_confirmation_required` (G2). The Fleet keeps
+ * nothing beyond the answer: cursors go to the Hub unchanged.
+ */
+function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL, ctx: SettingsApiContext, method: string, path: string): boolean {
+  if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "hub_member_not_over_public_link" }); return true; }   // M-3278: its admin may
+  const api = ctx.hubMemberOwner?.() ?? null;
+  if (!api) { json(res, 404, { error: "unavailable" }); return true; }
+  type Refusal = import("./hub/member/owner-manage.js").HubOwnerRefusal;
+  const refused = (err: unknown) => {
+    const r = err as Partial<Refusal>, code = typeof r.code === "string" ? r.code : "uncertain";
+    json(res, code === "invalid" ? 400 : 409, { ok: false, error: code === "hub-too-old" ? "hub_too_old" : code, retryable: r.retryable === true });
+  };
+  const id = "[0-9a-f-]{36}";
+  const m = (re: string) => new RegExp(`^/api/hub/member/agents${re}$`).exec(path);
+  const cursor = url.searchParams.get("cursor") ?? undefined;
+  // The Idempotency-Key header is the write's operation id (G10): a retry with the same key replays on the Hub.
+  const key = req.headers["idempotency-key"];
+  const operationId = typeof key === "string" ? key : undefined;
+  if (operationId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(operationId)) { json(res, 400, { ok: false, error: "invalid" }); return true; }
+
+  if (path === "/api/hub/member/agents/changes") {
+    if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
+    const execution = settingsRequestExecution(req);
+    let allowed = false; try { allowed = !!execution && isSettingsReplay(req) && settingsRequestLocalAdmin(req); } catch { /* stale */ }
+    if (!allowed || !execution) { json(res, 403, { error: "admin_confirmation_required" }); return true; }
+    readBody(req, 256 * 1024).then(async (bytes) => {
+      execution.assert();
+      if ((ctx.hubMemberOwner?.() ?? null) !== api) { json(res, 409, { ok: false, error: "unavailable" }); return; }
+      // Asked again before each item goes out: the confirmed change, its live administrator and the same member (G2).
+      const current = () => { try { return settingsRequestLocalAdmin(req) && (ctx.hubMemberOwner?.() ?? null) === api; } catch { return false; } };
+      try { json(res, 200, { ok: true, ...(await api.apply(JSON.parse(bytes.toString("utf8")), current)) }); } catch (err) { refused(err); }
+    }).catch(() => json(res, 400, { ok: false, error: "invalid" }));
+    return true;
+  }
+
+  const caller = guestSettingsCaller(req, url, ctx);
+  if (!caller) { json(res, 403, { error: "admin_required" }); return true; }
+  // A read: the same live caller and the same composed member when the Hub answers.
+  const read = (run: () => Promise<unknown>) => {
+    void run().then(value => {
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      if ((ctx.hubMemberOwner?.() ?? null) !== api) return json(res, 409, { ok: false, error: "unavailable" });
+      json(res, 200, { ok: true, value });
+    }, refused);
+    return true;
+  };
+  // A write: its body, then the caller and member checked again before anything is sent. A read with a body (a search,
+  // a group preview) is also checked after the Hub answers, before anything it disclosed goes out (G1).
+  const write = (max: number, run: (body: Record<string, unknown>, op: string) => Promise<unknown>, disclose = false) => {
+    readBody(req, max).then(async (bytes) => {
+      if (guestSettingsCaller(req, url, ctx) !== caller) { json(res, 401, { error: "no longer authorized" }); return; }
+      if ((ctx.hubMemberOwner?.() ?? null) !== api) { json(res, 409, { ok: false, error: "unavailable" }); return; }
+      const body = JSON.parse(bytes.toString("utf8") || "{}") as unknown;
+      if (!body || typeof body !== "object" || Array.isArray(body)) { json(res, 400, { ok: false, error: "invalid" }); return; }
+      // A write's retry must replay, not repeat (G10): the caller names it with its Idempotency-Key. Reads need none.
+      if (!disclose && operationId === undefined) { json(res, 400, { ok: false, error: "idempotency_key_required" }); return; }
+      let value: unknown;
+      try { value = await run(body as Record<string, unknown>, operationId ?? randomUUID()); } catch (err) { refused(err); return; }
+      if (disclose && guestSettingsCaller(req, url, ctx) !== caller) { json(res, 401, { error: "no longer authorized" }); return; }
+      if (disclose && (ctx.hubMemberOwner?.() ?? null) !== api) { json(res, 409, { ok: false, error: "unavailable" }); return; }
+      json(res, 200, { ok: true, value });
+    }).catch(() => json(res, 400, { ok: false, error: "invalid" }));
+    return true;
+  };
+
+  if (path === "/api/hub/member/agents") {
+    if (method !== "GET") { json(res, 405, { error: "method_not_allowed" }); return true; }
+    const state = api.state();
+    if (state !== "ready") { json(res, 200, { ok: true, state }); return true; }   // an older Hub: hubTooOld, nothing sent
+    void api.read("view", { ...(cursor ? { cursor } : {}) }).then(value => {
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      if ((ctx.hubMemberOwner?.() ?? null) !== api) return json(res, 409, { ok: false, error: "unavailable" });
+      json(res, 200, { ok: true, state, value });
+    }, refused);
+    return true;
+  }
+  let r: RegExpExecArray | null;
+  if ((r = m(`/(${id})`)) && method === "GET") return read(() => api.read("detail", { exposureId: r![1] }));
+  if ((r = m(`/(${id})/grants`)) && method === "GET") return read(() => api.read("grants", { exposureId: r![1], ...(cursor ? { cursor } : {}) }));
+  if ((r = m(`/(${id})/previous`)) && method === "GET") return read(() => api.read("previous-view", { exposureId: r![1] }));
+  if ((r = m(`/(${id})/activity`)) && method === "GET") return read(() => api.read("activity", { exposureId: r![1] }));
+  if ((r = m(`/(${id})/rooms`)) && method === "GET") return read(() => api.read("rooms", { exposureId: r![1], ...(cursor ? { cursor } : {}) }));
+  const exposureId = (r = m(`/(${id})(?:/.*)?`)) ? r[1]! : null;
+  if (!exposureId) { json(res, 404, { error: "not_found" }); return true; }
+  // Reads that carry a body (a search query or pasted list, a group preview): POST, never stored.
+  if (m(`/${id}/search`) && method === "POST") return write(64 * 1024, body => api.read("search", { ...body, exposureId }), true);
+  if (m(`/${id}/grant-preview`) && method === "POST") return write(8192, body => api.read("grant-preview", { ...body, exposureId }), true);
+  // Narrowing and the owner's own agent text, at once (G2).
+  if ((r = m(`/${id}/grants/(${id})`)) && method === "DELETE") { const grantId = r[1]!; return write(1024, (body, op) => api.write("revoke", { grantId, revision: body.revision }, op)); }
+  if (m(`/${id}/pause`) && method === "POST") return write(1024, (body, op) => api.write("sharing", { exposureId, revision: body.revision, sharingEpoch: body.sharingEpoch, paused: true }, op));
+  if (m(`/${id}/intro`) && method === "PUT") return write(16 * 1024, (body, op) => api.write("intro", { exposureId, revision: body.revision, text: body.text }, op));
+  if (m(`/${id}/quota`) && method === "PUT") return write(1024, (body, op) => api.write("quota", { exposureId, revision: body.revision, visible: body.visible }, op));
+  if (m(`/${id}/room-discovery`) && method === "PUT") return write(1024, (body, op) => api.write("room-discovery", { exposureId, exposureRevision: body.exposureRevision, ifRevision: body.ifRevision, findable: body.findable }, op));
+  if ((r = m(`/${id}/rooms/(${id})`)) && method === "DELETE") { const roomId = r[1]!; return write(1024, (_b, op) => api.write("room-remove", { exposureId, roomId }, op)); }
+  json(res, 405, { error: "method_not_allowed" }); return true;
 }

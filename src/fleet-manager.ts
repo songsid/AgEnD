@@ -3360,6 +3360,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** S3c (S-55): the member's exposure API, attached by S5's member composition (null: no Hub member here). */
   private hubMemberExposureApi: import("./hub/member/exposure-api.js").HubMemberExposureApi | null = null;
   hubMemberExposures(): import("./hub/member/exposure-api.js").HubMemberExposureApi | null { return this.hubMemberExposureApi; }
+  /** M-4183 S-322: Settings → Hub → Shared agents over owner-manage-v1, attached by the member composition (null: none). */
+  private hubMemberOwnerApi: import("./hub/member/owner-manage.js").HubMemberOwnerApi | null = null;
+  hubMemberOwner(): import("./hub/member/owner-manage.js").HubMemberOwnerApi | null { return this.hubMemberOwnerApi ?? null; }
   attachHubMemberExposures(api: import("./hub/member/exposure-api.js").HubMemberExposureApi | null): void {
     this.hubMemberExposureApi = api;
     this.hubPolicyAttentionOf()?.reconcile();
@@ -4672,6 +4675,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           pictureSources: agent => this.hubPictureSources(agent),
           sharingNotice: value => this.recordHubSharingNotice(value),
           attachSharing: controller => { this.hubSharingController = controller; },
+          attachOwnerManage: api => { this.hubMemberOwnerApi = api; },
           maxCrossInstanceMessageBytes: () => this.fleetConfig?.defaults?.max_cross_instance_message_bytes,
           // P1 representative mode (docs/design/hub-representative-agent.md): ordinary delivery + the report_result hook.
           representative: {
@@ -6428,6 +6432,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       },
       hubExposure: (input: unknown) => {
         const api = this.hubMemberExposureApi;
+        if (!api) throw Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" });
+        return api.preview(input);
+      },
+      // M-4183 S-322: a held change to the shared agents on the Hub — its summary from the request alone.
+      hubOwnerChanges: (input: unknown) => {
+        const api = this.hubMemberOwnerApi ?? null;
         if (!api) throw Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" });
         return api.preview(input);
       },

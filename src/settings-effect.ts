@@ -65,6 +65,8 @@ export interface SettingsEffectContext {
   hubPageSharing?(): { enabled: boolean };
   hubPilotTrust?(): { enabled: boolean };
   hubExposure?(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
+  /** M-4183 S-322: a held change to this Fleet's shared agents on the Hub (grants, extends, resume, findable on, previous list). */
+  hubOwnerChanges?(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** S3c PR B: a Hub pairing step's summary (connect, confirm the fingerprint, disconnect). Throws on a refused input. */
   hubPairing?(action: "connect" | "confirm" | "disconnect", input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** M-3734: each guest's derived agents now (#1920's access while no grants are saved), for Start from today's guests. */
@@ -89,6 +91,7 @@ export function isSettingsMutation(method: string, path: string): boolean {
   if (method === "PUT" && (path === "/api/settings/hub/run" || path === "/api/settings/hub/preview")) return true;   // #3451 (M-2682)
   if (method === "POST" && path === "/api/settings/general-location") return true;
   if (method === "POST" && path === "/api/hub/member/exposures") return true;      // S3c: an owner's publish/revise
+  if (method === "POST" && path === "/api/hub/member/agents/changes") return true;   // M-4183 S-322: widening who may ask (G2)
   if (method === "POST" && /^\/api\/hub\/member\/pairing\/(?:connect|confirm|disconnect)$/.test(path)) return true;   // S3c PR B
   if (method === "POST" && path === "/api/settings/public-tunnel-token/apply") return true;
   // AGEND-144 (Prism on #3536/#3539): installing an AI CLI on the AgEnD computer from the dashboard is a held change like any other that acts on the host.
@@ -315,6 +318,20 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     try { preview = context.hubExposure(body); } catch (err) {
       const code = String((err as { code?: string }).code ?? "conflict");
       throw new SettingsConfirmationError(code === "hub_member_unavailable" ? 404 : 409, code);
+    }
+    const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    return { diff: { ...diff, fingerprint: settingsFingerprint([operation, body]), summary: preview.summary, summary_i18n: preview.summary_i18n, affectedConnections: [],
+      authority: HUB_AUTHORITY } };
+  }
+  // M-4183 S-322 (design §2 G2): one batch that widens who may ask this Fleet's shared agents. Like publish, nothing in
+  // the fleet config changes: the effect is the request, and each item's operation id is held with it, so a retried
+  // Apply replays on the Hub instead of repeating.
+  if (path === "/api/hub/member/agents/changes") {
+    if (method !== "POST" || !context.hubOwnerChanges) throw new SettingsConfirmationError(404, "hub_member_unavailable");
+    let preview: { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
+    try { preview = context.hubOwnerChanges(body); } catch (err) {
+      const code = String((err as { code?: string }).code ?? "conflict");
+      throw new SettingsConfirmationError(code === "hub_member_unavailable" ? 404 : code === "invalid" ? 400 : 409, code);
     }
     const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
     return { diff: { ...diff, fingerprint: settingsFingerprint([operation, body]), summary: preview.summary, summary_i18n: preview.summary_i18n, affectedConnections: [],

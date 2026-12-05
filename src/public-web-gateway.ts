@@ -218,6 +218,14 @@ function isPublicPrivilegedSettingsRoute(method: string, path: string): boolean 
   if (method === "POST" && /^\/api\/settings\/hub\/browser-certificate\/(?:prepare|apply)$/.test(path)) return true;
   if (method === "POST" && /^\/api\/hub\/member\/pairing\/notices\/[0-9a-f-]{36}\/review$/.test(path)) return true;
   if (method === "GET" && /^\/api\/hub\/member\/(?:exposures|pairing|company-join(?:\/bridge)?)$/.test(path)) return true;
+  // M-4183 S-322 (design §2 "Away from the Fleet's computer", 7933bf90): Settings → Hub → Shared agents for an admin over the link.
+  {
+    const id = "[0-9a-f-]{36}", agents = (re: string) => new RegExp(`^/api/hub/member/agents${re}$`).test(path);
+    if (method === "GET" && (agents("") || agents(`/${id}(?:/(?:grants|previous|activity|rooms))?`))) return true;
+    if (method === "POST" && (agents("/changes") || agents(`/${id}/(?:search|grant-preview|pause)`))) return true;
+    if (method === "PUT" && agents(`/${id}/(?:intro|quota|room-discovery)`)) return true;
+    if (method === "DELETE" && agents(`/${id}/(?:grants|rooms)/${id}`)) return true;
+  }
   if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|sharing-policy-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
   if ((method === "GET" || method === "POST") && path === "/api/settings/general-location") return true;
   if (method === "GET" && path === "/api/settings/runtimes") return true;

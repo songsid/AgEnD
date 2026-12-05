@@ -10,6 +10,7 @@ import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.j
 import { HubDirectRooms } from "../member/direct-rooms.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "../direct-posts-model.js";
 import {HubMemberAgentIntro} from "../member/agent-intro.js";
+import { createHubMemberOwnerApi, HubMemberOwnerManage } from "../member/owner-manage.js";
 import { HUB_MEMBER_SHARING_MIGRATION, HubMemberSharingJournal } from "../member/sharing-journal.js";
 import { HubMemberSharing } from "../member/sharing.js";
 import { HubMemberSharingLink } from "../member/sharing-link.js";
@@ -119,6 +120,8 @@ export interface HubMemberFactoryOptions {
   pictureSources?(agent: string): MemberPictureSources;
   sharingNotice?(notice: import("../../hub-sharing-notice.js").HubSharingNotice): Promise<boolean>;
   attachSharing?(controller: import("../../hub-sharing-notice.js").HubSharingController | null): void;
+  /** M-4183 S-322: Settings → Hub → Shared agents over owner-manage-v1 (null: no member running). */
+  attachOwnerManage?(api: import("../member/owner-manage.js").HubMemberOwnerApi | null): void;
   /** Current Fleet message-body limit, applied to room history rendering only. */
   maxCrossInstanceMessageBytes?(): number | undefined;
   views?: HubViewSource;
@@ -918,6 +921,10 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           }
           if ("ack" in out && l.current()) await l.send({ v: 1, type: "relocate.ack", requestId, linkEpoch: l.linkEpoch, payload: out.ack });
         } });
+      // M-4183 S-322: owner-manage-v1 calls for Settings; the shared agents' names only label a held change's summary.
+      const owner = new HubMemberOwnerManage({ current: live });
+      const ownerApi = createHubMemberOwnerApi({ owner, exposureName: id => exposures.list().find(row => row.committed?.exposure.id === id)?.committed?.exposure.displayName });
+      teardown.add("Hub owner management", () => { owner.close(); options.attachOwnerManage?.(null); });
       const intro = new HubMemberAgentIntro({current:roomCurrent,lapsed:shareLapsed,exposures:()=>exposures.list().flatMap(row=>{const e=row.committed?.exposure;const agent=(options.catalogAgents?.()??[]).find(a=>a.instance===row.agent);const consent=row.committed&&db.prepare("SELECT agent,token FROM hub_representative_consents WHERE consent_id=?").get(row.committed.consentId) as {agent:string;token:string}|undefined;return e&&e.state==="published"&&agent&&consent?.agent===row.agent&&options.representative.agentToken(row.agent)===consent.token?[{agent:row.agent,id:e.id,revision:e.revision,description:agent.description}]:[];})});
       options.attachAgentIntro?.(intro);
       teardown.add("agent introductions",()=>{intro.close();options.attachAgentIntro?.(null);});
@@ -978,6 +985,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         fleetInfo: reportedInfo,
         receiveRecommendations: !!recommendations,
         agentIntro: true,
+        ownerManage: true,
         agentCatalog: !!catalog,
         agentPictures: !!pictures,
         agentCharacters: !!pictures,
@@ -1014,7 +1022,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             sharingLink?.connected(l);
             quota.start(l);
             terminalHold = false; reportLink("online");
-            intro.connected(l);
+            intro.connected(l); owner.connected(l);
             updates?.connected(l);
             startRooms(l);
             // Questions admitted while offline (or before a restart, with no input yet) go out on this link.
@@ -1107,6 +1115,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.attachAttention(() => [...service.attentionItems(),...room.attentionItems()], (id) => service.retryHeld(id), (id) => service.closeHeld(id));
           options.attachExposures(api);
           options.attachSharing?.(sharingController);
+          options.attachOwnerManage?.(ownerApi);
           options.attachRoomAskers?.({verifiedAsker:(id,expected)=>room.verifiedAsker(id,expected)});
           options.attachAgentRooms?.(posts);
           options.attachShareLapse?.({ lapsed: shareLapsed, agents: lapsedAgents });
@@ -1132,7 +1141,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
             options.attachExposures(null);
           options.attachSharing?.(null);
-            intro.connected(null);
+            intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
             options.attachAgentRooms?.(null);
             options.attachShareLapse?.(null);
             options.attachOwnerQuestions?.(null);
@@ -1161,7 +1170,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
           options.attachExposures(null);
           options.attachSharing?.(null);
-          intro.connected(null);
+          intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
           options.attachAgentRooms?.(null);
           options.attachShareLapse?.(null);
           // Mount drains failed startup too. Keep its actionable rejection until a different pairing takes over.
