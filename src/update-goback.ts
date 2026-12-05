@@ -129,8 +129,15 @@ export function readGoBackOffer(home: string, now: number = Date.now(), io: Jour
 export function privateSnapshotDb(home: string, snapshotDir: string): { ok: true; path: string | null; cleanup(): void } | { ok: false; reason: string } {
   const manifest = readManifest(snapshotDir);
   if (!manifest) return { ok: false, reason: "the snapshot's manifest can't be read" };
-  const files = manifest.entries.filter(e => e.type === "file" && (e.rel === OUTBOX_DB || e.rel.startsWith(`${OUTBOX_DB}-`)));
-  if (!files.some(e => e.rel === OUTBOX_DB)) return { ok: true, path: null, cleanup: () => {} };
+  // Sentinel (S-252): only a manifest with no outbox entry at all means "the snapshot has none" (null). An outbox entry
+  // that isn't a regular file, or sidecars with no DB beside them, is unverifiable — never read as absence.
+  const files = manifest.entries.filter(e => e.rel === OUTBOX_DB || e.rel.startsWith(`${OUTBOX_DB}-`));
+  const odd = files.find(e => e.type !== "file");
+  if (odd) return { ok: false, reason: `the snapshot's ${odd.rel} is a ${odd.type}, not a file` };
+  if (!files.some(e => e.rel === OUTBOX_DB)) {
+    if (files.length) return { ok: false, reason: `the snapshot has ${files.map(e => e.rel).join(", ")} but no ${OUTBOX_DB}` };
+    return { ok: true, path: null, cleanup: () => {} };
+  }
   mkdirSync(journalDir(home), { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(journalDir(home), "go-back-check-"));
   const cleanup = () => { rmSync(dir, { recursive: true, force: true }); };
