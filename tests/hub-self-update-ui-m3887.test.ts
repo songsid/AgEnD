@@ -1,0 +1,118 @@
+/**
+ * M-3887 S2: Administration → Overview → "AgEnD on this Hub" (hub-self-update.js). The versions, the pre-flight line, the
+ * read-only "Don't update during" windows with where they are set, the outage before any press, and the card's answers:
+ * only the configured administrator (canPress) sees buttons; Update now asks first and sends now + confirm (when-idle on a
+ * Hub-only host); a refused pre-flight shows the failing check; nothing is drawn on an older Hub or client. en and zh-TW.
+ */
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+let ui: any, words: any, C: any;
+const pages: AppPage[] = [];
+beforeAll(async () => {
+  const p = page(); ui = await import("/ui/js/hub-self-update.js"); words = await import("/assets/app-i18n.js"); C = await import("/assets/ui-confirm.js"); p.restore();
+});
+afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } C.confirmStore.set({ queue: [] }); vi.restoreAllMocks(); });
+const OK_PREFLIGHT = { ok: true, class: "self", checks: [] };
+const offered = { state: "offered", version: "2.4.3" };
+const view = (over: any = {}) => ({ ok: true, canPress: true, current: "2.4.2", offer: { version: "2.4.3", channel: "beta" }, recommended: null, checkedAt: Date.UTC(2026, 11, 6, 2),
+  checkFailed: false, preflight: OK_PREFLIGHT, progress: null, card: offered, hubOnly: false, pause: [], ...over });
+async function mount(language = "en", client: any = {}) {
+  const p = page({ url: "http://127.0.0.1/ui/hub/admin", storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
+  (globalThis as any).confirm = undefined;                  // the tests answer the app's own question themselves
+  const c = { hubSelfUpdateV1: true, hubUpdate: vi.fn(async () => view()), checkHubUpdate: vi.fn(async () => view()), answerHubUpdate: vi.fn(async (b: any) => ({ ok: true, card: { ...offered, state: "waiting-idle" }, body: b })), ...client };
+  await p.mount(h(ui.HubSelfUpdateCard, { client: c })); await settle(10);
+  return { p, c };
+}
+const text = (p: AppPage, sel: string) => p.root.querySelector(sel)?.textContent ?? null;
+const buttons = (p: AppPage) => [...p.root.querySelectorAll(".hub-self-update-actions button")].map((b: any) => b.textContent);
+const press = async (p: AppPage, label: string) => {
+  const b = [...p.root.querySelectorAll(".hub-self-update-actions button")].find((x: any) => x.textContent === label);
+  expect(b).toBeTruthy(); fire(b, "click"); await settle(6);
+};
+
+it.each([
+  ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Set on the Hub's computer, in its own AgEnD Settings → Update.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
+  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3 (beta 版本線)", "這些時段不更新", "一、三 09:00–18:00", "六 22:00–06:00", "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
+])("%s: the versions, the pause windows read-only with where they are set, the outage, and the buttons", async (language, title, available, pauseTitle, first, second, where, labels) => {
+  const pause = [{ days: [3, 1], from: "09:00", to: "18:00" }, { days: [6], from: "22:00", to: "06:00" }];
+  const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ pause })) });
+  expect(text(p, "h3")).toBe(title);
+  expect(text(p, ".hub-self-update-versions")).toContain("v2.4.2");
+  expect(text(p, ".hub-self-update-versions")).toContain(available);
+  expect(text(p, ".hub-self-update-pause")).toContain(pauseTitle);
+  expect([...p.root.querySelectorAll(".hub-self-update-pause-list li")].map((li: any) => li.textContent)).toEqual([first, second]);
+  expect(text(p, ".hub-self-update-pause .note")).toBe(where);
+  expect(p.root.querySelector(".hub-self-update-pause input, .hub-self-update-pause select, .hub-self-update-pause button")).toBeNull();   // read-only
+  expect(p.root.querySelector(".hub-self-update-outage")).not.toBeNull();
+  expect(buttons(p)).toEqual(labels);
+  expect(p.root.querySelector(".hub-self-update-readonly")).toBeNull();
+});
+
+it.each([["en", "None"], ["zh-TW", "沒有"]])("%s: no pause windows says so", async (language, none) => {
+  const { p } = await mount(language);
+  expect(text(p, ".hub-self-update-pause p")).toContain(none);
+  expect(p.root.querySelector(".hub-self-update-pause-list")).toBeNull();
+});
+
+it("another Hub administrator (canPress false) reads it: no buttons, no Check, and the read-only line", async () => {
+  const { p } = await mount("en", { hubUpdate: vi.fn(async () => view({ canPress: false, pause: [{ days: [0], from: "08:00", to: "09:00" }] })) });
+  expect(buttons(p)).toEqual([]);
+  expect(p.root.querySelector(".hub-self-update-checked button")).toBeNull();
+  expect(text(p, ".hub-self-update-readonly")).toBe("Only this Hub's administrator can update it.");
+  expect(text(p, ".hub-self-update-pause-list li")).toBe("Sun 08:00–09:00");
+});
+
+it("Update now asks first; No sends nothing, Yes sends now + confirm with a fresh key", async () => {
+  const { p, c } = await mount();
+  await press(p, "Update now");
+  let q = C.confirmStore.get().queue;
+  expect(q).toHaveLength(1);
+  expect(q[0].title).toBe("Update the Hub to v2.4.3?");
+  C.answerConfirm(q[0].id, false); await settle(6);
+  expect(c.answerHubUpdate).not.toHaveBeenCalled();
+  await press(p, "Update now");
+  q = C.confirmStore.get().queue; C.answerConfirm(q[0].id, true); await settle(10);
+  expect(c.answerHubUpdate).toHaveBeenCalledTimes(1);
+  const body = c.answerHubUpdate.mock.calls[0][0];
+  expect(body).toMatchObject({ action: "now", confirm: "update-agend" });
+  expect(body.key).toMatch(/^hu-/);
+});
+
+it("on a Hub-only host Update now is the card's when-idle (it starts at once) and Update when idle is not offered", async () => {
+  const { p, c } = await mount("en", { hubUpdate: vi.fn(async () => view({ hubOnly: true })) });
+  expect(buttons(p)).toEqual(["Update now", "Pick a time", "Not now"]);
+  await press(p, "Update now");
+  C.answerConfirm(C.confirmStore.get().queue[0].id, true); await settle(10);
+  expect(c.answerHubUpdate.mock.calls[0][0]).toMatchObject({ action: "when-idle" });
+  expect(c.answerHubUpdate.mock.calls[0][0].confirm).toBeUndefined();
+});
+
+it("Not now needs no question; a refused pre-flight shows the failing check in the card", async () => {
+  const preflight = { ok: false, class: "self", pressHere: true, checks: [{ id: "P5", ok: false, code: "disk-low", detail: "1 GB free" }] };
+  let reads = 0;   // the read after the refusal stays open, so what is shown is the refusal's own pre-flight
+  const { p, c } = await mount("en", { hubUpdate: vi.fn(() => (reads++ ? new Promise(() => {}) : Promise.resolve(view()))),
+    answerHubUpdate: vi.fn(async () => ({ ok: false, status: 412, code: "preflight", preflight })) });
+  await press(p, "Not now");
+  expect(C.confirmStore.get().queue).toHaveLength(0);
+  expect(c.answerHubUpdate.mock.calls[0][0]).toMatchObject({ action: "not-now" });
+  await settle(10);
+  expect(p.root.querySelector(".hub-self-update-preflight.warn")).not.toBeNull();
+});
+
+it.each([
+  ["a 404 (an older Hub)", { hubUpdate: vi.fn(async () => ({ ok: false, status: 404 })) }],
+  ["a 403 (not a Hub administrator)", { hubUpdate: vi.fn(async () => ({ ok: false, status: 403 })) }],
+  ["an older client", { hubSelfUpdateV1: undefined }],
+])("nothing is drawn: %s", async (_why, client) => {
+  const { p } = await mount("en", client);
+  expect(p.root.querySelector(".hub-self-update")).toBeNull();
+});
+
+it("the module is served by the Hub, and imports nothing from the fleet dashboard", async () => {
+  const { readFileSync } = await import("node:fs");
+  const compose = readFileSync(new URL("../src/hub/http/compose.ts", import.meta.url), "utf8");
+  expect(compose.slice(compose.indexOf("HUB_UI_MODULES ="), compose.indexOf("]);", compose.indexOf("HUB_UI_MODULES =")))).toContain('"hub-self-update.js"');
+  const src = readFileSync(new URL("../src/ui/hub-self-update.js", import.meta.url), "utf8");
+  for (const m of src.matchAll(/from\s+"([^"]+)"/g)) expect(m[1].startsWith("/assets/") || m[1].startsWith("./hub-")).toBe(true);
+});

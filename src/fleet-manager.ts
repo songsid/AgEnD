@@ -36040,7 +36040,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         return { current: st.current, offer: st.offer ? { version: st.offer.version, channel: st.offer.channel } : null, checkedAt: st.checkedAt,
           checkFailed: st.checkFailed, preflight: st.preflight ?? null, progress: host.updateProgress(), card: host.card?.() ?? null,
           // Nothing to wait for on a Hub-only host: the page labels Update when idle "Update now" there (design §2).
-          hubOnly: Object.keys(this.fleetConfig?.instances ?? {}).length === 0 };
+          hubOnly: Object.keys(this.fleetConfig?.instances ?? {}).length === 0,
+          // Read-only on the Hub (the leader's scope cut, 12-06): set in this host's own Settings → Update.
+          pause: resolveUpdates(this.fleetConfig?.updates).pause };
       },
       check: () => host.checkUpdateNow(),
       answer: (key, by, body, stillAllowed) => host.answerUpdate!(key, by, body, stillAllowed),

@@ -32,10 +32,11 @@ function realCard() {
     preflight: () => blocked };
   const card = new UpdateOfferCard(deps); cards.push(card);
   const answers: Array<{ key: string; by: string; body: unknown; still: boolean }> = [];
+  let pause: Array<{ days: number[]; from: string; to: string }> | undefined;
   let checks = 0, checkResult: { ok: true } | { ok: false; status: number; error: string } = { ok: true };
   const host: HubSelfUpdateHost = {
     state: () => ({ current: "2.4.0-beta.26", offer: card.view() ? { version: "2.4.0-beta.27", channel: "beta" } : null, checkedAt: 1, checkFailed: false,
-      preflight: null, progress: null, card: card.view(), hubOnly: true }),
+      preflight: null, progress: null, card: card.view(), hubOnly: true, ...(pause ? { pause } : {}) }),
     check: async () => { checks++; return checkResult; },
     answer: async (key, by, body, still) => { answers.push({ key, by, body, still: still() }); return card.answer(key, by, body as never, still) as never; },
   };
@@ -44,7 +45,7 @@ function realCard() {
     pin: (on: boolean) => { settings = on ? { pin: "2.4.0-beta.26" } as UpdatesSettings : {}; },
     block: (b: { preflight: unknown } | null) => { blocked = b; },
     failCheck: (r: typeof checkResult) => { checkResult = r; },
-    setIdle: (v: boolean) => { agentsIdle = v; } };
+    setIdle: (v: boolean) => { agentsIdle = v; }, setPause: (p: typeof pause) => { pause = p; } };
 }
 
 let duringAuthority: (() => Promise<void>) | undefined, rolesCard: ReturnType<typeof realCard>;
@@ -87,6 +88,14 @@ describe("AgEnD on this Hub: who sees it", () => {
     expect(off.body.features).not.toContain(HUB_SELF_UPDATE_FEATURE);
     expect((await rigOff.call(off, "GET", "/hub/v1/admin/hub-update")).status).toBe(404);
     expect((await rigOff.call(off, "POST", "/hub/v1/admin/hub-update/answer", { action: "not-now", key: "k-00000001" })).status).toBe(404);
+  });
+  it("the host's Don't update during windows are in the read, as they are (S2 shows them read-only); none is an empty list", async () => {
+    expect((await rig.call(admin, "GET", "/hub/v1/admin/hub-update")).json.pause).toEqual([]);
+    h.setPause([{ days: [1, 3], from: "09:00", to: "18:00" }]);
+    try {
+      expect((await rig.call(admin, "GET", "/hub/v1/admin/hub-update")).json.pause).toEqual([{ days: [1, 3], from: "09:00", to: "18:00" }]);
+      expect((await rig.call(bo, "GET", "/hub/v1/admin/hub-update")).status).toBe(403);
+    } finally { h.setPause(undefined); }
   });
   it("someone with no Hub admin right is refused; signed out is 401", async () => {
     expect((await rig.call(bo, "GET", "/hub/v1/admin/hub-update")).status).toBe(403);

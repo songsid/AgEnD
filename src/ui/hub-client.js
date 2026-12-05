@@ -729,6 +729,12 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     commitHubName(ref) { return call("POST", "/hub/v1/admin/hub/name/commit", { ref }); },
     /** This client has the This Hub calls (a cached older client does not: the card is then left out). */
     thisHubV1: true,
+    // M-3887 S2: AgEnD on this Hub — the Hub host's own update card (read, check, answer; only the configured administrator presses).
+    hubUpdate() { return call("GET", "/hub/v1/admin/hub-update"); },
+    checkHubUpdate() { return call("POST", "/hub/v1/admin/hub-update/check", {}); },
+    answerHubUpdate(body) { return call("POST", "/hub/v1/admin/hub-update/answer", body); },
+    /** This client has the hub-update calls (an older cached client does not: the card is then left out). */
+    hubSelfUpdateV1: true,
     /** Paired with directory-editor-v1 and the current read DTO; cached clients cannot offer the editor. */
     directoryEditorV1: true,
     directorySettings(signal) { return call("GET", "/hub/v1/admin/hub/directory", undefined, signal); },
