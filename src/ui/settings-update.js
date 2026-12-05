@@ -14,13 +14,13 @@ import { UpdateCardSettings, cardActions } from "/assets/update-card-ui.js";
 register("supdate", {
   en: { title: "Version and update", current: "Current version", line: "Update line", latest: "Latest", checked: "Last checked",
     newer: "v{0} is available", upToDate: "Up to date", stableNewer: "v{0} (stable) is available", notYet: "Not checked yet",
-    failed: "The last check could not reach the update source", check: "Check for updates", checking: "Checking…",
+    failed: "The last check could not reach the update source", check: "Check for updates", checkHint: "Also runs your login shell to check its PATH.", checking: "Checking…",
     alphaNote: "Updating from the web stays on the Alpha preview line; switching to stable is not offered here.",
     recently: "Checked less than a minute ago.", checkFailed: "The check could not finish.", pillNew: "New version",
     recommendedBy: "Recommended by {0}" },
   "zh-TW": { title: "版本與更新", current: "目前版本", line: "更新管道", latest: "最新", checked: "上次檢查",
     newer: "v{0} 已推出", upToDate: "已是最新版", stableNewer: "v{0}（穩定版）已推出", notYet: "還沒檢查過",
-    failed: "上次檢查連不上更新來源", check: "檢查更新", checking: "檢查中…",
+    failed: "上次檢查連不上更新來源", check: "檢查更新", checkHint: "也會執行登入 shell 來檢查 PATH。", checking: "檢查中…",
     alphaNote: "網頁更新會留在 Alpha 預覽版，不提供切換到穩定版。",
     recently: "一分鐘內剛檢查過。", checkFailed: "檢查沒有完成。", pillNew: "有新版",
     recommendedBy: "{0} 建議的版本" },
@@ -48,7 +48,7 @@ export function UpdateSection() {
     : info.check_failed ? t("supdate.failed") : info.checked_at ? t("supdate.upToDate") : t("supdate.notYet");
   const check = async () => {
     setChecking(true);
-    const r = await checkUpdateNow();
+    const r = await checkUpdateNow(true);
     setChecking(false);
     if (!r.ok) toast(r.status === 429 ? t("supdate.recently") : t("supdate.checkFailed"), false);
   };
@@ -66,7 +66,7 @@ export function UpdateSection() {
       ${need ? html`<button type="button" class="btn btn-primary" disabled=${starting || updateActive(info)} onClick=${() => { void openHubUpdateDialog(); }}>${t("update.now")}</button>`
         : info.card !== undefined ? cardButtons(info, starting)
         : offer && offer.installable ? html`<button type="button" class="btn btn-primary" disabled=${starting || updateActive(info)} onClick=${openUpdateDialog}>${t("update.now")}</button>` : null}
-      <button type="button" class="btn" disabled=${checking || starting || updateActive(info)} onClick=${check}>${checking ? t("supdate.checking") : t("supdate.check")}</button>
+      <button type="button" class="btn" disabled=${checking || starting || updateActive(info)} onClick=${check} title=${t("supdate.checkHint")}>${checking ? t("supdate.checking") : t("supdate.check")}</button>
     </div>
     ${info.card !== undefined ? html`<${UpdateCardSettings} info=${info} deps=${CARD_DEPS} />` : null}
   </section>`;

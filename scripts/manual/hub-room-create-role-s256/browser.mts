@@ -41,7 +41,7 @@ try{
  const seedContext=await browser.newContext({ignoreHTTPSErrors:true});
  await seedContext.addInitScript("window.__name=fn=>fn;");
  const seed=await seedContext.newPage();await seed.goto(origin+"/ui/hub/admin?view=roles");
- await seed.locator("#hubLogin").fill(ADMIN.login);await seed.locator("#hubPassword").fill("Synthetic-browser-only");await seed.locator("#hubPassword").press("Enter");await seed.locator(".hub-role-list").first().waitFor();
+ await seed.locator("#hubLogin").fill(ADMIN.login);await seed.locator("#hubPassword").fill("Synthetic-browser-only");await seed.locator("#hubPassword").press("Enter");await seed.locator(".hub-rm-table").first().waitFor();
  await seed.evaluate(async({product}:any)=>{
   const session=await(await fetch("/hub/v1/session")).json();
   const request=async(path:string,body?:any)=>{const r=await fetch("/hub/v1/roles"+path,{method:body===undefined?"GET":"POST",headers:body===undefined?{}:{"Content-Type":"application/json","X-AgEnD-Hub-CSRF":session.csrf},...(body===undefined?{}:{body:JSON.stringify(body)})});const out=await r.json();if(!r.ok||out.ok===false)throw Error(path+" "+out.code);return out;};
@@ -69,10 +69,10 @@ try{
    await context.addInitScript(({lang}:any)=>{localStorage.setItem("agend_theme","dark");localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{lang});
    const page=await context.newPage();page.on("pageerror",(error:any)=>receipt.errors.push({tag,error:error.message}));
    await context.route("**/*",(route:any)=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-   await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");await page.locator(".hub-role-list").first().waitFor();
+   await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");await page.locator(".hub-rm-table").first().waitFor();
    // This field is admin-authored content, not a translated UI string. Seed it in the capture locale.
    await page.evaluate(async({zh}:any)=>{const session=await(await fetch("/hub/v1/session")).json();const request=async(path:string,body?:any)=>{const response=await fetch("/hub/v1/roles"+path,{method:body===undefined?"GET":"POST",headers:body===undefined?{}:{"Content-Type":"application/json","X-AgEnD-Hub-CSRF":session.csrf},...(body===undefined?{}:{body:JSON.stringify(body)})});const value=await response.json();if(!response.ok||value.ok===false)throw Error("fixture role description "+path);return value;};const {view}=await request("");view.policy.roles.find((role:any)=>role.id==="custom:room-creators").description=zh?"開群組房間，共同完成工作。":"Create group rooms for shared work.";const preview=await request("/preview",{policy:view.policy});await request("/apply",{policy:view.policy,previewDigest:preview.previewDigest});},{zh});
-   await page.reload();await page.locator(".hub-role-list").first().waitFor();
+   await page.reload();await page.locator(".hub-rm-table").first().waitFor();
    await page.getByRole("button",{name:"Example room creators",exact:true}).click();
    await page.getByRole("tab",{name:new RegExp("^"+(zh?"權限":"Permissions"))}).click();
    const row=page.locator(".hub-role-permission").filter({has:page.locator("strong",{hasText:zh?"開房間":"Create rooms"})});
