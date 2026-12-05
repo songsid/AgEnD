@@ -248,7 +248,7 @@ describe("S-299 one allowed-list editor", () => {
 });
 
 describe("S-299 the Permissions tab", () => {
-  const ALL = ["admin-dashboard-v1", "teams-v1", "group-policy-v1", "role-settings-v1", "personal-agents-v1", "mcp-apps-v1", "directory-editor-v1", "company-join-v1"];
+  const ALL = ["admin-dashboard-v1", "teams-v1", "group-policy-v1", "role-settings-v1", "mcp-apps-v1", "directory-editor-v1", "company-join-v1"];
   const no = async () => ({ ok: false, status: 503, code: "unavailable" });
   async function admin(o: { view?: string; lang?: string; admin?: boolean; management?: string[]; roles?: boolean; state?: string } = {}) {
     const lang = o.lang ?? "en", p = page({ url: `https://hub.example.test/ui/hub/admin${o.view ? `?view=${o.view}` : ""}`, storage: { agend_lang: lang } }); pages.push(p); words.setLang(lang);
@@ -256,7 +256,7 @@ describe("S-299 the Permissions tab", () => {
     const c: any = { stub: false, web: true, onSignedOut: () => () => {}, session: vi.fn(async () => session), rooms: async () => ({ ok: true, rooms: [] }), catalog: async () => ({ ok: true, askable: [] }),
       adminOverview: vi.fn(async () => ({ ok: true, fleets: [], pairings: [], permissions: [] })), adminDashboard: vi.fn(no), teamsLive: () => true, teams: vi.fn(async () => ({ ok: true, teams: [] })),
       roomsLive: () => true, roomCreators: vi.fn(async () => ({ ok: true, everyone: false, people: [], teams: [] })), adminRooms: vi.fn(no),
-      personalAgentSettings: vi.fn(async () => ({ ok: true, enabled: false, people: [], teams: [] })), aiAppsScope: () => "c", aiAppsSettings: vi.fn(async () => ({ ok: true, revision: 1, enabled: true, everyone: true, subjects: [] })),
+      aiAppsScope: () => "c", aiAppsSettings: vi.fn(async () => ({ ok: true, revision: 1, enabled: true, everyone: true, subjects: [] })),
       enrolmentCodes: vi.fn(async () => ({ ok: true, codes: [] })), thisHubV1: true, thisHub: vi.fn(no), directoryEditorV1: true,
       groupPolicyV1: true, groupPolicy: vi.fn(async () => list({ state: o.state ?? "enabled" })), roleSettingsV1: o.roles !== false, roles: vi.fn(async () => rolesView({ state: o.state ?? "enabled" })) };
     clients.setHubClient(c);
@@ -270,7 +270,7 @@ describe("S-299 the Permissions tab", () => {
     await until(() => p.root.querySelector("[data-perm-summary]") && p.root.querySelector("[data-perm-subtabs]"));
     const table = p.root.querySelector("[data-perm-summary]");
     expect(table.querySelector("h3").textContent).toBe("Who can do what");
-    expect([...table.querySelectorAll("tbody th")].map((x: any) => x.textContent)).toEqual(["Chat with agents", "Share agents", "Connect a Fleet", "Create rooms", "Use their own AI app", "Personal agents"]);
+    expect([...table.querySelectorAll("tbody th")].map((x: any) => x.textContent)).toEqual(["Chat with agents", "Share agents", "Connect a Fleet", "Create rooms", "Use their own AI app"]);
     expect([...table.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => [a.textContent, a.getAttribute("href")]))
       .toEqual([["Roles: Administrator, Chat only", "/ui/hub/admin?view=permissions"], ["Allowed list: 3 entries", "/ui/hub/admin?view=allowed-list"], ["Excluded: 1 person", "/ui/hub/admin?view=allowed-list"]]);
     expect(table.querySelector('tr[data-ability="apps"] a').getAttribute("href")).toBe("/ui/hub/admin?view=features");

@@ -171,9 +171,8 @@ describe.skipIf(!enabled)("hub directory sign-in against the fake directory (S-4
           displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
         const logins = [`grant-unknown-${tag()}`, disabledLogin, ambiguousLogin, "*", "alice)(sAMAccountName=*"];
         for (const login of logins) {
-          const response = await r.fixtureGrant(browser, { exposureId, exposureRevision: 1, login, days: 7 });
-          expect([response.status, response.json]).toEqual(login === ambiguousLogin
-            ? [503, { code: "unavailable" }] : [404, { code: "not-found" }]);
+          await expect(r.fixtureGrant(browser, { exposureId, exposureRevision: 1, login, days: 7 }))
+            .rejects.toMatchObject({ code: login === ambiguousLogin ? "unavailable" : "not-found" });
         }
         expect(logins).toHaveLength(5);
         expect(r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });

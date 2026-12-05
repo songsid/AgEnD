@@ -1,5 +1,5 @@
 // The UI gate on the Hub's own pages (docs/design/ui-style-guide.md, leader cid-ui-style-guide): sign-in, the signed-in
-// welcome, a chat, the owner's agents, Administration and its Group permissions editor, on a REAL Hub web listener
+// welcome, a chat, the shared-agent pointer, Administration and its Group permissions editor, on a REAL Hub web listener
 // (createHubHttp behind node:https, the s3b rig: scratch DB, fake directory; no fleet runs). Group permissions are composed
 // with a fixed control and welcome answer, so the pages draw as a Hub with them on.
 //
@@ -147,7 +147,7 @@ const askers: Array<{ cookie: string; room: string }> = [];
 for (let i = 0; i < runs.length; i++) {
   rig.addPerson(`alex${i}`, "Alex Lin");
   const who = await rig.signIn(`alex${i}`);
-  const grant = (await rig.call(owner, "POST", "/hub/v1/grants", { exposureId: id, exposureRevision: 1, login: `alex${i}`, days: 7 })).json.grant;
+  const grant = (await rig.fixtureGrant(owner, { exposureId: id, exposureRevision: 1, login: `alex${i}`, days: 7 })).json.grant;
   askers.push({ cookie: who.cookie, room: (await rig.call(who, "POST", "/hub/v1/rooms", { exposureId: id, grantId: grant.id })).json.room.id });
 }
 
@@ -156,7 +156,7 @@ const PAGES = [
   // M-3190: with nothing to open, 對話 is the launcher (the welcome's cards became it and 我分享的 Agent → 我的 Fleet).
   { name: "welcome", who: bo, path: "/ui/hub", ready: ".hub-launch-title" },
   { name: "chat", who: "asker", path: "/ui/hub?room=", ready: ".hub-chat-main" },
-  { name: "owner", who: owner, path: "/ui/hub/exposures", ready: ".hub-owner .hub-my-fleets:not([aria-busy])" },
+  { name: "owner", who: owner, path: "/ui/hub/exposures", ready: "[data-hub-owner-pointer]" },
   // M-3162: Administration opens on Overview where the Hub serves it. S-297: the long Manage page became People and Fleets
   // (?view=manage still lands there); its rooms, room assistant and personal-agent cards moved to Features and its This Hub
   // and sign-in length cards to This Hub, so those two tabs are gated too. ?view=groups lands on Permissions.
