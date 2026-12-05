@@ -191,3 +191,8 @@ describe("the mount on Administration → Overview (Fable #4867 F3)", () => {
     expect(c.hubUpdate).not.toHaveBeenCalled();
   });
 });
+
+it.each([["en", /^Last checked \d{2}:\d{2}( [AP]M)?$/], ["zh-TW", /^上次檢查：\d{2}:\d{2}$/]])("%s: today's check time is hours and minutes, as Overview's Updated line (no seconds)", async (language, shape) => {
+  const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ checkedAt: Date.now() - 60_000 })) });
+  expect(text(p, ".hub-self-update-checked .note")).toMatch(shape);
+});

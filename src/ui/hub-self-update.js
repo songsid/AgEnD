@@ -5,12 +5,12 @@
 // administrator presses (canPress); other Hub admins read it. Its own lazy module with its own words, so an older tab or
 // server simply leaves it out. Shared pieces from the public update card module: the pre-flight words and Pick a time.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
-import { register, t } from "/assets/app-i18n.js";
+import { register, t, lang } from "/assets/app-i18n.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
-import { dateTimeText } from "/assets/clock-text.js";
+import { dateTimeText, timeText } from "/assets/clock-text.js";
 import { checkRich, checkText, failedChecks, pressHere, canSchedule, pickTimeDialog, PickTimeHost } from "/assets/update-card-ui.js";
 import { hubClient } from "./hub-client.js";
 
@@ -63,7 +63,12 @@ register("hubSelfUpdate", {
   },
 });
 const hu = (k, ...a) => t(`hubSelfUpdate.${k}`, ...a);
-const at = (ms) => (Number.isFinite(ms) ? dateTimeText(ms) : "");
+/** Hours and minutes, as Overview's own "Updated" line (no seconds); another day also names the day. */
+const at = (ms) => {
+  if (!Number.isFinite(ms)) return "";
+  const loc = lang() === "zh-TW" ? "zh-TW" : "en", hm = { hour: "2-digit", minute: "2-digit" };
+  return new Date(ms).toDateString() === new Date().toDateString() ? timeText(ms, hm, loc) : dateTimeText(ms, { month: "short", day: "numeric", ...hm }, loc);
+};
 /** One "Don't update during" window as a line: its days in order, then its hours ("Mon, Tue 09:00–18:00"). */
 export function pauseLine(w) {
   const names = hu("days").split(",");

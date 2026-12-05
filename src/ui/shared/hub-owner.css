@@ -405,9 +405,11 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 /* M-3887 S2: Overview → AgEnD on this Hub. */
 /* The surface and corners of Overview's own tiles (.hub-ov-card), so the section reads as one of them. */
 .hub-self-update-card { display: flex; flex-direction: column; gap: var(--s-2); background: var(--surface-2); border-radius: var(--r-md); }
-.hub-self-update-pause { margin-top: var(--s-2); display: flex; flex-direction: column; gap: var(--s-1); }
+.hub-self-update-pause { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-1); }
 .hub-self-update-pause-title { font-size: var(--fs-sm); color: var(--text-2); }
-.hub-self-update-help code { white-space: nowrap; }
+.hub-self-update-help code { white-space: nowrap; font-family: var(--font-mono); background: var(--inline-code); border-radius: var(--r-sm); padding: 0 var(--s-1); }
+/* Fill the width (Administration's text-wrap: pretty left a third of a 360 px line empty here). */
+.hub-self-update-card :is(p, .note) { text-wrap: wrap; }
 .hub-self-update-card p, .hub-self-update-card ul { margin: 0; }
 .hub-self-update-pause-list { list-style: none; padding: 0; }
 .hub-self-update-mark { display: inline-flex; vertical-align: -2px; margin-inline-end: var(--s-1); }
