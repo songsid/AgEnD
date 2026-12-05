@@ -13,7 +13,8 @@ export const OWNER_VIEW_PAGES = 8;
 /**
  * The owner's view for the heading and the rows: { state: "absent" } (an older client or host: today's section),
  * { state: "hub-too-old" }, { state: "ready", ownerName, canGrantGroups, summaries: Map<exposureId, summary> }, or
- * { state: "error", error } (the Hub unreachable, the owner no longer eligible…). Pages are followed up to the bound.
+ * { state: "error", error } (the Hub unreachable, the owner no longer eligible…). Pages are followed up to the bound; a
+ * view with pages left says `more: true`, and a shared row it doesn't list still opens its own detail (Prism #4871 r1).
  */
 export async function readOwnerView(client) {
   if (!client || client.ownerManageV1 !== true || typeof client.ownerView !== "function") return { state: "absent" };
@@ -21,14 +22,16 @@ export async function readOwnerView(client) {
   let cursor, first = null;
   for (let page = 0; page < OWNER_VIEW_PAGES; page++) {
     const r = await client.ownerView(cursor);
-    if (!r || r.ok !== true) return r?.error === "absent" ? { state: "absent" } : { state: "error", error: r?.error || "unavailable" };
+    // The route answers an older Hub as `state: "hub-too-old"`, or, when the Hub changed between the check and the read,
+    // as the refusal `hub_too_old` (settings-api.ts hubMemberOwnerRoute): both say the Hub is too old.
+    if (!r || r.ok !== true) return r?.error === "absent" ? { state: "absent" } : r?.error === "hub_too_old" ? { state: "hub-too-old" } : { state: "error", error: r?.error || "unavailable" };
     if (r.state !== "ready") return { state: r.state === "hub-too-old" ? "hub-too-old" : "error", error: "unavailable" };
     first ??= r.value;
     for (const s of r.value.exposures) summaries.set(s.id, s);
     cursor = r.value.cursor;
     if (!cursor) break;
   }
-  return { state: "ready", ownerName: first.ownerName, canGrantGroups: first.canGrantGroups === true, summaries };
+  return { state: "ready", ownerName: first.ownerName, canGrantGroups: first.canGrantGroups === true, summaries, more: !!cursor };
 }
 
 /** The heading line for the view's state (null: none). */
@@ -55,7 +58,7 @@ export function stageWord(stage) {
   return stage === "answered" ? ow("stageAnswered") : ["queued", "delivered", "consumed"].includes(stage) ? ow("stageWaiting") : ow("stageNot");
 }
 const dayText = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric" }).format(new Date(ms));
-const readError = (error) => ow(error === "owner-ineligible" ? "ownerIneligible" : "unreachable");
+const readError = (error) => ow(error === "owner-ineligible" ? "ownerIneligible" : error === "hub_too_old" ? "hubTooOld" : "unreachable");
 
 /** One open row's sections, read when it opens (keyed by the exposure: another row is another mount). */
 export function HubOwnerDetail({ client, exposureId }) {
