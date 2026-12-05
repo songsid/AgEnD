@@ -501,7 +501,8 @@ jobs:
       - name: Build and verify the Windows Runtime retirement flow on loopback
         shell: pwsh
         run: |
-          npm ci
+          # The Runtime client fixture does not load the Hub SQLite addon.
+          npm ci --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install tsc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
