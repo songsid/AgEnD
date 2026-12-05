@@ -17,7 +17,7 @@ import { joinRequest, companyInfoRequest, CompanyJoinInfoPage, useCompanyJoinCon
 //
 // What people see is what the server says now: every list is read fresh, every change is checked again by the server
 // (who, the revision shown, the directory), and a conflict reloads the list instead of guessing.
-import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
+import { createContext, html, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle } from "/assets/app-shell.js";
 import { lang, onLang, register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
@@ -127,9 +127,79 @@ const groupPolicyOn = (session, client) => !!session && Array.isArray(session.fe
   && !!client && client.groupPolicyV1 === true;
 function LazyGroups({ pick, props }) {
   const [C, setC] = useState(null), [failed, setFailed] = useState(false);
-  useEffect(() => { let live = true; Promise.all([import("./hub-welcome.js"), import("./hub-group-policy.js"), import("./hub-group-strings.js")])
-    .then(([w, p, g]) => { if (live) setC(() => pick({ ...w, ...p, ...g })); }, () => { if (live) setFailed(true); }); return () => { live = false; }; }, []);
+  const held = useHoldWhileLoading(C);
+  useEffect(() => { let live = true; const release = held(); Promise.all([import("./hub-welcome.js"), import("./hub-group-policy.js"), import("./hub-group-strings.js")])
+    .then(([w, p, g]) => { if (live) setC(() => pick({ ...w, ...p, ...g })); }, () => { release(); if (live) setFailed(true); }); return () => { live = false; release(); }; }, []);
   return failed ? null : C ? html`<${C} ...${props} />` : html`<${Skeleton} variant="rows" lines=${3} />`;
+}
+
+/**
+ * M-4170: a page drawn once, not part by part (My agents drew its sections one by one, each moving the next). Its parts render
+ * at once but out of sight under one skeleton, and the page shows when its own parts are in: no read asked through the page's
+ * client (`children(client)`) is still out, no lazy part is still loading, and nothing in it still draws a loading skeleton
+ * (a part reading through the Hub's own client, as Group permissions' Fleets card does, shows one until it is in). Only the
+ * page's own work counts — a room-list refresh of the sidebar is not the page's (Prism on #4842). And at most HOLD_MS after
+ * it opened, so a part that never answers, is switched off or never loads cannot keep the page hidden. The skeleton's own
+ * 300 ms fade-in runs inside that time, not after it.
+ */
+const HOLD_MS = 1000;
+const PageHoldContext = createContext(null);
+const nextFrame = () => new Promise((r) => { if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => r()); else setTimeout(r, 16); });
+/** Exported for its tests. */
+export function createPageHold(show) {
+  const st = { open: 0, watching: false, done: false, live: true, parts: null };
+  const loading = () => !!st.parts?.querySelector?.('.skeleton, [aria-busy="true"]');
+  const reveal = () => { if (st.done) return; st.done = true; if (st.live) show(); };
+  const watch = async () => {
+    if (st.watching || st.done) return;
+    st.watching = true;
+    try {
+      for (;;) {
+        await nextFrame(); await nextFrame();      // what answered drawn, and any read its effects start asked
+        if (st.done || !st.live || st.open > 0) return;   // a part still out watches again when it is in
+        if (!loading()) { reveal(); return; }
+      }
+    } finally { st.watching = false; }
+  };
+  const add = () => {
+    if (st.done) return () => {};
+    st.open++;
+    let once = false;
+    return () => { if (once) return; once = true; st.open--; void watch(); };
+  };
+  /** The page's own client: a call that returns a promise holds the page until it settles. */
+  const track = (client) => {
+    if (!client) return client;
+    const wrapped = new Map();
+    return new Proxy(client, { get(target, key) {
+      const v = Reflect.get(target, key);
+      if (typeof v !== "function") return v;
+      if (!wrapped.has(key)) wrapped.set(key, (...args) => {
+        const r = v.apply(target, args);
+        if (r && typeof r.then === "function") { const release = add(); r.then(release, release); }
+        return r;
+      });
+      return wrapped.get(key);
+    } });
+  };
+  return { st, watch, reveal, add, track };
+}
+/** A lazy part on a held page: held from its first render until its module has loaded and its first render's effects ran. */
+function useHoldWhileLoading(loaded) {
+  const hold = useContext(PageHoldContext), release = useRef(() => {});
+  useEffect(() => { if (loaded) release.current(); }, [!!loaded]);
+  return () => { const r = hold ? hold.add() : () => {}; release.current = r; return r; };
+}
+/** `children(client)`: the page's parts, given the page's own client (see createPageHold). */
+function PageHold({ children }) {
+  const [shown, setShown] = useState(false);
+  const ctl = useRef(null), parts = useRef(null);
+  if (!ctl.current) ctl.current = createPageHold(() => setShown(true));
+  const base = hubClient(), client = useMemo(() => ctl.current.track(base), [base]);
+  useEffect(() => { const c = ctl.current; c.st.live = true; c.st.parts = parts.current; void c.watch(); const cap = setTimeout(c.reveal, HOLD_MS);
+    return () => { c.st.live = false; clearTimeout(cap); }; }, []);
+  return html`<${PageHoldContext.Provider} value=${ctl.current}>${shown ? null : html`<${Skeleton} variant="rows" lines=${4} />`}
+    <div class="hub-page-parts" ref=${parts} hidden=${!shown}>${typeof children === "function" ? children(client) : children}</div></${PageHoldContext.Provider}>`;
 }
 
 const TITLES = { ask: "askTitle", exposures: "exposuresTitle", admin: "adminTitle" };
@@ -271,7 +341,8 @@ export function HubPanel({ route }) {
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
   // The chats draw their own header (the room's); the other pages keep the panel's.
-  if (s !== null && tab === "ask") return html`<div data-effect-panel="hub" class="panel p-hub p-hub-ask"><div data-trust="panel-content" class="panel-body hub-chat-body">${body}</div></div>`;
+  // M-4170: keyed — another page is a new panel, not this one's body moved under (or out from under) a header.
+  if (s !== null && tab === "ask") return html`<div key="hub-chats" data-effect-panel="hub" class="panel p-hub p-hub-ask"><div data-trust="panel-content" class="panel-body hub-chat-body">${body}</div></div>`;
   // #3226 C: My shared agents and Administration are Settings-like pages. The panel's header names the page once, its scope
   // beside it ("Yours" / "This Hub"); the page itself opens with its lead — no second title repeating the first (Argon #7).
   const scope = s && tab === "exposures" && !agentParam() ? ho("scopeYou") : s && tab === "admin" && s.admin && view !== "groups" ? ho("scopeHub") : null;
@@ -762,6 +833,9 @@ export function HubFoot() {
     trigger=${html`<span class="dot ok" aria-hidden="true"></span><span class="grow">${hc("signedIn")}</span><span class="meta" title=${s.displayName}>${s.displayName}</span>`} /></div>`;
 }
 
+/** The viewer's own id in a listed room: a group room's (and the assistant chat's) row says it; a direct chat's is its asker. */
+const ownMemberId = (r) => typeof r?.memberId === "string" && r.memberId ? r.memberId
+  : r?.kind === "direct" && typeof r.asker?.realm === "string" && typeof r.asker?.objectId === "string" ? `${r.asker.realm}/${r.asker.objectId}` : "";
 /** M-3190: 新聊天 is the launcher's own address (the sidebar's and the phone list's 新聊天 open it). */
 const NEW_CHAT_PATH = "/ui/hub?view=new";
 /**
@@ -797,7 +871,9 @@ function HubChats() {
   const listed = id ? rs.rooms.find((r) => r.id === id) : null;
   const room = id ? (listed ? listed.legacy || listed : rs.loaded ? { id, exposureName: "", ownerName: "", features: [] } : null) : null;
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
-  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""}
+  // M-4170: who "me" is in this room before (or without) its read — the row's own member id (a direct chat's: its asker, the
+  // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
+  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
     rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
@@ -1328,12 +1404,13 @@ function HubMine() {
   // lands nowhere (useRead's own liveness ends with that page).
   if (x) return html`<${HubAgentPage} key=${x.id} x=${x} act=${act} msg=${msg} />`;
   // Nothing shared yet: the empty state below says where to share from, so the lead doesn't say it too (Argon #20).
-  return html`<div class="col hub-owner">${!modernSharing ? html`<${OlderFleetBanner} client=${hubClient()} signIn=${session?.csrf || ""} />` : null}<p class="s-page-lead hub-page-lead">${modernSharing ? ho("mineLeadNew") : ho(cat && !cat.error && !mine.length ? "mineLeadShort" : "mineLead")}</p>
+  // M-4170: the page shows its sections together (PageHold), not each as its read answers.
+  return html`<div class="col hub-owner"><${PageHold}>${(client) => html`${!modernSharing ? html`<${OlderFleetBanner} client=${client} signIn=${session?.csrf || ""} />` : null}<p class="s-page-lead hub-page-lead">${modernSharing ? ho("mineLeadNew") : ho(cat && !cat.error && !mine.length ? "mineLeadShort" : "mineLead")}</p>
     <div class="s-section-layout">
       ${/* M-3190: 「我的 Fleet」 moved here from 對話 — the person's Fleets and the steps to connect one. */ ""}
-      ${groupPolicyOn(session, hubClient()) ? html`<${LazyGroups} pick=${(m) => m.MyFleetsCard || (() => null)} props=${{ quick: session.features.includes("quick-pairing-v1"), admin: session.admin === true, features: session.features, compact: modernSharing }} />` : null}
-      ${session?.features?.includes("personal-agents-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-personal-agent.js")} name="HubPersonalAgent" props=${{client:hubClient(),scope:session.csrf,isAdmin:session.admin===true,onSaved:reload}} />` : null}
-      ${roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), heading: true }} />` : null}
+      ${groupPolicyOn(session, hubClient()) ? html`<${LazyGroups} pick=${(m) => m.MyFleetsCard || (() => null)} props=${{ client, quick: session.features.includes("quick-pairing-v1"), admin: session.admin === true, features: session.features, compact: modernSharing }} />` : null}
+      ${session?.features?.includes("personal-agents-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-personal-agent.js")} name="HubPersonalAgent" props=${{client:client,scope:session.csrf,isAdmin:session.admin===true,onSaved:reload}} />` : null}
+      ${roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: client, heading: true }} />` : null}
       ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
       ${!pairings ? html`<${Skeleton} lines=${2} />` : pairings.error ? html`<${ErrorState} message=${pairings.error} onRetry=${reloadPairings} />` : null}
       ${pend.length ? html`<section class="card hub-pairings"><h3>${ho("pendingPairings")}</h3><p class="note">${ho("pendingLead")}</p>
@@ -1342,15 +1419,15 @@ function HubMine() {
           ${p.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>` : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirmPairing(p)}>${hw("confirmPairing")}</button>`}
         </div>`)}</div></section>` : null}
       ${!cat ? html`<${Skeleton} variant="rows" lines=${4} />` : cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />` : null}
-      ${introNoticeOffered(introSession,hubClient())?html`<${IntroNotice} client=${hubClient()} />`:null}
-      ${modernSharing ? html`<${LazyRoomPart} load=${() => import("./hub-my-agents.js")} name="HubMyAgents" props=${{ client: hubClient(), scope: session.csrf, shared: mine, policy: groupPolicyOn(session, hubClient()), personal: session.features.includes("personal-agents-v1"), apps: session.features.includes("mcp-apps-v1"), pausable: session.features.includes("sharing-pause-v1"), subjects: session.features.includes("grant-subjects-v1"), onChanged: reload, onAllow: setAllowTarget }} />` : null}
+      ${introNoticeOffered(introSession,hubClient())?html`<${IntroNotice} client=${client} />`:null}
+      ${modernSharing ? html`<${LazyRoomPart} load=${() => import("./hub-my-agents.js")} name="HubMyAgents" props=${{ client: client, scope: session.csrf, shared: mine, policy: groupPolicyOn(session, hubClient()), personal: session.features.includes("personal-agents-v1"), apps: session.features.includes("mcp-apps-v1"), pausable: session.features.includes("sharing-pause-v1"), subjects: session.features.includes("grant-subjects-v1"), onChanged: reload, onAllow: setAllowTarget }} />` : null}
       ${!modernSharing && cat && !cat.error && !mine.length ? html`<div class="center hub-empty"><${Empty} icon="globe" title=${hw("exposuresEmpty")} hint=${hw("exposuresHint")} /></div>` : null}
       ${!modernSharing && mine.length ? html`<section class="card hub-shared"><h3>${ho(mine.some(e => e.kind === "personal") ? "yourAgentsCount" : "sharedCount", mine.length)}</h3>
         <div class="hub-rows">${mine.map((e) => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
           <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong>${e.intro?html`<small class="note">${e.intro}</small>`:null}<small class="note">${grantSummary(e.grants)}</small></span>
           ${stateTag(e.state, e.kind === "personal")}<${Icon} name="next" size=${16} /></a>`)}</div></section>` : null}
-      ${mine.length > 0 && session?.features?.includes("room-owner-requests-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-room-owner-requests.js")} name="OwnerAgentRequestSetting" props=${{ client: hubClient(), scope: session.csrf }} />` : null}
-    </div>${allowTarget ? html`<${AllowDialog} x=${allowTarget} act=${act} onClose=${() => setAllowTarget(null)} />` : null}</div>`;
+      ${mine.length > 0 && session?.features?.includes("room-owner-requests-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-room-owner-requests.js")} name="OwnerAgentRequestSetting" props=${{ client: client, scope: session.csrf }} />` : null}
+    </div>`}</${PageHold}>${allowTarget ? html`<${AllowDialog} x=${allowTarget} act=${act} onClose=${() => setAllowTarget(null)} />` : null}</div>`;
 }
 
 /** One shared agent: who may ask (allow, revoke), whether askers see its quota (G), who asked lately, pause. */
@@ -1579,9 +1656,12 @@ function LazyDirectory({ session }) {
  */
 function LazyRoomPart({ load, name, props = {} }) {
   const [loaded, setLoaded] = useState(null);
-  // Inline loaders change identity on render; the requested component name identifies the page.
-  useEffect(() => { let live = true; load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); }, () => {}); return () => { live = false; }; }, [name]);
   const C = loaded?.name === name ? loaded.Component : null;
+  const held = useHoldWhileLoading(C);                // M-4170: on a held page, the page waits for this part
+  // Inline loaders change identity on render; the requested component name identifies the page.
+  useEffect(() => { let live = true; const release = held();
+    load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); else release(); }, release);
+    return () => { live = false; release(); }; }, [name]);
   return C ? html`<${C} ...${props} />` : null;
 }
 const teamsLive = () => { const c = hubClient(); return typeof c.teamsLive === "function" && c.teamsLive() === true; };

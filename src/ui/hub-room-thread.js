@@ -346,7 +346,10 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // order as a read: the newest one applied stands — a refusal clears nothing older than it, a later read clears it.
   const askDetail = () => {
     const req = ++detailAsked, since = detailEvent;
-    return Promise.resolve().then(() => client.room(roomId)).catch(() => null).then((d) => ({ d,
+    // Asked now, not a tick later (M-4170): the client reads one at a time, so the room's read goes ahead of the history
+    // a refresh asks next, and its answer (a failure too) need not wait for that history.
+    let asked; try { asked = Promise.resolve(client.room(roomId)); } catch { asked = Promise.resolve(null); }
+    return asked.catch(() => null).then((d) => ({ d,
       /** Applies it if it is still the newest: true when applied. */
       take: () => {
         if (!st.live || req <= detailApplied) return false;
@@ -390,10 +393,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   const readDetail = async () => { const a = await askDetail(); if (!st.live) return; takeDetail(a); };
   async function refresh() {
     const since = liveTick;
-    const [asked, page] = await Promise.all([askDetail(), client.roomMessages(roomId, { limit: 50 })]);
+    // M-4170 (Prism on #4842): the room's read is taken (through its fence) when it answers, not when the history does too —
+    // a failed read says so, with its retry, while a slow history is still out.
+    const detail = askDetail().then((a) => { if (st.live) { takeDetail(a); changed(); } return a; });
+    const [asked, page] = await Promise.all([detail, client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    takeDetail(asked);
     if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
@@ -906,6 +911,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // M-3591: the panel takes the members rail's place while it shows a page (the members button brings the rail back).
   // M-4169: its place is kept while the panel or the room's read is on the way (no frame without it, then with it).
   const showRail = wide && rail && Panel !== false && group && !gone && !(panelOpen && !inOffice);
+  // M-4170 (Lumen): a failed read's rail keeps its column, empty — its skeleton would say the members are coming; the retry
+  // under the thread says what is wrong.
   // The Fleet chat's working bar (Lumen): 「Notes 正在處理」, or 「2 個 Agent 正在處理」 — the answer row only when it arrives.
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
   const working = workingLine({ members: store.workers().map((w) => ({ ...w, presence: "working" })) });
@@ -933,7 +940,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     const direct = rooms.find((r) => r.kind === "direct" && r.agent?.exposureId === m.id);
     if (direct) openRoom(direct.id);
   };
-  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
+  // M-4170: the purpose card above the thread offers "Add a purpose" itself; the members panel beside it does not again.
+  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail} purposeCard=${!inOffice && group && typeof card?.purpose === "string"}
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
@@ -978,14 +986,14 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}
     ${inOffice ? null : html`<${PreviewPanel} name=${panelKey} split=${split} msgs=${() => store.messages()} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />`}
-    ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || html`<${Skeleton} variant="rows" lines=${4} />`}</${RailFrame}>` : null}
+    ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || (readFailed ? null : html`<${Skeleton} variant="rows" lines=${4} />`)}</${RailFrame}>` : null}
     ${!wide && sheet && panel && group ? html`<${Dialog} title=${hroom("members")} label=${hroom("members")} onClose=${() => setSheet(false)}><div class="hub-rail-sheet">${panel}</div></${Dialog}>` : null}
     ${ownAgents && detail ? html`<${ownAgents} key=${roomId} client=${client} roomId=${roomId} detail=${detail} onClose=${() => setOwnAgents(null)} onChanged=${() => { void store.refresh(); }} />` : null}
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}
