@@ -58,7 +58,7 @@ function Fingerprint({ label, fp }) {
 }
 
 export const hubConnectEmbedV1 = true;
-export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefill = null } = {}) {
+export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefill = null, restarting = false } = {}) {
   const client = hubClient();
   const [pairing, setPairing] = useState(null);
   const [readError, setReadError] = useState(false);
@@ -188,7 +188,8 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
       </div>
     </div>`;
     // An older Hub may close without an authentication status. Recovery is offered conditionally, never inferred.
-    if (p.link === "offline") body = html`${body}<div class="hub-reconnect-help" role="note">
+    // M-3887 S3: not while the Hub has said it restarts for an update — a planned restart needs no Reconnect.
+    if (p.link === "offline" && !restarting) body = html`${body}<div class="hub-reconnect-help" role="note">
       <p class="note">${hw("offlineRecovery") === "hub.offlineRecovery" ? hw("offline") : hw("offlineRecovery")}</p>
       <button type="button" class="btn hub-repair" disabled=${busy} onClick=${() => disconnect(name)}>${hw("repair")}</button>
     </div>`;

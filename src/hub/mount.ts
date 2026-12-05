@@ -1,6 +1,8 @@
 /** Narrow composition gate. No network/store/key/directory import or I/O on the ordinary off path. */
 import type { HubMode, HubMemberLeaveBinding } from "./types.js";
-export interface HubMountedService { start(): Promise<void>; fence(): void; close(): Promise<void>; leave?(expected: HubMemberLeaveBinding): Promise<boolean> }
+export interface HubMountedService { start(): Promise<void>; fence(): void; close(): Promise<void>; leave?(expected: HubMemberLeaveBinding): Promise<boolean>;
+  /** M-3887 S3: the server tells its members it is about to restart for an update; how many were told. */
+  announceRestart?(payload: { version: string; expectedBy: number }): Promise<number> }
 export interface HubMountOptions {
   home: string;
   /** S5's pure hub/init/plan-digest.ts canonical config projection. Never hash a caller-selected subset. */
@@ -43,6 +45,12 @@ export class HubMount implements HubMode {
     if (!this.memberOn || !selected?.leave) return false;
     try { return await selected.leave(expected) === true && this.memberOn && this.member === selected && this.generation === generation; }
     catch { return false; }
+  }
+  /** M-3887 S3: the mounted, enabled server's restart notice to its members; 0 when there is none. Never throws. */
+  async announceRestart(payload: { version: string; expectedBy: number }): Promise<number> {
+    const selected = this.server;
+    if (!this.serverOn || !selected?.announceRestart) return 0;
+    try { return await selected.announceRestart(payload); } catch { return 0; }
   }
   /** Revocation is synchronous, before asynchronous stop/import/start work. */
   fenceServer(): void {

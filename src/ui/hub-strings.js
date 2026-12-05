@@ -148,7 +148,7 @@ register("hub", {
     heldTitle: "暫停中", holdClear: "重新開始",
     hold_unknown_outcome: "最後一個連接步驟的結果不明，確認之前不會執行任何工作。",
     hold_expired: "連接請求已過期。", hold_unsaved: "這個 Fleet 無法儲存 Hub 設定，可以儲存之前不會連接。",
-    offlineRecovery: "暫時離線會自動重新連線。若 Hub 已還原，或不再接受這個 Fleet，請重新連接。",
+    offlineRecovery: "暫時離線會自動重新連接。若 Hub 已還原，或不再接受這個 Fleet，請重新連接。",
     hold_rejected: "Hub 無法繼續使用這個 Fleet 儲存的連接。Hub 可能已還原至較舊的狀態，或不再接受這個 Fleet；請重新連接。",
     hold_refused: "Hub 拒絕了這次連接。", hold_revoked: "Hub 已撤銷這個 Fleet 的連接。", hold_other: "連接已暫停。",
     contactLimit: "回答 Hub 的提問時，這個 Agent 不能聯絡其他 Agent",
