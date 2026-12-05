@@ -379,6 +379,11 @@
 .hub-perm-subtabs { margin-top: var(--s-2); }
 .hub-perm-top + .hub-admin-col { padding-top: 0; }
 .hub-perm-top + .hub-groups { padding-top: var(--s-4); }   /* the Allowed list heading clears the sub-tab underline */
+/* S-300: What this person can do, under the picked person on the directory-check card (reuses the table above). */
+.hub-person-perms { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--border); }
+.hub-person-perms h4 { margin: 0 0 var(--s-1); }
+.hub-person-perm-table tbody td:first-of-type { width: 7rem; padding-inline-end: var(--s-3); white-space: nowrap; }
+.hub-person-perm-table [data-why] { margin: var(--s-1) 0 0; }
 @media (max-width: 599px) {
   .hub-perm-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .hub-perm-table, .hub-perm-table tbody, .hub-perm-table tr, .hub-perm-table :is(th, td) { display: block; width: auto; }
