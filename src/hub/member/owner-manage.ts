@@ -160,7 +160,7 @@ export function createHubMemberOwnerApi(deps: {
             summaryMessage("hub.owner.summary.extend", r.input.grantId.slice(0, 8), r.input.days));
           case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));
           case "room-discovery": return summaryLine(`Let rooms find "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.findable", name(r.input.exposureId)));
-          case "previous-use": return summaryLine(`Restore the previous allowed list for "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.previous", name(r.input.exposureId)));
+          case "previous-use": return summaryLine(`Add back the people who could ask "${name(r.input.exposureId)}" before sharing stopped`, summaryMessage("hub.owner.summary.previous", name(r.input.exposureId)));
           default: throw new HubOwnerRefusal("invalid", false);
         }
       });
