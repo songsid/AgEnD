@@ -64,16 +64,21 @@ const advancedInputs = () => [...p.root.querySelectorAll(".uc-advanced input")] 
 const text = () => line()?.textContent ?? "";
 
 it("shows the nvm login-PATH advisory on the update preflight in both languages", async () => {
-  const info = ADMIN({ preflight: { ...SELF, install: "/opt/example's prefix/bin/agend", loginPath: { kind: "missing", nvmDefault: "22", installNode: "v22.14.0" } } });
+  const command = String.raw`'/opt/example'\''s prefix/bin/agend' doctor --fix-path`;
   try {
-    for (const [lang, phrase] of [["en", "nvm default is 22"], ["zh-TW", "nvm 的預設版本是 22"]]) {
+    for (const [lang, suffix] of [
+      ["en", ". nvm default is 22. This copy is installed under Node v22.14.0."],
+      ["zh-TW", "。nvm 的預設版本是 22，這份 AgEnD 安裝在 Node v22.14.0 下。"],
+    ]) {
       i18n.setLang(lang, { store: false });
-      await p.mount(h(uc.MachineLine, { info }));
-      expect(p.root.querySelector(".uc-cmd")?.textContent).toBe(String.raw`'/opt/example'\''s prefix/bin/agend' doctor --fix-path`);
-      expect(p.root.textContent).toContain(phrase);
-      expect(p.root.textContent).toContain("v22.14.0");
-      expect(p.root.querySelector(".uc-self")).not.toBeNull();
-      await p.unmount();
+      for (const kind of ["missing", "different"]) {
+        const info = ADMIN({ preflight: { ...SELF, install: "/opt/example's prefix/bin/agend", loginPath: { kind, nvmDefault: "22", installNode: "v22.14.0" } } });
+        await p.mount(h(uc.MachineLine, { info }));
+        expect(p.root.querySelector(".uc-cmd")?.textContent).toBe(command);
+        expect(p.root.querySelector(".uc-machine .muted")?.textContent).toContain(command + suffix);
+        expect(p.root.querySelector(".uc-self")).not.toBeNull();
+        await p.unmount();
+      }
     }
   } finally { i18n.setLang("en", { store: false }); }
 });
