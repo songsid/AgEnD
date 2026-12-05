@@ -11,6 +11,8 @@
 .hub-crumb { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--text-2); font-size: var(--fs-sm); text-decoration: none; width: fit-content; }
 .hub-rows { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-2); }
 .hub-rows .s-row.hub-row { display: flex; align-items: center; gap: var(--s-3); flex-wrap: nowrap; background: var(--surface-2); }
+.hub-owner-fleet-list .s-row.hub-row { background: transparent; }
+@media (min-width: 600px) { .hub-personal-retired > .btn { width: fit-content; align-self: flex-start; } }
 .hub-row > :not(.hub-row-text) { flex: none; }
 .hub-row-link { color: var(--text); text-decoration: none; }
 .hub-row-link:hover { background: var(--surface-2); }

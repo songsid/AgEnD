@@ -1331,7 +1331,7 @@ function HubRoomInfo({ room, closed = false, denied = false }) {
 // ── Shared-agent pointer and Administration (#3226 C): Settings' page layout (PageHead, .s-section-layout cards, .s-row
 // rows), a destructive step behind a row's menu and a confirmation ──
 function HubOwnerPointer({ retired = false }) {
-  return retired ? html`<div class="col hub-owner"><section class="card">
+  return retired ? html`<div class="col hub-owner"><section class="card hub-personal-retired">
     <p>${pointer("personalRetired")}</p><a class="btn btn-primary" href=${AI_APPS_PATH}>${pointer("openAiApps")}</a>
   </section></div>` : html`<${PageHold}>${client => html`<${HubOwnerFleetList} client=${client} />`}</${PageHold}>`;
 }
@@ -1343,7 +1343,7 @@ function HubOwnerFleetList({ client }) {
       <p>${pointer("moved")}</p>
       ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
         ? html`<${ErrorState} message=${result.error || hw("errFailed")} onRetry=${reload} />`
-        : result.fleets.length ? html`<div class="hub-rows">${result.fleets.map(fleet => html`
+        : result.fleets.length ? html`<div class="hub-rows hub-owner-fleet-list">${result.fleets.map(fleet => html`
           <div class="s-row hub-row" key=${fleet.id}>
             <span class="hub-row-text"><strong>${fleet.label || fleet.id}</strong>
               ${fleet.ownerManage === false ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
