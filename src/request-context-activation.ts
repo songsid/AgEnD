@@ -46,7 +46,10 @@ export function requestContextGoBackAllowed(db: Database.Database, id: string, c
     // Legacy ticket retirement precedes first On. It still must never be undone
     // by restoring an older snapshot, even when there is no activation to compare.
     if(!snapshotDb)return retirements==="none";
-    return snapshotDb!==db&&snapshotDb.readonly&&retirements===contactRetirementImage(snapshotDb);
+    if(snapshotDb===db||!snapshotDb.readonly)return false;
+    if(readRequestContextActivations(snapshotDb).length)return false;
+    if(readRequestContextResolutionHistory(snapshotDb).guard)throw Error("Resolution without activation history");
+    return retirements===contactRetirementImage(snapshotDb);
   }
   if (!snapshotDb || snapshotDb === db || !snapshotDb.readonly) return false;
   const snapshot = readRequestContextActivations(snapshotDb);
