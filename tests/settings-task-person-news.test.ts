@@ -125,7 +125,7 @@ describe("the switch", () => {
     (await import("/assets/app-i18n.js")).setLang("zh-TW");
     await open();
     expect(text($("#g-news").querySelector(".s-lab-text"))).toBe("主任務等我確認時通知我");
-    expect(text($("#g-news").querySelector(".s-info"))).toContain("開啟：Agent 負責的主任務等你確認時，General 會說一聲（沒有聊天連線的 fleet 則放在通知頁）。「待你處理」已列出的卡片只出現在那裡。關閉：到「Fleet › Tasks」自己查看。");
+    expect(text($("#g-news").querySelector(".s-info"))).toContain("開啟：Agent 負責的主任務等你確認時，General 會說一聲（沒有聊天連線的 fleet 則放在通知頁）。「等你處理」已列出的卡片只出現在那裡。關閉：到「Fleet › Tasks」自己查看。");
   });
 });
 

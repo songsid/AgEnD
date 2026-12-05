@@ -150,7 +150,7 @@ register("settings", {
     wakesLeaderNone: "不指定",
     wakesLeaderGone: "{0}（不是這個 Fleet 的 Agent）",
     newsMainTitle: "主任務等我確認時通知我",
-    newsMainHint: "開啟：Agent 負責的主任務等你確認時，General 會說一聲（沒有聊天連線的 fleet 則放在通知頁）。「待你處理」已列出的卡片只出現在那裡。關閉：到「Fleet › Tasks」自己查看。",
+    newsMainHint: "開啟：Agent 負責的主任務等你確認時，General 會說一聲（沒有聊天連線的 fleet 則放在通知頁）。「等你處理」已列出的卡片只出現在那裡。關閉：到「Fleet › Tasks」自己查看。",
     archiveTitle: "完成的卡片封存於",
     archiveUnit: "天後（0 = 不封存）",
     archiveHint: "完成或取消的主任務，完成這麼多天後就離開專案看板，移到專案的封存清單；搜尋仍找得到，移回「待辦」即可重新開啟，不會刪除任何卡片。設為 0 時，完成的卡片都留在看板上。",
