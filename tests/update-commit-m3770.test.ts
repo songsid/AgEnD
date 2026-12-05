@@ -316,4 +316,3 @@ describe("M-3770 2.5 wiring part 4 (Fable F1): a live fleet whose commit driver 
     expect(a.history.at(-1)?.substep).toBe("retained");
   });
 });
-
