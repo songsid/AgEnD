@@ -200,11 +200,11 @@ function grokWeeklyLimitTryAgainDialog(instanceDir: string, pending: GrokTryAgai
  *
  * Shift+x (`X`) closes it with nothing selected. Never Enter, never a digit, never `y`:
  * Enter on the default (option 1) buys SuperGrok. There is no Try Again row. Esc is
- * scrollback and unbinds Shift+x; without the question legend this matcher stays inactive
- * so X is not sent into that screen.
+ * scrollback and unbinds Shift+x. That footer gets Tab, which returns the picker, and
+ * then the question-legend dialog sends X. X is not sent into the scrollback screen.
  */
 const GROK_FREE_USAGE_TITLE = "You hit your free usage limit.";
-function grokFreeUsageActive(pane: string): boolean {
+function grokFreeUsageActive(pane: string, legend: "question" | "scrollback" = "question"): boolean {
   const pattern = /You hit your free usage limit\./;
   pattern.lastIndex = 0;
   if (!pattern.test(pane)) return false;
@@ -213,7 +213,8 @@ function grokFreeUsageActive(pane: string): boolean {
   while (end >= 0 && !lines[end].trim()) end--;
   if (end < 0) return false;
   const footer = lines[end].trim();
-  if (!GROK_LEGEND_QUESTION.test(footer)) return false;
+  const legendTest = legend === "scrollback" ? GROK_LEGEND_SCROLLBACK : GROK_LEGEND_QUESTION;
+  if (!legendTest.test(footer)) return false;
   const text = (line: string) => line.replace(/^\s*┃\s?/, "").trim();
   const first = Math.max(0, end - 14);
   const current = lines.slice(first, end + 1);
@@ -234,7 +235,7 @@ function grokFreeUsageActive(pane: string): boolean {
   if (options.length !== 3 || !options.every((r, k) => known[k]!(r.t))) return false;
   if (![title, options[0]!.i, options[1]!.i, options[2]!.i, submit].every(index => /^\s*┃/.test(current[index]!))) return false;
   const between = current.slice(submit + 1).map(text).filter(Boolean);
-  return between.length === 1 && GROK_LEGEND_QUESTION.test(between[0]!);
+  return between.length === 1 && legendTest.test(between[0]!);
 }
 function grokFreeUsageDialog(): RuntimeDialog {
   const pattern = /You hit your free usage limit\./;
@@ -251,6 +252,23 @@ function grokFreeUsageDialog(): RuntimeDialog {
     interactionKind: "grok_free_usage",
     dismissIncident: { type: "quota", action: "pause", message: "Grok free usage limit used up — paused", notice: quotaPausedLine("Grok", "free") },
     isActive: pane => grokFreeUsageActive(pane),
+  };
+}
+
+/** Esc on the free-usage modal. Tab returns the picker; Shift+x is unbound until then. */
+function grokFreeUsageScrollbackDialog(): RuntimeDialog {
+  const pattern = /You hit your free usage limit\./;
+  return {
+    pattern,
+    keys: ["\t"],
+    literalKeys: true,
+    description: "Grok free usage limit scrollback — Tab returns to the picker so Shift+x can close it",
+    blocksDelivery: true,
+    inputBlocked: true,
+    verifyAfterKeys: true,
+    autoResolutionKey: "grok-free-usage-scrollback",
+    answeredByAgend: true,
+    isActive: pane => grokFreeUsageActive(pane, "scrollback"),
   };
 }
 
@@ -821,6 +839,7 @@ export class GrokBackend implements CliBackend {
       // Same rule as the weekly hold: the ready pattern matches "Grok Build" in the Heavy row, so this
       // must block delivery. Needs you names Shift+x. The runtime scanner dismisses with that key.
       { ...grokFreeUsageDialog(), keys: [], holdOnly: true, verifyAfterKeys: false, answeredByAgend: false, dismissIncident: undefined, literalKeys: undefined },
+      { ...grokFreeUsageScrollbackDialog(), keys: [], holdOnly: true, verifyAfterKeys: false, answeredByAgend: false, literalKeys: undefined },
       // Animated intro logo (spinning braille X). It redraws continuously, so
       // AgEnD's idle detector (2s of silence) never fires and messages queue
       // forever. User-confirmed fix: one Enter skips to the ready prompt.
@@ -905,6 +924,7 @@ export class GrokBackend implements CliBackend {
       grokWeeklyLimitTryAgainDialog(dir, this.grokWeeklyTryAgainPending),
       grokWeeklyLimitDialog(dir, this.grokWeeklyTryAgainPending),
       grokWeeklyLimitScrollbackDialog(),
+      grokFreeUsageScrollbackDialog(),
       grokFreeUsageDialog(),
       grokSignInDialog(),
       // M-4044: AgEnD's own Stop met "Subagents are still running. Stop them?": the person asked to stop, so stop them
