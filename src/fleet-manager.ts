@@ -1972,10 +1972,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.updateControlTimer.unref?.();
   }
 
-  /** This fleet as a generation: its fleet.lock nonce and pid (null: it holds no lock). */
+  /** This fleet as a generation: its fleet.lock nonce and pid (null: it holds no lock, or the record is not a fleet's). */
   private updateControlSelf(): { nonce: string; pid: number } | null {
     const rec = processFleetLockRecord();
-    return rec ? { nonce: rec.nonce, pid: process.pid } : null;
+    // Only a fleet-role record names a generation; an update fence never goes through setProcessFleetLock (Fable, #4554).
+    return rec && (rec.role ?? "fleet") === "fleet" ? { nonce: rec.nonce, pid: process.pid } : null;
   }
 
   /** Rule 2: the request's sender is the update's live service-lock holder (its updater or recorded runner). */
