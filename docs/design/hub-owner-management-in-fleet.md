@@ -1,6 +1,6 @@
 # Shared-agent owner management in Fleet Settings → Hub
 
-M-4182, S-316. Status: proposal for review. Fable reviews the authorization sections, Lumen the UX sections, and the leader accepts.
+M-4182, S-316. Status: accepted by the leader (12/5), pending Lumen's UX pass. Fable reviews the authorization sections, Lumen the UX sections, and the leader accepts.
 
 ## Product contract
 
@@ -23,7 +23,7 @@ Every owner action on today's Hub owner pages, with where it lives after this ch
 | Allow who may ask: person, team, AD group; 1/7/30/90 days; paste many | `POST /hub/v1/grants`, `POST /exposures/:id/grant-subjects/search`, `POST /grants/preview` | **Who may ask** inside the expanded row: an add form with search and a duration picker. Groups appear only where the Hub says this owner may add them (§2, G6) |
 | Extend or renew a grant | Re-grant the same subject (the old grant is revoked and rooms closed, `catalog.ts:509`) | Row action **Extend** on each grant, using the same re-grant. The copy says that renewing starts a new access period |
 | Revoke a grant | `DELETE /hub/v1/grants/:id?revision=` | **Remove** on each grant, with a confirm |
-| Pause or resume answering | `POST /exposures/:id/sharing` (`sharing-pause-v1`) | **Pause** / **Resume** on the row |
+| Pause or resume answering | `POST /exposures/:id/sharing` (`sharing-pause-v1`) | **Pause sharing** / **Resume sharing** on the row (the shipped terms) |
 | Stop sharing (owner freeze) | `POST /exposures/:id/freeze` | The existing Share switch turned off, which withdraws (§3). The owner freeze button is not carried over; the Hub admin freeze stays |
 | Recent questions (last 20; asker, time, stage; no text) | `GET /exposures/:id/activity` (audited) | **Recent questions** inside the expanded row, with the same fields and the same audit |
 | Edit the intro the askers see | `PUT /exposures/:id/intro` | **Intro** inside the expanded row |
@@ -52,7 +52,7 @@ On the Fleet, the people who can reach Settings → Hub are its admins. That mea
 | **G3. Owner from the link.** The Hub builds the request context for `link.owner` and re-checks `ownerEligible` (`policy.ts:95`) | Hub | A Fleet claiming to act for someone else, and an owner whose directory account was disabled continuing to grant access |
 | **G4. Fleet binding.** The exposure must have `fleet_id` equal to the link's Fleet and `source_kind = 'fleet'`. A grant must belong to such an exposure | Hub | Confused deputy: one Fleet's admins managing another Fleet's agents that happen to have the same owner (the two Fleets may have different admins). It also keeps personal-agent exposures out of reach |
 | **G5. Revision and epoch checks** (`exposureRevision`, grant `revision`, `sharingEpoch`) as the HTTP routes do today | Hub | Lost updates: a stale Fleet page undoing a newer change made from another tab |
-| **G6. AD groups stay Hub-admin only** (M-4147, `hubAdminForGroups`). For group search, preview and grant, the Hub checks `hub.admin` for `link.owner` and requires `ad-direct-guid`. `owner.view` returns `canGrantGroups` so the Fleet only offers groups when they will work | Hub | Granting a whole directory group is a wide blast radius. The user restricted it to Hub admins (hmsg-a920bf8b). **Open decision D1:** the M-4182 receipt lists "who may ask incl. AD groups" for the Fleet page. This design reads it as "the page includes groups where M-4147 allows them". If the user meant to lift M-4147 for owners, only G6 changes |
+| **G6. AD groups stay Hub-admin only** (M-4147, `hubAdminForGroups`). For group search, preview and grant, the Hub checks `hub.admin` for `link.owner` and requires `ad-direct-guid`. `owner.view` returns `canGrantGroups` so the Fleet only offers groups when they will work | Hub | Granting a whole directory group is a wide blast radius. The user restricted it to Hub admins (hmsg-a920bf8b). Decided (D1): M-4147 stands for the Fleet page |
 | **G7. Bounded search.** Search returns at most 20 rows with only display name, login, and for groups `cn` and GUID; never email or directory configuration. It uses the existing 30-units-per-minute bucket, keyed per owner and Fleet | Hub | Directory enumeration through a Fleet. A token holder could otherwise page the whole directory faster than the Hub page allows |
 | **G8. Activity reads stay audited** (`exposure.activity-read`, with `via` and `actor`) | Hub | Owner snooping on who asked is allowed, but leaves a trace the Hub admin can see, as today |
 | **G9. Capability negotiation** (`owner-manage-v1`, §5) | both | An older peer receiving a frame it doesn't know drops the whole link (`socket.ts:41-49`). Neither side sends owner frames unless both agreed |
@@ -102,9 +102,9 @@ The services they call stay, because the owner frames call them. Keep `GET /hub/
 
 **Sharing from the Hub page.** The Hub stops offering `agent-catalog-v1`, `exposure-request-v1` and `agent-catalog-lapse-v1` in its welcome. Those use the no-slot pattern, so an older Fleet simply stops sending catalogs, and nothing breaks. On the Fleet, the switch **Let me share agents from the Hub page**, its 24-hour Undo notices and the `exposure.request` handler are removed in the same release. This supersedes the 11-17 decision "Hub sharing from the Hub page: tick + Share N"; the leader updates that decision.
 
-**Personal agents.** Creation, enrollment and the owner page are removed. **Open decision D2**, for agents that already exist (the user reported the install never worked for them, so there may be none). Recommended: at the removal release, freeze every `source_kind = 'personal'` exposure, so it no longer answers. Make `/runtime/v1/enroll*` refuse with "Personal agents were retired". Make `/runtime/v1/connect` close the socket with the same reason. Keep the rows, and add no migration step, as the user asked. The admin personal-agent settings card goes with them.
+**Personal agents.** Creation, enrollment and the owner page are removed. Decided (D2), for agents that already exist: at the removal release, freeze every `source_kind = 'personal'` exposure, so it no longer answers. Make `/runtime/v1/enroll*` refuse with `hubPointer.personalRetired`, which points to My AI apps. Make `/runtime/v1/connect` close the socket with the same reason. Keep the rows, and add no migration step, as the user asked. The admin personal-agent settings card goes with them.
 
-**Old URLs.** `/ui/hub/exposures`, with or without `?agent=…&grant=1`, keeps serving the Hub shell. The shell shows a plain page: "Shared agents are now managed in the Fleet that runs them: open that Fleet's Settings → Hub." The Hub records no Fleet web address (the link carries the Hub's own web origin, not the Fleet's), so the page is text only and names the person's connected Fleets from `GET /me/fleets`. The personal-agent paths show the same retirement line. Old bookmarks and the links in older Fleets therefore land somewhere useful. `app-route.js` keeps the route mapping so the pointer renders inside the shell.
+**Old URLs.** `/ui/hub/exposures`, with or without `?agent=…&grant=1`, keeps serving the Hub shell. The shell shows a plain page with `hubPointer.moved`. The Hub records no Fleet web address (the link carries the Hub's own web origin, not the Fleet's), so the page is text only and names the person's connected Fleets from `GET /me/fleets`. The personal-agent paths show the same retirement line. Old bookmarks and the links in older Fleets therefore land somewhere useful. `app-route.js` keeps the route mapping so the pointer renders inside the shell.
 
 **Inbound links to re-point.** On the Fleet: the "Allow someone to ask…" link (`settings-hub.js:339`) and `agent-who-can-use.js:199` now open the agent's own row on the same page. On the Hub: `hub-room-owner-requests.js:108`, `hub-welcome.js:111-112` and `hub-intro-notice.js:15` now point to the Fleet. `hub-personal-agent.js:66,76` goes away.
 
@@ -166,7 +166,7 @@ All of these are G1, with `Idempotency-Key` on writes, mapped onto `operationId`
 
 The Shared agents section keeps its per-agent Share switch. A shared row gets an expand chevron and a one-line summary. Expanded, it shows these sections in order:
 1. **Who may ask**: a list with a kind icon, name, "until <date>", and per-row Extend and Remove, followed by **Add people**. The add form has a search box, kind tabs (People, Teams, and AD groups when allowed), duration chips (1 day, 7 days, 30 days, 90 days) and a paste-many field.
-2. **Pause answering** or **Resume**.
+2. **Pause sharing** or **Resume sharing** (the shipped terms).
 3. **Recent questions**: the last 20, as name · time · stage.
 4. **Intro**.
 5. **Settings**: show usage level, people can add it to rooms.
@@ -189,9 +189,9 @@ The owner-level switch "Accept requests to add my agents to rooms" sits under th
 | `hubOwner.extend` | Extend | 延長 |
 | `hubOwner.extendNote` | Extending starts a new access period from today. | 延長會從今天起重新計算可提問的期間。 |
 | `hubOwner.remove` | Remove | 移除 |
-| `hubOwner.removeAsk` | Remove {name}? They can't ask this agent anymore, and their chat with it closes. | 要移除 {name} 嗎？對方將無法再向這個 Agent 提問，與它的對話也會關閉。 |
-| `hubOwner.pause` | Pause answering | 暫停回答 |
-| `hubOwner.resume` | Resume | 繼續回答 |
+| `hubOwner.removeAsk` | Remove {name}? Their access to this agent ends now, and their chat with it closes. | 要移除 {name} 嗎？對方向這個 Agent 提問的權限會立即結束，與它的對話也會關閉。 |
+| `hubOwner.pause` | Pause sharing (shipped term) | 暫停分享 |
+| `hubOwner.resume` | Resume sharing (shipped term) | 繼續分享 |
 | `hubOwner.paused` | Paused | 已暫停 |
 | `hubOwner.stoppedOnHub` | Stopped on the Hub | 已在 Hub 上停止 |
 | `hubOwner.previousList` | Use the previous list | 使用先前的名單 |
@@ -199,16 +199,16 @@ The owner-level switch "Accept requests to add my agents to rooms" sits under th
 | `hubOwner.recentNone` | No questions yet. | 還沒有人提問。 |
 | `hubOwner.intro` | Intro | 簡介 |
 | `hubOwner.showUsage` | Show usage level to askers | 讓提問者看到用量等級 |
-| `hubOwner.findable` | People can add it to rooms | 其他人可以把它加入聊天室 |
-| `hubOwner.rooms` | Rooms | 聊天室 |
-| `hubOwner.removeFromRoom` | Remove from room | 從聊天室移除 |
-| `hubOwner.acceptRoomRequests` | Accept requests to add my agents to rooms | 接受把我的 Agent 加入聊天室的請求 |
-| `hubOwner.summary` | {people} people · {teams} teams · {groups} groups | {people} 位人員 · {teams} 個團隊 · {groups} 個群組 |
-| `hubOwner.notConfirmed` | The Hub didn't confirm this change. Showing the latest state. | Hub 沒有確認這項變更，目前顯示最新狀態。 |
+| `hubOwner.findable` | People can add it to rooms | 其他人可以把它加入房間 |
+| `hubOwner.rooms` | Rooms | 房間 |
+| `hubOwner.removeFromRoom` | Remove from room | 從房間移除 |
+| `hubOwner.acceptRoomRequests` | Accept requests to add my agents to rooms | 接受把我的 Agent 加入房間的請求 |
+| `hubOwner.summary` | Non-zero parts only, joined with " · "; en singular for 1: "1 person" / "{n} people", "1 team" / "{n} teams", "1 group" / "{n} groups" | 只列出不為零的項目，以「 · 」連接：{n} 位人員、{n} 個團隊、{n} 個群組 |
+| `hubOwner.notConfirmed` | Showing the Hub's latest state. Check that your change is in it. | 目前顯示 Hub 的最新狀態，請確認你的變更已在其中。 |
 | `hubOwner.hubTooOld` | Update the Hub to manage who may ask here. | 請更新 Hub，才能在這裡管理誰可以提問。 |
-| `hubPointer.moved` | Shared agents are now managed in the Fleet that runs them: open that Fleet's Settings → Hub. | 共享的 Agent 現在改在執行它的 Fleet 管理：請開啟該 Fleet 的「設定」→「Hub」。 |
+| `hubPointer.moved` | Shared agents are managed in the Fleet that runs them: open that Fleet's Settings → Hub. | 分享的 Agent 改在執行它的 Fleet 上管理：請開啟那台 Fleet 的「設定 → Hub」。 |
 | `hubPointer.updateFleet` | Update AgEnD on that Fleet to manage who may ask. | 請更新該 Fleet 的 AgEnD，才能管理誰可以提問。 |
-| `hubPointer.personalRetired` | Personal agents were retired. | 個人 Agent 已停止提供。 |
+| `hubPointer.personalRetired` | Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there. | 個人 Agent 已由「我的 AI App」取代：請在那裡連接你自己的 Claude Code 或 Codex。 |
 
 ## 7. PR slices
 
@@ -222,8 +222,11 @@ The owner-level switch "Accept requests to add my agents to rooms" sits under th
 
 Slices 3 and 4 ship in the same release, so there is never a release in which neither the Hub nor the Fleet can change who may ask.
 
-## Open decisions for the leader
+## Decisions (leader, 12/5, on #4856 @3fb3ae665)
 
-- **D1.** AD groups on the Fleet page: keep M-4147 (Hub admins only; recommended), or lift it for owners.
-- **D2.** Existing personal agents: freeze and refuse at the removal release (recommended), or leave them answering until their computers disconnect.
-- **D3.** Older Fleets lose "who may ask" changes until they update (recommended). The alternative is a one-release Hub owner page kept only for them.
+- **D1.** Keep M-4147: AD groups stay Hub-admin only (the user's 12/4 decision). "incl. AD groups" in the card described today's list; it did not lift M-4147. G6 stands as written.
+- **D2.** Freeze and refuse existing personal agents at the removal release. The refusal text is `hubPointer.personalRetired`, which points to My AI apps.
+- **D3.** Older Fleets lose changes to who may ask until they update. There is no one-release Hub owner page.
+- The leader marks decision 2101c5b2 (Hub-page sharing) superseded when slice 4 ships, and retires fc41da46 (Windows Runtime install) along with personal agents.
+
+Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室) and 分享 (not 共享).
