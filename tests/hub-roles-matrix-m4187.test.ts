@@ -28,7 +28,7 @@ const L={
 it.each(["en","zh-TW"] as const)("the page is the comparison table: roles as columns (Administrator last), the 11 shown permissions as rows, no per-role Assign (%s)",async lang=>{
  const {p}=await mount(lang),l=L[lang],table=p.root.querySelector(".hub-rm-table")!;
  expect(table).toBeTruthy();expect(text(table.querySelector(".hub-rm-corner"))).toBe(l.corner);
- expect([...table.querySelectorAll("thead .hub-rm-role")].map(text)).toEqual(l.roles);
+ expect([...table.querySelectorAll("thead .hub-rm-name")].map(text)).toEqual(l.roles);
  // One row per shown permission (the two reserved ones never show), grouped in three.
  const rows=[...table.querySelectorAll("tbody tr:not(.hub-rm-group)")];expect(rows).toHaveLength(11);
  const groups=[...table.querySelectorAll("tbody .hub-rm-group")].map(text);expect(groups).toHaveLength(3);if(l.groups)expect(groups).toEqual(l.groups);
@@ -41,7 +41,12 @@ it.each(["en","zh-TW"] as const)("the page is the comparison table: roles as col
  expect(rows.some((tr:any)=>[...tr.querySelectorAll(".sr-only")].some((s:any)=>text(s)===l.no))).toBe(true);
  // Every row says what the permission does on hover, and the head shows who holds each role.
  expect(rows.every((tr:any)=>(tr.querySelector("th").getAttribute("title")||"").length>10)).toBe(true);
- expect(text(table.querySelectorAll("thead .hub-rm-count")[0])).toMatch(lang==="en"?/1 person/:/1/);
+ // Lumen (#4863): one link per column; its type and holders are plain text inside it, the holders in regular weight.
+ const heads=[...table.querySelectorAll("thead th:not(.hub-rm-corner)")];expect(heads.every((th:any)=>th.querySelectorAll("button").length===1)).toBe(true);
+ expect(text(heads[0].querySelector("button"))).toMatch(lang==="en"?/^Manager Built-in 1 person$/:/^主管 內建 1 人$/);
+ // The team rows carry the role page's "takes effect" tag, so their ✓ is not read as working today.
+ const tagged=rows.filter((tr:any)=>tr.querySelector("th .tag")).map((tr:any)=>text(tr.querySelector("th .tag")));
+ expect(tagged).toEqual(lang==="en"?["Takes effect when team views open","Takes effect when team views open"]:["團隊檢視開放後生效","團隊檢視開放後生效"]);
  expect([...p.root.querySelectorAll("button")].filter((b:any)=>/^(Assign|指派)$/.test(text(b)))).toHaveLength(0);
  expect(p.root.textContent).not.toMatch(/hubRoleMatrix\.|description_/);
 });
@@ -78,4 +83,14 @@ it.each(["en","zh-TW"] as const)("Administrator reads 11 of 11 everywhere and it
  expect(p.root.textContent).toContain(lang==="en"?"Built-in Hub administration permissions, including creating rooms.":"內建的 Hub 管理權限，包含開房間。");
  // Display only: nothing was written.
  expect(client.rolePreview).not.toHaveBeenCalled();expect(client.roleApply).not.toHaveBeenCalled();
+});
+it.each(["en","zh-TW"] as const)("Prism (#4863): a non-Administrator role page lists the same 11 rows its count uses (%s)",async lang=>{
+ const {p}=await mount(lang);
+ fire([...p.root.querySelectorAll(".hub-rm-table thead .hub-rm-role")][2]!,"click");await settle(10);
+ const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((b:any)=>text(b).startsWith(lang==="en"?"Permissions":"權限"))!;
+ expect(text(tab)).toContain(lang==="en"?"2 of 11":"2／11");fire(tab,"click");await settle(10);
+ const marks=[...p.root.querySelectorAll(".hub-role-permission-mark")].map(text);
+ expect(marks).toHaveLength(11);expect(marks.filter(m=>m==="✓")).toHaveLength(2);
+ // The editor's selectable set is unchanged: Hub administration is never offered to a custom role.
+ expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
 });

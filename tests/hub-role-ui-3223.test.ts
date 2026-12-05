@@ -9,13 +9,15 @@ afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore(
 const button=(root:any,text:string)=>[...root.querySelectorAll("button")].find((b:any)=>b.textContent===text);
 // M-4187 R1: the Roles page is the comparison table; assigning opens the role (its column head) and presses the role page's own
 // "Assign people or AD groups" (the People tab's primary button), so the role is preselected as the old row Assign did.
-const assignFor=async(p:any,name:string)=>{fire([...p.root.querySelectorAll(".hub-rm-role")].find((b:any)=>b.textContent===name)!,"click");await settle(10);fire(p.root.querySelector(".hub-role-people .hub-card-head .btn-primary")!,"click");await settle(10);};
+const assignFor=async(p:any,name:string)=>{fire([...p.root.querySelectorAll(".hub-rm-name")].find((b:any)=>b.textContent===name)!.closest("button"),"click");await settle(10);fire(p.root.querySelector(".hub-role-people .hub-card-head .btn-primary")!,"click");await settle(10);};
 const view=()=>({policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments:[],denies:[]},permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}],rootSelfUsed:false});
 async function mount(lang="en",overrides:any={}){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});const ends=new Set<()=>void>();
  const client={roleAuditFiltersV1:true,roles:vi.fn(async()=>({ok:true,view:view()})),roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),rolePreview:vi.fn(async()=>({ok:true,previewDigest:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",impact:{losingActions:[],suspendedOnSave:[],held:[]}})),roleApply:vi.fn(async()=>({ok:true})),roleRootPreview:vi.fn(async()=>({ok:true,previewDigest:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",impact:{}})),roleRootApply:vi.fn(async()=>({ok:true})),roleSearch:vi.fn(async()=>({ok:true,candidates:[]})),roleNotices:vi.fn(async()=>({ok:true,notices:[]})),onSignedOut:(fn:()=>void)=>{ends.add(fn);return()=>ends.delete(fn);},...overrides};
  await p.mount(h(ui.HubRoles,{client}));await settle(15);const link=p.document.querySelector('[data-hub-roles-css="1"]');expect(link).toBeTruthy();expect(p.root.querySelector("select")).toBeNull();fire(link!,"load");await settle(15);return{p,client,end:()=>{for(const fn of ends)fn();}};
 }
+// M-4187 R1: a role opens from its column head, whose one link also holds its type and holders.
+const openRole=async(root:any,name:string)=>{const el=[...root.querySelectorAll(".hub-rm-name")].find((b:any)=>b.textContent===name);expect(el,`role ${name}`).toBeTruthy();fire(el.closest("button"),"click");await settle(10);};
 const click=async(root:any,text:string)=>{const el=button(root,text);expect(el,`button ${text}`).toBeTruthy();fire(el,"click");await settle(10);};
 async function newRole(p:AppPage,name="Helpers"){
  await click(p.root,"Create new role");const form=p.root.querySelector(".hub-role-info")!,input=form.querySelector('input[maxlength="120"]')!;input.value=name;fire(input,"input");await settle(5);return form;
@@ -23,7 +25,7 @@ async function newRole(p:AppPage,name="Helpers"){
 it.each(["en","zh-TW"])("opens built-in role details, keeps all13 permissions readable and exposes no Administrator editor (%s)",async lang=>{
  const {p}=await mount(lang);expect(p.root.querySelectorAll(".hub-rm-table thead .hub-rm-role")).toHaveLength(3);
  expect(button(p.root,lang==="en"?"Edit":"編輯")).toBeUndefined();
- await click(p.root,lang==="en"?"Administrator":"管理員");
+ await openRole(p.root,lang==="en"?"Administrator":"管理員");
  const permissionTab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith(lang==="en"?"Permissions":"權限"));fire(permissionTab!,"click");await settle(10);
  expect(p.root.querySelectorAll(".hub-role-permission-mark")).toHaveLength(11);expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
  expect(p.root.textContent).toContain(lang==="en"?"Not available yet (2)":"尚未開放（2）");expect(button(p.root,lang==="en"?"Edit permissions":"編輯權限")).toBeUndefined();
@@ -79,7 +81,7 @@ it("adds multiple people through the shared picker and names the checked batch",
 it("describes a non-zero named impact instead of showing Nobody loses access",async()=>{
  const target={realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"};
  const {p,client}=await mount("en",{rolePreview:vi.fn(async()=>({ok:true,previewDigest:"named-preview",impact:{},review:{losingPermissions:[{person:target,name:"Alex Chen",permissions:["team.view"]}],unverified:[]}}))});
- await click(p.root,"Manager");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("Permissions"))!;fire(tab,"click");await settle(10);await click(p.root,"Edit permissions");fire(p.root.querySelector(".hub-role-info")!,"submit");await settle(10);
+ await openRole(p.root,"Manager");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("Permissions"))!;fire(tab,"click");await settle(10);await click(p.root,"Edit permissions");fire(p.root.querySelector(".hub-role-info")!,"submit");await settle(10);
  const label=[...p.root.querySelectorAll(".hub-role-permission")].find((el:any)=>el.querySelector("strong")?.textContent==="View team roster")!,checkbox=label.querySelector("input")!;checkbox.checked=false;fire(checkbox,"change");await settle(5);await click(p.root,"Review");
  const review=p.root.querySelector("[data-role-review]")!;expect(review.textContent).toContain("Alex Chen");expect(review.textContent).toContain("View team roster");expect(review.textContent).toContain("1 person loses");expect(review.textContent).not.toContain("Nobody loses access");expect(client.roleApply).not.toHaveBeenCalled();
 });
@@ -103,7 +105,7 @@ it("a retained older client cannot silently ignore audit filters or export an un
 });
 
 it("shows permission disclosure cues and uses a recipient label in the zh-TW assignment drawer",async()=>{
- const {p}=await mount("zh-TW");await click(p.root,"主管");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("權限"))!;fire(tab,"click");await settle(10);expect(p.root.querySelectorAll(".hub-role-disclosure")).toHaveLength(3);
+ const {p}=await mount("zh-TW");await openRole(p.root,"主管");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("權限"))!;fire(tab,"click");await settle(10);expect(p.root.querySelectorAll(".hub-role-disclosure")).toHaveLength(3);
  await click(p.root,"‹ 角色");await assignFor(p,"主管");const panel=p.root.querySelector(".hub-role-panel")!;expect(panel.textContent).toContain("指派對象");expect(panel.textContent).not.toContain("操作者");
 });
 

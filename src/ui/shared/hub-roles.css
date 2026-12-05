@@ -26,13 +26,14 @@
    columns may narrow to their names (6.5rem) so four roles fit a 1024 tablet; more roles scroll sideways with this
    column held. */
 .hub-roles .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { min-width:11rem; overflow-wrap:normal; word-break:normal; }
-.hub-rm-role,.hub-rm-count { display:block; width:100%; border:0; background:none; padding:0; font:inherit; cursor:pointer; }
-.hub-rm-role { color:var(--accent); font-weight:var(--fw-semibold); }
-.hub-rm-count { color:var(--text-2); font-size:var(--fs-sm); white-space:nowrap; }
-.hub-rm-role:hover,.hub-rm-count:hover { text-decoration:underline; }
+/* Lumen (#4863): one link per role column: the name in the link colour, its type and holders as plain grey text inside. */
+.hub-rm-role { display:block; width:100%; border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; text-align:center; }
+.hub-rm-name { display:block; color:var(--accent); font-weight:var(--fw-semibold); }
+.hub-rm-role:hover .hub-rm-name { text-decoration:underline; }
 .hub-rm-sub { display:block; color:var(--text-2); font-size:var(--fs-sm); font-weight:normal; white-space:nowrap; }
 .hub-rm-group th { background:var(--surface-2); color:var(--text-2); font-size:var(--fs-sm); font-weight:var(--fw-semibold); padding-top:var(--s-1); padding-bottom:var(--s-1); }
 .hub-rm-table tbody th[scope=row],.hub-rm-table tfoot th { font-weight:normal; }
+.hub-rm-table tbody th[scope=row] .tag { margin-inline-start:var(--s-1); font-weight:normal; white-space:nowrap; }
 .hub-rm-table td.is-on { color:var(--text); font-weight:var(--fw-semibold); }
 .hub-rm-table td.is-off { color:var(--text-2); }
 .hub-rm-table tfoot :is(th,td) { border-bottom:0; color:var(--text-2); }
@@ -115,7 +116,7 @@
 .hub-role-future > summary { min-height:var(--tap); display:flex; align-items:center; cursor:pointer; }
 @media (max-width:899px),(pointer:coarse) { .hub-role-review details > summary,.hub-role-audit summary { min-height:var(--tap); } }
 /* A touch tablet keeps the table (wide enough); its role name and member count are tap targets there. */
-@media (max-width:899px),(pointer:coarse) { .hub-rm-role,.hub-rm-count { min-height:var(--tap); } }
+@media (max-width:899px),(pointer:coarse) { .hub-rm-role { min-height:var(--tap); } }
 
 .hub-role-disclosure { flex:none; font-size:var(--fs-lg); line-height:1; }
 .hub-role-permission-section[open] > summary .hub-role-disclosure { transform:rotate(90deg); }

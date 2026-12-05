@@ -5,7 +5,7 @@ import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
 import {RoleWizard,AssignPanel,PermissionSections,Review} from "./hub-role-forms.js";
 import {RoleAudit} from "./hub-role-audit.js";
-import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups,grantedPermissions} from "./hub-role-view.js";
+import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 const copy=value=>structuredClone(value);
 // S-305: the Administrator role is listed last (the last column, the last phone row), so the first role is never the most powerful one.
@@ -13,12 +13,17 @@ const adminLast=roles=>[...roles.filter(r=>r.kind!=="admin"),...roles.filter(r=>
 function Tabs({items,value,onChange,disabled=false,label}){
  return html`<div class="hub-role-tabs" role="tablist" aria-label=${label}>${items.map(item=>html`<button key=${item.key} type="button" role="tab" tabindex=${item.key===value?0:-1} onKeyDown=${e=>{const at=items.findIndex(row=>row.key===value),keys={ArrowRight:(at+1)%items.length,ArrowLeft:(at+items.length-1)%items.length,Home:0,End:items.length-1};if(Object.hasOwn(keys,e.key)){e.preventDefault();const next=keys[e.key];onChange(items[next].key);(e.currentTarget||e.target).parentNode.querySelectorAll('[role="tab"]')[next]?.focus();}}} aria-selected=${item.key===value} class=${item.key===value?"is-active":""} disabled=${disabled} onClick=${()=>onChange(item.key)}>${item.label}</button>`)}</div>`;
 }
-/* M-4187 R1 (the M-3883 design): the roles page is one table that compares them. New words live in this module's own namespace:
-   hub-roles-strings.js is shared with Permissions' summary, which an open tab may hold from the release before. */
+/* M-4187 R1 (the M-3883 design): the roles page is one table that compares them. New words and helpers live in this module:
+   hub-roles-strings.js and hub-role-view.js are shared with Permissions' summary, which an open tab may hold from the release
+   before (Prism #4863), so this page imports only what those modules already exported there. */
 register("hubRoleMatrix",{
- en:{corner:"What each role can do",yes:"Allowed",no:"Not allowed",held:"{0} of {1} permissions",fleetLimit:"Fleet limit {0}"},
- "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"Fleet 上限 {0}"}});
+ en:{corner:"What each role can do",yes:"Allowed",no:"Not allowed",held:"{0} of {1} permissions",fleetLimit:"Fleet limit {0}",adminFixed:"Built-in Hub administration permissions, including creating rooms."},
+ "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"Fleet 上限 {0}",adminFixed:"內建的 Hub 管理權限，包含開房間。"}});
 const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
+/** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
+ *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
+ *  Display only: every policy proposal keeps the stored permissions. */
+export const grantedPermissions=role=>role.permissions.includes("hub.admin")&&!role.permissions.includes("rooms.create")?[...role.permissions,"rooms.create"]:role.permissions;
 /** Every permission the pages show, in their three groups (the Administrator's own "Edit roles and Hub settings" under Running the Hub). */
 export const shownGroups=()=>permissionGroups.map(g=>g.key==="runningHub"?{...g,permissions:[...g.permissions,"hub.admin"]}:g);
 /** One permission count everywhere: of the permissions the pages show (reserved ones are never shown, so never counted). */
@@ -28,10 +33,9 @@ function RoleMatrix({view,busy,canEdit,onOpen,onCreate}){
  const roles=adminLast(view.policy.roles),groups=shownGroups();
  return html`<section class="card hub-rm"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
   <div class="hub-rm-wide"><table class="hub-rm-table"><thead><tr><th scope="col" class="hub-rm-corner">${hm("corner")}</th>${roles.map(role=>html`<th scope="col" key=${role.id}>
-    <button type="button" class="hub-rm-role" disabled=${busy} onClick=${()=>onOpen(role.id)}>${roleName(role,view)}</button>
-    <span class="hub-rm-sub">${kindText(role)}</span><button type="button" class="hub-rm-count" disabled=${busy} onClick=${()=>onOpen(role.id)}>${assignmentCount(view,role)}</button></th>`)}</tr></thead>
+    <button type="button" class="hub-rm-role" disabled=${busy} onClick=${()=>onOpen(role.id)}><span class="hub-rm-name">${roleName(role,view)}</span> <span class="hub-rm-sub">${kindText(role)}</span> <span class="hub-rm-sub">${assignmentCount(view,role)}</span></button></th>`)}</tr></thead>
    ${groups.map(group=>html`<tbody key=${group.key}><tr class="hub-rm-group"><th scope="colgroup" colspan=${roles.length+1}>${hr(group.key)}</th></tr>
-    ${group.permissions.map(p=>html`<tr key=${p}><th scope="row" title=${hr("description_"+p)}>${hr(p)}</th>${roles.map(role=>{const on=grantedPermissions(role).includes(p);return html`<td key=${role.id} class=${on?"is-on":"is-off"}><span aria-hidden="true">${on?"✓":"–"}</span><span class="sr-only">${hm(on?"yes":"no")}</span></td>`;})}</tr>`)}</tbody>`)}
+    ${group.permissions.map(p=>html`<tr key=${p}><th scope="row" title=${hr("description_"+p)}>${hr(p)}${p.startsWith("team.")?html` <span class="tag">${hr("teamFuture")}</span>`:null}</th>${roles.map(role=>{const on=grantedPermissions(role).includes(p);return html`<td key=${role.id} class=${on?"is-on":"is-off"}><span aria-hidden="true">${on?"✓":"–"}</span><span class="sr-only">${hm(on?"yes":"no")}</span></td>`;})}</tr>`)}</tbody>`)}
    <tfoot><tr><th scope="row">${hr("quota")}</th>${roles.map(role=>html`<td key=${role.id}>${role.defaultMaxFleets}</td>`)}</tr></tfoot></table></div>
   <ul class="hub-rm-narrow">${roles.map(role=>{const n=permissionTally(role);return html`<li key=${role.id}><button type="button" class="hub-rm-row" disabled=${busy} onClick=${()=>onOpen(role.id)}>
     <span class="hub-rm-row-main"><strong>${roleName(role,view)}</strong><span class="hub-rm-sub">${kindText(role)} · ${assignmentCount(view,role)}</span>
@@ -59,7 +63,7 @@ function RolePage({view,role,busy,canEdit,canAssign,onBack,onAssign,onEdit,onDel
   ${editable&&role.kind==="custom"?html`<details class="hub-role-menu"><summary>${hr("more")}</summary><button type="button" class="btn danger" disabled=${busy} onClick=${onDelete}>${hr("delete")}</button></details>`:null}</div><p>${roleDescription(role,view)}</p><p class="note">${hr("quota")}: ${role.defaultMaxFleets}</p>
   <${Tabs} label=${roleName(role,view)} items=${[{key:"people",label:hr("people")+" · "+count},{key:"permissions",label:hr("permissions")+" · "+hr("permissionCount",permissionTally(role).held,permissionTally(role).total)}]} value=${tab} disabled=${busy} onChange=${setTab}/>
   ${tab==="people"?html`<${People} key=${role.id} view=${view} roleId=${role.id} busy=${busy} onOpen=${onPerson} onAssign=${canAssign?onAssign:null}/>`:html`<section class="card"><div class="hub-card-head"><h3>${hr("permissions")}</h3>${editable?html`<button type="button" class="btn" disabled=${busy} onClick=${onEdit}>${hr("editPermissions")}</button>`:null}</div>
-   ${role.kind==="admin"?html`<p class="s-info">${hr("adminFixed")}</p>`:null}${role.kind==="carried-over"?html`<p class="note">${hr("inherited")}</p>`:null}<${PermissionSections} permissions=${grantedPermissions(role)} readOnly=${true} administrator=${role.kind==="admin"}/></section>`}</section>`;
+   ${role.kind==="admin"?html`<p class="s-info">${hm("adminFixed")}</p>`:null}${role.kind==="carried-over"?html`<p class="note">${hr("inherited")}</p>`:null}<${PermissionSections} permissions=${grantedPermissions(role)} readOnly=${true} administrator=${true}/></section>`}</section>`;
 }
 // S-299 (Prism): a saved role change (root defaults too) tells Permissions' "Who can do what" to read again.
 const permissionsChanged=()=>{try{globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed"));}catch{/* no window */}};
