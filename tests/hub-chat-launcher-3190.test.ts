@@ -368,7 +368,7 @@ describe("M-4052: New chat with nothing shared to ask", () => {
     const { pg, restore } = await hubAt("/ui/hub?view=new", { list: (rooms) => rooms.filter((r: any) => r.kind !== "group") });
     try {
       await until(() => none(pg));
-      expect(none(pg).querySelector("p").textContent).toBe("Ask the agent's owner to allow you to ask it. They do this in their Fleet's Settings → Hub.");
+      expect(none(pg).querySelector("p").textContent).toBe("Ask the agent's owner to allow you to ask it. They do this in their Fleet's Settings\u00a0→\u00a0Hub.");
       expect(none(pg).querySelector('[data-launch="my-rooms"]')).toBeNull();
       expect(none(pg).querySelector(".hub-launch-share")).toBeNull();
     } finally { restore(); }

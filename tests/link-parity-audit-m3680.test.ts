@@ -46,7 +46,6 @@ const NAMED: Record<string, string> = {
   "/api/settings/hub/security-notices/directory": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/setup": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/web-address": "the Hub host owner's surface: this computer only (M-3278)",
-  "/api/settings/hub/sharing-notices/x/undo": "…/sharing-notices/<64 hex>/undo: routed",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",
@@ -57,6 +56,7 @@ const NAMED: Record<string, string> = {
   "/ui/claude-credentials/setup-token": "Claude credentials: this computer only, verified admin (credential_local_verified_required)",
   "/ui/devices/x": "/ui/devices/<lookup|approve|deny|signout>: routed",
   "/ui/file": "a prefix (/ui/file/<id> is routed)",
+  "/ui/hub/personal-agent": "the retired Personal agents pointer is served by the Hub listener, not a Fleet route",
   "/ui/fleet/x": "a page address (the shell)",
   "/ui/img/emoji": "a prefix (/ui/img/emoji/<name> is routed)",
   "/ui/img/…": "an ellipsis in a comment",
@@ -98,11 +98,11 @@ describe("1. every route the dashboard calls is on the public link's list, or na
     for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/hub/member/sharing-policy-notice"], ["POST", "/api/settings/instances/dev/pause"],
       ["POST", "/api/settings/connections/main/secret/verify"], ["POST", "/api/settings/connections/main/binding/apply"], ["POST", "/ui/devices/lookup"], ["POST", "/ui/themes/dev/reset"],
       ["GET", "/ui/js/fleet-route-worker.js"], ["PUT", "/ui/offices"], ["PUT", "/ui/office-style"], ["POST", "/ui/schedules"], ["POST", "/ui/teams"], ["POST", "/ui/needs/hub-retry"], ["POST", "/ui/needs/hub-close"], ["POST", "/ui/needs/hub-policy"],
-      ["GET", "/ui/api/contact-authorizations"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
+      ["GET", "/ui/api/contact-authorizations"]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
     }
-    // Kept on this computer on purpose (listed for the user): credentials and the Hub host owner's setup.
-    for (const [m, p] of [["GET", "/ui/claude-credentials"], ["POST", "/ui/claude-credentials/setup-token"], ["GET", "/api/settings/hub/setup"], ["GET", "/api/settings/hub/web-address"]] as const) {
+    // Credentials and Hub setup stay local. The retired owner-notice route is gone.
+    for (const [m, p] of [["GET", "/ui/claude-credentials"], ["POST", "/ui/claude-credentials/setup-token"], ["GET", "/api/settings/hub/setup"], ["GET", "/api/settings/hub/web-address"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, false]);
     }
   });

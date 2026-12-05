@@ -59,8 +59,8 @@ Active Directory account they use at work).
   person or an AD security group.
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
-- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (who may ask them, until
-  when), **Administration** (administrator only) and **Notices**.
+- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My AI apps** (where available),
+  **Administration** (administrator only) and **Notices**. Manage shared agents in Fleet **Settings → Hub**.
 
 ## Setting up a Hub
 
@@ -159,7 +159,7 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   directory. The list is only for finding people. Adding someone checks whether they may use the Hub: the Hub's kept
   directory answer for a person it knows, the directory itself for someone it has never seen.
 - **Paste a list** (貼上名單) sits under the people search wherever several people are added (teams, rooms, who may ask,
-  roles, the allowed lists, AI apps, personal agents; not where exactly one person is chosen). Paste names, accounts or
+  roles, the allowed lists, AI apps; not where exactly one person is chosen). Paste names, accounts or
   emails separated by commas, semicolons, 、, tabs or new lines (a mail client's `Name <a@b>` gives its address), up to
   50 at a time; the rest stay in the box. **Find these people** (查詢這些人) shows a review list: an exact account,
   email or whole name with one holder is ticked; one partial match is shown unticked (`wang → Alex Wang`); several
@@ -202,7 +202,7 @@ skipped because the directory has no email address.
 
 ## Connecting your own AI app
 
-When the Hub offers **My AI apps** (我的 AI App), open it from its sidebar row, under **My agents** (on a phone, in the
+When the Hub offers **My AI apps** (我的 AI App), open it from its sidebar row (on a phone, in the
 ☰ drawer). **Connect your app** shows the
 **Hub MCP address** with **Copy address** as the main action. For Claude Code or Codex, choose the app, use **Copy setup prompt** and
 paste it into that app. For another MCP app, add the address as a remote MCP server directly; no
@@ -398,8 +398,8 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   confirmation"): on the confirm card at the top of the page, or on the card in General when the page names Discord or
   Telegram. Then the row reads "Shared: Hub questions go to this agent's own conversation."
 - Turning the switch off withdraws the agent.
-- On **My agents** / **我的 Agent**, your Fleet groups list private and shared agents. Tick changes, then press **Share N agents** or **Apply changes**; nothing changes before that. **Select all** skips General, whose row warns that it can manage the Fleet. ClassicBot rooms are shareable; read their one-memory notice. Stopping asks once and clears the ask list; **Pause instead** preserves it. After a new share, choose who may ask, use one list for several agents, or decide later (nobody may ask yet). A retained list is an explicit choice for 24 hours; only Undo restores it by itself. An unanswered Fleet request is **not confirmed yet**, not a definite failure: refresh retries its same frozen request. Offline/older/switched-off Fleets show why their checkboxes are unavailable; existing shared agents still open their access page and can be paused. Personal agents use their separate controls.
-- **Let me share agents from the Hub page** / **允許我從 Hub 頁面分享 Agent** is on by default in Fleet Settings → Hub, at the top of **Shared agents** while connected; it is hidden without an online Hub connection. It sends only the owner-visible agent list to the connected Hub and lets that owner share or stop from its page without another Fleet confirmation. Each Hub-page change creates a durable General/web notice with **Undo** for 24 hours. Turning this setting off stops that list and new Hub-page changes; existing shares stay as they are. The individual Settings Share switches still use their existing confirmation.
+- Manage sharing from the Fleet that runs the agent, in **Settings → Hub → Shared agents**. The old Hub page shows
+  where to go and which connected Fleets need an update. Existing allowances, pauses and end dates carry over.
 - **Who may share:** when group permissions are on, only people whose AD group, team, or personal row has **Share agents**. Otherwise the row
   reads "Not shared: your Hub administrator hasn't allowed you to share agents. It will be shared once they do."
   (未分享：Hub 管理員還沒有允許你分享 Agent。) with **Don't share it** to take the request back.
@@ -424,30 +424,25 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   "This Fleet has no agents to share yet."
 - "Shared under the older restricted mode. Hub questions are refused until you share this agent again." → **Share
   again**.
-- On the Hub, under **My agents**, an owner can **Pause sharing** (暫停分享) and **Resume sharing** (繼續分享). Pause hides the agent from new-chat choices and refuses new questions; existing authorized chats say **Sharing paused** and stay readable. Person and AD group grants, IDs and original expiry dates are kept. Expiry time keeps running: resume does not extend or resurrect an expired/revoked grant, and live AD membership and Hub group permissions still apply. Reconnecting the Fleet or restarting the Hub never resumes sharing.
+- In Fleet **Settings → Hub**, an owner can pause and resume sharing. Pause hides the agent from new-chat choices and refuses new questions; existing authorized chats say **Sharing paused** and stay readable. Person and AD group grants, IDs and original expiry dates are kept. Expiry time keeps running: resume does not extend or resurrect an expired/revoked grant, and live AD membership and Hub group permissions still apply. Reconnecting the Fleet or restarting the Hub never resumes sharing.
 - Pause is not instantaneous cancellation: a pre-Pause authorization whose result is already travelling to the Fleet may start its one first input within its existing lease (at most five seconds). Already-running work may finish. The committed authorization version makes members reconnect; after a member observes that fence, old capabilities stay unusable even after Resume. No new authorization is admitted while paused, and old answer-release leases are retired immediately. Do not promise an instant halt or automatic replay.
 - **Stop sharing…** (停止分享) is separate and permanent for the current publication. It means: "No one can ask it any more. To share it again, it has to
   be shared again from its fleet, and everyone has to be allowed to ask again. What was asked stays readable." Its
-  state then reads **Sharing stopped on the Hub**. Resume cannot undo Stop sharing or a Hub policy hold. The Fleet Share switch still controls publication; use the Hub page for a resumable pause.
+  state then reads **Sharing stopped on the Hub**. Resume cannot undo Stop sharing or a Hub policy hold. The Fleet Share switch still controls publication; use Fleet **Settings → Hub** for a resumable pause.
 
 ## Who may ask
 
 Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is offered; a Hub admin can also allow an AD security group; Hub eligibility and operational group permissions still apply.
 
-- From the Fleet row, **Allow someone to ask…** opens the Hub at the agent's page; or on the Hub: **My agents**
-  → the agent → **Who may ask** → **Allow…**.
-- On a supported AD Hub, **Allow access to** *agent* offers **A person** (search their name or login: any part of it while **People search** is on, otherwise its beginning), **A team** when Teams is offered, and — for a Hub admin only — **An AD security group** (the same group-search control as Let members connect Fleets). Anyone else picks people or teams; the Hub refuses a group from them. Group grants made earlier keep working, stay listed and can be revoked by their owner. Select a result, choose **Access lasts** 1, 7 (default), 30 or 90 days, then **Allow**.
+- In Fleet **Settings → Hub → Shared agents**, manage who may ask and for how long. Ask a Hub administrator to
+  allow an AD security group. Owners can still revoke an existing group grant. Search for a person or choose a team
+  where the Hub offers Teams.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
-- An older tab or unsupported directory retains the dialog **Allow someone to ask** *agent*: **Their sign-in name**, by exact login, and **For** 1, 7, 30 or 90 days.
 - A person covered by several grants sees one agent entry, preferring an existing still-authorized conversation. History is never transferred to a different grant.
-- Each row shows the person or group and "until *date*"; a group has an **AD group** tag. A person allowed before they ever used the Hub is tagged **Hasn't
-  signed in to Hub yet** (還沒登入過 Hub).
-- **Revoke…** on a row: "Revoke *name*'s access? Their conversation closes."
-- **Recent questions**: who asked, when, and whether it was answered. What they asked goes only to the shared agent's own
-  conversation (its terminal); Hub questions and answers are not posted in the Fleet chat or the agent's Discord/Telegram topic.
-- **Subscription quota** → **Show quota to people asking**: shares only a broad band (Available, Near limit,
-  Exhausted, Unknown). Exact usage stays in the Fleet.
+- Revoke access in the same Fleet settings. An affected conversation closes when the person no longer has access.
+- Recent question activity shows who asked, when, and whether it was answered. What they asked goes only to the
+  shared agent's own conversation. Exact usage stays in the Fleet.
 
 ## Asking an agent
 
@@ -594,12 +589,12 @@ stops both posting and reply return.
 
 When you cannot find an agent in Room settings, search for it, then choose **Ask its owner** (請擁有者加入 Agent). Choose one person, optionally describe the agent in 100 characters, and send. A request lasts seven days. One request may be open for that owner and room; a manager may send five per UTC calendar day. Cancelling does not refund that limit. The page shows when more requests can be sent in your local time.
 
-The requested owner sees the card under **Invitations** and **My agents**, with the sidebar count. Choose an already shared agent and **Add to this room**, or **Decline**. An unshared agent must first be shared separately on My agents. Adding here lets room members @ it in that room and see its answers; it reads recent room messages when @-ed. Room managers may add more people later. It does not grant one-to-one access or make the owner a person in the room. On My agents, **Don't let room managers ask me for agents** stops new requests; pending ones stay answerable until they expire. These controls require the matching service; requests are shown on the Hub only.
+The requested owner sees the card under **Invitations**, with the sidebar count. Choose an already shared agent and **Add to this room**, or **Decline**. An unshared agent must first be shared in Fleet **Settings → Hub**. Adding here lets room members @ it in that room and see its answers; it reads recent room messages when @-ed. Room managers may add more people later. It does not grant one-to-one access or make the owner a person in the room. In **Invitations**, **Don't let room managers ask me for agents** stops new requests; pending ones stay answerable until they expire. These controls require the matching service; requests are shown on the Hub only.
 
-On **My agents → the agent**, its owner can turn on **Room managers can find this agent** (房間管理員可以找到這個 Agent), off by default. Managers can then find its name, published introduction and owner in the room picker and choose **Ask {owner}**. The owner still accepts the named invitation; finding it grants no one-to-one access. Pausing sharing hides it and resuming restores the choice. A new publication after stopping sharing defaults to off. The owner's **Don't let room managers ask me for agents** hides these discovery-only rows and disables the switches without erasing their values; already askable agents keep today's invitation rules. Turning discovery off does not cancel pending invitations or remove existing room members. The switch and rows require the matching room-discovery service; the normal direct-chat catalog does not list these agents.
+In Fleet **Settings → Hub**, the agent’s owner can turn on **Room managers can find this agent** (房間管理員可以找到這個 Agent), off by default. Managers can then find its name, published introduction and owner in the room picker and choose **Ask {owner}**. The owner still accepts the named invitation; finding it grants no one-to-one access. Pausing sharing hides it and resuming restores the choice. A new publication after stopping sharing defaults to off. The owner's **Don't let room managers ask me for agents** hides these discovery-only rows and disables the switches without erasing their values; already askable agents keep today's invitation rules. Turning discovery off does not cancel pending invitations or remove existing room members. The switch and rows require the matching room-discovery service; the normal direct-chat catalog does not list these agents.
 
 When the Hub offers room invitations, a room manager can invite another owner's shared agent. The owner sees
-**Invitations** (邀請) above the chat list and at the top of **My agents**. The invitation names the inviter,
+**Invitations** (邀請) above the chat list. The invitation names the inviter,
 agent and room, and says how many people will see the answers. **Agree** (同意) adds the agent; **Decline** (不要)
 does not. The owner does not become a person in that room and cannot read its messages just by accepting.
 
@@ -700,7 +695,7 @@ Adding the first entry turns the list on when you save ("Turns on when you save.
 ## Roles and permissions
 
 On a Hub that offers roles, open **Administration → Permissions** (管理 → 權限). Hub administrators see **Who can do what**
-(誰可以做什麼) first: a read-only table of each ability (chat, share, connect a Fleet, create rooms, AI apps, personal agents)
+(誰可以做什麼) first: a read-only table of each ability (chat, share, connect a Fleet, create rooms, AI apps)
 and every source that grants it (roles, allowed list entries, people excluded, live join codes, room creators, Hub
 administrators), each a link to where it is edited; any one source is enough. Under it, the **Roles and assignments** and **Allowed list**
 sub-tabs (角色與指派 / 允許清單). In **Roles and assignments**, use the **Roles / People / Audit log** tabs. Older servers and clients keep their existing interface. Roles never grant reading conversations or seeing spending.
@@ -813,7 +808,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
   still use the Hub." (「*name* 仍可使用 Hub。」) or "*name* can no longer use the Hub and has been signed out."
   (「*name* 已不能使用 Hub，已將其登出。」). Administrators only; each check is in the audit log.
   Picking a person also shows **What this person can do** (這個人可以做什麼), read only: each ability (chat with agents,
-  share agents, connect a Fleet, create rooms, use their own AI app, personal agents) is **Allowed**, **Not allowed** or
+  share agents, connect a Fleet, create rooms, use their own AI app) is **Allowed**, **Not allowed** or
   **Can't tell** (可以／不可以／無法判斷); connecting a Fleet while the allowed list is never on or paused reads **With a code
   or approval** (需加入碼或核准). Each ability lists every source that grants it (a role, an allowed-list entry, a named list, the
   first administrator) linked to where it is edited. Exclusions are shown, not edited here. It uses the Hub's last directory
@@ -822,8 +817,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Tabs**: Administration opens on **Overview** (總覽) where the Hub serves it. The six tabs are **Overview**,
   **People and Fleets** (成員與 Fleet: who can sign in, Let members connect Fleets with join codes and invitations, checking a
   person, People search, the recommended version, Connected Fleets and manual pairing), **Teams** (團隊), **Permissions**
-  (權限: Who can do what, then Roles and assignments and Allowed list), **Features** (功能: Rooms, Room assistant, Personal agents,
-  AI apps) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
+  (權限: Who can do what, then Roles and assignments and Allowed list), **Features** (功能: Rooms, Room assistant, AI apps) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
   to show isn't shown. Older addresses (`?view=manage`, `groups`, `roles`, `allowed-list`, `email`) open the tab that now
   holds that card. The page title is **Administration** (管理) on every tab. Overview has **Today** / **7 days**, refreshes every minute, and its line under the
   range says it shows counts only. On a Hub nobody has signed in to yet it shows **Let members connect Fleets** instead of numbers.
@@ -910,56 +904,12 @@ Say plainly that these are not in the product yet:
 - **Adding to People excluded from the editor.** The list is shown; it cannot be edited there in this release.
 - **Per-person cost or quota figures on the Hub.** Exact usage stays in each Fleet.
 
-## Personal-agent questions (preview)
+## Personal agents
 
-- On a Hub that offers it, an administrator opens **Administration → Features → Personal agents**, turns it on, and
-  selects the people or teams allowed to add one. It starts off. All Hub administrators can add one while it is on.
-- If personal agents are off, an administrator uses **Open the setting** / **前往設定** to open
-  **Administration → Features**, where the Personal agents card is. Other members ask their Hub administrator.
-  If enabled but the person is not allowed to add one, the administrator must allow that person or team.
-- Open **My agents → Personal agent** / **我的 Agent → 個人 Agent**. The setup stepper expands only the
-  current step; earlier steps become a ticked title and later ones stay as titles:
-  1. Prepare a Windows computer with Node.js 22.14 or newer and Codex or Claude Code signed in. **About this** /
-     **了解更多** holds the optional requirements details. Choose **Get install command** / **取得安裝指令**.
-  2. **Copy command** / **複製指令**, then paste it into Windows PowerShell on that computer. The command is private
-     and valid for 15 minutes. Alternatively give it to the owner's own Codex or Claude Code. After copying,
-     **Check connection** / **檢查連接** checks whether it appeared. **New command** replaces an expired command.
-     **Need help?** / **需要協助？** holds failure guidance: ask the administrator about trust errors; do not bypass security settings.
-  3. Choose Codex or Claude, name the agent and save. The folder/account disclosure stays visible beside the action;
-     **More options** / **更多選項** holds description and model. A Codex that needs **Answer only** shows its explicit
-     tick inline; choosing it alone never enables that mode.
-  4. Saved is not shared: use **Choose who may ask**. Until that choice, nobody can ask it. Folder-mode sharing again
-     warns that the selected people can receive anything in the Hub agent folder.
-  A shared agent collapses to its actual status and **Shared** / **分享中**, with **Edit** / **編輯** for settings.
-  A saved unshared agent keeps its sharing action. **Edit** retains the quiet computer-replacement and confirmed
-  Disconnect controls. **Need help?** holds recovery instructions when the computer is offline.
-- A personal agent answers with its owner's Codex or Claude on their own computer. In the one-folder mode it is read-only in that folder; anything there may be quoted to people allowed to ask. It has no AgEnD tools or connectors.
-- If Codex's one-folder check fails, the owner's card may offer **Use Codex to answer only** / **只讓 Codex 回答**. It stays off until the owner ticks **Turn on Answer only** / **開啟「只回答」** and saves. This separate check must prove the entire tool list empty. In this mode Codex answers only from the question and general knowledge: it cannot read files, run commands, change anything or go online, and says what it could not check. The owner still pays for answers. Asker views show **Answers from general knowledge only. It can't look at any files.** / **只根據一般知識回答，無法查看任何檔案。** Do not ask it to inspect the owner's work. Claude and the one-folder choice stay separate. Changing mode creates a new publication revision and requires sharing for that revision.
-- A direct question or an explicit person's @mention may ask it. A verified **person via agent** request also counts
-  as a person. Personal agents are left out of @all; an autonomous agent's @mention is not delivered and the source
-  receives “Not delivered: {name} is a personal agent and answers people only.” / 「沒有送出：{name} 是個人 Agent，只回答人的提問。」
-  No question is queued for that refusal. Mentions in a personal agent's answer do not ask another agent.
-- A paired computer shows **Ready**, **Working**, or **Answers when connected** / **待命**、**處理中**、**上線時回答**.
-  While it is working, keep the computer on. If disconnected, turn it on and sign in to Windows; the connection starts
-  automatically by default. If automatic start was turned off, double-click **connect-agend.bat** in the folder the
-  installer showed, then use **Refresh**. One question runs at a time, for at most five minutes; later questions wait.
-  A Hub restart does not re-run a turn whose execution is uncertain.
-- Disconnecting the personal computer stops its authority and keeps the previous conversation history. A replacement
-  needs owner setup again before its previous agent can answer. Re-run the install command for updates.
-- These controls appear only on a Hub that offers personal agents. The standalone `--personal-folder` option does
-  not turn them on. Availability is decided by the computer's own sandbox/profile check; do not promise support from
-  a Windows version number alone.
+Personal agents on the Hub no longer answer. Use **My AI apps** to connect your own Claude Code or Codex. The old
+Personal agents page points to **My AI apps**.
 
 ## Troubleshooting
-
-- **A personal Runtime command uses `--personal-folder`.** Keep the folder supplied by the Hub's setup command. It
-  uses a separate profile from a Fleet Runtime and keeps that folder across restarts. An existing Fleet profile cannot
-  be converted; disconnect the personal profile before changing its folder. Personal mode has no remote account
-  management or self-update; re-run its install command to update it. This option alone does not enable personal
-  agents on a Hub. Personal agents are off until a Hub administrator enables them. Each CLI's availability comes
-  from that computer's own check, not its Windows version; Claude may be usable while Codex is unavailable.
-  The one-folder Codex choice is usable only after its isolated shell can read the profile's test file. A failed check leaves that choice
-  unavailable; do not loosen its folder restrictions or change Windows security settings to get past the check.
 
 - **Does a disconnected Hub hold up the Fleet?** Fleet startup and ordinary local message delivery do not wait for the Hub connection. Tool discovery stays local within configured permissions, including native agents; an unavailable Hub tool explains the refusal when called. Hub Settings can temporarily say unavailable while a mount changes—retry afterward. Individual Hub network operations have deadlines; this does not promise zero background CPU/I/O overhead.
 
@@ -1004,7 +954,7 @@ Say plainly that these are not in the product yet:
 ## Agent introductions
 
 An introduction is one public line of at most 50 visible characters. It appears in agent choices, room members and
-chat headings. The owner can edit it on My agents → the agent. The agent can call `hub_set_intro` with `{text}` to
+chat headings. The owner can edit it in Fleet **Settings → Hub**. The agent can call `hub_set_intro` with `{text}` to
 change only its own introduction, at most five changes per UTC day; an empty line clears it. Last write wins,
 including after an owner edit. This does not change the Fleet description or the agent's instructions.
 

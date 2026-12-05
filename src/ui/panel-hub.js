@@ -1387,7 +1387,7 @@ function pendingPairingExpiry(at) {
 function HubPendingPairings({ client }) {
   const [result, reload] = useRead(() => client.pairings());
   const [error, setError] = useState("");
-  const confirm = async pairing => {
+  const confirmPendingPairing = async pairing => {
     if (!(await confirmDialog({ message: hw("confirmPairingAsk", compareGroups(pairing.fingerprint)), confirmLabel: hw("confirmPairing") }))) return;
     setError("");
     const answer = await client.confirmPairing(pairing.id, pairing.fingerprint);
@@ -1407,7 +1407,7 @@ function HubPendingPairings({ client }) {
           <small class="note">${pendingPairingExpiry(pairing.expiresAt)}</small>
         </div>
         ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
-          : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirm(pairing)}>${hw("confirmPairing")}</button>`}
+          : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirmPendingPairing(pairing)}>${hw("confirmPairing")}</button>`}
       </div>
     </article>`)}
   </section>`;

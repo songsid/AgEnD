@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } panel.resetHubSession(); clients.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-const ALL = ["admin-dashboard-v1", "teams-v1", "group-policy-v1", "role-settings-v1", "personal-agents-v1", "mcp-apps-v1", "email-notifications-v1", "room-assistant-v1", "directory-editor-v1", "company-join-v1"];
+const ALL = ["admin-dashboard-v1", "teams-v1", "group-policy-v1", "role-settings-v1", "mcp-apps-v1", "email-notifications-v1", "room-assistant-v1", "directory-editor-v1", "company-join-v1"];
 const no = async () => ({ ok: false, status: 503, code: "unavailable" });
 async function admin(o: { view?: string; lang?: string; admin?: boolean; management?: string[]; features?: string[]; roles?: boolean; rooms?: boolean } = {}) {
   const lang = o.lang ?? "en", features = o.features ?? ALL;
@@ -84,9 +84,10 @@ describe("S-297 each card on the tab that owns it", () => {
     await until(() => a.p.root.querySelector("[data-who-signs-in]"));
     expect(a.p.root.querySelector('[data-who-signs-in] a')).toBeNull();
   });
-  it("Features: rooms, room assistant, personal agents and AI apps, under its own lead; no Fleet list", async () => {
+  it("Features: rooms, room assistant and AI apps, under its own lead; no Fleet list", async () => {
     const a = await admin({ view: "features" });
-    await until(() => called(a.c, ["roomCreators", "assistantSettings", "personalAgentSettings", "aiAppsSettings"]).length === 4);
+    await until(() => called(a.c, ["roomCreators", "assistantSettings", "aiAppsSettings"]).length === 3);
+    expect(a.c.personalAgentSettings).not.toHaveBeenCalled();
     expect(a.p.root.querySelector(".hub-page-lead").textContent).toBe("Each feature’s switch, and who can use it. You cannot read anyone’s chats here.");
     expect(called(a.c, ["sessionLimits", "thisHub", "emailAdmin", "groupPolicy"])).toEqual([]);
     expect(a.p.root.querySelector("#hub-admin-fleets")).toBeNull();
@@ -108,15 +109,11 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     const a = await admin({ view });
     expect(a.tabs().find(([, on]) => on)).toEqual([tab, true]);
   });
-  it("the shipped Personal agents link (?view=manage&section=personal-agents) opens Features and mounts the Personal agents card", async () => {
-    const a = await admin({ view: "manage&section=personal-agents" });
-    expect(a.tabs().find(([, on]) => on)).toEqual(["Features", true]);
-    await until(() => a.c.personalAgentSettings.mock.calls.length);
-    expect(a.p.root.querySelector("#hub-admin-fleets")).toBeNull();
-  });
-  it("without Features (no feature offered), that link stays on People and Fleets", async () => {
-    const a = await admin({ view: "manage&section=personal-agents", features: ["admin-dashboard-v1", "company-join-v1"], rooms: false });
-    expect(a.tabs().find(([, on]) => on)).toEqual(["People and Fleets", true]);
+  it.each([true, false])("the old Personal agents link opens the retirement notice (Features offered: %s)", async (featuresOffered) => {
+    const a = await admin({ view: "manage&section=personal-agents", ...(featuresOffered ? {} : { features: ["admin-dashboard-v1", "company-join-v1"], rooms: false }) });
+    await until(() => a.p.root.querySelector(".hub-personal-retired"));
+    expect(a.tabs()).toEqual([]);
+    expect(a.p.root.querySelector(".hub-personal-retired a")?.getAttribute("href")).toBe("/ui/hub?view=ai-apps");
     expect(a.c.personalAgentSettings).not.toHaveBeenCalled();
   });
   it.each([["permissions", false], ["allowed-list", true]])("under the Permissions tab (?view=%s, roles %s) the page is headed Allowed list and draws no back link", async (view, roles) => {
