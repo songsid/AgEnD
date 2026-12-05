@@ -81,6 +81,7 @@ import type { HubMountedService } from "../mount.js";
 import { HubPairingService } from "../pairing.js";
 import { ensurePrivateDirectory, readPrivateFile } from "../private-files.js";
 import { HubServer, type HubLinkContext } from "../server.js";
+import { HUB_OWNER_MANAGE_CAPABILITY, type HubOwnerRequest, type HubOwnerResult } from "../owner-manage-model.js";
 import { HUB_TRANSPORT_MIGRATION, HubTransportStore } from "../store.js";
 import { readHubMemberTls, readHubIdentity } from "../tls.js";
 import type { HubMemberFrame, HubMode, HubPerson, HubServerFrame, HubServerTransport, HubUnitOfWork, PersonKey } from "../types.js";
@@ -180,6 +181,9 @@ export interface HubHttp {
   readonly agentCatalogV1?: true;
   readonly exposureRequestsV1?: true;
   readonly roomAskerIdentityV1?: true;
+  /** M-4183 S-317: owner-manage-v1 (absent on an older entry: the Hub then never offers it). */
+  owner?(request: HubOwnerRequest, link: HubLinkContext): Promise<{ result: HubOwnerResult; after?: () => void }>;
+  readonly ownerManageV1?: true;
   /** #3298 S-89: what the Hub offers its pages ("group-policy-v1" with group permissions composed). Absent on an older entry. */
   readonly features?: readonly string[];
   /** Private adapter only; no token/ref lookup HTTP route or browser capability. */
@@ -743,6 +747,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         capabilities: hubLinkCapabilities(http),
         current: live,
         receive: (frame, link) => http.receive(frame, link),
+        ...(http.owner && http.ownerManageV1 ? { owner: http.owner.bind(http) } : {}),
         connected: link => {
           const at = performance.now(), held = linkHeldAt.get(link.fleetId);
           linkSince.set(link.fleetId, at); linkHeldAt.delete(link.fleetId);
@@ -941,6 +946,6 @@ export type HubServerFactory = ReturnType<typeof createHubServerFactory>;
 export type { HubPerson };
 
 /** The member-link features this Hub offers (exported so M-3125's negotiation test uses the real list, Fable #3925). */
-export function hubLinkCapabilities(http: { roomAskerIdentityV1?: true; memberConnected?: unknown; memberReady?: unknown; agentCatalogV1?: true; exposureRequestsV1?: true; agentIntroV1?:true; agentPicturesV1?: true; agentCharactersV1?: true; features?: readonly string[] }): string[] {
-  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.agentCatalogV1 ? [HUB_AGENT_CATALOG_CAPABILITY, ...(http.exposureRequestsV1 ? [HUB_EXPOSURE_REQUEST_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY] : [])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : [])];
+export function hubLinkCapabilities(http: { roomAskerIdentityV1?: true; memberConnected?: unknown; memberReady?: unknown; agentCatalogV1?: true; exposureRequestsV1?: true; agentIntroV1?:true; agentPicturesV1?: true; agentCharactersV1?: true; ownerManageV1?: true; features?: readonly string[] }): string[] {
+  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.agentCatalogV1 ? [HUB_AGENT_CATALOG_CAPABILITY, ...(http.exposureRequestsV1 ? [HUB_EXPOSURE_REQUEST_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY] : [])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : []), ...(http.ownerManageV1 ? [HUB_OWNER_MANAGE_CAPABILITY] : [])];
 }

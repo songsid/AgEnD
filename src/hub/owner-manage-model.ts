@@ -50,7 +50,9 @@ const reads = {
   rooms: z.strictObject({ exposureId: uuid, cursor: cursor.optional() }),
 } as const;
 const writes = {
-  grant: z.strictObject({ exposureId: uuid, exposureRevision: epoch, subject: grantSubjectSchema, days, previewDigest: hash.optional() }),
+  /** As the browser sends it: a person also carries the login the search returned (the Hub resolves it again). */
+  grant: z.strictObject({ exposureId: uuid, exposureRevision: epoch, subject: grantSubjectSchema, days, previewDigest: hash.optional(),
+    login: z.string().trim().min(1).max(256).optional() }).refine(v => v.subject.kind !== "person" || !!v.login),
   extend: z.strictObject({ grantId: uuid, revision, days }),
   revoke: z.strictObject({ grantId: uuid, revision }),
   sharing: z.strictObject({ exposureId: uuid, revision: epoch, sharingEpoch: epoch, paused: z.boolean() }),

@@ -35,6 +35,16 @@ import type { HubLinkContext } from "./server.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 import type { HubGrantSubjectProof } from "./grant-access.js";
 import { hubAdminForGroups } from "./group-admin.js";
+import { grantSubjectSchema } from "./owner-manage-model.js";
+import type { HubTx } from "./types.js";
+
+/**
+ * M-4183 G10: an owner call's replay record and audit row, written by the service inside the transaction of its effect,
+ * after the effect (a rollback leaves no record). Browser callers pass none.
+ */
+export type HubOwnerRecord<T> = (db: Database.Database, tx: HubTx, result: T) => void;
+/** Extend asked for an end that is not later than the grant's current one. */
+export class HubGrantNotLonger extends Error {}
 
 /** New grants match the UI's 90-day maximum. Existing rows retain their recorded expiry. */
 export const GRANT_MAX_MS = 90 * 24 * 60 * 60_000;
@@ -44,11 +54,8 @@ export class HubPublicationRefusal extends HubProtocolError {
 }
 const PERMISSIONS = ["ask", "read-own-room"] as const;
 const snapshotSchema = z.strictObject({ revision: epoch, exposures: z.array(exposureSchema).max(64) });
-const selectedSubject = z.union([
-  z.strictObject({ kind: z.literal("person"), person: personSchema }),
-  z.strictObject({ kind: z.literal("group"), group: personSchema.extend({ objectId: uuid }), includeNested: z.boolean().optional(), dn: z.string().min(1).max(1024).regex(/^[^\u0000-\u001f\u007f]+$/) }),
-  z.strictObject({ kind: z.literal("team"), teamId: uuid }),
-]);
+/** The browser's and the owner protocol's grant subject (one schema, owner-manage-model.ts). */
+const selectedSubject = grantSubjectSchema;
 const grantInput = z.strictObject({ exposureId: uuid, exposureRevision: epoch, days: z.number().int().min(1).max(GRANT_MAX_MS / 86_400_000),
   previewDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), login: z.string().trim().min(1).max(256).optional(), subject: selectedSubject.optional(),
 }).refine(v => v.subject?.kind === "group" || v.subject?.kind === "team" || !!v.login);
@@ -60,7 +67,7 @@ interface GrantRow { id: string; revision: number; owner: string; exposure_id: s
  * Decode RFC 4514 character/UTF-8 octet escapes in that leading value; preserve plain/unsupported labels.
  * This deliberately is not a DN validator or a BER hexstring decoder.
  */
-function groupGrantName(label: string): string {
+export function groupGrantName(label: string): string {
   const first = /^cn=((?:\\(?:[0-9a-f]{2}|[ "#+,;<=>\\])|[^\\,+;"<>])*)(?:[,+]|$)/i.exec(label)?.[1];
   if (!first || first.startsWith("#")) return label;
   try {
@@ -428,7 +435,7 @@ export class HubCatalogService {
    * a group subject only from a Hub admin (hub.admin) — anyone else is refused `denied`. Existing group grants keep
    * applying, stay listed and their owner can still revoke them.
    */
-  async grant(ctx: HubRequestContext, incoming: { exposureId: string; exposureRevision: number; login?: string; days: number; subject?: unknown; previewDigest?: string }): Promise<HubGrant> {
+  async grant(ctx: HubRequestContext, incoming: { exposureId: string; exposureRevision: number; login?: string; days: number; subject?: unknown; previewDigest?: string }, record?: HubOwnerRecord<HubGrant>): Promise<HubGrant> {
     const input = validated(grantInput, incoming);
     const owner = await ctx.requirePerson(), me = personKeyString(owner);
     // A signed-in person may resolve a recipient only for their own exact published exposure.
@@ -517,23 +524,65 @@ export class HubCatalogService {
       if (subject.kind === "person") reopenDirectRoom(db, grant.id, now);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.created", result: "completed",
         fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: owner, grantId: grant.id, grantRevision: 1 });
+      record?.(db, tx, grant);
       return grant;
     }, directoryPermit);
   }
 
   /** The owner withdraws a grant (narrowing: always allowed) against the revision they saw; its rooms close. */
-  async revokeGrant(ctx: HubRequestContext, id: string, revision: number): Promise<void> {
+  async revokeGrant(ctx: HubRequestContext, id: string, revision: number, record?: HubOwnerRecord<void>): Promise<void> {
     const owner = await ctx.requirePerson(), me = personKeyString(owner);
     this.core.atomic((db, tx) => {
       const g = readGrant(db, id);
       if (!g || g.owner !== me) throw new HubProtocolError("not-found");
       if (g.revision !== revision) throw new HubProtocolError("conflict");
-      if (g.state === "revoked") return;
+      if (g.state === "revoked") { record?.(db, tx, undefined); return; }
       db.prepare("UPDATE hub_grants SET state='revoked', revision=revision+1 WHERE id=?").run(id);
       db.prepare("UPDATE hub_rooms SET state='closed' WHERE grant_id=?").run(id);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.revoked", result: "completed",
         exposureId: g.exposure_id, ownerAtEvent: owner, grantId: id, grantRevision: revision + 1 });
+      record?.(db, tx, undefined);
     });
+  }
+
+  /**
+   * M-4183 (design §5 `extend`): the owner moves an active grant's end later, against the revision they saw. The grant
+   * row, its id, its rooms and the asker's chat stay as they are; only `expires_at` and `revision` change. Extending is
+   * widening (in time), so a group grant's extend is a Hub admin's, as granting one is (M-4147, G6). An end that is not
+   * later than the current one is refused (HubGrantNotLonger), never shortened.
+   */
+  async extendGrant(ctx: HubRequestContext, incoming: { grantId: string; revision: number; days: number }, record?: HubOwnerRecord<HubGrant>): Promise<HubGrant> {
+    const input = validated(z.strictObject({ grantId: uuid, revision: epoch.min(1), days: z.number().int().min(1).max(GRANT_MAX_MS / 86_400_000) }), incoming);
+    const owner = await ctx.requirePerson(), me = personKeyString(owner);
+    const read = (db: Database.Database) => {
+      const g = readGrant(db, input.grantId);
+      if (!g || g.owner !== me) throw new HubProtocolError("not-found");
+      if (g.revision !== input.revision) throw new HubProtocolError("conflict");
+      if (g.state !== "active") throw new HubProtocolError("denied");
+      const e = readExposure(db, g.exposure_id);
+      if (!e || e.owner !== me) throw new HubProtocolError("not-found");
+      // A grant for an older revision of its exposure no longer applies to anything: extending it would revive nothing.
+      if (e.state === "withdrawn" || e.revision !== g.exposure_revision) throw new HubProtocolError("conflict");
+      return g;
+    };
+    const selected = this.core.atomic(read);
+    const admin = selected.subject_kind === "group" ? await hubAdminForGroups(this.core, ctx) : null;
+    await ctx.current();
+    const permit = { assertCurrent: () => { admin?.(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } };
+    return this.core.atomic((db, tx) => {
+      const g = read(db);
+      if (JSON.stringify(g) !== JSON.stringify(selected)) throw new HubProtocolError("conflict");
+      const now = this.core.now(), expiresAt = now + input.days * 86_400_000;
+      if (expiresAt <= g.expires_at) throw new HubGrantNotLonger();
+      db.prepare("UPDATE hub_grants SET expires_at=?, revision=revision+1 WHERE id=? AND revision=?").run(expiresAt, g.id, g.revision);
+      const after = readGrant(db, g.id)!;
+      const e = readExposure(db, g.exposure_id)!;
+      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.extended", result: "completed",
+        fleetId: e.fleet_id ?? undefined, exposureId: g.exposure_id, ownerAtEvent: owner, grantId: g.id, grantRevision: after.revision });
+      const grant = grantOf(after);
+      record?.(db, tx, grant);
+      return grant;
+    }, permit);
   }
 
   /**
