@@ -100,10 +100,12 @@ export function HubOwnerDetail({ client, exposureId }) {
   return html`<div class="shared-agent-detail">
     <section class="shared-agent-section shared-agent-grants">
       <h5>${ow("whoMayAsk")}</h5>
-      ${state.grants.length ? html`<ul class="shared-agent-list">${state.grants.map(g => html`<li key=${g.id} class=${g.expired ? "is-expired" : ""}>
-        <span class="shared-agent-kind" title=${ow(KIND[g.subject.kind].key)}><${Icon} name=${KIND[g.subject.kind].icon} size=${14} /><span class="sr-only">${ow(KIND[g.subject.kind].key)}</span></span>
-        <span class="shared-agent-name">${g.subject.name}</span>
-        <small class="shared-agent-when">${g.expired ? ow("expired") : ow("until", dayText(g.expiresAt))}</small>
+      ${state.grants.length ? html`<ul class="shared-agent-list">${state.grants.map(g => html`<li key=${g.id} class=${`shared-agent-grant${g.expired ? " is-expired" : ""}`}>
+        <span class="shared-agent-kind" aria-hidden="true"><${Icon} name=${KIND[g.subject.kind].icon} size=${14} /></span>
+        <span class="shared-agent-grant-text">
+          <span class="shared-agent-name">${g.subject.name}</span>
+          <small class="shared-agent-meta"><span class="shared-agent-kind-label">${ow(KIND[g.subject.kind].key)}</span> · <span class="shared-agent-when">${g.expired ? ow("expired") : ow("until", dayText(g.expiresAt))}</span></small>
+        </span>
       </li>`)}</ul>` : html`<p class="note">${ow("nobodyList")}</p>`}
       ${showMore("grants", state.grantsCursor)}
     </section>

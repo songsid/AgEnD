@@ -143,7 +143,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     await toggle("atlas");
     const detail = rowEl("atlas").querySelector(".shared-agent-detail");
     expect(rowEl("atlas").querySelector(".shared-agent-toggle").getAttribute("aria-expanded")).toBe("true");
-    const who = [...detail.querySelectorAll(".shared-agent-grants li")].map((li: any) => [li.querySelector(".sr-only").textContent, li.querySelector(".shared-agent-name").textContent, li.querySelector(".shared-agent-when").textContent]);
+    const who = [...detail.querySelectorAll(".shared-agent-grants li")].map((li: any) => [li.querySelector(".shared-agent-kind-label").textContent, li.querySelector(".shared-agent-name").textContent, li.querySelector(".shared-agent-when").textContent]);
     expect(who[0]!.slice(0, 2)).toEqual(["Person", "Ada Lovelace"]);
     expect(who[0]![2]).toMatch(/^Valid until \S/);
     expect(who[1]).toEqual(["Team", "Platform", "Expired"]);
