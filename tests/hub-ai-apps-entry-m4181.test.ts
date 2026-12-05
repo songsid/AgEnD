@@ -30,7 +30,7 @@ async function hub(o: { features?: string[]; path?: string; lang?: string; narro
   client.setHubClient(client.createHubWebClient({ fetchImpl: async (path: string, init: any = {}) => {
     const key = `${init.method || "GET"} ${path.split("?")[0]}`;
     const json = key === "GET /hub/v1/session" ? session : key === "GET /hub/v1/rooms" ? { rooms: [] } : key === "GET /hub/v1/exposures" ? { mine: [], askable: [] }
-      : key === "GET /hub/v1/mcp/apps" ? { apps: [] } : {};
+      : key === "GET /hub/v1/me/ai-apps" ? { apps: [], address: "https://hub.example.com/mcp", available: true } : {};
     return { ok: true, status: 200, json: async () => json, headers: { get: () => null } };
   } }));
   hubPanel.resetHubSession();
@@ -79,6 +79,20 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     }
     expect([hubPanel.aiAppsPage({ features: ["mcp-apps-v1"] }, "ask", "app-consent"), hubPanel.aiAppsPage({ features: [] }, "ask", "ai-apps"),
       hubPanel.aiAppsPage({ features: ["mcp-apps-v1"] }, "admin", "ai-apps"), hubPanel.aiAppsPage(null, "ask", "ai-apps")]).toEqual([true, false, false, false]);
+  });
+
+  it("the page is My AI apps; its list card says what it lists: Connected apps / 已連接的 App (the leader's copy)", async () => {
+    for (const [lang, title, list] of [["en", "My AI apps", "Connected apps"], ["zh-TW", "我的 AI App", "已連接的 App"]]) {
+      const pg = await hub({ features: ["mcp-apps-v1"], path: "/ui/hub?view=ai-apps", lang });
+      await until(() => pg.document.querySelector("link[data-hub-apps-css]"));
+      const css = pg.document.querySelector("link[data-hub-apps-css]"); if (css) fire(css, "load");   // the page's own sheet (no network here)
+      await until(() => pg.root.querySelector(".p-hub-ai-apps .card h3"));
+      await until(() => [...pg.root.querySelectorAll(".p-hub-ai-apps .card h3")].length >= 2);
+      const heads = [...pg.root.querySelectorAll(".p-hub-ai-apps .card h3")].map((x: any) => x.textContent);
+      expect(heads, lang).toContain(list);
+      expect(heads, lang).not.toContain(title);
+      expect(pg.document.title.startsWith(title), lang).toBe(true);
+    }
   });
 
   it("one click opens the page", async () => {
