@@ -50,7 +50,7 @@ export interface NeedsYouItem {
    * task (#2246 step 3): the board card that waits — its number and the version the person sees; its title, its
    * question (blocked) and what it lacks (to confirm), for a page to say in its own language.
    */
-  card?: { code: string; version: number; title?: string; question?: string; gap?: { unchecked: number; noResult: boolean } };
+  card?: { code: string; version: number; title?: string; question?: string; gap?: { unchecked: number; total: number } };
   /**
    * task (#2352): the instance whose own channel lists the card — the instance that handed it out, else its project's
    * lead. Its world owns the item; absent: the item sits in its assignee's world's General, as every other item.
@@ -201,10 +201,10 @@ export interface TaskInput {
   version: number;
   /** Its assignee: the instance the item sits under, whose chat world lists it. */
   assignee: string | null;
-  /** The question, for a blocked card; what it still lacks, for one to confirm ("" when wrapped up) — in the fleet's words. */
+  /** The question, for a blocked card; its checklist count, for one to confirm with items unticked ("" otherwise) — in the fleet's words. */
   note: string;
-  /** What it lacks, as numbers (a card to confirm that is not wrapped up). */
-  gap?: { unchecked: number; noResult: boolean };
+  /** Its checklist, as numbers: present only for a card to confirm that has unticked items. */
+  gap?: { unchecked: number; total: number };
   /**
    * #2352: the channel that lists it — the dispatcher instance, else the project's lead — already checked by the fleet
    * to be usable (an instance of a live world with a channel of its own); absent: its assignee's world's General.

@@ -60,7 +60,7 @@ it("a mismatched exit and an absent inventory row cannot release a retained prof
  f.endpoint.call.mockImplementationOnce(async request=>{const inventory:any=await call(request);return{...inventory,panes:[{...inventory.panes[0],launchId:randomUUID(),state:"exited"}]};});
  await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("exit scope");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
  f.endpoint.call.mockImplementationOnce(async request=>{const inventory:any=await call(request);return{...inventory,panes:[]};});
- await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("exit is unconfirmed");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery?.kind).toBe("exit-unconfirmed");expect(f.spawn).toHaveBeenCalledOnce();
+ await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery?.kind).toBe("exit-unconfirmed");expect(f.spawn).toHaveBeenCalledOnce();
 });
 it("changed retained settings or an unknown active profile hold instead of fresh or exec fallback",async()=>{
  const f=await fixture(),first=await f.manager.prepare("native",f.config,()=>{});await first.acquire(()=>{});await first.release("detach");f.config.model="different-model";
@@ -117,7 +117,7 @@ it("a real old ledger is held before rebinding to a new host, then exact admin r
  await f.manager.handle("local",{...common,method:"tools/call",callId:"d".repeat(64),params:{name:"reply",arguments:{text:"inert"}}},()=>true);
  const old=native.port.ownedSnapshot()!,ledger=join(f.root,"native-panes",f.agent.id,`${old.launchId}.mcp.json`),bytes=readFileSync(ledger,"utf8");await native.release("detach");
  const {store}=rebootHost(f),manager=new NativePaneManager(f.options);
- await expect(manager.prepare("native",f.config,()=>{})).rejects.toThrow("exit is unconfirmed");
+ await expect(manager.prepare("native",f.config,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");
  expect(f.store.get(f.agent.id).paneRecovery).toEqual({kind:"exit-unconfirmed",launchId:old.launchId,hostBootId:old.hostBootId});
  await expect(manager.recover("native",f.config,randomUUID(),true,()=>{})).rejects.toThrow("changed");
  await expect(manager.recover("native",f.config,old.launchId,false,()=>{})).rejects.toThrow("changed");

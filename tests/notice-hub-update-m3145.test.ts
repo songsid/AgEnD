@@ -35,7 +35,7 @@ describe("the owner's words, by state", () => {
     expect(["waiting", "done", "rolled-back", "expired", "cancelled", "failed"].map((s) => m.hubUpdateNoticeText(hu(s, { currentVersion: "2.3.9" })))).toEqual([
       "Ada (Team Hub) asked to update this Fleet to AgEnD v2.4.0. It will start when your agents are idle.",
       "AgEnD is updated to v2.4.0, as Ada (Team Hub) asked.",
-      "The update to v2.4.0 did not work. AgEnD is back on v2.3.9; nothing else changed.",
+      "The update to v2.4.0 did not work, so AgEnD went back to v2.3.9. Everything else is as it was.",
       "The update Ada (Team Hub) asked for did not start: your agents were busy for 24 hours. You can update from here when ready.",
       "Update cancelled. The result will be reported to Ada (Team Hub).",
       "The update to v2.4.0 that Ada (Team Hub) asked for did not finish."]);

@@ -1044,8 +1044,8 @@ it; guests and agents can't update.
 
 - **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
-  (「工作不會中斷；新版起不來時，AgEnD 會嘗試退回 Y。」). This is best effort: the package and its service unit are put
-  back, not AgEnD's data. Where this setup can't restart AgEnD by itself, the line says to check on it afterwards.
+  (「工作照常進行；新版起不來時，AgEnD 會嘗試退回 Y。」). This is best effort: the package and its service unit are put
+  back, not AgEnD's data. Where this setup needs AgEnD restarted by hand, the line says so and asks you to check on it after the update.
 - **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
   waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents

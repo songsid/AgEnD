@@ -59,7 +59,7 @@ it("M-3864 R4: an On that ends waiting (blocked) is not \"Change applied\": it s
  const r=rig();r.strict(false);r.block();const held=await r.request("POST",path,{revision:4,action:"enable"});expect(held.status).toBe(202);
  const done=await r.settle(held.body.pending_change.id);
  expect(done.state).toBe("failed");
- expect(done.outcome).toMatchObject({reason_code:"request_context_blocked",message:"Not turned on yet: it waits for the items shown in Settings → Access & security."});
+ expect(done.outcome).toMatchObject({reason_code:"request_context_blocked",message:"Finish the items in Settings → Access & security, then turn this on again."});
  expect(r.view).toMatchObject({enabled:false,phase:"blocked"});
 });
 it("an ordinary verified admin follows the existing self-confirmation shortcut and receives the bare control result",async()=>{

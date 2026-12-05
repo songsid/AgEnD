@@ -868,7 +868,9 @@ confirming and sending back work, and answering a blocked card, happen in the ch
 
 - **Items.** Cards in review that need the person's confirmation, and blocked cards, are Needs you items of type `task`
   (`TaskBoard.waitingForPerson`), under the card's assignee — so each chat world lists the cards of its own instances.
-  A line names the card and what it asks (the question) or lacks ("not wrapped up: …"). A card an instance handed out
+  A line names the card and what it asks (the question), or, while checklist items are unticked, its checklist count
+  ("1 of 3 checklist items ticked", M-4164). What the agent still owes (a missing result) stays off the person's text.
+  A card an instance handed out
   (its dispatcher) is listed on the web only: that instance tells the person in the chat (the `to_confirm` and
   `decide` wakes), and the list does not say it twice. A card nobody is assigned is the web's only too.
 - **Buttons.** The live message carries, for at most three cards: **Confirm** and **Send back** on a card waiting for

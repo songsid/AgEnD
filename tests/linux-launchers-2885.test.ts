@@ -247,7 +247,7 @@ describe("M-2885: the dashboard launcher's script (real sh)", () => {
     const bin = fakeBin({ agend: "echo 'Web token not found. Is the fleet running?' >&2; exit 1", "xdg-open": "" });
     const r = runScript(dashboardScript(null, "/srv/agend-home"), bin, "\n");
     expect(r.status).toBe(1);
-    expect(r.stdout).toContain("[!!] The AgEnD dashboard can't be opened right now: AgEnD may not be running yet.");
+    expect(r.stdout).toContain("[!!] The AgEnD dashboard isn't answering: check that AgEnD is running (agend start).");
     expect(r.stdout).toContain("agend start");
     expect(existsSync(join(bin, "xdg-open.log"))).toBe(false);
   });
@@ -275,7 +275,7 @@ describe("M-2885: the restart launcher's script (real sh)", () => {
   it("not running: says so with how to start it; another error: says it failed and shows AgEnD's words", () => {
     setLocale("en");
     const down = fakeBin({ agend: "echo 'Fleet not running'; exit 1" });
-    expect(runScript(restartScript(null, "/srv/agend-home"), down, "y\n\n").stdout).toContain("[!!] AgEnD is not running, so there is nothing to restart. To start it: agend start");
+    expect(runScript(restartScript(null, "/srv/agend-home"), down, "y\n\n").stdout).toContain("[!!] AgEnD is stopped. To start it: agend start");
     const broken = fakeBin({ agend: "echo 'database is locked'; exit 2" });
     const r = runScript(restartScript(null, "/srv/agend-home"), broken, "y\n\n");
     expect(r.stdout).toContain("[!!] The restart did not succeed: AgEnD reported an error.");

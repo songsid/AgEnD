@@ -149,7 +149,7 @@ describe("the sweep (real ledger)", () => {
     r.at(T0 + 60 * MIN); await r.tick();
     expect(r.sent()).toHaveLength(1);
     expect(r.sent()[0]).toMatchObject({ to: "leader" });
-    expect(r.sent()[0]!.text).toMatch(/^\[Task board\] M-1 "Work M-1" — its assignee sentinel has been quiet for 1 h 00 min/);
+    expect(r.sent()[0]!.text).toMatch(/^\[Task board\] M-1 "Work M-1" — its assignee sentinel has been idle for 1 h 00 min since claiming the card/);
     for (const m of [61, 90, 300]) { r.at(T0 + m * MIN); await r.tick(); }
     expect(r.sent()).toHaveLength(1);                               // one per episode
     r.deliverAll();
@@ -385,7 +385,7 @@ describe("the board's stale filter, Needs you, the zh-TW words", async () => {
       r.at(T0 + 60 * MIN);
       await r.tick();
       {
-        expect(r.sent()[0]!.text).toBe("[Task board] M-20 \"Work M-20\" — 接手的 dev-z 接了這張卡，已經 1 小時 00 分沒有動靜（閒置中：沒有更新卡片、沒有發訊息、也沒有使用工具）。你可以問它（send_to_instance）、喚醒它，或把卡改派給別人。查看：task get M-20");
+        expect(r.sent()[0]!.text).toBe("[Task board] M-20 \"Work M-20\" — 接手的 dev-z 接了這張卡後，已閒置 1 小時 00 分。你可以問它（send_to_instance）、喚醒它，或把卡改派給別人。查看：task get M-20");
       }
     } finally { setLocale("en"); }
   });

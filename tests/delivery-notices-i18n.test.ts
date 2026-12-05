@@ -164,7 +164,7 @@ describe.each<Locale>(["en", "zh-TW"])("delivery notices in %s", locale => {
     expect(notify).not.toHaveBeenCalled();
     readable(batch, locale);
     expect(batch).toContain("24");
-    expect(batch).toContain(locale === "en" ? "Notices to the sending instances have been queued" : "通知已排入佇列");
+    expect(batch).toContain(locale === "en" ? "and the sending agents are told" : "已通知寄件的 Agent");
     expect(outbox.get(expired.deliveryId)?.state).toBe("failed");
   });
 

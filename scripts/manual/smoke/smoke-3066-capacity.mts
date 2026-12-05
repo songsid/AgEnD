@@ -71,7 +71,7 @@ for (const c of matrix()) {
   check(caps?.[0]?.line === want, `${tag}: the measured line "${caps?.[0]?.line}"`);
   check(caps?.[0]?.notes[0] === (zh ? "只計算這個 fleet 的 agent；同一帳號在別處的使用會讓這個值偏低。" : "Counts only this fleet's agents; use of the same account elsewhere makes this low."), `${tag}: the fleet-only limit, always`);
   check(caps?.[0]?.notes[1] === (zh ? "「API 等值」最吻合：3 週內 ±7%" : "API-equivalent fits best: ±7% across 3 weeks"), `${tag}: the best fit "${caps?.[0]?.notes[1]}"`);
-  check(caps?.[1]?.line === (zh ? "用量還不夠估算 100%（已用 Δ 6%，需 10%）" : "Not enough usage yet to measure 100% (Δ 6% of 10%)"), `${tag}: not enough yet "${caps?.[1]?.line}"`);
+  check(caps?.[1]?.line === (zh ? "用量到 10% 後估算 100%（目前 Δ 6%）" : "100% is estimated after 10% of usage (Δ 6% so far)"), `${tag}: below 10% "${caps?.[1]?.line}"`);
   check(!!caps && caps.every((x) => !x.clipped), `${tag}: nothing clipped`);
   const bars = await countBars(o.page, o.scope);
   check(bars >= 4, `${tag}: every bar served, the no-basis account's too (${bars} bars; Prism #3073 P1)`);
