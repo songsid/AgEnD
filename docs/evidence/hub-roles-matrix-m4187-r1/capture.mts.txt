@@ -64,16 +64,25 @@ try{
    if(device!=="phone"){await page.setViewportSize(viewport);await page.waitForTimeout(600);}
    const g=await page.evaluate(()=>{const vis=(el:any)=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0;};const wide=document.querySelector(".hub-rm-wide")!,narrow=document.querySelector(".hub-rm-narrow")!;
     return {overflow:document.documentElement.scrollWidth-innerWidth,wide:vis(wide),narrow:vis(narrow),tableScroll:wide.scrollWidth-wide.clientWidth,
-     cols:[...document.querySelectorAll(".hub-rm-table thead .hub-rm-role")].map((b:any)=>b.textContent),rows:document.querySelectorAll(".hub-rm-table tbody tr:not(.hub-rm-group)").length,
+     cols:[...document.querySelectorAll(".hub-rm-table thead .hub-rm-name")].map((b:any)=>b.textContent),tags:[...document.querySelectorAll(".hub-rm-table tbody th .tag")].map((b:any)=>b.textContent),headButtons:[...document.querySelectorAll(".hub-rm-table thead th")].map((th:any)=>th.querySelectorAll("button").length),rows:document.querySelectorAll(".hub-rm-table tbody tr:not(.hub-rm-group)").length,
      list:[...document.querySelectorAll(".hub-rm-narrow > li")].map((li:any)=>li.textContent.replace(/\s+/g," ").trim()),
      small:[...document.querySelectorAll(".hub-roles button")].filter(vis).map((b:any)=>({t:b.textContent.trim().slice(0,30),h:Math.round(b.getBoundingClientRect().height),w:Math.round(b.getBoundingClientRect().width)})).filter((b:any)=>b.h<44||b.w<44)};});
    (receipt.cases??={})[tag]=g;check(tag+" no page overflow",g.overflow<=1);check(tag+" one layout shown",g.wide!==g.narrow);
    if(device==="phone")check(tag+" phone shows the list",g.narrow);else check(tag+" desk shows the table",g.wide);
    if(device!=="phone")check(tag+" four roles fit without sideways scroll",g.tableScroll<=1);
+   // No word broken across lines in the head or the row labels: per text node, rendered lines ≤ words.
+   if(device!=="phone"){const broken=await page.evaluate(()=>{const out:string[]=[];for(const el of document.querySelectorAll(".hub-rm-table :is(.hub-rm-name,.hub-rm-sub,tbody th[scope=row],.hub-rm-corner)")){
+     for(const n of [...el.childNodes].filter((x:any)=>x.nodeType===3&&x.textContent.trim())){const r=document.createRange();r.selectNodeContents(n);const tops=new Set([...r.getClientRects()].map(q=>Math.round(q.top)));
+      const words=n.textContent!.trim().split(/\s+/).length;if(!/[\u3400-\u9fff]/.test(n.textContent!)&&tops.size>words)out.push(n.textContent!.trim());}}return out;});
+    receipt.cases[tag].brokenWords=broken;check(tag+" no word broken mid-word in the table",broken.length===0);}
+   if(device!=="phone"){const own=await page.evaluate(()=>[...document.querySelectorAll(".hub-rm-table tbody th .tag")].map((t:any)=>{const th=t.parentElement,n=[...th.childNodes].find((x:any)=>x.nodeType===3&&x.textContent.trim());const r=document.createRange();r.selectNodeContents(n);const rs=[...r.getClientRects()];return t.getBoundingClientRect().top>=Math.max(...rs.map(q=>q.bottom))-1;}));
+    receipt.cases[tag].tagOwnLine=own;check(tag+" team tags on their own line",own.length===2&&own.every(Boolean));}
+   if(device==="desk"){const lines=await page.evaluate(()=>[...document.querySelectorAll(".hub-rm-table tbody th .tag")].map((t:any)=>{const r=document.createRange();r.selectNodeContents(t);return new Set([...r.getClientRects()].map(q=>Math.round(q.top))).size;}));
+    receipt.cases[tag].tagLines=lines;check(tag+" team tag on one line on a desk",lines.every((n:number)=>n===1));}
    if(device!=="desk")check(tag+" touch targets 44px tall",g.small.every((b:any)=>b.h>=44));
    // Open a role from the page (desk: the Support leads column head; phone: its row) to show the one permission count.
    if(theme==="light"){
-    await page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role").nth(3).click();await page.waitForTimeout(600);
+    {const head=page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role").nth(3);if(touch){await head.scrollIntoViewIfNeeded();await page.waitForTimeout(300);await head.tap();}else await head.click();}await page.waitForTimeout(600);
     receipt.cases[tag].afterOpen=await page.evaluate(()=>({url:location.pathname+location.search,tabs:[...document.querySelectorAll('button[role="tab"]')].map((b:any)=>[b.textContent,b.getAttribute("aria-selected")]),back:!!document.querySelector(".hub-role-back, .hub-role-top a, button.btn-link"),h:[...document.querySelectorAll(".hub-roles h2,.hub-roles h3")].map((x:any)=>x.textContent).slice(0,6)}));
     const permTab=page.locator('button[role="tab"]').filter({hasText:lang==="en"?/^Permissions/:/^權限/});
     if(!(await permTab.count())){await shot("-role-FAIL");throw Error(tag+" role page did not open: "+JSON.stringify(receipt.cases[tag].afterOpen));}
@@ -98,6 +107,14 @@ try{
     else{const need=await page.evaluate(()=>{const el=document.querySelector(".hub-role-permissions")!;let sp:any=el.parentElement;while(sp&&!(sp.scrollHeight>sp.clientHeight+1&&/(auto|scroll)/.test(getComputedStyle(sp).overflowY)))sp=sp.parentElement;return Math.ceil(el.getBoundingClientRect().bottom+(sp?sp.scrollTop:scrollY)+32);});
      await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,need)});await page.waitForTimeout(400);}
     receipt.cases[tag].tabs=await page.evaluate(()=>[...document.querySelectorAll('button[role="tab"]')].map((b:any)=>b.textContent));await shot("-role");
+    // Prism P3: a custom role's page lists the same 11 rows its count uses (desk only).
+    if(device==="desk"){await page.locator(".hub-role-detail > button").first().click();await page.locator(".hub-rm-table").waitFor();await page.waitForTimeout(400);
+     await page.locator(".hub-rm-table .hub-rm-role").nth(2).click();const t2=page.locator('button[role="tab"]').filter({hasText:lang==="en"?/^Permissions/:/^權限/});await t2.first().click();
+     await page.locator(".hub-role-permission-mark").first().waitFor({state:"attached",timeout:8000});await page.waitForTimeout(300);
+     receipt.cases[tag].customMarks=await page.evaluate(()=>[...document.querySelectorAll(".hub-role-permission-mark")].map((m:any)=>m.textContent));
+     receipt.cases[tag].customTab=await t2.first().textContent();
+     check(tag+" custom role page: 11 rows, 4 ✓",receipt.cases[tag].customMarks.length===11&&receipt.cases[tag].customMarks.filter((m:string)=>m==="✓").length===4);
+     await shot("-role-custom");}
    }
   }finally{await ctx.close();}
  }
