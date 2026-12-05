@@ -414,7 +414,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .v-li:has(> .inst-workspace) { position: relative; }
 .v-li > .inst-workspace { position: absolute; right: 0; top: 6px; visibility: hidden; }
 .inst-workspace > .icon-btn { width: 28px; height: 28px; padding: 0; }
-.v-li:hover > .inst-workspace, .v-li:focus-within > .inst-workspace { visibility: visible; }
+.v-li:hover > .inst-workspace, .v-li:focus-within > .inst-workspace { visibility: inherit; }
 .v-li:has(> .inst-workspace):is(:hover, :focus-within) > .inst-gear { visibility: hidden; }
 @media (pointer: coarse) {
   .ws-right .ws-sash { left: -18px; right: -18px; }
@@ -621,7 +621,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .agent-menu .menu-label-value { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 .agent-menu .menu-label-value > span:first-child { flex: none; }
 .agent-menu .menu-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); text-align: right; }
-.v-li > .inst-row-menu { position: relative; top: auto; right: auto; flex: none; visibility: visible; }
+.v-li > .inst-row-menu { position: relative; top: auto; right: auto; flex: none; visibility: inherit; }
 .inst-row-menu > .icon-btn { width: 28px; height: 28px; padding: 0; color: var(--text-3); }
 .inst-menu-star { display: inline-flex; color: var(--warn); }
 .inst-menu-star .icon, .inst-favorite-mark .icon { fill: currentColor; }
@@ -1796,7 +1796,7 @@ img.amb-p { object-fit: contain; }
 .fav-mark { color: var(--warn); }
 .inst-nav:not(.fav-editing) .inst-star:not(.on) { visibility: hidden; }
 /* As specific as the rule that hides it (and later), so hover and focus win. */
-@media (hover: hover) { .inst-nav:not(.fav-editing) .v-li:hover .inst-star, .inst-nav:not(.fav-editing) .v-li:focus-within .inst-star { visibility: visible; } }
+@media (hover: hover) { .inst-nav:not(.fav-editing) .v-li:hover .inst-star, .inst-nav:not(.fav-editing) .v-li:focus-within .inst-star { visibility: inherit; } }
 @media (hover: none) { .inst-nav:not(.fav-editing) .inst-star { display: none; } }
 /* Edit: room for ↑ ↓ ☆ — the context and CLI marks step aside so the name keeps its width. */
 .fav-editing .v-li .v-meta { display: none; }
