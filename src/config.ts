@@ -53,6 +53,9 @@ export const DEFAULT_HANG_DETECTOR: HangDetectorConfig = {
   timeout_minutes: 10,
 };
 
+// Only written at creation. Existing files keep the runtime fallback of zero.
+export const NEW_FLEET_IDLE_MINUTES = 120;
+
 export const DEFAULT_DAILY_SUMMARY: DailySummaryConfig = {
   // #2804: off unless set — General shows only tips and update notices on a normal day. Its clock still runs: the
   // daily log/inbox rotation rides on it. (The daily tip has its own clock at the same hour/minute.)
@@ -240,6 +243,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
       ? { ...written, dashboard: dashboardSwitches(written.dashboard) } : written;
     if (overrides?.office_access === null) delete overrides.office_access;
     if (overrides?.office_pack_access === null) delete overrides.office_pack_access;
+    if (overrides?.scene_access === null) delete overrides.scene_access;
     const merged = deepMergeGeneric(
       getEffectiveInstanceDefaults(fleetDefaults),
       overrides,

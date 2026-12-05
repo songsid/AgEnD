@@ -4,7 +4,7 @@ import { readFileTail } from "../log-tail.js";
 import { codexProcessCwd, cwdCandidates, openCodexStateReadonly, rolloutSessionMeta } from "./codex-session-lookup.js";
 
 /** Reuse the selected row, not a recursive directory walk on every normal resume. */
-export function snapshotCodexSessionQuotaHistory(dbPath: string, cwd: string, id: string): ReturnType<typeof snapshotCodexQuotaHistory> {
+export function selectedCodexRolloutPath(dbPath: string, cwd: string, id: string): string | null {
   let db: ReturnType<typeof openCodexStateReadonly> | undefined;
   try {
     db = openCodexStateReadonly(dbPath);
@@ -14,7 +14,7 @@ export function snapshotCodexSessionQuotaHistory(dbPath: string, cwd: string, id
     if (typeof row?.rollout_path !== "string") return null;
     const meta = rolloutSessionMeta(row.rollout_path);
     if (!meta || meta.id.toLowerCase() !== id.toLowerCase() || meta.cwd !== codexProcessCwd(cwd) || meta.source !== "cli") return null;
-    return snapshotCodexQuotaHistory(row.rollout_path);
+    return row.rollout_path;
   } catch { return null; } finally { try { db?.close(); } catch { /* already closed */ } }
 }
 

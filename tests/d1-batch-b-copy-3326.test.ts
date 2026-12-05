@@ -44,7 +44,7 @@ describe("#3326 D1 batch B: truthful recovery copy on its current surface", () =
     }
     expect(t("update.available_stable", "next", "current")).toContain("/update");
     expect(t("delivery.outbox_abi")).toMatch(/replacing the database will not fix|替換資料庫也無法解決/);
-    expect(t("eventlog.abi")).toMatch(/left untouched|原封不動/);
+    expect(t("eventlog.abi")).toMatch(/kept as it is|保持原樣/);
     expect(catalogue("ui/shared/web-authorize.js")[lang]!.reason_no_account).toMatch(/General/);
     expect(catalogue("ui/shared/web-authorize.js")[lang]!.reason_host_sign_in).not.toMatch(/General|owner|operator|擁有者/);
   });

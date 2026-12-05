@@ -94,7 +94,7 @@ describe("the board's cards as Needs you items", () => {
   it("under their assignee, with the card and what it asks or lacks; a laned card is its lane's world's (#2352)", () => {
     const worlds: Record<string, string> = { alpha: "tg", lead: "dc" };
     const items = deriveNeedsYou({ prompts: [], instances: [], deliveries: [], ownerOf: i => worlds[i], tasks: [
-      task({ note: "not wrapped up: no result" }),
+      task({ note: "1 of 2 checklist items ticked" }),
       task({ uuid: "u2", code: "S-5", title: "Build the API", status: "blocked", note: "Ties: same rank?", since: 980_000 }),
       task({ uuid: "u3", code: "S-7", lane: "lead" }),
       task({ uuid: "u4", code: "M-9", assignee: null }),
@@ -102,7 +102,7 @@ describe("the board's cards as Needs you items", () => {
     ] });
     expect(items.map(i => [i.id, i.reason, i.detail, i.owner ?? null, i.card?.code, i.lane ?? null])).toEqual([
       ["task:u2:blocked:980000", "task_blocked", "S-5 Build the API — Ties: same rank?", "tg", "S-5", null],
-      ["task:u1:review:990000", "task_review", "M-1 Weekly leaderboard — not wrapped up: no result", "tg", "M-1", null],
+      ["task:u1:review:990000", "task_review", "M-1 Weekly leaderboard — 1 of 2 checklist items ticked", "tg", "M-1", null],
       ["task:u3:review:990000", "task_review", "S-7 Weekly leaderboard", "dc", "S-7", "lead"],        // the lane's world, not alpha's
       ["task:u4:review:990000", "task_review", "M-9 Weekly leaderboard", null, "M-9", null],          // nobody's: listed under no instance
       ["task:u5:review:990000", "task_review", "M-10 Weekly leaderboard", "dc", "M-10", "lead"],      // nobody's, but its lead lists it
@@ -210,7 +210,7 @@ describe("in the fleet: the board's cards in Needs you, and a move from the chat
     const mine = board.createCards(ann, { cards: [{ title: "Leaderboard", assignee: "dev-a", acceptance: ["top 100"] }] }).cards[0]!;
     const theirs = board.createCards({ kind: "instance", name: "lead" }, { cards: [{ title: "Archive", assignee: "dev-a" }] }).cards[0]!;
     board.moveCard(dev, mine.code, "claimed");
-    board.moveCard(ann, mine.code, "review");                                 // not wrapped up: no result, the checklist unticked
+    board.moveCard(ann, mine.code, "review");                                 // its one checklist item unticked
     board.moveCard(ann, theirs.code, "claimed");
     board.moveCard(ann, theirs.code, "blocked", { reason: "which season?" });
     // #2425: Ann handed `asked` out; its question is hers. `theirs` was handed out by "lead": its question is lead's to
@@ -220,7 +220,7 @@ describe("in the fleet: the board's cards in Needs you, and a move from the chat
     board.moveCard(dev, asked.code, "blocked", { reason: "which season?" });
     const items = fm.needsYouTasks() as TaskInput[];
     expect(items.map(i => [i.code, i.status, i.assignee, i.lane ?? null, i.note])).toEqual([
-      [mine.code, "review", "dev-a", null, "not wrapped up: 1 checklist item(s) unchecked, no result"],
+      [mine.code, "review", "dev-a", null, "0 of 1 checklist items ticked"],
       [asked.code, "blocked", "dev-a", null, "which season?"],
     ]);
     const version = board.getCard(mine.code).version;
@@ -232,5 +232,33 @@ describe("in the fleet: the board's cards in Needs you, and a move from the chat
     expect(fm.taskActionFromChat({ verb: "answer", code: asked.code, version: board.getCard(asked.code).version, text: "the current one", by }).ok).toBe(true);
     expect(board.getCard(asked.code).status).toBe("claimed");
     scheduler.db.close();
+  });
+});
+
+describe("M-4164: the checklist note's boundaries", () => {
+  it("a card in review with every item ticked and no result shows no note and no gap; a partly ticked one shows the count", () => {
+    const d = mkdtempSync(join(tmpdir(), "needs-tasks-ticked-")); dirs.push(d);
+    writeFileSync(join(d, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
+    const fm = new FleetManager(d) as unknown as Record<string, any>;
+    fm.fleetConfig = { defaults: {}, instances: { "dev-a": {} } };
+    const scheduler = new Scheduler(join(d, "scheduler.db"), () => {}, { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => false);
+    fm.scheduler = scheduler;
+    try {
+    const board = scheduler.db.board;
+    const ann = { kind: "person" as const, name: "Ann" }, dev = { kind: "instance" as const, name: "dev-a" };
+    const [done, part] = board.createCards(ann, { cards: [
+      { title: "All ticked", assignee: "dev-a", acceptance: ["one", "two"] },
+      { title: "Half ticked", assignee: "dev-a", acceptance: ["one", "two"] },
+    ] }).cards;
+    for (const [c, check] of [[done!, [1, 2]], [part!, [1]]] as const) {
+      board.moveCard(dev, c.code, "claimed"); board.updateCard(dev, c.code, { check: [...check] }); board.moveCard(ann, c.code, "review");
+    }
+    expect(board.getCard(done!.code).result ?? "").toBe("");
+    const items = fm.needsYouTasks() as TaskInput[];
+    expect(items.map(i => [i.code, i.note, i.gap ?? null])).toEqual([
+      [done!.code, "", null],
+      [part!.code, "1 of 2 checklist items ticked", { unchecked: 1, total: 2 }],
+    ]);
+    } finally { scheduler.db.close(); }
   });
 });

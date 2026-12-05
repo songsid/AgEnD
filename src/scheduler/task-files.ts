@@ -267,9 +267,11 @@ export class TaskFileStore {
   /**
    * Files on disk the table does not know — a folder for a card that no longer exists, a file whose row never committed,
    * staged files from before a restart. `known(uuid)` lists the ids the table holds for a card, or null for a card the
-   * board no longer has.
+   * board no longer has. M-4022: what waited too long goes first (`sweep`), so maintenance on its own releases an abandoned
+   * upload's handle and an unused staged file instead of keeping them until the next upload or a restart.
    */
   sweepOrphans(known: (taskUuid: string) => ReadonlySet<string> | null): number {
+    this.sweep();
     let removed = 0;
     let entries: string[] = [];
     try { entries = readdirSync(this.dir); } catch { return 0; }

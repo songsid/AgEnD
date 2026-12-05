@@ -6,7 +6,7 @@ const en = {
   build_source: "source", build_modified: "modified", build_unknown: "changes unknown",
   title: "═══ AgEnD Hub setup (experimental) ═══",
   intro:
-    "A Hub lets colleagues sign in with your organisation's directory and ask agents that fleet owners choose to publish.\nThe Hub runs no agents and needs no AI CLI sign-in. Best placement: a dedicated, always-on machine or OS account with a stable intranet address.",
+    "A Hub lets members sign in with your organization's directory and ask agents that fleet owners choose to publish.\nThe Hub runs no agents and needs no AI CLI sign-in. Best placement: a dedicated, always-on machine or OS account with a stable intranet address.",
   hub_exists: "A Hub is already set up under {0}. Initialization never replaces a Hub identity; nothing was changed.",
   incomplete: "An earlier Hub setup (started {0}) stopped after step “{1}”. The Hub is off.",
   resume_q: "Resume it with the answers saved then? You will be asked for the directory service password again. [y/N] ",
@@ -18,7 +18,7 @@ const en = {
   fleet_confirm_word: "same account",
   cancelled: "Cancelled. Nothing was changed.",
   name_q: "Hub name (optional; Enter shows “AgEnD Hub”): ",
-  web_origin_q: "Web address colleagues will open (https://host[:port]; a stable intranet IP or host name): ",
+  web_origin_q: "Web address members will open (https://host[:port]; a stable intranet IP or host name): ",
   member_origin_q: "Member address fleets will connect to (https://host:port, different from the web address) [{0}]: ",
   loopback_warn: "{0} only works on this computer; other people's fleets and browsers cannot reach it. Use it anyway? [y/N] ",
   web_listen_q: "Web listener: the interface address and port to listen on [{0}]: ",
@@ -37,11 +37,11 @@ const en = {
   network_unchanged: "No Hub settings were written by this check. Correct the listeners and retry; an interrupted setup must resume with its saved addresses.",
   tls_title: "Browser HTTPS certificate",
   tls_intro:
-    "To let colleagues connect with company accounts, Hub needs a certificate issued by your organisation's CA or another trusted CA, covering {0}. Hub and Fleet must use different hostnames (different ports are not enough). Self-signed certificates are for testing: bypassing a browser warning does not make a Fleet trust it.",
+    "To let members connect with organization accounts, Hub needs a certificate issued by your organization's CA or another trusted CA, covering {0}. Hub and Fleet must use different hostnames (different ports are not enough). Self-signed certificates are for testing: bypassing a browser warning does not make a Fleet trust it.",
   tls_cert_q: "Certificate file (PEM, full chain), or type generate for a 30-day self-signed certificate: ",
   tls_key_q: "Its private key file (PEM, not encrypted): ",
   tls_needed:
-    "You need a certificate and its private key for {0}:\n  • issued by a certificate authority colleagues' browsers trust (usually your IT department's),\n  • naming the host {1} (subject alternative name),\n  • as PEM files: the certificate (with its chain) and an unencrypted private key.\nNothing was changed. Run agend hub init again when you have them.",
+    "You need a certificate and its private key for {0}:\n  • issued by a certificate authority members' browsers trust (usually your IT department's),\n  • naming the host {1} (subject alternative name),\n  • as PEM files: the certificate (with its chain) and an unencrypted private key.\nNothing was changed. Run agend hub init again when you have them.",
   tls_problem: "That certificate can't be used:",
   tls_self_signed:
     "This is a self-signed test certificate. Company-account connection will fail unless the connecting Fleet computer trusts it; bypassing a browser warning is not enough. Use it for testing anyway? [y/N] ",
@@ -127,7 +127,7 @@ const en = {
   handoff_unavailable: "The private Hub installation record is missing or unreadable. Setup from an older release may not have one. Check the selected AGEND_HOME and its private permissions; incomplete setup can be resumed with agend hub init. No lifecycle or data changes were made by the handoff display.",
   pairing_title: "Connecting fleets to this Hub",
   pairing_steps:
-    "  1. Sign in as the Hub administrator at {0}/ui/hub. In Administration → Let colleagues join, allow colleagues and enable company connections.\n  2. In their Fleet's Settings → Hub, colleagues enter {0} and choose Sign in with company account.\n  3. On the Hub, choose Sign in and connect Fleet. Members of an allowed group need no further approval.\nAdvanced: manual pairing codes are in Hub Administration → Advanced: connect with a pairing code; their member address is {1}.\nMembers pin this Hub's certificate key: SHA-256 {2}",
+    "  1. Sign in as the Hub administrator at {0}/ui/hub. In Administration → Let members connect Fleets, allow members and enable organization-account connections.\n  2. In their Fleet's Settings → Hub, members enter {0} and choose Sign in with organization account.\n  3. On the Hub, choose Sign in and connect Fleet. Members of an allowed group need no further approval.\nAdvanced: manual pairing codes are in Hub Administration → Advanced: connect with a pairing code; their member address is {1}.\nMembers pin this Hub's certificate key: SHA-256 {2}",
 };
 
 type Key = keyof typeof en;
@@ -137,7 +137,7 @@ const zhTW: Record<Key, string> = {
   build_source: "原始碼建置", build_modified: "含未提交變更", build_unknown: "變更狀態不明",
   title: "═══ AgEnD Hub 設定（實驗性）═══",
   intro:
-    "Hub 讓同事用組織的目錄登入，向各機群主人選擇公開的 agent 提問。\nHub 本身不跑 agent，也不需要登入任何 AI CLI。建議放在一台專用、常開、有固定內網位址的機器或 OS 帳號上。",
+    "Hub 讓成員用組織的目錄登入，向各機群主人選擇公開的 agent 提問。\nHub 本身不跑 agent，也不需要登入任何 AI CLI。建議放在一台專用、常開、有固定內網位址的機器或 OS 帳號上。",
   hub_exists: "{0} 下已經設定過 Hub。初始化不會取代既有的 Hub 身分；沒有做任何變更。",
   incomplete: "先前的 Hub 設定（開始於 {0}）停在「{1}」之後。Hub 目前是關閉的。",
   resume_q: "要用當時存下的答案繼續嗎？會再請你輸入一次目錄服務帳號的密碼。[y/N] ",
@@ -149,7 +149,7 @@ const zhTW: Record<Key, string> = {
   fleet_confirm_word: "same account",
   cancelled: "已取消，沒有做任何變更。",
   name_q: "Hub 名稱（選填；直接按 Enter 顯示「AgEnD Hub」）：",
-  web_origin_q: "同事要開的網址（https://主機[:埠]；固定的內網 IP 或主機名稱）：",
+  web_origin_q: "成員要開的網址（https://主機[:埠]；固定的內網 IP 或主機名稱）：",
   member_origin_q: "機群連線用的成員位址（https://主機:埠，需與網址不同）[{0}]：",
   loopback_warn: "{0} 只在這台電腦上有效，別人的機群和瀏覽器連不到。仍要使用嗎？[y/N] ",
   web_listen_q: "網頁監聽：要監聽的網路介面位址與埠 [{0}]：",
@@ -168,13 +168,13 @@ const zhTW: Record<Key, string> = {
   network_unchanged: "這次檢查沒有寫入 Hub 設定。請修正監聽端點後重試；中斷的設定流程必須使用已儲存的位址續作。",
   tls_title: "瀏覽器用的 HTTPS 憑證",
   tls_intro:
-    "要讓同仁用公司帳號連接，Hub 需要公司或其他受信任 CA 簽發、名稱包含 {0} 的憑證；Hub 和 Fleet 也必須用不同的主機名稱（只換連接埠不行）。自簽憑證只適合測試：在瀏覽器略過警告，Fleet 也不會信任它。",
+    "要讓成員用組織帳號連接，Hub 需要組織或其他受信任 CA 簽發、名稱包含 {0} 的憑證；Hub 和 Fleet 也必須用不同的主機名稱（只換連接埠不行）。自簽憑證只適合測試：在瀏覽器略過警告，Fleet 也不會信任它。",
   tls_cert_q: "憑證檔（PEM，含完整憑證鏈），或輸入 generate 產生有效 30 天的自簽憑證：",
   tls_key_q: "對應的私鑰檔（PEM，未加密）：",
   tls_needed:
-    "你需要 {0} 的憑證與私鑰：\n  • 由同事瀏覽器信任的憑證機構簽發（通常是 IT 部門），\n  • 名稱涵蓋主機 {1}（subject alternative name），\n  • PEM 檔：憑證（含憑證鏈）與未加密的私鑰。\n沒有做任何變更。準備好後再執行 agend hub init。",
+    "你需要 {0} 的憑證與私鑰：\n  • 由成員的瀏覽器信任的憑證機構簽發（通常是 IT 部門），\n  • 名稱涵蓋主機 {1}（subject alternative name），\n  • PEM 檔：憑證（含憑證鏈）與未加密的私鑰。\n沒有做任何變更。準備好後再執行 agend hub init。",
   tls_problem: "這個憑證無法使用：",
-  tls_self_signed: "這是測試用的自簽憑證。除非 Fleet 所在電腦已信任它，否則公司帳號連接會失敗；只略過瀏覽器警告不夠。仍要用於測試嗎？[y/N] ",
+  tls_self_signed: "這是測試用的自簽憑證。除非 Fleet 所在電腦已信任它，否則組織帳號連接會失敗；只略過瀏覽器警告不夠。仍要用於測試嗎？[y/N] ",
   tls_ok: "{0} 的憑證，有效到 {1}。",
   tls_fingerprint: "瀏覽器憑證 SHA-256：{0}",
   tls_generate_unavailable: "這個版本無法產生憑證。請改用現有憑證與對應的私鑰檔。",
@@ -257,7 +257,7 @@ const zhTW: Record<Key, string> = {
   handoff_unavailable: "找不到私人 Hub 安裝紀錄，或無法讀取。較舊版本建立的 Hub 可能沒有這份紀錄。請確認 AGEND_HOME 與私人權限；未完成的初始化可用 agend hub init 繼續。顯示交接資訊沒有變更服務或資料。",
   pairing_title: "讓機群連上這個 Hub",
   pairing_steps:
-    "  1. 以 Hub 管理員身分登入 {0}/ui/hub，在「管理 → 讓同仁加入」允許同仁，並開啟公司連接。\n  2. 同仁在自己 Fleet 的「設定 → Hub」輸入 {0}，按「以公司帳號登入」。\n  3. 在 Hub 按「登入並連接 Fleet」。允許的群組不需要另外核准。\n進階：手動配對碼位於 Hub 的「管理 → 進階：使用配對碼連接」，使用的成員位址是 {1}。\n成員會釘選這個 Hub 的憑證金鑰：SHA-256 {2}",
+    "  1. 以 Hub 管理員身分登入 {0}/ui/hub，在「管理 → 讓成員連接 Fleet」允許成員，並開啟組織帳號連接。\n  2. 成員在自己 Fleet 的「設定 → Hub」輸入 {0}，按「以組織帳號登入」。\n  3. 在 Hub 按「登入並連接 Fleet」。允許的群組不需要另外核准。\n進階：手動配對碼位於 Hub 的「管理 → 進階：使用配對碼連接」，使用的成員位址是 {1}。\n成員會釘選這個 Hub 的憑證金鑰：SHA-256 {2}",
 };
 
 export function ht(key: Key, ...args: (string | number)[]): string {

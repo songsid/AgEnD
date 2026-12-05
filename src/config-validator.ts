@@ -254,6 +254,7 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     }
     if (value.office_access !== undefined && value.office_access !== null && typeof value.office_access !== "boolean") err(`${path}.office_access`, "must be a boolean");
     if (value.office_pack_access !== undefined && value.office_pack_access !== null && typeof value.office_pack_access !== "boolean") err(`${path}.office_pack_access`, "must be a boolean");
+    if (value.scene_access !== undefined && value.scene_access !== null && typeof value.scene_access !== "boolean") err(`${path}.scene_access`, "must be a boolean");
     const dashboardProblem = dashboardAccessProblem(value.dashboard);
     if (dashboardProblem) err(`${path}.dashboard`, dashboardProblem);
 
@@ -660,6 +661,14 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
       // Following a card (docs/design/task-board.md, "Following a card"): on unless false; the board's leader is an instance.
       if (isObj(config.defaults.task_board) && config.defaults.task_board.progress_wakes !== undefined && typeof config.defaults.task_board.progress_wakes !== "boolean") {
         err("defaults.task_board.progress_wakes", "must be true or false");
+      }
+      // The person is told of a main task that finished by itself or waits for them: on unless false.
+      if (isObj(config.defaults.task_board) && config.defaults.task_board.person_news !== undefined && typeof config.defaults.task_board.person_news !== "boolean") {
+        err("defaults.task_board.person_news", "must be true or false");
+      }
+      // Main tasks an agent opens wait for the person's confirmation: off unless true.
+      if (isObj(config.defaults.task_board) && config.defaults.task_board.person_confirms_main !== undefined && typeof config.defaults.task_board.person_confirms_main !== "boolean") {
+        err("defaults.task_board.person_confirms_main", "must be true or false");
       }
       // M-3668: the dashboard's archive age.
       if (isObj(config.defaults.task_board) && config.defaults.task_board.archive_after_days !== undefined) {

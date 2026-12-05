@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { HubMigration } from "../db.js";
 import type { HubAuditStore } from "../audit/index.js";
 import type { HubAuditRecord, PersonKey } from "../types.js";
-import type { HubDirectory } from "../directory/types.js";
+import type { Eligibility, HubDirectory } from "../directory/types.js";
 import type { PolicyGroupFacts } from "../directory/groups.js";
 import { identifier, person, uuid, validated } from "../validation.js";
 import { GROUP_CAPABILITIES, evaluateGroupPolicy, initialGroupPolicy, parseGroupCapability, parseGroupPolicy, type GroupCapability, type HubGroupDecision, type HubGroupPolicy } from "./model.js";
@@ -14,6 +14,7 @@ import { evaluateRolePolicy, snapshotRolePersonFacts, type RoleDecision, type Ro
 import { HubGroupPolicyError, HubGroupReadOverload } from "./errors.js";
 import { createHubDirectoryAdmission, type HubDirectoryReads } from "../directory/admission.js";
 import { readAllowedListTeams } from "./team-subjects.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 export { HubGroupPolicyError, HubGroupReadOverload } from "./errors.js";
 
 export function groupPolicyMigration(hubId: string, realm: string, generation: string): HubMigration {
@@ -55,6 +56,11 @@ export interface GroupCheckContext {
   resource?: z.infer<typeof resources>;
   /** Fresh caller/session and server-generation fence. Not a role asserted by browser input. */
   current(): boolean;
+  /**
+   * M-4150 B: this check issues or delivers a credential, or records new provenance (company-join delivery, resource
+   * registration): read the directory now, as before, not the person's kept answer. Server-set only.
+   */
+  fresh?: true;
 }
 export type HubOperationalPolicy = HubCanonicalPolicy["policy"];
 export type HubSelfUseDecision = HubGroupDecision | RoleDecision;
@@ -64,6 +70,10 @@ export const readHubOperationalPolicy = (store: HubGroupPolicyStore): HubOperati
 export function assertHubSelfUseDecisionCurrent(decision: HubSelfUseDecision | undefined, at: number): void {
   if (decision) teamDecisionFences.get(decision)?.();
   if (decision && "nextExpiry" in decision && decision.nextExpiry !== null && at >= decision.nextExpiry) throw new HubGroupPolicyError("conflict");
+}
+export interface KeptPeek {
+  groups(person: PersonKey, nested: readonly string[]): RolePersonFacts;
+  eligibility(person: PersonKey): { eligible: true } | { eligible: false; reason: string };
 }
 export interface HubGroupPolicyStore {
   read(): HubGroupPolicy;
@@ -75,7 +85,7 @@ export interface HubGroupPolicyStore {
   checkEnrolmentGroup?(subject: PersonKey, group: PersonKey, context: GroupCheckContext): Promise<boolean>;
   /** Admission only, never an allowance. Shares membership/welcome limits until the physical read settles. */
   withDirectoryRead<T>(subject: PersonKey, read: () => Promise<T>): Promise<T>;
-  /** Caller must freshly require the configured Hub admin and confirm the exact effective-access preview first. */
+  /** Caller must freshly require a Hub administrator and confirm the exact effective-access preview first. */
   replace(input: unknown, actor: PersonKey, context: GroupCheckContext): HubGroupPolicy;
   /** No cache. Result does not perform suspension; only authoritative negative may be used for that later. */
   check(subject: PersonKey, capability: GroupCapability, context: GroupCheckContext): Promise<HubSelfUseDecision>;
@@ -85,12 +95,30 @@ export interface HubGroupPolicyStore {
    * permit. Shares `check`'s in-flight bounds and freshness rule; unknown stays unknown.
    */
   describe(subject: PersonKey, context: GroupCheckContext): Promise<{ readonly policy: HubOperationalPolicy; readonly decisions: Readonly<Record<GroupCapability, HubSelfUseDecision>> }>;
+  /**
+   * S-300: describe() from the person's kept directory answer only (`peek`: never a directory read, never a write, no audit),
+   * for an administrator's read-only view. No kept answer → facts "unknown" (the decisions say unknown, never a guess).
+   */
+  describeKept(subject: PersonKey, peek: KeptPeek): { readonly policy: HubOperationalPolicy; readonly decisions: Readonly<Record<GroupCapability, HubSelfUseDecision>>; readonly teams: readonly string[]; readonly facts: RolePersonFacts["kind"] };
 }
 export function createHubGroupPolicyStore(options: {
   db: Database.Database; hubId: string; realm: string; generation: string; directory: HubDirectory;
   audit: Pick<HubAuditStore, "appendInTransaction">; current(): boolean; now?: () => number;
   roles?: { root: PersonKey; assertAuthorizationTime(): void };
   reads?: Pick<HubDirectoryReads, "withDirectoryRead">;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
+  onIneligible?(person: PersonKey): void;
+  /**
+   * M-4150: the person's kept directory answer (HubCore.keptEligibility). When given, a check that needs no group facts
+   * reads it instead of the directory, and takes no directory slot (HubCore reads the directory itself if needed).
+   */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
+  /**
+   * M-4150 B: the person's kept AD group facts (HubCore.keptGroups). When given, a check with group rules reads them
+   * instead of the directory and takes no directory slot. A kept answer is accepted while younger than
+   * HUB_ELIGIBILITY_STALE_MS (13 h), not only when observed after this check started.
+   */
+  keptGroups?(person: PersonKey, nestedIds?: readonly string[]): Promise<PolicyGroupFacts>;
 }): HubGroupPolicyStore {
   const { db, directory, audit } = options, hubId = validated(identifier, options.hubId);
   const binding = initialGroupPolicy(options.realm, options.generation), current = options.current, now = options.now ?? Date.now;
@@ -130,33 +158,62 @@ export function createHubGroupPolicyStore(options: {
   const operational = () => authorizationPolicy().policy;
   const evaluate = (p: HubOperationalPolicy, who: PersonKey, cap: GroupCapability, facts: RolePersonFacts): HubSelfUseDecision => {
     const teams = readAllowedListTeams(db, p), memberships = teams.memberships(who);
-    const result = "rolesActive" in p ? evaluateRolePolicy(p,who,cap,null,{subject:facts,teams:memberships},now(),root!)
+    const evaluated = "rolesActive" in p ? evaluateRolePolicy(p,who,cap,null,{subject:facts,teams:memberships},now(),root!)
       : evaluateGroupPolicy(p,who,cap,facts,memberships);
+    // Prism (#4805): a decision made from AD group facts ends when those facts reach the 13-hour bound; every later use
+    // (assertHubSelfUseDecisionCurrent) refuses it after that, as a grant proof and a room-creation permit do.
+    const until = facts.kind === "complete" ? facts.observedAt + HUB_ELIGIBILITY_STALE_MS : null;
+    const prior = "nextExpiry" in evaluated ? evaluated.nextExpiry : null;
+    const result = until === null || (prior !== null && prior <= until) ? evaluated
+      : Object.freeze({ ...evaluated, nextExpiry: until }) as HubSelfUseDecision;
     if (p.teams?.length) teamDecisionFences.set(result, () => {
       assert(); if (readAllowedListTeams(db, p).image !== teams.image) throw new HubGroupPolicyError("conflict");
     });
     return result;
   };
-  const observe = async (p: HubOperationalPolicy, who: PersonKey, caps: readonly GroupCapability[]): Promise<RolePersonFacts> => {
+  const groupRules = (p: HubOperationalPolicy, caps: readonly GroupCapability[], at: number) => "rolesActive" in p
+    ? p.assignments.flatMap(a => a.subject.kind === "group" && a.startsAt <= at && (a.expiresAt === null || a.expiresAt > at)
+        && p.roles.find(r => r.id === a.roleId)!.permissions.some(c => caps.includes(c as GroupCapability)) ? [a.subject] : [])
+    : p.groups.filter(rule => rule.allow.some(cap => caps.includes(cap)));
+  const needsGroupsFor = (p: HubOperationalPolicy, selected: readonly unknown[]) => selected.length > 0 || !("rolesActive" in p) && !eligibilityMethod;
+  /** M-4150: only a check that will read the directory itself takes a directory slot; the kept answer needs none. `at` is
+   * the same instant observe() selects its rules at (Fable, #4802), so a slot decision and the read always agree. */
+  const readsLive = (p: HubOperationalPolicy, caps: readonly GroupCapability[], at: number, fresh = false) =>
+    p.state === "enabled" && (fresh || (needsGroupsFor(p, groupRules(p, caps, at)) ? !options.keptGroups : !options.keptEligibility));
+  const observe = async (p: HubOperationalPolicy, who: PersonKey, caps: readonly GroupCapability[], at: number, fresh = false): Promise<RolePersonFacts> => {
     if (p.state !== "enabled") return { kind: "unknown" };
     const started = now(); let facts: RolePersonFacts = { kind: "unknown" };
-    const needsGroups = !("rolesActive" in p) ? p.groups.some(r => r.allow.some(cap => caps.includes(cap))) || !eligibilityMethod : p.assignments.some(a => a.subject.kind === "group"
-      && a.startsAt <= started && (a.expiresAt === null || a.expiresAt > started)
-      && p.roles.find(r => r.id === a.roleId)!.permissions.some(c => caps.includes(c as GroupCapability)));
+    const selected = groupRules(p, caps, at);
+    const needsGroups = needsGroupsFor(p, selected);
+    const keptGroups = fresh ? undefined : options.keptGroups, keptEligibility = fresh ? undefined : options.keptEligibility;
     try {
-      if (needsGroups && directory.groupPolicy === "ad-direct-guid") facts = await groupsMethod?.call(directory, Object.freeze({ ...who })) ?? { kind: "unknown" };
-      else if (!needsGroups && eligibilityMethod) {
-        const result = await eligibilityMethod.call(directory, Object.freeze({ ...who }));
+      if (needsGroups && directory.groupPolicy === "ad-direct-guid" && groupsMethod) {
+        const nested = selected.filter(rule => rule.includeNested).map(rule => rule.group.objectId);
+        const key = Object.freeze({ ...who });
+        facts = keptGroups ? await keptGroups(key, nested)
+          : nested.length ? await groupsMethod.call(directory, key, nested) : await groupsMethod.call(directory, key);
+      }
+      else if (!needsGroups && (keptEligibility || eligibilityMethod)) {
+        const result = keptEligibility ? await keptEligibility(Object.freeze({ ...who })) : await eligibilityMethod.call(directory, Object.freeze({ ...who }));
         facts = result.eligible === true ? { kind: "eligible", person: validated(person, result.person.key), observedAt: now() }
           : result.eligible === false && (result.reason === "gone" || result.reason === "disabled")
             ? { kind: "ineligible", person: who, reason: result.reason, observedAt: now() } : { kind: "unknown" };
       }
-    } catch { /* Unknown never supplies negative authority. */ }
+    } catch (error) {
+      if (error instanceof HubGroupReadOverload) throw error;   // M-4150: a busy directory behind the kept answer is still "busy"
+      /* Unknown never supplies negative authority. */
+    }
+    // Prism (#4802): a kept answer is read-only here (HubCore recorded every directory answer it read).
+    const fromKept = needsGroups ? !!keptGroups : !!keptEligibility;   // M-4150 B: kept group facts too
+    if (facts.kind === "ineligible" && !fromKept) { try { options.onIneligible?.(who); } catch { /* the decision stands either way */ } }
     const snapshot = snapshotRolePersonFacts(facts, who, now());
-    return snapshot && snapshot.observedAt >= started ? snapshot : { kind: "unknown" };
+    // M-4150 B (a deliberate change, called out for review): kept group facts carry the time they were read, up to 13 h
+    // ago (HubCore.keptGroups reads anything older first). A live read must still be observed after this check started.
+    const oldest = needsGroups && keptGroups ? started - HUB_ELIGIBILITY_STALE_MS : started;
+    return snapshot && snapshot.observedAt >= oldest ? snapshot : { kind: "unknown" };
   };
   const context = (input: GroupCheckContext) => ({ requestId: validated(identifier, input.requestId),
-    resource: validated(resources, input.resource ?? {}), current: input.current });
+    resource: validated(resources, input.resource ?? {}), current: input.current, fresh: input.fresh === true });
   const record = (actor: HubAuditRecord["actor"], action: string, result: HubAuditRecord["result"], p: HubOperationalPolicy, ctx: ReturnType<typeof context>, payload: unknown) => {
     const id = randomUUID(), at = now(), body = JSON.stringify({ ...ctx.resource, generation: binding.generation, policyRevision: p.revision, payload });
     const { revision: _resourceRevision, ...resourceIds } = ctx.resource;
@@ -218,8 +275,9 @@ export function createHubGroupPolicyStore(options: {
     const who = validated(person, subject), cap = parseGroupCapability(capability), ctx = context(incoming);
     assert(ctx.current); const before = operational(), image = JSON.stringify(before);
     if (before.state === "never-enabled") return evaluate(before, who, cap, { kind: "unknown" });
-    return this.withDirectoryRead(who, async () => {
-      const facts = await observe(before, who, [cap]); assert(ctx.current);
+    const at = now(), observed = (work: () => Promise<HubSelfUseDecision>) => readsLive(before, [cap], at, ctx.fresh) ? this.withDirectoryRead(who, work) : work();
+    return observed(async () => {
+      const facts = await observe(before, who, [cap], at, ctx.fresh); assert(ctx.current);
       return db.transaction(() => {
         assert(ctx.current); const p = operational();
         if (JSON.stringify(p) !== image) throw new HubGroupPolicyError("conflict");
@@ -230,13 +288,31 @@ export function createHubGroupPolicyStore(options: {
         assertHubSelfUseDecisionCurrent(decision, now()); return decision;
       }).immediate();
     });
+  }, describeKept(subject, peek) {
+    const who = validated(person, subject), p = operational();
+    const memberships = readAllowedListTeams(db, p).memberships(who);
+    let facts: RolePersonFacts = { kind: "unknown" };
+    if (p.state === "enabled") {
+      const selected = groupRules(p, GROUP_CAPABILITIES, now());
+      if (needsGroupsFor(p, selected)) {
+        if (directory.groupPolicy === "ad-direct-guid" && groupsMethod) facts = peek.groups(Object.freeze({ ...who }), selected.filter(rule => rule.includeNested).map(rule => rule.group.objectId));
+      } else {
+        const result = peek.eligibility(Object.freeze({ ...who }));
+        facts = result.eligible === true ? { kind: "eligible", person: who, observedAt: now() }
+          : result.reason === "disabled" ? { kind: "ineligible", person: who, reason: "disabled", observedAt: now() } : { kind: "unknown" };
+      }
+    }
+    const snapshot = snapshotRolePersonFacts(facts, who, now()) ?? { kind: "unknown" as const };
+    const decisions = Object.freeze(Object.fromEntries(GROUP_CAPABILITIES.map(cap => [cap, evaluate(p, who, cap, snapshot)]))) as Readonly<Record<GroupCapability, HubSelfUseDecision>>;
+    return Object.freeze({ policy: p, decisions, teams: Object.freeze([...memberships]), facts: snapshot.kind });
   }, async describe(subject, incoming) {
     const who = validated(person, subject), ctx = context(incoming);
     assert(ctx.current); const before = operational();
     const all = (p: HubOperationalPolicy, facts: RolePersonFacts) => Object.freeze(Object.fromEntries(GROUP_CAPABILITIES.map(cap => [cap, evaluate(p, who, cap, facts)]))) as Readonly<Record<GroupCapability, HubSelfUseDecision>>;
     if (before.state === "never-enabled") return Object.freeze({ policy: before, decisions: all(before, { kind: "unknown" }) });
-    return this.withDirectoryRead(who, async () => {
-      const facts = await observe(before, who, GROUP_CAPABILITIES); assert(ctx.current);
+    const at = now(), observed = <T>(work: () => Promise<T>) => readsLive(before, GROUP_CAPABILITIES, at) ? this.withDirectoryRead(who, work) : work();
+    return observed(async () => {
+      const facts = await observe(before, who, GROUP_CAPABILITIES, at); assert(ctx.current);
       const p = operational();
       return Object.freeze({ policy: p, decisions: all(p, JSON.stringify(p) === JSON.stringify(before) ? facts : { kind: "unknown" }) });
     });

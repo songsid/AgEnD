@@ -1,10 +1,15 @@
 /** Default-off app allowance and default-on room allowance; use existing person/Team/directory identities. */
+import { mapResolved, pasteUnits, resolveEntries } from "../people-resolve.js";
+import type { GrantPersonResolve } from "../directory/types.js";
+import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { personKeyString } from "../identity.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "../http/core.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 import { HubProtocolError, person, plain, uuid, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 import type { HubMcpAppPolicy } from "./auth.js";
+import { HubGroupReadOverload } from "../group-policy/errors.js";
 
 const subject = z.strictObject({kind:z.enum(["person","group","team"]),id:plain(128).min(1),name:plain(256).min(1)})
   .refine(v=>v.kind==="person"?person.safeParse(personFromString(v.id)).success:uuid.safeParse(v.id).success);
@@ -12,6 +17,24 @@ const inputSchema=z.strictObject({revision:z.number().int().min(1),enabled:z.boo
   .refine(v=>new Set(v.subjects.map(s=>s.kind+":"+s.id)).size===v.subjects.length);
 interface Row {revision:number;enabled:number;everyone:number;subjects:string}
 const image=(v:unknown)=>JSON.stringify(v);
+
+export type AiAppSource = {kind:"everyone"}|{kind:"person"}|{kind:"team";id:string;name:string}|{kind:"group";id:string;name:string};
+/**
+ * S-300: the AI-app rule for one person, with every source it matched. authorize() decides from this same function, so the
+ * administrator's per-person view cannot drift from the decision. `groups` null = no kept AD answer for the person: a
+ * group rule then can't be decided (unknown), unless another source already allows.
+ */
+export function aiAppSources(settings:{enabled:boolean;everyone:boolean},rules:readonly z.infer<typeof subject>[],key:string,
+  member:(teamId:string)=>boolean,groups:readonly string[]|null):{outcome:"allow"|"deny"|"unknown";sources:AiAppSource[]} {
+  if(!settings.enabled)return {outcome:"deny",sources:[]};
+  const sources:AiAppSource[]=[];
+  if(settings.everyone)sources.push({kind:"everyone"});
+  if(rules.some(s=>s.kind==="person"&&s.id===key))sources.push({kind:"person"});
+  for(const s of rules)if(s.kind==="team"&&member(s.id))sources.push({kind:"team",id:s.id,name:s.name});
+  const groupRules=rules.filter(s=>s.kind==="group");
+  if(groups)for(const s of groupRules)if(groups.includes(s.id))sources.push({kind:"group",id:s.id,name:s.name});
+  return {outcome:sources.length?"allow":groups===null&&groupRules.length?"unknown":"deny",sources};
+}
 
 export class HubMcpPolicy implements HubMcpAppPolicy {
   private readonly searches=new Map<string,{at:number;used:number}>();
@@ -23,7 +46,7 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
   read() {const row=this.row();return {revision:row.revision,enabled:row.enabled===1,everyone:row.everyone===1,subjects:JSON.parse(row.subjects) as z.infer<typeof subject>[]};}
   async settings(ctx:HubRequestContext) {await ctx.requireAdmin();if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");return this.read();}
   async search(ctx:HubRequestContext,input:unknown) {
-    const query=validated(z.strictObject({kind:z.enum(["person","group"]),q:plain(64).min(2).refine(q=>q===q.trim()&&!/[\u0000-\u001f\u007f]/.test(q))}),input);
+    const query=validated(z.strictObject({kind:z.enum(["person","group"]),q:plain(64).refine(q=>q===q.trim()&&validPeopleQuery(q))}),input);
     await ctx.requireAdmin();const who=await ctx.requirePerson(),directory=this.core.deps.directory,people=directory.searchGrantPeople,groups=directory.searchPolicyGroups;
     const at=this.core.now(),key=personKeyString(who);for(const [id,b]of this.searches)if(at<b.at||at-b.at>=60_000)this.searches.delete(id);
     const bucket=this.searches.get(key);if(bucket?bucket.used>=30:this.searches.size>=1024)throw new HubProtocolError("backpressure");
@@ -38,6 +61,18 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
     if(!groups||directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
     const result=await this.core.readDirectory(who,this.core.groupContext(ctx),()=>groups.call(directory,query.q));fence();if(!result.ok)throw new HubProtocolError("unavailable");
     return {groups:validated(z.array(z.strictObject({objectId:uuid,cn:plain(256),dn:plain(2048)})).max(20),result.groups),truncated:result.truncated===true};
+  }
+  // M-3975: a pasted list of people, under the same admin check, bucket and fence as search.
+  async resolve(ctx:HubRequestContext,input:unknown) {
+    const body=validated(z.strictObject({entries:resolveEntries}),input);
+    await ctx.requireAdmin();const who=await ctx.requirePerson(),directory=this.core.deps.directory,resolve=directory.resolveGrantPeople,people=directory.searchGrantPeople;
+    const at=this.core.now(),key=personKeyString(who);for(const [id,b]of this.searches)if(at<b.at||at-b.at>=60_000)this.searches.delete(id);
+    const units=pasteUnits(body.entries),bucket=this.searches.get(key);if(bucket?bucket.used+units>30:this.searches.size>=1024)throw new HubProtocolError("backpressure");
+    this.searches.set(key,{at:bucket?.at??at,used:(bucket?.used??0)+units});
+    const fence=()=>{this.core.check();if(ctx.isCurrent?.()!==true||this.core.deps.directory!==directory||directory.resolveGrantPeople!==resolve||directory.searchGrantPeople!==people)throw new HubProtocolError("revoked");};
+    fence();
+    const result:GrantPersonResolve=resolve?await this.core.readDirectory(who,this.core.groupContext(ctx),()=>resolve.call(directory,body.entries)):{ok:false,reason:"unsupported"};fence();
+    return mapResolved(result,directory.realm,body.entries,p=>({person:p.person,login:p.login,displayName:p.displayName}));
   }
   async save(ctx:HubRequestContext,input:unknown) {
     const value=validated(inputSchema,input), actor=await ctx.requireAdmin(), before=this.row(), directory=this.core.deps.directory;
@@ -77,20 +112,26 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
     if(before.enabled!==1 || !current())throw new HubProtocolError("denied");
     const teams=this.core.deps.roomTeams, directory=this.core.deps.directory;
     const observations=this.core.atomic(db=>rules.filter(s=>s.kind==="team").map(s=>({id:s.id,value:teams?.isMember(db,s.id,key)??null})));
+    // Prism (#4805): allowed by AD group facts → this answer ends when those facts reach the 13-hour bound.
+    let factsUntil=Number.POSITIVE_INFINITY;
     const assertCurrent=()=>{
-      this.core.check();if(!current() || image(this.row())!==image(before) || this.core.deps.roomTeams!==teams || this.core.deps.directory!==directory)throw new HubProtocolError("stale");
+      this.core.check();if(!current() || this.core.now()>=factsUntil || image(this.row())!==image(before) || this.core.deps.roomTeams!==teams || this.core.deps.directory!==directory)throw new HubProtocolError("stale");
       const now=this.core.atomic(db=>observations.map(t=>({id:t.id,value:teams?.isMember(db,t.id,key)??null})));
       if(image(now)!==image(observations))throw new HubProtocolError("stale");
     };
-    let allowed=before.everyone===1 || rules.some(s=>s.kind==="person"&&s.id===key) || observations.some(t=>t.value?.member===true);
+    const settings={enabled:true,everyone:before.everyone===1},member=(id:string)=>observations.some(t=>t.id===id&&t.value?.member===true);
+    let allowed=aiAppSources(settings,rules,key,member,null).sources.length>0;
     if(!allowed && rules.some(s=>s.kind==="group")) {
-      const read=directory.readPolicyGroups;
-      if(!read || directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
-      const facts=await this.core.readDirectory(who,{requestId:"mcp-policy",current},()=>read.call(directory,who));
+      if(!directory.readPolicyGroups || directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
+      // M-4150 B: the person's kept group facts (HubCore.keptGroups, at most 13 h old), not a directory read per request.
+      let facts;
+      try{facts=await this.core.keptGroups(who);}
+      catch(error){throw new HubProtocolError(error instanceof HubGroupReadOverload?"backpressure":"unavailable");}
       assertCurrent();
       if(facts.kind==="unknown")throw new HubProtocolError("unavailable");
       if(personKeyString(facts.person)!==key)throw new HubProtocolError("unavailable");
-      allowed=facts.kind==="complete" && rules.some(s=>s.kind==="group"&&facts.groups.includes(s.id));
+      allowed=facts.kind==="complete" && aiAppSources(settings,rules,key,member,facts.groups).outcome==="allow";
+      if(allowed && facts.kind==="complete")factsUntil=facts.observedAt+HUB_ELIGIBILITY_STALE_MS;
     }
     assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent};
   }

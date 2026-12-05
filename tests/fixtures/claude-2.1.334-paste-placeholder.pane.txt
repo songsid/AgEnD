@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.334
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/agend-audit/w/p334
+
+
+❯ hello from the audit
+
+● mock reply 2
+
+✻ Churned for 0s · done 9:09 PM
+
+❯ SLOW turn please
+
+● slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow
+  slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow slow
+
+✻ Worked for 25s · done 9:10 PM
+
+❯ queued while busy MARKQ
+
+● mock reply 6
+
+✻ Brewed for 0s · done 9:10 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [Pasted text #1 +4 lines]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ok
+  paste again to expand

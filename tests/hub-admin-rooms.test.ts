@@ -47,10 +47,11 @@ async function menu(pg: AppPage, roomId: string, item: string) {
 }
 
 describe("Hub Administration → Rooms (section 11)", () => {
-  it("who may start rooms: named tags, saved on change; empty says administrators only; every room, no content", async () => {
+  it("who may start rooms: named tags, saved on change; empty lists no additional creators; roles remain independent; every room, no content", async () => {
     const { pg, calls } = await fixture();
     expect(tags(pg)).toEqual(["王經理"]);
-    expect(pg.root.textContent).toContain("每個人都可以開一對一對話。");
+    expect(pg.root.textContent).toContain("Hub 管理員與目前角色授予「開房間」權限的人，也可以開房間。");
+    expect(pg.root.textContent).toContain("所有可以和 Agent 聊天的人，都能開始一對一聊天。");
     expect(pg.root.textContent).toContain("這裡看不到任何房間的內容。");
     expect(rows(pg)).toEqual([["每週主管會議", "3", "12", "王經理", "time", "使用中"], ["專案例會", "2", "4", "陳主任", "time", "使用中"], ["去年專案", "2", "1", "王經理", "time", "已封存"]]);
     const el = pg.root.querySelector("#hubRoomCreators"); el.value = "研發"; fire(el, "input"); await wait(260); await settle(10);
@@ -58,7 +59,7 @@ describe("Hub Administration → Rooms (section 11)", () => {
     expect(tags(pg)).toEqual(["王經理", "研發 · 2 人"]);
     fire(pg.root.querySelectorAll(".hub-room-tags button")[0], "click"); await settle(30);
     fire(pg.root.querySelectorAll(".hub-room-tags button")[0], "click"); await settle(30);
-    expect(pg.root.textContent).toContain("目前只有 Hub 管理員可以開房間。");
+    expect(pg.root.textContent).toContain("名單上還沒有人。");
     expect(writes(calls)).toEqual([
       ["PUT", "/hub/v1/admin/rooms/creators", { people: ["person-wang"], teams: ["team-1"] }],
       ["PUT", "/hub/v1/admin/rooms/creators", { people: [], teams: ["team-1"] }],
@@ -70,15 +71,15 @@ describe("Hub Administration → Rooms (section 11)", () => {
     const { pg, calls } = await fixture();
     const prior = (globalThis as any).confirm; (globalThis as any).confirm = undefined;
     try {
-      await menu(pg, "room-rd", "加入自己成為房間管理");
-      expect(pg.root.querySelector("[role=status]").textContent).toBe("你現在是「專案例會」的房間管理，房間裡會出現一則說明。");
+      await menu(pg, "room-rd", "加入自己成為房間管理員");
+      expect(pg.root.querySelector("[role=status]").textContent).toBe("你現在是「專案例會」的房間管理員，房間裡會出現一則說明。");
       expect(rows(pg)[1][3]).toBe("王經理、陳主任");
       await menu(pg, "room-rd", "封存");
       expect((pg.document as any).body.textContent).toContain("要封存「專案例會」嗎？房間會變成唯讀，成員仍然看得到內容。");
       fire((pg.document as any).querySelector("[data-confirm=yes]"), "click"); await settle(40);
       expect(rows(pg)[1][5]).toBe("已封存");
       fire(pg.root.querySelector('[data-room="room-archived"] button'), "click"); await settle(10);
-      expect([...(pg.document as any).querySelectorAll("[role=menuitem]")].map((x: any) => x.textContent.trim())).toEqual(["加入自己成為房間管理"]);
+      expect([...(pg.document as any).querySelectorAll("[role=menuitem]")].map((x: any) => x.textContent.trim())).toEqual(["加入自己成為房間管理員"]);
       expect(writes(calls)).toEqual([["POST", "/hub/v1/admin/rooms/room-rd/join", {}], ["PATCH", "/hub/v1/admin/rooms/room-rd", { archived: true }]]);
     } finally { (globalThis as any).confirm = prior; }
   });
@@ -115,4 +116,45 @@ describe("Hub Administration → Rooms (section 11)", () => {
     down = false; fire([...second.pg.root.querySelectorAll("button")].find((b: any) => b.textContent === "Try again"), "click"); await settle(30);
     expect(rows(second.pg)).toHaveLength(3);
   });
+});
+
+it.each(["en", "zh-TW"] as const)("explains independent role/list grants with unambiguous %s wording", async lang => {
+ const { pg } = await fixture(lang, path => path === "/hub/v1/admin/rooms/creators" ? { status: 200, body: { ok: true, people: [], teams: [] } } : null);
+ const text = pg.root.querySelector(".hub-admin-creators")!.textContent;
+ expect(text).toContain(lang === "en" ? "Who can create rooms" : "誰可以開房間");
+ expect(text).toContain(lang === "en" ? "Hub administrators" : "Hub 管理員");
+ expect(text).toContain(lang === "en" ? "Nobody is on this list yet." : "名單上還沒有人。");
+ expect(text).toContain(lang === "en" ? "does not remove their role grant" : "不會移除他的角色授權");
+ expect(text).toContain(lang === "en" ? "does not remove them from this list" : "不會將他從這份名單移除");
+});
+
+it.each(["en", "zh-TW"] as const)("edits the everyone switch independently of named creator grants (%s)", async lang => {
+  let enabled = false;
+  const { pg, calls } = await fixture(lang, (path, init) => {
+    if (path !== "/hub/v1/admin/rooms/creators") return null;
+    if (init.method === "PUT") enabled = JSON.parse(init.body).everyone;
+    return { status: 200, body: { people: [], teams: [], everyone: enabled } };
+  });
+  const input = pg.root.querySelector(".hub-admin-creators input[type=checkbox]")!;
+  expect(input.parentElement!.textContent).toContain(lang === "en" ? "Everyone who can chat with agents" : "所有可以和 Agent 聊天的人");
+  // S-305 (Lumen, S-304 point 6): one line gives the chat rule its address.
+  expect(pg.root.querySelector("[data-rooms-chat-note]")!.textContent).toBe(lang === "en" ? "Who can chat with agents is set under Permissions." : "誰可以和 Agent 聊天，在「權限」決定。");
+  expect(input.checked).toBe(false);
+  input.checked = true; fire(input, "change"); await settle(20);
+  expect(writes(calls)).toEqual([["PUT", "/hub/v1/admin/rooms/creators", { everyone: true }]]);
+  expect(input.checked).toBe(true);
+});
+
+// S-296 (S-292 #28): "No rooms yet." used to end there. It now says where a room is created and links to the chat page,
+// whose sidebar has the New room button the line names.
+it.each([["en", "No rooms yet. Create one from the chat page with “New room”"], ["zh-TW", "還沒有房間。到聊天頁按「新房間」開房間"]] as const)("S-296 (%s): no rooms yet points to the chat page's New room", async (lang, line) => {
+  const { pg } = await fixture(lang, (path) => path === "/hub/v1/admin/rooms" ? { status: 200, body: { ok: true, rooms: [] } } : null);
+  const none = pg.root.querySelector("[data-rooms-none]") as any;
+  expect(none?.textContent.replace(/\s+/g, " ").trim()).toBe(line);
+  const link = none.querySelector("a");
+  expect(link.getAttribute("href")).toBe("/ui/hub");
+  const nav = await import("/assets/app-nav.js"); nav.startRouter((globalThis as any).window ?? globalThis);
+  fire(link, "click"); await settle(10);
+  const w = (globalThis as any).window ?? globalThis;
+  expect(w.location.pathname).toBe("/ui/hub");
 });

@@ -64,6 +64,17 @@ const MEASURE = `(() => {
     const o = getComputedStyle(el).overflowX;
     if ((o !== "auto" && o !== "scroll") || el.scrollWidth <= el.clientWidth + 1 || !vis(el)) continue;
     if (el.matches("pre, code, table, .codeblock, .table-wrap") || el.closest("pre, .codeblock, .table-wrap")) continue;
+    // S-297: Administration's tab row scrolls sideways on a phone on purpose (six tabs do not fit 390 px). Allowed only for
+    // that row, and only while the row itself fits the window and, scrolled to its end, shows its last tab whole.
+    if (el.matches(".hub-admin-tabs")) {
+      const row = el.getBoundingClientRect(), keep = el.scrollLeft, tabs = [...el.children].filter(vis), last = tabs[tabs.length - 1];
+      el.scrollTo({ left: el.scrollWidth, behavior: "instant" });
+      const end = last ? last.getBoundingClientRect() : null;
+      el.scrollTo({ left: keep, behavior: "instant" });
+      if (row.left >= -1 && row.right <= W + 1 && end && end.left >= row.left - 1 && end.right <= row.right + 1) continue;
+      over.push(path(el) + " scrolls sideways and its last tab cannot be scrolled into view (" + el.scrollWidth + " > " + el.clientWidth + ")");
+      continue;
+    }
     over.push(path(el) + " scrolls sideways (" + el.scrollWidth + " > " + el.clientWidth + ")");
   }
   const kinds = {};
@@ -146,9 +157,13 @@ const PAGES = [
   { name: "welcome", who: bo, path: "/ui/hub", ready: ".hub-launch-title" },
   { name: "chat", who: "asker", path: "/ui/hub?room=", ready: ".hub-chat-main" },
   { name: "owner", who: owner, path: "/ui/hub/exposures", ready: ".hub-owner .hub-my-fleets:not([aria-busy])" },
-  // M-3162: Administration opens on Overview where the Hub serves it; the long page is the Manage tab (?view=manage).
+  // M-3162: Administration opens on Overview where the Hub serves it. S-297: the long Manage page became People and Fleets
+  // (?view=manage still lands there); its rooms, room assistant and personal-agent cards moved to Features and its This Hub
+  // and sign-in length cards to This Hub, so those two tabs are gated too. ?view=groups lands on Permissions.
   { name: "admin-overview", who: admin, path: "/ui/hub/admin", ready: ".hub-ov .hub-ov-section, .hub-ov-empty" },
-  { name: "admin", who: admin, path: "/ui/hub/admin?view=manage", ready: ".hub-admin .hub-this-facts, .hub-admin:not(:has(.hub-this-hub)) .hub-steps" },
+  { name: "admin", who: admin, path: "/ui/hub/admin?view=people", ready: ".hub-admin [data-who-signs-in], .hub-admin .hub-steps" },
+  { name: "admin-features", who: admin, path: "/ui/hub/admin?view=features", ready: ".hub-admin-rooms:not([aria-busy])" },
+  { name: "admin-this-hub", who: admin, path: "/ui/hub/admin?view=this-hub", ready: ".hub-this-facts" },
   { name: "admin-groups", who: admin, path: "/ui/hub/admin?view=groups", ready: ".hub-group-row" },
 ] as const;
 

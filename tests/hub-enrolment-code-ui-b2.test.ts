@@ -199,14 +199,64 @@ describe("B2 code management: explicit configured-admin actions", () => {
   });
   it("zh-TW uses the specified join-code vocabulary", async () => {
     const p = await mount(fake({ enrolmentCodes: async () => ({ ok: true, codes: [liveCode()] }) }), {}, "zh-TW");
-    expect(text(p)).toContain("建立加入碼"); expect(text(p)).toContain("已加入 2 / 30"); expect(text(p)).toContain("立即停用這組碼");
+    expect(text(p)).toContain("建立加入碼"); expect(text(p)).toContain("已連接 2 / 30"); expect(text(p)).toContain("立即停用這組碼");
     expect(text(p)).not.toMatch(/配對|連線|公開|組織帳號/);
   });
   it("a code notice states its actual approval source, without calling it group permission", async () => {
     const p = page({ storage: { agend_lang: "en" } }); mounted.push(p); i18n.setLang("en", { store: false });
     clients.setHubClient({});
     await p.mount(h(notices.PairingNotices, { memberNotices: [{ id: ID, fleetId: GROUP, generation: 1, label: "Fleet", source: "code", codeId: ID, at: 1000, revoked: true }] }));
-    await settle(5); expect(text(p)).toContain("Approved with a join code by your Hub administrator"); expect(text(p)).not.toContain("Approved by your Hub's group policy.");
+    await settle(5); expect(text(p)).toContain("Approved with a join code."); expect(text(p)).not.toContain("Approved by your Hub's group policy.");
     clients.setHubClient(null);
+  });
+});
+
+describe("S-307: ended codes in step 2", () => {
+  const T0 = Date.UTC(2026, 11, 4, 9, 30);
+  const ended = (n: number, o: any) => ({ id: `3333333${n}-1111-4111-8111-111111111111`, code: null, uses: n, maxUses: 30, inFlight: 0, perPersonFleets: 1,
+    scope: { kind: "directory" }, recent: [], createdAt: T0 - 86_400_000 * n, expiresAt: T0 + 86_400_000 * 5, ...o });
+  const codes = () => [ended(1, { state: "revoked", endedAt: T0 - 3_600_000 }), liveCode(), ended(2, { state: "exhausted", endedAt: T0 - 7_200_000 })];
+  it.each([
+    ["en", "Ended codes (2)", "Created", "Ended", "Valid until"],
+    ["zh-TW", "已結束的加入碼（2）", "建立於", "結束於", "有效到"],
+  ])("%s: live code on top; ended rows under a collapsed heading with a count, each with Created and Ended, no code and no future Valid until", async (lang, heading, created, endedWord, until) => {
+    const { dateTimeText } = await import("/assets/clock-text.js");
+    const p = await mount(fake({ enrolmentCodes: vi.fn(async () => ({ ok: true, codes: codes() })) }), {}, lang);
+    const root = p.root.querySelector("[data-enrolment-codes]");
+    // Live first, outside the group.
+    const first = root.querySelector("section[data-enrolment-code]");
+    expect(first.getAttribute("data-code-state")).toBe("live"); expect(first.closest("details")).toBeNull();
+    const group = root.querySelector("details.hub-codes-ended");
+    expect(group.hasAttribute("open") || group.open === true).toBe(false);   // collapsed
+    expect(group.querySelector("summary").textContent).toBe(heading);
+    const rows = [...group.querySelectorAll("section[data-enrolment-code]")];
+    expect(rows.map((r: any) => r.getAttribute("data-code-state"))).toEqual(["revoked", "exhausted"]);
+    expect(rows.map((r: any) => r.querySelector("[data-code-times]").textContent)).toEqual([
+      `${created} ${dateTimeText(T0 - 86_400_000)} · ${endedWord} ${dateTimeText(T0 - 3_600_000)}`,
+      `${created} ${dateTimeText(T0 - 172_800_000)} · ${endedWord} ${dateTimeText(T0 - 7_200_000)}`]);
+    for (const r of rows) { expect(r.textContent).not.toContain(until); expect(r.querySelector("code")).toBeNull(); expect(r.querySelectorAll("button")).toHaveLength(0); }
+    // The live code keeps its code, Valid until and actions.
+    expect(first.querySelector("code").textContent).toBe("1234-ABCD"); expect(first.textContent).toContain(until);
+  });
+  it("only live codes: no ended heading", async () => {
+    const p = await mount(fake({ enrolmentCodes: vi.fn(async () => ({ ok: true, codes: [liveCode()] })) }));
+    expect(p.root.querySelector("details.hub-codes-ended")).toBeNull();
+  });
+  it("an older Hub without endedAt: an expired code ended at its expiry, others show Created only", async () => {
+    const { dateTimeText } = await import("/assets/clock-text.js");
+    const old = [ended(1, { state: "expired", createdAt: T0 - 7_200_000, expiresAt: T0 - 3_600_000 }), ended(2, { state: "revoked", createdAt: T0 - 7_200_000 })];
+    const q = await mount(fake({ enrolmentCodes: vi.fn(async () => ({ ok: true, codes: old })) }));
+    expect([...q.root.querySelectorAll("[data-code-times]")].map((x: any) => x.textContent)).toEqual([
+      `Created ${dateTimeText(T0 - 7_200_000)} · Ended ${dateTimeText(T0 - 3_600_000)}`, `Created ${dateTimeText(T0 - 7_200_000)}`]);
+  });
+  it("CSS: about 8px between code rows; the ended group is its own block", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/ui/shared/hub-owner.css", import.meta.url), "utf8");
+    expect(css).toContain(".hub-code-rows > section + section { margin-top: var(--s-2); }");
+    // The rows' paragraphs have no margin, so the list itself clears Create join code above it (capture review).
+    expect(css).toContain(".hub-code-rows { margin-top: var(--s-3); }");
+    // Prism: on touch layouts the Ended codes heading has the shared tap height.
+    expect(css).toMatch(/@media \(max-width: 899px\), \(pointer: coarse\) \{[^}]*\}[^@]*\.hub-codes-ended > summary \{ min-height: var\(--tap\); \}/);
+    expect(css).toMatch(/\.hub-codes-ended \{ margin-top: var\(--s-3\); \}/);
   });
 });

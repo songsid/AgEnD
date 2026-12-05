@@ -135,11 +135,49 @@ describe("#12 / #16: the Hub administrator's approve and revoke", () => {
       await until(() => pg.root.querySelector('[data-fleet="a1"] [role=menuitem]'));
       fire(pg.root.querySelector('[data-fleet="a1"] [role=menuitem]') as any, "click");
       await until(() => c.revokeFleet.mock.calls.length);
-      expect(said.mock.calls.map(x => x[0]).at(-1)).toBe("Revoke Dave's fleet? It disconnects and everything it shares is withdrawn.");
+      expect(said.mock.calls.map(x => x[0]).at(-1)).toBe("Revoke Dave's Fleet? It disconnects and everything it shares is withdrawn.");
     } finally { i18n.register("hub", saved); }
   });
-  it.each([["a1", "Revoke Dave's fleet “build-box”? It disconnects and everything it shares is withdrawn."],
-    ["a2", "Revoke Erin's fleet? It disconnects and everything it shares is withdrawn."]])("revoking %s names the Fleet as its row does", async (fleet, words) => {
+  it.each([["en", "Online now", "No connection recorded", "Joined"], ["zh-TW", "目前在線", "沒有連接紀錄", "加入時間"]])("distinguishes same-name active Fleets through revoke confirmation (%s)", async (lang, online, unseen, joined) => {
+    const first = { id: "11111111-1111-4111-8111-111111111111", status: "active", label: "Office", owner: { name: "Dave" }, createdAt: Date.UTC(2026, 10, 1), connected: false, lastConnectedAt: null };
+    const second = { ...first, id: "22222222-2222-4222-8222-222222222222", createdAt: Date.UTC(2026, 10, 2), connected: true };
+    const { pg, c } = await admin({ adminOverview: async () => ({ ok: true, pairings: [], fleets: [first, second] }) }, lang);
+    const old = pg.root.querySelector(`[data-fleet="${first.id}"]`)!;
+    const live = pg.root.querySelector(`[data-fleet="${second.id}"]`)!;
+    expect(old.textContent).toContain("ID 11111111");
+    expect(old.textContent).not.toContain(first.id);
+    expect(old.textContent).toContain(unseen);
+    expect(old.textContent).toContain(joined);
+    expect(live.textContent).toContain(online);
+    const said = asked();
+    fire(old.querySelector('[aria-haspopup=menu]') as any, "click");
+    await until(() => old.querySelector('[role=menuitem]'));
+    fire(old.querySelector('[role=menuitem]') as any, "click");
+    await until(() => c.revokeFleet.mock.calls.length);
+    expect(said.mock.calls[0]?.[0]).toContain(first.id);
+    expect(said.mock.calls[0]?.[0]).toContain(unseen);
+    expect(c.revokeFleet).toHaveBeenCalledExactlyOnceWith(first.id);
+  });
+  it.each(["en", "zh-TW"])("distinguishes two unlabeled Fleets with the same displayed owner (%s)", async lang => {
+    const first = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", label: null, status: "active", owner: { name: "Dave" } };
+    const second = { ...first, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+    const { pg, c } = await admin({ adminOverview: async () => ({ ok: true, pairings: [], fleets: [first, second] }) }, lang);
+    const said = asked().mockReturnValueOnce(false);
+    for (const fleet of [first, second]) {
+      const row = pg.root.querySelector(`[data-fleet="${fleet.id}"]`)!;
+      expect(row.textContent).toContain("ID " + fleet.id.slice(0, 8));
+      fire(row.querySelector('[aria-haspopup=menu]') as any, "click");
+      await until(() => row.querySelector('[role=menuitem]'));
+      fire(row.querySelector('[role=menuitem]') as any, "click");
+      await until(() => said.mock.calls.some(([words]) => words.includes(fleet.id)));
+      expect(said.mock.calls.at(-1)?.[0]).toContain(fleet.id);
+      if (fleet === first) expect(c.revokeFleet).not.toHaveBeenCalled();
+    }
+    await until(() => c.revokeFleet.mock.calls.length);
+    expect(c.revokeFleet).toHaveBeenCalledExactlyOnceWith(second.id);
+  });
+  it.each([["a1", "Revoke Dave's Fleet “build-box”? It disconnects and everything it shares is withdrawn."],
+    ["a2", "Revoke Erin's Fleet? It disconnects and everything it shares is withdrawn."]])("revoking %s names the Fleet as its row does", async (fleet, words) => {
     const { pg, c } = await admin(); const said = asked();
     fire(pg.root.querySelector(`[data-fleet="${fleet}"] button[aria-haspopup=menu]`) as any, "click");
     await until(() => pg.root.querySelector(`[data-fleet="${fleet}"] [role=menuitem]`));
@@ -156,7 +194,7 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
     expect([T("zh-TW", "hub.freeze"), T("zh-TW", "hubOwner.pauseTitle"), T("zh-TW", "hubOwner.pauseGo")]).toEqual(["停止分享", "停止分享", "停止分享…"]);
     for (const lang of ["en", "zh-TW"]) for (const key of ["hub.freezeAsk", "hubOwner.pauseLead"]) {
       const s = T(lang, key, "Atlas");
-      expect(s).toMatch(lang === "en" ? /shared again from its fleet/ : /回到它的 Fleet 重新分享/);
+      expect(s).toMatch(lang === "en" ? /shared again from its Fleet/ : /回到它的 Fleet 重新分享/);
       expect(s).toMatch(lang === "en" ? /everyone has to be allowed to ask again/ : /每個人都要重新允許/);
     }
     for (const lang of ["en", "zh-TW"]) for (const key of ["hub.freeze", "hub.freezeAsk", "hub.frozen", "hub.state_frozen", "hubOwner.pauseGo", "hubOwner.pauseTitle", "hubOwner.pauseLead", "hubOwner.statePaused"])
@@ -164,9 +202,9 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
   });
   it("#1: Classic sharing explains private routing and the one-memory cost", () => {
     expect(T("en", "hub.classicRoomLead")).toContain("one agent with one memory");
-    expect(T("en", "hub.classicRoomLead")).toContain("room's chat is not copied to the Hub");
+    expect(T("en", "hub.classicRoomLead")).toContain("room's chat stays in its Discord or Telegram room");
     expect(T("zh-TW", "hub.classicRoomLead")).toContain("同一個 Agent、同一份記憶");
-    expect(T("zh-TW", "hub.classicRoomLead")).toContain("房間的聊天也不會複製到 Hub");
+    expect(T("zh-TW", "hub.classicRoomLead")).toContain("房間的聊天留在它的 Discord 或 Telegram 房間");
   });
   it("#11: the administrator is told why and what to do, not to ask the administrator", () => {
     for (const lang of ["en", "zh-TW"]) {
@@ -174,6 +212,10 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
       expect(s).not.toMatch(/Ask your Hub administrator|請找 Hub 管理員/);
       expect(s).toContain("LDAPS");
       expect(s).toMatch(lang === "en" ? /Edit AD connection.*individual invitations/ : /編輯 AD 連線.*個別邀請/);
+      // S-296: where This Hub has no directory editor, the same sentence without the place it would name.
+      const bare = T(lang, "hubJoinSteps.unsupportedNoEditor");
+      expect(bare).not.toMatch(/Edit AD connection|編輯 AD 連線|Ask your Hub administrator|請找 Hub 管理員/);
+      expect(bare).toContain("LDAPS"); expect(bare).toMatch(lang === "en" ? /individual invitations/ : /個別邀請/);
     }
   });
   it("#13: a setup the server refuses to a session that is not the host's says how to get to the host's own page", async () => {
@@ -224,7 +266,7 @@ describe("round 2 #2 (interim, the leader's option A): the connected card says w
   it("one neutral line for every connection; the hint no longer sends anyone to pick agents", async () => {
     const pg = page(); await import("/ui/js/settings-hub-connection.js"); pg.restore();
     expect(T("en", "hubConnection.rights")).toBe("Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.");
-    expect(T("zh-TW", "hubConnection.rights")).toBe("連接後能不能分享 Agent、和 Agent 對話，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。");
+    expect(T("zh-TW", "hubConnection.rights")).toBe("連接後能不能分享 Agent、和 Agent 聊天，由 Hub 管理員設定；Hub 首頁會顯示你目前的權限。");
     expect(T("en", "hubConnection.connectedHint")).not.toMatch(/Choose the Agents to share/);
     expect(T("zh-TW", "hubConnection.connectedHint")).not.toMatch(/請在下方選擇要分享/);
   });

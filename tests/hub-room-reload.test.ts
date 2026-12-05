@@ -37,9 +37,9 @@ it("rechecks the grant on an immediate reload, without a cached allow", async ()
 it("rechecks owner eligibility and the exact session before disclosing a reload", async () => {
   const { a, path } = await chat();
   expect((await rig!.call(a, "GET", path)).status).toBe(200);
-  rig!.setEligible("owner", false);
+  rig!.setEligible("owner", false); await rig!.refreshPerson("owner");
   const denied = await rig!.call(a, "GET", path);expect(denied.status).toBe(403);expect(denied.text).not.toContain("History survives");
-  rig!.setEligible("owner", true);await rig!.call(a, "DELETE", "/hub/v1/session");
+  rig!.setEligible("owner", true); await rig!.refreshPerson("owner");await rig!.call(a, "DELETE", "/hub/v1/session");
   expect((await rig!.call(a, "GET", path)).status).toBe(401);
 });
 it("reading then sending another question returns the new history, not a stale snapshot", async () => {
@@ -77,6 +77,7 @@ it("different rooms and cursors share the same session work allowance", async ()
 });
 it("held reads keep both physical slots and a refusal adds no directory work", async () => {
   const {a,path,asker}=await chat(),directory=rig!.directory,original=directory.checkEligibility.bind(directory);
+  rig!.forgetEligibility("asker"); // M-4143: no kept answer, so the check reads the directory
   let release!:()=>void,entered!:()=>void,count=0;const gate=new Promise<void>(r=>release=r),both=new Promise<void>(r=>entered=r);
   directory.checkEligibility=async person=>{if(person.objectId===asker.objectId&&count<2){count++;if(count===2)entered();await gate;}return original(person);};
   const pending=[rig!.call(a,"GET",path),rig!.call(a,"GET",path)];
@@ -88,6 +89,7 @@ it("held reads keep both physical slots and a refusal adds no directory work", a
 it("a grant expiring during an awaited owner check cannot disclose history", async () => {
   let now=1000;const {a,path,grant,owner}=await chat({now:()=>now});
   rig!.db.prepare("UPDATE hub_grants SET expires_at=? WHERE id=?").run(now+100,grant.id);
+  rig!.forgetEligibility("owner"); // M-4143: no kept answer, so the check reads the directory
   const directory=rig!.directory,original=directory.checkEligibility.bind(directory);
   let release!:()=>void,entered!:()=>void;const gate=new Promise<void>(r=>release=r),started=new Promise<void>(r=>entered=r);
   directory.checkEligibility=async person=>{if(person.objectId===owner.objectId){entered();await gate;}return original(person);};

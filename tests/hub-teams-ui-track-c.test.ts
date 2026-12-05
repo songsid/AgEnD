@@ -23,7 +23,7 @@ async function mount(mode = "admin", language = "en", overrides: any = {}) {
   expect(p.root.querySelector("input")).toBeNull(); fire(link!, "load"); await settle(10);
   return { p, c, end: () => { for (const fn of ended) fn(); } };
 }
-const open = async (p: AppPage, language = "en") => { fire(button(p, language === "en" ? "Manage teams" : "管理團隊"), "click"); await settle(20); };
+const open = async (p: AppPage, language = "en") => { fire(button(p, language === "en" ? "Manage" : "管理"), "click"); await settle(20); };
 it.each(["en", "zh-TW"])("draws the same roster, retained lead warning and recorded metadata (%s)", async language => {
   const { p, c } = await mount("admin", language); await open(p, language);
   expect(p.root.querySelectorAll("tbody tr")).toHaveLength(2);
@@ -96,7 +96,7 @@ it("does not show suggestions from an old query after the user changes it", asyn
   change(input, "New"); await settle(5); resolve({ ok: true, candidates: [{ kind: "person", id: "corp/stale", name: "Stale" }] }); await settle(15);
   expect(p.root.textContent).not.toContain("Stale"); expect(c.updateTeam).not.toHaveBeenCalled();
 });
-it("sets the browser title for Administration Teams through the Hub panel", async () => {
+it("sets the browser title for Administration Teams through the Hub panel: Administration, as every admin tab (S-297)", async () => {
   const panel = await import("/ui/js/panel-hub.js"), clients = await import("/ui/js/hub-client.js");
   const p = page({ url: "https://hub.example.test/ui/hub/admin?view=teams" }); pages.push(p); words.setLang("en", { store: false });
   p.document.title = "Previous page"; panel.resetHubSession();
@@ -104,7 +104,7 @@ it("sets the browser title for Administration Teams through the Hub panel", asyn
     teams: async () => ({ ok: true, teams: [] }), onSignedOut: () => () => {} });
   try {
     await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } })); await settle(20);
-    expect(p.document.title).toBe("Teams · AgEnD");
+    expect(p.document.title).toBe("Administration · AgEnD");
   } finally { await p.unmount(); panel.resetHubSession(); clients.setHubClient(null); }
 });
 it.each(["en", "zh-TW"])("names the ask permission being lost when deleting a Team (%s)", async language => {
@@ -144,6 +144,31 @@ it.each(["en","zh-TW"])("shows creation policy to admins and saves selected iden
   const policy=p.root.querySelector(".hub-team-policy"); expect(policy.textContent).toContain(lang === "en" ? "Who can create teams" : "誰可以建立團隊");
   fire([...policy.querySelectorAll("button")].find((b:any) => b.textContent === (lang === "en" ? "Save" : "儲存")),"click"); await settle(20);
   expect(saveTeamSettings).toHaveBeenCalledWith({revision:7,creators:[{kind:"person",id:member}]});
+});
+// S-305 (Lumen, S-304 point 10): the creators card is on the list only; Department is not drawn when the directory has none.
+it("S-305: Who can create teams stays on the list; an open team shows its editor alone", async () => {
+  const {p} = await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:7,canCreate:true,canConfigure:true,creators:[],departments:true}}))});
+  expect(p.root.querySelector(".hub-team-policy")).toBeTruthy();
+  await open(p); expect(p.root.querySelector(".hub-team-policy")).toBeNull(); expect(p.root.textContent).toContain("Engineering");
+});
+it.each([[false,null],[true,"Department"],[undefined,"Department"]])("S-305: departments %s: a new team's Department line is drawn only when listed", async (departments,line) => {
+  const {p}=await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],...(departments===undefined?{}:{departments})}}))});
+  fire(button(p,"New team"),"click"); await settle(15);
+  const head=[...p.root.querySelectorAll(".hub-team-head p.note")].find((n:any)=>n.textContent.startsWith("Department"));
+  if(line===null) expect(head).toBeUndefined(); else expect(head.textContent).toBe("Department: Choose a department");
+});
+it.each([["en","Leads (up to 5): ","Up to 200 members, including the lead. Leads are members."],["zh-TW","負責人（最多 5 位）：","最多 200 位成員，包含負責人。負責人也是成員。"]])("S-305: the editor's colon and sentence join follow the language (%s)", async (lang,lead,limit) => {
+  const {p}=await mount("admin",lang,{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],departments:true}}))});
+  fire(button(p,lang==="en"?"New team":"新增團隊"),"click"); await settle(15);
+  expect([...p.root.querySelectorAll(".hub-team-head p")].some((n:any)=>n.textContent.startsWith(lead))).toBe(true);
+  expect([...p.root.querySelectorAll("p.note")].some((n:any)=>n.textContent.startsWith(limit))).toBe(true);
+});
+it("S-305: a team that already has a department keeps its line even where none can be listed", async () => {
+  const {p}=await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],departments:false}}))});
+  await open(p); const line=[...p.root.querySelectorAll(".hub-team-head")].find((n:any)=>n.textContent.includes("Department: Engineering"));
+  expect(line).toBeTruthy();
+  // Prism #4826: the label and Clear stay; Change (a group search this directory cannot do) is not offered.
+  expect([...line.querySelectorAll("button")].map((b:any)=>b.textContent)).toEqual(["No department"]);
 });
 it("a permitted manager can create with no department, and ordinary members cannot edit", async () => {
   const {p,c}=await mount("lead","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:false,creators:[]}}))});

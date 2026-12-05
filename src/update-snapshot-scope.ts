@@ -12,6 +12,8 @@
  *   logs are meaningless after a restore and don't count.
  */
 
+import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
+
 /** Why a path is left out of the snapshot. */
 export type ExcludeKind =
   | "journal"      // the transaction's own state
@@ -48,6 +50,7 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: ".update.lock, .service.lock (+ reclaim markers)", kind: "runtime", match: rel => /^\.(update|service)\.lock(\.reclaim)?$/.test(rel) },
   { rule: "tunnel.lease, web.token, view.token", kind: "runtime", match: exactly("tunnel.lease", "web.token", "view.token") },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
+  { rule: ".hub-owner.sqlite (+ -journal)", kind: "lease", match: exactly(...HUB_OWNER_LEASE_FILES) },
 ];
 
 export type Classified = { included: true } | { included: false; kind: ExcludeKind; rule: string };
@@ -95,6 +98,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("fleet-fatal.log", "pre-commit", "fleet fatal handler"),
   home("daemon.log", "pre-commit", "daemon logger"),
   home("update.log", "pre-commit", "agend update"),
+  home("service-install.log", "pre-commit", "web Install as a service (the fleet, whenever an admin presses it; S-246)"),
   home("update-in-progress.json", "pre-commit", "agend update (marker)"),
   home("events.db", "pre-commit", "event log (opened at start)"),
   home("scheduler.db", "pre-commit", "scheduler (opened at start; CLI under the state lease)"),
@@ -115,6 +119,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("kiro-engine-ledger.json", "pre-commit", "kiro engine at start"),
   home("kiro-identity", "pre-commit", "kiro engine identity"),
   home(".update-journal", "pre-commit", "the update transaction"),
+  ...HUB_OWNER_LEASE_FILES.map(name => home(name, "pre-commit", "Hub ownership lease")),
   home("host-monitoring.sqlite", "pre-commit", "host monitoring (a SQLite database opened at fleet start; §5.3 treats it as one)"),
   home("rollback.json", "pre-commit", "tmux migration rollback (tmux-rollback)"),
   home("kiro-classic-archives", "pre-commit", "kiro classic migration (kiro-classic-archive, kiro-migration-verify)"),
@@ -148,6 +153,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("hub-assistant", "post-commit", "Hub room assistant"),
   home("hub-classic-private.json", "post-commit", "Hub ClassicBot sharing"),
   home("hub-contact-windows.json", "post-commit", "Hub contact windows"),
+  home("hub-policy-reminded.json", "post-commit", "Hub sharing-policy reminders already sent (M-4097 P3)"),
   home("pending-owner-notices.json", "post-commit", "owner notices"),
   home("skipped-skills.json", "post-commit", "skill sync"),
   home("web-app-icon", "post-commit", "web settings"),
@@ -159,6 +165,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("web-mods.json", "post-commit", "web mods"),
   home("web-office-skins", "post-commit", "web office"),
   home("web-offices.json", "post-commit", "web office"),
+  home("web-scenes", "post-commit", "web Test Room scenes (#4567)"),
   home("web-owner-css", "post-commit", "web theme"),
   home("web-pins.json", "post-commit", "web pins"),
   home("web-sessions.json", "post-commit", "web sessions"),

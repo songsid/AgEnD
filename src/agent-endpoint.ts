@@ -70,9 +70,12 @@ const OP_MAP: Record<string, string> = {
   edit: "edit_message",
   download: "download_attachment",
   // Communication
+  "hub-policy": "hub_policy",
+  "hub-offer-policy": "hub_offer_policy",
   "hub-set-intro": "hub_set_intro",
   "hub-room-list": "hub_room_list",
   "hub-room-post": "hub_room_post",
+  "hub-room-history":"hub_room_history",
   "hub-room-members": "hub_room_members",
   "hub-people-search": "hub_people_search",
   send: "send_to_instance",
@@ -108,6 +111,7 @@ export interface AgentEndpointContext extends OutboundContext {
   /** Native Windows MCP children hold per-turn capabilities, separate from disk-based Linux instance tokens. */
   nativeMcpSessions?(): { handleRequest(req: IncomingMessage, res: ServerResponse): boolean };
   readonly agentCredentials: AgentCredentials;
+  readonly requestContextPendingWork?: import("./request-context-pending-work.js").RequestContextPendingWork;
   /** #2305: an instance's reaction to a web chat message (FleetManager.reactToWebMessage). */
   reactToWebMessage?(instance: string, messageId: string, emoji: unknown): Promise<{ ok: true; mirrored: Promise<number> } | { ok: false; error: string }>;
   /** Absolute data directory (e.g. ~/.agend). Used to locate per-instance token files. */
@@ -363,6 +367,14 @@ const durableResponseOperations = new WeakMap<object, string>();
 const COMPACT_ACK_TOOLS = new Set(["send_to_instance", "delegate_task", "request_information", "report_result", "broadcast"]);
 
 export async function dispatchAgentOperation(
+  ctx: AgentEndpointContext, instance: string, op: string, args: Record<string, unknown>,
+  trustedOperationId?: string, callerCurrent?: () => boolean,
+): Promise<unknown> {
+  const run = () => dispatchOwnedAgentOperation(ctx, instance, op, args, trustedOperationId, callerCurrent);
+  return ctx.requestContextPendingWork ? ctx.requestContextPendingWork.run(instance, run) : run();
+}
+
+async function dispatchOwnedAgentOperation(
   ctx: AgentEndpointContext,
   instance: string,
   op: string,
@@ -471,6 +483,9 @@ export async function dispatchAgentOperation(
   // #2578: agend-agent office view|set — the token's instance's own character.
   if (op === "office-view") return ctx.handleWebThemeHttp(instance, "office_view", args);
   if (op === "office-set") return ctx.handleWebThemeHttp(instance, "office_set", args);
+  // #4657: agend-agent scene actions|act — the person's own Test Room scene, in a turn that person started there.
+  if (op === "scene-actions") return ctx.handleWebThemeHttp(instance, "scene_actions", args);
+  if (op === "scene-act") return ctx.handleWebThemeHttp(instance, "scene_act", args);
   // #2692: agend-agent office packs|pack-check|pack-upload|pack-delete|pack-restore|style — the skin packs; check and
   // upload carry parts of bytes the CLI read (never a path).
   const packOps: Readonly<Record<string, string>> = { "office-packs": "office_pack_list", "office-pack-check": "office_pack_check", "office-pack-upload": "office_pack_upload",

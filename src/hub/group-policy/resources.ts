@@ -45,12 +45,17 @@ export const HUB_GROUP_RESOURCES_MIGRATION: HubMigration = Object.freeze({ compo
 } });
 const capability = (r: HubGroupResource): GroupCapability => r.kind === "fleet" ? "pair_fleet" : r.kind === "exposure" ? "publish_agents" : "ask_agents";
 const keyOf = (r: HubGroupResource) => JSON.stringify([r.kind, r.id, r.revision]);
-const snapshotContext = (ctx: GroupCheckContext) => ({ requestId: validated(identifier, ctx.requestId), current: ctx.current.bind(ctx) });
+const snapshotContext = (ctx: GroupCheckContext) => ({ requestId: validated(identifier, ctx.requestId), current: ctx.current.bind(ctx),
+  ...(ctx.fresh === true ? { fresh: true as const } : {}) });
 
 export function createHubGroupResources(options: {
   db: Database.Database; policy: HubGroupPolicyStore; audit: Pick<HubAuditStore, "appendInTransaction">;
   current(): boolean; now?: () => number;
   directory?: Pick<HubDirectory, "checkEligibility">;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") for a resource's owner. Must not throw. */
+  onIneligible?(person: PersonKey): void;
+  /** M-4150: the owner's kept directory answer (HubCore.keptEligibility); read instead of the directory, with no directory slot. */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
   /** Synchronous same-DB authorization-version advance inside the lifecycle transaction, never socket I/O. */
   invalidate?(db: Database.Database, resource: HubGroupResource): void;
 }) {
@@ -108,8 +113,11 @@ export function createHubGroupResources(options: {
     let eligibility: Eligibility | undefined;
     if ((before.source === "manual" || before.source === "code") && !explicitlyDenied && r.kind === "fleet" && options.directory) {
       try {
-        eligibility = await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
+        eligibility = options.keptEligibility && !ctx.fresh ? await options.keptEligibility(Object.freeze({ ...r.owner }))
+          : await policy.withDirectoryRead(r.owner, () => options.directory!.checkEligibility(Object.freeze({ ...r.owner })));
       } catch { eligibility = { eligible: false, reason: "unavailable" }; }
+      // Prism (#4802): a kept answer is read-only here (HubCore recorded every directory answer it read).
+      if (!(options.keptEligibility && !ctx.fresh) && !eligibility.eligible && eligibility.reason !== "unavailable") { try { options.onIneligible?.(r.owner); } catch { /* denied either way */ } }
     }
     if ((before.source === "manual" || before.source === "code")) return db.transaction((): HubGroupResourceDecision => {
       assert(ctx);
@@ -119,7 +127,11 @@ export function createHubGroupResources(options: {
       if (eligibility) {
         if (!eligibility.eligible) {
           if (eligibility.reason === "unavailable") return { outcome: "held" };
-          update(before, "suspended", r.owner, ctx); return { outcome: "deny" };
+          // M-4143 (the user, 12-04; a deliberate change to the #3298 rule): an owner the directory no longer allows is
+          // denied, not suspended. The directory is the authority on the person: while they are disabled everything of
+          // theirs is refused (and their sessions end); once it allows them again their shared agents work again, with no
+          // administrator resume. A resource's own reasons (an explicit deny above, a revoked Fleet, a removal) still suspend.
+          return { outcome: "deny" };
         }
         if (personKeyString(eligibility.person.key) !== personKeyString(r.owner)) return { outcome: "held" };
       }
@@ -155,7 +167,8 @@ export function createHubGroupResources(options: {
   const prepareRegistration = async (input: HubGroupResource, incoming: GroupCheckContext) => {
     const r = capture(input), ctx = snapshotContext(incoming); assert(ctx); const p = readHubOperationalPolicy(policy);
     if (p.state !== "enabled" || r.owner.realm !== p.realm) throw new HubGroupPolicyError("invalid");
-    const decision = await policy.check(r.owner, capability(r), { ...ctx, resource: { ...incoming.resource, revision: r.revision,
+    // M-4150 B: registering records new provenance (and a first ask's asker): read the owner's AD facts now, not kept ones.
+    const decision = await policy.check(r.owner, capability(r), { ...ctx, fresh: true, resource: { ...incoming.resource, revision: r.revision,
       ...(r.kind === "fleet" ? { fleetId: r.id } : r.kind === "exposure" ? { exposureId: r.id } : {}) } });
     assert(ctx);
     if (readHubOperationalPolicy(policy).revision !== p.revision) throw new HubGroupPolicyError("conflict");
@@ -228,7 +241,7 @@ export function createHubGroupResources(options: {
       } };
     },
     check(input: HubGroupResource, incoming: GroupCheckContext) { return check(input, incoming); },
-    /** Caller must freshly authenticate the configured administrator and confirm the exact resource. */
+    /** Caller must freshly authenticate a Hub administrator and confirm the exact resource. */
     resume(input: HubGroupResource, actor: PersonKey, incoming: GroupCheckContext) { return check(input, incoming, actor); },
     /** Exact confirmed batch narrowing. Caller owns the outer same-DB policy/version transaction and administrator check. */
     suspend(input: HubGroupResource, actor: PersonKey, incoming: GroupCheckContext): void {

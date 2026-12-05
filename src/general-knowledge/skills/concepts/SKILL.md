@@ -32,6 +32,12 @@ AgEnD detects and displays a switch; it never changes a model or policy in respo
 - Code: `src/claude-model-observation.ts`, `src/transcript-monitor.ts`, `src/needs-you.ts`.
 - Read: `describe_instance(name)` has a compact active-switch summary; `detail:true` adds bounded configured/launch/session/last-served metadata.
 
+**Claude model switch observations** on the web:
+
+The instance card and Details → Runtime show a localized original → fallback line with turn/session scope. Details keeps the configured model, current session selection and last served model separate. The Log has a typed switch step, and assistant steps can show their served model. These are metadata observations, not final-answer or policy guarantees.
+
+Needs you gets one item per new confirmed main-thread switch. Repeated blocks and resumed history do not announce it again; a fresh response returning to the configured/original model removes it. AgEnD does not switch models, restart the agent or change safeguards automatically. Intentional `/model` and next-spawn failover are separate; unresolved default/plan aliases are not guessed. No prompt, answer or refusal explanation is copied into the observation.
+
 ## instance / agent
 
 One agent is one instance: a daemon driving one CLI in its own tmux pane, with
@@ -265,13 +271,18 @@ and everything else defaults to `worker` (`resolveToolSet`, `:201-208`).
 - `general`: General's administrator profile — as of beta.8, worker plus
   every orchestration verb (fleet decision 9e3bea6c); before beta.8 only
   `create/start/restart/wake_instance` — and the user's web settings.
-- `worker`: the default. Doing the work, with reporting (`report_result`)
-  that `standard` lacks.
+- `worker`: the default. Doing the work, with the full delegate → work →
+  report protocol.
 - `standard`: broad read access plus own schedules and themes, but no
-  `report_result`, `delegate_task` or `request_information` — so it cannot
-  complete the delegate → work → report protocol.
+  `delegate_task` or `request_information` — so it cannot complete the
+  delegate → work → report protocol. It has `report_result`, so it can answer
+  a Hub question (M-4114).
 - `minimal`: a narrow sender — reply, forward, check delivery, read decisions,
-  download, and see emoji/sticker listings.
+  download, see emoji/sticker listings, and answer a Hub question
+  (`report_result`). It has no Hub policy tools: when a shared `minimal` agent's
+  first Hub question waits for a sharing policy, its owner chooses one in Needs you.
+- Every tool set can answer a Hub question: `HUB_ANSWER_TOOLS` in
+  `src/tool-permissions.ts` is in all of them.
 - Code: `src/tool-permissions.ts:30-155`.
 - Refs: #804.
 
@@ -286,6 +297,41 @@ not answer, unconfirmed deliveries.
 - Code: `src/config.ts:309-317` (`needsYouConfig`); `src/web-api.ts` (`/ui/needs/ack`);
   `src/daemon.ts:1564`, `:2071`, `:9888`.
 - Refs: —
+
+## request-based contact approvals (Settings → Access & security)
+
+The card **Request-based contact approvals** (依請求核准聯絡): one approval covers a request's onward contacts. In a
+version that can't turn it on (2.4.0), a never-activated card says only that, plus "Until this is on, nothing changes:
+contacts between agents keep following your current contact settings." No list, no buttons: nothing to do.
+
+When a version can turn it on, the card lists what an On would wait for:
+- **Earlier messages AgEnD couldn't confirm** (deliveries that ended "uncertain": the text reached the agent's window but
+  its acceptance wasn't proven; never resent). One row per pair `A → B` with a count and the newest time, newest first;
+  **Acknowledge all (N)** and a per-pair **Acknowledge**; past 32 pairs, an "N more pairs" row. Acknowledging only records
+  that someone looked: it never marks a message delivered and never resends. A pair's messages are acknowledged together,
+  or none if any changed meanwhile. An agent's messages to itself (its own schedules) and AgEnD's own operational notices
+  (delivery outcomes, working recovery, Kiro/MCP problems) don't count; task-board notices and agent-to-agent sends do.
+- **Busy agents** with what each is doing (working on a reply, last conversation's end not confirmed, waiting on tool
+  results, queued messages, starting/stopping). The owner gets the way out as buttons, the existing lifecycle actions
+  under their own permissions (M-3965): a paused agent **Wake** or **Stop**; one that stopped unexpectedly **Start** or
+  **Stop**; an idle agent whose last conversation's end has stayed unconfirmed past a two-minute grace **Restart** (with a
+  confirm: a turn that may still be running is ended, nothing is resent). Stop takes the agent out of what the On waits
+  for, like a deliberately stopped one. Nothing restarts automatically, and the busy test itself is unchanged.
+
+- Can: acknowledge earlier results (owner, verified Settings confirm); Check again.
+- Can't: be turned on in 2.4.0; acknowledge without the owner; resend.
+- Code: `src/fleet-manager.ts` (`requestContextBlockers`, `requestContextUncertainGroups`); `src/delivery-outbox.ts`
+  (`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`, `acknowledgeRequestContextLegacyDeliveries`); `src/ui/request-context-control.js`.
+- Refs: M-3963 (#4638), M-3965, M-3896, S-274.
+
+## General contact-change proposals
+
+A held message from an agent, or from a ClassicBot room to an agent, also gets its own card in General on the target's
+Discord or Telegram, with **Approve once** / **Decline**. Only someone who may decide it can use them (anyone else is
+told so, and the card stays). Deciding it anywhere else, on the web or with another card, closes the card. A proposal
+(below) is a separate path: General posts a card that the admin must **Confirm**.
+
+General can call `contact_state` (read-only) to see held messages, rules, room modes and restricting origins, and `propose_contact_change` with a structured `change`: room `mode` (`restricted` or `legacy`, which is unrestricted), `ticket-decision` (the ticket ID or the 9-character short ID people see, approve-once/decline, optionally exact originating-person keys and expiry/uses), `grant-adjust` (expiry/uses only), or `grant-revoke`. A refusal says why and what to do next. The daemon freezes the current revision and identities and posts its own confirmation in the target connection’s Discord/Telegram General. An authorized person must press Confirm; the tool call, a quoted approval, or General's own buttons never apply it. The card expires after five minutes; a changed revision, route or incarnation requires a new proposal. Unknown origins remain approve-once only. Host-only targets and unavailable platform routes use web Permissions/Authorizations. Contact approval never restricts what the receiving agent does afterward.
 
 ## Notices
 
@@ -347,6 +393,11 @@ finishing it from review with done.
   stop waking each other after 4 turns until a person writes on the card;
   `defaults.task_board.comment_wakes: false` brings back the old rule that a
   comment notifies nobody.
+- Threads: each comment on a card has a ⋯ menu — reply (the answer hangs under it), react, edit (its author's), resolve the
+  thread, copy, copy link, delete — and the comment box says whom a comment is for (the assignee at first; `@<name>` still
+  works). A reply tells the author of the comment it answers; an edit wakes only an instance its new words `@`-name that the
+  old ones did not; reactions, resolving and deleting wake nobody. An agent replies with `reply_to` and fixes its own comment
+  with `edit_comment`.
 - Following a card: the instance
   that handed a card out, the instances that watch it (`task watch`) and the
   leader of its project (else `defaults.task_board.leader`) hear, in a
@@ -412,8 +463,19 @@ and omits speed stats by default; `detail: true` restores its full legacy shape.
 Amounts are API-equivalents, never money spent. Both report modes preserve the
 caller scope and estimated/not-priced marks. Web usage and `/usage` are unchanged.
 
-The admin `/status` table lists instance, backend, model, context, effort and
-execution state, without a cost column. Usage reports retain their amounts.
+The admin `/status` table lists instance, backend, credential profile, model,
+context, effort and execution state, without a cost column. Usage reports retain
+their amounts.
+
+In the web chat, each column of the `/status` table has a menu, opened from its
+header (on a phone, from a row of column buttons above the cards): **Sort A to
+Z** / **Sort Z to A** (choose it again to unsort; numbers by value, blanks last,
+Latin before CJK in both languages), **Filter by value** with **Select all** and a
+box per value, and **Clear filter**. Filters on several columns combine; a sorted
+column shows an arrow, a filtered one a sliders mark, and the count reads
+"Showing N of M". **Clear sort and filters** resets everything. The choice is
+saved in this browser (`agend.reportColumns.status`), so it survives a reload and
+the next `/status`; if the columns change, it starts clean.
 
 ## credential profile
 
@@ -425,8 +487,22 @@ too, but they are connected only from the dashboard (Settings → Accounts);
 
 - Can: separate accounts per instance or backend.
 - Can't: share across backends — a profile belongs to its backend's home.
+- Shown: `/status` (every platform and the web report) has a Profile column for
+  Fleet agents and ClassicBot rooms alike: the profile's name, `default` for the
+  backend's shared login, `invalid` for a configured name that isn't a valid
+  profile name, and `-` for a backend without profiles.
+- MCP: `list_instances` and `describe_instance` return `credential_profile`, the
+  same value, or null for a backend without profiles. `list_instances({
+  credential_profile })` filters by the exact value (`"default"` = the shared
+  login), and the summary tier counts `by_profile`.
 - Code: `src/backend/credential-profile.ts:5-13`, `:266-295`.
 - Refs: —
+
+## managed Claude credentials (Settings → AI accounts)
+
+**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting, replacing and removing saved credentials requires the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. Managed profiles do not show an old subscription identity, meters or keep-alive. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
+
+For the token method, **Get a token for me** opens a private browser sign-in on the local host. It uses the same verified-admin gate, a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Paste remains available. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
 
 ## native Windows agent / paired PC / runtime
 
@@ -502,6 +578,22 @@ authorization on, a new device shows an 8-character code and the verified owner
 approves it from a signed-in device. The session it gets is an ordinary one —
 plain `@web`, never the approver's owner authority. On a web-only fleet only
 the verified owner may end another session.
+
+A signed-in web account is identifiable for contact permissions even before the browser is verified.
+A host code on a chat-connected Fleet does not name a chat account. An approved device without a
+bound account also does not inherit the approving browser’s identity; use the account sign-in or the
+supported host sign-in path, rather than treating dashboard access as account recognition.
+**Revoke web authority** stops that browser from giving go-aheads, but leaves it signed in: its
+messages still identify the account for contact permissions. For a lost device, use that device’s
+**Sign out** or **Sign out everywhere** to end account recognition as well.
+Its messages and reply-button choices still carry no go-ahead authority until verification; a known
+account is not a verified approval. Unidentified sources remain unknown. Older retained unknown origins
+cannot be inferred from today's session: on today's flow, a verified managing administrator can use the sending
+Agent's **Permissions → Clear retained origin**, accepting the current conversation as their own work. This is
+an explicit audited reset, not an automatic repair; existing contact applications are not replayed.
+Needs you's contact card and the refused contact response name this recovery path. Once the same-card flow is on, each
+request is decided on its own card instead: Clear retained origin is gone, and that section reads **Retained origin
+(history)**, with its earlier clears kept in History.
 
 - Can: with verification, stand behind the same acts as a chat message; sign
   itself out. The verified owner can also approve a new device and end another

@@ -28,7 +28,7 @@ beforeAll(async () => {
 const realES = g.EventSource;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); g.EventSource = realES; });
 
-async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolean, opts: { matchNarrow?: boolean; matchMedia?: (q: string) => any; before?: () => void; features?: string[] } = {}) {
+async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolean, opts: { closedHistory?: number; matchNarrow?: boolean; matchMedia?: (q: string) => any; before?: () => void; features?: string[] } = {}) {
   const fx = createHubRoomsFixture(opts.features ? { features: opts.features } : {}), realFetch = g.fetch;
   if(personalAnswerOnly!==undefined){
     fx.rooms.find(r=>r.id===roomId)!.messages=[];
@@ -40,7 +40,18 @@ async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolea
       return {...response,json:async()=>body};
     };
   }
-  g.fetch = (url: string, init?: any) => fx.fetch(url, init); g.EventSource = fx.EventSource;
+  g.fetch = async (url: string, init?: any) => {
+    const response = await fx.fetch(url, init);
+    if (opts.closedHistory) {
+      const path = new URL(url, "http://localhost").pathname;
+      if (path === `/hub/v1/rooms/${roomId}/messages`) return { ...response, ok: false, status: opts.closedHistory, json: async () => ({ code: opts.closedHistory === 403 ? "revoked" : "failed" }) };
+      if (path === `/hub/v1/rooms/${roomId}`) {
+        const body = await response.json();
+        return { ...response, json: async () => ({ ...body, room: { ...body.room, kind: "direct", state: "closed", archived: true } }) };
+      }
+    }
+    return response;
+  }; g.EventSource = fx.EventSource;
   const pg = page({ url: `http://127.0.0.1:19280/ui/hub?room=${roomId}`, storage: { agend_tour_done: "1" }, ...(opts.matchNarrow ? { matchNarrow: true } : {}) });
   pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
   // A test's own matchMedia (one whose answer changes: a window resized) or other globals, set before the page draws —
@@ -55,7 +66,38 @@ async function roomPage(roomId: string, lang = "en", personalAnswerOnly?: boolea
 }
 const msgs = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")] as any[];
 
+it.each([["en", "This conversation is closed."], ["zh-TW", "這段聊天已關閉。"]])("an archived direct chat settles a revoked history read (%s)", async (lang, copy) => {
+  const { pg, restore } = await roomPage("room-helper", lang, undefined, { closedHistory: 403 });
+  try {
+    expect(pg.root.textContent).toContain(copy);
+    expect(pg.root.querySelector(".hub-room-page .error-state")).toBeNull();
+    expect(msgs(pg)).toHaveLength(0);
+  } finally { restore(); }
+});
+
+it("an archived direct chat still offers retry for a service failure", async () => {
+  const { pg, restore } = await roomPage("room-helper", "en", undefined, { closedHistory: 503 });
+  try { expect(pg.root.querySelector(".hub-room-page .error-state button")).toBeTruthy(); }
+  finally { restore(); }
+});
+
 describe("the thread's mapping (pure)", () => {
+  it.each([
+    ["en", "Reopened", "Not answered: access ended before a reply"],
+    ["zh-TW", "已重新開放", "沒有回答：提問權限在回答前結束"],
+  ])("renders regrant events in both chat views with the previous dictionaries (%s)", (lang, reopened, ended) => {
+    i18n.setLang(lang, { store: false });
+    expect(i18n.t("hubRoom.directReopened")).toBe("hubRoom.directReopened");
+    expect(i18n.t("hubChat.directAccessEnded")).toBe("hubChat.directAccessEnded");
+    const rows = thread.toThreadMessages([
+      { id: "q", at: 1, text: "Question", author: {kind: "person"}, stage: "not-answered", reasonCode: "access-ended" },
+      { id: "r", at: 2, author: {kind: "system"}, system: {kind: "direct-reopened", name: ""} },
+    ], { ids: new Map(), direct: true });
+    expect(rows.map((row: any) => row.text)).toEqual(["Question", ended, reopened]);
+    expect(hubPanel.reasonText("access-ended")).toBe(ended);
+    expect(hubPanel.reasonText("direct-reopened")).toBe(reopened);
+  });
+
   it("authors, mine, quotes, progress lines; an answer still to come is not a row; a soft warning drawn", async () => {
     const fx = createHubRoomsFixture();
     const page1 = await (await fx.fetch("/hub/v1/rooms/room-weekly/messages?limit=100")).json();
@@ -161,7 +203,7 @@ describe("the thread's mapping (pure)", () => {
     expect(composer.mentionAt("mail@proj", 9)).toBeNull();
     i18n.setLang("zh-TW", { store: false });
     expect(composer.allBar(weekly)).toBe("12 個 Agent 中 7 個在線上，5 個上線後回答");
-    expect(composer.refusalText({ ok: false, code: "all-mention-off" })).toBe("這個房間只有房間管理可以 @所有 Agent。");
+    expect(composer.refusalText({ ok: false, code: "all-mention-off" })).toBe("這個房間只有房間管理員可以 @所有 Agent。");
   });
   it("a stopped agent reads grey in the @ menu, not yellow", async () => {
     const detail: any = {
@@ -757,7 +799,7 @@ it.each(["en","zh-TW"])("H6 missing-answer notice has locale-specific punctuatio
   i18n.setLang(lang,{store:false});
   const input={id:"missing",roomId:"room",at:1,sequence:1,author:{kind:"agent",id:"notes",name:"Notes"},text:"",mentions:[],stage:"not-answered",reasonCode:"finished-without-answer"};
   const rows=thread.toThreadMessages([input],{meId:"reader",ids:new Map()});
-  expect(rows[0].text).toBe(lang==="en"?"No answer: The agent finished without answering here":"沒有回答：Agent 已結束處理，但沒有在這裡回答。");
+  expect(rows[0].text).toBe(lang==="en"?"Notes finished without replying to this. You can ask again.":"Notes 處理完了，但沒有回覆這則。可以再問一次。");
 });
 
 it.each(["en","zh-TW"])("M-3639: muted direct chat keeps old posts and shows a named persistent notice (%s)",async lang=>{
@@ -768,5 +810,55 @@ it.each(["en","zh-TW"])("M-3639: muted direct chat keeps old posts and shows a n
   const line=pg.root.querySelector('.hub-dock .note[role="status"]')!;
   expect(line.textContent).toContain(room.name);expect(line.textContent).toContain(lang==="en"?"your questions still get answers":"主動發來的訊息；你問的問題仍會回答");expect(msgs(pg).length).toBe(before);
   fx.emit("room.changed",{roomId:room.id,room:{directMessagesMuted:false}});await until(()=>!pg.root.querySelector('.hub-dock .note[role="status"]'));expect(pg.root.querySelector('.hub-dock .note[role="status"]')).toBeNull();
+ }finally{restore();}
+});
+it("M3938 current direct threads show delivered text and neutral no-reply without error ticks",()=>{
+ i18n.setLang("en",{store:false});const person={kind:"person",id:"me",name:"Reader"},agent={kind:"agent",id:"notes",name:"Notes"};
+ const q={id:"q",roomId:"r",at:1,author:person,text:"Example question",mentions:["notes"],ask:{total:1,answered:0,working:1,later:0}};
+ const waiting={id:"a",roomId:"r",at:2,author:agent,text:"",mentions:[],answerTo:"q",stage:"working"};
+ const delivered=thread.toThreadMessages([q,waiting],{meId:"me",ids:new Map(),direct:true});expect(delivered[0]).not.toHaveProperty("delivery");expect(delivered.find((m:any)=>m.role==="status")?.text).toBe("Notes will see this when it finishes its current work");
+ const ended=thread.toThreadMessages([{...q,ask:{total:1,answered:0,working:0,later:0,failed:1,reason:"finished-without-answer"}},{...waiting,stage:"not-answered",reasonCode:"finished-without-answer"}],{meId:"me",ids:new Map(),direct:true});
+ expect(ended[0]).not.toHaveProperty("delivery");expect(ended.filter((m:any)=>m.role==="status")).toMatchObject([{bare:true,text:"Notes finished without replying to this. You can ask again."}]);expect(ended.find((m:any)=>m.action)).toBeUndefined();
+});
+
+it("M3977 direct answers draw buttons and use the negotiated direct click route",async()=>{
+  const b={id:"a".repeat(32),labels:["Keep","Revise","Stop"],state:"open",asker:{id:"me",name:"Alex"}};
+  const message={id:"q:answer",roomId:"direct",at:Date.now(),author:{kind:"agent",id:"agent",name:"Notes",owner:{name:"Owner"}},text:"Pick the next step",buttons:b};
+  expect(thread.toThreadMessages([message],{meId:"me",ids:new Map(),direct:true})[0].buttons).toMatchObject({id:b.id,labels:b.labels,state:"open"});
+  for(const enabled of [true,false]){
+    const calls:any[]=[];
+    const client={room:async()=>({ok:true,room:{id:"direct",kind:"direct",name:"Notes",features:enabled?["buttons-v1"]:[]},me:{id:"me"},members:[],settings:{}}),roomMessages:async()=>({ok:true,messages:[message],more:false}),chooseButtons:async(...args:any[])=>{calls.push(args);return {ok:true};},markRoomRead:async()=>({ok:true})};
+    const st=thread.createRoomStore("direct",{client});await until(()=>st.loaded());
+    try{const result=await st.clickButton(b.id,1);expect(result.ok).toBe(enabled);expect(calls).toHaveLength(enabled?1:0);if(enabled)expect(calls[0]).toEqual(["direct",expect.objectContaining({setId:b.id,index:1,idempotencyKey:expect.any(String)})]);else expect(result.code).toBe("unsupported");}finally{st.stop();}
+  }
+});
+
+// M-4052 (Sentinel's M-4048 #6): once the owner pauses (or freezes) the share, the asker's 1:1 chat keeps its history but
+// says so where the composer was, and its empty view no longer invites a first question; resuming brings the prompt back.
+it.each(["en","zh-TW"])("M-4052: a paused share keeps the history and explains the pause at the composer (%s)",async lang=>{
+ const {pg,fx,restore}=await roomPage("room-helper",lang);
+ try{const before=msgs(pg).length,room=fx.rooms.find(r=>r.id==="room-helper")!;
+  const box=()=>pg.root.querySelector(".hub-room-page #msgIn, .hub-room-page textarea");
+  const note=()=>pg.root.querySelector(".hub-room-page .hub-share-paused");
+  expect(box()).toBeTruthy();expect(note()).toBeNull();
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"paused"}});await until(()=>note());
+  expect(note()!.getAttribute("role")).toBe("status");expect(note()!.textContent).toBe(i18n.t("hubSharing.pausedChat",room.name));
+  expect(box()).toBeNull();expect(msgs(pg).length).toBe(before);
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"frozen"}});await until(()=>note()?.textContent!==i18n.t("hubSharing.pausedChat",room.name));
+  expect(note()!.textContent).toBe(i18n.t("hubChat.frozen",room.name));
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"published"}});await until(()=>!note());
+  expect(box()).toBeTruthy();expect(msgs(pg).length).toBe(before);
+ }finally{restore();}
+});
+
+it("M-4052: an empty 1:1 chat whose share is paused says it is paused instead of inviting a first question",async()=>{
+ const {pg,fx,restore}=await roomPage("room-helper","en",false);   // personalAnswerOnly given: the room's messages are cleared
+ try{const room=fx.rooms.find(r=>r.id==="room-helper")!;
+  const title=()=>pg.root.querySelector(".hub-room-page .empty .empty-title")?.textContent;
+  await until(()=>title());const invite=title();
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"paused"}});await until(()=>title()===i18n.t("hubSharing.paused"));
+  expect(pg.root.querySelector(".hub-room-page .empty .empty-hint")).toBeNull();   // said once, at the composer
+  expect(pg.root.querySelector(".hub-room-page .hub-share-paused")!.textContent).toBe(i18n.t("hubSharing.pausedChat",room.name));
+  fx.emit("room.changed",{roomId:room.id,room:{exposureState:"published"}});await until(()=>title()===invite);
  }finally{restore();}
 });

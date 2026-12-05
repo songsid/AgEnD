@@ -31,6 +31,10 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 /* M-3217: a notice is a column with even gaps, its action (Revoke here, or the link to review it in the Hub) a row of its own. */
 [data-pairing-notice] { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 [data-pairing-notice] > p { margin: 0; }   /* the gap is the only spacing (a flex column never collapses margins) */
+.hub-notice-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.hub-security-notices > details > [data-pairing-notice] + [data-pairing-notice] {
+  margin-block-start: var(--s-3); padding-block-start: var(--s-3); border-block-start: 1px solid var(--border);
+}
 [data-pairing-notice] > .tag { align-self: flex-start; }   /* a revoked notice's 已撤銷: its own size, not a full-width bar */
 [data-pairing-notice] > .hub-notice-actions { margin-top: var(--s-2); flex-wrap: wrap; }
 .hub-fp .btn-link { justify-self: start; }
@@ -39,6 +43,9 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-steps li { display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); }
 .hub-steps li.is-done { color: var(--ok); }
 .hub-steps small { margin-left: auto; color: var(--text-3); }
+/* S-302: that push to the row's end is for the one-line status rows; a numbered step's note under its title starts at the
+   title's edge (step 3's 「Finish steps 1 and 2 first.」 sat right-aligned under it). */
+.hub-steps .hub-step-body small { margin-left: 0; }
 .hub-link { font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 1px var(--s-2); border-radius: var(--r-full); }
 .hub-link.is-online { background: var(--ok-bg); color: var(--ok); }
 .hub-link.is-offline { background: var(--warn-bg); color: var(--warn); }

@@ -110,6 +110,7 @@ const HOT_KEY_PROBES: Record<string, unknown> = {
   dashboard: { appearance: false, task_board: true },
   office_access: true,
   office_pack_access: true,
+  scene_access: true,
 };
 
 describe("hot/cold parity between the fleet's hot set and the daemon", () => {

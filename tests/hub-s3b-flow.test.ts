@@ -45,7 +45,7 @@ async function competeForPort(port: number) {
   finally { if (server.listening) await new Promise<void>(resolve => server.close(() => resolve())); }
 }
 
-it("pairs, publishes, grants, asks, leases and answers end to end over S1's real TLS/WSS link", async () => {
+it.each([-300,0,300])("pairs, publishes, grants, asks, leases and answers end to end over S1's real TLS/WSS link (Hub skew %ims)", async hubSkew => {
   mkdirSync(".artifacts", { recursive: true });
   const root = mkdtempSync(join(process.cwd(), ".artifacts/hub-s3b-flow-")); chmodSync(root, 0o700);
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -80,11 +80,15 @@ it("pairs, publishes, grants, asks, leases and answers end to end over S1's real
   let enabled = true, server!: HubServer;
   const pairing = new HubPairingService({ store, directory, enabled: () => enabled, fenceFleet: (id, reason) => server?.fenceFleet(id, reason),
     identity: { hubId: identity.hubId, memberOrigin, webOrigin, spkiSha256: identity.spkiSha256, issuerPublicKey: identity.issuerPublicKey } });
-  const http = createHubHttp({ uow, audit, directory, pairing, store, content, current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), transport: () => (enabled ? server : null),
+  const http = createHubHttp({ uow, audit, directory, pairing, store, content, now:()=>Date.now()+hubSkew, current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), transport: () => (enabled ? server : null),
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
     issuer: { keyId: identity.issuerKeyId, sign: (e) => signAsker(e, issuerKey) } }, sql);
   server = new HubServer({ home: root, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing,
-    current: () => enabled, hold: () => {}, receive: (frame, link) => http.receive(frame, link) });
+    current: () => enabled, hold: () => {}, receive: async(frame, link) => {
+      const result=await http.receive(frame,link);
+      if(frame.type==="authorize.request")await new Promise(resolve=>setTimeout(resolve,20));
+      return result;
+    } });
   cleanup.push(async () => {
     await server.close();
     // Observe the actual TLS close before the database/lease/root cleanup can free anything.
@@ -139,7 +143,14 @@ it("pairs, publishes, grants, asks, leases and answers end to end over S1's real
       await op("begin");
       const answerId = randomUUID(), text = "Q3 sales were 42.";
       const releaseLease = await member.authorize({ messageId: e.messageId, operationId: randomUUID(), exposureRevision: e.exposureRevision, phase: "release-answer", answer: { answerId, contentDigest: sha(text) } });
+      // The old Fleet's unchanged 5s future horizon accepts the Hub's minted 4s lease at either skew.
+      expect(releaseLease.expiresAt).toBeGreaterThan(Date.now());
+      expect(releaseLease.expiresAt).toBeLessThanOrEqual(Date.now()+5000);
+      const stored=db.prepare("SELECT expires_at FROM hub_leases WHERE decision_id=?").get(releaseLease.decisionId) as {expires_at:number};
+      expect(releaseLease.expiresAt).toBe(stored.expires_at);
+      const exactRelease=JSON.stringify(releaseLease);
       await l.exchange({ v: 1, type: "answer", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { messageId: e.messageId, answerId, text, contentDigest: sha(text), releaseLease } }, "receipt");
+      expect(JSON.stringify(releaseLease)).toBe(exactRelease);
     } });
   cleanup.push(() => member.close());
   await member.start();

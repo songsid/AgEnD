@@ -266,7 +266,7 @@ export function createChatStore(deps) {
   async function answerPrompt(p, action, text) {
     if (p.busy || p.resolved) return;
     const confirmation = (p.view && p.view.kind === "usage-credits" ? usageCreditsActions(p.view, p.actions) : p.actions)?.find(a => a.id === action)?.confirmation;
-    p.busy = true; p.confirming = !!confirmation; changed(p.instance);
+    p.busy = true; p.confirming = !!confirmation; p.answerAction = action; changed(p.instance);
     if (confirmation) {
       const yes = deps.confirm ? await deps.confirm({ ...confirmation, danger: true }) : false;
       p.confirming = false;
@@ -296,11 +296,11 @@ export function createChatStore(deps) {
     return answerPrompt(p, action);
   }
   /** A claim taken elsewhere before this store existed (Needs you, before Chat booted): held here from now on. */
-  function holdPrompt(item, confirming = false) {
+  function holdPrompt(item, confirming = false, answerAction) {
     if (!item || typeof item.nonce !== "string") return;
     let p = s.prompts[item.nonce];
     if (!p) p = s.prompts[item.nonce] = { instance: item.instance, nonce: item.nonce, text: item.text || item.detail || "", actions: item.actions || [], resolved: false, busy: false };
-    if (!p.resolved) { p.busy = true; p.confirming = confirming; changed(p.instance); }
+    if (!p.resolved) { p.busy = true; p.confirming = confirming; p.answerAction = answerAction; changed(p.instance); }
   }
   /** That claim's answer was refused: the prompt can be answered again (unless it was settled meanwhile). */
   function releasePrompt(nonce) {

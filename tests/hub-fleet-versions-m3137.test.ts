@@ -1,5 +1,5 @@
 /**
- * M-3137 (docs/design/hub-fleet-versions.md, phase 1): Administration → Connected fleets says each Fleet's AgEnD version,
+ * M-3137 (docs/design/hub-fleet-versions.md, phase 1): Administration → Connected Fleets says each Fleet's AgEnD version,
  * when it last connected and one state tag, with a summary line and a "Needs update" filter (§2.2); a signed-in person
  * whose own Fleet is behind sees one banner, closed for that sign-in (§2.3). No red badges or counts (the user's rule):
  * plain tags. An overview without the version fields (an older Hub) draws what it drew before.
@@ -48,7 +48,7 @@ describe("the words (pure)", () => {
     expect(v.summaryText(FLEETS, "2.4.0")).toBe("2 of 3 Fleets need an update.");
     expect(v.summaryText([FLEETS[0]], "2.4.0")).toBe("Your Fleet is on the recommended version or newer.");
     words.setLang("zh-TW");
-    expect(v.summaryText(FLEETS, "2.4.0")).toBe("3 個 Fleet 當中有 2 個需要更新。");
+    expect(v.summaryText(FLEETS, "2.4.0")).toBe("3 台 Fleet 當中有 2 台需要更新。");
     expect(v.versionCounts(FLEETS)).toEqual({ total: 3, needs: 2 });
   });
   it("last connected: Now, a relative time, Never", () => {
@@ -67,7 +67,7 @@ describe("the words (pure)", () => {
   });
 });
 
-describe("Administration → Connected fleets", () => {
+describe("Administration → Connected Fleets", () => {
   it("each active row: its tag first, AgEnD version, last connected; a warn tag's sentence under it; plain tags, no badge", async () => {
     const { p } = await fixture();
     await until(() => p.root.querySelector(".hub-fleet-summary"));
@@ -110,7 +110,7 @@ describe("Administration → Connected fleets", () => {
   it("every Fleet current: the all-current line and no filter (zh-TW)", async () => {
     const { p } = await fixture({ lang: "zh-TW", fleets: [FLEETS[0]], recommended: "2.4.0" });
     await until(() => p.root.querySelector(".hub-fleet-summary"));
-    expect([p.root.querySelector(".hub-fleet-summary .note").textContent, p.root.querySelector(".hub-fleet-filter")]).toEqual(["1 個 Fleet 都是建議版本或更新的版本。", null]);
+    expect([p.root.querySelector(".hub-fleet-summary .note").textContent, p.root.querySelector(".hub-fleet-filter")]).toEqual(["1 台 Fleet 都是建議版本或更新的版本。", null]);
   });
 
   it("an older Hub (no version fields): the list as before — no summary, no columns", async () => {

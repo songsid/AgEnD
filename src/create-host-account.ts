@@ -6,7 +6,7 @@
  * be used is refused with a clear reason — never dropped, never replaced by the fleet default. The same rule covers a
  * `backend_options.<cli>.credential_profile` sent directly. Pure but for reading the profile folders and their sign-in state.
  */
-import { isCredentialProfileName, signedOutCredentialProfile } from "./backend/credential-profile.js";
+import { isCredentialProfileName, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
 import { PROFILE_CLIS, profilesOnDisk } from "./accounts-view.js";
 
 export type CreateAccountResult =
@@ -35,6 +35,9 @@ export function resolveCreateAccount(dataDir: string, body: Record<string, unkno
   // No account chosen: the agent follows the fleet default, as before (an empty value in backend_options already means that).
   if (!profile) return { ok: true, ...(options ? { backendOptions: options } : {}) };
   if (!PROFILE_CLIS.has(backend)) return fail(400, "credential_profile_unsupported", `${backend} does not support named accounts on this host`, { backend, profile });
+  if (isSharedCredentialProfile(profile)) {
+    return { ok: true, backendOptions: { ...options, [backend]: { ...options?.[backend], credential_profile: "default" } } };
+  }
   if (!isCredentialProfileName(profile)) return fail(400, "credential_profile_invalid", `Account name ${JSON.stringify(profile)} is not a valid account name`, { backend, profile });
   const known = profilesOnDisk(dataDir, backend).find(name => name === profile);
   if (!known) return fail(400, "credential_profile_not_found", `There is no ${backend} account named ${JSON.stringify(profile)} on this host — add it in Settings → Agents → Accounts first`, { backend, profile });

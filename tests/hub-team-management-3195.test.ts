@@ -32,14 +32,12 @@ it("an authorised creator is the first lead; every lead manages name, roster and
   await expect(w.teams.update(w.manager, t.id, { name: "No longer lead" })).rejects.toMatchObject({ code: "denied" });
   await w.teams.remove(w.second, t.id);
 });
-it("only admins edit creation permission; nonmembers see summaries, members see the roster", async () => {
+it("only admins edit creation permission; nonmembers see no team, members see the roster", async () => {
   const w = await world();
   await expect(w.teams.create(w.manager, { name: "Denied" })).rejects.toMatchObject({ code: "denied" });
   await expect(w.teams.saveSettings(w.manager, { revision: 1, creators: [] })).rejects.toMatchObject({ code: "denied" });
   const t = await w.teams.create(w.admin, { name: "Private", members: [w.ids[2]] });
-  const summary = (await w.teams.list(w.outside))[0];
-  expect(summary).toMatchObject({ memberCount: 2, members: [] });
-  expect(summary.memberInfo).toBeUndefined();
+  expect(await w.teams.list(w.outside)).toEqual([]);
   await expect(w.teams.get(w.outside,t.id)).rejects.toMatchObject({ code: "denied" });
   expect((await w.teams.get(w.member,t.id)).memberInfo).toHaveLength(2);
   expect((await w.teams.get(w.member,t.id)).canManage).toBe(false);

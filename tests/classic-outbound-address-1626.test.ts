@@ -35,7 +35,7 @@ function harness(type: "discord" | "telegram" = "discord", classic = true) {
   fm.worlds.set("owner", { id: "owner", adapter } as never);
   fm.fleetConfig = {
     defaults: {},
-    instances: { classic: { working_directory: root, tool_set: "full", topic_id: "fleet-topic", dashboard: { appearance: true, office: true }, office_pack_access: true } },   // appearance, office, office packs: off unless set (M-2133, #2578, #2692)
+    instances: { classic: { working_directory: root, tool_set: "full", topic_id: "fleet-topic", dashboard: { appearance: true, office: true }, office_pack_access: true, scene_access: true } },   // appearance, office, office packs, scene: off unless set (M-2133, #2578, #2692, #4657)
   } as never;
   if (classic) {
     const channels = new ClassicChannelManager(root, fm.logger);
@@ -61,7 +61,9 @@ function harness(type: "discord" | "telegram" = "discord", classic = true) {
 }
 
 const samples: Record<string, Record<string, unknown>> = {
+  hub_policy: {}, hub_offer_policy: { levels: [{title:"Reply with dates",example:"Friday",withholds:"Notes"},{title:"Confirm progress",example:"Completed",withholds:"Dates"}] },
   hub_set_intro: { text: "I handle notes." }, hub_room_list: {}, hub_room_post: { room: "Weekly", text: "Update" },
+  hub_room_history: { room: "Weekly" },
   hub_room_members: { room: "Weekly" }, hub_people_search: { q: "Alex" },
   reply: { text: "hello" }, react: { message_id: "m", emoji: "👍" },
   edit_message: { message_id: "m", text: "edited" }, download_attachment: { file_id: "file" },
@@ -76,7 +78,7 @@ const samples: Record<string, Record<string, unknown>> = {
   describe_instance: { name: "peer" }, list_instances: {}, start_instance: { name: "peer" },
   restart_instance: { name: "peer" }, pause_instance: { name: "peer" }, wake_instance: { name: "peer" },
   stop_instance: { name: "peer" }, get_fleet_status: {}, get_effort: {}, kiro_engine_status: {}, migrate_kiro_instance: { name: "peer" }, close_poll: { poll_id: "a".repeat(32) },
-  propose_contact_change: { change: { kind: "mode", target: "room", mode: "restricted" } }, contact_state: {},
+  propose_contact_change: { change: { kind: "mode", target: "room", mode: "restricted" } }, contact_state: {}, propose_update: {},
   reconcile_kiro_instance: { name: "peer", keep_session_id: "original", archive_session_id: "newer" },
   get_usage: {}, get_cache_report: { window: "24h" }, get_usage_report: { range: "today" }, get_web_settings: {}, set_web_settings: { change: { what: "restore_defaults" } }, list_models: {}, get_instance_logs: { name: "peer" }, get_fleet_config: {},
   update_instance_config: { name: "peer", config: {} }, update_fleet_defaults: { defaults: {} },
@@ -91,6 +93,7 @@ const samples: Record<string, Record<string, unknown>> = {
   office_view: {}, office_set: { go: { seat: "desks:0" }, say: "hi" },
   office_pack_check: { dir: "./pack" }, office_pack_upload: { dir: "./pack", drop_invalid_overrides: true }, office_pack_delete: { id: "snug" },
   office_pack_restore: { id: "snug" }, office_pack_list: {}, office_set_style: { office: "ops", pack: "snug" },
+  scene_actions: {}, scene_act: { action: "wave", args: { kind: "happy" } },
   release_repo: { path: "/fixture/worktree" }, deploy_template: { template: "test", directory: "/fixture/repo" },
   teardown_deployment: { name: "test" }, list_deployments: {},
 };

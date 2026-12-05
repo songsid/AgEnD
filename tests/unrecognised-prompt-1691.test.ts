@@ -690,8 +690,8 @@ describe("#1691: the notice", () => {
     return { daemon, notifyInstanceTopic, notifyFleetError };
   }
   it.each([
-    ["en", "⚠️ w is waiting on a prompt AgEnD doesn't recognise (“Switch model?”). Open its terminal and answer it there: AgEnD won't press anything. Messages to it are held until the prompt is gone."],
-    ["zh-TW", "⚠️ w 停在一個 AgEnD 不認得的提示上（「Switch model?」）。請打開它的終端在那裡回答，AgEnD 不會替你按任何鍵。提示消失前，送給它的訊息會先保留。"],
+    ["en", "⚠️ w is waiting on a prompt that needs your answer (“Switch model?”). Open its terminal and answer it there. Messages to it are held until the prompt is gone."],
+    ["zh-TW", "⚠️ w 停在一個需要你回答的提示上（「Switch model?」）。請打開它的終端在那裡回答。提示消失前，送給它的訊息會先保留。"],
   ] as const)("%s: the topic says what it asks and that nothing is pressed; General is told in one line", (locale, text) => {
     setLocale(locale);
     const { daemon, notifyInstanceTopic, notifyFleetError } = lifecycle();

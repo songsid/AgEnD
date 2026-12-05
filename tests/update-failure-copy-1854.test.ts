@@ -14,7 +14,7 @@ let dir: string;
 let priorLocale: Locale;
 beforeEach(() => { priorLocale = getLocale(); dir = mkdtempSync(join(tmpdir(), "agend-1854-update-")); });
 afterEach(() => { setLocale(priorLocale); rmSync(dir, { recursive: true, force: true }); });
-const genericFailure = (locale: Locale) => locale === "en" ? "AgEnD could not finish the update automatically. Manual repair is not available here." : "AgEnD 無法自動完成更新。這裡尚無手動修復功能。";
+const genericFailure = (locale: Locale) => locale === "en" ? "AgEnD could not finish the update automatically. Once the cause is fixed, try the update again." : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。";
 const childOf = (child: EventEmitter) => child as unknown as Pick<ChildProcess, "once">;
 
 describe.each(["en", "zh-TW"] as const)("#1854 watcher in %s", locale => {

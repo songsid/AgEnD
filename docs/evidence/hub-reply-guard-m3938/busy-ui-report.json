@@ -1,0 +1,361 @@
+{
+  "scenario": "busy-waiting",
+  "baseline": "ea55be232f2d6118b1da9481dd50ae2878764d8d",
+  "binding": [
+    {
+      "path": "src/ui/hub-chat-store.js",
+      "sha256": "888ab2c18db8c1fa158920e00e9a56b9a96eb7c50379e3c0ee786ca1079c4b6f"
+    },
+    {
+      "path": "src/ui/hub-chat-strings.js",
+      "sha256": "97e9fe5cc699c213c7fa69fc99820761c1649731e0342eab6eb2f90c0dd94176"
+    },
+    {
+      "path": "src/ui/panel-hub.js",
+      "sha256": "a8bc1a743774467bd1b5ef75b266d4fc01f9254f9e123f8685c28121170ae4ac"
+    },
+    {
+      "path": "src/ui/hub-room-thread.js",
+      "sha256": "76a6f4f47c574a65641ea02b38eee3aa030dd112631715bef1bf4af1abb65dd5"
+    },
+    {
+      "path": "src/ui/hub-room-strings.js",
+      "sha256": "89545ffeeb9135f6746b2831f597b16ffc76754c67b081a1030c40054c057719"
+    }
+  ],
+  "cases": [
+    {
+      "key": "busy-modern-after-1366-light-en",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "light",
+      "lang": "en",
+      "filename": "busy-modern-after-1366-light-en.png",
+      "sha256": "8d0d4e86b5c17d999fb2454bbac8a60317cd4c6ff17c76f1c85b6acf3e1982f6",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "20px",
+          "paddingRight": "20px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-1366-light-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "busy-modern-after-1366-light-zh-TW.png",
+      "sha256": "7787de0412750bbf697e428a1a37e99ca7ea73b08e67cf47dc34e695a75fd0ec",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "20px",
+          "paddingRight": "20px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-1366-dark-en",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "busy-modern-after-1366-dark-en.png",
+      "sha256": "8e9460cb900d3b96349a861511785199968cbf5293e1e061b4f4b7ae71ab819b",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "20px",
+          "paddingRight": "20px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-1366-dark-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "busy-modern-after-1366-dark-zh-TW.png",
+      "sha256": "e93bb8782b700c5826ab427faa520b273cd2d466f7de0c48e7d6650b445a1133",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "20px",
+          "paddingRight": "20px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-390-light-en",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "light",
+      "lang": "en",
+      "filename": "busy-modern-after-390-light-en.png",
+      "sha256": "3e12074e8666f186896ed6bbdf6d1a90c413f6655193b6b3a59124a20d4f22ba",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "12px",
+          "paddingRight": "12px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-390-light-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "busy-modern-after-390-light-zh-TW.png",
+      "sha256": "3263fc05175377972523349b1d1348d1316552e249f5b31010019f71056fc770",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "12px",
+          "paddingRight": "12px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-390-dark-en",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "busy-modern-after-390-dark-en.png",
+      "sha256": "6f3744b50d95f994c84aea728f4a48afad4ffac3adb4f148a1252d47537034e0",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "12px",
+          "paddingRight": "12px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    },
+    {
+      "key": "busy-modern-after-390-dark-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "busy-modern-after-390-dark-zh-TW.png",
+      "sha256": "86f24636d24a300c0fc014f70cb333c2127deee6e15c0933881ca6562e3b2748",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false,
+      "layout": {
+        "thread": {
+          "paddingLeft": "12px",
+          "paddingRight": "12px"
+        },
+        "dock": {
+          "paddingLeft": "0px",
+          "paddingRight": "0px"
+        }
+      }
+    }
+  ],
+  "scope": "Leader-requested busy-state fixture: own question queued with ahead=0; agent reported working on other work. Modern direct view only; production UI/source hashes identical to the earlier32 frames. No live Hub/Fleet/provider/CLI/model. One browser and loopback fixture closed.",
+  "checks": [
+    {
+      "name": "fixture-grant",
+      "pass": true
+    },
+    {
+      "name": "fixture-room",
+      "pass": true
+    },
+    {
+      "name": "fixture-modern-members",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-light-en:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-light-zh-TW:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-dark-en:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-1366-dark-zh-TW:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-light-en:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-light-zh-TW:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-dark-en:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "busy-modern-after-390-dark-zh-TW:busy-waiting-copy",
+      "pass": true
+    },
+    {
+      "name": "source-byte-identical",
+      "pass": true
+    },
+    {
+      "name": "resource-bound",
+      "pass": true
+    }
+  ],
+  "cleanedUp": true,
+  "preExisting": {
+    "statusTimestamp": "The left18:01 status event has no Viewer before and after in both legacy390zh-TW themes; right-aligned question retains Viewer. Shared status renderer emits time without sender.",
+    "threadGutters": "12px each side; identical shared CSS and spacing tokens before/after.",
+    "source": [
+      {
+        "path": "src/ui/shared/app.css",
+        "baseBlob": "351b713a35145c3b52ac83325635e4628eca9d60",
+        "candidateBlob": "351b713a35145c3b52ac83325635e4628eca9d60"
+      },
+      {
+        "path": "src/ui/shared/tokens.css",
+        "baseBlob": "bff70d3b4876ff4f9e354cfcb110b727164f6bef",
+        "candidateBlob": "bff70d3b4876ff4f9e354cfcb110b727164f6bef"
+      },
+      {
+        "path": "src/ui/shared/chat-thread.js",
+        "baseBlob": "7f7cd8da411a40191da7daa04770e3a74f0c8a86",
+        "candidateBlob": "7f7cd8da411a40191da7daa04770e3a74f0c8a86"
+      }
+    ]
+  }
+}

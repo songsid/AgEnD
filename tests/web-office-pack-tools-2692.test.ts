@@ -115,8 +115,8 @@ describe("the `office_packs` feature: off unless set true", () => {
   });
 
   it("unset, null or false is off — out of the menu and refused, naming office_pack_access; its own switch, else the default's", () => {
-    expect(dashboardFeaturesOff({ appearance: true, office: true })).toEqual(["office_packs"]);
-    expect(dashboardFeaturesOff({ appearance: true, office: true, office_packs: true })).toEqual([]);
+    expect(dashboardFeaturesOff({ appearance: true, office: true, scene: true })).toEqual(["office_packs"]);
+    expect(dashboardFeaturesOff({ appearance: true, office: true, office_packs: true, scene: true })).toEqual([]);
     const worker = TOOLS.filter(x => TOOL_PROFILES.worker.includes(x.name));
     expect(withoutFeatures(worker, dashboardFeaturesOff({ office: true })).map(x => x.name)).not.toContain("office_pack_upload");
     expect(withoutFeatures(worker, dashboardFeaturesOff({ office_packs: true })).map(x => x.name)).toEqual(expect.arrayContaining(["office_pack_upload", "office_pack_list"]));
@@ -628,7 +628,7 @@ describe("approval: a change waits for an admin's yes", () => {
     const r = await send(t, "office_pack_upload", [SOURCE()]) as any;
     vi.setSystemTime(1_000_000 + OFFICE_PACK_TOOL_LIMITS.pendingMs + 1);
     expect(t.pendingViews()).toEqual([]);
-    expect(settled).toEqual([[r.pending.id, expect.stringMatching(/not approved in time; nothing changed/)]]);
+    expect(settled).toEqual([[r.pending.id, expect.stringMatching(/the approval time ran out; everything stays as it was/)]]);
     expect(t.setApproval("apply", "admin")).toEqual({ ok: true, approval: "apply" });
     expect(t.setApproval("later", "admin")).toMatchObject({ ok: false });
     const again = new OfficePackTools({ skins, offices, allowedAgents: () => [], notice: () => {}, settled: () => {}, changed: () => {} });

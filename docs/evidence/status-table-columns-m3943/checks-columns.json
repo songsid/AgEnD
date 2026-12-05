@@ -1,0 +1,30 @@
+[
+  {
+    "case": "desk-light-en",
+    "total": 5,
+    "filtered": 4,
+    "keptAfterReload": true,
+    "menuScrolls": false
+  },
+  {
+    "case": "desk-dark-zh-TW",
+    "total": 5,
+    "filtered": 4,
+    "keptAfterReload": true,
+    "menuScrolls": false
+  },
+  {
+    "case": "phone-light-en",
+    "total": 5,
+    "filtered": 4,
+    "keptAfterReload": true,
+    "menuScrolls": true
+  },
+  {
+    "case": "phone-dark-zh-TW",
+    "total": 5,
+    "filtered": 4,
+    "keptAfterReload": true,
+    "menuScrolls": false
+  }
+]

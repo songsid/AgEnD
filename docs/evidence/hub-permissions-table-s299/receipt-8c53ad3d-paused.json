@@ -1,0 +1,649 @@
+{
+  "source": "8c53ad3d47e7b4f72821445331c4f58a5b817634",
+  "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
+  "checks": [
+    {
+      "name": "both TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "paused-desk-light-en: paused step 2",
+      "ok": true
+    },
+    {
+      "name": "paused-desk-light-zh-TW: paused step 2",
+      "ok": true
+    },
+    {
+      "name": "paused-phone-dark-en: paused step 2",
+      "ok": true
+    },
+    {
+      "name": "paused-phone-dark-zh-TW: paused step 2",
+      "ok": true
+    },
+    {
+      "name": "seeded on",
+      "ok": true
+    },
+    {
+      "name": "seeded paused",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "paused-desk-light-en-table.png",
+      "sha256": "eadb059ada7a3fdb0b43933d060c3e2fb6bbf5b56cdb55f74d2f42d867804c04"
+    },
+    {
+      "path": "paused-desk-light-en-step2.png",
+      "sha256": "dfb824212dcc9842f30ad73ad653c2832595c4ccee0dd64a056c10903a1ad78d"
+    },
+    {
+      "path": "paused-desk-light-zh-TW-table.png",
+      "sha256": "92fab2f666955caffe7a87ba6eaf105b0521c0fd83598efee9137193bd806aba"
+    },
+    {
+      "path": "paused-desk-light-zh-TW-step2.png",
+      "sha256": "7c5edd4b0285661111973c959b41349cb6f732e41779d73a569f2da71bb77b0a"
+    },
+    {
+      "path": "paused-phone-dark-en-table.png",
+      "sha256": "31d65fe87b5faeb4e3dec9dd35fab0d498b865d9702296aa384b6beb45f9870b"
+    },
+    {
+      "path": "paused-phone-dark-en-step2.png",
+      "sha256": "5a8c2686292d99534bc2f0e109a3c979118d9a0810d976c4f189e84a7e07509b"
+    },
+    {
+      "path": "paused-phone-dark-zh-TW-table.png",
+      "sha256": "cbe5d2883e54c337a7bb94ec621f71045cf3702159b4e8dadd55176bdf14c23a"
+    },
+    {
+      "path": "paused-phone-dark-zh-TW-step2.png",
+      "sha256": "e1c61dbe8a999a1d3de9fca32cd914ddcbea3d63066f4329e54ee4c448fe6091"
+    }
+  ],
+  "notes": [
+    {
+      "signedIn": "morgan",
+      "url": "https://hub.example.test:35199/ui/hub"
+    },
+    {
+      "signedIn": "riley",
+      "url": "https://hub.example.test:35199/ui/hub"
+    },
+    {
+      "seed": "on",
+      "team": {
+        "status": 201
+      },
+      "teamId": "9a6a5f63-c327-483b-b3fa-ea992cf44403",
+      "policy": {
+        "preview": 200,
+        "save": 200,
+        "state": "enabled"
+      },
+      "roles": {
+        "get": 200,
+        "preview": 200,
+        "apply": 200
+      },
+      "creators": {
+        "status": 200
+      }
+    },
+    {
+      "tag": "on-desk-light-en",
+      "policyState": "enabled",
+      "entries": 3
+    },
+    {
+      "tag": "on-desk-light-en",
+      "rows": [
+        "Chat with agents Roles: Member Allowed list: 3 entries",
+        "Share agents Roles: Member Allowed list: 1 entry",
+        "Connect a Fleet Roles: Member Allowed list: 1 entry",
+        "Create rooms Hub administrators: always Everyone who can chat with agents: off Named list: 1 person, 1 team Roles: none",
+        "Use their own AI app Off for everyone",
+        "Personal agents Off for everyone"
+      ]
+    },
+    {
+      "tag": "on-desk-light-en",
+      "step2": "Who can connect a Fleet Done\nThis step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too. A live join code counts too.\n\n1 of 3 allowed-list entries lets people connect a Fleet.\n\nEdit the allowed list"
+    },
+    {
+      "tag": "on-desk-light-zh-TW",
+      "policyState": "enabled",
+      "entries": 3
+    },
+    {
+      "tag": "on-desk-light-zh-TW",
+      "rows": [
+        "和 Agent 聊天 角色：成員 允許清單：3 個",
+        "分享 Agent 角色：成員 允許清單：1 個",
+        "連接 Fleet 角色：成員 允許清單：1 個",
+        "開房間 Hub 管理員：一定可以 所有可以和 Agent 聊天的人：關 名單：1 人、1 個團隊 角色：沒有",
+        "用自己的 AI App 全部關閉",
+        "個人 Agent 全部關閉"
+      ]
+    },
+    {
+      "tag": "on-desk-light-zh-TW",
+      "step2": "誰可以連接 Fleet 已完成\n這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有效的加入碼也算完成。\n\n允許清單有 3 個項目，其中 1 個可以連接 Fleet。\n\n編輯允許清單"
+    },
+    {
+      "tag": "on-phone-dark-en",
+      "policyState": "enabled",
+      "entries": 3
+    },
+    {
+      "tag": "on-phone-dark-en",
+      "rows": [
+        "Chat with agents Roles: Member Allowed list: 3 entries",
+        "Share agents Roles: Member Allowed list: 1 entry",
+        "Connect a Fleet Roles: Member Allowed list: 1 entry",
+        "Create rooms Hub administrators: always Everyone who can chat with agents: off Named list: 1 person, 1 team Roles: none",
+        "Use their own AI app Off for everyone",
+        "Personal agents Off for everyone"
+      ]
+    },
+    {
+      "tag": "on-phone-dark-en",
+      "step2": "Who can connect a Fleet Done\nThis step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too. A live join code counts too.\n\n1 of 3 allowed-list entries lets people connect a Fleet.\n\nEdit the allowed list"
+    },
+    {
+      "tag": "on-phone-dark-zh-TW",
+      "policyState": "enabled",
+      "entries": 3
+    },
+    {
+      "tag": "on-phone-dark-zh-TW",
+      "rows": [
+        "和 Agent 聊天 角色：成員 允許清單：3 個",
+        "分享 Agent 角色：成員 允許清單：1 個",
+        "連接 Fleet 角色：成員 允許清單：1 個",
+        "開房間 Hub 管理員：一定可以 所有可以和 Agent 聊天的人：關 名單：1 人、1 個團隊 角色：沒有",
+        "用自己的 AI App 全部關閉",
+        "個人 Agent 全部關閉"
+      ]
+    },
+    {
+      "tag": "on-phone-dark-zh-TW",
+      "step2": "誰可以連接 Fleet 已完成\n這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有效的加入碼也算完成。\n\n允許清單有 3 個項目，其中 1 個可以連接 Fleet。\n\n編輯允許清單"
+    },
+    {
+      "seed": "paused",
+      "result": {
+        "preview": 200,
+        "save": 200,
+        "state": "suspended"
+      }
+    },
+    {
+      "tag": "paused-desk-light-en",
+      "policyState": "suspended",
+      "entries": 3
+    },
+    {
+      "tag": "paused-desk-light-en",
+      "rows": [
+        "Chat with agents Nobody: the allowed list is paused",
+        "Share agents Nobody: the allowed list is paused",
+        "Connect a Fleet Only with a join code, an invitation or a Hub administrator’s approval: the allowed list is paused",
+        "Create rooms Hub administrators: always Everyone who can chat with agents: off Named list: 1 person, 1 team Roles: none",
+        "Use their own AI app Off for everyone",
+        "Personal agents Off for everyone"
+      ]
+    },
+    {
+      "tag": "paused-desk-light-en",
+      "step2": "Who can connect a Fleet\nThis step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too. A live join code counts too.\n\nThe allowed list is paused: its entries let no one connect a Fleet until it is turned back on.\n\nEdit the allowed list"
+    },
+    {
+      "tag": "paused-desk-light-zh-TW",
+      "policyState": "suspended",
+      "entries": 3
+    },
+    {
+      "tag": "paused-desk-light-zh-TW",
+      "rows": [
+        "和 Agent 聊天 沒有人：允許清單已暫停",
+        "分享 Agent 沒有人：允許清單已暫停",
+        "連接 Fleet 只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停",
+        "開房間 Hub 管理員：一定可以 所有可以和 Agent 聊天的人：關 名單：1 人、1 個團隊 角色：沒有",
+        "用自己的 AI App 全部關閉",
+        "個人 Agent 全部關閉"
+      ]
+    },
+    {
+      "tag": "paused-desk-light-zh-TW",
+      "step2": "誰可以連接 Fleet\n這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有效的加入碼也算完成。\n\n允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。\n\n編輯允許清單"
+    },
+    {
+      "tag": "paused-phone-dark-en",
+      "policyState": "suspended",
+      "entries": 3
+    },
+    {
+      "tag": "paused-phone-dark-en",
+      "rows": [
+        "Chat with agents Nobody: the allowed list is paused",
+        "Share agents Nobody: the allowed list is paused",
+        "Connect a Fleet Only with a join code, an invitation or a Hub administrator’s approval: the allowed list is paused",
+        "Create rooms Hub administrators: always Everyone who can chat with agents: off Named list: 1 person, 1 team Roles: none",
+        "Use their own AI app Off for everyone",
+        "Personal agents Off for everyone"
+      ]
+    },
+    {
+      "tag": "paused-phone-dark-en",
+      "step2": "Who can connect a Fleet\nThis step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too. A live join code counts too.\n\nThe allowed list is paused: its entries let no one connect a Fleet until it is turned back on.\n\nEdit the allowed list"
+    },
+    {
+      "tag": "paused-phone-dark-zh-TW",
+      "policyState": "suspended",
+      "entries": 3
+    },
+    {
+      "tag": "paused-phone-dark-zh-TW",
+      "rows": [
+        "和 Agent 聊天 沒有人：允許清單已暫停",
+        "分享 Agent 沒有人：允許清單已暫停",
+        "連接 Fleet 只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停",
+        "開房間 Hub 管理員：一定可以 所有可以和 Agent 聊天的人：關 名單：1 人、1 個團隊 角色：沒有",
+        "用自己的 AI App 全部關閉",
+        "個人 Agent 全部關閉"
+      ]
+    },
+    {
+      "tag": "paused-phone-dark-zh-TW",
+      "step2": "誰可以連接 Fleet\n這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有效的加入碼也算完成。\n\n允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。\n\n編輯允許清單"
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "calls": {
+    "on-desk-light-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "PUT /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/teams 201",
+      "GET /hub/v1/admin/group-policy 200",
+      "POST /hub/v1/admin/group-policy/preview 200",
+      "PUT /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/roles 200",
+      "POST /hub/v1/roles/preview 200",
+      "POST /hub/v1/roles/apply 200",
+      "PUT /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "on-desk-light-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "on-phone-dark-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "on-phone-dark-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "paused-desk-light-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "GET /hub/v1/me/prefs 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "POST /hub/v1/admin/group-policy/preview 200",
+      "PUT /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "paused-desk-light-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "paused-phone-dark-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "paused-phone-dark-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 403",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ]
+  },
+  "browser": "156.0.8078.4",
+  "status": "PASS"
+}

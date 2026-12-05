@@ -51,7 +51,7 @@ const EXCLUDED: Record<string, SkipReason> = {
   working_directory: "machine", runtime: "machine", machine_id: "machine", worktree_source: "machine",
   channel_id: "binding", topic_id: "binding", general_topic: "binding",
   backend_options: "account", credential_profile: "account",
-  dashboard: "permission", office_access: "permission", office_pack_access: "permission", skipPermissions: "permission",
+  dashboard: "permission", office_access: "permission", office_pack_access: "permission", scene_access: "permission", skipPermissions: "permission",
   pre_task_command: "command",
   status_emojis: "emoji",
   quota_notice: "notice",

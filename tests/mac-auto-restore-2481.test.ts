@@ -315,7 +315,7 @@ describe("#2481 auto-restore: the notices say it was rolled back, and the data c
     expect(claimChatNotice(home, "2.3.1")).toBe(false);                 // the plain notice will not follow
     const text = restoreNoticeText(home, readAttempts(home)!, 4000, "2.2.6", "/p/.agend-rollback/2.2.6-x");
     expect(text.split("\n")).toEqual([
-      "⚠ AgEnD v2.3.1 failed to start (3 start attempts in the last 10 minutes, none completed) and never ran here. AgEnD is restoring v2.2.6 automatically, from the copy the updater kept (/p/.agend-rollback/2.2.6-x).",
+      "⚠ AgEnD v2.3.1 failed to start (3 start attempts in the last 10 minutes, none completed). AgEnD is restoring v2.2.6 automatically, from the copy the updater kept (/p/.agend-rollback/2.2.6-x).",
       "v2.3.1 may already have changed AgEnD's data before it failed. v2.2.6 reads data that 2.3 wrote (checked in CI), but if anything looks wrong, say so in the report.",
       `The error is at the end of ${join(home, "fleet.log")}. Please report it (agend doctor shows what to include): https://github.com/songsid/AgEnD/issues/new`,
     ]);

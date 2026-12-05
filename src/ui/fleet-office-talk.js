@@ -119,13 +119,15 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
       } catch { th.error = true; }
       th.loading = false; changed(name);
     },
-    async send(name, text) {
+    /** `extra`: more body fields for the send (the Test Room's `scene: {session}`); none: the body is as it always was. */
+    async send(name, text, extra) {
       const words = String(text || "").trim();
       if (!words) return false;
       const th = thread(name), clientId = rid(), mine = { key: `c-${clientId}`, role: "user", text: words, pending: true, clientId, local: true };
       th.msgs.push(mine); keep(th); changed(name);
       try {
-        const r = await f("/ui/send", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ instance: name, message: words, clientId }) });
+        const body = { ...(extra || {}), instance: name, message: words, clientId };
+        const r = await f("/ui/send", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || d.error || d.sent === false) throw new Error(d.error || "send");
         mine.pending = false;

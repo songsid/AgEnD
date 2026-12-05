@@ -211,11 +211,44 @@ export class HubMemberJournal {
     if (!row || row.stage !== "queued" || row.inputIntent) throw new HubProtocolError("uncertain");
     return this.decrypt(row).question;
   }
+  /** A terminal admission refusal records no input or outbox entry; existing committed evidence wins. */
+  rejectAdmission(question: HubQuestion, stage: "rejected" | "failed", current: () => boolean): HubReceipt {
+    return this.change(() => {
+      if (!current()) throw new HubProtocolError("stale");
+      const row = this.row(question.identity.messageId);
+      if (!row || row.contextDigest !== questionContextDigest(question)) throw new HubProtocolError("uncertain");
+      if (row.stage !== "preparing") return this.receipt(row)!;
+      if (row.inputIntent || row.deliveryId) throw new HubProtocolError("uncertain");
+      const receipt = this.advance(row, stage);
+      if (!current()) throw new HubProtocolError("stale");
+      return receipt;
+    });
+  }
+  /** A handoff definitively refused before input: end the queued receipt without creating an input intent. */
+  failBeforeInput(messageId: string): HubReceipt | null {
+    return this.change(() => {
+      const row = this.row(messageId);
+      if (!row || row.inputIntent || row.stage !== "queued") return null;
+      return this.advance(row, "failed");
+    });
+  }
+  /** A proven ended input turn without a saved answer is terminal, never automatically delivered again. */
+  finishWithoutAnswer(messageId: string): HubReceipt | null {
+    return this.change(() => {
+      const row = this.row(messageId);
+      if (!row || !row.inputIntent || !["queued", "delivered", "consumed", "uncertain"].includes(row.stage)) return null;
+      return this.advance(row, "failed");
+    });
+  }
   markInputIntent(messageId: string, request: HubAuthorizationRequest, lease: HubAuthorizationLease, fence: { current(): boolean; linkEpoch: number; revocationVersion: number }): void {
     this.change(() => {
       const row = this.row(messageId); if (!row || row.stage !== "queued" || row.inputIntent || request.phase !== "begin" || request.messageId !== messageId || !fence.current()) throw new HubProtocolError("uncertain");
       this.authorize(row, request, lease, fence); row.inputIntent = request.operationId; this.write(row);
     });
+  }
+  /** Exact pane-submission evidence. Repeated/late notifications never advance a settled row. */
+  confirmDelivery(messageId:string):HubReceipt|null {
+    return this.change(()=>{const row=this.row(messageId);if(!row||!row.inputIntent||row.stage!=="queued")return null;return this.advance(row,"delivered");});
   }
   recordEvidence(messageId: string, stage: "delivered" | "consumed" | "uncertain"): HubReceipt {
     return this.change(() => {

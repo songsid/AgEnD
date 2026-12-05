@@ -19,7 +19,7 @@ const databases: Database.Database[] = [];
 afterEach(() => { databases.splice(0).forEach(db => db.close()); vi.restoreAllMocks(); });
 const key = () => ({ realm: "example", objectId: randomUUID() });
 function gate<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
-function fixture() {
+function fixture(roleAdministrators = false) {
   const db = new Database(":memory:"); databases.push(db); db.pragma("foreign_keys=ON");
   for (const m of [HUB_AUDIT_MIGRATION, HUB_TRANSPORT_MIGRATION, ...HUB_HTTP_MIGRATIONS,
     groupPolicyMigration("hub-1", "example", "gen-1"), HUB_GROUP_RESOURCES_MIGRATION]) m.up(db);
@@ -38,7 +38,7 @@ function fixture() {
   const refresh = vi.fn(() => { expect(db.inTransaction).toBe(false); });
   const mutate = (work: (state: ReturnType<typeof transport.read>) => void) => transport.mutate({ at: now(), requestId: randomUUID(),
     actor: { kind: "local-host" }, action: "fixture.transport", result: "completed" }, work);
-  const authorization = createHubGroupAuthorization({ db, administrator, policy: policyOf, binding, audit, current, now,
+  const authorization = createHubGroupAuthorization({ db, administrator, roleAdministrators, policy: policyOf, binding, audit, current, now,
     version: () => transport.read().revocationVersion, advanceAuthorization: () => mutate(s => { s.revocationVersion++; }), refreshAuthorization: refresh });
   const inventory = createHubGroupAdminInventory({ db, transport, realm: "example" });
   const reads = createHubGroupAdminReads({ administrator, directory, current, binding, policy: policyOf, inventory, authorization });
@@ -81,8 +81,8 @@ describe("Hub group admin read and exact resume", () => {
     const w = fixture(); w.generation("gen-2"); w.policyOf.mockImplementation(() => { throw Error("strict mismatched store"); });
     expect(await w.reads.read(w.ctx)).toMatchObject({ binding: "repair-required", policy: null, paused: [] }); expect(w.policyOf).not.toHaveBeenCalled();
   });
-  it.each(["read", "resolve", "resume"] as const)("requires the configured directory administrator for %s", async method => {
-    const w = fixture(); w.authenticate.mockResolvedValue({ kind: "directory", person: w.owner, sessionId: "other-session" });
+  it.each(["read", "resolve", "resume"] as const)("requires an authorized directory administrator for %s", async method => {
+    const w = fixture(); w.authenticate.mockResolvedValue({ kind: "directory", person: { ...w.owner, realm: "other" }, sessionId: "other-session" });
     const pending = method === "read" ? w.reads.read(w.ctx) : method === "resolve" ? w.reads.resolve({ dn: "CN=G,DC=example,DC=test" }, w.ctx)
       : w.reads.resume({ resource: { kind: "fleet", id: w.fleetId, revision: 1 }, expectedPolicyRevision: 1, expectedLifecycleRevision: 1 }, w.ctx);
     await expect(pending).rejects.toMatchObject({ code: "denied" }); expect(w.lookup).not.toHaveBeenCalled(); expect(w.groups).not.toHaveBeenCalled();
@@ -147,6 +147,13 @@ describe("Hub group admin read and exact resume", () => {
     if (changed === "policy") request.expectedPolicyRevision++; else if (changed === "lifecycle") request.expectedLifecycleRevision++; else request.resource.revision++;
     expect(await w.reads.resume(request, w.ctx)).toEqual({ ok: false, code: "conflict" });
     expect(w.groups).not.toHaveBeenCalled(); expect(w.refresh).not.toHaveBeenCalled();
+  });
+  it("allows a second authorized administrator to read and resume in the group-policy control", async () => {
+    const w = fixture(true), { request } = await w.seed();
+    w.authenticate.mockResolvedValue({ kind: "directory", person: w.other, sessionId: "second-admin" });
+    const view = await w.reads.read(w.ctx);
+    expect(view.paused).toHaveLength(1);
+    await expect(w.reads.resume(request, w.ctx)).resolves.toMatchObject({ ok: true, state: "active" });
   });
   it.each(["unknown", "deny"] as const)("never resumes on %s membership", async kind => {
     const w = fixture(), { resource, request } = await w.seed();

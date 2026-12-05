@@ -55,7 +55,7 @@ it.each(["en", "zh-TW"] as const)("one line (%s): the cached mark is a clock bes
   const p = await mount(lang, "compact");
   const row = staleRow(p);
   expect(row.className).toContain("is-one");
-  expect(row.querySelector(".u-na")).toBeTruthy();
+  expect(row.querySelector(".u-agents-tip .info-tip-btn"), "M-4002: the agents' ⓘ (here its no-agents case)").toBeTruthy();
   const mark = row.querySelector(".u-crow-stale");
   expect(mark.querySelector(".u-crow-stale-icon")?.getAttribute("aria-hidden")).toBe("true");
   expect(mark.querySelector(".u-crow-stale-icon svg")).toBeTruthy();

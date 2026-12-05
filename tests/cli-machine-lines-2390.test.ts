@@ -107,11 +107,11 @@ describe("#2390 follow-up: English pinned to the byte (Fable's surviving mutants
   it("bugreport.next_link and next_submit", () => {
     setLocale("en");
     expect(t("bugreport.next_link", "/r/out.json", "/r/out.json.md", "d1g")).toBe(
-      "Local review snapshot: /r/out.json\nShareable redacted report file: /r/out.json.md\nNo report sent. Review the exact text above, then approve SHA256 d1g.\n"
-      + "To generate the prefilled link: agend bug-report --draft <draft-file> --approve d1g\nIf you do not use GitHub, share the report Markdown file yourself. No upload is performed.");
+      "Local review snapshot: /r/out.json\nShareable redacted report file: /r/out.json.md\nThe report stays on this computer until you approve it. Review the exact text above, then approve SHA256 d1g.\n"
+      + "To generate the prefilled link: agend bug-report --draft <draft-file> --approve d1g\nWithout GitHub, share the report Markdown file yourself.");
     expect(t("bugreport.next_submit", "/r/out.json", "/r/out.json.md", "d1g")).toBe(
-      "Local review snapshot: /r/out.json\nShareable redacted report file: /r/out.json.md\nNo report sent. Review the exact text above, then approve SHA256 d1g.\n"
-      + "To submit with existing host gh login: agend bug-report --draft <draft-file> --approve d1g --submit\nIf you do not use GitHub, share the report Markdown file yourself. No upload is performed.");
+      "Local review snapshot: /r/out.json\nShareable redacted report file: /r/out.json.md\nThe report stays on this computer until you approve it. Review the exact text above, then approve SHA256 d1g.\n"
+      + "To submit with existing host gh login: agend bug-report --draft <draft-file> --approve d1g --submit\nWithout GitHub, share the report Markdown file yourself.");
   });
 
   it("cli.service_redirect", () => {

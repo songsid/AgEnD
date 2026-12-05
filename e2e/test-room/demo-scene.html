@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Test Room demo scene</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f4f1ea; color: #222; font: 14px system-ui, sans-serif; }
+  #stage { display: block; width: min(100%, calc(72vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; margin: 0 auto; }
+  #bar { padding: 8px 12px; display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  #note { min-height: 1.4em; color: #555; }
+</style>
+</head>
+<body>
+<canvas id="stage" width="960" height="540" aria-label="Demo scene"></canvas>
+<div id="bar">
+  <span>Mood: <strong id="mood">calm</strong></span>
+  <span>Gold: <strong id="gold">0</strong></span>
+  <span id="note"></span>
+</div>
+<script>
+// A small demo for the Test Room. Its only channel is window.AgendScene: it hears init, act, activity.end, state.reset
+// and asset; it says state, activity.done and interact. No network, no external script. Every piece of text it shows is
+// set with textContent (an errand's description comes from the agent's own words).
+(function () {
+  "use strict";
+  var S = window.AgendScene;
+  var canvas = document.getElementById("stage"), ctx = canvas.getContext("2d");
+  var moodEl = document.getElementById("mood"), goldEl = document.getElementById("gold"), noteEl = document.getElementById("note");
+  var people = {};          // id -> { name, x, y, tx, ty, pose, bubble, bubbleUntil, timer, errand }
+  var order = [];
+  var st = { mood: "calm", gold: 0, note: "", following: false };
+  var lastSent = 0, pending = false;
+
+  function layout() {
+    order.forEach(function (id, i) {
+      var p = people[id];
+      p.homeX = 160 + i * 200; p.homeY = 300;
+      if (!p.moving) { p.x = p.homeX; p.y = p.homeY; }
+    });
+  }
+  function reportState() {
+    // The host keeps the latest value at most twice a second; the scene only needs to say when something changed.
+    if (pending) return;
+    pending = true;
+    setTimeout(function () {
+      pending = false;
+      S.send("state", { data: { mood: st.mood, gold: st.gold, note: st.note, following: st.following } });
+    }, 500);
+  }
+  function setNote(text) { noteEl.textContent = text; }
+  function paintBar() { moodEl.textContent = st.mood; goldEl.textContent = String(st.gold); }
+
+  function addPerson(m) {
+    if (people[m.id]) { people[m.id].name = m.name; return; }
+    people[m.id] = { name: m.name, x: 0, y: 0, tx: null, ty: null, pose: "idle", bubble: "", bubbleUntil: 0, timer: 0, errand: null, moving: false };
+    order.push(m.id);
+  }
+
+  function endErrand(id, notify) {
+    var p = people[id];
+    if (!p || !p.errand) return;
+    clearTimeout(p.timer);
+    p.errand = null; p.moving = false; p.tx = null; p.pose = "idle";
+    if (notify) S.send("activity.done", { agent: id });
+  }
+
+  function startErrand(id, args) {
+    var p = people[id];
+    if (!p) return;
+    endErrand(id, false);
+    var place = args && args.place === "library" ? "library" : "shop";
+    p.errand = { place: place, description: typeof (args && args.description) === "string" ? args.description : "" };
+    p.moving = true; p.pose = "walking";
+    p.tx = place === "shop" ? 60 : 900; p.ty = 120;
+    setNote(p.name + ": " + p.errand.description.slice(0, 100));   // plain text on purpose
+    // The demo errand takes four seconds, then the scene says it is done.
+    p.timer = setTimeout(function () {
+      if (!people[id] || !people[id].errand) return;
+      st.gold = Math.min(9999, st.gold + 10);
+      paintBar(); reportState();
+      endErrand(id, true);
+    }, 4000);
+  }
+
+  S.on("init", function (msg) {
+    (msg.members || []).forEach(addPerson);
+    if (msg.saved && typeof msg.saved === "object") {
+      if (typeof msg.saved.mood === "string") st.mood = msg.saved.mood;
+      if (typeof msg.saved.gold === "number") st.gold = msg.saved.gold;
+    }
+    layout(); paintBar();
+    order.forEach(function (id) { people[id].x = people[id].homeX; people[id].y = people[id].homeY; });
+    reportState();
+  });
+
+  S.on("act", function (msg) {
+    var id = msg.agent, p = people[id];
+    if (!p) return;
+    if (msg.action === "follow") {
+      p.pose = "following"; p.bubble = "Following"; p.bubbleUntil = Date.now() + 2000;
+      st.following = true; reportState();
+    } else if (msg.action === "stop_follow") {
+      p.pose = "idle"; st.following = false; reportState();
+    } else if (msg.action === "errand") {
+      startErrand(id, msg.args);
+    } else if (msg.action === "emote") {
+      var kind = msg.args && msg.args.kind;
+      p.bubble = kind === "sad" ? "..." : kind === "wave" ? "Hi!" : ":)";
+      p.bubbleUntil = Date.now() + 2000;
+      if (kind === "happy") st.mood = "happy";
+      if (kind === "sad") st.mood = "sulky";
+      paintBar(); reportState();
+    }
+  });
+
+  S.on("activity.end", function (msg) {
+    // cancel or timeout: stop walking, and do not report the errand done.
+    if (msg.reason !== "done") endErrand(msg.agent, false);
+  });
+
+  S.on("state.reset", function () {
+    st = { mood: "calm", gold: 0, note: "", following: false };
+    order.forEach(function (id) { endErrand(id, false); people[id].pose = "idle"; });
+    setNote(""); paintBar(); reportState();
+  });
+
+  // A click on a person: an interaction, which the host accepts only on the person's own click.
+  canvas.addEventListener("click", function (e) {
+    var r = canvas.getBoundingClientRect();
+    var x = (e.clientX - r.left) * canvas.width / r.width, y = (e.clientY - r.top) * canvas.height / r.height;
+    for (var i = 0; i < order.length; i++) {
+      var p = people[order[i]];
+      if (Math.abs(x - p.x) < 50 && Math.abs(y - p.y) < 60) { S.send("interact", { agent: order[i], id: "pat" }); return; }
+    }
+  });
+
+  function step() {
+    order.forEach(function (id) {
+      var p = people[id];
+      if (p.tx !== null) {
+        var dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy);
+        if (d > 4) { p.x += dx / d * 3; p.y += dy / d * 3; } else { p.tx = null; }
+      } else if (p.moving === false && p.pose !== "walking") {
+        p.x += (p.homeX - p.x) * 0.1; p.y += (p.homeY - p.y) * 0.1;
+      }
+      if (p.bubble && Date.now() > p.bubbleUntil) p.bubble = "";
+    });
+    draw();
+    requestAnimationFrame(step);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#e8e0cf"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#b9c9b0"; ctx.fillRect(0, 90, canvas.width, 8);
+    order.forEach(function (id) {
+      var p = people[id];
+      ctx.beginPath(); ctx.fillStyle = p.pose === "following" ? "#7fb3d5" : p.pose === "walking" ? "#f0b27a" : "#a9cce3";
+      ctx.arc(p.x, p.y, 36, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#222"; ctx.font = "16px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(p.name, p.x, p.y + 60);
+      if (p.bubble) { ctx.fillStyle = "#fff"; ctx.fillRect(p.x - 46, p.y - 84, 92, 28); ctx.fillStyle = "#222"; ctx.fillText(p.bubble, p.x, p.y - 64); }
+    });
+  }
+
+  requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>

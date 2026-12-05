@@ -66,6 +66,26 @@ describe("S1 additive display and connection cleanup", () => {
     expect(view.body.fleets).toEqual([expect.objectContaining({ id: a.binding.fleetId, label: "Carol's laptop", source: "group", createdAt: expect.any(Number) })]);
     expect(view.text).not.toContain(issued.body.credential);
   });
+  it("refuses notice review from the pairing session but accepts another session of the same owner", async () => {
+    const { r } = await world(), pairing = await attempt(r);
+    const initiating = await pairing.approve("carol");
+    expect(initiating.response.status).toBe(200);
+    expect((await pairing.redeem()).status).toBe(200);
+
+    const owner = await r.signIn("carol");
+    const listing = await r.call(owner, "GET", "/hub/v1/notices");
+    expect(listing.status).toBe(200);
+    expect(listing.body.notices).toEqual([expect.objectContaining({ id: expect.any(String), fleetId: pairing.binding.fleetId })]);
+    const [{ id }] = listing.body.notices;
+    const review = `/hub/v1/notices/${id}/review`;
+    const reviews = r.db.prepare("SELECT kind FROM hub_pairing_notice_reviews WHERE notice_id=?");
+
+    expect(await r.call(initiating.browser, "POST", review)).toMatchObject({ status: 404, body: { code: "not-found" } });
+    expect(reviews.all(id)).toEqual([]);
+    expect(await r.call(owner, "POST", review)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(reviews.all(id)).toEqual([{ kind: "person" }]);
+    expect((await r.call(owner, "GET", "/hub/v1/notices")).body.notices).toEqual([expect.objectContaining({ id, reviewed: true })]);
+  });
   it("answers offer-pending and lets the same browser request continue after stopping its quick offer", async () => {
     const { r } = await world(), carol = await r.signIn("carol");
     const offer = await r.call(carol, "POST", "/hub/v1/quick-pairing", { label: "Other computer" }); expect(offer.status).toBe(200);

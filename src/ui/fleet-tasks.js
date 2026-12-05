@@ -19,16 +19,17 @@ import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
-import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, boardReadOnly, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, wrapUpText, writeStored } from "./fleet-task-common.js";
+import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, boardReadOnly, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, startFilters, writeDisplay } from "./fleet-task-view.js";
 import { CreateMainDialog } from "./fleet-task-create.js";
 import { InstancesDrawer } from "./fleet-task-work.js";
-import { RunMark, inProgressBy, runOf, useRunContext } from "./fleet-task-run.js";
+import { RunMark, inProgressBy, readyOpenBy, runOf, useRunContext } from "./fleet-task-run.js";
 import { OwnerChip, otherWorkers, quietInfo } from "./fleet-task-owner.js";
 import { InsightsDialog } from "./fleet-task-stats.js";
 import { ToSort, sortCount } from "./fleet-task-sort.js";
+import { UnreadStrip, UnreadMark, markFor, useUnreadCards } from "./fleet-task-unread.js";
 import { ArchiveDialog, ArchivedLink, ArchivedTag, DONE_PAGE, newestDone, weekLabel } from "./fleet-task-archive.js";
 
 const PROJECT_KEY = "agend_tasks_project";
@@ -146,6 +147,7 @@ export function TaskBoardTab({ lease }) {
     try {
       const u = new URL(globalThis.location.href);
       if (id === null) u.searchParams.delete("card"); else u.searchParams.set("card", id);
+      if (/^#c\d+$/.test(u.hash)) u.hash = "";           // a comment's anchor (#c42) belongs to the card it was made for
       const depth = id === null ? 0 : replace ? Math.max(1, depthNow()) : depthNow() + 1;
       const state = id === null ? null : { ...(globalThis.history.state || {}), tbCard: depth };
       if (replace || id === null) globalThis.history.replaceState(state, "", u); else globalThis.history.pushState(state, "", u);
@@ -300,7 +302,7 @@ export function TaskBoardTab({ lease }) {
   return html`<div class="tb" onContextMenu=${onMenu}>
     ${writable ? null : html`<p class="tb-readonly" role="note"><${Icon} name="eye" size=${16} />${t("tasks.readOnly")}</p>`}
     ${writable && !openId ? html`<${BoardOffNote} names=${boardOff} />` : null}
-    ${openId ? html`<${CardPage} key=${openId} id=${openId} tick=${tick} projects=${projects} cards=${cards} boardOff=${boardOff} doing=${inProgressBy(cards)} writable=${writable} place=${writable ? placeOf(cards, openId, reload) : null}
+    ${openId ? html`<${CardPage} key=${openId} id=${openId} tick=${tick} projects=${projects} cards=${cards} boardOff=${boardOff} doing=${inProgressBy(cards)} ready=${readyOpenBy(cards)} writable=${writable} place=${writable ? placeOf(cards, openId, reload) : null}
       steps=${stepsOf(trail, openId, cards)} where=${where} back=${t(display.view === "list" ? "taskcard.backList" : "taskcard.backBoard")}
       onBack=${closeCard} onOpen=${openCard} onStep=${stepToCard} reloadBoard=${reload} />` : body}
     ${menuCard ? html`<${CardMenu} at=${{ x: menu.x, y: menu.y }} label=${t("taskmenu.label", menuCard.id)} onClose=${closeMenu}
@@ -343,6 +345,7 @@ function Home({ cards, projects, stats, writable, onOpenProject, onOpen, onDialo
         <${InstancesButton} onClick=${onInstances} />
         ${writable ? html`<button type="button" class="btn btn-primary" onClick=${() => onDialog({ kind: "project", project: null })}><${Icon} name="plus" size=${16} />${t("tasks.newProject")}</button>` : null}</div>
     </div>
+    <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${Waiting} cards=${cards} writable=${writable} onOpen=${onOpen} reload=${reload} />
     <${ToSort} cards=${cards} projects=${projects} writable=${writable} onOpen=${onOpen} onOpenNoProject=${() => onOpenProject(NO_PROJECT)} reload=${reload} />
     ${active.length || loose ? html`<div class="tb-projects">
@@ -414,7 +417,7 @@ function Waiting({ cards, writable, onOpen, reload }) {
         <${StatusPill} status=${c.status} />
         <button type="button" class="tb-wait-title" onClick=${() => onOpen(c.id)}><span class="tb-code">${c.id}</span> ${c.title}
           ${c.status === "blocked" && c.blockedReason ? html`<span class="tb-wait-reason">${c.blockedReason}</span>` : null}
-          ${c.status === "review" && wrapUpText(c) ? html`<span class="tb-wait-reason wrapup">${t("tasks.wrapLine", wrapUpText(c))}</span>` : null}</button>
+          ${c.status === "review" && checklistText(c) ? html`<span class="tb-wait-reason wrapup">${checklistText(c)}</span>` : null}</button>
       </div>
       <div class="tb-wait-actions">
         ${c.assignee ? html`<span class="muted">${c.assignee}</span>` : null}
@@ -490,6 +493,8 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   // What each instance with a card in progress is doing, and how many cards it has — one read of the store for
   // the whole board; a tile or row says "running" only when it is the instance's one.
   const runs = useRunContext(cards);
+  // What is new for this person (their cards someone answered, named them on or handed them): the marks and the strip.
+  const unread = useUnreadCards();
   const live = cards.filter((c) => c.kind === "main" && projectKey(c) === key && c.status !== "cancelled");
   // What the filters offer: this project's main tasks and their sub tasks.
   const own = live.flatMap((c) => [c, ...(subsOf.get(c.id) || [])]);
@@ -514,7 +519,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     : matched.flatMap((c) => [c, ...(subsOf.get(c.id) || [])]));
   const listBody = () => {
     const rows = listRows(mains, subsOf, display, filters, now, query);
-    return rows.length === 0 ? empty() : html`<${ListView} rows=${rows} display=${display} subsOf=${subsOf} byId=${byId} flashed=${flashed} now=${now} runs=${runs}
+    return rows.length === 0 ? empty() : html`<${ListView} rows=${rows} display=${display} subsOf=${subsOf} byId=${byId} flashed=${flashed} now=${now} runs=${runs} unread=${unread}
       expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)} />${moreDone}`;
   };
 
@@ -649,6 +654,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
         ${archived || !writable ? null : html`<button type="button" class="btn btn-primary" onClick=${onCreate}><${Icon} name="plus" size=${16} />${t("tasks.newMain")}</button>`}
       </div>
     </div>
+    <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${TaskToolbar} cards=${own} display=${display} onDisplay=${onDisplay} filters=${filters} onFilters=${onFilters} query=${query} onQuery=${onQuery} archiving=${archiveDays > 0}
       scroller=${display.view === "list" ? null : { reach, by: scrollColumns }} />
     ${display.view === "list" ? listBody() : mains.length === 0 && !drag ? empty()
@@ -669,7 +675,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
           ${status === "done" && archiveDays > 0 ? html`<p class="muted tb-done-week tb-done-week-line" title=${t("tasksArchive.weekTip")}>${weekLabel(stats)}</p>` : null}
           ${cellItems(list, drag ? drag.id : null, line, (card, dragging) => {
             const lit = Math.max(flashed.get(card.id) || 0, ...(subsOf.get(card.id) || []).map((s) => flashed.get(s.id) || 0));
-            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} subs=${subsOf.get(card.id)} runs=${runs} writable=${writable} cards=${cards} lead=${lead}
+            return html`<${Tile} key=${card.id} card=${card} dragging=${dragging} flash=${now - lit < 4000} subs=${subsOf.get(card.id)} runs=${runs} unread=${markFor(card, subsOf.get(card.id), unread)} writable=${writable} cards=${cards} lead=${lead}
               expanded=${!!expanded[card.id]} onToggleSubs=${() => toggleSubs(card.id)}
               onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} onKeyMove=${(e) => keyMove(card, e)}
               onDragStart=${(e) => { e.dataTransfer.setData("text/plain", card.id); e.dataTransfer.effectAllowed = "move"; setDrag(card); }} onDragEnd=${end} />`;
@@ -713,14 +719,14 @@ function NowLine({ now, label = true }) {
  * the counts. The tile is as tall as its content; a main task can open up its sub tasks. No coloured bar at its left edge.
  * A card whose agent is running says so with the "Running" mark in its status line (and keeps its accent edge and tint).
  */
-function Tile({ card, dragging, flash, subs = [], runs, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
+function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded, writable, cards, lead, onToggleSubs, onOpen, onMore, onOwner, onKeyMove, onDragStart, onDragEnd }) {
   const accepted = card.acceptance.filter((a) => a.done).length;
   const progress = card.progress;
   const hasSubs = !!progress && progress.total > 0;
   // The board carries only recently finished sub tasks; older ones are counted, not listed.
   const older = hasSubs ? progress.total - subs.length : 0;
   const replied = card.lastComment && card.lastComment.authorKind !== "person";
-  const gap = card.status === "review" ? wrapUpText(card) : "";
+  const gap = card.status === "review" ? checklistText(card) : "";
   // Who works on a main task now (a step may be its reviewer's), rather than who owns it.
   const now = hasSubs ? currentWork(card, subs) : null;
   const workers = now ? otherWorkers(workersOf(now.cards), card.assignee || "") : [];
@@ -731,15 +737,15 @@ function Tile({ card, dragging, flash, subs = [], runs, expanded, writable, card
   const toggle = (e) => { e.stopPropagation(); onToggleSubs(); };
   const toggleTitle = expanded ? t("tasks.hideSubs") : t("tasks.showSubs");
   // The tile is a group, not a button: its title is the control (keyboard, screen readers); a click anywhere opens it.
-  return html`<div class=${`tb-tile st-${card.status}${dragging ? " dragging" : ""}${flash ? " flash" : ""}${running ? " running" : ""}`} data-tile=${card.id}
+  return html`<div class=${`tb-tile st-${card.status}${dragging ? " dragging" : ""}${flash ? " flash" : ""}${running ? " running" : ""}${unread ? " has-unread" : ""}`} data-tile=${card.id}
     draggable=${writable} onDragStart=${writable ? onDragStart : undefined} onDragEnd=${writable ? onDragEnd : undefined}
     onClick=${(e) => { if (e.target && e.target.closest && e.target.closest(".tb-owner-pop")) return; onOpen(card.id); }}>
     <div class="tb-tile-top">
       <span class="tb-code">${card.id}</span>
+      <${UnreadMark} unread=${unread} />
       ${card.priority === "urgent" || card.priority === "high" ? html`<span class=${`tb-tag p-${card.priority}`}>${t(card.priority === "urgent" ? "tasks.urgentTag" : "tasks.highTag")}</span>` : null}
       <span class="tb-tile-tags">
         ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span>` : null}
-        ${gap ? html`<span class="tb-tag wrapup" title=${t("tasks.wrapLine", gap)}>${t("tasks.wrapTag")}</span>` : null}
       </span>
       <span class="tb-grow"></span>
       ${card.size ? html`<span class="tb-size" title=${t("tasks.size")}>${t(`tasks.size${card.size}`)}</span>` : null}
@@ -752,7 +758,10 @@ function Tile({ card, dragging, flash, subs = [], runs, expanded, writable, card
       ${status.kind === "blocked" ? (status.reason
           ? html`<div class="tb-tile-note st-blocked" title=${status.reason}><${Icon} name="alert" size=${13} /><span>${status.reason}</span></div>`
           : html`<${NowLine} now=${status.now} />`)
-        : status.kind === "review" ? html`<div class=${`tb-tile-waits${status.you ? " you" : ""}`} title=${status.label}>${status.label}</div>`
+        : status.kind === "review" ? html`<div class="tb-tile-review">
+            <div class=${`tb-tile-waits${status.you ? " you" : ""}`} title=${status.label}>${status.label}</div>
+            ${gap ? html`<div class="tb-tile-note wrapup" title=${gap}><span>${gap}</span></div>` : null}
+          </div>`
         : status.kind === "running" ? (status.run
           ? html`<div class="tb-tile-run"><${RunMark} run=${status.run} />${status.now ? html`<${NowLine} now=${status.now} label=${false} />` : null}</div>`
           : html`<${NowLine} now=${status.now} />`)
@@ -771,7 +780,7 @@ function Tile({ card, dragging, flash, subs = [], runs, expanded, writable, card
       <span class="tb-tile-stats">
         ${hasSubs && status && status.kind !== "progress" ? html`<button type="button" class=${`tb-tile-subs${progress.blocked ? " has-blocked" : ""}`} aria-expanded=${expanded ? "true" : "false"} title=${toggleTitle} onClick=${toggle}>
           <${Icon} name="chevron" size=${13} cls=${expanded ? "tb-chev open" : "tb-chev"} />${progress.done}/${progress.total}${progress.blocked ? html`<${Icon} name="alert" size=${12} />` : null}</button>` : null}
-        ${card.acceptance.length ? html`<span class=${accepted === card.acceptance.length ? "all" : ""} title=${t(card.kind === "main" ? "tasks.definition" : "tasks.acceptance")}><${Icon} name="check" size=${13} />${accepted}/${card.acceptance.length}</span>` : null}
+        ${card.acceptance.length && !gap ? html`<span class=${accepted === card.acceptance.length ? "all" : ""} title=${t(card.kind === "main" ? "tasks.definition" : "tasks.acceptance")}><${Icon} name="check" size=${13} />${accepted}/${card.acceptance.length}</span>` : null}
         ${waitsOn(card) ? html`<span title=${t("tasks.waitsFor", waitsList(card, ", "))}><${Icon} name="clock" size=${13} /></span>` : null}
         ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${13} />${card.commentCount}</span>` : null}
         ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${13} />${card.attachmentCount}</span>` : null}

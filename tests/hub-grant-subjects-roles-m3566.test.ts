@@ -1,7 +1,7 @@
 /** M-3566: owner grant search and AD-group grant checks keep working once a roles policy is the stored canonical policy. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import { initialGroupPolicy } from "../src/hub/group-policy/model.js";
 import { convertGroupPolicy } from "../src/hub/roles/convert.js";
@@ -14,8 +14,10 @@ afterEach(async () => { for (const r of rigs.splice(0)) await r.close(); vi.rest
 
 async function world() {
   const at = Date.now();
-  const r = await s3bRig({ now: () => at }); rigs.push(r);
-  const owner = r.addPerson("olivia"), recipient = r.addPerson("alex", "Alex Chen");
+  // M-4147: only a Hub admin grants a whole AD group, so the owner here is the Hub's administrator.
+  const ownerKey = person();
+  const r = await s3bRig({ now: () => at, administrator: ownerKey }); rigs.push(r);
+  const owner = r.addPerson("olivia", "olivia", ownerKey), recipient = r.addPerson("alex", "Alex Chen");
   const group = { realm: "corp", objectId: randomUUID() }, dn = "CN=Engineering,DC=example,DC=test";
   Object.assign(r.directory, {
     groupPolicy: "ad-direct-guid",

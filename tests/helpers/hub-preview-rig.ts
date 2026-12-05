@@ -6,7 +6,7 @@ import { join } from "node:path";
 import yaml from "js-yaml";
 import { createHubInitializer } from "../../src/hub/init/initializer.js";
 import { hubIdentityProvider } from "../../src/hub/init/identity.js";
-import { createHubServerFactory, type HubHttp } from "../../src/hub/compose/server.js";
+import { createHubServerFactory } from "../../src/hub/compose/server.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { hubTxDatabase } from "../../src/hub/db.js";
 import type { HubBrowserCertificateControl } from "../../src/hub/browser-certificate.js";
@@ -62,7 +62,7 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
         return p?.eligible ? { eligible: true, person: p.person } : { eligible: false, reason: "disabled" };
       }, close: async () => {},
     };
-    let http!: HubHttp, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
+    let http!: ReturnType<typeof createHubHttp>, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
     const webRequests: string[] = [];
     const factory = createHubServerFactory({ home, components: { http: async () => ({ migrations: HUB_HTTP_MIGRATIONS,
       createHubHttp: deps => { pairing = deps.pairing; const entry = http = createHubHttp(deps, hubTxDatabase); return { ...entry,
@@ -121,6 +121,8 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
     };
     return { home, config, factory, service, webOrigin, previewOrigin, webPort, previewPort, memberPort, certs, call, signIn, htmlWorld, people, webRequests,
       certificate: () => certificate, fence: () => { alive = false; service?.fence(); },
+      /** M-4143/M-4150: the Hub's background re-check (or an admin's check) reaches `login` now. */
+      refreshPerson: async (login: string) => { await http.checkPerson!(people.get(login)!.person.key); },
       // Explicit occupied-port negatives must abandon only their unclaimed reservations.
       releasePort: ports.release, close };
   } catch (error) { await close(); throw error; }

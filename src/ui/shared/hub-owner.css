@@ -14,6 +14,8 @@
 .hub-row-link:hover { background: var(--surface-2); }
 .hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .hub-row-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* M-4069: a group that never wraps inside (an expiry's 「（還有 7 天）」). */
+.hub-nowrap { white-space: nowrap; }
 /* M-3137 (versions spec §2.2): Connected fleets' summary line and its filter, and each row's version facts. */
 .hub-fleet-summary { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-1); }
 .hub-fleet-summary > .note { margin: 0; flex: 1 1 auto; min-width: 0; }
@@ -46,13 +48,16 @@
   /* A phone stacks the row as the Teams roster does: the name, then labelled lines, the tag first. */
   .hub-fleet-list .hub-fleet-version { flex: 1 1 100%; flex-direction: column; align-items: flex-start; gap: 2px; }
 }
+.hub-fleet-list .hub-fleet-detail { width: fit-content; word-break: keep-all; overflow-wrap: normal; }
 .hub-row-text .note { overflow-wrap: anywhere; }
 .hub-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .hub-card-head h3 { margin: 0; color: var(--text); font-size: var(--fs-lg); text-transform: none; letter-spacing: 0; }
 .hub-grant.form { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3); }
 .hub-grant.form .field { flex: none; margin: 0; }
 .hub-danger h3 { color: var(--danger); }
-.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); counter-reset: hub-step; }
+/* S-303: `ol` so these numbered steps win over hub.css's one-line status list (`.hub-steps`: grid, 4 px gap), whichever sheet
+   loads last; on Administration hub.css came second and the steps sat 4 px apart (step 1's switch against step 2's title). */
+ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); counter-reset: hub-step; }
 .hub-steps > li { display: flex; align-items: flex-start; gap: var(--s-3); counter-increment: hub-step; }
 .hub-steps > li::before { content: counter(hub-step); flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-xs); font-weight: 600;
   background: var(--surface-2); color: var(--text-2); }
@@ -68,6 +73,18 @@
 .hub-join-groups .hub-row-text, .hub-group-hits .hub-row-text { flex: 1 1 12em; min-width: 0; }
 .hub-join-fleets { flex-direction: row; align-items: center; gap: var(--s-2); margin: 0; }
 .hub-join-fleets input { width: 4.5em; }
+/* M-3957: the subject (a long AD distinguished name) takes the row's first line and wraps; its controls share the line below,
+   on one centre line, Remove at its end. Before, the DN squeezed beside the controls and a phone clipped its last part. */
+.hub-join-groups > .s-row > .hub-row-text { flex: 1 1 100%; }
+.hub-join-groups .hub-group-dn { font-size: var(--fs-sm); white-space: normal; overflow-wrap: anywhere; }
+.hub-join-groups .check { display: inline-flex; align-items: center; gap: var(--s-1); margin: 0; }
+.hub-join-groups > .s-row > .btn { margin-inline-start: auto; }
+/* M-3957: the room assistant's daily answers — a compact two-column table, numbers right-aligned under their heading. */
+.hub-assistant-usage table { width: auto; align-self: flex-start; border-collapse: collapse; font-size: var(--fs-sm); min-width: 12rem; margin-top: var(--s-2); }
+.hub-assistant-usage th { text-align: left; font-weight: normal; color: var(--text-2); padding: var(--s-1) var(--s-5) var(--s-1) 0; border-bottom: 1px solid var(--border); }
+.hub-assistant-usage td { padding: var(--s-1) var(--s-5) var(--s-1) 0; border-bottom: 1px solid var(--border); }
+.hub-assistant-usage tr:last-child td { border-bottom: 0; }
+.hub-assistant-usage .n { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; }
 .hub-step-form { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; width: 100%; }
 .hub-step-form .field { margin: 0; flex: 1 1 14em; min-width: 14em; }   /* a phone: the button wraps under the field, never squeezing it */
 .hub-steps .hub-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: start; margin: 0; padding: 0; }
@@ -174,6 +191,7 @@
   .hub-groups .field input, .hub-groups .field select, .hub-join-step2 .field input,
   .hub-join-step2 .field select, .hub-subject-picker input, .hub-subject-picker select { min-height: var(--tap); }
   .hub-group-cap, .hub-join-step2 .check { min-height: var(--tap); }
+  .hub-codes-ended > summary { min-height: var(--tap); }   /* S-307 (Prism): the Ended codes heading is a touch target too */
 }
 
 /* The granting administrator must see a Team's size and leads at every width. */
@@ -182,4 +200,205 @@
 /* M-3592: Administration → Sign-in's two lists and its Save are a full tap target on a phone. */
 @media (max-width: 899px), (pointer: coarse) {
   .hub-session-limits select, .hub-session-limits .btn { min-height: var(--tap); }
+}
+
+/* M-4129: Administration's tabs read as one set of pages. Every tab (and the directory page) is a .hub-admin-col; layout only.
+   The tab row sits in the page body, so it takes no side padding of its own (a phone's first tab lines up with the cards, and
+   the row shows one more tab before it scrolls), and one gap separates it from every tab's first card (Overview had its own). */
+.hub-admin-tabs-wrap { padding-inline: 0; margin-bottom: var(--s-4); }
+.hub-admin-col .hub-ov { padding-top: 0; }
+/* One card title on every tab: Settings' section-card title (.s-section-layout .card > h3), also where the title sits in a
+   head row beside its button (Teams, Roles) or is an h2 (Roles). */
+.hub-admin-col .card > h2,
+.hub-admin-col :is(.hub-card-head, .hub-team-head) > :is(h2, h3),
+.hub-admin-col .hub-admin-rooms > section > h3 { margin: 0; color: var(--text); font-size: var(--fs-lg); font-weight: var(--fw-semibold); text-transform: none; letter-spacing: 0; line-height: 1.35; }
+.hub-admin-col .hub-roles .card > .hub-card-head { margin: 0; }
+.hub-admin-col .hub-ov-section > h3 { font-weight: var(--fw-semibold); }
+/* A button never stretches across its card (a column flexbox stretches its items): it keeps its own width, at the start. */
+:where(.hub-admin-col) .btn:not(.btn-block) { width: fit-content; max-width: 100%; }
+/* Desktop controls keep the dashboard's sizes; the fingertip size (--tap) stays for phones and touch screens. */
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
+  .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: 36px; min-width: 0; }   /* beats the lazy sheets' own rule, loaded after this one */
+  .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"]), .hub-admin-col .hub-team-editor :is(input, select) { min-height: 40px; min-width: 0; }
+  .hub-admin-col .hub-ai-apps :is(.check, summary) { min-height: 0; }
+  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open { min-height: 36px; }
+}
+.hub-admin-col .field select { min-height: 42px; }
+/* Manage → rooms: who may open rooms and the room list are two cards like their neighbours, not loose text between them. */
+.hub-admin-col .hub-admin-rooms { gap: 24px; }
+.hub-admin-col .hub-admin-rooms > section { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.hub-admin-col .hub-admin-rooms-table :is(th, td):last-child { background: var(--surface); }
+@media (max-width: 600px) {
+  .hub-admin-col .hub-admin-rooms { gap: 20px; }
+  .hub-admin-col .hub-admin-rooms > section { padding: 16px; }
+}
+/* Counts sit right-aligned under their headings, as Overview's tables do. */
+.hub-admin-col .hub-admin-rooms-table :is(th, td):is(:nth-child(2), :nth-child(3)) { text-align: end; font-variant-numeric: tabular-nums; }
+/* A row that holds only buttons (This Hub's directory link, the directory editor's Save/Test) is an action line, not a list row. */
+.hub-admin-col .s-row:not(:has(> :not(.btn))) { min-height: 0; padding: 0; background: none; }
+/* Overview: a split's two columns end on one line. */
+.hub-admin-col .hub-ov-split { align-items: stretch; }
+.hub-admin-col .hub-ov-split > .hub-ov-stack > :last-child { flex: 1 1 auto; }
+/* Roles: each role's Assign at the row's end on a desktop. The first-admin notice keeps its button beside the words, or under
+   them on a phone, at its own height (it stretched to the words' three lines, an oval). */
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-admin-col .hub-role-list td:last-child { text-align: end; } }
+.hub-admin-col .hub-role-root-notice { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); }
+.hub-admin-col .hub-role-root-notice > p { margin: 0; flex: 1 1 16em; min-width: 0; }
+.hub-admin-col .hub-role-root-notice > .btn { flex: none; }
+/* People search's lead and status read like every other card's notes. */
+.hub-admin-col :is(.hub-people-index-lead, .hub-people-index-status) { margin: 0; font-size: var(--fs-xs); color: var(--text-2); }
+/* An empty state inside a step spans the step, not only its own words. */
+.hub-admin-col .hub-step-body > .empty { align-self: stretch; }
+/* Sub-headings inside a card (Personal Agent's 「可新增的成員與團隊」, the assistant's 「AI 帳號」) take the card's gap, not the
+   browser's 1.33em margins above and below. */
+.hub-admin-col .card h4 { margin: 0; }
+/* Email: Save and Send a test mail sat touching. */
+.hub-admin-col .card > form > .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+/* Short last lines: a word's last character alone on a line (「版本太舊，無法使用房」/「間」). */
+.hub-admin-col :is(p, .note, .hub-ov-card-title, .hub-ov-sub, .hub-role-purpose) { text-wrap: pretty; }
+/* Notes and short labels keep a word whole: a line breaks at punctuation or a space (as People search does, M-3975), so
+   「連接」「擷取」「權限」 no longer split across two lines; a run too long for the line still breaks rather than overflowing. */
+.hub-admin-col :is(p, .note, small, .empty-hint, .empty-title, h2, h3, h4, th, .tag, .field > span, label > span, .s-info) { word-break: keep-all; overflow-wrap: anywhere; }
+/* Overview's top-agents table scrolls inside its card on a narrow screen rather than squeezing five columns. */
+.hub-admin-col .hub-ov-top { overflow-x: auto; }
+/* A phone's Administration: every tab's buttons and fields are full touch targets (Manage's rule, now on every tab and on
+   selects too); a row's ⋯ and a chip's × get the same target without changing how they look. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-col .btn, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
+  .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
+  .hub-admin-col .chip-btn { position: relative; }
+  /* Roles: a role's Assign keeps its own width under the role, as every other card's buttons do (it filled the row). */
+  .hub-admin-col .hub-role-list td:last-child .btn { width: fit-content; }
+  .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
+}
+
+/* M-4129 round 2 (leader's pre-look review). */
+/* A phone's tab row: a short fade at its end says it scrolls (a cut glyph read as a bug), and the current tab is brought in
+   clear of the fade. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-tabs { -webkit-mask-image: linear-gradient(to left, transparent, currentColor var(--s-6)); mask-image: linear-gradient(to left, transparent, currentColor var(--s-6)); scroll-padding-inline: var(--s-6); }
+  .hub-admin-tabs::after { content: ""; flex: 0 0 var(--s-3); }
+}
+/* Scrolled along, the row fades at its start too, so a tab cut at the left edge reads the same way (where the browser can
+   tie the fade to the scroll; elsewhere only the end fades). */
+@property --hub-tabs-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes hub-tabs-start { from { --hub-tabs-start: 0px; } 5%, to { --hub-tabs-start: 24px; } }
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+    .hub-admin-tabs { -webkit-mask-image: linear-gradient(to right, transparent, currentColor var(--hub-tabs-start), currentColor calc(100% - var(--s-6)), transparent);
+      mask-image: linear-gradient(to right, transparent, currentColor var(--hub-tabs-start), currentColor calc(100% - var(--s-6)), transparent);
+      animation: hub-tabs-start linear both; animation-timeline: scroll(self inline); }
+  }
+}
+/* Manage → All rooms on a phone: each room is a block (its name and ⋯ on the first line, then two labelled facts a line), not
+   a sideways table whose sticky ⋯ covered 房間管理員. */
+.hub-admin-col .hub-admin-rooms-table :is(th, td):is(:nth-child(2), :nth-child(3)) { padding-inline-end: var(--s-4); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-col .hub-admin-all-rooms { overflow: visible; }
+  .hub-admin-col .hub-admin-rooms-table, .hub-admin-col .hub-admin-rooms-table tbody { display: block; }
+  .hub-admin-col .hub-admin-rooms-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hub-admin-col .hub-admin-rooms-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: center; padding: var(--s-3) 0; border-bottom: 1px solid var(--border); }
+  .hub-admin-col .hub-admin-rooms-table tr:last-child { border-bottom: 0; }
+  .hub-admin-col .hub-admin-rooms-table td { display: block; min-width: 0; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; position: static; background: none; font-size: var(--fs-sm); }
+  .hub-admin-col .hub-admin-rooms-table td:first-child { grid-area: 1 / 1 / 2 / 3; min-width: 0; font-weight: var(--fw-semibold); }
+  .hub-admin-col .hub-admin-rooms-table td:last-child { grid-area: 1 / 3 / 2 / 4; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(2) { grid-area: 2 / 1; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(3) { grid-area: 2 / 2; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(4) { grid-area: 3 / 1 / 4 / 3; }
+  /* S-297: "Last activity 02:35 AM" on one line — it takes the row's two text columns (half a phone row split the time
+     and, unwrapped, ran into Status), and Status goes on the row below it. */
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(5) { grid-area: 4 / 1 / 5 / 3; white-space: nowrap; }
+  .hub-admin-col .hub-admin-rooms-table td:nth-child(6) { grid-area: 5 / 1 / 6 / 3; }
+  .hub-admin-col .hub-admin-rooms-table td:is(:nth-child(2), :nth-child(3)) { text-align: start; padding-inline-end: 0; }   /* the desktop's right-aligned counts */
+  .hub-admin-col .hub-admin-rooms-table td[data-label]::before { content: attr(data-label); color: var(--text-2); margin-inline-end: var(--s-2); }
+}
+/* Personal Agent: the search box, 搜尋 and 貼上名單 on one row (the list opens under them); the buttons are the field's height. */
+.hub-admin-col .hub-personal-find { align-items: flex-end; }
+.hub-admin-col .hub-personal-find > .btn { padding: 0 var(--s-4); }
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-admin-col .hub-personal-find > .btn { min-height: 36px; margin-bottom: 3px; } }   /* 36 px, centred on the 42 px box */
+.hub-admin-col .hub-personal-find > .hub-paste { flex: 1 1 100%; margin-top: 0; }
+/* One switch row on every card: the words, then the switch at the row's end (Personal Agent's row). Room assistant had it
+   beside the words and People search before them. */
+.hub-admin-col .card label.s-row:has(> .s-ui-toggle) { min-height: 0; padding: 0; background: none; flex-wrap: nowrap; }
+.hub-admin-col .card label.s-row:has(> .s-ui-toggle) > span { flex: 1 1 auto; min-width: 0; }
+.hub-admin-col .card label.check:has(> .s-ui-toggle:first-child) { flex-direction: row-reverse; justify-content: space-between; align-self: stretch; width: 100%; }   /* full width inside a step, whose body starts its items */
+/* An empty state inside a card is a short block, not a page-sized one (Room assistant's 90 px hole). */
+.hub-admin-col .card .empty { padding: var(--s-3) 0; }
+/* Teams: the lead runs the column's width; the title stays centred on its button on a phone too. */
+.hub-admin-col .hub-page-lead { max-width: none; }
+.hub-admin-col .hub-team-head { align-items: center; }
+/* Roles: the first-admin notice lines its words up with the card's. */
+.hub-admin-col .hub-role-root-notice { padding: var(--s-3) 20px; border-radius: 10px; }
+@media (max-width: 600px) { .hub-admin-col .hub-role-root-notice { padding: var(--s-3) 16px; } }
+/* Email: the switch's words are the fields' label size; the form's notes sit at the card's gap from the buttons. */
+.hub-admin-col .card > form:not(.form) { display: flex; flex-direction: column; gap: var(--s-3); }
+.hub-admin-col .card > form > .s-hang-row { font-size: var(--fs-sm); }
+/* M-4129 round 3. Every button on these pages is one size: a small button (.btn-sm, 30 px, 12 px words) sat beside full-size
+   ones (複製這段說明 by 建立加入碼, Personal Agent's 儲存); disabled or not, only the dashed edge differs. */
+.hub-admin-col .btn-sm { padding: 0 var(--s-4); font-size: var(--fs-sm); }
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-admin-col .btn-sm { min-height: 36px; } }
+/* A phone's Personal Agent: the search box takes its own row and 搜尋 and 貼上名單 share the row under it, at their own
+   width (as 誰可以開房間's 貼上名單 is). */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-admin-col .hub-personal-find > .field { flex: 1 1 100%; }
+}
+/* Teams: the lead sits the same gap above the first card as Manage's lead does (the column's gap). */
+.hub-admin-col .hub-teams > .hub-page-lead { margin-bottom: var(--s-3); }
+/* A switch's words read in the text colour on every card (a join step's grey had carried into its switch). */
+.hub-admin-col .card :is(label.check:has(> .s-ui-toggle), label.s-row:has(> .s-ui-toggle)) > span { color: var(--text); font-size: var(--fs-sm); }   /* and one size */
+/* Manage → rooms: each card's title, note and content keep the cards' gap (All rooms' note sat tight under its title). */
+.hub-admin-col .hub-admin-rooms > section { display: flex; flex-direction: column; gap: var(--s-3); }
+/* An empty state inside a step (尚無加入碼) starts at the step's edge like the step's own words, not centred in the step. S-302: also
+   when it sits in a slot inside the step (the join-code slot's 「No join codes」 is not the step body's own child). */
+.hub-admin-col .hub-step-body .empty { align-items: flex-start; text-align: start; padding: var(--s-2) 0; }
+/* M-4129: a touch screen keeps the fingertip size on every admin button and field. A touch tablet (wider than a phone, taller
+   than 500 px) matches the desk query above as well; this block comes after the desk blocks and wins there. A phone already
+   has these sizes. */
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-admin-col .btn, .hub-admin-col .btn-sm, .hub-admin-col .field :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: var(--tap); }
+  .hub-admin-col :is(.hub-teams .hub-team-button, .hub-ai-apps .hub-app-button) { min-height: var(--tap); min-width: var(--tap); }
+  .hub-admin-col .hub-ai-apps :is(select, input[type="url"], input[type="search"], .check, summary), .hub-admin-col .hub-team-editor :is(input, select) { min-height: var(--tap); }
+  .hub-admin-col .hub-role-tabs > button, .hub-admin-col .hub-role-row-open, .hub-admin-col .hub-ov-range-item { min-height: var(--tap); }
+  .hub-admin-col .hub-personal-find > .btn { min-height: var(--tap); margin-bottom: 0; }
+  .hub-admin-col .hub-admin-row-menu .icon-btn { min-width: var(--tap); min-height: var(--tap); }
+  .hub-admin-col .chip-btn { position: relative; }
+  .hub-admin-col .chip-btn::after { content: ""; position: absolute; inset: -9px -8px; }
+  /* S-299: each source in "Who can do what" is a full tap target. */
+  .hub-perm-sources { gap: 0; }
+  .hub-perm-sources a { display: inline-flex; align-items: center; min-height: var(--tap); }
+}
+
+/* S-299: Permissions → "Who can do what": each ability's sources, one link per source (where it is edited). Two columns on a
+   desk; on a phone the ability sits above its sources, so nothing scrolls sideways. Then the Roles / Allowed list sub-tabs. */
+.hub-perm-table { width: 100%; border-collapse: collapse; margin-top: var(--s-3); }
+.hub-perm-table :is(th, td) { padding: var(--s-3) 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); }
+.hub-perm-table thead th { padding-top: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.hub-perm-table tbody th { width: 11rem; padding-inline-end: var(--s-4); font-weight: var(--fw-semibold); }
+.hub-perm-table tbody tr:last-child > * { border-bottom: 0; }
+.hub-perm-sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.hub-perm-sources a { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong, var(--border)); text-underline-offset: 3px; }
+.hub-perm-sources a:hover { text-decoration-color: currentColor; }
+.hub-perm-summary > .note + .note { margin-top: var(--s-2); }
+.hub-perm-subtabs { margin-top: var(--s-2); }
+.hub-perm-top + .hub-admin-col { padding-top: 0; }
+.hub-perm-top + .hub-groups { padding-top: var(--s-4); }   /* the Allowed list heading clears the sub-tab underline */
+/* S-300: What this person can do, under the picked person on the directory-check card (reuses the table above). */
+.hub-person-perms { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--border); }
+.card .hub-person-perms h4 { margin: 0 0 var(--s-1); font-size: var(--fs-md); font-weight: var(--fw-bold); color: var(--text); }   /* above the ability names, not under them; 700 because CJK fonts have no 600 (leader) */
+.hub-person-perm-table .tag.ok { background: var(--ok-bg); color: var(--ok); }   /* Allowed reads green; Not allowed and code stay neutral, Can't tell stays warn */
+/* S-307: join codes in step 2 — about 8px between code rows (Lumen); ended codes under their own collapsed heading. */
+.hub-code-rows { margin-top: var(--s-3); }   /* clear of Create join code above */
+.hub-code-rows > section + section { margin-top: var(--s-2); }
+.hub-code-rows > section > p { margin: 0; }
+.hub-codes-ended { margin-top: var(--s-3); }
+.hub-codes-ended > summary { cursor: pointer; color: var(--text-2); }
+.hub-codes-ended > .hub-code-rows { margin-top: var(--s-2); }
+.hub-person-perm-table tbody td:first-of-type { width: 7rem; padding-inline-end: var(--s-3); white-space: nowrap; }
+.hub-person-perm-table [data-why] { margin: var(--s-1) 0 0; }
+@media (max-width: 599px) {
+  .hub-perm-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hub-perm-table, .hub-perm-table tbody, .hub-perm-table tr, .hub-perm-table :is(th, td) { display: block; width: auto; }
+  .hub-perm-table tbody th { padding: var(--s-3) 0 var(--s-1); border-bottom: 0; }
+  .hub-perm-table tbody td { padding-top: 0; }
+  .hub-person-perm-table tbody td:first-of-type { width: auto; padding-bottom: var(--s-1); border-bottom: 0; }   /* the stacked tag: no stray 7rem rule */
 }

@@ -81,7 +81,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // #1629: agents' themes and their pictures, read-only — the public link views themes; reset and lock are not here.
   if (method === "GET" && (path === "/ui/themes" || /^\/ui\/img\/theme\/[^/]+\/[0-9a-f]{32}$/.test(path))) return true;
   // #1630: avatars and server emoji, read-only — nothing a signed-in public user cannot already see in the page.
-  if (method === "GET" && /^\/ui\/(?:img\/(?:bot|avatar|emoji)\/[^/]+|emojis|mentions)$/.test(path)) return true;
+  if (method === "GET" && /^\/ui\/(?:img\/(?:bot|avatar|emoji)\/[^/]+|emojis|mentions|people)$/.test(path)) return true;
   if (method === "POST" && /^\/ui\/(send|resend|office-tell|upload|prompt|reply-button|command|needs\/ack|cancel\/[^/]+|stop\/[^/]+|start\/[^/]+|instances\/[^/]+\/delete|restart\/[^/]+|instances|config)$/.test(path)) return true;
   // The task board (scheduler/task-board.ts) is read over the public link — a card too — and changed only on the local
   // page, the old /ui/tasks create and update included: the handlers refuse a write over the public link too
@@ -120,6 +120,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // M-3680 (decision 7933bf90): contact permissions and held contact requests — Fleet › 授權, an agent's Permissions tab
   // and Needs you's Approve — were simply missing here, so the link answered 404 and the page said only "Couldn't load
   // permissions". The handler (contact-auth-api.ts) admits a verified admin only, asking the authority on every request.
+  if((method==="GET"||method==="POST")&&path==="/api/settings/request-context")return true;
   if(method==="GET"&&/^\/ui\/api\/request-contact-authorizations(?:\/R[a-f0-9-]{36})?$/.test(path))return true;
   if(method==="POST"&&/^\/ui\/api\/request-contact-authorizations\/R[a-f0-9-]{36}\/decision$/.test(path))return true;
   if (method === "GET" && /^\/ui\/api\/contact-authorizations(?:\/R[a-f0-9-]{36})?$/.test(path)) return true;
@@ -130,7 +131,9 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // missing here. The handler admits an admin session only over the link.
   if (method === "POST" && path === "/ui/needs/hub-retry") return true;
   // M-3678: same verified target-manager check as the local held-question close.
-  if (method === "POST" && path === "/ui/needs/hub-close") return true;
+  if (method === "POST" && (path === "/ui/needs/hub-close" || path === "/ui/needs/hub-owner-question")) return true;
+  // M-4097 P3: a first Hub sharing policy chosen in Needs you (the route itself requires a verified administrator).
+  if (method === "POST" && path === "/ui/needs/hub-policy") return true;
   // #1827: the person's own name (a profile edit, which the public link may make).
   if ((method === "GET" || method === "POST") && path === "/ui/profile") return true;
   if (isPublicPrivilegedRoute(method, path)) return true;
@@ -156,7 +159,7 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/ui/host-health" || path === "/ui/host-history")) return true; // cached only; handler requires a current admin session
   if ((reads || method === "PUT" || method === "DELETE") && path === "/ui/app-icon") return true;
   if (method === "GET" && (path === "/ui/update" || path === "/ui/update/log")) return true;
-  if (method === "POST" && (path === "/ui/update/check" || path === "/ui/update/start" || path === "/ui/update/answer")) return true;
+  if (method === "POST" && (path === "/ui/update/check" || path === "/ui/update/start" || path === "/ui/update/answer" || path === "/ui/update/fixes")) return true;
   if (method === "GET" && (path === "/ui/owner-css.css" || path === "/ui/owner-css/state" || /^\/ui\/owner-css\/asset\/[0-9a-f]{32}$/.test(path))) return true;
   if (method === "POST" && /^\/ui\/owner-css(?:\/(?:shown|keep|revert|restore|asset))?$/.test(path)) return true;
   if (method === "GET" && /^\/ui\/mods(?:\/(?:staged|file)\/[0-9a-f]{32})?$/.test(path)) return true;
@@ -213,13 +216,15 @@ function isPublicPrivilegedSettingsRoute(method: string, path: string): boolean 
   if (method === "POST" && /^\/api\/settings\/hub\/fleet-updates\/[0-9a-f-]{36}\/cancel$/.test(path)) return true;
   if (method === "GET" && path === "/api/settings/hub/browser-certificate") return true;
   if (method === "POST" && /^\/api\/settings\/hub\/browser-certificate\/(?:prepare|apply)$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/hub\/member\/pairing\/notices\/[0-9a-f-]{36}\/review$/.test(path)) return true;
   if (method === "GET" && /^\/api\/hub\/member\/(?:exposures|pairing|company-join(?:\/bridge)?)$/.test(path)) return true;
-  if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/hub\/member\/(?:contact-limit-notice|sharing-policy-notice|exposures|exposures\/[0-9a-f-]{36}\/withdraw|pairing\/(?:connect|confirm|disconnect|cancel)|company-join\/(?:start|resume|cancel|repair-trust|probe|reconnect|remove))$/.test(path)) return true;
   if ((method === "GET" || method === "POST") && path === "/api/settings/general-location") return true;
   if (method === "GET" && path === "/api/settings/runtimes") return true;
   if (method === "PUT" && path === "/api/settings/fleet/runtimes") return true;
   if ((method === "GET" || method === "PUT") && path === "/api/settings/fleet/host-alerts") return true;
   if (method === "PUT" && path === "/api/settings/fleet/monitoring") return true;
+  if (method === "PUT" && path === "/api/settings/fleet/updates") return true;   // M-3770 1.4: Version and update's controls
   if (method === "GET" && /^\/api\/settings\/public-tunnel-token(?:\/apply\/[A-Za-z0-9_-]+)?$/.test(path)) return true;
   if (method === "POST" && /^\/api\/settings\/public-tunnel-token\/(?:verify|apply)$/.test(path)) return true;
   return false;

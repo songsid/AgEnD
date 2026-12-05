@@ -1,0 +1,214 @@
+{
+  "note": "Each historical candidate is bound by its own source hashes. Retained safety cases are not claimed as base reversals. Base comparisons replace only the named source or method; all other candidate scaffolding is retained to avoid missing-module failures. Tests below failed by assertion, never setup failure. Focused run counts overlap.",
+  "stages": [
+    {
+      "stage": "Initial adapter controls (before modern-path completion)",
+      "source": {
+        "src/daemon.ts": "54facdeac1726c9c3d2a89bb6555336f2096e5b3e3fc22f1b09de5d4b75ca682",
+        "src/fleet-manager.ts": "1d2fcf6ed6ac810e3ef7a8102aef3db7bc068e760bf29c28b90e9c9cd11df00e",
+        "src/hub/representative.ts": "567b4cdf7c2d35d80acfffcc68bcaa16e5355ec588a909b02b944ffea7613008",
+        "src/hub/member-journal.ts": "2509c14dd94c6e967c130dd57883b65ad0099fe7bcdafbd8d87f449eae51c7d7",
+        "src/hub-reply-route.ts": "83e7ee291e2689a9da55f7c30fc5976f63e94e8e991f05a18c43d6bc44eef6a5",
+        "src/ui/hub-chat-store.js": "888ab2c18db8c1fa158920e00e9a56b9a96eb7c50379e3c0ee786ca1079c4b6f"
+      },
+      "restored": true,
+      "runs": [
+        {
+          "name": "base-daemon-ingress",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "accepted internal ingress arms"
+        },
+        {
+          "name": "base-manager-confirmation",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "only an exact successful Hub report"
+        },
+        {
+          "name": "base-daemon-channel-completion",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "ordinary (reply|react) results"
+        },
+        {
+          "name": "base-representative-delivery",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-representative.test.ts",
+          "pattern": "pane confirmation reflects delivered"
+        },
+        {
+          "name": "base-chat-status",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-chat-b.test.ts",
+          "pattern": "delivered is text and no-reply"
+        },
+        {
+          "name": "mutant-other-cid",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "only an exact successful Hub report"
+        },
+        {
+          "name": "mutant-generic-channel-completion",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "ordinary (reply|react) results"
+        },
+        {
+          "name": "mutant-metadata-route",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "forged peer metadata.*no-handle"
+        },
+        {
+          "name": "mutant-premature-end",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "real idle edge waits for guard recovery"
+        },
+        {
+          "name": "mutant-recovery-wrong-cid",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "existing recovery names the exact cid"
+        },
+        {
+          "name": "mutant-mutable-end-target",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "completion cannot close a different Hub"
+        },
+        {
+          "name": "mutant-duplicate-input",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "internal route handle is consumed once"
+        },
+        {
+          "name": "mutant-runtime-route",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "route records are immutable"
+        },
+        {
+          "name": "mutant-owner-channel-proxy",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "Hub targets never use an owner"
+        },
+        {
+          "name": "mutant-late-delivery-evidence",
+          "exit": 1,
+          "assertionRed": true,
+          "test": "tests/hub-representative.test.ts",
+          "pattern": "no-reply reflection preserves"
+        }
+      ]
+    },
+    {
+      "stage": "Modern adapter and real recovery delivery controls",
+      "source": {
+        "src/daemon.ts": "85a5f852263235aa4d2f7b51f385f8553c355c4de552fb332025ccd8df588bdb",
+        "src/hub/member/room-ask.ts": "253ed83156308484b1045e4db8da656f4304fe406b6b7a9a41de033c12979b22"
+      },
+      "restored": true,
+      "runs": [
+        {
+          "name": "base-delivery-gate-recovery",
+          "path": "src/daemon.ts",
+          "test": "tests/hub-question-own-turn-m3660.test.ts",
+          "pattern": "real reminder write keeps",
+          "assertionRed": true
+        },
+        {
+          "name": "base-modern-room-guard",
+          "path": "src/hub/member/room-ask.ts",
+          "test": "tests/hub-room-owed-h6.test.ts",
+          "pattern": "exact guard exhaustion|saved real answer wins over guard",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-inexact-message-ack",
+          "path": "src/daemon.ts",
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "only an exact successful Hub report",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-saved-report-completes",
+          "path": "src/daemon.ts",
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "saved but unacknowledged room report",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-native-guard-generation",
+          "path": "src/daemon.ts",
+          "test": "tests/hub-reply-guard-m3938.test.ts",
+          "pattern": "new independently delivered Hub turn",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-recovery-closes-original",
+          "path": "src/daemon.ts",
+          "test": "tests/hub-question-own-turn-m3660.test.ts",
+          "pattern": "real reminder write keeps",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-recovery-stale-write",
+          "path": "src/daemon.ts",
+          "test": "tests/hub-question-own-turn-m3660.test.ts",
+          "pattern": "recovery invalidated during",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-modern-wrong-cid",
+          "path": "src/hub/member/room-ask.ts",
+          "test": "tests/hub-room-owed-h6.test.ts",
+          "pattern": "exact guard exhaustion",
+          "assertionRed": true
+        }
+      ]
+    },
+    {
+      "stage": "Real tmux recovery Enter controls",
+      "source": {
+        "src/daemon.ts": "f6e052b88beeab03b0f279dfcc6c094ff06b49cc4e211373d80970752fffbc13",
+        "src/hub/member/room-ask.ts": "253ed83156308484b1045e4db8da656f4304fe406b6b7a9a41de033c12979b22"
+      },
+      "restored": true,
+      "runs": [
+        {
+          "name": "base-tmux-recovery-enter",
+          "path": "src/daemon.ts",
+          "test": "tests/delivery-enter-guard-2957.test.ts",
+          "pattern": "M3938 a tmux recovery",
+          "assertionRed": true
+        },
+        {
+          "name": "mutant-tmux-recovery-enter",
+          "path": "src/daemon.ts",
+          "test": "tests/delivery-enter-guard-2957.test.ts",
+          "pattern": "M3938 a tmux recovery",
+          "assertionRed": true
+        }
+      ]
+    }
+  ]
+}

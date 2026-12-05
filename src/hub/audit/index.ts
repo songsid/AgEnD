@@ -297,7 +297,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
   };
 
   /**
-   * Who is asking: resolved asynchronously (fresh session and directory eligibility). The scope itself (auditor
+   * Who is asking: resolved asynchronously (fresh session; directory eligibility as the Hub keeps it, M-4143). The scope itself (auditor
    * assignment, ownership) is decided later, synchronously, in the same transaction that records the read and runs the
    * query: nothing is awaited between that check and the data leaving.
    */

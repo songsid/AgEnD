@@ -2,7 +2,7 @@ import {RoomPurposeField,purposeCount} from "./hub-room-purpose.js";
 // Hub rooms, Room settings (docs/design/hub-rooms-ux.md section 7), opened from the room's header menu or the members
 // panel's 「房間設定」, for a room manager. Three parts:
 // - 基本: the name, 「成員可以 @所有 Agent」, 「新成員看得到」.
-// - 成員與 Agent: people and agents, each with a menu (設為房間管理 / 改為成員, 從房間移除); adding people, and adding or
+// - 成員與 Agent: people and agents, each with a menu (設為房間管理員 / 改為成員, 從房間移除); adding people, and adding or
 //   inviting agents, with New room's pickers; the room's invitations (pending: 取消邀請; expired after 7 days:
 //   重新邀請); the room assistant's switch when the Hub offers one.
 // - 其他: 封存房間, after a confirmation.
@@ -17,6 +17,8 @@ import { hroom, styleName } from "./hub-room-strings.js";
 import { hs } from "./hub-room-settings-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomPicker } from "./hub-room-new.js";
+import { roomPeopleKinds, roomPeopleText } from "./hub-people-choices.js";   // M-4147: a module of its own (a retained hub-room-new.js lacks these)
+import { pasteText } from "./hub-people-paste.js";
 import { OwnerAgentRequestDialog, OwnerAgentRequestRows } from "./hub-room-owner-requests.js";
 import { hrq } from "./hub-room-owner-requests-strings.js";
 import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
@@ -84,6 +86,8 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
   const purposeSupported=client.roomPurposeV1===true&&typeof room.purpose==="string"&&detail?.me?.role==="manager";
   const [name, setName] = useState(room.name ?? ""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [allMention, setAllMention] = useState(settings.allMention !== false), [history, setHistory] = useState(settings.historyForNew === "all" ? "all" : "since-join");
+  const [memberAgents, setMemberAgents] = useState(settings.membersCanAddOwnAgents === true);
+  useEffect(() => setMemberAgents(settings.membersCanAddOwnAgents === true), [detail]);
   const [aiApps,setAiApps]=useState(settings.aiApps!==false);
   const [aiAppsScope]=useState(()=>client.aiAppsScope?.());
   const [offered, setOffered] = useState(assistant === true), [addPeople, setAddPeople] = useState([]), [addAgents, setAddAgents] = useState([]), [peopleNote, setPeopleNote] = useState("");
@@ -130,21 +134,27 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     void act(() => client.updateRoom(roomId, { name: title }), () => setName(room.name ?? ""));
   };
   /** A picked item is sent at once (the picker then starts empty again): a person, team or group joins; my agent joins; someone else's agent, or a team's agents, are invited. */
+  // M-3975 (Prism, #4652): returns what wasn't added, so a pasted list keeps refused and untried people with a reason.
   const add = async (next, setter) => {
     setter([]);
-    for (const item of next) {
+    const notAdded = [];
+    for (const [i, item] of next.entries()) {
       const send = item.kind === "agent" && item.mine ? () => client.addRoomMember(roomId, { kind: "agent", id: item.id })
         : item.kind === "agent" ? () => client.inviteToRoom(roomId, { agents: [item.id] })
         : item.kind === "team-agents" ? () => client.inviteToRoom(roomId, { team: item.id })
         : () => client.addRoomMember(roomId, { kind: item.kind, id: item.id });
       // Too many people, or a group the directory could not read: said under the add field; nothing was added.
       const r = await act(send, undefined, (no) => {
-        if (no?.status === 409 && no.code === "people-limit" && Number.isSafeInteger(no.people)) { setPeopleNote(hn("peopleLimit", no.people, no.limit ?? 100)); return true; }
+        if (no?.status === 409 && no.code === "people-limit" && Number.isSafeInteger(no.people)) { setPeopleNote(roomPeopleText(client).limit(no.people, no.limit ?? 100)); return true; }
         if (no?.status === 503 && no.code === "group-unavailable" && item.kind === "group") { setPeopleNote(hn("groupUnavailable", item.name)); return true; }
         return false;
       });
-      if (!r?.ok) break;
+      if (!r?.ok) {
+        notAdded.push({ id: item.id, reason: pasteText("refusedRow") }, ...next.slice(i + 1).map(rest => ({ id: rest.id, reason: pasteText("notTried") })));
+        break;
+      }
     }
+    return { notAdded };
   };
   const rowMenu = (m) => html`<${Menu} label=${hs("rowMenu", m.name)} items=${[
     m.kind === "person" ? { key: "role", label: m.role === "manager" ? hroom("makeMember") : hroom("makeManager"),
@@ -170,6 +180,8 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
       ${purposeSupported?html`<form class="form hub-room-purpose-form" onSubmit=${e=>{e.preventDefault();savePurpose();}}><${RoomPurposeField} id="hubRoomSettingsPurpose" value=${purpose} onValue=${setPurpose} disabled=${busy} /><div class="field-row"><button type="submit" class="btn" disabled=${busy||purposeCount(purpose)>200||purpose===(room.purpose??"")}>${hs("save")}</button></div></form>`:null}
       <label class="check"><input id="hubRoomAllMention" class="s-ui-toggle" type="checkbox" role="switch" checked=${allMention} disabled=${busy}
         onChange=${(e) => { const v = e.target.checked; setAllMention(v); void act(() => client.updateRoom(roomId, { allMention: v }), () => setAllMention(!v)); }} /><span>${hroom("membersCanAll")}</span></label>
+      ${typeof settings.membersCanAddOwnAgents === "boolean" ? html`<div class="field"><label class="check"><input id="hubRoomMemberAgents" class="s-ui-toggle" type="checkbox" role="switch" checked=${memberAgents} disabled=${busy}
+        onChange=${e => { const v = e.target.checked; setMemberAgents(v); void act(() => client.updateRoom(roomId, { membersCanAddOwnAgents: v }), () => setMemberAgents(!v)); }} /><span>${hs("membersOwnAgents")}</span></label><p class="note">${hs("membersOwnAgentsHint")}</p></div>` : null}
       ${typeof settings.aiApps==="boolean"&&typeof client.setRoomAiApps==="function"?html`<label class="check"><input id="hubRoomAiApps" class="s-ui-toggle" type="checkbox" role="switch" checked=${aiApps} disabled=${busy}
         onChange=${e=>{const value=e.target.checked;setAiApps(value);void act(()=>client.setRoomAiApps(aiAppsScope,roomId,value),()=>setAiApps(!value));}}/><span>${ha("roomSwitch")}</span></label>`:null}
       <fieldset class="field"><legend>${hroom("newMembersSee")}</legend>
@@ -179,8 +191,8 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     </section>
     <section class="form"><h4>${hroom("membersAndAgents")}</h4>
       <ul class="hub-settings-people">${members.filter(m => m.kind === "person").map(memberRow)}</ul>
-      <${RoomPicker} client=${client} id="hubRoomAddPeople" kinds=${["person", "team", "group"]} label=${hroom("addMembers")} placeholder=${hroom("addPeople")}
-        picked=${addPeople} exclude=${taken} note=${peopleNote} onChange=${(next) => { void add(next, setAddPeople); }} />
+      <${RoomPicker} client=${client} id="hubRoomAddPeople" alreadyLabel=${pasteText("alreadyRoom")} kinds=${roomPeopleKinds(client)} label=${hroom("addMembers")} placeholder=${roomPeopleText(client).placeholder}
+        picked=${addPeople} exclude=${taken} note=${peopleNote} onChange=${(next) => add(next, setAddPeople)} />
       <ul class="hub-settings-agents">${members.filter(isAgent).map(memberRow)}</ul>
       ${invited.length ? html`<ul class="hub-settings-invited">${invited.map(row => html`<li class="hub-settings-row" key=${row.id} data-invitation=${row.id}><span>${invitedLabel(row)}</span>
         ${row.state === "expired"
@@ -206,4 +218,32 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
   </${Dialog}>
   ${askOwner && ownerRequestsLive ? html`<${OwnerAgentRequestDialog} key=${roomId} client=${client} roomId=${roomId} roomName=${room.name}
     onClose=${() => setAskOwner(false)} onSent=${() => onChanged?.()} />` : null}`;
+}
+
+/** Members never enter the manager settings dialog; their picker is scoped to this room and their own exposures. */
+export function OwnRoomAgents({ client, roomId, detail, onClose, onChanged }) {
+  const [picked, setPicked] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const live = useRef(true), inFlight = useRef(false);
+  useEffect(() => () => { live.current = false; }, []);
+  const allowed = detail?.settings?.membersCanAddOwnAgents === true && detail?.room?.archived !== true;
+  const scoped = { roomCandidates: (q) => client.roomOwnAgentCandidates(roomId, q) };
+  const add = async next => {
+    setPicked([]);
+    if (!allowed || inFlight.current) return;
+    const item = next[0];
+    if (!item || item.kind !== "agent" || item.mine !== true) return;
+    inFlight.current = true; setBusy(true); setError("");
+    let result;
+    try { result = await client.addRoomMember(roomId, { kind: "agent", id: item.id }); } catch { result = null; }
+    if (!live.current) return;
+    inFlight.current = false; setBusy(false);
+    if (result?.ok) { onChanged?.(); onClose?.(); }
+    else setError(hs("saveFailed"));
+  };
+  return html`<${Dialog} title=${hs("addOwnAgents")} onClose=${onClose}>
+    <p class="note">${hs("ownAgentsHint")}</p>
+    ${error ? html`<p role="alert">${error}</p>` : null}
+    ${allowed && !busy ? html`<${RoomPicker} id="hubRoomOwnAgents" client=${scoped} kinds=${["agent"]} label=${hs("addOwnAgents")} placeholder=${hroom("addAgents")} picked=${picked} onChange=${add}
+      exclude=${(detail?.members ?? []).filter(m => m.kind === "agent").map(m => `agent:${m.id}`)} />` : null}
+  </${Dialog}>`;
 }

@@ -200,12 +200,37 @@ describe("source order: Cloudflare's package first on Linux, GitHub the fallback
 
 describe("stall timeout instead of a fixed total: slow but moving finishes, silent fails", () => {
   it("slow but moving: longer in total than the stall limit, yet every gap shorter — it finishes", async () => {
-    const dataDir = scratch(); const net = network({ github: trickle(BINARY, 10, 25) });
+    const dataDir = scratch();
     const { deb: _none, ...githubOnly } = LINUX;
-    const started = Date.now();
-    await ensureCloudflared(base(dataDir, { fetchImpl: net.fetchImpl, pin: pin(githubOnly), stallMs: 120 }));
-    expect(Date.now() - started).toBeGreaterThan(120);
-    expect(installed(dataDir)).toEqual(BINARY);
+    // Advance download time only after the consumer has written each piece. Runner load / disk I/O must not
+    // turn a scripted 25 ms gap into a 120 ms stall. The real installer, stream and filesystem still run.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+      let received!: (bytes: number) => void;
+      const net = network({ github: () => new Response(new ReadableStream<Uint8Array>({ start(c) { body = c; } })) });
+      const progress = () => new Promise<number>(resolve => { received = resolve; });
+      const ready = progress();
+      const pending = ensureCloudflared(base(dataDir, { fetchImpl: net.fetchImpl, pin: pin(githubOnly), stallMs: 120,
+        onProgress: (p: CloudflaredInstallProgress) => { if (p.phase === "downloading") received(p.received); } }));
+      // Observe rejection immediately too, so a broken stall reset does not become an unhandled rejection.
+      const outcome = pending.then(value => ({ value }), error => ({ error }));
+      expect(await ready).toBe(0);
+      const started = performance.now();
+      const size = Math.ceil(BINARY.length / 10);
+      for (let offset = 0; offset < BINARY.length; offset += size) {
+        const written = progress();
+        vi.advanceTimersByTime(25);
+        body.enqueue(new Uint8Array(BINARY.subarray(offset, offset + size)));
+        expect(await Promise.race([written, outcome.then(result => { throw "error" in result ? result.error : new Error("download ended before progress"); })]))
+          .toBe(Math.min(offset + size, BINARY.length));
+      }
+      body.close();
+      const result = await outcome;
+      if ("error" in result) throw result.error;
+      expect(performance.now() - started).toBe(250);
+      expect(installed(dataDir)).toEqual(BINARY);
+    } finally { vi.useRealTimers(); }
   });
 
   it("no bytes for the stall limit: download-failed (stalled), nothing installed", async () => {

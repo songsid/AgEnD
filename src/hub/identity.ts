@@ -47,12 +47,15 @@ export function operationDigest(input: HubAuthorizationRequest): string {
     r.phase === "tool" ? r.tool.name : null, r.phase === "tool" ? r.tool.argumentsDigest : null,
     r.phase === "release-answer" ? r.answer.answerId : null, r.phase === "release-answer" ? r.answer.contentDigest : null]));
 }
+/** Only the future horizon tolerates skew; actual expiry and the Hub's own lease record stay strict. */
+export const LEASE_SKEW_ALLOWANCE_MS = 1_000;
 export function verifyLease(input: HubAuthorizationLease, request: HubAuthorizationRequest, expected: { linkEpoch: number; revocationVersion: number; now: number }): HubAuthorizationLease {
   const lease = validated(leaseSchema, input), r = validateAuthorization(request);
-  if (lease.messageId !== r.messageId || lease.operationId !== r.operationId || lease.phase !== r.phase
+  if (!Number.isSafeInteger(expected.now) || expected.now < 0
+    || lease.messageId !== r.messageId || lease.operationId !== r.operationId || lease.phase !== r.phase
     || lease.exposureRevision !== r.exposureRevision || lease.operationDigest !== operationDigest(r)
     || lease.linkEpoch !== expected.linkEpoch || lease.revocationVersion !== expected.revocationVersion
-    || lease.expiresAt <= expected.now || lease.expiresAt > expected.now + 5_000) throw new HubProtocolError("stale");
+    || lease.expiresAt <= expected.now || lease.expiresAt > expected.now + 5_000 + LEASE_SKEW_ALLOWANCE_MS) throw new HubProtocolError("stale");
   return lease;
 }
 export function canonicalArguments(input: unknown): string {

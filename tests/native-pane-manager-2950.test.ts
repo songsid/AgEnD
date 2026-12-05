@@ -1,6 +1,6 @@
 /** Real metadata/profile/host/authority integration, inert native process only, no credentials or provider files. */
 import {afterEach,expect,it,vi} from "vitest";
-import {mkdtempSync,rmSync,readFileSync} from "node:fs";
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
@@ -60,7 +60,7 @@ it("a mismatched exit and an absent inventory row cannot release a retained prof
  f.endpoint.call.mockImplementationOnce(async request=>{const inventory:any=await call(request);return{...inventory,panes:[{...inventory.panes[0],launchId:randomUUID(),state:"exited"}]};});
  await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("exit scope");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
  f.endpoint.call.mockImplementationOnce(async request=>{const inventory:any=await call(request);return{...inventory,panes:[]};});
- await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("exit is unconfirmed");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery?.kind).toBe("exit-unconfirmed");expect(f.spawn).toHaveBeenCalledOnce();
+ await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery?.kind).toBe("exit-unconfirmed");expect(f.spawn).toHaveBeenCalledOnce();
 });
 it("changed retained settings or an unknown active profile hold instead of fresh or exec fallback",async()=>{
  const f=await fixture(),first=await f.manager.prepare("native",f.config,()=>{});await first.acquire(()=>{});await first.release("detach");f.config.model="different-model";
@@ -117,7 +117,7 @@ it("a real old ledger is held before rebinding to a new host, then exact admin r
  await f.manager.handle("local",{...common,method:"tools/call",callId:"d".repeat(64),params:{name:"reply",arguments:{text:"inert"}}},()=>true);
  const old=native.port.ownedSnapshot()!,ledger=join(f.root,"native-panes",f.agent.id,`${old.launchId}.mcp.json`),bytes=readFileSync(ledger,"utf8");await native.release("detach");
  const {store}=rebootHost(f),manager=new NativePaneManager(f.options);
- await expect(manager.prepare("native",f.config,()=>{})).rejects.toThrow("exit is unconfirmed");
+ await expect(manager.prepare("native",f.config,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");
  expect(f.store.get(f.agent.id).paneRecovery).toEqual({kind:"exit-unconfirmed",launchId:old.launchId,hostBootId:old.hostBootId});
  await expect(manager.recover("native",f.config,randomUUID(),true,()=>{})).rejects.toThrow("changed");
  await expect(manager.recover("native",f.config,old.launchId,false,()=>{})).rejects.toThrow("changed");
@@ -175,4 +175,25 @@ it('retains the launch tool ceiling across a wider live menu and coordinator rea
  await reattached.release('close');
  const fresh=await manager.prepare('native',f.config,()=>{});fresh.bindDaemon({paneToolResponseWritten:vi.fn()}as never);await fresh.acquire(()=>{});expect(fresh.snapshot()!.launchId).not.toBe(oldLaunch);
  expect(await manager.handle('local',call(),()=>true)).toMatchObject({result:{content:[{type:'text',text:'ok'}]}});expect(f.invoke).toHaveBeenCalledOnce();await fresh.release('close');
+});
+
+it("S-230 keeps a native factory until the retained exact launch exits, and its retired object cannot prepare again",async()=>{
+ const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});await native.acquire(()=>{});
+ expect(()=>f.manager.retireForRequestContext()).toThrow("owned exit");const pinned=f.store.get(f.agent.id).threadId;
+ await native.release("close");f.manager.retireForRequestContext();
+ await expect(f.manager.prepare("native",f.config,()=>{})).rejects.toThrow("manager is retired");expect(f.store.get(f.agent.id).threadId).toBe(pinned);expect(f.spawn).toHaveBeenCalledOnce();
+});
+
+it("an unclosed orphan manifest is unknown after its Windows reservation disappears; cold inventory never adopts it",async()=>{
+ const f=await fixture(),pane=await f.manager.prepare("native",f.config,()=>{});await pane.acquire(()=>{});await pane.release("detach");
+ const file=join(f.root,"windows-agents.json"),saved=JSON.parse(readFileSync(file,"utf8"));
+ for(const agent of saved.agents){delete agent.activeId;delete agent.paneLaunchId;}writeFileSync(file,JSON.stringify(saved),{mode:0o600});
+ const unavailable=()=>{throw Error("Cold inspection cannot execute");},store=new WindowsAgents(f.root,{start:unavailable,get:unavailable} as any),cold=new NativePaneManager({...f.options,store});
+ const before=readFileSync(join(f.root,"native-panes",f.agent.id,"active.json"));
+ expect(cold.drainView(randomUUID()).unknown).toBe(true);expect(cold.offView(randomUUID()).unknown).toBe(true);expect(cold.requestContextPhysicallyIdle()).toBe(false);expect(NativePaneManager.requestContextOrphanActivity(f.root).unknown).toBe(true);
+ expect(f.spawn).toHaveBeenCalledTimes(1);expect(readFileSync(join(f.root,"native-panes",f.agent.id,"active.json"))).toEqual(before);
+});
+it("a positively exited retained manifest is historical, not an orphan activity blocker",async()=>{
+ const f=await fixture(),pane=await f.manager.prepare("native",f.config,()=>{});await pane.acquire(()=>{});await pane.release("close");
+ const cold=new NativePaneManager(f.options);expect(cold.drainView(randomUUID()).unknown).toBe(false);expect(cold.offView(randomUUID()).unknown).toBe(false);expect(cold.requestContextPhysicallyIdle()).toBe(true);expect(NativePaneManager.requestContextOrphanActivity(f.root).unknown).toBe(false);
 });

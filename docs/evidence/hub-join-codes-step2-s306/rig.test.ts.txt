@@ -1,0 +1,52 @@
+// S-304 walk rig (not committed): a real `agend hub init` against the fake directory, the real HubRuntime mounted on
+// 127.0.0.1, kept up until ~/.cache/rh-s292/stop exists. A first-time admin: nothing else configured.
+import { it } from "vitest";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync, appendFileSync } from "node:fs";
+import { join } from "node:path";
+import yaml from "js-yaml";
+import { Client } from "ldapts";
+import { createHubInitializer } from "../src/hub/init/initializer.js";
+import { hubIdentityProvider } from "../src/hub/init/identity.js";
+import { HubRuntime } from "../src/hub/runtime.js";
+import { guidBytesToString } from "../src/hub/directory/profiles.js";
+import { makeTestCerts } from "./support/hub-init-fixtures.js";
+import { hubComposePorts } from "./helpers/hub-compose-ports.js";
+
+const RIG = "/home/han/.cache/rh-s304";
+const rig: Record<string, string> = {};
+for (const line of readFileSync(process.env.AGEND_HUB_RIG_ENV!, "utf8").split("\n")) { const m = /^([A-Z_]+)=(.*)$/.exec(line); if (m) rig[m[1]!] = m[2]!; }
+
+it("S-304 walk rig: Hub up until stop", async () => {
+  const admin = new Client({ url: rig.AGEND_HUB_RIG_LDAPS_URL!, tlsOptions: { ca: readFileSync(rig.AGEND_HUB_RIG_CA!, "utf8") } });
+  await admin.bind(rig.AGEND_HUB_RIG_ADMIN_DN!, rig.AGEND_HUB_RIG_ADMIN_PASSWORD!);
+  const { searchEntries } = await admin.search("cn=Erin Example,ou=people,dc=example,dc=test", { scope: "base", attributes: ["objectGUID"], explicitBufferAttributes: ["objectGUID"] });
+  const ownerUuid = guidBytesToString(searchEntries[0]!.objectGUID as Buffer);
+  await admin.unbind();
+  mkdirSync(join(RIG, "homes"), { recursive: true });
+  const home = mkdtempSync(join(RIG, "homes/hub-")); chmodSync(home, 0o700);
+  const certs = makeTestCerts();
+  const ports = await hubComposePorts();
+  const { memberPort, webPort } = ports;
+  const webOrigin = `https://hub.example.test:${webPort}`;
+  const plan = {
+    name: "Scratch Hub", webOrigin, memberOrigin: `https://hub.example.test:${memberPort}`,
+    memberListen: { host: "127.0.0.1", port: memberPort }, webListen: { host: "127.0.0.1", port: webPort },
+    webTls: { certFile: certs.cert, keyFile: certs.key },
+    directory: { realm: "rig", url: rig.AGEND_HUB_RIG_LDAPS_URL!, caPem: readFileSync(rig.AGEND_HUB_RIG_CA!, "utf8"), baseDn: rig.AGEND_HUB_RIG_BASE_DN!, bindDn: rig.AGEND_HUB_RIG_BIND_DN!, profile: "ad" as const },
+    bindPasswordRef: "file:hub/secrets/directory-bind",
+    administrator: { realm: "rig", objectId: ownerUuid },
+    retention: { contentDays: 30, eventDays: 180 },
+    coexistence: "dedicated" as const,
+  };
+  const init = createHubInitializer({ home, identity: hubIdentityProvider(), probe: { pidAlive: () => false } });
+  const confirmation = await init.prepareConfirmation(plan, { bindPassword: rig.AGEND_HUB_RIG_BIND_PASSWORD! });
+  await init.commit(plan, confirmation.reference);
+  const config = yaml.load(readFileSync(join(home, "fleet.yaml"), "utf8")) as { hub: Record<string, unknown> };
+  const runtime = new HubRuntime({ home, log: (l: unknown) => { try { appendFileSync(join(RIG, "hub.log"), `${typeof l === "string" ? l : JSON.stringify(l)}\n`); } catch {} } });
+  await runtime.apply(config);
+  copyFileSync(certs.caCert, join(RIG, "ca.pem"));
+  writeFileSync(join(RIG, "hub.json"), JSON.stringify({ webPort, memberPort, webOrigin, home, holds: runtime.currentHolds(), login: "erin" }, null, 1));
+  writeFileSync(join(RIG, "seed"), rig.AGEND_HUB_RIG_SEED_PASSWORD!, { mode: 0o600 });
+  while (!existsSync(join(RIG, "stop"))) await new Promise(r => setTimeout(r, 1000));
+  await runtime.close(); await ports.close();
+}, 4 * 3600_000);

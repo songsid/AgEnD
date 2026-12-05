@@ -280,7 +280,7 @@ describe("#1690: applyModel checks the name, then reports what the switch came t
     const f = fleet({ outcome: "switched", confirmed: false });
     try {
       const reply = await f.fm.applyModel("alpha", "opsu");
-      expect(reply).toMatch(/Not switched: unknown model “opsu”/);
+      expect(reply).toMatch(/“opsu” isn't a model AgEnD knows/);
       expect(f.send).not.toHaveBeenCalled();
       expect(f.savedModel()).toBe("sonnet");
     } finally { f.cleanup(); }
@@ -294,7 +294,7 @@ describe("#1690: applyModel checks the name, then reports what the switch came t
     const withCatalog = fleet({ outcome: "switched", confirmed: false }, ["claude-opus-5-5", "claude-sonnet-5-5"]);
     try {
       expect(await withCatalog.fm.applyModel("alpha", "claude-sonnet-5-5[1m]")).toMatch(/Switched/);
-      expect(await withCatalog.fm.applyModel("alpha", "claude-sonet-5-5")).toMatch(/unknown model/);
+      expect(await withCatalog.fm.applyModel("alpha", "claude-sonet-5-5")).toMatch(/isn't a model AgEnD knows/);
     } finally { withCatalog.cleanup(); }
     const noCatalog = fleet({ outcome: "switched", confirmed: false });
     try { expect(await noCatalog.fm.applyModel("alpha", "claude-opus-5-5")).toMatch(/Switched/); } finally { noCatalog.cleanup(); }
@@ -314,7 +314,7 @@ describe("#1690: applyModel checks the name, then reports what the switch came t
     const f = fleet({ outcome: "mismatch", shown: "Haiku 5.5", answered: true });
     try {
       const reply = await f.fm.applyModel("alpha", "opus");
-      expect(reply).toMatch(/not switched — Claude would switch to “Haiku 5\.5”, not `opus`, so AgEnD answered No/);
+      expect(reply).toMatch(/stays on its current model: Claude offered “Haiku 5\.5” instead of `opus`, so AgEnD answered No/);
       expect(f.savedModel()).toBe("sonnet");
     } finally { f.cleanup(); }
   });
@@ -322,7 +322,7 @@ describe("#1690: applyModel checks the name, then reports what the switch came t
   it("the daemon could not send it (a cancel, a lost pane) → 'not sent, nothing changed'; not saved", async () => {
     const f = fleet({ outcome: "not_sent" });
     try {
-      expect(await f.fm.applyModel("alpha", "opus")).toMatch(/`\/model opus` was not sent .* Nothing changed/);
+      expect(await f.fm.applyModel("alpha", "opus")).toMatch(/stays on its current model: `\/model opus` was cancelled, or the agent could not take it/);
       expect(f.savedModel()).toBe("sonnet");
     } finally { f.cleanup(); }
   });

@@ -59,8 +59,7 @@ register("tasks", {
     tileHint: "Enter opens it · Alt+↑/↓ moves it in its column · Alt+←/→ to the next status",
     conflictAgain: "{0} changed meanwhile (it is now {1}). Your text is kept — send it again?", sendAgain: "Send again", conflictLabel: "What you wrote",
     nowDoing: "Working on", nowBlocked: "Blocked", nowNext: "Next", subWorkers: "Assigned to its sub tasks", moreCards: "+{0}",
-    wrapTag: "To fill in", wrapLine: "Not wrapped up yet: {0}", gapUnchecked: "{0} checklist items unchecked", gapUncheckedOne: "1 checklist item unchecked",
-    gapNoResult: "no result", confirmGapTitle: "Confirm {0}?", confirmAnyway: "Confirm anyway",
+    checklist: "{0} of {1} checklist items ticked", confirmGapTitle: "Confirm {0}?", confirmAnyway: "Confirm anyway",
     confirmGapLabel: "{0}. You can send it back to have it filled in — or confirm anyway, with a note if you like",
     "err.too_long": "{0} is too long: {1} characters, at most {2}", "err.state_lines": "State is at most {0} lines (it has {1})",
     "err.acceptance_empty": "An acceptance item cannot be empty", "err.acceptance_max": "At most {0} acceptance items",
@@ -82,6 +81,11 @@ register("tasks", {
     // The watchers a card's page sets (fleet-task-follow.js)
     "err.watcher_unknown": "“{0}” is not one of the fleet's instances", "err.watcher_board_off": "{0} has the task board switched off: it cannot read or move cards, so a notice would reach nothing it can act on",
     "err.watchers_max": "{0} can have at most {1} watchers", "err.watch_not_board": "{0} is not a card on the board: only cards can be watched",
+    // Comment threads (fleet-task-thread.js)
+    "err.comment_not_found": "{0} has no comment {1}", "err.comment_deleted": "Comment {0} was deleted", "err.comment_not_yours": "Only its author can edit comment {0}",
+    "err.comment_empty": "A comment cannot be empty", "err.comment_delete_forbidden": "Only its author or a person can delete comment {0}",
+    "err.resolve_root_only": "{0} is a reply: resolve the thread by its first comment", "err.reaction_invalid": "A reaction is one emoji",
+    "err.reaction_limit": "Comment {0} already has {1} different reactions", "err.reply_needs_comment": "A reply or a recipient goes with a comment",
     "note.review_waiting": "{0} “{1}”: every sub task is done — it waits for your confirmation",
     "note.back_to": "{0} has unfinished sub tasks again: it is back to {1}", "note.deps_done": "{0}'s dependencies are all done: it can start",
     "note.deps_unmet": "Note: {0} not done yet",
@@ -142,8 +146,7 @@ register("tasks", {
     tileHint: "Enter 打開 · Alt+↑/↓ 在欄內移動 · Alt+←/→ 移到前一個／下一個狀態",
     conflictAgain: "{0} 在這之間被改過（現在是{1}）。你寫的內容還在，要再送一次嗎？", sendAgain: "再送一次", conflictLabel: "你寫的內容",
     nowDoing: "執行中", nowBlocked: "卡住", nowNext: "下一步", subWorkers: "子任務的負責人", moreCards: "+{0}",
-    wrapTag: "待補齊", wrapLine: "負責人還沒補齊：{0}", gapUnchecked: "還有 {0} 項沒勾", gapUncheckedOne: "還有 1 項沒勾",
-    gapNoResult: "沒有產出總結", confirmGapTitle: "確認 {0}？", confirmAnyway: "還是確認",
+    checklist: "清單已勾 {0}/{1} 項", confirmGapTitle: "確認 {0}？", confirmAnyway: "還是確認",
     confirmGapLabel: "{0}。可以先退回請負責人補齊；還是要確認的話，可以留一句確認意見",
     "err.too_long": "{0}太長：{1} 字，上限 {2} 字", "err.state_lines": "目前狀態最多 {0} 行（現在 {1} 行）",
     "err.acceptance_empty": "驗收條件不能是空的", "err.acceptance_max": "驗收條件最多 {0} 項",
@@ -164,6 +167,10 @@ register("tasks", {
     "err.assignee_board_off": "{0} 關閉了任務看板，讀不到也動不了卡片。請先替 {0} 開啟（設定 → 該 Agent → 網頁儀表板權限），或改在聊天中交辦",
     "err.watcher_unknown": "「{0}」不是 fleet 裡的 Agent", "err.watcher_board_off": "{0} 關閉了任務看板，讀不到也動不了卡片，通知送過去它也沒辦法處理",
     "err.watchers_max": "{0} 最多只能有 {1} 個關注者", "err.watch_not_board": "{0} 不是任務板上的卡片，只有任務板上的卡片可以關注",
+    "err.comment_not_found": "{0} 沒有留言 {1}", "err.comment_deleted": "留言 {0} 已刪除", "err.comment_not_yours": "留言 {0} 只有作者能編輯",
+    "err.comment_empty": "留言不能是空的", "err.comment_delete_forbidden": "留言 {0} 只有作者或人能刪除",
+    "err.resolve_root_only": "{0} 是回覆：請對討論串的第一則留言解決", "err.reaction_invalid": "反應只能是一個 emoji",
+    "err.reaction_limit": "留言 {0} 已經有 {1} 種不同的反應", "err.reply_needs_comment": "回覆或收件對象要和留言一起送",
     "note.review_waiting": "{0}「{1}」的子任務都完成了，等你確認",
     "note.back_to": "{0} 又有沒完成的子任務，已回到{1}", "note.deps_done": "{0} 的相依都完成了，可以開始",
     "note.deps_unmet": "提醒：{0} 還沒完成",
@@ -287,16 +294,14 @@ export function relTime(iso, now = Date.now()) {
 // ── Requests ──────────────────────────────────────────────
 
 /**
- * What a finished card still lacks for your confirmation, in words ("" when nothing): unchecked checklist items, no
- * result. A main task goes to review by itself when its last sub task is done — often a reviewer's — before its owner
- * wrapped it up (scheduler/task-board.ts wrapUpGap).
+ * S-310 (M-4164, rule 7093bf80): the one fact the person confirming a card needs, its checklist count — and only while
+ * items are unticked ("" otherwise). A main task can reach review by itself when its last sub task is done, before its
+ * owner ticked everything; a missing result is the agent's gap (scheduler/task-board.ts wrapUpGap), never shown here.
  */
-export function wrapUpText(card) {
-  const unchecked = (card.acceptance || []).filter((a) => !a.done).length;
-  const parts = [];
-  if (unchecked) parts.push(unchecked === 1 ? t("tasks.gapUncheckedOne") : t("tasks.gapUnchecked", unchecked));
-  if (!String(card.result || "").trim()) parts.push(t("tasks.gapNoResult"));
-  return parts.join(lang() === "zh-TW" ? "、" : ", ");
+export function checklistText(card) {
+  const items = card.acceptance || [];
+  const ticked = items.filter((a) => a.done).length;
+  return ticked < items.length ? t("tasks.checklist", ticked, items.length) : "";
 }
 
 /**
@@ -419,6 +424,11 @@ export const boardApi = {
   /** Starts and stops instances watching a card (`add`, `remove`: names); a watch is not an edit, so it carries no version. */
   watchers: (id, change) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/watchers`, change),
   reorder: (id, after, before) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/reorder`, { after, before }),
+  /** Comment threads: one comment of a card — its author's edit, a reaction (`on: false` takes it back), a thread resolved or opened, a deletion. */
+  commentEdit: (id, no, text) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/edit`, { text }),
+  commentReact: (id, no, emoji, on) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/react`, { emoji, on }),
+  commentResolve: (id, no, resolved) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/resolve`, { resolved }),
+  commentDelete: (id, no) => boardCall("POST", `/ui/tasks/cards/${enc(id)}/comments/${no}/delete`, {}),
   search: (q) => boardCall("GET", `/ui/tasks/search?q=${enc(q)}`),
   /** #2246 step 3: each instance's work (its `task mine`), or one instance's. */
   work: (instance) => boardCall("GET", `/ui/tasks/work${instance ? `?instance=${enc(instance)}` : ""}`),
@@ -502,8 +512,8 @@ export async function moveCard(card, to, extra = {}) {
     if (r === null) return null;
     input.reason = r;
   }
-  // Confirming work that is not wrapped up (checklist unticked, no result) asks first; a note there is the approval's.
-  const gap = card.status === "review" && to === "done" && input.reason === undefined ? wrapUpText(card) : "";
+  // Confirming a card with unticked checklist items asks first; a note there is the approval's.
+  const gap = card.status === "review" && to === "done" && input.reason === undefined ? checklistText(card) : "";
   if (gap) {
     const r = await askText({ title: t("tasks.confirmGapTitle", card.id), label: t("tasks.confirmGapLabel", gap), confirmLabel: t("tasks.confirmAnyway") });
     if (r === null) return null;

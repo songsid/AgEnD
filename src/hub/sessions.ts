@@ -7,8 +7,10 @@
  *   fleet never reads this one.
  * - Mutations need the page's own origin (`Origin` = the configured webOrigin) and a CSRF token derived from the
  *   session token, which only a same-origin read of /hub/v1/session can learn.
- * - Every check is fresh: the session row and the server's switch on each call, the directory's eligibility on
- *   `requirePerson`/`requireAdmin` (hub.md §5: no eligibility allow-cache). An ineligible person's sessions end.
+ * - The session row and the server's switch are read on each call. The directory's eligibility on
+ *   `requirePerson`/`requireAdmin` is the person's kept answer (hub.md §5 "Kept eligibility", M-4143): sign-in reads it,
+ *   a 12-hour background refresh and the administrator's check read it again, and an older answer is read on use.
+ *   An ineligible person's sessions end.
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
@@ -19,7 +21,7 @@ import { personKeyString } from "./identity.js";
 import type { HubActor, HubRequestContext, PersonKey } from "./types.js";
 import { recentHubDirectoryAuthentication, prepareHubDirectorySessionRotation, completeHubDirectorySessionRotation, type HubDirectorySessionRotation } from "./session-directory-transition.js";
 import type { HubDirectoryDecisionRequest } from "./settings-directory-decision.js";
-import type { HubCore } from "./http/core.js";
+import { HUB_ELIGIBILITY_STALE_MS, type HubCore } from "./http/core.js";
 import { HUB_SESSION_DEFAULT_LIMITS, hubSessionLimits, withinHubSessionLimits } from "./session-limits.js";
 
 /** Absolute and idle lifetimes of a Hub session by default; the administrator's own are in hub_session_limits (M-3592). */
@@ -61,9 +63,30 @@ export function hubClearCookie(hubId: string): string {
 interface SessionRow { id: string; person: string; realm: string; object_id: string; display_name: string; login_label: string; created_at: number; seen_at: number; expires_at: number; state: string; directory_epoch: number }
 export interface HubSessionView { sessionId: string; person: PersonKey; displayName: string; login: string; admin: boolean; csrf: string }
 
+interface AccountAttemptBudget { since: number; count: number; pending: number }
+
 export class HubSessions {
   private readonly failures = new Map<string, { since: number; count: number }>();
+  private readonly accountFailures = new Map<string, AccountAttemptBudget>();
   private signingIn = 0;
+
+  /** Aliases share one bounded, private password-attempt budget. Pending binds reserve capacity too. */
+  private reserveAccount(person: PersonKey): { key: string; budget: AccountAttemptBudget } | undefined {
+    const key = digest(personKeyString(person)), now = this.core.now();
+    let budget = this.accountFailures.get(key);
+    if (budget && now - budget.since >= SIGNIN_WINDOW) { budget.since = now; budget.count = 0; }
+    if (!budget) {
+      if (this.accountFailures.size >= 4096) {
+        for (const [id, item] of this.accountFailures) {
+          if (!item.pending && now - item.since >= SIGNIN_WINDOW) this.accountFailures.delete(id);
+        }
+        if (this.accountFailures.size >= 4096) return undefined;
+      }
+      budget = { since: now, count: 0, pending: 0 }; this.accountFailures.set(key, budget);
+    }
+    if (budget.count + budget.pending >= SIGNIN_PER_LOGIN) return undefined;
+    budget.pending++; return { key, budget };
+  }
   constructor(private readonly core: HubCore) {}
   private get hubId() { return this.core.deps.config.hubId; }
   isAdmin(person: PersonKey): boolean { return personKeyString(person) === personKeyString(this.core.deps.config.administrator); }
@@ -79,11 +102,27 @@ export class HubSessions {
     if (f && now - f.since < SIGNIN_WINDOW && f.count >= SIGNIN_PER_LOGIN) throw new HubProtocolError("backpressure");
     if (this.signingIn >= SIGNIN_INFLIGHT) throw new HubProtocolError("backpressure");
     this.signingIn++;
-    let result;
-    try { result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password)); } finally { this.signingIn--; }
+    let result: Awaited<ReturnType<typeof this.core.deps.directory.signIn>> | undefined;
+    let account: ReturnType<HubSessions["reserveAccount"]>;
+    try {
+      result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password, person => {
+        if (account) return false; // a driver cannot reserve twice for one attempt
+        account = this.reserveAccount(person); return account !== undefined;
+      }));
+    } finally {
+      this.signingIn--;
+      if (account) {
+        const { key: accountKey, budget } = account;
+        budget.pending--;
+        if (result?.ok) budget.count = 0;
+        else if (result && result.reason !== "unavailable" && result.reason !== "backpressure") budget.count++;
+        if (!budget.pending && !budget.count) this.accountFailures.delete(accountKey);
+      }
+    }
     this.core.atomic(() => undefined); // held old-directory results cannot mint a new-epoch session
     if (!result.ok) {
       if (result.reason === "unavailable") throw new HubProtocolError("unavailable");
+      if (result.reason === "backpressure") throw new HubProtocolError("backpressure");
       const cur = this.failures.get(key);
       if (!cur || now - cur.since >= SIGNIN_WINDOW) this.failures.set(key, { since: now, count: 1 }); else cur.count++;
       if (this.failures.size > 4096) for (const [k, v] of this.failures) if (now - v.since >= SIGNIN_WINDOW) this.failures.delete(k);
@@ -101,6 +140,7 @@ export class HubSessions {
       db.prepare(`INSERT INTO hub_people(person, realm, object_id, display_name, login_label, status, last_checked_at) VALUES(?,?,?,?,?,'active',?)
         ON CONFLICT(person) DO UPDATE SET display_name=excluded.display_name, login_label=excluded.login_label, status='active', last_checked_at=excluded.last_checked_at`)
         .run(id, person.realm, person.objectId, displayName, result.person.login.slice(0, LOGIN_MAX), now);
+      this.core.dropKeptGroups(db, id);   // M-4150 B (Fable R2, #4805): a sign-in reads the person's AD groups again
       db.prepare("INSERT INTO hub_sessions(token_hash, id, person, created_at, seen_at, expires_at, state, directory_epoch) VALUES(?,?,?,?,?,?,'active',?)")
         .run(digest(token), sessionId, id, now, now, now + absoluteMs, this.core.directoryEpoch);
       db.prepare("INSERT INTO hub_session_authentication VALUES(?,?,?)").run(sessionId, this.core.directoryEpoch, now);
@@ -148,6 +188,21 @@ export class HubSessions {
     }
   }
 
+  /** Call after the session's current check in the same synchronous turn. */
+  streamDeadline(sessionId: string): number | null {
+    return this.core.atomic(db => {
+      const row = db.prepare(`SELECT s.created_at, s.seen_at, s.expires_at, p.last_checked_at
+        FROM hub_sessions s JOIN hub_people p ON p.person=s.person
+        WHERE s.id=? AND s.state='active' AND p.status='active'`).get(sessionId) as
+        (Pick<SessionRow, "created_at" | "seen_at" | "expires_at"> & { last_checked_at: number }) | undefined;
+      if (!row || !Number.isSafeInteger(row.last_checked_at)) return null;
+      const limits = hubSessionLimits(db);
+      // Passive streams skip the request-time directory refresh, so reconnect by the same eligibility deadline.
+      return Math.min(row.expires_at, row.created_at + limits.absoluteMs, row.seen_at + limits.idleMs,
+        row.last_checked_at + HUB_ELIGIBILITY_STALE_MS);
+    });
+  }
+
   signOut(token: string | null): void {
     if (!token) return;
     this.core.atomic((db, tx) => {
@@ -174,7 +229,7 @@ export class HubSessions {
 
   /**
    * The request context of hub.md §5 for this request's cookie. `current()` authenticates again (session row, switch);
-   * `requirePerson()` adds a fresh directory check; `requireAdmin()` is the configured administrator's identity, fresh.
+   * `requirePerson()` adds the person's directory eligibility as the Hub keeps it (M-4143: sign-in and the background refresh read it); `requireAdmin()` is the configured administrator's identity, fresh.
    */
   context(req: IncomingMessage): HubRequestContext & { token: string | null } {
     const token = readHubCookie(req.headers.cookie, this.hubId);

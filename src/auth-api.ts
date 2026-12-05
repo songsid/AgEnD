@@ -175,6 +175,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
   "model-picker.css": { file: join("shared", "model-picker.css"), type: "text/css; charset=utf-8" },
   "preview-popout.css": { file: join("shared", "preview-popout.css"), type: "text/css; charset=utf-8" },
   "office-dialogue.css": { file: join("shared", "office-dialogue.css"), type: "text/css; charset=utf-8" },
+  "test-room.css": { file: join("shared", "test-room.css"), type: "text/css; charset=utf-8" },
   // M-2904: Stop in the chat's working bar (linked by panel-chat.js; an older app.css lacks it).
   "chat-work-bar.css": { file: join("shared", "chat-work-bar.css"), type: "text/css; charset=utf-8" },
   "host-install.css": { file: join("shared", "host-install.css"), type: "text/css; charset=utf-8" },
@@ -212,6 +213,8 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     "header-tools.js", "usage-dialog.js", "usage-meter.js", "read-stream.js",
     // M-3443: the one info icon (ⓘ), used by the usage dialog and Settings.
     "info-tip.js",
+    // M-4002: the usage rows' ⓘ that lists each login's agents (from the page's own status frame).
+    "usage-agents.js",
     // M-3492/M-3493: 最新's fade after scrolling, one behaviour for the Fleet chat and the Hub's threads.
     "jump-idle.js",
     // M-3166: a phone's ⋯ sheet on an agent's pages (Chat, View, Log, Details) — static code, no data.
@@ -222,6 +225,8 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     "app-prefs.js",
     // M-2738: the update line and its confirmation (static code; the update state is read behind the gate).
     "app-update.js",
+    // M-3770 1.4: the update card — its line, answers, pre-flight words and Settings controls (static code; the card is read behind the gate).
+    "update-card-ui.js",
     // #2726: the setup host's words and codes in both languages (static tables, no data), for the Setup wizard and Apply.
     "setup-host-text.js",
     // #1629 r4 §3: links the signed-in person's owner CSS (static code; the stylesheet itself is session-gated).

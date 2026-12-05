@@ -2,7 +2,7 @@
  * M-3141 (docs/design/hub-fleet-versions.md §3.1, §3.4; API M-3138): Administration's "Recommended AgEnD version" card —
  * Same as this Hub / A specific version / No recommendation; the effect previewed before Save (an npm check only once the
  * person acts, never for opening the page); Save guarded by the revision; each refusal in its own words — and, per
- * Connected fleets row, "Owner notified · {when}" / "Not notified yet". The summary's "Set a recommended version…"
+ * Connected Fleets row, "Owner notified · {when}" / "Not notified yet". The summary's "Set a recommended version…"
  * clause is back where the setting exists.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -110,7 +110,7 @@ describe("the card", () => {
   });
 });
 
-it("a Connected fleets row: the notified line under its tag", async () => {
+it("a Connected Fleets row: the notified line under its tag", async () => {
   const p = page({ storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en");
   await p.mount(h("div", {}, ...FLEETS.map((f) => h("div", { "data-fleet": f.id }, h(v.FleetVersionCells, { fleet: f, recommended: "2.4.0", now: NOW }))))); await settle(3);
   expect(["a", "b", "c"].map((id) => p.root.querySelector(`[data-fleet="${id}"] .hub-fleet-notified`)?.textContent ?? null))

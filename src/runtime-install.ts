@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRuntimeBundle, RUNTIME_MAX_ARCHIVE_BYTES, type RuntimeBundle } from "./runtime-bundle.js";
 import { remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -50,12 +51,24 @@ function defaultTemplate(): string {
   if (bytes.length > RUNTIME_INSTALL_MAX_SCRIPT_BYTES) throw new Error("Runtime installer script is too large");
   return bytes.toString("utf8");
 }
+function personalPrivacyPayload(): string {
+  const script = readFileSync(new URL("../templates/runtime-assets/runtime-pane-private.ps1", import.meta.url), "utf8");
+  // Keep the audited payload within the installer cap and the served PowerShell ASCII-only.
+  const next = "Set AGEND_PERSONAL_RUNTIME_INSTALL_DIR to a new private folder and run the install command again.\n請將 AGEND_PERSONAL_RUNTIME_INSTALL_DIR 設為新的私人資料夾，再執行一次安裝指令。";
+  return gzipSync(JSON.stringify({
+    script,
+    refused: "Windows account \"{0}\" has permissions that prevent a private Runtime installation.\nWindows 帳號「{0}」的權限使 Runtime 無法安裝到私人位置。\n" + next,
+    unverified: "Windows could not verify a private Runtime install location.\nWindows 無法確認 Runtime 的安裝位置是私人資料夾。\n" + next,
+  })).toString("base64");
+}
 /** Stamps the validated version and bundle hash into the template; an unvalidated value never reaches the script. */
 export function renderRuntimeInstallScript(template: string, bundle: Pick<RuntimeBundle, "version" | "sha256">, personal = false): string {
   if (!VERSION.test(bundle.version) || !SHA256.test(bundle.sha256)) throw new Error("Invalid runtime bundle identity");
   if (!template.includes(RUNTIME_INSTALL_VERSION_TOKEN) || !template.includes(RUNTIME_INSTALL_SHA256_TOKEN)) throw new Error("Runtime installer template has no placeholders");
   if(personal&&!template.includes("@@AGEND_RUNTIME_PERSONAL@@"))throw new Error("Personal Runtime installer template has no mode placeholder");
-  const script = template.replaceAll(RUNTIME_INSTALL_VERSION_TOKEN, bundle.version).replaceAll(RUNTIME_INSTALL_SHA256_TOKEN, bundle.sha256).replaceAll("@@AGEND_RUNTIME_PERSONAL@@", personal ? "$true" : "$false");
+  if (personal && !template.includes("@@AGEND_RUNTIME_PRIVACY@@")) throw new Error("Personal Runtime installer template has no privacy placeholder");
+  const script = template.replaceAll("@@AGEND_RUNTIME_PRIVACY@@", personal ? personalPrivacyPayload() : "")
+    .replaceAll(RUNTIME_INSTALL_VERSION_TOKEN, bundle.version).replaceAll(RUNTIME_INSTALL_SHA256_TOKEN, bundle.sha256).replaceAll("@@AGEND_RUNTIME_PERSONAL@@", personal ? "$true" : "$false");
   if (/@@AGEND_RUNTIME_/.test(script) || Buffer.byteLength(script) > RUNTIME_INSTALL_MAX_SCRIPT_BYTES) throw new Error("Runtime installer script is invalid");
   return script;
 }

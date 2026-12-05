@@ -1,3 +1,4 @@
+import { readHubSqlRow } from "./read-statement.js";
 /** #3425: browser authority is separate from the member transport's revocationVersion. No I/O on import. */
 import type Database from "better-sqlite3";
 import { HubProtocolError } from "./validation.js";
@@ -21,7 +22,7 @@ export const HUB_SESSION_EPOCH_MIGRATION = Object.freeze({
 
 export function readHubSessionEpoch(db: Database.Database): number {
   try {
-    const row = db.prepare("SELECT epoch FROM hub_directory_epoch WHERE singleton=1").get() as { epoch: number } | undefined;
+    const row = readHubSqlRow(db, "SELECT epoch FROM hub_directory_epoch WHERE singleton=1") as { epoch: number } | undefined;
     if (!row || !Number.isSafeInteger(row.epoch) || row.epoch < 0) throw new HubProtocolError("uncertain");
     return row.epoch;
   } catch { throw new HubProtocolError("uncertain"); }
@@ -41,5 +42,11 @@ export function advanceHubSessionEpoch(db: Database.Database, expected: number):
   const result = db.prepare("UPDATE hub_directory_epoch SET epoch=? WHERE singleton=1 AND epoch=?").run(next, expected);
   if (result.changes !== 1) throw new HubProtocolError("conflict");
   db.prepare("UPDATE hub_sessions SET state='ended' WHERE directory_epoch<=? AND state='active'").run(expected);
+  // M-4143 (Fable R1): a kept directory answer counts only for the settings it was read under. New settings (a narrower
+  // filter or base) may leave out someone the Hub kept as eligible, and owner-side checks are not tied to that person's own
+  // session: every kept answer goes, so each person's next check reads the directory again (HubCore.current).
+  db.prepare("UPDATE hub_people SET status='unknown' WHERE status<>'unknown'").run();
+  // M-4150 B: kept AD group facts go too (a Hub mounted before that table existed has none to drop).
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_people_groups'").get()) db.prepare("DELETE FROM hub_people_groups").run();
   return next;
 }

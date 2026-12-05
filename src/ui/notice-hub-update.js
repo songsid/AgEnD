@@ -17,7 +17,7 @@ register("noticeHubUpdate", {
   en: {
     waiting: "{1} ({0}) asked to update this Fleet to AgEnD v{2}. It will start when your agents are idle.",
     done: "AgEnD is updated to v{2}, as {1} ({0}) asked.",
-    rolledBack: "The update to v{2} did not work. AgEnD is back on v{3}; nothing else changed.",
+    rolledBack: "The update to v{2} did not work, so AgEnD went back to v{3}. Everything else is as it was.",
     expired: "The update {1} ({0}) asked for did not start: your agents were busy for 24 hours. You can update from here when ready.",
     cancelled: "Update cancelled. The result will be reported to {1} ({0}).",
     failed: "The update to v{2} that {1} ({0}) asked for did not finish.",
@@ -28,7 +28,7 @@ register("noticeHubUpdate", {
   "zh-TW": {
     waiting: "{1}（{0}）要求把這個 Fleet 更新到 AgEnD v{2}。會等你的 Agent 都閒置才開始。",
     done: "AgEnD 已依 {1}（{0}）的要求更新到 v{2}。",
-    rolledBack: "更新到 v{2} 沒有成功。AgEnD 已回到 v{3}，其他都沒有變更。",
+    rolledBack: "更新到 v{2} 沒有成功，AgEnD 已回到 v{3}，其他都維持原樣。",
     expired: "{1}（{0}）要求的更新沒有開始：你的 Agent 連續 24 小時都在忙。方便時可以從這裡更新。",
     cancelled: "已取消更新，結果會回報給 {1}（{0}）。",
     failed: "{1}（{0}）要求的 v{2} 更新沒有完成。",

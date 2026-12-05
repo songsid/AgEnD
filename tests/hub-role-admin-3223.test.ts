@@ -1,6 +1,7 @@
 /** Real role authority, sessions, SQLite and audit; directory is inert and owned. No live Hub/account. */
 import {expect,it} from "vitest";
 import {randomUUID} from "node:crypto";
+import {personKeyString} from "../src/hub/identity.js";
 import {roleAuthorityWorld} from "./support/hub-role-authority-rig.js";
 import {createHubRoleAdminControl} from "../src/hub/roles/admin-control.js";
 import {createHubRoleWriter} from "../src/hub/roles/writer.js";
@@ -48,7 +49,14 @@ it("accepts the actual writer UUID preview and applies only its checked document
 
 it.each(["presentation","read"] as const)("%s rechecks real directory eligibility before returning role visibility",async method=>{
  const w=await world();w.eligible.mockClear();w.eligible.mockResolvedValue({eligible:false,reason:"disabled"});
+ // M-4143: the Hub keeps each person's answer; with none kept (as for someone it has not checked), the read is live.
+ w.core.atomic(db=>db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(personKeyString(w.admin)));
  await expect(w.control[method](w.ctx.ctx)).rejects.toMatchObject({code:"revoked"});expect(w.eligible).toHaveBeenCalledWith(w.admin);
+});
+it.each(["presentation","read"] as const)("M-4143 %s: a kept 'disabled' answer refuses role visibility without a directory read",async method=>{
+ const w=await world();w.eligible.mockClear();
+ w.core.atomic(db=>db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(personKeyString(w.admin)));
+ await expect(w.control[method](w.ctx.ctx)).rejects.toMatchObject({code:"revoked"});expect(w.eligible).not.toHaveBeenCalled();
 });
 
 it.each(["not json",JSON.stringify({kind:"person",person:{realm:"corp",objectId:"bad"}}),JSON.stringify({kind:"legacy",label:"PRIVATE-LEGACY-LABEL"})])("keeps an unreadable legacy audit actor from breaking the metadata page (%s)",async actor=>{
@@ -108,4 +116,22 @@ it("a malformed legacy actor or role event remains an unknown safe row rather th
  w.db.prepare("UPDATE hub_audit SET actor=? WHERE id=?").run("not-json",id);w.db.prepare("INSERT INTO hub_role_events VALUES(?,?,?)").run(id,'{"before":{"name":"secret raw legacy"}}',100);
  const page=await w.control.audit(w.ctx.ctx,{}),row=page.rows.find(row=>row.id===id);expect(row).toMatchObject({actor:{id:"unknown",name:""},summary:[]});expect(row?.details).toBeUndefined();expect((await w.control.audit(w.ctx.ctx,{person:"unknown"})).rows.some(row=>row.id===id)).toBe(true);expect(JSON.stringify(page)).not.toContain("secret raw legacy");
  await expect(w.control.audit(w.ctx.ctx,{from:200,to:100})).rejects.toMatchObject({code:"invalid"});
+});
+
+it("a Create rooms grant does not present Hub administration or role-management access",async()=>{
+ const w=await world();w.policy.roles.push({id:"room-creator",name:"Room creator",kind:"custom",permissions:["rooms.create"],defaultMaxFleets:0});
+ w.policy.assignments[0]!.roleId="room-creator";w.save(w.policy);
+ expect(await w.control.presentation(w.ctx.ctx)).toEqual({admin:false,management:[]});
+ await expect(w.control.read(w.ctx.ctx)).rejects.toMatchObject({code:"denied"});
+ expect((await w.authority.requireRoomCreation(w.ctx.ctx)).permission).toBe("rooms.create");
+});
+it("M-3975: a pasted list resolves under roles.assign, remembers its candidates' labels, and is refused for someone without it",async()=>{
+ const w=await world();
+ (w.directory as any).resolveGrantPeople=async(entries:readonly string[])=>({ok:true,rows:entries.map(entry=>({entry,match:"exact",people:[{person:w.other,login:"alex",displayName:"Alex Chen",department:"Unit 7"}]}))});
+ expect(await w.control.resolve(w.ctx.ctx,{entries:["alex"]})).toEqual({resolved:[{entry:"alex",match:"exact",candidates:[{kind:"person",key:w.other,name:"Alex Chen",login:"alex"}]}]});   // roles never show department (Fable, #4652)
+ expect(w.db.prepare("SELECT display_name FROM hub_room_people WHERE person=?").get(`${w.other.realm}/${w.other.objectId}`)).toEqual({display_name:"Alex Chen"});
+ expect(w.db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(`${w.other.realm}/${w.other.objectId}`)).toBeUndefined();
+ await expect(w.control.resolve((await w.browser(w.other)).ctx,{entries:["alex"]})).rejects.toBeTruthy();
+ (w.directory as any).resolveGrantPeople=async()=>({ok:false,reason:"unsupported"});
+ expect(await w.control.resolve(w.ctx.ctx,{entries:["alex"]})).toEqual({resolved:null,reason:"people-search-off"});
 });

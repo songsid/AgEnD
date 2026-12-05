@@ -7,6 +7,8 @@ let ui:any,words:any;const pages:AppPage[]=[];
 beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-roles.js");words=await import("/assets/app-i18n.js");p.restore();});
 afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
 const button=(root:any,text:string)=>[...root.querySelectorAll("button")].find((b:any)=>b.textContent===text);
+// S-305: Administrator is the last row, so a test that assigns it presses that row's own Assign.
+const assignFor=async(p:any,name:string)=>{fire([...[...p.root.querySelectorAll("tr")].find((tr:any)=>tr.querySelector("td,th")?.textContent.startsWith(name))!.querySelectorAll("button")].at(-1)!,"click");await settle(10);};
 const view=()=>({policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments:[],denies:[]},permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}],rootSelfUsed:false});
 async function mount(lang="en",overrides:any={}){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});const ends=new Set<()=>void>();
@@ -17,19 +19,19 @@ const click=async(root:any,text:string)=>{const el=button(root,text);expect(el,`
 async function newRole(p:AppPage,name="Helpers"){
  await click(p.root,"Create new role");const form=p.root.querySelector(".hub-role-info")!,input=form.querySelector('input[maxlength="120"]')!;input.value=name;fire(input,"input");await settle(5);return form;
 }
-it.each(["en","zh-TW"])("opens built-in role details, keeps all12 permissions readable and exposes no Administrator editor (%s)",async lang=>{
+it.each(["en","zh-TW"])("opens built-in role details, keeps all13 permissions readable and exposes no Administrator editor (%s)",async lang=>{
  const {p}=await mount(lang);expect(p.root.querySelector(".hub-role-list")!.querySelectorAll("tbody tr")).toHaveLength(3);
  expect(button(p.root,lang==="en"?"Edit":"編輯")).toBeUndefined();
  await click(p.root,lang==="en"?"Administrator":"管理員");
  const permissionTab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith(lang==="en"?"Permissions":"權限"));fire(permissionTab!,"click");await settle(10);
- expect(p.root.querySelectorAll(".hub-role-permission-mark")).toHaveLength(10);expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+ expect(p.root.querySelectorAll(".hub-role-permission-mark")).toHaveLength(11);expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
  expect(p.root.textContent).toContain(lang==="en"?"Not available yet (2)":"尚未開放（2）");expect(button(p.root,lang==="en"?"Edit permissions":"編輯權限")).toBeUndefined();
- expect(p.root.textContent).toContain(lang==="en"?"It always has every permission":"一律擁有管理 Hub");
+ expect(p.root.textContent).toContain(lang==="en"?"Creating rooms is set under Features → Rooms.":"開房間另外在「功能 → 房間」設定。");
 });
 it("keeps the three-step custom edit local and saves only its checked policy/digest",async()=>{
  const {p,client}=await mount(),form=await newRole(p);const description=form.querySelector('input[maxlength="500"]')!;description.value="Help colleagues";fire(description,"input");
  const template=form.querySelector("select")!;template.value="builtin:member";fire(template,"change");await settle(10);fire(form,"submit");await settle(10);
- expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(9);expect([...p.root.querySelectorAll('input[type="checkbox"]')].filter((el:any)=>el.checked)).toHaveLength(3);
+ expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(10);expect([...p.root.querySelectorAll('input[type="checkbox"]')].filter((el:any)=>el.checked)).toHaveLength(3);
  expect([...p.root.querySelectorAll('input[type="checkbox"]')].every((el:any)=>!el.disabled)).toBe(true);expect(client.rolePreview).not.toHaveBeenCalled();
  await click(p.root,"Review");expect(client.roleApply).not.toHaveBeenCalled();expect(client.rolePreview).toHaveBeenCalledTimes(1);const proposed=client.rolePreview.mock.calls[0][0];expect(proposed.roles).toHaveLength(4);expect(proposed.roles[3].name).toBe("Helpers");expect(proposed.roles[3].permissions).toEqual(["ask_agents","publish_agents","pair_fleet"]);
  await click(p.root,"Create role");expect(client.roleApply).toHaveBeenCalledWith(proposed,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
@@ -39,8 +41,16 @@ it("an empty quota cannot silently become zero or advance the info step",async()
  expect(button(form,"Continue").disabled).toBe(true);fire(form,"submit");await settle(5);expect(p.root.querySelector(".hub-role-editor")).toBeNull();expect(client.rolePreview).not.toHaveBeenCalled();
 });
 it("management assignment cannot pick a group and root defaults use their dedicated checked operation",async()=>{
- const {p,client}=await mount();await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");expect(selects[1]!.querySelectorAll("option")[1]!.disabled).toBe(true);expect(panel.textContent).toContain("people only");
+ const {p,client}=await mount();await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,roleSelect=panel.querySelector("select")!;
+ // S-305: the first row's Assign is Manager's, Administrator is listed last; a management role has no subject choice at all (people only).
+ expect(roleSelect.value).toBe(builtinRoles().find(r=>r.kind==="manager")!.id);expect([...roleSelect.querySelectorAll("option")].at(-1)!.textContent).toBe("Administrator");expect(panel.querySelectorAll("select")[1]!.querySelectorAll("option")).toHaveLength(2);
+ roleSelect.value=builtinRoles().find(r=>r.kind==="admin")!.id;fire(roleSelect,"change");await settle(5);expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelectorAll("select")).toHaveLength(1);expect(panel.querySelector("[data-assign-people-only]")!.textContent).toBe("The Administrator role can be given to people only, not to AD groups.");
  await click(panel,"Cancel");await click(p.root,"Apply new defaults for myself");await click(p.root,"Save changes");expect(client.roleRootApply).toHaveBeenCalledWith("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");expect(client.roleApply).not.toHaveBeenCalled();
+});
+it.each([["en","This role manages the Hub, so it can be given to people only, not to AD groups."],["zh-TW","這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。"]])("S-305: a custom role with management permissions says why it is people only (%s)",async(lang,said)=>{
+ const current=view();current.policy.roles.unshift({id:"hub-keepers",name:"Hub keepers",kind:"custom",permissions:[MANAGEMENT_PERMISSIONS[0]!],defaultMaxFleets:0} as any);
+ const {p}=await mount(lang,{roles:vi.fn(async()=>({ok:true,view:current}))});await assignFor(p,"Hub keepers");const panel=p.root.querySelector(".hub-role-panel")!;
+ expect(panel.querySelector('[data-subject-fixed="person"]')).toBeTruthy();expect(panel.querySelector("[data-assign-people-only]")!.textContent).toBe(said);
 });
 it("drops a held settings preview after sign-out and never offers its Save",async()=>{
  let release!:(value:any)=>void;const {p,client,end}=await mount("en",{rolePreview:vi.fn(()=>new Promise(resolve=>release=resolve))});await click(p.root,"Roles settings");await click(p.root,"Turn roles off");end();release({ok:true,previewDigest:"x",impact:{}});await settle(15);expect(button(p.root,"Save changes")).toBeUndefined();expect(client.roleApply).not.toHaveBeenCalled();
@@ -60,7 +70,7 @@ it("a failed save reports a save failure while keeping the draft available to re
 });
 it("adds multiple people through the shared picker and names the checked batch",async()=>{
  const one={realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"},two={realm:"corp",objectId:"22222222-2222-4222-8222-222222222222"};
- const {p,client}=await mount("en",{roleSearch:vi.fn(async(_kind:string,q:string)=>({ok:true,candidates:[{kind:"person",key:q==="Alex"?one:two,name:q==="Alex"?"Alex Chen":"Jo Lin",login:q.toLowerCase()}]}))});await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!;
+ const {p,client}=await mount("en",{roleSearch:vi.fn(async(_kind:string,q:string)=>({ok:true,candidates:[{kind:"person",key:q==="Alex"?one:two,name:q==="Alex"?"Alex Chen":"Jo Lin",login:q.toLowerCase()}]}))});await assignFor(p,"Administrator");const panel=p.root.querySelector(".hub-role-panel")!;
  for(const text of ["Alex","Jo"]){const input=panel.querySelector('input[type="search"]')!;input.value=text;fire(input,"input");await vi.waitFor(()=>expect([...panel.querySelectorAll("button")].some((b:any)=>b.getAttribute("aria-label")===`Choose ${text==="Alex"?"Alex Chen":"Jo Lin"}`)).toBe(true));await click(panel,"Choose");}
  expect(panel.querySelectorAll(".hub-role-selected .tag")).toHaveLength(2);await click(panel,"Review");expect(client.rolePreview.mock.calls[0][0].assignments.map((a:any)=>a.subject.person)).toEqual([one,two]);expect(panel.textContent).toContain("Administrator to Alex Chen");expect(panel.textContent).toContain("Administrator to Jo Lin");
 });
@@ -118,7 +128,7 @@ it.each(["en","zh-TW"])("shows cached person names and localized change/audit co
  const current={...view(),personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}]};
  const {p}=await mount(lang,{roles:vi.fn(async()=>({ok:true,view:current})),roleAudit:vi.fn(async()=>({ok:true,rows:[{id:"created",at:100,actor:{id:"root",name:"Avery Chen"},action:"role.created",result:"completed",summary:[],details:{kind:"role",before:null,after:{roleName:"Helpers",roleKind:"custom",permissions:["ask_agents"]}}}],nextCursor:null}))});
  await click(p.root,lang==="en"?"Audit log":"稽核紀錄");
- expect(p.root.textContent).toContain("Avery Chen");expect(p.root.textContent).toContain(lang==="en"?"Created the role “Helpers”":"建立角色「Helpers」");expect(p.root.querySelector(".hub-role-audit-values").textContent).toContain(lang==="en"?"HelpersChat with agents":"Helpers和 Agent 對話");
+ expect(p.root.textContent).toContain("Avery Chen");expect(p.root.textContent).toContain(lang==="en"?"Created the role “Helpers”":"建立角色「Helpers」");expect(p.root.querySelector(".hub-role-audit-values").textContent).toContain(lang==="en"?"HelpersChat with agents":"Helpers和 Agent 聊天");
  await click(p.root,lang==="en"?"Roles settings":"角色設定");
  fire(button(p.root,lang==="en"?"Turn roles off":"關閉角色功能"),"click");await settle(10);
  expect(p.root.querySelector("[data-role-review]").textContent).toContain(lang==="en"?"Turn roles off":"關閉角色功能");
@@ -127,7 +137,32 @@ it.each(["en","zh-TW"])("shows cached person names and localized change/audit co
 it("carries a newly selected person's display name into the checked change summary",async()=>{
  const target={realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"};
  const {p}=await mount("en",{roleSearch:vi.fn(async()=>({ok:true,candidates:[{kind:"person",key:target,name:"Alex Chen",login:"alex"}]}))});
- await click(p.root,"Assign");const form=p.root.querySelector(".hub-role-panel"),input=form.querySelector('input[type="search"]');input.value="Al";fire(input,"input");
+ await assignFor(p,"Administrator");const form=p.root.querySelector(".hub-role-panel"),input=form.querySelector('input[type="search"]');input.value="Al";fire(input,"input");
  await vi.waitFor(()=>expect(button(form,"Choose")).toBeTruthy());await click(form,"Choose");await click(form,"Review");
  expect(p.root.querySelector("[data-role-review]").textContent).toContain("You are giving Administrator to Alex Chen.");
+});
+
+it("allows an AD-group recipient for a room-only member role without weakening management restrictions",async()=>{
+ const current=view();current.policy.roles.push({id:"room-creators",name:"Room creators",kind:"custom",permissions:["rooms.create"],defaultMaxFleets:0});
+ const group={kind:"group",key:{realm:"corp",objectId:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},name:"Example Creators",dn:"CN=Example Creators,DC=example,DC=test"};
+ const {p,client}=await mount("en",{roles:vi.fn(async()=>({ok:true,view:current})),roleSearch:vi.fn(async()=>({ok:true,candidates:[group]}))});
+ await click(p.root,"Assign");const panel=p.root.querySelector(".hub-role-panel")!,selects=panel.querySelectorAll("select");
+ selects[0]!.value="room-creators";fire(selects[0]!,"change");await settle(10);
+ expect(selects[1]!.querySelectorAll("option")[1]!.disabled).toBe(false);selects[1]!.value="group";fire(selects[1]!,"change");await settle(10);
+ expect(panel.textContent).not.toContain("people only");const input=panel.querySelector('input[type="search"]')!;input.value="Example";fire(input,"input");
+ await vi.waitFor(()=>expect(button(panel,"Add")).toBeTruthy());await click(panel,"Add");await click(panel,"Review");
+ expect(client.rolePreview.mock.calls[0][0].assignments[0]).toMatchObject({roleId:"room-creators",subject:{kind:"group",group:group.key,dn:group.dn},scope:{kind:"hub"}});
+});
+
+it.each([
+  ["en", "You can’t change your own role assignments or use this change to grant yourself more access.", "You don’t have permission to make these changes."],
+  ["zh-TW", "你不能變更自己的角色指派，或透過這項變更增加自己的權限。", "你沒有權限進行這些變更。"],
+])("distinguishes self-access and authority refusals in %s", async (lang, selfTarget, denied) => {
+  const p = page();
+  pages.push(p);
+  words.setLang(lang, { store: false });
+  const { roleError } = await import("/ui/js/hub-role-view.js");
+
+  expect(roleError({ code: "self-target" })).toBe(selfTarget);
+  expect(roleError({ code: "denied" })).toBe(denied);
 });
