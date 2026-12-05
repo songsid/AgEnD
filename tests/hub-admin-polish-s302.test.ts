@@ -26,6 +26,57 @@ async function teams(lang: string) {
   return [...p.document.querySelectorAll(".hub-team-detail")].map((e: any) => (e.textContent || "").replace(/\s+/g, " ").trim());
 }
 
+// S-303: the parts after the lead names carry their own "·" + no-break space and do not wrap inside, so a wrapped phone
+// line starts with "· 3 members" and never ends in a dangling " ·".
+describe("S-303: a team row's separators stay with the part after them", () => {
+  it.each(["en", "zh-TW"])("%s", async lang => {
+    await teams(lang);
+    const p = pages.at(-1)!, rows = [...p.document.querySelectorAll(".hub-team-detail")] as any[];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      const parts = [...row.querySelectorAll(".hub-team-part")].map((e: any) => e.textContent);
+      expect(parts.length, row.textContent).toBe(1);
+      expect(parts[0]!.startsWith("·\u00a0"), parts[0]).toBe(true);
+      expect(row.textContent).not.toMatch(/ · /);
+    }
+  });
+  // Prism #4824 P2: a department name can be 256 characters, so a part must wrap (only its separator is glued, by the no-break
+  // space); a nowrap part pushed the row's button off a phone.
+  it("a long department wraps: its part is not nowrap, and the separator is glued to its first word", async () => {
+    const css = read("src/ui/shared/hub-teams.css");
+    expect(css).not.toMatch(/hub-team-part[^}]*nowrap/);
+    expect(css).toContain(".hub-team-detail { overflow-wrap: anywhere; }");
+    const dept = "Research and Development " + "Platform Engineering ".repeat(11);
+    const p = page({ url: "http://127.0.0.1/ui/hub/admin?view=teams", storage: { agend_lang: "en" } }); pages.push(p); words.setLang("en", { store: false });
+    const c = { teams: vi.fn(async () => ({ ok: true, teams: [{ ...team("d", "Long", ["corp/lead", "corp/x"]), departmentName: dept }] })), onSignedOut: () => () => {} };
+    await p.mount(h(ui.HubTeamsPage, { client: c, mode: "admin", person: "corp/lead" })); await settle(10);
+    fire(p.document.querySelector('link[data-hub-teams-css="1"]')!, "load"); await settle(10);
+    const parts = [...p.document.querySelectorAll(".hub-team-detail .hub-team-part")].map((e: any) => e.textContent as string);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.startsWith("·\u00a0")).toBe(true);
+    expect(parts[0]).toContain(dept.trim());
+    expect(parts[1]).toBe("·\u00a02 members");
+    expect(p.document.querySelector(".hub-team-list li button, .hub-team-list li a.btn")).toBeTruthy();   // the row's action is still there
+  });
+});
+
+describe("S-303: the numbered steps keep their spacing", () => {
+  it("ol.hub-steps outranks hub.css's .hub-steps status list, whichever loads last", () => {
+    const owner = read("src/ui/shared/hub-owner.css");
+    expect(owner).toContain("ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); counter-reset: hub-step; }");
+    expect(owner).not.toMatch(/^\.hub-steps \{/m);
+    expect(read("src/ui/shared/hub.css")).toMatch(/^\.hub-steps \{ [^}]*gap: var\(--s-1\)/m);   // the status list it must outrank
+  });
+});
+
+describe("S-303: step 2 says \"too\" once", () => {
+  it("en and zh-TW", () => {
+    const src = read("src/ui/hub-join-steps.js");
+    for (const s of ['step2Code: " A live join code also completes this step."', 'step2Code: "有一組有效的加入碼，這一步就算完成。"']) expect(src).toContain(s);
+    for (const s of ["A live join code counts too.", "有效的加入碼也算完成。"]) expect(src).not.toContain(s);
+  });
+});
+
 describe("one member, one room", () => {
   it.each([["en", ["1 member", "2 members", "1 member"]], ["zh-TW", ["1 位成員", "2 位成員", "1 位成員"]]])("Teams rows (%s)", async (lang, counts) => {
     const rows = await teams(lang);

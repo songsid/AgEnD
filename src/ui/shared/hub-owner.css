@@ -55,7 +55,9 @@
 .hub-grant.form { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3); }
 .hub-grant.form .field { flex: none; margin: 0; }
 .hub-danger h3 { color: var(--danger); }
-.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); counter-reset: hub-step; }
+/* S-303: `ol` so these numbered steps win over hub.css's one-line status list (`.hub-steps`: grid, 4 px gap), whichever sheet
+   loads last; on Administration hub.css came second and the steps sat 4 px apart (step 1's switch against step 2's title). */
+ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); counter-reset: hub-step; }
 .hub-steps > li { display: flex; align-items: flex-start; gap: var(--s-3); counter-increment: hub-step; }
 .hub-steps > li::before { content: counter(hub-step); flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-xs); font-weight: 600;
   background: var(--surface-2); color: var(--text-2); }
