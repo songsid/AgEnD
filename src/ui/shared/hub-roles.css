@@ -137,6 +137,9 @@
 /* The leader (#4863): a role opened under "Who can do what" and its sub-tabs, halfway down the page, with four tab rows
    stacked. While a role's page is open, Permissions' summary steps aside (the back link brings it back). */
 .hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
+.hub-perm-top:has(+ .hub-admin-col .hub-role-review) { display:none; }
+.hub-role-review { scroll-margin-top:var(--s-4); }
+.hub-role-review h2:focus { outline:none; }
 .hub-role-back { margin-bottom:var(--s-2); }
 .hub-role-detail { scroll-margin-top:var(--s-4); }
 .hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }
@@ -210,4 +213,13 @@
  .hub-mb-table.is-selectable tbody tr:not(:has(.hub-mb-empty)) { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:var(--s-2); }
  .hub-mb-table.is-selectable tbody tr > :not(.hub-mb-check) { grid-column:2; }
  .hub-mb-table tbody td.hub-mb-check { grid-column:1; grid-row:1 / span 4; display:block; margin:0; }
+ /* The vision pass: the ticked member is one tinted block to the card's edge, not a tinted strip per fact. */
+ .hub-mb-table tbody tr.is-selected { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+ .hub-mb-table tbody tr.is-selected > * { background:none; }
+ .hub-mb-table tbody tr:first-child { border-radius:var(--r-md) var(--r-md) 0 0; }
+ .hub-mb-table tbody tr:last-child { border-radius:0 0 var(--r-md) var(--r-md); }
+ .hub-mb-table tbody tr:only-child { border-radius:var(--r-md); }
+ /* The name keeps the box's 44 px line, so a note under it (the first administrator, you) does not pull the box off the name. */
+ .hub-mb-table.is-selectable tbody th { justify-content:flex-start; }
+ .hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }
 }

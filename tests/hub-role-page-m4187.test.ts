@@ -163,6 +163,8 @@ it("Remove from this role previews the policy without the ticked rows; Back keep
  // Only the two Manager rows leave; Alex keeps Administrator, and nothing else changes.
  expect(sent.assignments.map((a:any)=>a.id)).toEqual(["a3"]);expect(sent.roles).toHaveLength(view().policy.roles.length);
  expect(p.root.querySelector(".hub-mb-table")).toBeNull();
+ // The vision pass: the review takes the page's place: no top tabs, and the class that sends Permissions' summary aside.
+ expect(p.root.querySelector("section.hub-role-review h2")).toBeTruthy();expect(p.root.querySelector(".hub-role-top")).toBeNull();
  const back=[...p.root.querySelectorAll(".hub-role-actions button")].find((b:any)=>text(b)==="Back")!;fire(back,"click");await settle(10);
  expect(boxes(p).every(b=>b.checked)).toBe(true);expect(text(bar(p).querySelector(".hub-mb-count"))).toBe("2 selected");
  fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
@@ -200,6 +202,10 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  // Two rows in both states, so the table does not move when a row is ticked.
  expect(phone).toContain(".hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }");
  expect(css.slice(0,css.indexOf(phone))).toContain(".hub-mb-all { display:none; }");
+ expect(css).toContain(".hub-perm-top:has(+ .hub-admin-col .hub-role-review) { display:none; }");
+ // The vision pass: on a phone the ticked member is one tinted block, and the name keeps the box's 44 px line.
+ expect(phone).toContain(".hub-mb-table tbody tr.is-selected { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
+ expect(phone).toContain(".hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }");
  // The leader (#4870): Applies to wider, Type narrower.
  expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
 });
