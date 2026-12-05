@@ -196,7 +196,9 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  expect(css).toContain(".hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
  expect(css).toContain(".hub-mb-hit input:indeterminate::after");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
  const phone=css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody"));
- expect(phone).toContain(".hub-mb-table thead .hub-mb-hit { visibility:hidden; }");expect(phone).toContain(".hub-mb-all { display:block;");
+ expect(phone).toContain(".hub-mb-table thead .hub-mb-hit { visibility:hidden; }");expect(phone).toContain(".hub-mb-all { display:block; }");
+ // Two rows in both states, so the table does not move when a row is ticked.
+ expect(phone).toContain(".hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }");
  expect(css.slice(0,css.indexOf(phone))).toContain(".hub-mb-all { display:none; }");
  // The leader (#4870): Applies to wider, Type narrower.
  expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");

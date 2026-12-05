@@ -200,7 +200,13 @@
  .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
  /* The header row is hidden, so Select all sits in the bar; each row's box is a column beside the member's block. */
  .hub-mb-table thead .hub-mb-hit { visibility:hidden; }
- .hub-mb-all { display:block; margin-inline-end:auto; }
+ .hub-mb-all { display:block; }
+ /* Two rows in both states, so ticking moves nothing: Select all (and the count) above, the actions below. */
+ .hub-role-members-bar:has(.hub-mb-all) { display:grid; grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--s-3); row-gap:var(--s-2); }
+ .hub-role-members-bar .hub-mb-all { grid-area:1 / 1; }
+ .hub-role-members-bar .hub-mb-count { grid-area:1 / 2 / 2 / -1; justify-self:end; }
+ .hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }
+ .hub-role-members-bar:has(.hub-mb-all) > .btn-primary { grid-column:1 / -1; justify-self:end; }
  .hub-mb-table.is-selectable tbody tr:not(:has(.hub-mb-empty)) { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:var(--s-2); }
  .hub-mb-table.is-selectable tbody tr > :not(.hub-mb-check) { grid-column:2; }
  .hub-mb-table tbody td.hub-mb-check { grid-column:1; grid-row:1 / span 4; display:block; margin:0; }
