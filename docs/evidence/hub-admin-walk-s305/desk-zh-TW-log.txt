@@ -41,3 +41,9 @@
 [evidence] chat note box: {"note":818,"parent":860,"display":"block","textWrap":"pretty","lines":[221],"inLabel":false}
 [evidence] errors:
 [evidence]   console An SSL certificate error occurred when fetching the script.
+[evidence-f10a33eb] shot 01-step1-off-paused step 1 off: steps 2-3 paused | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet | 允許以組織帳號連接 Fleet | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。 | 步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。
+[evidence-f10a33eb] shot 04-step1-off-saved turned off: saved + paused | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet | 允許以組織帳號連接 Fleet | 已儲存：已關閉。重新開啟之前，加入碼都不能用。 | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。 | 步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。
+[evidence-f10a33eb] focused: hubGroupsDn
+[evidence-f10a33eb] chat note box: {"note":818,"parent":860,"display":"block","textWrap":"pretty","lines":[221],"inLabel":false}
+[evidence-f10a33eb] errors:
+[evidence-f10a33eb]   console An SSL certificate error occurred when fetching the script.

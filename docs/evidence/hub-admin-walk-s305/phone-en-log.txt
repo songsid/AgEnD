@@ -41,3 +41,9 @@
 [evidence] chat note box: {"note":324,"parent":358,"display":"block","textWrap":"pretty","lines":[203,119],"inLabel":false}
 [evidence] errors:
 [evidence]   console An SSL certificate error occurred when fetching the script.
+[evidence-f10a33eb] shot 01-step1-off-paused step 1 off: steps 2-3 paused | Let members connect Fleets | Three steps. Each one is checked against what the Hub has saved. | Let members connect Fleets with their organization account | Allow organization-account Fleet connections | Who can connect a Fleet | This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too. | Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work. | No entries in the allowed list yet | Edit the allowed lis
+[evidence-f10a33eb] shot 04-step1-off-saved turned off: saved + paused | Let members connect Fleets | Three steps. Each one is checked against what the Hub has saved. | Let members connect Fleets with their organization account | Allow organization-account Fleet connections | Saved: turned off. Join codes don't work until you turn it back on. | Who can connect a Fleet | This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too. | Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes d
+[evidence-f10a33eb] focused: hubGroupsDn
+[evidence-f10a33eb] chat note box: {"note":324,"parent":358,"display":"block","textWrap":"pretty","lines":[203,119],"inLabel":false}
+[evidence-f10a33eb] errors:
+[evidence-f10a33eb]   console An SSL certificate error occurred when fetching the script.

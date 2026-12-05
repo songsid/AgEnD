@@ -16,8 +16,8 @@
  "pictures": [
   {
    "file": "desk-en-01-step1-off-paused.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "942d85f2715f0b271247334a8c3a37f484d08ea30e3dc3d38651bba985132cc8"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "8b8b2a9cf702f3c3fc35429524bbd78f307d486b497adb1191fb335edcdec099"
   },
   {
    "file": "desk-en-02-step1-on-saved.png",
@@ -31,8 +31,8 @@
   },
   {
    "file": "desk-en-04-step1-off-saved.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "3af4266e2c92585f1ec19cbfa18a64f53ba25da124556203aedb6d1e7d4123cd"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "7d3ce6fd6a55af9e71051674aaf60fc8f7c6706a7bfdb728566893c20079d9d5"
   },
   {
    "file": "desk-en-05-step1-on-again.png",
@@ -96,8 +96,8 @@
   },
   {
    "file": "desk-zh-TW-01-step1-off-paused.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "aa539cf59df96b7c44e082f0ca23c7f34ac4dbc10cc575a67263f06cd5afc80d"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "456c40567f333bba6ef0cb2accfc70608352cca9f8b2c2a4b454c0b0e8177308"
   },
   {
    "file": "desk-zh-TW-02-step1-on-saved.png",
@@ -111,8 +111,8 @@
   },
   {
    "file": "desk-zh-TW-04-step1-off-saved.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "419ee6cd9fa31c029862fbbfb6dbb63a3a9fc7c5c2cadc4b01e832bc21d77082"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "9b5a972d3c158f89715e4683f64c0a8ba252e67df7c78b4145441121b1ac5f42"
   },
   {
    "file": "desk-zh-TW-05-step1-on-again.png",
@@ -176,8 +176,8 @@
   },
   {
    "file": "phone-en-01-step1-off-paused.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "af3534700becd9739dc14fb787db6ab5ad9b4aaa9519979872abf5414de13738"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "574bedb04804b98d24a9139f439f329f66bce1855f4d0558c73c572d307a887e"
   },
   {
    "file": "phone-en-02-step1-on-saved.png",
@@ -191,8 +191,8 @@
   },
   {
    "file": "phone-en-04-step1-off-saved.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "72647993d83d1a96ef4d3cdd214562d148bbb2bfefb7964dbaaca1ca52b228a0"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "adcd2812d2254fb9bf09afd48451c6543045589ef1c061ec5b49e6722cea7ec8"
   },
   {
    "file": "phone-en-05-step1-on-again.png",
@@ -256,8 +256,8 @@
   },
   {
    "file": "phone-zh-TW-01-step1-off-paused.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "d428e192367e2c9ab0632655a8f4f75ce36f4d84bd51b2e6c1648a9799f25b8d"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "f7504734e8cee883f3c3d4340a7964e2e54a3be3097477d13f754c7ab12f6e10"
   },
   {
    "file": "phone-zh-TW-02-step1-on-saved.png",
@@ -271,8 +271,8 @@
   },
   {
    "file": "phone-zh-TW-04-step1-off-saved.png",
-   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
-   "sha256": "102bc615229a2a1a66dd12cf0d898bf20bf735a7cff98b22cfb1984e89a87aec"
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "00baaa7af01e445ef83343b4abdd34ceaa4b5789c1984816296374606ead245b"
   },
   {
    "file": "phone-zh-TW-05-step1-on-again.png",
@@ -334,5 +334,8 @@
    "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
    "sha256": "64490bad0afc0f85cf32303be323e47be664f9b07642a3b13f16ff93b7f752a3"
   }
+ ],
+ "notes": [
+  "Frames 01 and 04 re-shot on f10a33eb after the Prism review (step 2 paused state, organization-account pause line); later commits change only the delegated-manager branch and the skill text, which the administrator frames do not show."
  ]
 }
