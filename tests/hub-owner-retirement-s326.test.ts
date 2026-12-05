@@ -70,18 +70,25 @@ it("reports whether each owned Fleet supports shared-agent management and retain
   const features = [...FEATURES, HUB_FLEET_INFO_CAPABILITY];
   let connected = true;
   const link = { ...w.r.link(w.fleetId, w.owner, 1, features), current: () => connected };
-  const report = () => w.r.http.receive(w.r.frame("fleet.info", { version: "2.4.0", runsAsService: false, ownerManage: true as const }, link), link);
+  const report = (ownerManage?: true) => w.r.http.receive(w.r.frame("fleet.info", {
+    version: "2.4.0", runsAsService: false, ...(ownerManage ? { ownerManage } : {}),
+  }, link), link);
   const fleets = async () => (await w.r.call(browser, "GET", "/hub/v1/me/fleets")).json.fleets;
   w.r.http.memberConnected!(link);
   w.link2.alive = false;
   expect(await fleets()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: w.fleetId, connected: true, ownerManage: false }),
+    expect.objectContaining({ id: w.fleetId, connected: true, ownerManage: null }),
     expect.objectContaining({ id: w.fleet2, connected: false, ownerManage: null }),
   ]));
   await report();
+  expect(await fleets()).toContainEqual(expect.objectContaining({ id: w.fleetId, connected: true, ownerManage: false }));
+  await report(true);
   expect(await fleets()).toContainEqual(expect.objectContaining({ id: w.fleetId, connected: true, ownerManage: true }));
   connected = false;
   expect(await fleets()).toContainEqual(expect.objectContaining({ id: w.fleetId, connected: false, ownerManage: true }));
+  const older = w.r.link(w.fleetId, w.owner, 2, FEATURES);
+  w.r.http.memberConnected!(older);
+  expect(await fleets()).toContainEqual(expect.objectContaining({ id: w.fleetId, connected: true, ownerManage: false }));
   expect((await w.r.call(reader, "GET", "/hub/v1/me/fleets")).json.fleets).toEqual([]);
 });
 

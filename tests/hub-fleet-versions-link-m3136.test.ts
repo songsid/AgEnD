@@ -47,3 +47,23 @@ it.each([false, true])("sends the owner management hint only with the Hub receiv
       payload: { version: "2.4.0", runsAsService: true, ownerManage: true } })).rejects.toMatchObject({ code: "incompatible" });
   }
 });
+
+it("drops an owner-management report at the Hub when the link received no offer", async () => {
+  const r = await hubRig({
+    serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES, "fleet-info-v1"],
+    clientInfo: { version: "2.4.0", runsAsService: false },
+  });
+  rigs.push(r);
+  const profile = await r.pair();
+  await r.client().value.start();
+  expect(r.received.filter(f => f.type === "fleet.info")).toHaveLength(1);
+
+  // Enter the server dispatcher for the authenticated link because the client also refuses this payload.
+  const connection = r.server["connections"].get(profile.fleetId)!;
+  await r.server["receive"]({
+    v: 1, type: "fleet.info", requestId: randomUUID(), linkEpoch: connection.context.linkEpoch,
+    payload: { version: "2.4.0", runsAsService: false, ownerManage: true },
+  }, connection, r.store.read().revocationVersion);
+  expect(r.received.filter(f => f.type === "fleet.info")).toHaveLength(1);
+  expect(connection.context.current()).toBe(true);
+});

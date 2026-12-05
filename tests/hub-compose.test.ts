@@ -2589,6 +2589,37 @@ describe.skipIf(process.platform === "win32")("room consent factory composition"
     } finally { await r.runtime.close(); }
   });
 
+  it("freezes a previously published personal agent when the Hub starts again", async () => {
+    const r = await directoryRuntimeRig(undefined, { people: [NOTICE_READER] });
+    const exposureId = randomUUID(), agentId = randomUUID(), now = Date.now();
+    const owner = personKeyString(ADMIN.key), reader = personKeyString(NOTICE_READER.key);
+    const readExposure = (db: Database.Database) =>
+      db.prepare("SELECT state, frozen_through FROM hub_exposures WHERE id=?").get(exposureId);
+    try {
+      r.deps.uow.atomic(tx => {
+        const db = hubTxDatabase(tx);
+        db.prepare("INSERT INTO hub_personal_agents(id,owner,machine_id,cli,created_at,updated_at) VALUES(?,?,?,'codex',?,?)")
+          .run(agentId, owner, randomUUID(), now, now);
+        db.prepare(`INSERT INTO hub_exposures(id,owner,display_name,revision,state,updated_at,source_kind,personal_agent_id)
+          VALUES(?,?,?,3,'published',?,'personal',?)`).run(exposureId, owner, "Example personal agent", now, agentId);
+        db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state)
+          VALUES(?,1,?,?,3,?,?,?,'["ask"]',?,?,'active')`).run(randomUUID(), owner, exposureId, owner, now, reader, now, now + 60_000);
+      });
+      expect(r.deps.uow.atomic(tx => readExposure(hubTxDatabase(tx)))).toEqual({ state: "published", frozen_through: -1 });
+
+      await r.runtime.close();
+      r.build();
+      await r.runtime.apply(r.hub.config);
+      expect(r.runtime.serverHealth(r.hub.config.hub), JSON.stringify(r.runtime.currentHolds())).toBe("ready");
+      expect(r.deps.uow.atomic(tx => readExposure(hubTxDatabase(tx)))).toEqual({ state: "frozen", frozen_through: 3 });
+
+      const session = await directoryBrowser(r.hub, undefined, { login: NOTICE_READER.login, password: "Dummy-browser-only" });
+      expect(session.status).toBe(200);
+      expect(await directoryBrowser(r.hub, session.cookie, undefined, "/hub/v1/exposures"))
+        .toMatchObject({ status: 200, json: { askable: [] } });
+    } finally { await r.runtime.close(); }
+  });
+
   it("registers Team migrations and mounts Team routes through the sealed Hub factory", async () => {
     const r = await directoryRuntimeRig();
     try {

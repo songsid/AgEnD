@@ -1,4 +1,3 @@
-import { hubPageSharingSettings } from "../../hub-page-sharing-settings.js";
 /** Cosmetic owner inventory. No folder, configuration, content or local lifecycle token crosses the link. */
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalArguments } from "../identity.js";
@@ -7,9 +6,6 @@ import { agentCatalogSchema, HUB_AGENT_CATALOG_CAPABILITY, HUB_AGENT_CATALOG_LAP
 import type { HubMemberLink } from "../client.js";
 
 export type MemberCatalogAgent = HubAgentCatalogRow & { incarnation: string | null };
-export function hubPageSharingEnabled(member: Record<string, unknown>): boolean {
-  return hubPageSharingSettings({ hub_member: member }).enabled;
-}
 export function memberAgentCatalog(enabled: boolean, sources: readonly MemberCatalogAgent[], requests = false, lapsed?: (agent: string) => boolean): HubAgentCatalog {
   // M-3543 (agent-catalog-lapse-v1 only): a published share whose agent changed backend/folder since says so.
   const isLapsed = (row: MemberCatalogAgent) => { try { return !!lapsed && row.exposure?.state === "published" && lapsed(row.instance); } catch { return false; } };

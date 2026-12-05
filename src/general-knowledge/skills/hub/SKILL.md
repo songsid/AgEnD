@@ -434,8 +434,8 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 
 Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is offered; a Hub admin can also allow an AD security group; Hub eligibility and operational group permissions still apply.
 
-- In Fleet **Settings → Hub → Shared agents**, manage who may ask and for how long. Ask a Hub administrator to
-  allow an AD security group. Owners can still revoke an existing group grant. Search for a person or choose a team
+- In Fleet **Settings → Hub → Shared agents**, manage who may ask and for how long. Only a Hub administrator can
+  add an AD security group. Owners can still revoke an existing group grant. Search for a person or choose a team
   where the Hub offers Teams.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
@@ -878,7 +878,6 @@ The Hub and membership keys default off; Hub-page sharing defaults on. Prefer th
 |---|---|
 | `hub.enabled` | This installation runs a Hub. Set by `agend hub init` or **Set up a Hub**. The Hub's own settings are written by setup and changed on the pages, not by hand: its address in **Settings → Hub → Hub address** on the Hub's computer, its directory and name on the Hub's Administration page. |
 | `hub_member.enabled` | This Fleet may connect to a Hub. Connecting with the Hub address box turns it on by itself; the switch is **Allow this fleet to connect to a Hub**. |
-| `hub_member.share_from_hub` | Defaults on. Fleet Settings → Hub → **Let me share agents from the Hub page**. Off stops the owner-only agent list and new share/stop requests from the Hub page, without stopping existing shares. |
 
 ## Limits
 

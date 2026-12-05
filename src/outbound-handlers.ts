@@ -1544,7 +1544,7 @@ const getInstanceLogs: Handler = async (ctx, rawArgs, respond) => {
  * leaves; a value that is not a scalar or a list of scalars is left out.
  */
 export const RAW_SETTINGS_FIELDS: readonly string[] = [
-  "hub_member.enabled", "hub_member.share_from_hub",
+  "hub_member.enabled",
   "startup.concurrency", "startup.stagger_delay_ms",
   "classic.admin_users", "classic.allowed_guilds",
   "classic_defaults.backend", "classic_defaults.reply_completion_guard", "classic_defaults.reply_triggers", "classic_defaults.tool_progress",

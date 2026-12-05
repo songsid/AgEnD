@@ -68,9 +68,13 @@ export class HubFleetVersions {
       const link = this.links.get(fleetId);
       const connected = link?.current() === true;
       const reported = row?.owner_manage == null ? null : row.owner_manage === 1;
+      let ownerManage = reported;
+      if (link && connected && !this.reportingLinks.has(link)) {
+        ownerManage = link.features.has(HUB_FLEET_INFO_CAPABILITY) ? null : false;
+      }
       return { version: row?.version ?? null, runsAsService: row?.runs_as_service == null ? null : row.runs_as_service === 1,
         versionReportedAt: row?.version_reported_at ?? null, lastConnectedAt: row?.last_connected_at ?? null, connected,
-        ownerManage: link && connected ? this.reportingLinks.has(link) && reported === true : reported,
+        ownerManage,
         versionState: fleetVersionState(row?.version ?? null, row ? JSON.parse(row.capabilities) as string[] : null, recommendedVersion) };
     });
   }

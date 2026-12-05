@@ -1,12 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { HubMemberAgentCatalog, hubPageSharingEnabled, memberAgentCatalog, type MemberCatalogAgent } from "../src/hub/member/agent-catalog.js";
+import { HubMemberAgentCatalog, memberAgentCatalog, type MemberCatalogAgent } from "../src/hub/member/agent-catalog.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 const agent=():MemberCatalogAgent=>({instance:"Docs",displayName:"Documents",description:"one\ntwo",avatar:null,kind:"agent",general:false,shareable:true,incarnation:"local-token"});
 afterEach(()=>vi.useRealTimers());
-it("defaults on, accepts an explicit off and refuses malformed switch values",()=>{
-  expect(hubPageSharingEnabled({})).toBe(true);expect(hubPageSharingEnabled({share_from_hub:false})).toBe(false);
-  for(const value of [null,0,"false",{}])expect(()=>hubPageSharingEnabled({share_from_hub:value})).toThrow();
-});
 it("projects cosmetics only, hashes incarnation changes and sends an empty catalog while off",()=>{
   const first=memberAgentCatalog(true,[agent()]);expect(first.agents[0].description).toBe("one two");
   expect(JSON.stringify(first)).not.toContain("local-token");expect(first.requests).toBe(false);
