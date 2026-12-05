@@ -111,16 +111,30 @@ export interface HubMemberOwnerApi {
   write<O extends "revoke" | "sharing" | "intro" | "quota" | "room-discovery" | "room-remove">(op: O, input: unknown, operationId: string): Promise<HubOwnerValue<O>>;
   /** The held change's confirmation summary, from the request alone (no Hub call). */
   preview(raw: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
-  /** Apply a confirmed held change: every item in order, each on its own. */
-  apply(raw: unknown): Promise<{ partial: boolean; items: HubOwnerItemOutcome[] }>;
+  /**
+   * Apply a confirmed held change: every item in order, each on its own. `current` is the Fleet's own authority for this
+   * change (the Settings execution, its live administrator, the same member), asked again before each item is sent: the
+   * Hub authenticates the paired owner and cannot see it. Once it fails, nothing more is sent; the items already answered
+   * keep their outcomes and the rest are `stale` (not sent).
+   */
+  apply(raw: unknown, current?: () => boolean): Promise<{ partial: boolean; items: HubOwnerItemOutcome[] }>;
 }
 
-/** The label a confirming admin can trust: what the Hub itself checks again (login, the group's DN), never a free-text name. */
-function subjectLabel(input: { subject: { kind: string; dn?: string; teamId?: string }; login?: string }): string {
-  const s = input.subject;
-  if (s.kind === "person") return input.login ?? "a person";
-  if (s.kind === "group") return `the group ${/^CN=((?:\\.|[^,])+)/i.exec(s.dn ?? "")?.[1] ?? s.dn ?? ""}`;
-  return `a team (${(s.teamId ?? "").slice(0, 8)})`;
+type GrantRequest = Extract<HubOwnerRequest, { op: "grant" }>["input"];
+/**
+ * A grant's summary line from what the Hub itself checks again, never a free-text name: a person's login; a group's full
+ * DN and realm (two groups may share a CN) and whether members of nested groups are included; a team's id.
+ */
+function grantLine(r: GrantRequest, agent: string) {
+  const s = r.subject;
+  if (s.kind === "group") {
+    const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
+    const scope = s.includeNested ? "including nested groups" : "direct members only";
+    return summaryLine(`Allow the group ${s.dn} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days} days`, summaryMessage(key, s.dn, s.group.realm, agent, r.days));
+  }
+  if (s.kind === "team") return summaryLine(`Allow a team (${s.teamId.slice(0, 8)}) to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grantTeam", s.teamId.slice(0, 8), agent, r.days));
+  const login = r.login ?? "";
+  return summaryLine(`Allow ${login} to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grant", login, agent, r.days));
 }
 
 export function createHubMemberOwnerApi(deps: {
@@ -141,8 +155,7 @@ export function createHubMemberOwnerApi(deps: {
     preview(raw) {
       const lines = ownerChanges(raw).map(({ request: r }) => {
         switch (r.op) {
-          case "grant": return summaryLine(`Allow ${subjectLabel(r.input)} to ask "${name(r.input.exposureId)}" for ${r.input.days} days`,
-            summaryMessage("hub.owner.summary.grant", subjectLabel(r.input), name(r.input.exposureId), r.input.days));
+          case "grant": return grantLine(r.input, name(r.input.exposureId));
           case "extend": return summaryLine(`Extend grant ${r.input.grantId.slice(0, 8)} to ${r.input.days} days from now`,
             summaryMessage("hub.owner.summary.extend", r.input.grantId.slice(0, 8), r.input.days));
           case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));
@@ -153,9 +166,11 @@ export function createHubMemberOwnerApi(deps: {
       });
       return settingsSummary([...lines, summaryLine("Changes are made as this Fleet's Hub owner", summaryMessage("hub.owner.summary.madeAs"))]);
     },
-    async apply(raw) {
+    async apply(raw, current = () => true) {
       const items: HubOwnerItemOutcome[] = [];
+      let fenced = false;
       for (const { kind, operationId, request } of ownerChanges(raw)) {
+        if (fenced || !current()) { fenced = true; items.push({ operationId, kind, ok: false, error: "stale", retryable: false }); continue; }
         try { items.push({ operationId, kind, ok: true, value: await deps.owner.call(request.op, request.input, operationId) }); }
         catch (err) {
           const r = err instanceof HubOwnerRefusal ? err : new HubOwnerRefusal("uncertain", true);

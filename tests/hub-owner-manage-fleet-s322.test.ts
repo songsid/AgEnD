@@ -16,6 +16,9 @@ import { SettingsExecution } from "../src/settings-transaction.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { isSettingsMutation, prepareSettingsEffect } from "../src/settings-effect.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
+import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
+import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
+import { settingsFingerprint } from "../src/settings-transaction.js";
 
 let net: Awaited<ReturnType<typeof hubRig>> | undefined, net2: Awaited<ReturnType<typeof hubRig>> | undefined, ports: ReturnType<typeof hubListenerPorts> | undefined;
 afterEach(async () => {
@@ -179,9 +182,31 @@ describe("the held change", () => {
     const out = a.preview(batch(item("grant", grantInput),
       item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 }),
       item("extend", { grantId: G, revision: 1, days: 3 }), item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })));
-    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group Ops\\, East to ask "Atlas" for 30 days`,
+    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group CN=Ops\\, East,OU=G,DC=corp in corp (direct members only) to ask "Atlas" for 30 days`,
       `Extend grant ${G.slice(0, 8)} to 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "Changes are made as this Fleet's Hub owner"]);
     expect(out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
+  });
+
+  it("tells same-named groups apart by their DN, and says whether nested groups are included", () => {
+    const { api: a } = api(), group = (dn: string, nested?: true) => item("grant", { exposureId: E, exposureRevision: 1, days: 7,
+      subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn, ...(nested ? { includeNested: true } : {}) } });
+    const out = a.preview(batch(group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true),
+      item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } })));
+    expect(new Set(out.summary.slice(0, 3)).size).toBe(3);
+    expect(out.summary[2]).toContain("including nested groups");
+    expect(out.summary_i18n!.slice(0, 4).map(l => (l as any).parts[0].key)).toEqual(["hub.owner.summary.grantGroupDirect", "hub.owner.summary.grantGroupDirect",
+      "hub.owner.summary.grantGroupNested", "hub.owner.summary.grantTeam"]);
+    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["CN=Ops,OU=West,DC=corp", "corp", "Atlas", 7]);
+  });
+
+  it("sends nothing more once the change's own authority ends: answered items keep their outcome, the rest are not sent", async () => {
+    const live = { on: true }, { api: a, calls } = api(op => { if (op === "grant") live.on = false; return {}; });
+    const body = batch(item("grant", grantInput), item("extend", { grantId: G, revision: 1, days: 3 }), item("resume", { exposureId: E, revision: 2, sharingEpoch: 4 }));
+    const out = await a.apply(body, () => live.on);
+    expect(calls.map(c => c.op)).toEqual(["grant"]);
+    expect(out).toEqual({ partial: true, items: [{ operationId: body.items[0]!.operationId, kind: "grant", ok: true, value: {} },
+      { operationId: body.items[1]!.operationId, kind: "extend", ok: false, error: "stale", retryable: false },
+      { operationId: body.items[2]!.operationId, kind: "resume", ok: false, error: "stale", retryable: false }] });
   });
 
   it("keeps widening out of the at-once writes: findable on and resume go through the held change", async () => {
@@ -196,7 +221,7 @@ describe("the held change", () => {
 });
 
 describe("the Settings routes", () => {
-  async function call(o: { method: string; path: string; json?: unknown; replay?: boolean; passed?: boolean; localAdmin?: () => boolean; admin?: boolean; gateway?: boolean; key?: string; api?: HubMemberOwnerApi | null }) {
+  async function call(o: { ctx?: Record<string, unknown>; method: string; path: string; json?: unknown; replay?: boolean; passed?: boolean; localAdmin?: () => boolean; admin?: boolean; gateway?: boolean; key?: string; api?: HubMemberOwnerApi | null }) {
     const raw = Buffer.from(JSON.stringify(o.json ?? {}));
     const cap = new SettingsExecution({ current: () => true, snapshot: () => null });
     const req = o.replay ? createSettingsReplay({ method: o.method, url: o.path, body: raw, binding: "owned", localAdmin: o.localAdmin ?? (() => true) }, cap)
@@ -204,7 +229,7 @@ describe("the Settings routes", () => {
     // A request the confirmation layer let through as no change at all (its body cached with an execution): never a confirmed replay.
     if (o.passed) cacheSettingsBody(req, raw, cap, "owned", () => true);
     if (o.gateway) bindGatewayRequest(req, { surface: "gateway", exposureId: "scratch", expectedOrigin: "https://scratch.invalid", isCurrent: () => true });
-    const ctx = { webToken: "tok", webSessions: null, fleetConfig: { instances: {} }, logger: { warn: vi.fn() }, hubMemberOwner: () => o.api === undefined ? null : o.api };
+    const ctx = Object.assign(o.ctx ?? {}, { webToken: "tok", webSessions: null, fleetConfig: { instances: {} }, logger: { warn: vi.fn() }, hubMemberOwner: () => o.api === undefined ? null : o.api });
     return new Promise<{ status: number; body: any }>((resolve) => {
       let status = 0;
       const res = { writeHead(v: number) { status = v; }, setHeader() {}, end(v: string) { resolve({ status, body: JSON.parse(v) }); } };
@@ -242,15 +267,40 @@ describe("the Settings routes", () => {
     const key = randomUUID();
     expect((await call({ method: "DELETE", path: `/api/hub/member/agents/${E}/grants/${G}`, json: { revision: 3 }, key, api: a })).body).toEqual({ ok: true, value: {} });
     expect(calls.at(-1)).toEqual({ op: "revoke", input: { grantId: G, revision: 3 }, operationId: key });
-    expect((await call({ method: "POST", path: `/api/hub/member/agents/${E}/pause`, json: { revision: 1, sharingEpoch: 2 }, api: a })).status).toBe(200);
-    expect(calls.at(-1)).toMatchObject({ op: "sharing", input: { exposureId: E, revision: 1, sharingEpoch: 2, paused: true }, operationId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(await call({ method: "POST", path: `/api/hub/member/agents/${E}/pause`, json: { revision: 1, sharingEpoch: 2 }, api: a }))
+      .toEqual({ status: 400, body: { ok: false, error: "idempotency_key_required" } });
+    expect((await call({ method: "POST", path: `/api/hub/member/agents/${E}/pause`, json: { revision: 1, sharingEpoch: 2 }, key: randomUUID(), api: a })).status).toBe(200);
+    expect(calls.at(-1)).toMatchObject({ op: "sharing", input: { exposureId: E, revision: 1, sharingEpoch: 2, paused: true } });
     expect((await call({ method: "DELETE", path: `/api/hub/member/agents/${E}/grants/${G}`, json: { revision: 3 }, key: "not-a-uuid", api: a })).status).toBe(400);
-    expect(await call({ method: "PUT", path: `/api/hub/member/agents/${E}/room-discovery`, json: { exposureRevision: 1, ifRevision: 0, findable: true }, api: a }))
+    expect(await call({ method: "PUT", path: `/api/hub/member/agents/${E}/room-discovery`, json: { exposureRevision: 1, ifRevision: 0, findable: true }, key: randomUUID(), api: a }))
       .toEqual({ status: 409, body: { ok: false, error: "denied", retryable: false } });
     vi.mocked(owner.state).mockReturnValue("hub-too-old");
     const before = calls.length;
     expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a })).toEqual({ status: 200, body: { ok: true, state: "hub-too-old" } });
     expect(calls).toHaveLength(before);
+  });
+
+  it("stops a held change mid-way when its confirmed administrator is no longer current", async () => {
+    const admin = { on: true }, { api: a, calls } = api(op => { if (op === "grant") admin.on = false; return {}; });
+    const body = batch(item("grant", grantInput), item("extend", { grantId: G, revision: 1, days: 3 }));
+    expect(await call({ method: "POST", path: CHANGES, json: body, replay: true, localAdmin: () => admin.on, api: a }))
+      .toMatchObject({ status: 200, body: { partial: true, items: [{ ok: true }, { ok: false, error: "stale" }] } });
+    expect(calls.map(c => c.op)).toEqual(["grant"]);
+  });
+
+  it("discloses no read answer once its caller or its member has changed while the Hub answered (G1)", async () => {
+    const ctx: Record<string, unknown> = {};
+    const { api: a } = api(op => { ctx.webToken = "rotated"; return op === "search" ? { ok: true, people: [], truncated: false } : { activity: [] }; });
+    // The header token rotated while the Hub answered: that caller is no one now.
+    expect((await call({ ctx, method: "POST", path: `/api/hub/member/agents/${E}/search`, json: { exposureRevision: 1, kind: "person", q: "ada" }, api: a })).status).toBe(401);
+    expect((await call({ ctx, method: "GET", path: `/api/hub/member/agents/${E}/activity`, api: a })).status).toBe(401);
+    // The member was detached (or replaced) while the Hub answered.
+    const holder: Record<string, unknown> = {}, other = api().api;
+    const { api: b } = api(op => { holder.hubMemberOwner = () => other; return op === "search" ? { ok: true, people: [], truncated: false } : { activity: [] }; });
+    const swap = (o: Parameters<typeof call>[0]) => call({ ...o, ctx: new Proxy(holder, { set: (t, k, v) => (k === "hubMemberOwner" && t.hubMemberOwner ? true : Reflect.set(t, k, v)) }) });
+    expect(await swap({ method: "POST", path: `/api/hub/member/agents/${E}/search`, json: { exposureRevision: 1, kind: "person", q: "ada" }, api: b })).toEqual({ status: 409, body: { ok: false, error: "unavailable" } });
+    delete holder.hubMemberOwner;
+    expect(await swap({ method: "GET", path: `/api/hub/member/agents/${E}/activity`, api: b })).toEqual({ status: 409, body: { ok: false, error: "unavailable" } });
   });
 
   it("is a held Settings change on the confirmation layer, routed over the public link for its admin", () => {
@@ -263,5 +313,34 @@ describe("the Settings routes", () => {
     expect(() => prepareSettingsEffect("POST", CHANGES, body, { config: { instances: {} } as never, classic: {} })).toThrow(expect.objectContaining({ status: 404 }));
     expect(() => prepareSettingsEffect("POST", CHANGES, batch(), { config: { instances: {} } as never, classic: {}, hubOwnerChanges: raw => a.preview(raw) })).toThrow(expect.objectContaining({ status: 400 }));
     for (const [m, p] of [["GET", "/api/hub/member/agents"], ["POST", CHANGES], ["DELETE", `/api/hub/member/agents/${E}/grants/${G}`]] as const) expect(isPublicWebRoute(m, p)).toBe(true);
+  });
+});
+
+describe("the confirmation layer, before the route", () => {
+  it("lets only an administrator propose a held change: no summary and no pending change for anyone else (G1)", async () => {
+    const store = new SettingsConfirmationStore({ audit: vi.fn() });
+    try {
+      const preview = vi.fn((raw: unknown) => api().api.preview(raw));
+      const who = { admin: false };
+      const gate = new SettingsHttpConfirmation(store, {
+        principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => who.admin, requester: { handle: "h1", label: "Firefox" } }),
+        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }), hubOwnerChanges: preview } as never),
+        snapshot: () => ({ instances: {} }),
+      });
+      const propose = () => new Promise<{ status: number; body: any }>((resolve) => {
+        const req: any = Object.assign(new EventEmitter(), { method: "POST", url: "/api/hub/member/agents/changes", headers: { "idempotency-key": randomUUID(), "content-type": "application/json" }, destroy: () => {} });
+        let status = 0;
+        const res: any = { destroyed: false, headersSent: false, once: () => {}, setHeader: () => {}, writeHead(code: number) { status = code; }, end(v: string) { resolve({ status, body: JSON.parse(v) }); } };
+        expect(gate.handle(req, res, new URL(req.url, "http://localhost"), () => { throw new Error("the route must not run"); })).toBe(true);
+        queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify(batch(item("grant", grantInput))))); req.emit("end"); });
+      });
+      expect(await propose()).toEqual({ status: 403, body: { error: "admin_required" } });
+      expect(preview).not.toHaveBeenCalled();
+      expect(store.list("session-1")).toEqual([]);
+      who.admin = true;
+      expect(await propose()).toMatchObject({ status: 202, body: { result: "pending_confirmation" } });
+      expect(preview).toHaveBeenCalledTimes(1);
+      expect(store.list("session-1")).toHaveLength(1);
+    } finally { store.close(); }
   });
 });

@@ -2620,7 +2620,9 @@ function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL
     readBody(req, 256 * 1024).then(async (bytes) => {
       execution.assert();
       if ((ctx.hubMemberOwner?.() ?? null) !== api) { json(res, 409, { ok: false, error: "unavailable" }); return; }
-      try { json(res, 200, { ok: true, ...(await api.apply(JSON.parse(bytes.toString("utf8")))) }); } catch (err) { refused(err); }
+      // Asked again before each item goes out: the confirmed change, its live administrator and the same member (G2).
+      const current = () => { try { return settingsRequestLocalAdmin(req) && (ctx.hubMemberOwner?.() ?? null) === api; } catch { return false; } };
+      try { json(res, 200, { ok: true, ...(await api.apply(JSON.parse(bytes.toString("utf8")), current)) }); } catch (err) { refused(err); }
     }).catch(() => json(res, 400, { ok: false, error: "invalid" }));
     return true;
   }
@@ -2631,18 +2633,26 @@ function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL
   const read = (run: () => Promise<unknown>) => {
     void run().then(value => {
       if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      if ((ctx.hubMemberOwner?.() ?? null) !== api) return json(res, 409, { ok: false, error: "unavailable" });
       json(res, 200, { ok: true, value });
     }, refused);
     return true;
   };
-  // A write: its body, then the caller and member checked again before anything is sent.
-  const write = (max: number, run: (body: Record<string, unknown>, op: string) => Promise<unknown>) => {
+  // A write: its body, then the caller and member checked again before anything is sent. A read with a body (a search,
+  // a group preview) is also checked after the Hub answers, before anything it disclosed goes out (G1).
+  const write = (max: number, run: (body: Record<string, unknown>, op: string) => Promise<unknown>, disclose = false) => {
     readBody(req, max).then(async (bytes) => {
       if (guestSettingsCaller(req, url, ctx) !== caller) { json(res, 401, { error: "no longer authorized" }); return; }
       if ((ctx.hubMemberOwner?.() ?? null) !== api) { json(res, 409, { ok: false, error: "unavailable" }); return; }
       const body = JSON.parse(bytes.toString("utf8") || "{}") as unknown;
       if (!body || typeof body !== "object" || Array.isArray(body)) { json(res, 400, { ok: false, error: "invalid" }); return; }
-      try { json(res, 200, { ok: true, value: await run(body as Record<string, unknown>, operationId ?? randomUUID()) }); } catch (err) { refused(err); }
+      // A write's retry must replay, not repeat (G10): the caller names it with its Idempotency-Key. Reads need none.
+      if (!disclose && operationId === undefined) { json(res, 400, { ok: false, error: "idempotency_key_required" }); return; }
+      let value: unknown;
+      try { value = await run(body as Record<string, unknown>, operationId ?? randomUUID()); } catch (err) { refused(err); return; }
+      if (disclose && guestSettingsCaller(req, url, ctx) !== caller) { json(res, 401, { error: "no longer authorized" }); return; }
+      if (disclose && (ctx.hubMemberOwner?.() ?? null) !== api) { json(res, 409, { ok: false, error: "unavailable" }); return; }
+      json(res, 200, { ok: true, value });
     }).catch(() => json(res, 400, { ok: false, error: "invalid" }));
     return true;
   };
@@ -2666,8 +2676,8 @@ function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL
   const exposureId = (r = m(`/(${id})(?:/.*)?`)) ? r[1]! : null;
   if (!exposureId) { json(res, 404, { error: "not_found" }); return true; }
   // Reads that carry a body (a search query or pasted list, a group preview): POST, never stored.
-  if (m(`/${id}/search`) && method === "POST") return write(64 * 1024, body => api.read("search", { ...body, exposureId }));
-  if (m(`/${id}/grant-preview`) && method === "POST") return write(8192, body => api.read("grant-preview", { ...body, exposureId }));
+  if (m(`/${id}/search`) && method === "POST") return write(64 * 1024, body => api.read("search", { ...body, exposureId }), true);
+  if (m(`/${id}/grant-preview`) && method === "POST") return write(8192, body => api.read("grant-preview", { ...body, exposureId }), true);
   // Narrowing and the owner's own agent text, at once (G2).
   if ((r = m(`/${id}/grants/(${id})`)) && method === "DELETE") { const grantId = r[1]!; return write(1024, (body, op) => api.write("revoke", { grantId, revision: body.revision }, op)); }
   if (m(`/${id}/pause`) && method === "POST") return write(1024, (body, op) => api.write("sharing", { exposureId, revision: body.revision, sharingEpoch: body.sharingEpoch, paused: true }, op));
