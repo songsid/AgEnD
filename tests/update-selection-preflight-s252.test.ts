@@ -180,7 +180,7 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
     const other = launched();
     const stale = { ...other.launch, markerStartedAt: other.launch.markerStartedAt - 1 };      // a marker that isn't this launch's
     expect((await phaseFor(await launchingFleet(other.home, "tok", () => stale, () => other.claim), other.launch.key)).choice).toMatchObject({ phase: 1 });
-    for (const host of [{ lock: { state: "live" as const, pid: 999 } }, { journal: "open" as const }]) {
+    for (const host of [{ lock: { state: "live" as const, pid: 4_200_025 } }, { journal: "open" as const }]) {
       const l = launched();
       const port = await launchingFleet(l.home, "tok", () => l.launch, () => l.claim, host);
       const { r, choice } = await phaseFor(port, l.launch.key);
@@ -232,7 +232,7 @@ describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the env
     const h = home(); const startedAt = Date.now(); const claim = { startedAt };
     beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h, "preparing", { version: "2.5.1" });
     const atEntry = snap(h, claim);
-    markUpdateInProgress(h, Date.now(), 999_999);                                              // the real takeover
+    markUpdateInProgress(h, Date.now(), 4_200_027);                                              // the real takeover
     expect(readUpdateProgress(h)?.startedAt).toBe(startedAt);
     expect(boundLaunch(atEntry, snap(h, claim), SELF, key)).toBeNull();
     const h2 = home(); beginUpdateProgress(h2, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h2, "preparing", {});
@@ -254,7 +254,7 @@ describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the env
     const phase = async () => selectUpdatePhase({ ...ready, preflightClass: summarize([...others,
       await checkQuiet(d, h, null, false, ownLaunchMarker(key(), launch, claim) ?? undefined)], 1).class });
     expect(await phase()).toMatchObject({ phase: 2 });                                         // control: its own marker
-    markUpdateInProgress(h, Date.now(), 999_999);
+    markUpdateInProgress(h, Date.now(), 4_200_027);
     expect(await phase()).toMatchObject({ phase: 1 });
   });
 

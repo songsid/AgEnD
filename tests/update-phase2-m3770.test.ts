@@ -42,7 +42,8 @@ describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
     const s = scratch();
     writeFileSync(join(s.home, ".update.lock"), JSON.stringify({ pid: process.pid, processStart: START.processStart, prefix: s.home, targetSpec: "x", agendHome: s.home,
       token: "e".repeat(32), createdAt: new Date().toISOString() }) + "\n");
-    const r = runTransactionUpdate(input(s), { ...env(s), lockDeps: { ...env(s).lockDeps, pid: 999999 } });
+    // Another updater's pid: one no process can have (#4858), never this process's own.
+    const r = runTransactionUpdate(input(s), { ...env(s), lockDeps: { ...env(s).lockDeps, pid: 4_200_023 } });
     expect(r.ran).toBe(false);
     expect(existsSync(join(s.prefix, ".agend-install.lock"))).toBe(false);
     expect(readCurrent(s.home).state).toBe("none");

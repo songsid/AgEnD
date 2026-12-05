@@ -17,9 +17,12 @@ import { QuiescenceBarrier } from "../src/update-quiescence.js";
 const dirs: string[] = [], outboxes: DeliveryOutbox[] = [];
 afterEach(() => { for (const o of outboxes.splice(0)) o.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const ID = newAttemptId(new Date("2026-11-27T16:00:00Z"), "c1c1c1c1");
-const OLD = { nonce: "a".repeat(32), pid: 5100 };
+const OLD = { nonce: "a".repeat(32), pid: 4_200_005 };
+// A pid no process can have (above every pid_max — Linux 2^22, macOS 99999 — and odd; Windows pids are multiples of 4),
+// so it never collides with this process's own (a fixed 9999 did on a CI worker, #4858).
 const TRIAL = { nonce: "b".repeat(32), pid: process.pid };
-const DRIVER = { pid: 4343, token: "t".repeat(32) };
+const DRIVER = { pid: 4_200_007, token: "t".repeat(32) };
+const NOT_TRIAL = 4_200_001;
 const turn = (text: string, receipt?: string) => ({ type: "fleet_inbound", content: text,
   meta: { chat_id: "c1", message_id: text, user: "u", ...(receipt ? { human_receipt_id: receipt } : {}) } });
 
@@ -55,8 +58,8 @@ function newFleet(home: string) {
     healthServerListening: true, updateBarrier: null, updateHandbackWalkedAt: -Infinity, updateTrial: null, updateHoldAttemptId: null,
     updateCommitRuns: new Map(), updateResume: null, updateTrialLeaving: false, managerBootId: "mgr", scheduleDeliveryOutboxPump: vi.fn(),
     updateControlSelf: () => TRIAL, updateSenderLive: () => true,
-    // The updater (pid 4343) lives unless a test says otherwise: a fleet whose driver is gone adopts the commit (F1).
-    updateLiveness: () => ({ exists: () => true, processStart: (pid: number) => (pid === 4343 ? "x" : "self"), startTicks: () => null, bootId: () => null }),
+    // The updater (DRIVER.pid) lives unless a test says otherwise: a fleet whose driver is gone adopts the commit (F1).
+    updateLiveness: () => ({ exists: () => true, processStart: (pid: number) => (pid === DRIVER.pid ? "x" : "self"), startTicks: () => null, bootId: () => null }),
     // What leaving the trial and starting the agents do, as stand-ins (no tmux, no agents).
     setUpFleetTmuxServer: async () => { calls.push("tmux-server"); }, startTmuxControlClient: () => { calls.push("control-client"); },
     cleanUpFleetTmuxWindows: async () => { calls.push("tmux-windows"); }, observeHubSwitches: () => { calls.push("hub"); },
@@ -197,7 +200,7 @@ describe("M-3770 2.5 wiring part 4: the updater's commit hands over the mailbox"
     f.fm.armUpdateTrial();
     expect(f.fm.updateCommitStep("leaveTrial", attempt)).toEqual({ status: "refused", why: "the attempt is proving, not committing" });
     const committing = advance(home, attempt, "committing");
-    expect(f.fm.updateTrialGenerationIs(committing, { nonce: TRIAL.nonce, pid: 9999 })).toEqual({ status: "refused", why: `the trial was acknowledged as pid ${TRIAL.pid}, not 9999` });
+    expect(f.fm.updateTrialGenerationIs(committing, { nonce: TRIAL.nonce, pid: NOT_TRIAL })).toEqual({ status: "refused", why: `the trial was acknowledged as pid ${TRIAL.pid}, not ${NOT_TRIAL}` });
     expect(f.fm.updateTrialGenerationIs(committing, OLD)).toEqual({ status: "refused", why: "this fleet isn't the attempt's trial" });
     f.fm.updateHoldAttemptId = null;
     expect(f.fm.updateCommitStep("leaveTrial", committing)).toEqual({ status: "refused", why: "this fleet isn't holding for this attempt" });
@@ -250,10 +253,10 @@ describe("M-3770 2.5 wiring part 4: a start that resumes an interrupted commit (
 });
 
 describe("M-3770 2.5 wiring part 4 (Fable F1): a live fleet whose commit driver is gone finishes the commit itself", () => {
-  /** The updater (pid 4343) alive or not, by process identity; "unknown" when its start can't be read. */
+  /** The updater (DRIVER.pid) alive or not, by process identity; "unknown" when its start can't be read. */
   const liveness = (updater: "live" | "gone" | "unknown") => ({
-    exists: (pid: number) => pid !== 4343 || updater !== "gone",
-    processStart: (pid: number) => (pid === 4343 ? (updater === "live" ? "x" : updater === "unknown" ? null : null) : pid === process.pid ? "self" : null),
+    exists: (pid: number) => pid !== DRIVER.pid || updater !== "gone",
+    processStart: (pid: number) => (pid === DRIVER.pid ? (updater === "live" ? "x" : updater === "unknown" ? null : null) : pid === process.pid ? "self" : null),
     startTicks: () => null, bootId: () => null,
   });
 
@@ -268,7 +271,7 @@ describe("M-3770 2.5 wiring part 4 (Fable F1): a live fleet whose commit driver 
     substep(f.home, a, "left-trial");                                                                 // as commitAttempt journals it
     expect(f.fm.updateHoldNotice()).toEqual([{ instance: null, key: `update:${ID}`, detail: "Updating: starting agents", since: expect.any(Number) }]);
     state = updater;                                                                                  // the updater dies (or can't be told)
-    if (notTheTrial) f.fm.updateControlSelf = () => ({ nonce: TRIAL.nonce, pid: 9999 });             // another process on its nonce
+    if (notTheTrial) f.fm.updateControlSelf = () => ({ nonce: TRIAL.nonce, pid: NOT_TRIAL });             // another process on its nonce
     f.fm.updateAdoptCheckedAt = -Infinity;
     for (let i = 0; i < 30 && readCurrent(f.home).state === "open"; i++) { f.fm.updateControlTick(); for (let k = 0; k < 3; k++) await new Promise(r => setTimeout(r, 0)); }
     return f;
@@ -328,7 +331,7 @@ describe("M-3770 2.5 wiring part 6 (Fable (2)): a commit stuck on the route hand
     let a = advance(c.home, c.attempt, "committing");
     a = substep(c.home, a, "retained");
     // The updater is gone; the fleet's reload of the route's removal isn't allowed (a system unit, say).
-    f.fm.updateLiveness = () => ({ exists: (pid: number) => pid !== 4343, processStart: (pid: number) => (pid === 4343 ? null : "self"), startTicks: () => null, bootId: () => null });
+    f.fm.updateLiveness = () => ({ exists: (pid: number) => pid !== DRIVER.pid, processStart: (pid: number) => (pid === DRIVER.pid ? null : "self"), startTicks: () => null, bootId: () => null });
     const build = f.fm.buildUpdateResume.bind(f.fm);
     f.fm.buildUpdateResume = async (id: string) => { await build(id); if (f.fm.updateResume) f.fm.updateResume.deps.manager.reload = () => false; };
     const pass = async () => { f.fm.updateControlTick(); for (let k = 0; k < 4; k++) await new Promise(r => setTimeout(r, 0)); };
@@ -338,7 +341,7 @@ describe("M-3770 2.5 wiring part 6 (Fable (2)): a commit stuck on the route hand
     expect(f.fm.updateResumeLock).toBeNull();                                                       // and the home lock free
     expect(readCurrent(c.home).state).toBe("open");
     // A person with the unit's rights.
-    const liveness = { exists: (pid: number) => pid !== 4343, processStart: (pid: number) => (pid === 4343 ? null : pid === process.pid ? "self" : null), startTicks: () => null, bootId: () => null };
+    const liveness = { exists: (pid: number) => pid !== DRIVER.pid, processStart: (pid: number) => (pid === DRIVER.pid ? null : pid === process.pid ? "self" : null), startTicks: () => null, bootId: () => null };
     const reloads: string[] = [];
     const said = recoverAttempt(c.home, { liveness, uid: 1000, plistArgs: () => null, reload: s => { reloads.push(s.unit); return true; },
       lockDeps: { ...liveness, pid: process.pid, newToken: () => "e".repeat(32), now: () => new Date(), log: () => {} } });
