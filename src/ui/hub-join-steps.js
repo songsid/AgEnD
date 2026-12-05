@@ -34,7 +34,7 @@ register("hubJoinSteps", {
     step1: "Let members connect Fleets with their organization account", step1Switch: "Allow organization-account Fleet connections",
     step2: "Who can connect a Fleet", step2Hint: "This step counts the allowed-list entries that allow connecting a Fleet; roles can allow it too.", step2CountAllOne: "1 allowed-list entry lets people connect a Fleet.", step2CountAll: "{0} allowed-list entries let people connect a Fleet.", step2CountOne: "1 of {0} allowed-list entries lets people connect a Fleet.", step2Count: "{0} of {1} allowed-list entries let people connect a Fleet.", step2CountNone: "No entries in the allowed list yet", step2CountPaused: "The allowed list is paused: its entries let no one connect a Fleet until it is turned back on.",
     step2Admin: "Hub administrators set who can connect a Fleet.", step2AdminCode: " A live join code you make below counts for this step.",
-    step2Either: "Use the allowed list or a join code; either is enough.", step2ByCode: "Done because a join code is live: anyone it covers can connect.",
+    step2Either: "Use the allowed list or a join code; either is enough.", step3CodeOnly: "Right now only a join code lets people connect: send the code's own instructions from step 2 (its Copy button) instead.", step2ByCode: "Done because a join code is live: anyone it covers can connect.",
     unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it under This Hub → Edit AD connection, or send individual invitations instead.", unsupportedNoEditor: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
     groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
@@ -53,7 +53,7 @@ register("hubJoinSteps", {
     step1: "允許成員用組織帳號連接 Fleet", step1Switch: "允許以組織帳號連接 Fleet",
     step2: "誰可以連接 Fleet", step2Hint: "這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。", step2CountAllOne: "允許清單有 1 個項目可以連接 Fleet。", step2CountAll: "允許清單有 {0} 個項目可以連接 Fleet。", step2CountOne: "允許清單有 {0} 個項目，其中 1 個可以連接 Fleet。", step2Count: "允許清單有 {1} 個項目，其中 {0} 個可以連接 Fleet。", step2CountNone: "允許清單還沒有項目", step2CountPaused: "允許清單已暫停：重新開啟之前，清單裡的項目都不能讓人連接 Fleet。",
     step2Admin: "誰可以連接 Fleet 由 Hub 管理員設定。", step2AdminCode: "你在下方建立的有效加入碼也算完成這一步。",
-    step2Either: "用允許清單或加入碼，兩種都可以。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。",
+    step2Either: "用允許清單或加入碼，兩種都可以。", step3CodeOnly: "目前只有加入碼能連接：請改傳步驟 2 那組碼的說明（按那組碼的「複製」）。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。",
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
@@ -98,12 +98,13 @@ export function EnrolmentCodeSlot({ features = [], client = hubClient(), enabled
     : offered && stale ? html`<p class="note" data-join-reload>${sw("codesReload")}</p>` : null}</div>`;
 }
 /** Step 3: the one sentence colleagues need and its copy button (only once steps 1 and 2 are done). `codes: false` (S-306):
- * the caller shows the join-code slot in step 2; the default keeps it here, as before. */
-export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = [], client = hubClient(), onChanged, load, pending = false, groupScope = true, codes = true } = {}) {
+ * the caller shows the join-code slot in step 2; the default keeps it here, as before. `codeOnly` (Lumen #4827): step 2
+ * is done only by a join code, so the sentence alone gets members refused; a line points to the code's own Copy. */
+export function JoinStep3({ webOrigin, step1 = false, step2 = false, features = [], client = hubClient(), onChanged, load, pending = false, groupScope = true, codes = true, codeOnly = false } = {}) {
   const host = displayHost(webOrigin), ready = step1 && step2 && !!host, [copied, setCopied] = useState(null);
   const copy = async () => { try { await navigator.clipboard.writeText(sw("sentence", host)); setCopied("copied"); } catch { setCopied("copyFailed"); } };
   return html`<li class=${ready ? "now" : ""} data-step="3"><div class="hub-step-body"><span><b>${sw("step3")}</b>
-      ${ready ? html`<small class="note hub-join-sentence">${sw("sentence", host)}</small>` : html`<small class="note" id="hubJoinStep3Off">${sw(pending ? "reading" : !step1 ? "paused" : step2 && !host ? "step3Off" : "step3Need2")}</small>`}</span>
+      ${ready ? html`<small class="note hub-join-sentence">${sw("sentence", host)}</small>${codeOnly === true ? html`<small class="note" role="status" data-step3-code-only="1">${sw("step3CodeOnly")}</small>` : null}` : html`<small class="note" id="hubJoinStep3Off">${sw(pending ? "reading" : !step1 ? "paused" : step2 && !host ? "step3Off" : "step3Need2")}</small>`}</span>
     <button type="button" class="btn btn-sm" disabled=${!ready} aria-describedby=${ready ? undefined : "hubJoinStep3Off"} onClick=${copy}>${copied === "copied" ? sw("copied") : sw("copy")}</button>
     ${copied === "copyFailed" ? html`<p class="note" role="alert">${sw("copyFailed")}</p>` : null}
     ${codes ? html`<${EnrolmentCodeSlot} features=${features} client=${client} enabled=${step1} host=${host} onChanged=${onChanged} groupScope=${groupScope} ...${load ? { load } : {}} />` : null}
@@ -183,7 +184,7 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
           : listElsewhere === true ? null : html`<p class="note" role="status">${sw(listElsewhere === "pending" ? "reading" : directoryEditorOffered(features, client) ? "unsupported" : "unsupportedNoEditor")}</p>`}
         ${/* S-306: the second way — join codes, created only while step 1 is on (never gated by step 2). */ ""}
         <${EnrolmentCodeSlot} features=${admitted === true ? features : []} client=${client} enabled=${s1} host=${displayHost(origin)} onChanged=${changed} groupScope=${groupScope} /></div></li>
-      <${JoinStep3} webOrigin=${origin} step1=${s1} step2=${s2} features=${admitted === true ? features : []} client=${client} onChanged=${changed} pending=${!view || reading || readError} groupScope=${groupScope} codes=${false} />
+      <${JoinStep3} webOrigin=${origin} step1=${s1} step2=${s2} features=${admitted === true ? features : []} client=${client} onChanged=${changed} pending=${!view || reading || readError} groupScope=${groupScope} codes=${false} codeOnly=${byCode} />
     </ol>
     ${view && view.enabled && view.companyLink ? html`<details class="s-ui-disclosure hub-join-advanced"><summary>${sw("advanced")}</summary><div class="s-disclosure-body"><p class="note">${sw("advancedHint")}</p>
       <label class="field"><span>${sw("advanced")}</span><textarea rows="4" readonly value=${view.companyLink} /></label></div></details>` : null}

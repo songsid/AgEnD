@@ -248,7 +248,8 @@ what the Hub has saved.
 3. **Tell members how to connect** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
    AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account.") and **Copy these
    instructions**. Before that the button is off and says what is missing ("Finish step 2 first.", or the paused line
-   while step 1 is off). This step holds only the instructions.
+   while step 1 is off). This step holds only the instructions. When only a join code completes step 2, a line says
+   members need the code: send the code's own instructions (its **Copy** in step 2) instead.
 
 Under the card: **Individual invitations** (see [Administration](#administration)) and **Link with key fingerprint
 (Advanced)**, a long link that also carries the Hub's identity, for a member who must check the fingerprint by

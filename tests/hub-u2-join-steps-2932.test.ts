@@ -204,6 +204,8 @@ describe("step 2: who can join", () => {
       // Done by the live code; step 3 is ready: the sentence and its copy button only.
       expect(two.querySelector(".tag.ok")).not.toBeNull(); expect(two.querySelector("[data-step2-by-code]")).not.toBeNull();
       expect(three.querySelector(".hub-join-sentence")).not.toBeNull(); expect(three.querySelectorAll("button")).toHaveLength(1);
+      // Lumen #4827: done only by the code, so step 3 points to the code's own Copy (the sentence alone gets members refused).
+      expect(three.querySelector("[data-step3-code-only]").textContent).toBe(lang === "en" ? "Right now only a join code lets people connect: send the code's own instructions from step 2 (its Copy button) instead." : "目前只有加入碼能連接：請改傳步驟 2 那組碼的說明（按那組碼的「複製」）。");
       // Step 1 off: the lead goes back to the hint (codes don't work then), and the slot stays in step 2.
       await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: false, revision: 5, companyLink: null } })); await settle(20);
       expect(p.root.querySelector("li[data-step='2'] small.note").textContent).not.toBe(either);
@@ -231,6 +233,14 @@ describe("step 2: who can join", () => {
     expect([...p.root.querySelectorAll("li[data-step] .tag.ok")].length).toBe(2);
     expect(p.root.querySelector("li[data-step='3'] button").disabled).toBe(false);
     expect(p.root.querySelector(".hub-join-sentence").textContent).toBe("In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the organization account.");
+    expect(p.root.querySelector("[data-step3-code-only]")).toBeNull();   // Lumen #4827: the allowed list lets people in
+  });
+  it("Lumen #4827: a live code beside an allowing entry keeps step 3 as it is", async () => {
+    const c = client({ codes: [{ id: "c1", state: "live" }], policy: { state: "enabled", groups: [{ group: { realm: "example", objectId: owners.objectId }, dn: owners.dn, allow: ["pair_fleet"], maxFleets: 1 }] } });
+    const p = await mount(js.HubJoinCard, { view: { enabled: true, revision: 4, companyLink: null }, groups: true, features: ["enrolment-code-v1"], client: c, webOrigin: "https://hub.example.com" });
+    await settle(20);
+    expect(p.root.querySelector(".hub-join-sentence")).not.toBeNull();
+    expect(p.root.querySelector("[data-step2-by-code]")).toBeNull(); expect(p.root.querySelector("[data-step3-code-only]")).toBeNull();
   });
 });
 
