@@ -1277,6 +1277,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       ...(typeof ex.linkOf === "function" ? { linkOf: (x) => ex.linkOf(x) } : {}),
       // M-3340: Pin / Unpin where the page keeps pins (a room of a Hub with room-pins-v1: extra.pin), mine only.
       ...(typeof ex.pin === "function" ? { pin: (x) => ex.pin(x), pinned: (x) => ex.pinned?.(x) === true, canPin: (x) => ex.canPin?.(x) !== false } : {}),
+      ...(typeof ex.deleteMessage === "function" ? { deleteMessage: ex.deleteMessage, canDelete: ex.canDelete, deleteLabel: ex.deleteLabel } : {}),
     });
     // M-3311 (2): the Fleet chat's 「引用」 — a passage selected in one message goes into this conversation's composer as a quote
     // at the caret (chat-quote.js; panel-chat.js's own install), through the box's typing path. `extra.quote.field()`: the box.

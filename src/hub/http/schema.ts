@@ -143,6 +143,9 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_ROOM_AGENT_POSTS_MIGRATION,
   HUB_ROOM_REACTIONS_MIGRATION,
   HUB_ROOM_BUTTONS_MIGRATION,
+  Object.freeze({ component: "s3-message-deletion", version: 1, up(db: Database.Database) {
+    db.exec("ALTER TABLE hub_room_posts ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_room_deliveries ADD COLUMN payload_redacted INTEGER NOT NULL DEFAULT 0;");
+  } }),
   HUB_FLEET_VERSIONS_MIGRATION,
   HUB_AGENT_CATALOG_MIGRATION,
   HUB_SHARING_REQUESTS_MIGRATION, HUB_SHARING_RETENTION_MIGRATION,

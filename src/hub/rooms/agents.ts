@@ -30,12 +30,12 @@ type DB = Database.Database;
 export interface RoomPostRow {
   id: string; room_id: string; sequence: number; author_kind: RoomMessage["author"]["kind"]; author_id: string; author_subject: string;
   author_name: string; content_ref: string; digest: string; mentions: string; reply_to: string | null; idempotency_key: string | null; created_at: number;
-  answer_to?: string | null; delivery_id?: string | null; stage?: RoomMessage["stage"] | null;
+  deleted_at?: number | null; answer_to?: string | null; delivery_id?: string | null; stage?: RoomMessage["stage"] | null;
 }
 interface Delivery {
   id: string; room_id: string; parent_id: string; reply_id: string; exposure_id: string; exposure_revision: number; fleet_id: string|null; owner: string;
   asker: string; asker_member: string; agent_member: string; payload_ref: string; payload_digest: string;
-  state: "queued" | "sent" | "answered" | "retired" | "expired"; sent_epoch: number; last_sent_at: number; created_at: number; expires_at: number;
+  state: "queued" | "sent" | "answered" | "retired" | "expired"; payload_redacted?: number; sent_epoch: number; last_sent_at: number; created_at: number; expires_at: number;
   reason_code?: string | null;
   answer_id: string | null; answer_digest: string | null;
   source_exposure_id: string | null; source_exposure_revision: number | null; source_fleet_id: string | null; on_behalf: number;
@@ -384,10 +384,10 @@ export class HubRoomAgents {
     const link = this.links.get(fleetId), transport = this.core.deps.transport();
     if (!link || !this.supports(link) || !transport) return false;
     const rows = this.core.atomic(db => link.features.has(HUB_ROOM_CONTEXT_CAPABILITY)
-      ? db.prepare(`SELECT d.* FROM hub_room_deliveries d WHERE fleet_id=? AND state IN ('queued','sent') AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?)
+      ? db.prepare(`SELECT d.* FROM hub_room_deliveries d WHERE fleet_id=? AND state IN ('queued','sent') AND payload_redacted=0 AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?)
           AND (context_generation IS NULL OR EXISTS(SELECT 1 FROM hub_room_context_generations g WHERE g.exposure_id=d.exposure_id AND g.generation=d.context_generation AND g.link_epoch=?))
           ORDER BY created_at,d.rowid LIMIT 64`).all(fleetId,link.linkEpoch,this.core.now()-30_000,link.linkEpoch) as Delivery[]
-      : db.prepare("SELECT * FROM hub_room_deliveries WHERE fleet_id=? AND state IN ('queued','sent') AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?) ORDER BY created_at,rowid LIMIT 64").all(fleetId,link.linkEpoch,this.core.now()-30_000) as Delivery[]);
+      : db.prepare("SELECT * FROM hub_room_deliveries WHERE fleet_id=? AND state IN ('queued','sent') AND payload_redacted=0 AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?) ORDER BY created_at,rowid LIMIT 64").all(fleetId,link.linkEpoch,this.core.now()-30_000) as Delivery[]);
     for (const d of rows) {
       if (!this.live() || !this.supports(link) || this.links.get(fleetId) !== link) return false;
       try {
@@ -396,10 +396,10 @@ export class HubRoomAgents {
         const payload = this.core.atomic(db => {
           const current = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(d.id) as Delivery;
           const e = readExposure(db, d.exposure_id);
-          if (!pending(current) || !this.valid(db, current) || this.core.now() >= current.expires_at || !e || exposureOf(e).state !== "published" || !this.sourcePublished(db, current)) return null;
+          if (!pending(current) || current.payload_redacted || !this.valid(db, current) || this.core.now() >= current.expires_at || !e || exposureOf(e).state !== "published" || !this.sourcePublished(db, current)) return null;
           const state = this.states.get(d.exposure_id); if (state?.link === link && state.value.state === "paused") return null;
-          const bytes = this.core.deps.content.get(d.payload_ref)?.question;
-          if (bytes === undefined || digest(bytes) !== d.payload_digest) throw new HubProtocolError("uncertain");
+          const bytes = this.core.deps.content.get(current.payload_ref)?.question;
+          if (bytes === undefined || digest(bytes) !== current.payload_digest) throw new HubProtocolError("uncertain");
           const ask = validated(roomAskSchema, JSON.parse(bytes));
           if (ask.contextState && (!link.features.has(HUB_ROOM_CONTEXT_CAPABILITY)
             || new RoomContextCursor(db).generation(d.exposure_id,JSON.stringify([d.fleet_id,d.owner]),link.linkEpoch)!==ask.contextState.generation)) return null;

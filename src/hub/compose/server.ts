@@ -120,6 +120,7 @@ export { SERVER_SET } from "./storage.js";
 export interface HubHttpDeps {
   roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
   emailKey?: Buffer;
+  contentRetentionDays?(): number;
   roleAdmin?:import("../roles/admin-types.js").RoleAdminControl;
   teams?: import("../http/deps.js").HubHttpDeps["teams"];
   personalAgents?: import("../http/deps.js").HubHttpDeps["personalAgents"];
@@ -658,6 +659,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       };
       const http = httpEntry.createHubHttp({
         emailKey: contentKey,
+        contentRetentionDays: () => retention.read().contentDays,
         roomStreamAuthority,
         // M-3533 R1: rooms' offices (the room page draws them; room-office-v1).
         roomOffice: true,

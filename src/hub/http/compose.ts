@@ -1264,6 +1264,19 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
       return send(res, 200, await guard(() => groupRooms.pin(ctx, roomId, r![2], method === "PUT")));
     }
+    if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)$/))) {
+      if (method !== "DELETE") throw new HttpError(405, "method");
+      const viewer = signedIn();
+      csrf();
+      const roomId = uuid(r[1]), messageId = uuid(r[2]);
+      if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.deleteOwnMessage(ctx, roomId, messageId)));
+      const result = await guard(() => rooms.deleteOwnQuestion(ctx, roomId, messageId));
+      const audiencePerson = personKeyString(viewer.person);
+      groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId }, audiencePerson });
+      groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: messageId + ":answer" }, audiencePerson });
+      groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
+      return send(res, 200, result);
+    }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/reactions$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf(); const roomId = uuid(r[1]);

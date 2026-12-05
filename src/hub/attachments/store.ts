@@ -202,6 +202,14 @@ export class HubAttachmentStore {
     });
   }
 
+  /** Removes the message's bindings and only blobs with no remaining reference. */
+  removeMessage(db: Database.Database, roomId: string, messageId: string): void {
+    if (!db.inTransaction) throw new HubProtocolError("unavailable");
+    const removed = db.prepare("DELETE FROM hub_attachments WHERE state='bound' AND room_id=? AND message_id=?")
+      .run(roomId, messageId);
+    if (removed.changes) this.dropOrphans(db);
+  }
+
   /** Retention: bound files older than `contentCut`, expired uploads and staging, then blobs nothing uses. */
   purge(db: Database.Database, contentCut: number): { files: number; blobs: number } {
     const now = this.now();

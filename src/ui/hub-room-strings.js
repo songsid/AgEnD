@@ -7,6 +7,11 @@ import { register, t } from "/assets/app-i18n.js";
 
 register("hubRoom", {
   en: {
+    deleteMessage: "Delete message", deleteQuestion: "Delete question and answer",
+    deleteConfirm: "Its text and files will be removed from the Hub. This can’t be undone. Copies already received by agents or shown in notifications can’t be recalled.",
+    deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",
+    retentionLine: "This Hub no longer keeps this message (older than {0} days).", retentionShort: "Message no longer kept",
+
     // §1 vocabulary (on-screen terms)
     chat: "Chat", room: "Room", members: "Members", roomManager: "Room manager",
     roomAssistant: "Room assistant", roomAssistantTag: "Assistant", hubAssistant: "Hub assistant",
@@ -178,6 +183,11 @@ register("hubRoom", {
     roomsCanAskIt: "People in its rooms can @ it there. See In these rooms.", invitationsTitle: "Invitations",
   },
   "zh-TW": {
+    deleteMessage: "刪除訊息", deleteQuestion: "刪除提問和回答",
+    deleteConfirm: "文字和檔案會從 Hub 移除，無法復原。Agent 已收到的內容，以及已顯示在通知中的內容，都無法收回。",
+    deleteFailed: "無法刪除訊息。", deletedBy: "{0} 已刪除這則訊息。", deletedQuote: "已刪除的訊息", deletedSummary: "訊息已刪除",
+    retentionLine: "這個 Hub 已不再保存這則訊息（超過 {0} 天）。", retentionShort: "訊息已不再保存",
+
     chat: "聊天", room: "房間", members: "成員", roomManager: "房間管理員",
     roomAssistant: "房間助理", roomAssistantTag: "助理", hubAssistant: "Hub 助理",
     mentionAll: "@所有 Agent", invitation: "邀請", replyLater: "稍後回覆", team: "團隊",

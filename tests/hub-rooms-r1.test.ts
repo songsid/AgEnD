@@ -17,6 +17,31 @@ async function world() {
   return { admin, a, b, c, alex, bob, cara, id: created.json.room.id as string };
 }
 
+it("keeps the author's deleted room message in place without its content, reactions or pins", async () => {
+  r = await s3bRig({ realAudit: true });
+  const alex = r.addPerson("alex", "Alex");
+  const [admin, author] = await Promise.all([r.signIn("admin"), r.signIn("alex")]);
+  const created = await r.call(admin, "POST", "/hub/v1/rooms", { name: "Weekly", people: [personKeyString(alex)] });
+  expect(created.status).toBe(200);
+  const room = created.json.room.id, messages = `/hub/v1/rooms/${room}/messages`;
+  const original = await r.call(author, "POST", messages, { text: "Private notes", idempotencyKey: randomUUID() });
+  expect(original.status).toBe(200);
+  const id = original.json.id;
+  expect((await r.call(admin, "PUT", `/hub/v1/rooms/${room}/pins/${id}`)).status).toBe(200);
+  expect((await r.call(admin, "DELETE", `${messages}/${id}`)).status).toBe(403);
+  expect((await r.call(author, "DELETE", `${messages}/${id}`)).status).toBe(200);
+  expect((await r.call(author, "DELETE", `${messages}/${id}`)).status).toBe(200);
+  expect((await r.call(admin, "GET", messages)).json.messages.at(-1)).toMatchObject({
+    id, removed: "author", text: "", mentions: [], author: { name: "Alex" }, sequence: original.json.sequence,
+  });
+  expect((await r.call(admin, "GET", `/hub/v1/rooms/${room}/pins`)).json.pins).toEqual([]);
+  expect((await r.call(admin, "GET", "/hub/v1/rooms?v=2")).json.rooms[0]).toMatchObject({ lastText: "", lastRemoved: "author" });
+  const ref = (r.db.prepare("SELECT content_ref FROM hub_room_posts WHERE id=?").get(id) as { content_ref: string }).content_ref;
+  expect(r.auditStore?.content.get(ref)).toBeUndefined();
+  expect(r.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='room.message-deleted'").all())
+    .toEqual([{ reason_code: "author", content_ref: null }]);
+});
+
 it("creates a group room with the creator as manager and lists it only for its members", async () => {
   const w = await world();
   const list = await r!.call(w.a, "GET", "/hub/v1/rooms?v=2");
