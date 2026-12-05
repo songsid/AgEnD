@@ -403,9 +403,13 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-person-perm-table tbody td:first-of-type { width: auto; padding-bottom: var(--s-1); border-bottom: 0; }   /* the stacked tag: no stray 7rem rule */
 }
 /* M-3887 S2: Overview → AgEnD on this Hub. */
-.hub-self-update-card { display: flex; flex-direction: column; gap: var(--s-2); }
+/* The surface and corners of Overview's own tiles (.hub-ov-card), so the section reads as one of them. */
+.hub-self-update-card { display: flex; flex-direction: column; gap: var(--s-2); background: var(--surface-2); border-radius: var(--r-md); }
+.hub-self-update-pause { margin-top: var(--s-2); display: flex; flex-direction: column; gap: var(--s-1); }
+.hub-self-update-pause-title { font-size: var(--fs-sm); color: var(--text-2); }
+.hub-self-update-help code { white-space: nowrap; }
 .hub-self-update-card p, .hub-self-update-card ul { margin: 0; }
-.hub-self-update-pause-list { padding-inline-start: var(--s-4); }
+.hub-self-update-pause-list { list-style: none; padding: 0; }
 .hub-self-update-mark { display: inline-flex; vertical-align: -2px; margin-inline-end: var(--s-1); }
 .hub-self-update-preflight.ok .hub-self-update-mark { color: var(--ok); }
 .hub-self-update-preflight.warn .hub-self-update-mark { color: var(--warn); }
