@@ -408,8 +408,9 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 .hub-self-update-pause { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-1); }
 .hub-self-update-pause-title { font-size: var(--fs-sm); color: var(--text-2); }
 .hub-self-update-help code { white-space: nowrap; font-family: var(--font-mono); background: var(--inline-code); border-radius: var(--r-sm); padding: 0 var(--s-1); }
-/* Fill the width (Administration's text-wrap: pretty left a third of a 360 px line empty here). */
-.hub-self-update-card :is(p, .note) { text-wrap: wrap; }
+/* Fill the width: Administration's text-wrap: pretty and CJK word-break: keep-all (both rules above) kept a long zh run
+   such as 「的人和已連接的」 whole and left a third of a 360 px line empty here. The command and the menu path stay nowrap. */
+.hub-admin-col .hub-self-update-card :is(p, .note) { text-wrap: wrap; word-break: normal; }
 .hub-self-update-card p, .hub-self-update-card ul { margin: 0; }
 .hub-self-update-pause-list { list-style: none; padding: 0; }
 .hub-self-update-mark { display: inline-flex; vertical-align: -2px; margin-inline-end: var(--s-1); }
