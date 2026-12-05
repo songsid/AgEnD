@@ -131,7 +131,7 @@ function api(answer: (op: string, input: any) => unknown = () => ({})) {
   vi.spyOn(owner, "state").mockReturnValue("ready");
   return { calls, owner, api: createHubMemberOwnerApi({ owner, exposureName: id => id === E ? "Atlas" : undefined }) };
 }
-const batch = (...items: unknown[]) => ({ items });
+const batch = <T,>(...items: T[]) => ({ items });
 const item = (kind: string, input: unknown, operationId = randomUUID()) => ({ kind, operationId, input });
 
 describe("the held change", () => {
