@@ -21,7 +21,7 @@ import { GROUP_CAPABILITIES } from "./group-policy/model.js";
 import { evaluateRolePolicy, type RolePersonFacts } from "./roles/evaluate.js";
 
 export type PersonSource =
-  | { readonly kind: "role"; readonly roleId: string; readonly roleName: string; readonly via: "person" | "group"; readonly group?: { readonly objectId: string; readonly dn?: string }; readonly expiresAt: number | null }
+  | { readonly kind: "role"; readonly roleId: string; readonly roleName: string; readonly roleKind?: string; readonly systemRole?: "first-administrator-self-use"; readonly via: "person" | "group"; readonly group?: { readonly objectId: string; readonly dn?: string }; readonly expiresAt: number | null }
   | { readonly kind: "list-group"; readonly objectId: string; readonly dn?: string }
   | { readonly kind: "list-team"; readonly teamId: string; readonly name?: string }
   | { readonly kind: "list-person" }
@@ -41,7 +41,7 @@ interface DecisionLike { readonly outcome: PersonAbility["outcome"]; readonly re
 interface PolicyLike {
   readonly state: string;
   readonly rolesActive?: boolean;
-  readonly roles?: readonly { readonly id: string; readonly name: string }[];
+  readonly roles?: readonly { readonly id: string; readonly name: string; readonly kind?: string }[];
   readonly assignments?: readonly { readonly id: string; readonly roleId: string; readonly expiresAt: number | null; readonly subject: { readonly kind: string; readonly group?: { readonly objectId: string }; readonly dn?: string } }[];
   readonly groups?: readonly { readonly group: { readonly objectId: string }; readonly dn?: string; readonly allow: readonly string[] }[];
   readonly teams?: readonly { readonly teamId: string; readonly name?: string; readonly allow: readonly string[] }[];
@@ -67,7 +67,8 @@ export function selfSources(policy: PolicyLike, who: PersonKey, cap: GroupCapabi
       const a = assignments.get(id); if (!a) continue;
       if (id.startsWith(LEGACY_GROUP)) { const objectId = id.slice(LEGACY_GROUP.length), g = listGroups.get(objectId); out.push({ kind: "list-group", objectId, ...(g?.dn ?? a.subject.dn ? { dn: g?.dn ?? a.subject.dn } : {}) }); continue; }
       const role = roles.get(a.roleId);
-      out.push({ kind: "role", roleId: a.roleId, roleName: role?.name ?? a.roleId, via: a.subject.kind === "group" ? "group" : "person",
+      // roleKind/systemRole as audit-details gives them, so the UI's roleName() translates built-in roles (Lumen).
+      out.push({ kind: "role", roleId: a.roleId, roleName: role?.name ?? a.roleId, ...(role?.kind ? { roleKind: role.kind } : {}), ...(a.roleId.startsWith("root-self:") ? { systemRole: "first-administrator-self-use" as const } : {}), via: a.subject.kind === "group" ? "group" : "person",
         ...(a.subject.kind === "group" && a.subject.group ? { group: { objectId: a.subject.group.objectId, ...(a.subject.dn ? { dn: a.subject.dn } : {}) } } : {}), expiresAt: a.expiresAt });
     }
   } else if (decision.outcome === "allow") {

@@ -111,3 +111,13 @@ it("CSS: Allowed is the ok colour in both themes, other outcomes keep theirs; th
   const tag = (k: string) => p.root.querySelector(`tr[data-ability="${k}"] .tag`).getAttribute("class");
   expect([tag("chat"), tag("share"), tag("connect"), tag("apps")]).toEqual(["tag ok", "tag ", "tag ", "tag warn"]);
 });
+
+it("built-in roles read in the page's language, as on the Roles page (Lumen); a custom role keeps its own name", () => {
+  const role = (o: any) => ({ chat: { outcome: "allow", sources: [{ kind: "role", roleId: "builtin:member", roleName: "Member", via: "group", group: { objectId: G, dn: "CN=Design-Team,DC=corp" }, expiresAt: null, ...o }] } });
+  words.setLang("zh-TW", { store: false });
+  expect(perms.personRows(role({ roleKind: "member" }))[0].sources[0].text).toBe("角色：成員（AD 群組 Design-Team）");
+  expect(perms.personRows(role({ roleKind: "custom" }))[0].sources[0].text).toBe("角色：Member（AD 群組 Design-Team）");
+  expect(perms.personRows(role({ roleId: "builtin:admin", roleName: "Administrator", roleKind: "admin", via: "person" }))[0].sources[0].text).toBe("角色：管理員");
+  words.setLang("en", { store: false });
+  expect(perms.personRows(role({ roleKind: "member" }))[0].sources[0].text).toBe("Role: Member (AD group Design-Team)");
+});

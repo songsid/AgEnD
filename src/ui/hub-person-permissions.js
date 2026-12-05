@@ -6,6 +6,7 @@
  */
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
+import { roleName } from "./hub-role-view.js";
 
 register("hubPersonPerms", {
   en: {
@@ -53,7 +54,8 @@ const day = (ms) => { try { return new Date(ms).toLocaleDateString(); } catch { 
 /** One self-service source (chat / share / connect) → { text, to }. */
 function selfSource(key, s) {
   switch (s.kind) {
-    case "role": return { text: `${s.via === "group" ? tp("roleGroup", s.roleName, dnName(s.group?.dn) || s.group?.objectId) : tp("role", s.roleName)}${s.expiresAt ? tp("until", day(s.expiresAt)) : ""}`, to: PERSON_SOURCE_VIEWS.roles };
+    case "role": { const name = roleName({ id: s.roleId, roleName: s.roleName, roleKind: s.roleKind, systemRole: s.systemRole });
+      return { text: `${s.via === "group" ? tp("roleGroup", name, dnName(s.group?.dn) || s.group?.objectId) : tp("role", name)}${s.expiresAt ? tp("until", day(s.expiresAt)) : ""}`, to: PERSON_SOURCE_VIEWS.roles }; }
     case "list-group": return { text: tp("listGroup", dnName(s.dn) || s.objectId), to: PERSON_SOURCE_VIEWS.list };
     case "list-team": return { text: tp("listTeam", s.name || tp("aTeam")), to: PERSON_SOURCE_VIEWS.list };
     case "list-person": return { text: tp("listPerson"), to: PERSON_SOURCE_VIEWS.list };

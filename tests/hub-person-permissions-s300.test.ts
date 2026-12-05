@@ -83,3 +83,14 @@ describe("S-300 personal agents (Fable R1): prepareCreator's rule — feature on
     expect(personalAbility({ enabled: true, sources: [] }, null)).toMatchObject({ outcome: "deny" });
   });
 });
+
+describe("S-300 role sources carry the role's kind (Lumen: the UI translates built-in roles)", () => {
+  it("built-in and custom roles", () => {
+    const now = 1_000_000, who = { realm: "example", objectId: "00000000-0000-4000-8000-0000000000a1" }, root = { realm: "example", objectId: "00000000-0000-4000-8000-0000000000ff" };
+    const grant = (id: string, roleId: string) => ({ id, roleId, subject: { kind: "person", person: who }, scope: { kind: "hub" }, maxFleets: null, startsAt: 0, expiresAt: null, assignedBy: root, assignedAt: 0 });
+    const p = { realm: "example", generation: "g", revision: 2, rolesActive: true, state: "enabled", everEnabled: true,
+      roles: [...builtinRoles(), { id: "starters", name: "Room starters", kind: "custom", permissions: ["rooms.create"], defaultMaxFleets: 0 }], assignments: [grant("a1", "builtin:admin"), grant("a2", "starters")], denies: [] };
+    const out = roomRoleSources(p, who, { kind: "eligible", person: who, observedAt: now }, now, root)!;
+    expect(out.sources.map((x: any) => [x.roleId, x.roleKind]).sort()).toEqual([["builtin:admin", "admin"], ["starters", "custom"]]);
+  });
+});
