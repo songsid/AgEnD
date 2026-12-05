@@ -2,10 +2,7 @@
  * M-4170: Hub page switches draw the page's final frame, as M-4169 made room switches do.
  * - A: the chats and the other pages are different panels. Before, one `.panel-body` was kept and moved under (or out from
  *   under) the page header, a re-layout on every chats ↔ page switch (Administration → Chats scored .148).
- * - B: My agents shows its sections together. Before, each section came in as its read answered, each moving the ones
- *   below. Now its parts render out of sight under one skeleton until its own parts are in (their reads through the page's
- *   client, lazy modules, loading skeletons) — not the sidebar's reads; a part that never answers cannot keep the page hidden
- *   past the hold's cap (1 s).
+ * - B: the sharing pointer waits for its Fleet and pairing reads, with a one-second cap.
  * - C: a room whose first read failed draws the viewer's own messages as theirs, from the list row's own member id, so
  *   nothing moves sides when the retry answers; its rail keeps its column, empty (no loading skeleton beside the retry).
  * - D: the composer's Attach, held or off, is dimmed like the other off controls.
@@ -41,7 +38,7 @@ afterEach(async () => {
 let signIns = 0;
 const MINE = [{ id: "exp-mine-1", displayName: "my-notes", state: "published", grants: [], kind: "fleet" }];
 /**
- * A desk on the Hub (the rooms fixture, plus My agents' catalog and pairings). `hold(path)` keeps a GET of that path
+ * A desk on the Hub (the rooms fixture, plus the Fleet pointer's data). `hold(path)` keeps a GET of that path
  * unanswered until `release(path)`; `fail(path)` answers it 503 until `heal(path)`; `patch` edits an answer's body.
  */
 async function desk({ patch, url = "/ui/hub?room=room-rd", onFetch, features }: { patch?: (path: string, body: any) => void; url?: string; onFetch?: (method: string, path: string) => void; features?: string[] } = {}) {
@@ -56,6 +53,7 @@ async function desk({ patch, url = "/ui/hub?room=room-rd", onFetch, features }: 
     onFetch?.(method, path);
     let res: any = method === "GET" && failing.has(path) ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ code: "unavailable" }) }
       : method === "GET" && path === "/hub/v1/exposures" ? json({ mine: MINE, shared: [] })
+      : method === "GET" && path === "/hub/v1/me/fleets" ? json({ fleets: [{ id: "fleet-lab", label: "Sample Fleet", connected: true }] })
       : method === "GET" && path === "/hub/v1/pairings" ? json({ pairings: [] })
       : method === "GET" && path === "/hub/v1/me/welcome" ? json({ mode: "groups", connect: { state: "allow", fleets: [], maxFleets: 3 }, publish: { state: "allow" } })
       : method === "GET" && path === "/hub/v1/join/metadata" ? json({ features: ["company-join-v1"] })
@@ -80,7 +78,7 @@ const go = async (path: string) => { router.navigate(path); await settle(0); };
 const members = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] > .u-rail .hub-room-members`);
 const box = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] #msgIn`);
 const placeholder = (pg: AppPage, id: string) => String(box(pg, id)?.getAttribute("aria-label") || "");
-const parts = (pg: AppPage) => $(pg, ".hub-owner > .hub-page-parts");
+const parts = (pg: AppPage) => $(pg, ".hub-page-body > .hub-page-parts");
 const partsHeld = (pg: AppPage) => !!parts(pg) && parts(pg).hasAttribute("hidden");
 const shown = (pg: AppPage) => !!parts(pg) && !parts(pg).hasAttribute("hidden");
 /** The group rows say whose they are, as the Hub's list does (M-4170): the fixture's me is in every room it lists. */
@@ -101,38 +99,21 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     expect(pg.root.contains(admin), "the page's body is gone, not reused").toBe(false);
   });
 
-  it("B: My agents shows its sections together, once their reads have answered — not one by one", async () => {
+  it("B: the pointer waits for the Fleet and pending pairings reads", async () => {
     const { pg, hold, release } = await desk();
     await until(() => members(pg, "room-rd"));
-    hold("/hub/v1/exposures");
+    hold("/hub/v1/me/fleets");
+    hold("/hub/v1/pairings");
     await go("/ui/hub/exposures");
     await until(() => parts(pg));
-    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-invitations, .hub-owner > .hub-page-parts [data-invitations]") || $$(pg, ".hub-owner > .hub-page-parts > *").length > 1);
-    await settle(60);
-    expect(partsHeld(pg), "held while the catalog's read is out").toBe(true);
-    expect($(pg, ".hub-owner > .skeleton"), "one skeleton in the column's place").toBeTruthy();
-    expect($(pg, ".hub-owner > .hub-page-parts .hub-shared"), "the catalog's section is not in yet").toBeNull();
-    release("/hub/v1/exposures");
+    expect(partsHeld(pg)).toBe(true);
+    release("/hub/v1/pairings");
+    await settle(40);
+    expect(partsHeld(pg)).toBe(true);
+    release("/hub/v1/me/fleets");
     await until(() => shown(pg));
-    // The first frame shown has every section: the catalog's, the lead, and nothing left loading.
-    expect($(pg, ".hub-owner > .hub-page-parts .hub-shared"), "the catalog's section, in the first frame shown").toBeTruthy();
-    expect($(pg, ".hub-owner > .hub-page-parts .hub-page-lead")).toBeTruthy();
-    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "nothing still loading when shown").toBeNull();
-    expect($(pg, ".hub-owner > .skeleton"), "the page's skeleton gone").toBeNull();
-  });
-
-  it("B: a section that draws nothing while its read is out (Invitations) holds the page through the page's client", async () => {
-    const { pg, hold, release } = await desk();
-    await until(() => members(pg, "room-rd"));
-    hold("/hub/v1/invitations");
-    await go("/ui/hub/exposures");
-    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-shared"));
-    await settle(60);
-    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "no section draws a skeleton").toBeNull();
-    expect(partsHeld(pg), "held while Invitations' read is out").toBe(true);
-    release("/hub/v1/invitations");
-    await until(() => shown(pg));
-    expect($(pg, ".hub-owner > .hub-page-parts .hub-invitations"), "in the first frame shown").toBeTruthy();
+    expect(parts(pg).textContent).toContain("Sample Fleet");
+    expect($(pg, ".hub-page-body > .skeleton")).toBeNull();
   });
 
   it("B: a part still drawing a loading skeleton (one reading through the Hub's own client) holds the page until it is in", async () => {
@@ -147,41 +128,10 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     expect(shownAt, "shown once it is in").toBeGreaterThan(0);
   });
 
-  it("B: only the page's own work holds it — a sidebar room-list refresh queued behind its reads does not (Prism on #4842)", async () => {
-    let started = 0, armed = false;
-    const { pg, hold } = await desk({ onFetch: (method, path) => {
-      // The page's last read (Invitations) is out: the sidebar's room list is read again behind it, and that read is held.
-      if (armed && method === "GET" && path === "/hub/v1/invitations") { armed = false; hold("/hub/v1/rooms"); started = Date.now(); void hubPanel.refreshRooms(); }
-    } });
-    await until(() => members(pg, "room-rd"));
-    armed = true;
-    await go("/ui/hub/exposures");
-    await until(() => started > 0);
-    await until(() => shown(pg), 120);
-    expect(Date.now() - started, "shown when its own sections are in, not at the cap").toBeLessThan(700);
-    expect($(pg, ".hub-owner > .hub-page-parts .hub-shared")).toBeTruthy();
-    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "nothing of the page still loading").toBeNull();
-  });
-
-  it("B: the Fleets card's own read of the join metadata holds the page, through the page's client (Prism on #4842)", async () => {
-    // Rooms off (as Prism's control): no Invitations section, so no read of the page's own client queues behind the metadata.
-    const { pg, hold, release } = await desk({ url: "/ui/hub/admin", features: ["attachments-v1", "group-policy-v1", "company-join-v1"] });
-    await until(() => $(pg, '[data-effect-panel="hub"] > .panel-body.hub-page-body'));
-    hold("/hub/v1/join/metadata");
-    await go("/ui/hub/exposures");
-    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-my-fleets") && !$(pg, ".hub-owner > .hub-page-parts .hub-my-fleets .skeleton"));
-    await until(() => $(pg, ".hub-owner > .hub-page-parts .hub-shared"));
-    await settle(60);
-    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "nothing draws a skeleton: only the metadata read is out").toBeNull();
-    expect(partsHeld(pg), "held while the Fleets card's metadata read is out").toBe(true);
-    release("/hub/v1/join/metadata");
-    await until(() => shown(pg));
-  });
-
   it("B: a part that never answers keeps the page hidden no longer than the cap (1 s)", async () => {
     const { pg, hold } = await desk();
     await until(() => members(pg, "room-rd"));
-    hold("/hub/v1/pairings");                          // never released
+    hold("/hub/v1/me/fleets");                       // never released
     await go("/ui/hub/exposures");
     await until(() => parts(pg));
     const t0 = Date.now();
@@ -190,9 +140,9 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     await until(() => shown(pg), 400);
     expect(Date.now() - t0, "shown at the cap, not later").toBeLessThan(1400);
     // Shown with what it has: the parts that answered, and the one still out drawn as loading.
-    expect($(pg, ".hub-owner > .hub-page-parts .hub-shared")).toBeTruthy();
-    expect($(pg, ".hub-owner > .hub-page-parts .skeleton"), "the unanswered part, loading").toBeTruthy();
-    expect($(pg, ".hub-owner > .skeleton"), "the page's skeleton gone").toBeNull();
+    expect($(pg, "[data-hub-owner-pointer]")).toBeTruthy();
+    expect($(pg, ".hub-page-parts .hub-owner .skeleton"), "the unanswered part, loading").toBeTruthy();
+    expect($(pg, ".hub-page-body > .skeleton"), "the page's skeleton gone").toBeNull();
   });
 
   it("C: a room whose first read failed draws my messages as mine (the row's own id); nothing moves when the retry answers", async () => {

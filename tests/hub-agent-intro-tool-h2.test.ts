@@ -6,6 +6,9 @@ let rig:Awaited<ReturnType<typeof s3bRig>>|undefined;
 afterEach(async()=>{await rig?.close();rig=undefined;});
 async function world(){
  let now=Date.parse("2026-11-18T12:00:00Z");const r=rig=await s3bRig({realAudit:true,now:()=>now}),owner=r.addPerson("owner"),link=r.link(randomUUID(),owner,1,["agent-intro-v1"]);
+ r.store.mutate({ requestId: randomUUID(), at: now, actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => {
+   state.fleets.push({ id: link.fleetId, owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+ });
  const e={id:randomUUID(),fleetId:link.fleetId,owner,displayName:"Guide",revision:1,state:"published",dataViewId:"agent",allowedTools:[],policyDigest:"b".repeat(64)};
  await r.http.receive(r.frame("exposure.snapshot",{revision:1,exposures:[e]},link) as never,link);
  const o=await r.signIn("owner");
@@ -24,7 +27,9 @@ it("a negotiated self-edit is durable, five changes per UTC day, and retries cou
 });
 it("defaults cannot replace owner or agent edits, empty is an explicit edit, and other Fleets/old peers are refused",async()=>{
  const w=await world();
- await w.r.call(w.o,"PUT",`/hub/v1/exposures/${w.e.id}/intro`,{revision:1,text:"Owner line"});
+ for (const feature of FEATURES) (w.link.features as Set<string>).add(feature);
+ expect((await w.r.http.owner({ op: "intro", operationId: randomUUID(), input: { exposureId: w.e.id, revision: 1, text: "Owner line" } }, w.link)).result)
+  .toMatchObject({ ok: true });
  expect((await w.send("Default","default"))?.payload).toMatchObject({ok:true,intro:"Owner line",changed:false});
  expect((await w.send(""))?.payload).toMatchObject({ok:true,intro:"",introBy:"agent"});
  expect((await w.send("Default again","default"))?.payload).toMatchObject({ok:true,intro:"",changed:false});
@@ -47,9 +52,6 @@ it("shows one persistent owner notice for existing-share defaults, never for pri
 });
 it("keeps the daily counter across service recreation and does not rate-limit the owner",async()=>{
  const w=await world();for(let n=0;n<5;n++)await w.send(`Line ${n}`);
- w.r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at: Date.now() }, state => {
-   state.fleets.push({ id: w.link.fleetId, owner: w.link.owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
- });
  for (const feature of FEATURES) (w.link.features as Set<string>).add(feature);
  const {HubAgentIntroTool}=await import("../src/hub/agent-intro-tool.js"),{HubCore}=await import("../src/hub/http/core.js");
  const restarted=new HubAgentIntroTool(new HubCore(w.r.httpDeps,w.r.sql));
