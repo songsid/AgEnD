@@ -34,6 +34,12 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   roomOffice?: boolean;
   /** M-2682: Administration → This Hub (absent: its routes 404). */
   hubSettings?: import("../../src/hub/http/deps.js").HubHttpDeps["hubSettings"];
+  /** M-3887: AgEnD on this Hub (absent: its routes 404 and the session lacks hub-self-update-v1). */
+  selfUpdate?: import("../../src/hub/http/deps.js").HubHttpDeps["selfUpdate"];
+  /** M-3887: a role authority (a delegated hub.admin); absent: the configured administrator only. */
+  management?: import("../../src/hub/http/deps.js").HubHttpDeps["management"];
+  /** M-3887: Roles mounted (with `management`, sessions' requireAdmin becomes management.require(…, "hub.admin")). */
+  roleAdmin?: import("../../src/hub/http/deps.js").HubHttpDeps["roleAdmin"];
   /** M-3975: the people-search index (absent: its routes 404 and the session lacks people-index-v1). */
   peopleIndex?: import("../../src/hub/directory/people-index.js").HubPeopleIndex } = {}) {
   const webOrigin = opts.webOrigin ?? WEB_ORIGIN;
@@ -115,7 +121,7 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
     identity: { hubId, memberOrigin: "https://127.0.0.1:9", webOrigin, spkiSha256: "a".repeat(64), issuerPublicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString() },
     fenceFleet: () => {}, now: opts.now });
   const config = Object.freeze({ hubId, name: "Team Hub", memberOrigin: "https://127.0.0.1:9", webOrigin, administrator: admin });
-  const httpDeps: Parameters<typeof createHubHttp>[0] = { versionRegistry: opts.versionRegistry, uow, audit, directory, pairing, store, config, issuer, content, ...(attachments ? { attachments } : {}), ...(opts.preview ? { preview: opts.preview } : {}), ...(opts.groupHttp ? { groupHttp: opts.groupHttp } : {}), ...(opts.hubSettings ? { hubSettings: opts.hubSettings } : {}), ...(opts.roomOffice ? { roomOffice: true } : {}), ...(opts.peopleIndex ? { peopleIndex: opts.peopleIndex } : {}),
+  const httpDeps: Parameters<typeof createHubHttp>[0] = { versionRegistry: opts.versionRegistry, uow, audit, directory, pairing, store, config, issuer, content, ...(attachments ? { attachments } : {}), ...(opts.preview ? { preview: opts.preview } : {}), ...(opts.groupHttp ? { groupHttp: opts.groupHttp } : {}), ...(opts.hubSettings ? { hubSettings: opts.hubSettings } : {}), ...(opts.selfUpdate ? { selfUpdate: opts.selfUpdate } : {}), ...(opts.management ? { management: opts.management } : {}), ...(opts.roleAdmin ? { roleAdmin: opts.roleAdmin } : {}), ...(opts.roomOffice ? { roomOffice: true } : {}), ...(opts.peopleIndex ? { peopleIndex: opts.peopleIndex } : {}),
     transport: () => (transportOn && enabled ? transport : null), refreshAuthorization: () => {},
     current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), now: opts.now, ...(opts.log ? { log: opts.log } : {}) };
   let http = createHubHttp(httpDeps, sql);

@@ -87,6 +87,8 @@ export interface HubRuntimeOptions {
   readConfig?(): { hub?: unknown; hub_member?: unknown };
   /** This AgEnD's version (Hub Administration → This Hub). */
   version?: string | null;
+  /** M-3887: this process's own update card, answered from Hub Administration ("AgEnD on this Hub"). */
+  selfUpdate?: import("./self-update-api.js").HubSelfUpdateHost;
 }
 
 function runtimeRunsAsService(): boolean {
@@ -354,6 +356,7 @@ export class HubRuntime {
           createDirectory: options.createDirectory ?? ((config, secrets) => createHubDirectory(config, secrets, { onDiagnostic: hubDirectoryDiagnostics(options.log) })),
           directoryResponses: this.directoryResponses,
           ...(options.settingsWriter ? { settingsWriter: options.settingsWriter } : {}),
+          ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
           ...(options.directorySettings ? { directorySettings: options.directorySettings } : {}),
           directoryReady: directory => {
             this.mountedDirectory = directory;
