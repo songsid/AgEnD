@@ -102,8 +102,10 @@ export const OWN_SCREEN_READER_IDS: readonly string[] = Object.freeze(Object.key
  * `Paste code here if prompted >`. Its label is drawn with cursor moves, so the escape-stripped stream the setup-token transport
  * reads has no spaces in it ("Pastecodehereifprompted"); the box follows and ends the screen. Typed text inside the box still
  * matches: whether the code was already sent is the session's own state (one code per run).
+ * M-4172: 2.1.337 draws text fields with no border ("dialogs take fewer lines"): the label is followed by a bare `>` row (typed
+ * text after it), which ends the screen the same way (captured offline: tests/fixtures/claude-2.1.337-setup-token-code.pane.txt).
  */
-const CLAUDE_BOXED_CODE_FIELD = /(?:^|\n)[ \t]*Paste[ \t]*code[ \t]*here[ \t]*if[ \t]*prompted[ \t]*\n[ \t]*╭─+╮[ \t]*\n[ \t]*│[^\n]*│[ \t]*\n[ \t]*╰─+╯\s*$/;
+const CLAUDE_BOXED_CODE_FIELD = /(?:^|\n)[ \t]*Paste[ \t]*code[ \t]*here[ \t]*if[ \t]*prompted[ \t]*\n(?:[ \t]*╭─+╮[ \t]*\n[ \t]*│[^\n]*│[ \t]*\n[ \t]*╰─+╯|[ \t]*>(?:[ \t][^\n]*)?)\s*$/;
 /** Plain joined pane only, bounded; raw output never becomes a browser view or an error. */
 export function structuredSignInPrompt(backend: StructuredBackend, input: string): SignInPrompt {
   if (Buffer.byteLength(input, "utf8") > MAX_PANE || /\x1b|\x00/.test(input)) return { phase: "failed", reason: "unsupported_prompt" };

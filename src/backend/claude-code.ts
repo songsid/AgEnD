@@ -1,7 +1,7 @@
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
 import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
-import { CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
+import { CLAUDE_MESSAGE_MARK, CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
 import { SELECTION_REQUEST_MAX, SHELL_TITLE, selectionCard } from "../selection-card.js";
 import { flagEffort } from "./launch-effort.js";
@@ -965,12 +965,13 @@ export function claudeLoginScreenActive(pane: string): boolean {
   //   │      │
   //   ╰──────╯
   //   Esc to go back
+  // 2.1.337 draws the field with no border (M-4172): a bare `>` row (typed text after it) between the label and the footer.
   let paste = -1;
   if (/Paste code here if prompted >[ \t]*$/.test(rows[rows.length - 1])) paste = rows.length - 1;
   else if (/^[ \t]*Esc to go back[ \t]*$/.test(rows[rows.length - 1])) {
     for (let i = rows.length - 2; i >= Math.max(0, rows.length - 10); i--) {
       if (/^[ \t]*Paste code here if prompted[ \t]*$/.test(rows[i])) { paste = i; break; }
-      if (rows[i].trim() !== "" && !/^[ \t]*[╭│╰]/.test(rows[i])) break;   // only the input box (and blank rows) between the label and the footer
+      if (rows[i].trim() !== "" && !/^[ \t]*(?:[╭│╰]|>(?:[ \t]|$))/.test(rows[i])) break;   // only the input field (and blank rows) between the label and the footer
     }
   }
   if (paste >= 0) {
@@ -1729,11 +1730,12 @@ export class ClaudePaneDetectors {
         message: "Claude Code cannot run this model with its current version" },
       { pattern: /API Error: Rate limit/i, type: "rate_limit", action: "failover", message: "API rate limit reached" },
       // What 2.1.288 prints once it has given up on a 429 after its 10 retries
-      // (#1101): `● API Error: Request rejected (429) · <the API's message>`.
+      // (#1101): `● API Error: Request rejected (429) · <the API's message>`;
+      // 2.1.337 leads it with `∷` (CLAUDE_MESSAGE_MARK, M-4172).
       // Anchored to the final row — bullet, then the text — because the words
       // alone also appear inside an upstream message (a retry row quoting it)
       // and in any explanation of the error, and this one fails over.
-      { pattern: /^[ \t]*●[ \t]+API Error: Request rejected \(429\)(?:[ \t]+·|[ \t]*$)/im, type: "rate_limit", action: "failover", message: "API rate limit reached" },
+      { pattern: new RegExp(`^[ \\t]*${CLAUDE_MESSAGE_MARK}[ \\t]+API Error: Request rejected \\(429\\)(?:[ \\t]+·|[ \\t]*$)`, "im"), type: "rate_limit", action: "failover", message: "API rate limit reached" },
       // pause (not just notify): an auth-expired CLI keeps accepting queued work
       // it can never answer. The pause is lifted by /login's post-success
       // restart, and the lifecycle double-checks with the token-free probe first.
@@ -1756,7 +1758,7 @@ export class ClaudePaneDetectors {
       // 2.1.288 words the exhausted 529 as `● API Error: Repeated 529 Overloaded
       // errors. The API is at capacity — this is usually temporary.` (#1101),
       // anchored to the final row for the same reason as the 429 above.
-      { pattern: /^[ \t]*●[ \t]+API Error: Repeated 529 Overloaded errors\./im, type: "rate_limit", action: "notify", message: "API overloaded" },
+      { pattern: new RegExp(`^[ \\t]*${CLAUDE_MESSAGE_MARK}[ \\t]+API Error: Repeated 529 Overloaded errors\\.`, "im"), type: "rate_limit", action: "notify", message: "API overloaded" },
       // Claude Code is RETRYING, not stopped: `✻ 429 … · Retrying in 14s ·
       // attempt 6/10`. The status only appears from the third attempt, so a
       // blip that the first two retries clear never reaches this. Notify, never
