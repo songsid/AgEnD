@@ -200,7 +200,7 @@ register("hubRole",{
   "description_team.view": "See who is on their team and who has joined.",
   "description_team.usage": "See their team’s question counts. Never what was asked.",
   "description_fleets.manage": "See every connected Fleet and disconnect one.",
-  "description_join.manage": "Manage how Fleets connect: invitations and join codes. The allowed list is managed by people who can edit Hub settings.",
+  "description_join.manage": "Manage how Fleets connect: invitations and join codes. People who can edit Hub settings manage the allowed list.",
   "description_roles.assign": "Give roles to people or eligible AD groups and take them away. Can't edit roles.",
   "description_audit.view": "See who did what in this Hub. Actions only, never conversations.",
   "description_hub.admin": "Edit roles and Hub settings, including the allowed list and the recommended version.",
