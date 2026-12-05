@@ -82,4 +82,17 @@ describe("2.1.337's borderless paste-code field (real screens, both versions)", 
   it("on the OAuth screen only the field may sit between the label and the footer: another row there is not the sign-in", () => {
     expect(claudeLoginScreenActive(pane("337", "onboarding-oauth-url").replace(/^ >$/m, " something else"))).toBe(false);
   });
+
+  it("#4846 review: two `>` rows in the field's slot are quoted text, not the field (OAuth screen and setup-token); one field, boxed or bare, still is", () => {
+    const oauth = pane("337", "onboarding-oauth-url");
+    expect(claudeLoginScreenActive(oauth.replace(/^ >$/m, " > first quoted line\n > second quoted line"))).toBe(false);
+    expect(claudeLoginScreenActive(oauth.replace(/^ >$/m, " >\n >"))).toBe(false);
+    expect(claudeLoginScreenActive(oauth.replace(/^ >$/m, " ╭────╮\n │    │\n ╰────╯\n >"))).toBe(false);
+    expect(claudeLoginScreenActive(oauth)).toBe(true);
+    expect(claudeLoginScreenActive(pane("336", "onboarding-oauth-url"))).toBe(true);
+    const token = pane("337", "setup-token-code").trimEnd();
+    expect(structuredSignInPrompt("claude-code", `${token} first\n> second`).phase).not.toBe("code");
+    // The one-line `auth login` prompt (inline form) is unchanged.
+    expect(structuredSignInPrompt("claude-code", "If the browser didn't open, visit: https://claude.ai/oauth/authorize?x\nPaste code here if prompted >").phase).toBe("code");
+  });
 });

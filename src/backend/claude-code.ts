@@ -969,9 +969,17 @@ export function claudeLoginScreenActive(pane: string): boolean {
   let paste = -1;
   if (/Paste code here if prompted >[ \t]*$/.test(rows[rows.length - 1])) paste = rows.length - 1;
   else if (/^[ \t]*Esc to go back[ \t]*$/.test(rows[rows.length - 1])) {
+    // Only the input field (and blank rows) between the label and the footer: the box's rows, or ONE bare `>` row (#4846 review:
+    // two `>` rows are quoted text, not the field).
+    const field: string[] = [];
     for (let i = rows.length - 2; i >= Math.max(0, rows.length - 10); i--) {
-      if (/^[ \t]*Paste code here if prompted[ \t]*$/.test(rows[i])) { paste = i; break; }
-      if (rows[i].trim() !== "" && !/^[ \t]*(?:[╭│╰]|>(?:[ \t]|$))/.test(rows[i])) break;   // only the input field (and blank rows) between the label and the footer
+      if (/^[ \t]*Paste code here if prompted[ \t]*$/.test(rows[i])) {
+        const boxed = field.every(r => /^[ \t]*[╭│╰]/.test(r));
+        const bare = field.length === 1 && /^[ \t]*>(?:[ \t]|$)/.test(field[0]!);
+        if (boxed || bare) paste = i;
+        break;
+      }
+      if (rows[i].trim() !== "") field.push(rows[i]);
     }
   }
   if (paste >= 0) {

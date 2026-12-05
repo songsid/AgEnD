@@ -9,7 +9,7 @@
 #   E401   bad key (env key) → `Invalid API key · Fix external API key`  (notice)
 #   E400MIN model minimum    → `API Error: 400 Claude Code … does not support this model; …` (outdated-CLI notice)
 # Runs its own mock on $PORT (pass1's may still be up on another port). Needs pass1's k homes. Same rig otherwise:
-# private tmux socket, isolated HOMEs.
+# private tmux socket, isolated HOMEs. WAIT (seconds, default 360) caps the wait; it exits 1 if any final row never showed.
 set -u; . "$(dirname "$0")/lib.sh"
 fresh() { rm -rf "${A:?}/h/$1"; cp -a "$A/h/k$2" "$A/h/$1"; }
 trust() { local s=$1 i=0; while [ $i -lt 40 ]; do local p; p=$(cap $s)
@@ -18,6 +18,8 @@ trust() { local s=$1 i=0; while [ $i -lt 40 ]; do local p; p=$(cap $s)
     sleep 0.5; i=$((i + 1)); done; echo "$s TRUST NOT ANSWERED"; return 1; }
 FINAL='API Error|Invalid (API key|auth token)'
 ERRS=${ERRS:-E429 E529 E500 E401 E400MIN}
+# This run's captures only (#4846 review): a timeout must never compare a file left by an earlier run.
+for e in $ERRS; do for v in $OLD $NEW; do rm -f "$A/cap/$v-160-final-$e.txt" "$A/cap/diff-160-final-$e.txt"; done; done
 MOCK_LOG=$A/requests-final.log setsid python3 $HERE/mockapi.py $PORT > $A/mock-final.out 2>&1 < /dev/null & MOCKPID=$!
 sleep 1
 for e in $ERRS; do for v in $OLD $NEW; do
@@ -27,10 +29,10 @@ done; done
 sleep 6
 for e in $ERRS; do for v in $OLD $NEW; do trust f$e$v; done; done; sleep 3
 for e in $ERRS; do for v in $OLD $NEW; do paste f$e$v "trigger $e now"; sleep 0.3; keys f$e$v Enter; done; done
-# Wait (up to 6 min) for every session's final row; capture each the moment it shows.
+# Wait (up to $WAIT s, default 6 min) for every session's final row; capture each the moment it shows.
 left=""; for e in $ERRS; do for v in $OLD $NEW; do left="$left f$e$v"; done; done
 t0=$SECONDS
-while [ -n "${left// /}" ] && [ $((SECONDS - t0)) -lt 360 ]; do
+while [ -n "${left// /}" ] && [ $((SECONDS - t0)) -lt ${WAIT:-360} ]; do
   next=""
   for s in $left; do
     if cap $s | grep -qE "$FINAL"; then sleep 1; v=${s: -3}; e=${s:1:${#s}-4}
@@ -39,9 +41,12 @@ while [ -n "${left// /}" ] && [ $((SECONDS - t0)) -lt 360 ]; do
   done
   left=$next; sleep 2
 done
-[ -n "${left// /}" ] && echo "NO FINAL ROW:$left"
+missing=""; [ -n "${left// /}" ] && { missing=$left; echo "NO FINAL ROW:$left"; }
 for e in $ERRS; do
-  if diff <(norm $A/cap/$OLD-160-final-$e.txt) <(norm $A/cap/$NEW-160-final-$e.txt) > $A/cap/diff-160-final-$e.txt 2>&1; then echo "[160-final-$e] SAME"; else echo "[160-final-$e] DIFF"; fi
-  for v in $OLD $NEW; do echo "-- 2.1.$v $e:"; grep -E "$FINAL" $A/cap/$v-160-final-$e.txt | head -3; kill1 f$e$v; done
+  if [ ! -f "$A/cap/$OLD-160-final-$e.txt" ] || [ ! -f "$A/cap/$NEW-160-final-$e.txt" ]; then echo "[160-final-$e] MISSING"
+  elif diff <(norm $A/cap/$OLD-160-final-$e.txt) <(norm $A/cap/$NEW-160-final-$e.txt) > $A/cap/diff-160-final-$e.txt 2>&1; then echo "[160-final-$e] SAME"; else echo "[160-final-$e] DIFF"; fi
+  for v in $OLD $NEW; do echo "-- 2.1.$v $e:"; grep -E "$FINAL" $A/cap/$v-160-final-$e.txt 2>/dev/null | head -3; kill1 f$e$v; done
 done
 kill $MOCKPID 2>/dev/null
+# Fail after cleanup when any session never showed its final row.
+[ -z "$missing" ] || exit 1
