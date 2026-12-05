@@ -279,16 +279,17 @@ it("answers over a real link, caps calls in flight, and ends an older member's l
 
 /** Roles on, with an authority whose answer waits on the test (`hold`) and can be refused (`allow`). */
 async function heldAuthority(w: Awaited<ReturnType<typeof world>>) {
-  const a = { allow: true, hold: null as Promise<void> | null, entered: 0, during: (() => {}) as () => void };
+  const a = { allow: true, permit: true, hold: null as Promise<void> | null, entered: 0, during: (() => {}) as () => void };
   (w.r.httpDeps as { management?: unknown }).management = { require: async (ctx: any) => {
     const actor = await ctx.current(); a.entered++;
     if (a.hold) { a.during(); await a.hold; }
     if (!a.allow) throw new HubProtocolError("denied");
-    return { actor, assertCurrent: () => { if (!a.allow) throw new HubProtocolError("revoked"); } };
+    return { actor, assertCurrent: () => { if (!a.allow || !a.permit) throw new HubProtocolError("revoked"); } };
   } };
   await w.r.restartHttp();
   return a;
 }
+const gate = () => { let release!: () => void; const hold = new Promise<void>(r => { release = r; }); return { hold, release }; };
 
 it("tells a disabled owner so even when a group check is what found it (G3)", async () => {
   const w = await world(); groupProfile(w);
@@ -314,7 +315,18 @@ it("checks the group profile and the admin permit at the effect, after a pending
   a.during = () => { w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleet2, w.e1); release(); };
   expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("not-found"));
   w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleetId, w.e1);
-  a.hold = null; a.allow = false;
+  // ... and the profile and the permit after that await.
+  let held = gate(); a.hold = held.hold; a.during = () => { groupProfile(w, false); held.release(); };
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("unsupported"));
+  groupProfile(w); held = gate(); a.hold = held.hold; a.during = () => { a.permit = false; held.release(); };
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("stale"));
+  a.permit = true; a.hold = null;
+  // Without the profile, neither a replay nor a new extension asks the authority at all.
+  groupProfile(w, false); const asked = a.entered;
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("unsupported"));
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 2, days: 60 }, randomUUID())).toEqual(w.refused("unsupported"));
+  expect(a.entered).toBe(asked);
+  groupProfile(w); a.allow = false;
   expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("denied"));
 });
 
@@ -375,3 +387,55 @@ it("pauses and resumes over a real link: commits, acknowledges on that link, rec
     expect(((await ask(member.state.link!, { op: "view", input: {} })) as any).value.exposures[0].state).toBe("published");
   } finally { await http.close(); }
 });
+
+it("refuses a previous-list restore and a search answer once the owner is disabled meanwhile (G3)", async () => {
+  const w = await world({ ownerAdmin: true }); groupProfile(w);
+  await w.grant(); const g = await w.grant("second"); asGroup(w, g.grantId);
+  await w.snapshot(2, w.link, []); await w.snapshot(3, w.link, [w.exposure(w.e1, w.fleetId, 3)]);
+  const view = await w.call(w.link, "previous-view", { exposureId: w.e1 });
+  const a = await heldAuthority(w), held = gate(), disable = () => w.r.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(personKeyString(w.owner));
+  a.hold = held.hold; a.during = () => { disable(); held.release(); };
+  expect(await w.call(w.link, "previous-use", { exposureId: w.e1, revision: 3, digest: view.previous.digest }, randomUUID())).toEqual(w.refused("owner-ineligible"));
+  expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants WHERE state='active'").get()).toEqual({ n: 0 });
+  w.r.db.prepare("UPDATE hub_people SET status='active' WHERE person=?").run(personKeyString(w.owner));
+  vi.spyOn(HubGrantSearch.prototype, "search").mockImplementation(async () => { disable(); return { ok: true, people: [], truncated: false } as never; });
+  expect(await w.call(w.link, "search", { exposureId: w.e1, exposureRevision: 3, kind: "person", q: "ada" })).toEqual(w.refused("owner-ineligible"));
+});
+
+it("accepts a Pause's own version and nothing else (the transition fence and its acknowledgment)", async () => {
+  // The fence: a link admitted at `base`, Pause advancing it by one is current; a second advance (another change) is not.
+  for (const steps of [1, 2]) {
+    const w = await world(), seen: boolean[] = [], l = w.link as typeof w.link & { authorizationVersion: number; currentAt(v: number): boolean };
+    const version = () => w.r.store.read().revocationVersion;
+    Object.assign(l, { authorizationVersion: version(), currentAt: (v: number) => version() === v });
+    l.current = () => l.currentAt(l.authorizationVersion);
+    const { HubSharingService } = await import("../src/hub/sharing.js");
+    vi.spyOn(HubSharingService.prototype, "change").mockImplementation(async (ctx, _id, _input, call) => {
+      for (let i = 0; i < steps; i++) w.r.store.mutate({ requestId: randomUUID(), at: w.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => { state.revocationVersion++; });
+      call?.authorizationAdvanced?.(version()); seen.push(ctx.isCurrent?.() === true);
+    });
+    const out = await w.raw(l, "sharing", { exposureId: w.e1, revision: 1, sharingEpoch: 0, paused: true }, randomUUID());
+    expect(seen).toEqual([steps === 1]);
+    expect(out.acknowledgeAt).toBe(l.authorizationVersion + steps);
+    vi.restoreAllMocks();
+  }
+});
+
+it("sends an acknowledgment only at the admitted version plus one", async () => {
+  ports = hubListenerPorts();
+  let steps = 1;
+  net = await hubRig({ memberPort: await ports.next(), serverCapabilities: hubLinkCapabilities({ ownerManageV1: true, features: [HUB_FLEET_UPDATE_CAPABILITY] }),
+    serverOwner: async (_request, link) => {
+      for (let i = 0; i < steps; i++) net!.store.mutate({ requestId: randomUUID(), at: Date.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => { state.revocationVersion++; });
+      return { result: { ok: true, op: "sharing", value: {} }, acknowledgeAt: link.authorizationVersion! + steps };
+    } });
+  const r = net; await r.pair();
+  const member = r.client(undefined, undefined, [...HUB_OPTIONAL_CAPABILITIES, HUB_FLEET_UPDATE_CAPABILITY, HUB_OWNER_MANAGE_CAPABILITY]); await member.value.start();
+  const ask = (l: NonNullable<typeof member.state.link>) => l.exchange({ v: 1, type: "owner.request", requestId: randomUUID(), linkEpoch: l.linkEpoch,
+    payload: { op: "sharing", input: { exposureId: randomUUID(), revision: 1, sharingEpoch: 0, paused: true }, operationId: randomUUID() } } as never, "owner.result" as never);
+  expect((await ask(member.state.link!) as { payload: unknown }).payload).toEqual({ ok: true, op: "sharing", value: {} });
+  r.server.refreshAuthorization();
+  await vi.waitFor(() => expect(member.state.link?.revocationVersion).toBe(r.store.read().revocationVersion), { timeout: 10_000 });
+  steps = 2;
+  await expect(ask(member.state.link!)).rejects.toBeTruthy();
+}, 20_000);
