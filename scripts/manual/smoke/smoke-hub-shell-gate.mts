@@ -247,7 +247,8 @@ try {
       if (sb.missing) { check(`${tag}:sidebar`, false, "no #sidebar"); continue; }
       // M-3092: a Hub with rooms adds 「新房間」 for someone who may open rooms (the administrator, by default).
       // M-3190 (Argon): the primary rows only; 新聊天 (and 「新房間」 for someone who may open rooms — M-3092) head the conversation list.
-      const want = c.lang === "zh-TW" ? ["聊天", "我的 Agent", "團隊", "管理", "通知", "搜尋"] : ["Chats", "My agents", "Teams", "Administration", "Notices", "Search"];
+      // M-4181: My AI apps has its own row under My agents wherever the Hub offers AI apps (this rig's Hub does).
+      const want = c.lang === "zh-TW" ? ["聊天", "我的 Agent", "我的 AI App", "團隊", "管理", "通知", "搜尋"] : ["Chats", "My agents", "My AI apps", "Teams", "Administration", "Notices", "Search"];
       const wantNew = [c.lang === "zh-TW" ? "新聊天" : "New chat", ...(roomsOffered ? [c.lang === "zh-TW" ? "新房間" : "New room"] : [])];
       const rows = sb.rows as any[];
       check(`${tag}:sidebar:brand`, !!sb.brand && sb.brand.text === "AgEnD Hub" && sb.brand.title === null && sb.brand.lines === 1 && sb.brand.name === "Team Hub", sb.brand);   // M-3190: the name under it
@@ -255,7 +256,8 @@ try {
       check(`${tag}:sidebar:row-shape`, new Set(rows.map((x) => x.h)).size === 1 && new Set(rows.map((x) => x.iconX)).size === 1 && rows.every((x) => x.iconX !== null), rows.map((x) => [x.text, x.h, x.iconX]));
       check(`${tag}:sidebar:current`, rows.filter((x) => x.current).map((x) => x.text).join() === p.current[c.lang], rows.filter((x) => x.current).map((x) => x.text));
       check(`${tag}:sidebar:notices-no-count`, rows.every((x) => !x.count), rows.filter((x) => x.count).map((x) => x.text));
-      check(`${tag}:sidebar:search`, /side-search/.test(rows[5]?.cls ?? "") && (phone || /K$/.test(rows[5]?.kbd ?? "")), rows[5]);
+      const search = rows[want.length - 1];   // the last primary row
+      check(`${tag}:sidebar:search`, /side-search/.test(search?.cls ?? "") && (phone || /K$/.test(search?.kbd ?? "")), search);
       check(`${tag}:sidebar:new`, JSON.stringify(sb.listNew.map((x: any) => x.text)) === JSON.stringify(wantNew) && sb.listNew.every((x: any) => /side-new/.test(x.cls)) && sb.legacy.length === 0, { listNew: sb.listNew, legacy: sb.legacy });
       // No chat yet: one line in the list — except on the chats' home, where the page itself says it (Argon #19).
       check(`${tag}:sidebar:list`, sb.label === (c.lang === "zh-TW" ? "聊天" : "Chats") && (p.key === "chats" ? !sb.empty : !!sb.empty && sb.empty.lines === 1), { label: sb.label, empty: sb.empty });

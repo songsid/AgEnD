@@ -133,8 +133,8 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     expect(hubConnectorPrompt(url, "codex", ha)).toBe("Connect Codex to my Hub: add the remote HTTP MCP server below, then sign in and approve in the browser. "
       + "This setting is all it needs, and the certificate is checked as usual.\n\nRemote MCP configuration:\n" + codex);
     i18n.setLang("zh-TW", { store: false });
-    expect(hubConnectorPrompt(url, "claude", ha)).toBe("請把 Claude Code 連到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連線時照常檢查憑證。\n\n遠端 MCP 設定：\n" + claude);
-    expect(hubConnectorPrompt(url, "codex", ha)).toBe("請把 Codex 連到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連線時照常檢查憑證。\n\n遠端 MCP 設定：\n" + codex);
+    expect(hubConnectorPrompt(url, "claude", ha)).toBe("請把 Claude Code 連接到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連接時照常檢查憑證。\n\n遠端 MCP 設定：\n" + claude);
+    expect(hubConnectorPrompt(url, "codex", ha)).toBe("請把 Codex 連接到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連接時照常檢查憑證。\n\n遠端 MCP 設定：\n" + codex);
     expect(claude).toContain('"type": "http"');
   });
 
