@@ -534,6 +534,8 @@ export class HubCatalogService {
   /** The owner withdraws a grant (narrowing: always allowed) against the revision they saw; its rooms close. */
   async revokeGrant(ctx: HubRequestContext, id: string, revision: number, record?: HubOwnerRecord<void>): Promise<void> {
     const owner = await ctx.requirePerson(), me = personKeyString(owner);
+    // The caller's own fence at the write, as intros.save: authority that ended after requirePerson() changes nothing.
+    const permit = { assertCurrent: () => { if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked"); } };
     this.core.atomic((db, tx) => {
       const g = readGrant(db, id);
       if (!g || g.owner !== me) throw new HubProtocolError("not-found");
@@ -544,7 +546,7 @@ export class HubCatalogService {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.revoked", result: "completed",
         exposureId: g.exposure_id, ownerAtEvent: owner, grantId: id, grantRevision: revision + 1 });
       record?.(db, tx, undefined);
-    });
+    }, permit);
   }
 
   /**

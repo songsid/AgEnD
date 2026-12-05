@@ -199,6 +199,8 @@ export class HubOwnerManage {
   private recorder<T, O extends OwnerOp>(link: HubLinkContext, op: O, operationId: string, w: { generation: number; owner: string; digest: string },
     ctx: HubRequestContext, exposureId: string, map: (raw: T) => OwnerValue<O>, groups: (raw: T) => boolean = () => false): HubOwnerRecord<T> {
     return (db: Database.Database, tx: HubTx, raw: T) => {
+      // G3 at the effect, whatever the service's own permit: the owner and the link (this call's context) are still current.
+      if (ctx.isCurrent?.() !== true) throw new HubProtocolError("stale");
       // G6 at the effect: a write that grants or keeps a whole AD group needs the group profile as it is now.
       if (groups(raw) && !this.groupCapable()) throw new HubProtocolError("incompatible");
       const result = validated(ownerResultSchema, { ok: true, op, value: map(raw) });
@@ -249,7 +251,7 @@ export class HubOwnerManage {
           return now === base ? at(base) : advanced !== undefined && advanced === base + 1 && now === advanced && at(advanced);
         });
         await this.d.sharing.change(transition, input.exposureId, { revision: input.revision, sharingEpoch: input.sharingEpoch, paused: input.paused },
-          { record: this.recorder<void, "sharing">(link, "sharing", id, w, ctx, input.exposureId, () => ({})), deferRefresh: defer,
+          { record: this.recorder<void, "sharing">(link, "sharing", id, w, transition, input.exposureId, () => ({})), deferRefresh: defer,
             authorizationAdvanced: version => { advanced = version; } });
         if (advanced !== undefined) acknowledge(advanced);
         try { this.d.sharingChanged?.(input.exposureId); } catch { /* the room agents re-read on their own sweep */ }

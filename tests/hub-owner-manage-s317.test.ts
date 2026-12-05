@@ -19,7 +19,7 @@ import { applyHubMigrations, createHubUnitOfWork, hubTxDatabase } from "../src/h
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../src/hub/http/compose.js";
 import { createHubAudit, HUB_AUDIT_MIGRATION } from "../src/hub/audit/index.js";
 import { signAsker } from "../src/hub/identity.js";
-import { ownerPage } from "../src/hub/owner-manage.js";
+import { HubOwnerManage, ownerPage } from "../src/hub/owner-manage.js";
 import { HubGroupRooms } from "../src/hub/rooms/service.js";
 import { HubRoomAgents } from "../src/hub/rooms/agents.js";
 
@@ -439,3 +439,49 @@ it("sends an acknowledgment only at the admitted version plus one", async () => 
   steps = 2;
   await expect(ask(member.state.link!)).rejects.toBeTruthy();
 }, 20_000);
+
+// Authority that ends between a write's last await (the service's requirePerson) and its transaction.
+function endAtWrite(end: () => void) {
+  const seen: { manage?: any } = {}, arm = { on: false };
+  const original = (HubOwnerManage.prototype as any).context;
+  vi.spyOn(HubOwnerManage.prototype as any, "context").mockImplementation(function (this: any, ...args: unknown[]) {
+    seen.manage = this; const ctx = original.apply(this, args), requirePerson = ctx.requirePerson;
+    return { ...ctx, requirePerson: async () => { const p = await requirePerson(); if (arm.on) { arm.on = false; end(); } return p; } };
+  });
+  return { seen, arm };
+}
+
+it("commits no revoke and no quota change, and records no answer, once authority ends just before the write (G3)", async () => {
+  const w = await world(), owner = personKeyString(w.owner);
+  const g = await w.grant(), ops = () => (w.r.db.prepare("SELECT COUNT(*) n FROM hub_owner_operations").get() as { n: number }).n;
+  const disable = () => w.r.db.prepare("UPDATE hub_people SET status=? WHERE person=?");
+  const cases: [string, () => void, string][] = [
+    ["owner disabled", () => disable().run("disabled", owner), "owner-ineligible"],
+    ["link replaced", () => { w.link.current = () => false; }, "stale"],
+  ];
+  for (const [, end, code] of cases) {
+    const before = ops(), { arm } = endAtWrite(end);
+    arm.on = true;
+    expect(await w.call(w.link, "revoke", { grantId: g.grantId, revision: g.revision }, randomUUID())).toEqual(w.refused(code));
+    expect(w.r.db.prepare("SELECT state, revision FROM hub_grants WHERE id=?").get(g.grantId)).toEqual({ state: "active", revision: g.revision });
+    arm.on = true;
+    expect(await w.call(w.link, "quota", { exposureId: w.e1, revision: 1, visible: false }, randomUUID())).toEqual(w.refused(code));
+    expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_quota_preferences").get()).toEqual({ n: 0 });
+    expect(ops()).toBe(before);
+    vi.restoreAllMocks(); disable().run("active", owner); w.link.current = () => true;
+  }
+  // With authority intact both writes commit and are recorded.
+  expect(await w.call(w.link, "quota", { exposureId: w.e1, revision: 1, visible: false }, randomUUID())).toEqual({ visible: false });
+  expect(await w.call(w.link, "revoke", { grantId: g.grantId, revision: g.revision }, randomUUID())).toEqual({});
+});
+
+it("keeps the service's own permit on revoke and quota for any caller, recorder or not (G3)", async () => {
+  const w = await world(), g = await w.grant(), { seen } = endAtWrite(() => {});
+  expect(await w.call(w.link, "view", {})).toHaveProperty("exposures");
+  const live = { on: true }, ctx = { requestId: randomUUID(), isCurrent: () => live.on,
+    requirePerson: async () => { live.on = false; return w.owner; }, current: async () => ({ kind: "person", person: w.owner }) } as any;
+  await expect(seen.manage.d.catalog.revokeGrant(ctx, g.grantId, g.revision)).rejects.toMatchObject({ code: "revoked" });
+  expect(w.r.db.prepare("SELECT state FROM hub_grants WHERE id=?").get(g.grantId)).toEqual({ state: "active" });
+  await expect(seen.manage.d.quota.setVisible(ctx, w.e1, 1, false)).rejects.toMatchObject({ code: "revoked" });
+  expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_quota_preferences").get()).toEqual({ n: 0 });
+});
