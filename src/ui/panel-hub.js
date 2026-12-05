@@ -734,7 +734,10 @@ export function HubSide({ onPick } = {}) {
   if (!s) return null;
   const tab = route && route.panel === "hub" ? route.tab : "ask";
   const view = viewParam();
-  const here = (key) => ["notices", "invitations", "teams"].includes(key) ? tab === "ask" && view === key : key === "ask" ? tab === "ask" && view !== "notices" && view !== "invitations" && view !== "teams" : tab === key;
+  // M-4181: My AI apps (and an app's consent page, which it opens) is a view of the Ask tab, as Notices is.
+  const aiApps = tab === "ask" && (view === "ai-apps" || view === "app-consent");
+  const here = (key) => key === "ai-apps" ? aiApps : ["notices", "invitations", "teams"].includes(key) ? tab === "ask" && view === key
+    : key === "ask" ? tab === "ask" && !aiApps && view !== "notices" && view !== "invitations" && view !== "teams" : tab === key;
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
   const row = (key, href, icon, label) => html`<a class=${`side-row${here(key) ? " active" : ""}`} href=${href} aria-current=${here(key) ? "page" : undefined}
     onClick=${(e) => go(e, href)}><${Icon} name=${icon} /><span class="grow">${label}</span></a>`;
@@ -743,6 +746,9 @@ export function HubSide({ onPick } = {}) {
   return html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>
       ${row("ask", "/ui/hub", "chat", hc("chats"))}
       ${row("exposures", "/ui/hub/exposures", "globe", hc("mine"))}
+      ${/* M-4181: My AI apps lost its only entry when this sidebar replaced the session menu (HubSessionMenu): a row of its own,
+          under My agents, wherever the Hub offers AI apps — the phone's drawer is this sidebar too. */ ""}
+      ${s.features?.includes("mcp-apps-v1") ? row("ai-apps", AI_APPS_PATH, "plug", hApps("title")) : null}
       ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
       ${roomsLive() && rs.invitations > 0 ? html`<a class=${`side-row${here("invitations") ? " active" : ""}`} href=${INVITATIONS_PATH} aria-current=${here("invitations") ? "page" : undefined}
         onClick=${(e) => go(e, INVITATIONS_PATH)}><${Icon} name="inbox" /><span class="grow">${hroom("invitationsTitle")}</span><span class="nav-count" title=${hroom("invitationsN", String(rs.invitations))}>${rs.invitations}</span></a>` : null}
@@ -836,6 +842,8 @@ export function HubFoot() {
 /** The viewer's own id in a listed room: a group room's (and the assistant chat's) row says it; a direct chat's is its asker. */
 const ownMemberId = (r) => typeof r?.memberId === "string" && r.memberId ? r.memberId
   : r?.kind === "direct" && typeof r.asker?.realm === "string" && typeof r.asker?.objectId === "string" ? `${r.asker.realm}/${r.asker.objectId}` : "";
+/** M-4181: My AI apps' address — a view of the Ask tab (hub-my-agents.js's empty state links to the same one; /ui/hub/ai-apps is no page). */
+export const AI_APPS_PATH = "/ui/hub?view=ai-apps";
 /** M-3190: 新聊天 is the launcher's own address (the sidebar's and the phone list's 新聊天 open it). */
 const NEW_CHAT_PATH = "/ui/hub?view=new";
 /**
