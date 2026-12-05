@@ -154,7 +154,7 @@ export function HubConnectionSettings({ onMode } = {}) {
   const restart = paired && view.enabled && !online ? hubRestart(p) : null;
   const status = paused ? "paused" : online ? "connected" : restart ? "restarting" : paired ? "connecting" : bound ? "attention" : "unconnected";
   const mode = !view ? "unknown" : paused ? "paused" : online ? "connected" : paired ? "connecting" : "unconnected";
-  const connected = Connect ? html`<${Connect} embedded=${true} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect") }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
+  const connected = Connect ? html`<${Connect} embedded=${true} restarting=${!!restart} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect") }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
     : Connect === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`;
   const hubName = display?.hubName || p?.hub?.name || p?.hub?.webOrigin || display?.webOrigin || p?.memberOrigin || "";
   const reconnectable = p?.state === "held" && ["revoked", "rejected", "refused", "expired", "disconnected"].includes(p.hold) && !!p.binding;
@@ -165,12 +165,13 @@ export function HubConnectionSettings({ onMode } = {}) {
   const owner = display?.ownerLabel && display?.label ? html`<p class="note hub-owner-line">${j1("ownerLine", display.ownerLabel, display.label)}</p>` : null;
   return html`<section class="card s-group s-hub-connection" id="hub-connection" data-state=${mode}>
     <header class="s-group-head"><h3>${(paired || p?.state === "held") && display?.hubName ? display.hubName : hc("title")}</h3>${view ? html`<span class=${`tag ${online ? "ok" : bound ? "warn" : ""}`}><span class=${`dot ${online ? "ok" : bound ? "warn" : ""}`}></span>${hc(status)}</span>` : null}</header>
+    ${restart ? html`<p class="note hub-restart-hint" role="status">${hc("restartingHint", restart.version)}</p>` : null}
     ${error ? html`<${ErrorState} message=${hc(error)} onRetry=${read} />` : null}
     ${!view && !error ? html`<${Skeleton} variant="form" lines=${4} />` : null}
     ${cardError ? html`<p class="note" role="alert">${cardError}</p>` : null}${cardNotice ? html`<p class="note" role="status">${cardNotice}</p>` : null}
     ${paired ? html`<div class="grid2 hub-connection-summary"><div class="field"><span>${hc("hub")}</span><strong>${hubName}</strong></div><div class="field"><span>${hc("fleet")}</span><strong>${display?.label || hc("thisFleet")}</strong></div></div>${owner}
       <p class="note hub-rights-line">${hc("rights")}</p>
-      <p class="note">${restart ? hc("restartingHint", restart.version) : hc(paused ? "pausedHint" : online ? "connectedHint" : "connectingHint")}</p>
+      ${restart ? null : html`<p class="note">${hc(paused ? "pausedHint" : online ? "connectedHint" : "connectingHint")}</p>`}
       <div class="field-row">${!paused && safeOrigin(p) ? html`<a class="btn btn-primary" href=${safeOrigin(p)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
         <button type="button" class=${`btn ${paused ? "btn-primary" : "btn-ghost"}`} disabled=${busy || !!error} onClick=${() => change(paused)}>${hc(paused ? "resume" : "pause")}</button>${removeLink}</div>${removeAsk}
       ${paused ? html`<details class="s-ui-disclosure"><summary>${hc("settings")}</summary><p class="note">${hc("pausedSettings")}</p></details>` : connected}`

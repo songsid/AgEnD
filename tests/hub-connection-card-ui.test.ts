@@ -112,6 +112,12 @@ describe("one Hub connection card", () => {
     expect(card.textContent).toContain("Hub restarting");
     expect(card.textContent).toContain("The Hub is restarting to update to v2.4.1-beta.3. This Fleet reconnects by itself, usually within a few minutes.");
     expect(card.textContent).not.toContain("Waiting for the Hub link");
+    // The restart hint comes first, directly under the tag; a planned restart offers no "reconnect" help or button.
+    const kids = [...card.childNodes].filter((n: any) => n.nodeType === 1) as any[];
+    expect(kids[0].localName).toBe("header"); expect(kids[1].getAttribute("class")).toContain("hub-restart-hint");
+    await until(() => card.querySelector(".hub-connection-settings"));
+    expect(card.querySelector(".hub-reconnect-help")).toBeNull();
+    expect(card.textContent).not.toContain("A temporary outage reconnects automatically");
   });
   it("M-3887 S3: the restarting words in zh-TW", async () => {
     const f = await fixture({ enabled: true, language: "zh-TW", pairing: { ...paired("offline"), hubRestart: restart() } }); await until(() => f.p.root.querySelector(".hub-exposures"));
@@ -124,6 +130,7 @@ describe("one Hub connection card", () => {
     const f = await fixture({ enabled: true, pairing: { ...paired("offline"), hubRestart } }); await until(() => f.p.root.querySelector(".hub-exposures"));
     expect(f.p.root.querySelector("#hub-connection").textContent).toContain("Waiting for the Hub link");
     expect(f.p.root.querySelector("#hub-connection").textContent).not.toContain("restarting");
+    await until(() => f.p.root.querySelector("#hub-connection .hub-reconnect-help"));   // an unplanned outage keeps its recovery help
   });
   it("M-3887 S3: an online link ignores a leftover restart notice", async () => {
     const f = await fixture({ enabled: true, pairing: { ...paired("online"), hubRestart: { version: "2.4.1", expectedBy: Date.now() + 300_000 } } }); await until(() => f.p.root.querySelector(".hub-exposures"));
