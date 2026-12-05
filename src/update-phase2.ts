@@ -23,7 +23,7 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
-import { createWriterBoundMarker, isUpdateInProgress } from "./update-marker.js";
+import { createWriterBoundMarker, isUpdateInProgress, updateMarkerReadable } from "./update-marker.js";
 
 export interface Phase2Input {
   home: string;
@@ -277,7 +277,8 @@ export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: nu
  * Prism #4876 (r1–r3): `agend update --go-back` marks an update as running only where that touches no one else's record.
  * Fleet progress writers take none of the updater's locks, so this never deletes, replaces or rewrites a record:
  * - no record: our own tagged one (S-252), by an exclusive create — a receipt a fleet publishes meanwhile is kept;
- * - a record that isn't in progress (settled, or a gone writer's): left exactly as it is;
+ * - a record that reads as one and isn't in progress (settled, expired, or a writer's proven gone): left exactly as it is;
+ * - a record that can't be read (a directory, a truncated write): refused, unchanged;
  * - one in progress: refused, byte-identical.
  * A record that can't be written refuses ("can't be recorded"). Nothing writes a stage after this: the web's progress —
  * adopting the fleet's receipt for a launch and its stages — comes with the web trigger (S-327 PR B).
@@ -287,6 +288,9 @@ export function claimGoBackProgress(home: string, now = Date.now(), pid = proces
   if (isUpdateInProgress(home)) return busy;
   const created = createWriterBoundMarker(home, now, pid);
   if (created === "failed") return "the update's progress can't be recorded";
-  // "exists": settled or a gone writer's (left untouched), or one a fleet published since the check above.
-  return created === "exists" && isUpdateInProgress(home) ? busy : null;
+  if (created === "created") return null;
+  // One is there. Free only when it reads as a marker that isn't in progress — settled, expired, or a writer's proven gone
+  // (left untouched); one a fleet published since the check above is busy; one that can't be read refuses, unchanged (r4).
+  if (!updateMarkerReadable(home)) return "the update's progress record can't be read";
+  return isUpdateInProgress(home) ? busy : null;
 }

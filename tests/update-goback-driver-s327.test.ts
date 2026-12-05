@@ -3,7 +3,7 @@
 // the install proven; the opening identity (the current install as `from`, the running fleet as generation old); the
 // update's hands minus the install (no npm) and S-230's guard passed through; no refresh. Go back itself is stubbed here
 // (its own end-to-end test is update-goback-m3770): this pins what the driver gives it and what it says.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -245,9 +245,10 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
     expect(JSON.parse(recordOf(h))).toEqual({ startedAt: 1_000, pid: 4_200_043, writerBound: true });
   });
 
-  it("r2: a settled record, or a gone writer's, is left exactly as it is", () => {
+  it("r2: a settled record, an expired one, or a gone writer's, is left exactly as it is", () => {
     const h = scratchHome();
-    for (const record of [webReceipt("complete", Date.now() - 1000), webReceipt("failed", Date.now() - 1000), JSON.stringify({ startedAt: Date.now() - 1000, pid: 4_200_097, writerBound: true })]) {
+    for (const record of [webReceipt("complete", Date.now() - 1000), webReceipt("failed", Date.now() - 1000), JSON.stringify({ startedAt: Date.now() - 1000, pid: 4_200_097, writerBound: true }),
+      webReceipt("downloading", Date.now() - 16 * 60_000, process.pid)]) {
       writeFileSync(path(h), record);
       expect(claimGoBackProgress(h, 2_000, 4_200_043)).toBeNull();
       expect(recordOf(h)).toBe(record);
@@ -265,6 +266,19 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
     afterBusyCheck = () => writeFileSync(path(h), published);
     expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe(BUSY);
     expect(recordOf(h)).toBe(published);
+  });
+
+  it("r4: an entry at the marker's path that can't be read as one — a directory, a truncated write, not a marker — refuses, unchanged", () => {
+    const h = scratchHome();
+    mkdirSync(path(h));
+    expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress record can't be read");
+    expect(statSync(path(h)).isDirectory()).toBe(true);
+    rmSync(path(h), { recursive: true });
+    for (const record of [webReceipt("complete", Date.now() - 1000).slice(0, 40), "", JSON.stringify({ startedAt: "x", pid: 1 })]) {
+      writeFileSync(path(h), record);
+      expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress record can't be read");
+      expect(recordOf(h)).toBe(record);
+    }
   });
 
   it("r2: a record that can't be written refuses the claim", () => {

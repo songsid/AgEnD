@@ -267,6 +267,14 @@ export function createWriterBoundMarker(dataDir: string, now: number, pid: numbe
   }
 }
 
+/**
+ * S-327 (Prism #4876 r4): the record at the marker's path reads as a marker (a file that parses, with its startedAt and
+ * pid), so `isUpdateInProgress` can classify it. False: absent, unreadable (a directory, a truncated write), or not one.
+ */
+export function updateMarkerReadable(dataDir: string): boolean {
+  return readMarker(dataDir) !== null;
+}
+
 /** Called when the update finishes or gives up, and by the new fleet on startup. */
 export function clearUpdateMarker(dataDir: string): void {
   try { unlinkSync(markerPath(dataDir)); } catch { /* absent is the goal */ }
