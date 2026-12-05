@@ -167,7 +167,8 @@ export type HubMemberFrame =
   | HubFrame<"exposure.quota", HubExposureQuota>
   | HubFrame<"pairing.notice-ack", { id: string }>
   | HubFrame<"pairing.notice-review-ack", { id: string }>
-  | HubFrame<"relocate.ack", { revision: Epoch; digest: Sha256 }>;
+  | HubFrame<"relocate.ack", { revision: Epoch; digest: Sha256 }>
+  | HubFrame<"owner.request", import("./owner-manage-model.js").HubOwnerRequest>;
 export type HubPairingNotice = {
   id: string; fleetId: string; generation: number; label: string; at: number;  revoked: boolean;
 } & ({ source: "group" | "manual"; codeId?: never } | { source: "code"; codeId: string });
@@ -211,7 +212,8 @@ export type HubServerFrame =
   | HubFrame<"pairing.notice-v2", Exclude<HubPairingNotice, { source: "code" }>>
   | HubFrame<"pairing.notice-v3", HubPairingNotice>
   | HubFrame<"pairing.notice-reviewed", { id: string }>
-  | HubFrame<"relocate", HubRelocation>;
+  | HubFrame<"relocate", HubRelocation>
+  | HubFrame<"owner.result", import("./owner-manage-model.js").HubOwnerResult>;
 export interface HubServerTransport {
   start(): Promise<void>;
   send(fleetId: FleetId, frame: HubServerFrame): Promise<void>;
