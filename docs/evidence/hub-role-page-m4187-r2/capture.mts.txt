@@ -1,0 +1,152 @@
+/** Separate real initialized Hub servers, production runtime/HTTPS/UI/SQLite; inert AD, no Fleet or vendor CLI. */
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+const repo=process.env.REPO??process.cwd(),out=process.env.OUT!,mode=process.env.MODE??"after",current=mode!=="before";
+if(!out)throw Error("OUT is required");
+if(!readFileSync("/proc/version","utf8").toLowerCase().includes("microsoft"))throw Error("Run headless inside WSL only");
+mkdirSync(out,{recursive:true});mkdirSync(join(repo,".artifacts"),{recursive:true});
+const home=mkdtempSync(join(repo,".artifacts/roles-browser-"));process.env.AGEND_HOME=home;
+const load=(file:string)=>import(join(repo,file));
+const git=(...args:string[])=>execFileSync("git",["-C",repo,...args],{encoding:"utf8"}).trim();
+const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
+const receipt:any={mode,head:git("rev-parse","HEAD"),tree:git("rev-parse","HEAD^{tree}"),dirty:git("status","--porcelain","--untracked-files=no"),checks:[],screens:[],errors:[],scope:"Separate initialized production Hub runtime/HTTPS/SQLite and assets from REPO. Synthetic AD people/groups; no real credentials, Fleet or model process. Headless Chromium inside WSL."};
+const check=(label:string,value:unknown)=>{receipt.checks.push({label,pass:!!value});if(!value)throw Error(label);};
+const port=async()=>{const server=createServer();await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const value=(server.address() as any).port;await new Promise<void>(resolve=>server.close(()=>resolve()));return value;};
+let runtime:any,browser:any,certs:any;
+try{
+ const [{createHubInitializer},{hubIdentityProvider},{makeTestCerts,ADMIN},{HubRuntime},{default:yaml}]=await Promise.all([load("src/hub/init/initializer.ts"),load("src/hub/init/identity.ts"),load("tests/support/hub-init-fixtures.ts"),load("src/hub/runtime.ts"),import("js-yaml")]);
+ certs=makeTestCerts();const webPort=await port();let memberPort=await port();while(memberPort===webPort)memberPort=await port();
+ const origin=`https://hub.example.test:${webPort}`;
+ const alex={key:{realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"},login:"alex",displayName:"Alex Chen · 陳同仁",dn:"uid=alex,dc=example,dc=test",groups:[]};
+ const GROUPS=[{key:{realm:"corp",objectId:"22222222-2222-4222-8222-222222222222"},dn:"CN=Support Team,OU=Groups,DC=example,DC=test",name:"Support Team"},{key:{realm:"corp",objectId:"33333333-3333-4333-8333-333333333333"},dn:"CN=Sales North,OU=Groups,DC=example,DC=test",name:"Sales North"}];
+ const people=[{...ADMIN,displayName:"Avery Chen · 陳管理員",groups:[]},alex];
+ const plan={name:"Example company",webOrigin:origin,memberOrigin:`https://hub.example.test:${memberPort}`,webListen:{host:"127.0.0.1",port:webPort},memberListen:{host:"127.0.0.1",port:memberPort},webTls:{certFile:certs.cert,keyFile:certs.key},directory:{realm:"corp",url:"ldaps://directory.example.test",baseDn:"dc=example,dc=test",bindDn:"cn=reader,dc=example,dc=test",profile:"openldap"},bindPasswordRef:"file:hub/secrets/directory-bind",administrator:ADMIN.key,retention:{contentDays:30,eventDays:180},coexistence:"dedicated"};
+ const init=createHubInitializer({home,identity:hubIdentityProvider(),probe:{pidAlive:()=>false}}),confirmation=await init.prepareConfirmation(plan,{bindPassword:"Synthetic-bind-password-only"});await init.commit(plan,confirmation.reference);
+ const config=yaml.load(readFileSync(join(home,"fleet.yaml"),"utf8"));
+ runtime=new HubRuntime({home,readConfig:()=>config,log:(level:string,message:string,meta:any)=>{receipt.runtimeLog??=[];receipt.runtimeLog.push({level,message,meta});},createDirectory:()=>({realm:"corp",groupPolicy:"ad-direct-guid",close:async()=>{},signIn:async(login:string,password:string)=>{const p=people.find(p=>p.login===login);return p&&password==="Synthetic-browser-only"?{ok:true,person:p}:{ok:false,reason:"invalid-credentials"};},checkEligibility:async(key:any)=>{const p=people.find(p=>p.key.objectId===key.objectId&&p.key.realm===key.realm);return p?{eligible:true,person:p}:{eligible:false,reason:"disabled"};},searchGrantPeople:async()=>({ok:true,people:[{person:alex.key,displayName:alex.displayName,login:alex.login}],truncated:false}),searchPolicyGroups:async()=>({ok:true,groups:GROUPS.map(g=>({key:g.key,dn:g.dn,name:g.name})),truncated:false}),resolvePolicyGroup:async(dn:string)=>{const g=GROUPS.find(g=>g.dn===dn);return g?{ok:true,group:{key:g.key,dn:g.dn}}:{ok:false,reason:"not-found"};},readPolicyGroups:async(key:any)=>({kind:"complete",person:key,groups:[],observedAt:Date.now()})})});
+ await runtime.apply(config);check("production Hub ready",runtime.serverHealth(config.hub)==="ready");
+ const pw=createRequire(process.env.PW_DIR+"/")("playwright-core");
+ browser=await pw.chromium.launch({headless:true,executablePath:process.env.CHROME,env:{...process.env,...(process.env.RIG_FONTCONFIG?{FONTCONFIG_FILE:process.env.RIG_FONTCONFIG}:{})},args:["--no-sandbox","--host-resolver-rules=MAP hub.example.test 127.0.0.1"]});receipt.browser=browser.version();
+ // M-4187 R2: seed through the real checked preview/apply. A custom role named in the capture's language (the leader: zh
+ // frames show zh fixture names), Alex as Manager, custom and Administrator, and the Support Team AD group as Manager for
+ // Sales North with an end date, so the Members table shows each column.
+ const LANGS=(process.env.LANGS??"en,zh-TW").split(","),THEMES=(process.env.THEMES??"light,dark").split(",");
+ const CUSTOM:any={en:{name:"Support leads",description:"Help a team with its agents"},"zh-TW":{name:"支援組長",description:"協助團隊使用 Agent"}};
+ const seedCtx=await browser.newContext({ignoreHTTPSErrors:true});const seed=await seedCtx.newPage();await seed.addInitScript("window.__name=fn=>fn;");
+ await seed.goto(origin+"/ui/hub/admin?view=roles");await seed.locator("#hubLogin").fill(ADMIN.login);await seed.locator("#hubPassword").fill("Synthetic-browser-only");await seed.locator("#hubPassword").press("Enter");await seed.locator(".hub-roles .hub-rm-table").first().waitFor();
+ // The leader (R2 captures): a member's name comes from the Hub's people table, written at sign-in (sessions.ts). Alex signs in
+ // once, as a real member would have; someone assigned before their first sign-in shows "Unknown person" (rolePersonLabel).
+ {const ac=await browser.newContext({ignoreHTTPSErrors:true});const ap=await ac.newPage();await ap.addInitScript("window.__name=fn=>fn;");await ap.goto(origin+"/ui/hub/admin?view=roles");
+  await ap.locator("#hubLogin").fill(alex.login);await ap.locator("#hubPassword").fill("Synthetic-browser-only");await ap.locator("#hubPassword").press("Enter");
+  await ap.waitForFunction(()=>!document.querySelector("#hubLogin"),null,{timeout:15000});await ap.waitForTimeout(800);await ac.close();}
+ const write=(lang:string)=>seed.evaluate(async({alexKey,groups,custom}:any)=>{
+  const s=await(await fetch("/hub/v1/session")).json(),h={"Content-Type":"application/json","X-AgEnD-Hub-CSRF":s.csrf};
+  const v=(await(await fetch("/hub/v1/roles")).json()).view,policy=structuredClone(v.policy),had=policy.roles.find((r:any)=>r.id==="custom:support-leads");
+  if(had){had.name=custom.name;had.description=custom.description;}else{
+   policy.roles.push({id:"custom:support-leads",name:custom.name,kind:"custom",description:custom.description,permissions:["ask_agents","publish_agents","team.view","team.usage"],defaultMaxFleets:2});
+   const mgr=policy.roles.find((r:any)=>r.kind==="manager").id,admin=policy.roles.find((r:any)=>r.kind==="admin").id,base={maxFleets:null,startsAt:0,assignedBy:v.actor,assignedAt:0};
+   policy.assignments.push({...base,id:"seed-a",roleId:mgr,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},{...base,id:"seed-b",roleId:"custom:support-leads",subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+    {...base,id:"seed-c",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:Date.UTC(2027,2,31,10,0)},
+    {...base,id:"seed-d",roleId:admin,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null});}
+  const pre=await(await fetch("/hub/v1/roles/preview",{method:"POST",headers:h,body:JSON.stringify({policy})})).json();
+  const app=await(await fetch("/hub/v1/roles/apply",{method:"POST",headers:h,body:JSON.stringify({policy,previewDigest:pre.previewDigest})})).json();
+  const after=(await(await fetch("/hub/v1/roles")).json()).view.policy;const labels=(await(await fetch("/hub/v1/roles")).json()).view.personLabels;return {preview:pre.ok??pre,apply:app.ok??app,roles:after.roles.map((r:any)=>r.name),assignments:after.assignments.length,labels};
+ },{alexKey:alex.key,groups:GROUPS,custom:CUSTOM[lang]});
+ const cases:[string,{width:number,height:number},boolean][]= [["desk",{width:1440,height:1000},false],["phone",{width:390,height:844},true],["tablet-touch",{width:1024,height:768},true]];
+ receipt.seed={};
+ for(const lang of LANGS){
+  receipt.seed[lang]=await write(lang);check(`seeded (${lang})`,receipt.seed[lang].apply===true&&receipt.seed[lang].assignments>=4&&receipt.seed[lang].roles.includes(CUSTOM[lang].name));check(`every assigned person has a name (${lang})`,receipt.seed[lang].labels.every((l:any)=>l.name));
+  for(const [device,viewport,touch] of cases)for(const theme of THEMES){
+   if(device==="tablet-touch"&&theme!=="light")continue;
+   if(process.env.ONLY&&!process.env.ONLY.split(",").includes(device))continue;
+   const tag=`r2-${device}-${theme}-${lang}`,ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport,isMobile:device==="phone",hasTouch:touch,locale:lang});
+   try{
+    await ctx.addInitScript("window.__name=fn=>fn;");await ctx.addInitScript(({theme,lang}:any)=>{localStorage.setItem("agend_theme",theme);localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{theme,lang});
+    const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
+    await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");
+    await page.locator(".hub-roles .hub-rm").waitFor();await page.waitForTimeout(800);await page.evaluate(()=>document.fonts.ready);
+    const c:any=(receipt.cases??={})[tag]={};
+    const shot=async(name:string,full=true)=>{const file=`${tag}${name}.png`;await page.screenshot({path:join(out,file),fullPage:full});receipt.screens.push({tag:tag+name,file,sha256:hash(readFileSync(join(out,file)))});};
+    // The Hub panel scrolls inside the page: grow the viewport to the element's bottom (the panel's scroll included), then back.
+    const grow=async(sel:string)=>{const need=await page.evaluate((sel:string)=>{const el=document.querySelector(sel)!;let sp:any=el.parentElement;while(sp&&!(sp.scrollHeight>sp.clientHeight+1&&/(auto|scroll)/.test(getComputedStyle(sp).overflowY)))sp=sp.parentElement;
+      return Math.ceil(el.getBoundingClientRect().bottom+(sp?sp.scrollTop:scrollY)+32);},sel);await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,need)});await page.waitForTimeout(400);};
+    const reset=async()=>{await page.setViewportSize(viewport);await page.waitForTimeout(400);};
+    const press=async(loc:any)=>{if(touch){await loc.scrollIntoViewIfNeeded();await page.waitForTimeout(250);await loc.tap();}else await loc.click();await page.waitForTimeout(700);};
+    // Every visible text node on the role page: rendered lines ≤ words (no word broken mid-word); CJK may wrap anywhere.
+    const broken=()=>page.evaluate(()=>{const out:string[]=[];for(const el of document.querySelectorAll(".hub-roles :is(.hub-role-detail,.hub-rm-table) *")){
+      for(const n of [...el.childNodes].filter((x:any)=>x.nodeType===3&&x.textContent.trim())){const r=document.createRange();r.selectNodeContents(n);const rects=[...r.getClientRects()].filter(q=>q.width>0);if(!rects.length)continue;const tops=new Set(rects.map(q=>Math.round(q.top)));
+       const words=n.textContent!.trim().split(/\s+/).length;if(!/[㐀-鿿]/.test(n.textContent!)&&tops.size>words)out.push(n.textContent!.trim());}}return out;});
+    const small=()=>page.evaluate(()=>{const vis=(el:any)=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0;};return [...document.querySelectorAll(".hub-roles :is(button,a,summary,input)")].filter(vis).map((b:any)=>({t:(b.textContent||b.getAttribute("aria-label")||"").trim().slice(0,30),h:Math.round(b.getBoundingClientRect().height)})).filter((b:any)=>b.h<44);});
+    const overflow=()=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+    // The bottom of whatever sticky/fixed bar covers the top of the viewport (0 when none).
+    const headerBottom=()=>page.evaluate(()=>{let best=0;for(const x of [20,innerWidth/2,innerWidth-20]){let el:any=document.elementFromPoint(x,2);while(el&&el!==document.body){const p=getComputedStyle(el).position;if(p==="sticky"||p==="fixed"){best=Math.max(best,Math.round(el.getBoundingClientRect().bottom));break;}el=el.parentElement;}}return best;});
+    // Phone: the role list says the Fleet limit by its one name.
+    if(device==="phone"){
+     // The leader saw the zh intro sliced at the top. Measure it where the R1/R2 rig stopped (the card scrolled to the top),
+     // then take the frame with the page's own top (its intro) just below any sticky bar.
+     await page.locator(".hub-rm").evaluate((el:any)=>el.scrollIntoView({block:"start"}));await page.waitForTimeout(300);
+     c.listAtCard=await page.evaluate(()=>{const l=document.querySelector(".hub-roles .hub-page-lead")!.getBoundingClientRect(),k=document.querySelector(".hub-rm")!.getBoundingClientRect();return {leadTop:Math.round(l.top),leadBottom:Math.round(l.bottom),cardTop:Math.round(k.top)};});c.listAtCard.header=await headerBottom();
+     const hb=await headerBottom();await page.locator(".hub-roles").evaluate((el:any,hb:number)=>{el.style.scrollMarginTop=(hb+8)+"px";el.scrollIntoView({block:"start"});el.style.scrollMarginTop="";},hb);await page.waitForTimeout(300);
+     c.listFrame=await page.evaluate(()=>{const l=document.querySelector(".hub-roles .hub-page-lead")!.getBoundingClientRect();return {leadTop:Math.round(l.top)};});c.listFrame.header=await headerBottom();
+     check(tag+" the list frame's intro sits below any sticky bar",c.listFrame.leadTop>=c.listFrame.header);c.list=await page.evaluate(()=>[...document.querySelectorAll(".hub-rm-narrow > li")].map((li:any)=>li.textContent.replace(/\s+/g," ").trim()));
+     check(tag+" phone list names the Default Fleet limit",c.list.every((s:string)=>s.includes(lang==="en"?"Default Fleet limit":"預設 Fleet 台數上限")));if(theme==="light")await shot("-list",false);}
+    else{c.tagLines=await page.evaluate(()=>[...document.querySelectorAll(".hub-rm-table tbody th .tag")].map((t:any)=>{const r=document.createRange();r.selectNodeContents(t);return new Set([...r.getClientRects()].map(q=>Math.round(q.top))).size;}));
+     c.nameTops=await page.evaluate(()=>[...new Set([...document.querySelectorAll(".hub-rm-table thead .hub-rm-name")].map((n:any)=>Math.round(n.getBoundingClientRect().top)))]);check(tag+" role names level across the heads",c.nameTops.length===1);c.tableScroll=await page.evaluate(()=>{const w=document.querySelector(".hub-rm-wide")!;return w.scrollWidth-w.clientWidth;});check(tag+" four roles fit without sideways scroll",c.tableScroll<=1);c.tableBroken=await broken();check(tag+" no word broken mid-word in the table",c.tableBroken.length===0);}
+    if(device==="tablet-touch"){c.tagFit=await page.evaluate(()=>{const t=document.querySelector(".hub-rm-table tbody th .tag") as any,th=t.parentElement,k=t.cloneNode(true);k.style.whiteSpace="nowrap";k.style.position="absolute";k.style.visibility="hidden";document.body.appendChild(k);const natural=k.getBoundingClientRect().width;k.remove();
+      return {natural:Math.round(natural),th:Math.round(th.getBoundingClientRect().width),roleCols:[...document.querySelectorAll(".hub-rm-table thead th:not(.hub-rm-corner)")].map((x:any)=>Math.round(x.getBoundingClientRect().width)),table:Math.round(document.querySelector(".hub-rm-wide")!.getBoundingClientRect().width),fs:getComputedStyle(t).fontSize};});
+     check(tag+" team tag on one line on the touch tablet",c.tagLines.every((n:number)=>n===1));await grow(".hub-rm");await page.locator(".hub-rm").screenshot({path:join(out,tag+"-table.png")});receipt.screens.push({tag:tag+"-table",file:tag+"-table.png",sha256:hash(readFileSync(join(out,tag+"-table.png")))});await reset();}
+    // 1. Open Manager from the page: it opens at the top, one tab row, back link and title in view.
+    await press(page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role").nth(0));await page.locator(".hub-role-detail").waitFor();await page.waitForTimeout(400);
+    c.open=await page.evaluate(()=>{const h=document.querySelector(".hub-role-detail h2")!.getBoundingClientRect(),b=document.querySelector(".hub-role-back")!.getBoundingClientRect();
+     return {backTop:Math.round(b.top),h2Top:Math.round(h.top),h2Bottom:Math.round(h.bottom),vh:innerHeight,tablists:document.querySelectorAll(".hub-roles [role=tablist]").length,tabs:[...document.querySelectorAll(".hub-roles [role=tab]")].map((t:any)=>t.textContent),
+      facts:document.querySelector(".hub-role-facts")?.textContent,summary:[...document.querySelectorAll(".hub-perm-top")].some((el:any)=>el.getBoundingClientRect().height>0),h3:document.querySelectorAll(".hub-role-detail > h3, .hub-role-members h3").length};});
+    c.open.header=await headerBottom();check(tag+" the role opens at the top (back link and title in view, below any sticky bar)",c.open.backTop>=c.open.header&&c.open.h2Bottom<=Math.min(320,c.open.vh*0.45));
+    check(tag+" one tab row under the role; the summary steps aside",c.open.tablists===1&&c.open.tabs.length===2&&!c.open.summary);
+    check(tag+" facts line with the one limit name, no colon",/^(Built-in · Default Fleet limit 2|內建 · 預設 Fleet 台數上限 2)$/.test(c.open.facts));
+    if(theme==="light"&&device!=="desk")await shot("-open",false);   // desk: the members frame below is the same view
+    c.members=await page.evaluate(()=>({head:[...document.querySelectorAll(".hub-mb-table thead th")].map((t:any)=>t.textContent),rows:[...document.querySelectorAll(".hub-mb-table tbody tr")].map((tr:any)=>[...tr.children].map((x:any)=>x.textContent.replace(/\s+/g," ").trim()))}));
+    c.typeX=await page.evaluate(()=>Math.round(document.querySelector(".hub-mb-table tbody tr td")!.getBoundingClientRect().left));check(tag+" Members: Name, Type, Applies to, Ends",c.members.head.length===4&&c.members.rows.length===2);
+    check(tag+" an AD group by its name, never its path",JSON.stringify(c.members.rows).includes("Support Team")&&JSON.stringify(c.members.rows).includes("Sales North")&&!JSON.stringify(c.members.rows).includes("OU="));
+    c.overflow=await overflow();check(tag+" no page overflow",c.overflow<=1);
+    if(touch){c.small=await small();check(tag+" touch targets 44px tall",c.small.length===0);}
+    c.broken=await broken();check(tag+" no word broken mid-word on the role page",c.broken.length===0);
+    if(lang==="zh-TW"){c.cjkTitle=await page.evaluate(()=>{const h=document.querySelector(".hub-role-detail h2") as any,cs=getComputedStyle(h);
+      const ink=(w:string)=>{const k=document.createElement("canvas");k.width=400;k.height=60;const x=k.getContext("2d")!;x.fillStyle="#fff";x.fillRect(0,0,400,60);x.fillStyle="#000";x.font=`${w} 32px ${cs.fontFamily}`;x.fillText("支援組長主管",4,44);const d=x.getImageData(0,0,400,60).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]<128)n++;return n;};
+      return {weight:cs.fontWeight,ratio:+(ink(cs.fontWeight)/ink("400")).toFixed(2)};});check(tag+" CJK role title renders heavier than regular",c.cjkTitle.ratio>=1.15);}
+    await grow(".hub-role-detail");await shot("-members");await reset();
+    // 2. Permissions: three groups open, a fixed-width mark, labels at one x.
+    await press(page.locator('.hub-role-detail [role="tab"]').nth(1));await page.locator(".hub-role-permission-mark").first().waitFor({state:"attached",timeout:8000});
+    c.perm=await page.evaluate(()=>{const marks=[...document.querySelectorAll(".hub-role-permission-mark")] as any[];const labels=marks.map(m=>m.nextElementSibling.getBoundingClientRect().left);
+     return {marks:marks.map(m=>m.textContent),widths:[...new Set(marks.map(m=>Math.round(m.getBoundingClientRect().width*10)/10))],labelX:[...new Set(labels.map(x=>Math.round(x*10)/10))],heads:document.querySelectorAll(".hub-role-permission-head").length,
+      hidden:[...document.querySelectorAll(".hub-role-permission")].filter((l:any)=>l.getBoundingClientRect().height===0).length,tab:document.querySelector('.hub-role-detail [role="tab"][aria-selected="true"]')?.textContent};});
+    check(tag+" Manager: 11 marks, 5 ✓",c.perm.marks.length===11&&c.perm.marks.filter((m:string)=>m==="✓").length===5);
+    check(tag+" every mark one width; every label at one x",c.perm.widths.length===1&&Math.max(...c.perm.labelX)-Math.min(...c.perm.labelX)<=0.5);
+    check(tag+" three groups, all open",c.perm.heads===3&&c.perm.hidden===0);
+    c.permBroken=await broken();check(tag+" no word broken mid-word on Permissions",c.permBroken.length===0);
+    if(touch){c.permSmall=await small();check(tag+" touch targets 44px tall (Permissions)",c.permSmall.length===0);}
+    await grow(".hub-role-detail");await shot("-permissions");await reset();
+    // 3. Administrator: the first administrator's fixed row first (light only).
+    if(theme==="light"&&device!=="tablet-touch"){await press(page.locator(".hub-role-back"));await page.locator(".hub-rm").waitFor();
+     await press(page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role").last());await page.locator(".hub-mb-table").waitFor();
+     c.admin=await page.evaluate(()=>[...document.querySelectorAll(".hub-mb-table tbody tr")].map((tr:any)=>({fixed:tr.classList.contains("is-fixed"),link:!!tr.querySelector("button"),text:tr.textContent.replace(/\s+/g," ").trim().slice(0,80)})));
+     c.adminTypeX=await page.evaluate(()=>Math.round(document.querySelector(".hub-mb-table tbody tr td")!.getBoundingClientRect().left));check(tag+" Type at the same x on every role page",c.adminTypeX===c.typeX);
+     c.fixedH=await page.evaluate(()=>Math.round(document.querySelector(".hub-mb-table tbody tr.is-fixed th")!.getBoundingClientRect().height));if(device==="phone")check(tag+" the fixed row's name block is as tall as a linked one",c.fixedH>=44);
+     check(tag+" Administrator: fixed first-administrator row first, not a link",c.admin[0]?.fixed&&!c.admin[0].link&&c.admin.length===2&&c.admin[1].link);
+     await grow(".hub-role-detail");await shot("-admin");await reset();}
+    // 4. A member's name opens that assignment (desk, light): the panel says the limit with the language's colon.
+    if(theme==="light"&&device==="desk"){await press(page.locator(".hub-role-back"));await press(page.locator(".hub-rm-table .hub-rm-role").nth(0));
+     await press(page.locator(".hub-mb-table button.hub-mb-name").filter({hasText:"Support Team"}));await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(500);
+     c.panel=await page.locator(".hub-role-panel").textContent();check(tag+" the name opens its assignment; limit with the language's colon",c.panel.includes(lang==="en"?"Default Fleet limit: 2":"預設 Fleet 台數上限：2"));
+     await shot("-edit",false);}
+   }finally{await ctx.close();}
+  }
+ }
+ check("no browser errors",receipt.errors.length===0);receipt.status="PASS";
+}catch(error:any){receipt.status="FAIL";receipt.error=error.stack;throw error;}
+finally{await browser?.close();await runtime?.close();rmSync(home,{recursive:true,force:true});if(certs)rmSync(certs.dir,{recursive:true,force:true});receipt.cleaned=true;writeFileSync(join(out,"receipt.json"),JSON.stringify({...receipt,runtimeLog:undefined},null,2));}
+console.log(JSON.stringify({status:receipt.status,checks:receipt.checks.length,screens:receipt.screens.length,out}));
+process.exit(0);
