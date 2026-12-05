@@ -279,7 +279,7 @@ function HubExposures({ client, pairing }) {
   const lastSharedKey = useRef(null);
   useEffect(() => {
     const before = lastSharedKey.current; lastSharedKey.current = sharedKey;
-    if (before === null || sharedKey === before || pairing?.link === "offline") return;
+    if (before === null || pairing?.link === "offline") return;   // the effect runs only when the key changed
     if (ownerView && ownerView.state === "absent") return;
     loadOwner();
   }, [sharedKey]);

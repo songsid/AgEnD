@@ -232,6 +232,15 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     expect((lines[0] as any).closest(".shared-agent-section").classList.contains("shared-agent-grants")).toBe(true);
   });
 
+  it("a Rooms Show more the Hub didn't answer says so in Rooms", async () => {
+    const owner = reads({ ownerRooms: vi.fn(async (_id: string, cursor?: string) => cursor ? { ok: false, error: "unavailable" } : { ok: true, value: { rooms: [{ id: R1, name: "Release room", people: 5 }], cursor: "r2" } }) });
+    const { rowEl, toggle } = await rig(owner);
+    await toggle("atlas");
+    fire(rowEl("atlas").querySelector(".shared-agent-rooms .shared-agent-more"), "click"); await settle(30);
+    const lines = [...rowEl("atlas").querySelectorAll(".shared-agent-unreachable")];
+    expect(lines.map((x: any) => x.closest(".shared-agent-section").classList.contains("shared-agent-rooms"))).toEqual([true]);
+  });
+
   it("a view with pages left: a shared row it doesn't list still has Details and opens its own detail", async () => {
     const view = vi.fn(async () => ({ ok: true, state: "ready", value: { exposures: [summary(E1, { grantCount: 2 })], canGrantGroups: false, ownerName: "Grace", cursor: "next" } }));
     const owner = reads({ ownerView: view });
