@@ -213,7 +213,9 @@ export function HubPanel({ route }) {
     return onLang(sync);
   }, [s?.csrf, emailOffered(s)]);
   // The owner stylesheet holds the page column (.hub-owner, 860 px) every page with a column uses — Notices too (Argon #12).
-  useEffect(() => { linkHubCss(); linkHubOwnerCss(); if (tab === "ask") linkHubChatCss(); }, [tab]);
+  // M-4169: the pages' stylesheets from the first page on, so another page is drawn styled in its first frame — a sheet a
+  // page links itself arrives after that frame (My agents drew its Refresh row on the left, then moved it right).
+  useEffect(() => { linkHubCss(); linkHubOwnerCss(); linkHubChatCss(); linkHubSharingCss(); linkSheet("hub-my-agents.css", "data-hub-my-agents-css"); }, []);
   // Rooms desktop notifications (§12): one page-level watcher over every room this person may see. Member ids
   // are per room, so the id is kept per room: from a room detail once read, or lazily by reading that room
   // itself on its first live event while opted in.
@@ -795,7 +797,7 @@ function HubChats() {
   const listed = id ? rs.rooms.find((r) => r.id === id) : null;
   const room = id ? (listed ? listed.legacy || listed : rs.loaded ? { id, exposureName: "", ownerName: "", features: [] } : null) : null;
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
-  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${id} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()}
+  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${id} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""}
     rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
@@ -1290,6 +1292,13 @@ function readActivity(exposureId) {
     .then(async (r) => { let j = null; try { j = await r.json(); } catch { /* not JSON */ } return r.ok && j ? { ok: true, ...j } : { ok: false, status: r.status, code: (j && j.code) || "failed" }; },
       () => ({ ok: false, code: "unreachable" }));
 }
+/** A page's stylesheet, once per document, under the mark its own module checks (hub-my-agents.js: data-hub-my-agents-css). */
+function linkSheet(file, mark) {
+  if (typeof document === "undefined" || !document.head || document.querySelector(`link[${mark}]`)) return;
+  const link = document.createElement("link"); link.rel = "stylesheet"; link.href = assetUrl(`/assets/${file}`);
+  link.setAttribute(mark, "1"); document.head.appendChild(link);
+}
+const linkHubSharingCss = () => linkSheet("hub-sharing.css", "data-hub-sharing-css");
 function HubMine() {
   const introSession=useSession();
   useStore(navStore);                                 // ?agent= changes without a new route
@@ -1299,11 +1308,7 @@ function HubMine() {
   const [allowTarget, setAllowTarget] = useState(null);
   const modernSharing = session?.features?.includes("agent-sharing-v1") && hubClient()?.agentSharingV1 === true;
   useEffect(() => {
-    linkHubChatCss(); linkHubOwnerCss();
-    if (!document.querySelector('link[data-hub-sharing-css="1"]')) {
-      const link = document.createElement("link"); link.rel = "stylesheet"; link.href = assetUrl("/assets/hub-sharing.css");
-      link.setAttribute("data-hub-sharing-css", "1"); document.head.appendChild(link);
-    }
+    linkHubChatCss(); linkHubOwnerCss(); linkHubSharingCss();
   }, []);
   const act = async (fn, after = reload, refused = (r) => setMsg(errText(r))) => {
     setMsg(null);
