@@ -5370,6 +5370,23 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .s-hub-connection .field-row > .btn-primary { width: 100%; }
   .s-hub-connection .hub-fp .btn { white-space: normal; }
 }
+/* M-4183 S-323: the owner's view of a shared agent (summary line, one open row's sections). Fleet-only: not in hub.css. */
+.shared-agent-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
+.shared-agent-summary { color: var(--text-2); overflow-wrap: anywhere; }
+.shared-agent-detail { display: grid; gap: var(--s-3); margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--border); min-width: 0; }
+.shared-agent-section { display: grid; gap: var(--s-1); min-width: 0; }
+.shared-agent-section > h5 { margin: 0; font-size: var(--fs-sm); }
+.shared-agent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-1); }
+.shared-agent-list > li { display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
+.shared-agent-list > li.is-expired .shared-agent-name { color: var(--text-2); }
+.shared-agent-kind { display: inline-flex; align-self: center; color: var(--text-2); }
+.shared-agent-name { overflow-wrap: anywhere; min-width: 0; }
+.shared-agent-when, .shared-agent-stage { color: var(--text-2); }
+.shared-agent-intro-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shared-agent-more { justify-self: start; }
+@media (max-width: 899px), (pointer: coarse) {
+  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more) { min-height: var(--tap); }
+}
 
 /* Agent page: the menu of Settings and of an agent's Details & settings page (both are `.p-settings` with a `.s-nav`):
    what is a menu and what is content has to read at a glance. These five rules change the shared Settings page too. */

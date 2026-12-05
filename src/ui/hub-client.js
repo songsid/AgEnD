@@ -764,6 +764,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     return r.ok && r.body && Array.isArray(r.body.exposures) ? r.body.exposures : r.status === 404 ? null : [];
   };
   const fail = (r) => ({ ok: false, error: r.status === 404 ? "unavailable" : (r.body && typeof r.body.error === "string" ? r.body.error : "unsaved") });
+  const owner = async (path) => {
+    try {
+      const r = await confirm.api(path);
+      if (r.ok && r.body && r.body.ok === true) return r.body;
+      // 404: this host has no owner routes, or no member is composed (the route's own `unavailable` 404).
+      return { ok: false, error: r.status === 404 ? "absent" : r.body && typeof r.body.error === "string" ? r.body.error : "unavailable" };
+    } catch { return { ok: false, error: "unavailable" }; }
+  };
   // Pairing (S3c PR B): GET the projection; connect / confirm / disconnect go through the Settings confirmation (a 202:
   // "sent for confirmation", followed in the background; the poll shows the result); cancel at once.
   const pairingNow = async () => {
@@ -844,6 +852,15 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       return r.ok && r.body && typeof r.body === "object" ? { ok: true, ...r.body } : { ok: false, status: r.status };
     },
     async exposures() { const rows = await listed(); return rows || []; },
+    // M-4183 S-323: the owner's reads over owner-manage-v1 (the slice-2 routes, local admin only). Each answer is the
+    // route's own: { ok: true, value } (the list adds `state`), or { ok: false, error } with the Hub's or the route's code;
+    // a host without the routes (404) is "absent" and the page keeps today's section.
+    ownerManageV1: true,
+    ownerView(cursor) { return owner(`/api/hub/member/agents${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
+    ownerDetail(exposureId) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}`); },
+    ownerGrants(exposureId, cursor) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/grants${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
+    ownerActivity(exposureId) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/activity`); },
+    ownerRooms(exposureId, cursor) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/rooms${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
     async acknowledgeSharingPolicyNotice() {
       const r = await confirm.api("/api/hub/member/sharing-policy-notice", { method: "POST", body: "{}" });
       return r.ok && r.body?.ok === true;

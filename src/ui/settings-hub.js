@@ -24,6 +24,8 @@ import { hpf, pairingCodeState, pairingFailure } from "./hub-pairing-form-string
 import { HubPageSharingSettings } from "./settings-hub-page-sharing.js";
 import { HubUpdateConsent } from "./settings-hub-updates.js";
 import { timeText } from "/assets/clock-text.js";
+import { HubOwnerDetail, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
+import { ow } from "./settings-hub-owner-strings.js";
 
 register("hubSharingFleet", {
   en: { hint: "To pause and resume without clearing the allow list, open this agent under My agents on the Hub. Turning Share off stops sharing." },
@@ -245,6 +247,18 @@ function HubExposures({ client, pairing }) {
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
   const live = useRef(true), seq = useRef(0), polling = useRef(false), busyRef = useRef(null);
+  // M-4183 S-323: the owner's view over owner-manage-v1 (heading line, each shared row's summary), read on mount and when
+  // the link comes back online, never on every pairing tick (each read is a Hub round trip). One row open at a time.
+  const [ownerView, setOwnerView] = useState(null);
+  const [open, setOpen] = useState(null);
+  const ownerSeq = useRef(0);
+  const loadOwner = () => {
+    const n = ++ownerSeq.current;
+    return readOwnerView(client).then(v => { if (live.current && n === ownerSeq.current) setOwnerView(v); },
+      () => { if (live.current && n === ownerSeq.current) setOwnerView({ state: "error", error: "unavailable" }); });
+  };
+  useEffect(() => { if (pairing?.link !== "offline") loadOwner(); else setOwnerView(v => v && v.state !== "absent" ? { state: "error", error: "unavailable" } : v); }, [pairing?.link]);
+  const owned = ownerView && ownerView.state !== "absent";
   // Only the newest read lands (a slower older answer never overwrites a newer one). A background read (below) keeps the
   // rows it has on a failure instead of turning the list into an error.
   const load = (background = false) => {
@@ -295,6 +309,7 @@ function HubExposures({ client, pairing }) {
     <p class="note">${hw("agentLead")}</p>
     <p class="note">${hw("classicRoomLead")}</p>
     <p class="note hub-sharing-hint">${t("hubSharingFleet.hint")}</p>
+    ${owned && ownerHeadingLine(ownerView) ? html`<p class=${`note shared-agent-heading${ownerView.state === "error" ? " shared-agent-unreachable" : ""}`} role=${ownerView.state === "error" ? "status" : null}>${ownerHeadingLine(ownerView)}</p>` : null}
     ${readError ? html`<${ErrorState} message=${hw("errFailed")} onRetry=${load} />` : !rows ? html`<${Skeleton} variant="rows" lines=${3} />` : null}
     ${["contactLimitNotice", "sharingPolicyNotice"].map(notice => rows?.some(row => row[notice]) ? html`<div key=${notice} class="note hub-contact-notice" role="status">
       <p>${hw(notice)}</p>
@@ -335,6 +350,12 @@ function HubExposures({ client, pairing }) {
         : row.policy ? html`<small class="hub-exposure-why">${hw("policy", row.policy.dataView, row.policy.tools.join(", ") || "—")}</small>` : null}
       ${!row.enforceable && row.state !== "frozen" && guidanceFor(row.reason)
         ? html`<small class="hub-exposure-why hub-provider-guidance">${hw(guidanceFor(row.reason))}</small>` : null}
+      ${ownerView?.state === "ready" && row.state === "published" && !row.pending && ownerView.summaries.has(row.exposureId) ? html`<div class="shared-agent-row">
+        <small class="shared-agent-summary">${ownerRowLine(ownerView.summaries.get(row.exposureId))}</small>
+        <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
+          onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button>
+      </div>
+      ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${row.exposureId} client=${client} exposureId=${row.exposureId} /></div>` : null}` : null}
       ${row.state === "published" && row.reason !== "hub_refused" && !row.pending && /^[a-f0-9-]{36}$/.test(row.exposureId || "") && safeWebOrigin(pairing)
         ? html`<div class="field-row"><a class="btn btn-sm" href=${`${safeWebOrigin(pairing)}/ui/hub/exposures?agent=${encodeURIComponent(row.exposureId)}&grant=1`} target="_blank" rel="noopener noreferrer">${allowOnHubLabel()}</a></div>` : null}
     </li>`)}</ul>` : null}

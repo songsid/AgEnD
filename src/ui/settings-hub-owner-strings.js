@@ -1,0 +1,45 @@
+// M-4183 S-323 (design docs/design/hub-owner-management-in-fleet.md §6 "Strings"): the Fleet's own words for managing its
+// shared agents in Settings → Hub. A Fleet-only register (`sharedAgents`; the Hub shell already owns `hubOwner`), so the Hub shell's `hub.*` strings and their slice-4
+// removal never overlap it. Copy follows rule 7093bf80 and the Hub terms: 房間, 分享, 聊天, 提問.
+import { register, t } from "/assets/app-i18n.js";
+
+register("sharedAgents", {
+  en: {
+    madeAs: "Changes here are made as {0}, this Fleet's Hub owner.",
+    hubTooOld: "Ask your Hub administrator to update the Hub to manage who may ask here.",
+    unreachable: "Can't reach the Hub right now. Sharing stays as it was; changes are available when the Hub is back.",
+    ownerIneligible: "The Hub no longer lets this Fleet's Hub owner manage sharing. Ask your Hub administrator.",
+    loading: "Loading from the Hub…",
+    details: "Details", hideDetails: "Hide details",
+    summary: "Shared · {0} may ask",
+    nobodyYet: "Shared · nobody may ask yet", paused: "Paused", stoppedOnHub: "Stopped on the Hub",
+    whoMayAsk: "Who may ask", nobodyList: "Nobody may ask yet.",
+    kindPerson: "Person", kindTeam: "Team", kindGroup: "AD group",
+    until: "Valid until {0}", expired: "Expired",
+    recent: "Recent questions", recentNone: "No questions yet.",
+    stageAnswered: "Answered", stageWaiting: "Waiting", stageNot: "Not answered",
+    intro: "Intro", introDefault: "The default intro is shown.",
+    rooms: "Rooms", roomsNone: "Not in any room.",
+    more: "Show more",
+  },
+  "zh-TW": {
+    madeAs: "在這裡所做的變更，都會以這台 Fleet 的 Hub 擁有者 {0} 的名義進行。",
+    hubTooOld: "請 Hub 管理員更新 Hub，才能在這裡管理誰可以提問。",
+    unreachable: "目前無法連線到 Hub。分享狀態維持不變，Hub 恢復後即可變更。",
+    ownerIneligible: "Hub 已不再允許這台 Fleet 的 Hub 擁有者管理分享，請洽 Hub 管理員。",
+    loading: "正在從 Hub 載入…",
+    details: "詳細資料", hideDetails: "隱藏詳細資料",
+    summary: "已分享 · {0} 個對象可以提問",
+    nobodyYet: "已分享 · 還沒有人可以提問", paused: "已暫停", stoppedOnHub: "已在 Hub 上停止",
+    whoMayAsk: "誰可以提問", nobodyList: "還沒有人可以提問。",
+    kindPerson: "人員", kindTeam: "團隊", kindGroup: "AD 群組",
+    until: "有效到 {0}", expired: "已過期",
+    recent: "最近的提問", recentNone: "還沒有人提問。",
+    stageAnswered: "已回答", stageWaiting: "等待中", stageNot: "未回答",
+    intro: "簡介", introDefault: "目前顯示預設簡介。",
+    rooms: "房間", roomsNone: "目前不在任何房間。",
+    more: "顯示更多",
+  },
+});
+
+export const ow = (key, ...values) => t(`sharedAgents.${key}`, ...values);
