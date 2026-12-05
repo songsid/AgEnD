@@ -30,6 +30,7 @@ import { startedByServiceManager, systemdServiceOf } from "./service-owner.js";
 import { checkQuiet, checkSharing, checkSpace, procUidBy, type HostDeps } from "./update-readiness-host.js";
 import { lockHolderAt } from "./home-update-lock.js";
 import { isUpdateInProgress, readUpdateProgress } from "./update-marker.js";
+import { launchMarkerOf } from "./update-selection-preflight.js";
 import { readCurrent } from "./update-journal.js";
 import { launchdSessionType } from "./launchd-service-domain.js";
 import { createRequire } from "node:module";
@@ -189,7 +190,7 @@ export const defaultReadinessDeps = (): ReadinessDeps => ({
   freeBytes: async path => { try { const s = await statfs(path); return Number(s.bavail) * Number(s.bsize); } catch { return null; } },
   lockHolder: path => lockHolderAt(path, admission()),
   updateInProgress: home => { try { return isUpdateInProgress(home); } catch { return false; } },
-  updateMarkerStartedAt: home => { try { return readUpdateProgress(home)?.startedAt ?? null; } catch { return null; } },
+  updateMarker: home => { try { return launchMarkerOf(readUpdateProgress(home)); } catch { return null; } },
   journalState: home => readCurrent(home).state,
 });
 

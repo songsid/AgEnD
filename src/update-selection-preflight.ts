@@ -12,6 +12,7 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import type { UpdatePreflight } from "./update-readiness.js";
+import { isWebUpdateTarget } from "./web-update.js";
 
 /** An exact version (never a dist-tag): what the route accepts and what `agend update` asks for. */
 export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -79,35 +80,59 @@ export function updatePreflightRequest(via: "session" | "header-token" | null, t
 /** The fleet's record of the updater it launched last (S-252, Prism #4854). */
 export interface OwnLaunch { key: string; claim: object; markerStartedAt: number }
 
-/** A claim and the progress marker on disk, read at one moment (the marker's `startedAt`, if any). */
-export interface LaunchSnapshot { claim: { startedAt: number } | null; marker: number | undefined }
+/**
+ * Which launch a progress marker is (S-252): its `startedAt`, the process that last wrote it, its stage, and whether it
+ * targets the web surface (a web press's or a claimed idle/Hub launch's — never a chat message's).
+ */
+export interface LaunchMarker { startedAt: number; pid: number; stage: string | undefined; web: boolean }
+
+/** The identity of a marker read from disk (update-marker.ts readUpdateProgress), or null. */
+export function launchMarkerOf(m: { startedAt: number; pid?: number; progress?: { stage?: string; target?: import("./update-marker.js").UpdateProgressTarget } } | null | undefined): LaunchMarker | null {
+  return m && typeof m.pid === "number" ? { startedAt: m.startedAt, pid: m.pid, stage: m.progress?.stage, web: isWebUpdateTarget(m.progress?.target) } : null;
+}
+
+/**
+ * The fleet's own launch's marker, still in the fleet's hands (Prism and Fable #4854 r3): the claim's `startedAt`, last
+ * written by the fleet itself (`self`), still "preparing", on the web surface its claimed launches write. An updater
+ * that took it over (markUpdateInProgress keeps `startedAt` but writes its own pid) or moved it on is another update.
+ */
+export function isOwnLaunchMarker(m: LaunchMarker | null, startedAt: number, self: number): boolean {
+  return !!m && m.startedAt === startedAt && m.pid === self && m.stage === "preparing" && m.web;
+}
+
+/** A claim and the progress marker on disk, read at one moment. */
+export interface LaunchSnapshot { claim: { startedAt: number } | null; marker: LaunchMarker | null }
 
 /**
  * The launch record a claimed launch's updater gets a key for, or null (no key: the updater's own marker is then
- * another update to the readiness check, and selection keeps today's updater). Prism #4854 r2: the claim and its own
- * marker (the one written with the claim's `startedAt`) are captured when the launch begins, and both are proved
- * unchanged again just before the key is issued: a marker another update wrote meanwhile is never exempted.
+ * another update to the readiness check, and selection keeps today's updater). Prism #4854 r2/r3: `claim` is the one the
+ * calling launch made (passed in, never inferred); it and its own marker (the claim's `startedAt`, the fleet's pid,
+ * "preparing") are proved when the launch begins and again just before the key is issued.
  * A launch without a claim (chat /update, typed or slash, and the Hub notice's Update now) gets no key.
  */
-export function boundLaunch(atEntry: LaunchSnapshot, atSpawn: LaunchSnapshot, newKey: () => string): OwnLaunch | null {
+export function boundLaunch(atEntry: LaunchSnapshot, atSpawn: LaunchSnapshot, self: number, newKey: () => string): OwnLaunch | null {
   const claim = atEntry.claim;
-  if (!claim || atSpawn.claim !== claim || atEntry.marker !== claim.startedAt || atSpawn.marker !== claim.startedAt) return null;
+  if (!claim || atSpawn.claim !== claim || !isOwnLaunchMarker(atEntry.marker, claim.startedAt, self) || !isOwnLaunchMarker(atSpawn.marker, claim.startedAt, self)) return null;
   return { key: newKey(), claim, markerStartedAt: claim.startedAt };
 }
 
 /** The launch key's environment variable: read once at `agend update`'s entry and removed before anything is spawned. */
 export const UPDATE_LAUNCH_KEY_ENV = "AGEND_UPDATE_LAUNCH_KEY";
+/** Set by the fleet on a chat /update's updater (slash, typed, the Hub notice): it keeps today's updater (S-315). */
+export const UPDATE_CHAT_LAUNCH_ENV = "AGEND_UPDATE_CHAT_LAUNCH";
 
-/** Take the launch key out of `env` (Prism #4854 r2: no npm or other subprocess inherits it). */
-export function takeUpdateLaunchKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const key = env[UPDATE_LAUNCH_KEY_ENV];
+/** Take the launch key and the chat mark out of `env` (Prism #4854 r2: no npm or other subprocess inherits them). */
+export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean } {
+  const key = env[UPDATE_LAUNCH_KEY_ENV], chat = env[UPDATE_CHAT_LAUNCH_ENV] === "1";
   delete env[UPDATE_LAUNCH_KEY_ENV];
-  return key || undefined;
+  delete env[UPDATE_CHAT_LAUNCH_ENV];
+  return { key: key || undefined, chat };
 }
 
 /**
  * The marker `startedAt` the fleet exempts from P8 for this request, or null. Only when the request shows the key the
  * fleet handed its own updater, and the fleet still owns the claim that launch ran under (`owned`, the same object).
+ * P8 then exempts that marker only while it is still the fleet's own "preparing" one (isOwnLaunchMarker).
  */
 export function ownLaunchMarker(presented: unknown, launch: OwnLaunch | null, owned: object | null): number | null {
   if (typeof presented !== "string" || !launch || !owned || owned !== launch.claim) return null;

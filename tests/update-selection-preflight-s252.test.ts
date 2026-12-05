@@ -12,9 +12,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { selectUpdatePhase, type PhaseInputs } from "../src/update-phase.js";
 import { summarize, type PreflightCheck, type UpdatePreflight } from "../src/update-readiness.js";
 import { checkQuiet, type HostDeps } from "../src/update-readiness-host.js";
-import { beginUpdateProgress, isUpdateInProgress, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
+import { beginUpdateProgress, isUpdateInProgress, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { webUpdateTarget } from "../src/web-update.js";
-import { askFleetPreflight, boundLaunch, ownLaunchMarker, takeUpdateLaunchKey, UPDATE_LAUNCH_KEY_ENV, selectionClass, selectionPreflight, updatePreflightRequest, type OwnLaunch, type SelectionPreflightDeps } from "../src/update-selection-preflight.js";
+import { askFleetPreflight, boundLaunch, launchMarkerOf, ownLaunchMarker, takeUpdateLaunch, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, selectionClass, selectionPreflight, updatePreflightRequest, type OwnLaunch, type SelectionPreflightDeps } from "../src/update-selection-preflight.js";
 
 const SELF: UpdatePreflight = { class: "self", checkedAt: 1, checks: [{ id: "P2", ok: true }, { id: "P3", ok: true }], pressHere: true, target: "2.5.1", install: "/u/bin/agend" };
 const ready: Omit<PhaseInputs, "preflightClass"> = { switchedOn: true, runningTx: 1, targetTx: 1, service: "systemd", requestContext: "off", journal: "none" };
@@ -126,11 +126,11 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
   /** The stand-in fleet: the route's rules, the key check, and the REAL P8 over the marker on disk. */
   async function launchingFleet(home: string, token: string, launch: () => OwnLaunch | null, owned: () => object | null, host: Host = {}): Promise<number> {
     const d = {
-      env: {}, pid: 4321, exists: async () => false,
+      env: {}, pid: process.pid, exists: async () => false,                                     // the fleet: it wrote the marker
       lockHolder: () => host.lock ? { state: host.lock.state, record: { pid: host.lock.pid } } : { state: "free" },
       journalState: () => host.journal ?? "none",
       updateInProgress: (h: string) => isUpdateInProgress(h),
-      updateMarkerStartedAt: (h: string) => readUpdateProgress(h)?.startedAt ?? null,
+      updateMarker: (h: string) => launchMarkerOf(readUpdateProgress(h)),
     } as unknown as HostDeps;
     const server: Server = createServer((req, res) => {
       const asked = updatePreflightRequest(req.headers["x-agend-token"] === token ? "header-token" : null, false, new URL(req.url ?? "/", "http://localhost"));
@@ -190,25 +190,27 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
 
   it("the fleet hands the key to its updater only, in the environment; the updater reads it once and passes it on to nothing", () => {
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(this\.updateLaunch \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: this\.updateLaunch\.key \} : \{\}\) \}/);
+    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(own \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: own\.key \} : \{\}\), \.\.\.\(claim \? \{\} : \{ \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \}\) \}/);
     expect(fm).toMatch(/ownLaunchMarker\(req\.headers\["x-agend-update-launch"\], this\.updateLaunch, this\.webUpdateOwned\)/);
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     expect(cli).not.toContain("AGEND_UPDATE_LAUNCH_KEY");                                       // read nowhere else
-    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH_KEY)");
+    expect(cli).not.toContain("AGEND_UPDATE_CHAT_LAUNCH");
+    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key)");
   });
 });
 
 // Prism #4854 r2: three boundaries of the launch key.
 describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the environment first, and chat launches get none", () => {
   const home = () => { const h = mkdtempSync(join(tmpdir(), "agend-s252-bind-")); cleanup.push(() => rmSync(h, { recursive: true, force: true })); return h; };
-  const snap = (h: string, claim: { startedAt: number } | null) => ({ claim, marker: readUpdateProgress(h)?.startedAt });
+  const snap = (h: string, claim: { startedAt: number } | null) => ({ claim, marker: launchMarkerOf(readUpdateProgress(h)) });
+  const SELF = process.pid;                                                                    // the fleet: beginUpdateProgress writes its pid
   const key = () => "k".repeat(32);
 
   it("a claimed launch: its claim and its own marker, unchanged from entry to spawn, get the key (through the real marker)", () => {
     const h = home(); const startedAt = Date.now(); const claim = { startedAt };
     beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h, "preparing", { version: "2.5.1" });
     const atEntry = snap(h, claim);
-    expect(boundLaunch(atEntry, snap(h, claim), key)).toEqual({ key: key(), claim, markerStartedAt: startedAt });
+    expect(boundLaunch(atEntry, snap(h, claim), SELF, key)).toEqual({ key: key(), claim, markerStartedAt: startedAt });
   });
 
   it("another update's marker written between entry and spawn is never exempted; nor a marker that wasn't the claim's at entry, or a claim replaced", () => {
@@ -216,47 +218,89 @@ describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the env
     beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt);
     const atEntry = snap(h, claim);
     beginUpdateProgress(h, webUpdateTarget(startedAt + 1234), startedAt + 1234);               // replaced before the spawn
-    expect(boundLaunch(atEntry, snap(h, claim), key)).toBeNull();
-    expect(boundLaunch(snap(h, claim), snap(h, claim), key)).toBeNull();                       // on disk at entry already: not the claim's
-    expect(boundLaunch({ claim, marker: startedAt + 1234 }, { claim, marker: startedAt }, key)).toBeNull();   // put back by spawn: still not
+    expect(boundLaunch(atEntry, snap(h, claim), SELF, key)).toBeNull();
+    expect(boundLaunch(snap(h, claim), snap(h, claim), SELF, key)).toBeNull();                       // on disk at entry already: not the claim's
+    const mk = (t: number) => ({ startedAt: t, pid: SELF, stage: "preparing", web: true });
+    expect(boundLaunch({ claim, marker: mk(startedAt + 1234) }, { claim, marker: mk(startedAt) }, SELF, key)).toBeNull();   // put back by spawn: still not
     const h2 = home(); beginUpdateProgress(h2, webUpdateTarget(startedAt), startedAt);
-    expect(boundLaunch(snap(h2, claim), snap(h2, { startedAt }), key)).toBeNull();              // another claim object, same time
-    expect(boundLaunch(snap(h2, claim), snap(h2, null), key)).toBeNull();                       // released before the spawn
+    expect(boundLaunch(snap(h2, claim), snap(h2, { startedAt }), SELF, key)).toBeNull();              // another claim object, same time
+    expect(boundLaunch(snap(h2, claim), snap(h2, null), SELF, key)).toBeNull();                       // released before the spawn
   });
 
-  it("a chat /update (slash, typed, the Hub notice's Update now) holds no claim: no key, its own marker refuses P8, Phase 1", async () => {
+  // Prism #4854 r3 (1): markUpdateInProgress keeps startedAt but writes its own pid — another updater took the marker over.
+  it("a marker taken over by another updater (same startedAt, its pid) or moved on from preparing is never the launch's own", async () => {
+    const h = home(); const startedAt = Date.now(); const claim = { startedAt };
+    beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h, "preparing", { version: "2.5.1" });
+    const atEntry = snap(h, claim);
+    markUpdateInProgress(h, Date.now(), 999_999);                                              // the real takeover
+    expect(readUpdateProgress(h)?.startedAt).toBe(startedAt);
+    expect(boundLaunch(atEntry, snap(h, claim), SELF, key)).toBeNull();
+    const h2 = home(); beginUpdateProgress(h2, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h2, "preparing", {});
+    const entry2 = snap(h2, claim); setUpdateProgressStage(h2, "stopping", {});
+    expect(boundLaunch(entry2, snap(h2, claim), SELF, key)).toBeNull();
+    // A chat target with the claim's startedAt (written by the fleet, preparing) is not a claimed launch's marker.
+    const h3 = home(); beginUpdateProgress(h3, { adapterId: "discord", chatId: "c", messageId: "m" }, startedAt);
+    expect(snap(h3, claim).marker).toMatchObject({ startedAt, pid: SELF, stage: "preparing", web: false });
+    expect(boundLaunch(snap(h3, claim), snap(h3, claim), SELF, key)).toBeNull();
+  });
+
+  it("…and P8 through the selection path: a key issued earlier no longer exempts a marker another updater took over", async () => {
+    const h = home(); const startedAt = Date.now(); const claim = { startedAt };
+    beginUpdateProgress(h, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(h, "preparing", { version: "2.5.1" });
+    const launch: OwnLaunch = { key: key(), claim, markerStartedAt: startedAt };
+    const d = { env: {}, pid: SELF, exists: async () => false, lockHolder: () => ({ state: "free" }), journalState: () => "none",
+      updateInProgress: (x: string) => isUpdateInProgress(x), updateMarker: (x: string) => launchMarkerOf(readUpdateProgress(x)) } as unknown as HostDeps;
+    const others: PreflightCheck[] = (["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P9", "P10"] as const).map(id => ({ id, ok: true }));
+    const phase = async () => selectUpdatePhase({ ...ready, preflightClass: summarize([...others,
+      await checkQuiet(d, h, null, false, ownLaunchMarker(key(), launch, claim) ?? undefined)], 1).class });
+    expect(await phase()).toMatchObject({ phase: 2 });                                         // control: its own marker
+    markUpdateInProgress(h, Date.now(), 999_999);
+    expect(await phase()).toMatchObject({ phase: 1 });
+  });
+
+  it("a chat /update (slash, typed, the Hub notice's Update now) passes no claim: no key, marked a chat launch, Phase 1 even with no marker", async () => {
     const h = home();
     beginUpdateProgress(h, { adapterId: "discord", chatId: "c1", threadId: "t1", messageId: "m1" });
-    const launch = boundLaunch(snap(h, null), snap(h, null), key);
-    expect(launch).toBeNull();
-    const d = { env: {}, pid: 4321, exists: async () => false, lockHolder: () => ({ state: "free" }), journalState: () => "none",
-      updateInProgress: (x: string) => isUpdateInProgress(x), updateMarkerStartedAt: (x: string) => readUpdateProgress(x)?.startedAt ?? null } as unknown as HostDeps;
-    const p8 = await checkQuiet(d, h, null, false, ownLaunchMarker(key(), launch, null) ?? undefined);
-    expect(p8).toMatchObject({ ok: false, code: "update-running" });
-    const others: PreflightCheck[] = (["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P9", "P10"] as const).map(id => ({ id, ok: true }));
-    expect(selectUpdatePhase({ ...ready, preflightClass: summarize([...others, p8], 1).class })).toMatchObject({ phase: 1 });
-    // The source: typed /update spawns with the origin only; slash /update and the Hub notice launch with no claim.
+    expect(boundLaunch(snap(h, null), snap(h, null), SELF, key)).toBeNull();
+    // A concurrent web launch's claim and untouched marker are no chat launch's: the claim is the caller's, passed in.
+    const w = home(); const startedAt = Date.now(); const web = { startedAt };
+    beginUpdateProgress(w, webUpdateTarget(startedAt), startedAt); setUpdateProgressStage(w, "preparing", {});
+    expect(boundLaunch(snap(w, null), snap(w, web), SELF, key)).toBeNull();
+    // The mark, and the key, leave the environment together.
+    const env: NodeJS.ProcessEnv = { [UPDATE_CHAT_LAUNCH_ENV]: "1", [UPDATE_LAUNCH_KEY_ENV]: "z".repeat(32) };
+    expect(takeUpdateLaunch(env)).toEqual({ key: "z".repeat(32), chat: true });
+    expect(env).toEqual({});
+    expect(takeUpdateLaunch({})).toEqual({ key: undefined, chat: false });
+    // The source: chat callers pass null, claimed callers their own claim; a chat launch never replaces the claimed
+    // launch's record; typed /update is marked too; agend update asks nothing for a chat launch (marker or not).
+    const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
+    expect(fm).toContain("this.launchInstalledUpdate(`slash /update by ${adapterId}:${data.userId}`, null,");
+    expect(fm).toContain("this.launchInstalledUpdate(`hub-recommended /update by ${adapterId}:${by}`, null,");
+    expect(fm).toContain("this.launchInstalledUpdate(input.origin, claim,");
+    expect(fm).toContain("this.launchInstalledUpdate(origin, claim, () =>");
+    expect(fm.match(/this\.launchInstalledUpdate\(/g)).toHaveLength(4);
+    expect(fm).toMatch(/const atEntry = \{ claim, marker: launchMarkerOf\(readUpdateProgress\(this\.dataDir\)\) \};\n[^\n]*\n\s*const refused = await this\.updatePreflightGate\(kind\);/);
+    expect(fm).toMatch(/const own = claim \? boundLaunch\(atEntry, \{ claim: this\.webUpdateOwned, marker: launchMarkerOf\(readUpdateProgress\(this\.dataDir\)\) \},\s*process\.pid,/);
+    expect(fm).toContain("if (claim) this.updateLaunch = own;");
     const tc = readFileSync(join(process.cwd(), "src", "topic-commands.ts"), "utf8");
     expect(tc).not.toContain("LAUNCH_KEY");
-    expect(tc).toMatch(/until S-315\.\n\s*const child = spawn\(launch\.command, launch\.args, \{\n[^\n]*env: withOrigin\(origin\),\n/);
-    const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    expect(fm).toMatch(/const atEntry = \{ claim: this\.webUpdateOwned, marker: readUpdateProgress\(this\.dataDir\)\?\.startedAt \};\n[^\n]*\n\s*const refused = await this\.updatePreflightGate\(kind\);/);
-    expect(fm).toMatch(/this\.updateLaunch = boundLaunch\(atEntry, \{ claim: this\.webUpdateOwned, marker: readUpdateProgress\(this\.dataDir\)\?\.startedAt \},/);
+    expect(tc).toMatch(/until S-315[^\n]*\n\s*const child = spawn\(launch\.command, launch\.args, \{\n[^\n]*env: \{ \.\.\.withOrigin\(origin\), \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \},\n/);
+    const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
+    expect(cli).toContain("if (switchedOn && targetVersion && !UPDATE_LAUNCH.chat) {");
   });
 
   it("agend update takes the key out of its environment before anything runs: a child it starts afterwards never sees it", async () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, [UPDATE_LAUNCH_KEY_ENV]: "s".repeat(32) };
-    expect(takeUpdateLaunchKey(env)).toBe("s".repeat(32));
+    const env: NodeJS.ProcessEnv = { ...process.env, [UPDATE_LAUNCH_KEY_ENV]: "s".repeat(32), [UPDATE_CHAT_LAUNCH_ENV]: "1" };
+    expect(takeUpdateLaunch(env)).toEqual({ key: "s".repeat(32), chat: true });
     const seen = await new Promise<string>((resolve, reject) => {
-      const c = spawn(process.execPath, ["-e", `process.stdout.write(String(process.env.${UPDATE_LAUNCH_KEY_ENV}))`], { env });
+      const c = spawn(process.execPath, ["-e", `process.stdout.write(String(process.env.${UPDATE_LAUNCH_KEY_ENV}) + String(process.env.${UPDATE_CHAT_LAUNCH_ENV}))`], { env });
       let out = ""; c.stdout.on("data", b => { out += b; }); c.on("error", reject); c.on("close", () => resolve(out));
     });
-    expect(seen).toBe("undefined");
-    expect(takeUpdateLaunchKey({})).toBeUndefined();
+    expect(seen).toBe("undefinedundefined");
     // The ordering: in cli.ts it is the first statement after the imports — before DATA_DIR, the preAction hooks
     // (start-failure's subprocesses), npm config/ping/view, and --resolve/--recover's early return.
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
-    const take = cli.indexOf("const UPDATE_LAUNCH_KEY = takeUpdateLaunchKey();");
+    const take = cli.indexOf("const UPDATE_LAUNCH = takeUpdateLaunch();");
     expect(take).toBeGreaterThan(cli.lastIndexOf("\nimport "));
     const between = cli.slice(cli.indexOf("\n", cli.lastIndexOf("\nimport ") + 1), take);
     expect(between.split("\n").filter(l => l.trim() && !l.trim().startsWith("//"))).toEqual([]);

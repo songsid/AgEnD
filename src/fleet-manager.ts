@@ -446,7 +446,7 @@ import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
-import { boundLaunch, ownLaunchMarker, UPDATE_LAUNCH_KEY_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
+import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -3681,8 +3681,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const by = data.userId ?? "";
     await this.retireNonceButtons(entry, messageId, t("update.progress.preparing", 0));
     if (messageId && entry.adapter) this.beginUpdateProgress(entry.adapter, entry.chatId, entry.threadId, messageId);
-    // S-252: no claim, so no launch key: this chat launch stays on today's updater (Phase 1), as slash /update does.
-    await this.launchInstalledUpdate(`hub-recommended /update by ${adapterId}:${by}`,
+    // S-252: no claim — a chat launch: no key, and it stays on today's updater (Phase 1), as slash /update does.
+    await this.launchInstalledUpdate(`hub-recommended /update by ${adapterId}:${by}`, null,
       () => this.fleetAdminGate(by, adapterId) === "ok" && !this.shuttingDown && this.hubRecommendationFor(pin) !== null, advice.version);
     return true;
   }
@@ -4137,7 +4137,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!persistUpdateProgress(this.dataDir, { ...webUpdateTarget(claim.startedAt), messageId: input.messageId }, claim.startedAt)
       || !setUpdateProgressStage(this.dataDir, "preparing", { version: input.version })) { release(); return false; }
     try {
-      const child = await this.launchInstalledUpdate(input.origin,
+      const child = await this.launchInstalledUpdate(input.origin, claim,
         () => !this.shuttingDown && owns() && input.control.current() && input.control.claim(), input.version, input.kind);
       if (!child) { release(); return false; }
       let endedOnce = false;
@@ -10891,12 +10891,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.beginUpdateProgress(adapter, place.chatId, place.threadId ?? data.channelId, messageId);
     }
     this.beginUpdateRun();
-    // S-252 (Prism #4854 r2): a chat /update holds no claim, so its updater gets no launch key: its own marker is
-    // another update to the readiness check, and it stays on today's updater (Phase 1) — deliberately, until S-315.
+    // S-252 (Prism #4854 r2/r3): a chat /update holds no claim: its updater gets no launch key and is marked as a chat
+    // launch, so it stays on today's updater (Phase 1) — deliberately, until S-315.
     // Plain `agend update`: the CLI picks the channel from the version it is about to replace (a beta install
     // stays on beta). Deciding here, from the package.json next to THIS code, read a source checkout's 1.22.0 as
     // "not a beta" and sent a beta install to @latest. #1450 C5: the INSTALLED agend, verified, by absolute path.
-    await this.launchInstalledUpdate(`slash /update by ${adapterId}:${data.userId}`,
+    await this.launchInstalledUpdate(`slash /update by ${adapterId}:${data.userId}`, null,
       () => this.fleetAdminGate(data.userId, adapterId) === "ok" && !this.shuttingDown);
   }
 
@@ -10905,10 +10905,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * independently with its log — or a failure in the progress marker. `stillAllowed` is asked again once the awaits
    * are done (the asker may have lost the right, or the fleet begun stopping, meanwhile).
    */
-  private async launchInstalledUpdate(origin: string, stillAllowed: () => boolean, pin?: string, kind: "press" | "unattended" = "press"): Promise<import("node:child_process").ChildProcess | null> {
+  private async launchInstalledUpdate(origin: string, claim: { startedAt: number } | null, stillAllowed: () => boolean, pin?: string, kind: "press" | "unattended" = "press"): Promise<import("node:child_process").ChildProcess | null> {
     const { spawn } = await import("./child-process.js");
-    // S-252 (Prism #4854 r2): this launch's claim and its own marker, as they are now — proved unchanged before the key.
-    const atEntry = { claim: this.webUpdateOwned, marker: readUpdateProgress(this.dataDir)?.startedAt };
+    // S-252 (Prism #4854 r2/r3): `claim` — the one the calling launch made (web, claimed idle/Hub), null for a chat
+    // /update — and its own marker as they are now, proved unchanged before the key. Never inferred from webUpdateOwned.
+    const atEntry = { claim, marker: launchMarkerOf(readUpdateProgress(this.dataDir)) };
     // M-3770 (#4480 §4): the machine's pre-flight, proven again now — before the installed agend is resolved or run.
     const refused = await this.updatePreflightGate(kind);
     if (refused) {
@@ -10934,12 +10935,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const logPath = updateLogPath(this.dataDir);
     const ts = new Date().toISOString();
     const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);
-    // S-252: the launch's own marker, bound to this claim by a key only its updater gets (never logged or printed).
-    this.updateLaunch = boundLaunch(atEntry, { claim: this.webUpdateOwned, marker: readUpdateProgress(this.dataDir)?.startedAt },
-      () => randomBytes(16).toString("hex"));
+    // S-252: the launch's own marker, bound to this claim by a key only its updater gets (never logged or printed). A
+    // chat /update (no claim) neither gets a key nor touches a claimed launch's record; its updater is marked as a chat
+    // launch and keeps today's updater (S-315), with or without a progress marker.
+    const own = claim ? boundLaunch(atEntry, { claim: this.webUpdateOwned, marker: launchMarkerOf(readUpdateProgress(this.dataDir)) },
+      process.pid, () => randomBytes(16).toString("hex")) : null;
+    if (claim) this.updateLaunch = own;
     const child = spawn(launch.command, launch.args, {
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
-      env: { ...withOrigin(origin), ...(this.updateLaunch ? { [UPDATE_LAUNCH_KEY_ENV]: this.updateLaunch.key } : {}) },
+      env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }) },
     });
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
     watchUpdateLaunch(child, message => this.failUpdateProgress(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
@@ -36075,7 +36079,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try { this.ensureUpdateCard().beginRun(offer.version); } catch (err) { this.logger.warn({ err }, "Update card could not record the run"); }
     const origin = `web update by ${person}`;
     // Prism #3505 P2-3: the asking session must still be current and an admin's when the updater is launched.
-    void this.launchInstalledUpdate(origin, () => !this.shuttingDown && stillAllowed() && (!pin || this.hubRecommendationFor(pin) !== null)
+    void this.launchInstalledUpdate(origin, claim, () => !this.shuttingDown && stillAllowed() && (!pin || this.hubRecommendationFor(pin) !== null)
       && (!hubRequestId || this.hubUpdates === requestOwner && requestOwner?.manualCandidate(hubRequestId) === pinned), pinned).then(child => {
       if (!child) { release(); return; }
       child.once("exit", release);

@@ -14,6 +14,7 @@
 import { basename, join, resolve } from "node:path";
 import type { PreflightCheck } from "./update-readiness.js";
 import { serviceDefinitionAgendHome, systemdWords } from "./service-installer.js";
+import { isOwnLaunchMarker } from "./update-selection-preflight.js";
 
 export interface HostDeps {
   platform: NodeJS.Platform;
@@ -42,8 +43,8 @@ export interface HostDeps {
   lockHolder(path: string): { state: "free" | "unreadable" } | { state: "live" | "stale" | "unknown"; record: { pid: number } };
   /** An AgEnD update in progress for this home (its progress marker). */
   updateInProgress(home: string): boolean;
-  /** The in-progress marker's `startedAt` (null: none or unreadable) — which launch it is (S-252). */
-  updateMarkerStartedAt?(home: string): number | null;
+  /** The in-progress marker's identity (null: none or unreadable) — which launch it is, and whose (S-252). */
+  updateMarker?(home: string): import("./update-selection-preflight.js").LaunchMarker | null;
   /** M-3770 2.1a: the update attempt journal's state for this home (update-journal.ts readCurrent). */
   journalState(home: string): "none" | "open" | "unknown" | "manual" | "closing";
 }
@@ -278,7 +279,8 @@ export async function checkQuiet(d: HostDeps, home: string, install: { prefix: s
   // M-3770 2.1a: an open, unknown or manual-recovery attempt in the journal is another update as far as anyone can tell.
   const journal = d.journalState(home);
   if (journal === "open" || journal === "unknown" || journal === "manual") return { id: "P8", ok: false, code: "update-running", detail: { path: join(home, ".update-journal", "current") } };
-  const ownMarker = ownLaunch !== undefined && d.updateMarkerStartedAt?.(home) === ownLaunch;
+  // S-252: the fleet's own launch's marker — its startedAt, still the fleet's (d.pid) and "preparing" — is not another update.
+  const ownMarker = ownLaunch !== undefined && !!d.updateMarker && isOwnLaunchMarker(d.updateMarker(home), ownLaunch, d.pid);
   if (!localOnly && !ownMarker && d.updateInProgress(home)) return { id: "P8", ok: false, code: "update-running", detail: { path: join(home, "update-in-progress.json") } };
   return { id: "P8", ok: true };
 }
