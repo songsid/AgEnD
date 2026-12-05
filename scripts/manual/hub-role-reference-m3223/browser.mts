@@ -39,7 +39,7 @@ try{
   try{
    await ctx.addInitScript("window.__name=fn=>fn;");await ctx.addInitScript(({theme,lang}:any)=>{localStorage.setItem("agend_theme",theme);localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{theme,lang});
    const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
-   await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");await page.locator(".hub-roles .hub-role-list").first().waitFor();
+   await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");await page.locator(".hub-roles .hub-rm-table").first().waitFor();
    if(!seeded){
     const result=await page.evaluate(async({alex}:any)=>{
      const session=await(await fetch("/hub/v1/session")).json();
@@ -51,7 +51,7 @@ try{
      const root=await request("/root-self/preview",{});await request("/root-self/apply",{previewDigest:root.previewDigest});
      view=(await request("")).view;view.policy.roles.find((r:any)=>r.id==="custom:support").description="Reviews Hub activity with colleagues.";await save(view.policy);
      return {roles:(await request("")).view.policy.roles.length};
-    },{alex});check("real HTTP creates described role, named assignment and own-access defaults",result.roles===5);seeded=true;await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator(".hub-roles .hub-role-list").first().waitFor();
+    },{alex});check("real HTTP creates described role, named assignment and own-access defaults",result.roles===5);seeded=true;await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator(".hub-roles .hub-rm-table").first().waitFor();
    }
    await page.evaluate(()=>document.fonts.ready);
    const click=async(name:string,root:any=page)=>root.getByRole("button",{name,exact:true}).click();
@@ -73,7 +73,7 @@ try{
     }
     await geometry(stage);
    };
-   const fresh=async()=>{await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator(".hub-roles .hub-role-list").first().waitFor();};
+   const fresh=async()=>{await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator(".hub-roles .hub-rm-table").first().waitFor();};
    await capture("roles",".hub-roles");
    if(mode==="before"){
     const row=page.locator(".hub-role-list > li").filter({has:page.locator("strong",{hasText:zh?"主管":"Manager"})});await click(zh?"編輯":"Edit",row);await capture("permissions",".hub-role-editor");
