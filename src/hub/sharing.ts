@@ -5,13 +5,20 @@ import { personKeyString } from "./identity.js";
 import { HubProtocolError, epoch, uuid, validated } from "./validation.js";
 import type { HubRequestContext } from "./types.js";
 import type { HubCore } from "./http/core.js";
+import type { HubOwnerRecord } from "./catalog.js";
 
 const input = z.strictObject({ revision: epoch, sharingEpoch: epoch, paused: z.boolean() });
 /** Browser-only refusal after the exact asker/grant has been authorized; not a member protocol reason. */
 export class HubSharingPaused extends Error {}
 export class HubSharingService {
   constructor(private readonly core: HubCore) {}
-  async change(ctx: HubRequestContext, incomingId: string, incoming: unknown): Promise<void> {
+  /**
+   * `call` (M-4183): an owner call over the link records its replay row in the same transaction, and takes the
+   * authorization refresh to run itself once its reply is sent (the refresh reconnects that very link).
+   */
+  async change(ctx: HubRequestContext, incomingId: string, incoming: unknown, call?: { record?: HubOwnerRecord<void>; deferRefresh?: (refresh: () => void) => void;
+    /** M-4183: the authorization version this transaction advanced to (inside it, before commit). */
+    authorizationAdvanced?: (version: number) => void }): Promise<void> {
     const id = validated(uuid, incomingId), request = validated(input, incoming);
     const refresh = this.core.deps.refreshAuthorization;
     if (!refresh) throw new HubProtocolError("unavailable");
@@ -53,11 +60,13 @@ export class HubSharingService {
         action: "exposure.sharing-authorization-changed", result: "completed", fleetId: row.fleet_id??undefined, exposureId: id }, (state, owningDb) => {
         if (owningDb !== db) throw new HubProtocolError("unavailable");
         state.revocationVersion++;
+        call?.authorizationAdvanced?.(state.revocationVersion);
       }, () => permit.assertCurrent());
       authorizationImage = JSON.stringify(this.core.deps.store.read());
+      call?.record?.(db, tx, undefined);
     }, permit);
     // Never refresh on rollback or before the new version is committed. Existing members
     // reconnect at a new link epoch/version; once observed, old capabilities cannot revive after Resume.
-    refresh();
+    if (call?.deferRefresh) call.deferRefresh(refresh); else refresh();
   }
 }

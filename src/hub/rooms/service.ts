@@ -236,6 +236,42 @@ export class HubGroupRooms {
   async roomsForExposure(ctx: HubRequestContext, exposure: string) {
     const me = await this.who(ctx); return this.core.atomic(db => this.invitationHost().roomsForExposure(db, exposure, me), this.fence(ctx));
   }
+  /**
+   * M-4183 owner-manage-v1 `rooms`: one page of the rooms this owner's agent is in, by room name then id, after `after`.
+   * `limit` rows at most; the owner handler adds its byte bound. Same rows as roomsForExposure.
+   */
+  async roomsForExposurePage(ctx: HubRequestContext, exposure: string, after: { name: string; id: string } | null, limit: number) {
+    const me = await this.who(ctx);
+    return this.core.atomic(db => {
+      const e = readExposure(db, exposure); if (!e || e.owner !== me) throw new HubProtocolError("not-found");
+      return db.prepare(`SELECT r.id,r.name,(SELECT COUNT(*) FROM hub_room_members p WHERE p.room_id=r.id AND p.kind='person') people
+        FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id WHERE m.kind='agent' AND m.subject=? AND m.owner_at_join=?
+        ${after ? "AND (r.name>? OR (r.name=? AND r.id>?))" : ""} ORDER BY r.name,r.id LIMIT ?`)
+        .all(...[exposure, me, ...(after ? [after.name, after.name, after.id] : []), limit]) as { id: string; name: string; people: number }[];
+    }, this.fence(ctx));
+  }
+  /**
+   * M-4183 owner-manage-v1 `room-remove` (design §5, G4): the owner's own agent leaves one room. In one write fence: the
+   * exposure is this owner's, on this Fleet, not personal; the room's member row is that agent's (`kind='agent'`, the
+   * exposure, `owner_at_join` the owner). No member id is taken, so no person and no other agent can be removed, and a room
+   * manager's rights never apply. Afterwards, as changeMember: the agent sweep and `member.changed`.
+   */
+  async removeAgent(ctx: HubRequestContext, roomId: string, exposureId: string, fleetId: string, record?: import("../catalog.js").HubOwnerRecord<void>) {
+    const me = await this.who(ctx);
+    this.core.atomic((db, tx) => {
+      const e = readExposure(db, exposureId);
+      if (!e || e.owner !== me || e.fleet_id !== fleetId || e.source_kind === "personal") throw new HubProtocolError("not-found");
+      const target = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=? AND owner_at_join=?").get(roomId, exposureId, me) as MemberRow | undefined;
+      if (!target) throw new HubProtocolError("not-found");
+      if (this.room(db, roomId).assistant_for) throw new HubProtocolError("denied");
+      db.prepare("DELETE FROM hub_room_members WHERE id=?").run(target.id);
+      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.member-removed", result: "completed",
+        roomId, exposureId, ownerAtEvent: personFromString(me), fleetId });
+      record?.(db, tx, undefined);
+    }, this.fence(ctx));
+    this.agents.sweep(roomId);
+    this.emit({ type: "member.changed", roomId, data: { roomId } });
+  }
   private emit(event: RoomEvent): void {
     const notify = (person: string, unread?: UnreadSnapshot) => {
       for (const listener of this.listeners.get(person) ?? []) {

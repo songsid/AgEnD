@@ -56,8 +56,12 @@ export class HubSocket<Incoming, Outgoing> {
   current(): boolean { return !this.ended && this.ws.readyState === WebSocket.OPEN && this.options.current(); }
   /** Physically open: not ended here and the socket still OPEN (not CLOSING/CLOSED), whatever the owner's liveness says. */
   open(): boolean { return !this.ended && this.ws.readyState === WebSocket.OPEN; }
-  async send(value: Outgoing): Promise<void> {
-    if (!this.current()) throw new HubProtocolError("unavailable");
+  /**
+   * `current`: the authority this send needs, by default the link's own. M-4183 S-317: an owner-manage Pause or Resume
+   * acknowledges its own transition with a narrower check (this connection at exactly the version it committed).
+   */
+  async send(value: Outgoing, current: () => boolean = () => this.current()): Promise<void> {
+    if (!this.open() || !current()) throw new HubProtocolError("unavailable");
     const data = this.options.encode(value);
     if (this.pendingSends.size >= HUB_LIMITS.pending || Buffer.byteLength(data) > HUB_LIMITS.frame || this.ws.bufferedAmount + Buffer.byteLength(data) > HUB_LIMITS.sendQueue) throw new HubProtocolError("backpressure");
     await new Promise<void>((resolve, reject) => {
@@ -77,7 +81,7 @@ export class HubSocket<Incoming, Outgoing> {
         if (error) this.end("unavailable");
       }); } catch { finish(new HubProtocolError("uncertain")); this.end("unavailable"); }
     });
-    if (!this.current()) throw new HubProtocolError("uncertain");
+    if (!this.open() || !current()) throw new HubProtocolError("uncertain");
   }
   retire(reason: "replaced" | "revoked"): void {
     if (this.ended) return; this.ended = true; clearInterval(this.heartbeat);

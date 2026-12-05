@@ -28,7 +28,7 @@ export class HubAgentIntros {
   constructor(private readonly core: HubCore) {}
   /** Call only after the surrounding catalog/room authorization. */
   projection(id: string, batchDb?: Database.Database) { return batchDb ? agentIntro(batchDb, id) : this.core.atomic(db => agentIntro(db,id)); }
-  async save(ctx: HubRequestContext,id:string,revision:number,value:unknown) {
+  async save(ctx: HubRequestContext,id:string,revision:number,value:unknown,record?:import("./catalog.js").HubOwnerRecord<{text:string}>) {
     const person=await ctx.requirePerson(),owner=personKeyString(person),text=normalizeAgentIntro(value);
     const permit={assertCurrent:()=>{if(ctx.isCurrent && !ctx.isCurrent())throw new HubProtocolError("revoked");}};
     return this.core.atomic((db,tx)=>{
@@ -39,6 +39,7 @@ export class HubAgentIntros {
       // Personal definitions use this field for display only. Keep both owner editing surfaces in sync.
       if(e.source_kind==="personal")db.prepare("UPDATE hub_personal_agents SET description=? WHERE id=?").run(text,e.personal_agent_id);
       this.core.audit(tx,{requestId:ctx.requestId,actor:{kind:"person",person},action:"agent.intro-updated",result:"completed",exposureId:id});
+      record?.(db,tx,{text});
       return agentIntro(db,id);
     },permit);
   }

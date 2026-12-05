@@ -26,6 +26,7 @@ import type { HubMemberFrame, HubServerFrame, HubAuthorizationRequest, HubAskerE
 import { validHubAnswerButtons } from "./buttons-model.js";
 import { recommendationSchema, recommendationAckSchema } from "./recommendation-model.js";
 import { fleetInfoSchema } from "./fleet-info.js";
+import { ownerRequestSchema, ownerResultSchema } from "./owner-manage-model.js";
 export const HUB_VERSION = 1;
 export const HUB_PATHS = { pair: "/hub/v1/pair", claim: "/hub/v1/claim", connect: "/hub/v1/connect" } as const;
 /**
@@ -222,6 +223,8 @@ export const memberFrameSchema = z.union([
   frame("pairing.notice-review-ack", z.strictObject({ id: uuid })),
   // member-relocation-v1 only: the member stored this exact relocation durably.
   frame("relocate.ack", z.strictObject({ revision: epoch.min(1), digest: hash })),
+  // owner-manage-v1 (M-4183): the Fleet managing its own shared agents as its paired owner.
+  frame("owner.request", ownerRequestSchema),
 ]);
 export const serverFrameSchema = z.union([
   frame("question.close-result", questionCloseResultSchema),
@@ -241,6 +244,7 @@ export const serverFrameSchema = z.union([
   frame("pairing.notice-v3", pairingNoticeV3Schema),
   frame("pairing.notice-reviewed", z.strictObject({ id: uuid })),
   frame("relocate", relocationStatementSchema),
+  frame("owner.result", ownerResultSchema),
 ]);
 export const parseMemberFrame = (input: string | Buffer): HubMemberFrame => validated(memberFrameSchema, parseStrictJson(input));
 export const parseServerFrame = (input: string | Buffer): HubServerFrame => validated(serverFrameSchema, parseStrictJson(input));
