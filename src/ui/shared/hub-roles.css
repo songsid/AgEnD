@@ -131,6 +131,9 @@
 .hub-role-permission-section > summary > strong { flex:1; }
 /* M-4187 R2 (the M-3883 design): a role's page: a text link back, the name with one line of facts, the description, then
    Members as a table and Permissions as always-open lists. */
+/* The leader (#4863): a role opened under "Who can do what" and its sub-tabs, halfway down the page, with four tab rows
+   stacked. While a role's page is open, Permissions' summary steps aside (the back link brings it back). */
+.hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
 .hub-role-back { margin-bottom:var(--s-2); }
 .hub-role-detail { scroll-margin-top:var(--s-4); }
 .hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }

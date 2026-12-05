@@ -89,6 +89,9 @@ it.each(["en","zh-TW"] as const)("one name for the Fleet limit: the phone list s
 it("the members table stacks at the shared PHONE query; the mark keeps one width",()=>{
  const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");
  expect(css).toContain(".hub-role-permission-mark { flex:none; width:1.5em; text-align:center; color:var(--text-2); }");
+ // A role's page starts at the top: Permissions' summary and its sub-tabs (panel-hub.js .hub-perm-top) step aside while it is open.
+ expect(css).toContain(".hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }");
+ expect(readFileSync(new URL("../src/ui/panel-hub.js",import.meta.url),"utf8")).toMatch(/hub-perm-top[^]*\$\{top\}<div class="col hub-owner hub-admin-col">/);
  const phone=css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody");
  expect(phone).toBeGreaterThan(0);expect(css.slice(phone)).toContain("content:attr(data-label)");
 });
