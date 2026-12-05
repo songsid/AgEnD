@@ -480,7 +480,7 @@ jobs:
   runtime-profile-privacy:
     if: (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -493,6 +493,21 @@ jobs:
           $userHome = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') + '\'
           if (-not $personalTemp.StartsWith($userHome,[StringComparison]::OrdinalIgnoreCase)) { throw 'NTFS positive proof requires the runner user local Temp' }
           & ./scripts/manual/runtime-profile-privacy/check.ps1 -PrivacyScript ./templates/runtime-assets/runtime-pane-private.ps1 -ScratchParent $env:TEMP -SharedScratchParent $env:RUNNER_TEMP
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build and verify the Windows Runtime retirement flow on loopback
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install tsc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/build-runtime-assets.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install vitest run tests/runtime-personal-retirement-windows.test.ts --maxWorkers=1
 
   # ── aggregate ────────────────────────────────────────────────────────────────
   # The gate requires a check named exactly "build". This job aggregates every
