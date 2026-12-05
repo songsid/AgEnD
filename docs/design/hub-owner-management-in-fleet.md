@@ -191,12 +191,12 @@ All of these are G1, with `Idempotency-Key` on writes, mapped onto `operationId`
 
 ### Layout
 
-The Shared agents section keeps its per-agent Share switch. Under the heading are the "made as" line (`hubOwner.madeAs`) and, when the Hub is too old, `hubOwner.hubTooOld`.
+The Shared agents section keeps its per-agent Share switch. Under the heading are the "made as" line (`hubOwner.madeAs`), `hubOwner.pauseNote` (shown once here, not on each row), and, when the Hub is too old, `hubOwner.hubTooOld`.
 
 **Collapsed row.** It has these parts:
 - the Share switch and the name (with the ClassicBot tag where it applies);
 - a summary line (`hubOwner.summary`), or a state: `hubOwner.nobodyYet`, `hubOwner.paused`, `hubOwner.stoppedOnHub`, or `hubOwner.unreachable`;
-- **Pause sharing** / **Resume sharing**, with one line under it, `hubOwner.pauseNote`: "Pause keeps who may ask; turning Share off clears it."
+- **Pause sharing** / **Resume sharing**. What Pause keeps is explained once under the heading (`hubOwner.pauseNote`).
 
 Only one row is open at a time. Opening a row from a link ("Allow someone to ask…" or `agent-who-can-use`) expands that row and scrolls it into view.
 
@@ -241,7 +241,7 @@ Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室), 分�
 | `hubOwner.removeAsk` | Remove {name}? Their access to this agent ends now, and their chat with it closes. | 要移除 {name} 嗎？對方向這個 Agent 提問的權限會立即結束，與它的聊天也會關閉。 |
 | `hubOwner.pause` | Pause sharing | 暫停分享 |
 | `hubOwner.resume` | Resume sharing | 繼續分享 |
-| `hubOwner.pauseNote` | Pause keeps who may ask; turning Share off clears it. | 暫停會保留可提問的人；關閉「分享」則會清除名單。 |
+| `hubOwner.pauseNote` | Pause keeps who may ask. Turning Share off stops sharing the agent on the Hub; when you share it again, you can reuse the previous list. | 暫停會保留可提問的人。關閉「分享」會停止在 Hub 上分享這個 Agent；再次分享時可以用回先前的名單。 |
 | `hubOwner.paused` | Paused | 已暫停 |
 | `hubOwner.stoppedOnHub` | Stopped on the Hub | 已在 Hub 上停止 |
 | `hubOwner.nobodyYet` | Shared · nobody may ask yet | 已分享 · 還沒有人可以提問 |
@@ -254,10 +254,10 @@ Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室), 分�
 | `hubOwner.findable` | People can add it to rooms | 其他人可以把它加入房間 |
 | `hubOwner.rooms` | Rooms | 房間 |
 | `hubOwner.removeFromRoom` | Remove from room | 從房間移除 |
-| `hubOwner.removeFromRoomAsk` | Remove {agent} from {room}? People in that room can't ask it there anymore. | 要把 {agent} 從「{room}」移除嗎？該房間的成員將無法再在那裡向它提問。 |
+| `hubOwner.removeFromRoomAsk` | Remove {agent} from {room}? People in that room can't ask it there anymore. | 要把 {agent} 從「{room}」移除嗎？那個房間的成員將無法再在那裡向它提問。 |
 | `hubOwner.summary` | Non-zero parts only, joined with " · "; singular for 1: "1 person" / "{n} people", "1 team" / "{n} teams", "1 group" / "{n} groups" | 只列出不為零的項目，以「 · 」連接：{n} 位人員、{n} 個團隊、{n} 個群組 |
 | `hubOwner.pending.allow` | Allow {who} to ask {agent} for {days} | 允許{who}向 {agent} 提問 {days} |
-| `hubOwner.pending.extend` | Extend {n} | 延長 {n} 項 |
+| `hubOwner.pending.extend` | Extend {n} person's access / Extend {n} people's access | 延長 {n} 項提問權限 |
 | `hubOwner.pending.resume` | Resume sharing {agent} | 繼續分享 {agent} |
 | `hubOwner.pending.findable` | Let people add {agent} to rooms | 讓其他人可以把 {agent} 加入房間 |
 | `hubOwner.loading` | Loading from the Hub… | 正在從 Hub 載入… |
@@ -269,7 +269,7 @@ Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室), 分�
 | `hubOwner.hubTooOld` | Ask your Hub administrator to update the Hub to manage who may ask here. | 請 Hub 管理員更新 Hub，才能在這裡管理誰可以提問。 |
 | `hubPointer.moved` | Shared agents are managed in the Fleet that runs them: open that Fleet's Settings → Hub. | 分享的 Agent 改在執行它的 Fleet 上管理：請開啟那台 Fleet 的「設定 → Hub」。 |
 | `hubPointer.online` / `offline` | Online / Offline | 在線 / 離線 |
-| `hubPointer.updateFleet` | Update AgEnD on that Fleet to manage who may ask. | 請更新該 Fleet 的 AgEnD，才能管理誰可以提問。 |
+| `hubPointer.updateFleet` | Update AgEnD on that Fleet to manage who may ask. | 請更新那台 Fleet 的 AgEnD，才能管理誰可以提問。 |
 | `hubPointer.noFleet` | You have no Fleet connected to this Hub. Share an agent by connecting a Fleet from its Settings → Hub. | 你目前沒有連接到這個 Hub 的 Fleet。請在 Fleet 的「設定 → Hub」連接後再分享 Agent。 |
 | `hubPointer.away` | Away from your Fleet? A verified admin can open its Settings → Hub through the Fleet's public link. Otherwise, a Hub administrator can stop an agent from answering. | 不在 Fleet 旁邊嗎？已驗證的管理員可以透過 Fleet 的公開連結開啟「設定 → Hub」；否則可請 Hub 管理員讓 Agent 停止回答。 |
 | `hubPointer.personalRetired` | Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there. | 個人 Agent 已由「我的 AI App」取代：請在那裡連接你自己的 Claude Code 或 Codex。 |
@@ -307,3 +307,4 @@ On Lumen's review (comment 7440567767), @9c20398e:
 - Lumen's limits on Hub-side links stand as stated.
 - Away-from-computer access goes through the public link (7933bf90), checked above.
 - No owner notice at the removal release.
+- Lumen's UX PASS string points (comment 7440638873): pauseNote reworded so it matches the previous list kept in §3 and shown once under the heading; pending.extend says what is extended; zh 那台 Fleet and 那個房間.
