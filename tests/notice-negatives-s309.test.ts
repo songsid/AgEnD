@@ -50,9 +50,9 @@ describe("S-309: the leader's rulings, pinned to the byte", () => {
   it("#56 guest sign-in in a group: an admin sets it up", () => pin("web.guest_not_set_up", [],
     "Guest web sign-in in this group needs an admin to set it up: turn it on and choose which agents guests may use.",
     "這個群組的訪客網頁登入要由管理員設定：開啟它，並選好訪客可以使用的 Agent。請洽管理員。"));
-  it("#72 an update that could not finish names the step", () => pin("update.failure.shell", [],
-    "AgEnD could not finish the update automatically; finish it on the AgEnD computer with `agend update`.",
-    "AgEnD 無法自動完成更新，請到 AgEnD 那台電腦上執行 `agend update` 完成。"));
+  it("#72 an update that could not finish: try again once the cause is fixed (no host-command detour, #3326)", () => pin("update.failure.shell", [],
+    "AgEnD could not finish the update automatically. Once the cause is fixed, try the update again.",
+    "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。"));
   it("#91 asking an admin for usage credits: only what is known", () => pin("claude.usage_credits.hint_request", [],
     "Asks your admin; the request itself is free", "向管理員申請，申請本身免費"));
   it("#102 web only keeps the useful fact, positively", () => pin("qs.mode_web_chosen", [],
