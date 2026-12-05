@@ -23,6 +23,12 @@ const WEEKLY = fixture("limit-n-120.pane.txt");
 const READY = fixture("limit-m-120-ready.pane.txt");
 const TRUST = fixture("limit-m-120-trust.pane.txt");
 const DISMISSED = fixture("limit-n-120-dismissed.pane.txt");
+// Fable's live Esc on this capture: the question footer becomes the scrollback legend.
+// Spacing matches the captured modal; the legend matcher allows the same gaps.
+const SCROLLBACK = MODAL.replace(
+  "Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss",
+  "Tab:question  │  Ctrl+e:collapse thinking  │  Ctrl+x:shortcuts",
+);
 const TITLE = "Grok's free usage is used up. Press Shift+x in its View tab to close the upgrade offer.";
 const TITLE_ZH = "Grok 的免費用量已用完。到這個 Agent 的「檢視」分頁按 Shift+x 關閉升級畫面。";
 const dirs: string[] = [];
@@ -99,11 +105,7 @@ describe("Grok free-usage limit modal", () => {
     const extra = MODAL.replace("↑/↓ navigate", "4 (○) Leave it   Stay on the free plan\n  ┃  ↑/↓ navigate");
     const reworded = MODAL.replace("For everyday coding and productivity tasks", "For a different product entirely");
     const footer = MODAL.replace("Shift+x:dismiss", "Shift+z:close");
-    const scrollback = MODAL.replace(
-      "Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss",
-      "Tab:question  │  Ctrl+e:collapse thinking  │  Ctrl+x:shortcuts",
-    );
-    for (const pane of [READY, TRUST, DISMISSED, quoted, extra, reworded, footer, scrollback]) {
+    for (const pane of [READY, TRUST, DISMISSED, quoted, extra, reworded, footer]) {
       expect(freeOf(backend.getStartupDialogs(), pane)).toBeUndefined();
       expect(freeOf(backend.getRuntimeDialogs(), pane)).toBeUndefined();
     }
@@ -198,5 +200,52 @@ describe("Grok free-usage limit modal", () => {
     expect(staleNeeds.reasonText({ reason: "grok_free_usage" })).toBe(TITLE);
     staleI18n.setLang("zh-TW", { store: false });
     expect(staleNeeds.reasonText({ reason: "grok_free_usage" })).toBe(TITLE_ZH);
+  });
+
+  it("holds Esc scrollback and presses Tab, then Shift+x, so a delivery is not pasted into it", async () => {
+    const backend = new GrokBackend("/tmp/grok-free-usage-test");
+    const startup = freeOf(backend.getStartupDialogs(), SCROLLBACK);
+    expect(startup).toMatchObject({
+      keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, answeredByAgend: false,
+    });
+    expect((startup as { literalKeys?: unknown }).literalKeys).toBeUndefined();
+    const runtime = freeOf(backend.getRuntimeDialogs(), SCROLLBACK);
+    expect(runtime).toMatchObject({
+      keys: ["\t"], literalKeys: true, blocksDelivery: true, inputBlocked: true, verifyAfterKeys: true,
+      answeredByAgend: true, autoResolutionKey: "grok-free-usage-scrollback",
+    });
+    expect((runtime as { dismissIncident?: unknown }).dismissIncident).toBeUndefined();
+    expect(freeOf(backend.getRuntimeDialogs(), MODAL)).toMatchObject({ autoResolutionKey: "grok-free-usage-limit" });
+    const withSpace = SCROLLBACK.replace("Tab:question", "Tab/Space:question");
+    expect(freeOf(backend.getRuntimeDialogs(), withSpace)).toMatchObject({ keys: ["\t"] });
+
+    vi.useFakeTimers();
+    const { daemon, tmux } = makeDaemon(SCROLLBACK);
+    expect(daemon.interactionEvidence(SCROLLBACK, daemon.runtimeDialogs())).toBeNull();
+    const parked: unknown[] = [];
+    const errors: Array<{ type: string; action: string }> = [];
+    daemon.on("dialog_parked", (event: unknown) => parked.push(event));
+    daemon.on("pty_error", (event: { type: string; action: string }) => errors.push(event));
+    await expect(daemon.paneReadinessForDelivery("@grok")).resolves.toBe("dialog");
+
+    let pane = SCROLLBACK;
+    tmux.capturePane.mockImplementation(async () => pane);
+    tmux.sendKeys.mockImplementation(async (key?: string) => {
+      if (key === "\t") pane = MODAL;
+      if (key === "X") pane = DISMISSED;
+      return true;
+    });
+    daemon.startErrorMonitor();
+    try {
+      await vi.advanceTimersByTimeAsync(70_000);
+      expect(tmux.sendKeys.mock.calls.map((c: unknown[]) => c[0])).toEqual(["\t", "X"]);
+      expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
+      expect(tmux.pasteText).not.toHaveBeenCalled();
+      expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+      expect(parked).toEqual([]);
+      expect(errors).toEqual([expect.objectContaining({ type: "quota", action: "pause" })]);
+    } finally {
+      daemon.freezeRuntimeMonitors();
+    }
   });
 });
