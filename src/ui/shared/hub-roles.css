@@ -33,9 +33,10 @@
 .hub-rm-sub { display:block; color:var(--text-2); font-size:var(--fs-sm); font-weight:normal; white-space:nowrap; }
 .hub-rm-group th { background:var(--surface-2); color:var(--text-2); font-size:var(--fs-sm); font-weight:var(--fw-semibold); padding-top:var(--s-1); padding-bottom:var(--s-1); }
 .hub-rm-table tbody th[scope=row],.hub-rm-table tfoot th { font-weight:normal; }
-/* The team tag sits on its own line under the label as one box (en broke "Takes" off on the label's line); it may wrap
-   inside that box, so it never widens the 11rem names column and squeezes the roles. */
-.hub-rm-table tbody th[scope=row] .tag { display:flex; width:fit-content; max-width:100%; margin-top:var(--s-1); font-weight:normal; white-space:normal; }
+/* The team tag sits on its own line under the label as one box (en broke "Takes" off on the label's line), on one line:
+   Lumen (#4863) saw it wrap inside its pill on a 1024 touch tablet. The names column takes the tag's width there (202 px
+   en), which four roles leave room for (the rig measures no sideways scroll at 1024). */
+.hub-rm-table tbody th[scope=row] .tag { display:flex; width:fit-content; margin-top:var(--s-1); font-weight:normal; white-space:nowrap; }
 /* Role names in the head wrap whole words only (the touch rules' anywhere-wrap broke "Administrat/or" at 1024). */
 .hub-roles .hub-rm-table thead :is(th,.hub-rm-name,.hub-rm-sub) { overflow-wrap:normal; word-break:normal; }
 .hub-rm-table td.is-on { color:var(--text); font-weight:var(--fw-semibold); }
