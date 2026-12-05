@@ -92,7 +92,7 @@ export type NeedsYouReason =
   | "host_health"
   | "contact_request" | "contact_restricted_suggestion"
   | "hang" | "exited" | "assist" | "question"                       // prompt
-  | "permission" | "dangerous_command" | "login" | "dialog" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
+  | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
   | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
@@ -263,6 +263,7 @@ const INTERACTION_REASON: Record<string, NeedsYouReason> = {
   dangerous_command: "dangerous_command",
   login: "login",
   dialog: "dialog",
+  grok_free_usage: "grok_free_usage",
   kiro_choice: "dialog",
   safety_review: "dialog",
   policy_recourse: "codex_policy_recourse",

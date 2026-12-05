@@ -8,7 +8,7 @@ import { t } from "./locale.js";
  * stays the unlocalised English one, for logs and webhooks.
  */
 export type QuotaWhat = "usage" | "api_credits" | "api_quota" | "workspace_credits" | "workspace_usage" | "quota"
-  | "quota_credits" | "requests" | "weekly";
+  | "quota_credits" | "requests" | "weekly" | "free";
 export type QuotaReset = { at: string } | { in: string };
 
 export function quotaLine(backend: string, what: QuotaWhat, opts: { paused?: boolean; reset?: QuotaReset } = {}): string {

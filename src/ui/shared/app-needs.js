@@ -14,8 +14,8 @@ import { appStore, createStore } from "./app-store.js";
 import { register, t } from "./app-i18n.js";
 // M-3749: a tab that retains an older app-i18n.js still words the missing-MCP item (registered by its consumer, too).
 register("app", {
-  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_mcp_missing_detail: "{0} ({1} → {2})", needs_mcp_missing_sep: ", " },
-  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_mcp_missing_detail: "{0}（{1} → {2}）", needs_mcp_missing_sep: "、" },
+  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_mcp_missing_detail: "{0} ({1} → {2})", needs_mcp_missing_sep: ", ", needs_reason_grok_free_usage: "Grok's free usage is used up. Press Shift+x in its View tab to close the upgrade offer." },
+  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_mcp_missing_detail: "{0}（{1} → {2}）", needs_mcp_missing_sep: "、", needs_reason_grok_free_usage: "Grok 的免費用量已用完。到這個 Agent 的「檢視」分頁按 Shift+x 關閉升級畫面。" },
 });
 
 const STORE_KEY = "agend_needs_notify";
