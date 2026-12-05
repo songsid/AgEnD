@@ -57,7 +57,6 @@ const run = (f: ReturnType<typeof fleet>) => {
   f.board.moveCard(DEV, sub.code, "done", { result: "drafted" });
   return main;
 };
-const gap = "Not wrapped up yet: 0 of 1 definition-of-done items ticked, no result. lead is asked to fill that in.";
 
 describe("1. on: the agent's main task waits for the person, and they are told so", () => {
   it("in review under Waiting for you, one Task notice saying it waits for their confirmation, and unread to confirm", () => {
@@ -66,7 +65,8 @@ describe("1. on: the agent's main task waits for the person, and they are told s
     expect(f.board.getCard(main.code).status).toBe("review");
     expect(f.board.waitingForPerson().map((w) => w.card.code)).toEqual([main.code]);
     expect(f.notices().map((n) => [n.kind, n.card, n.text])).toEqual([
-      ["task", main.code, `🔔 ${main.code} "Publish the report" waits for your confirmation: every sub task is done. ${gap}`],
+      // S-308: plain words; what the card still lacks is the owner's to hear, on the board.
+      ["task", main.code, `🔔 ${main.code} "Publish the report" is ready for your confirmation: all its sub tasks are finished.`],
     ]);
     expect(f.board.unreadFor("Ann").cards.map((u) => [u.id, u.reasons])).toEqual([[main.code, ["review"]]]);
   });
@@ -121,14 +121,12 @@ describe("3. on, where Needs you lists the board (needs_you.task_board)", () => 
 });
 
 describe("4. off (the default)", () => {
-  it("the main task finishes by itself, and the person is told so: a notice, and Finished on the Tasks page", () => {
+  it("the main task finishes by itself: no notice (S-308), and Finished on the Tasks page", () => {
     const f = fleet({});
     const main = run(f);
     expect(f.board.getCard(main.code).status).toBe("done");
     expect(f.board.waitingForPerson()).toEqual([]);
-    expect(f.notices().map((n) => [n.kind, n.card, n.text])).toEqual([
-      ["task", main.code, `✅ ${main.code} "Publish the report" finished by itself: every sub task is done, and nobody had to confirm it. ${gap}`],
-    ]);
+    expect(f.notices()).toEqual([]);
     expect(f.board.unreadFor("Ann").cards.map((u) => [u.id, u.reasons])).toEqual([[main.code, ["finished"]]]);
   });
 });

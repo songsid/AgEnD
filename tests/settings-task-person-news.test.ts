@@ -78,10 +78,11 @@ describe("the switch", () => {
     expect(card).toBeTruthy();
     expect(!!card.closest("details")).toBe(true);
     expect(card.previousElementSibling?.id ?? card.previousSibling?.id).toBe("g-wakes");
-    expect(text(card.querySelector(".s-lab-text"))).toBe("Tell me when main tasks finish");
+    expect(text(card.querySelector(".s-lab-text"))).toBe("Tell me when a main task is ready for my confirmation");
     expect([$("#g-news-main").getAttribute("role"), $("#g-news-main").checked]).toEqual(["switch", true]);
-    expect(text(card.querySelector(".s-info"))).toContain("finishes by itself (its last sub task is done and nobody has to confirm it), or waits for your confirmation, you are told");
-    expect(text(card.querySelector(".s-info"))).toContain("Off: none of these are sent.");
+    expect(text(card.querySelector(".s-info"))).toContain("On: when a main task an agent works on is ready for your confirmation, you are told");
+    expect(text(card.querySelector(".s-info"))).toContain("Off: nothing is sent.");
+    expect(text(card.querySelector(".s-info"))).not.toContain("finishes by itself");
   });
 
   it("an untouched page has nothing to save and shows the 'default' mark", async () => {
@@ -124,9 +125,9 @@ describe("the switch", () => {
   it("speaks 繁體中文 too", async () => {
     (await import("/assets/app-i18n.js")).setLang("zh-TW");
     await open();
-    expect(text($("#g-news").querySelector(".s-lab-text"))).toBe("主任務完成時通知你");
-    expect(text($("#g-news").querySelector(".s-info"))).toContain("Agent 負責的主任務自己完成");
-    expect(text($("#g-news").querySelector(".s-info"))).toContain("關閉：這些通知都不發送");
+    expect(text($("#g-news").querySelector(".s-lab-text"))).toBe("主任務等我確認時通知我");
+    expect(text($("#g-news").querySelector(".s-info"))).toContain("Agent 負責的主任務等你確認時，會通知你");
+    expect(text($("#g-news").querySelector(".s-info"))).toContain("關閉：不發送通知。");
   });
 });
 
