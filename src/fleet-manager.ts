@@ -29026,7 +29026,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // A comment edited or deleted: a notice still waiting that quotes it is withdrawn and told anew with what stands (the waker).
       if (recalled?.length) waker.recalled(recalled);
       waker.note(this.withWriterOrigins(wakes));
-      // A main task that finished by itself, or waits for the person: they are told (Notices, or General on a chat fleet).
+      // A main task that waits for the person's confirmation: they are told (Notices, or General on a chat fleet). S-308: one that
+      // finished by itself is not said (the Tasks page's unread `finished` keeps it).
       if (news.length) this.tellPersonTaskNews(news);
       // step 3: cards waiting for the person are Needs you items; #2355 review: a project's lead routes them too.
       if (ids.length || projects) this.needsYou?.poke();
@@ -29034,8 +29035,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
-   * What the person is told of a main task (docs/design/task-board.md, "The person is told"): it finished by itself because nobody had to
-   * confirm it, or it went to review for them. On a web-only fleet that is a Notice (`task`, with the card to open); on a chat fleet it
+   * What the person is told of a main task (docs/design/task-board.md, "The person is told"): it went to review for them. S-308 (user,
+   * 12/5): a main task that finished by itself (`done`) is not posted or kept as a Notice; the Tasks page's unread `finished` shows it. On a web-only fleet that is a Notice (`task`, with the card to open); on a chat fleet it
    * is said in General, as the daily summary is. A card that waits for them is left to Needs you wherever the fleet asked for it there
    * (needs_you.task_board, web-only or chat: the web Needs you page lists it as well), which lists it with its buttons: it is not said
    * twice. Not throttled (postFleetNews): each notice is its own card's, and a main task is one per many sub tasks, so many finishing
@@ -29046,6 +29047,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const web = !!this.webOnlyPromptPlace();
     for (const n of news) {
       try {
+        if (n.kind === "done") continue;
         if (n.kind === "review" && this.fleetConfig?.needs_you?.task_board === true) continue;
         const text = this.taskNewsText(n);
         if (web) this.recordWebNotice("task", text, n.assignee ?? undefined, n.code);
@@ -29066,16 +29068,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return this.notifyFleetError(text, { throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
   }
 
-  /** One notice's words: the card, what happened, and what is still missing and who is asked to fill it in. */
+  /**
+   * One notice's words: the card and that it is ready for the person's confirmation (S-308, leader-approved). What it still lacks and who
+   * fills it in is not said to the person: the owner is told on the board (wrap_up).
+   */
   private taskNewsText(n: PersonNews): string {
     const title = n.title.length > 80 ? `${n.title.slice(0, 79)}…` : n.title;
-    // Only the board's own move says why (its sub tasks are done); a main task its owner sent to review by hand may have none.
-    const head = t(n.kind === "done" ? "tasks.news_done" : n.auto ? "tasks.news_review" : "tasks.news_review_sent", n.code, title);
-    if (!n.gap) return head;
-    const missing = [n.gap.unchecked ? t("tasks.news_checked", n.checked, n.total) : "", n.gap.noResult ? t("tasks.news_no_result") : ""].filter(Boolean).join(t("tasks.news_join"));
-    const sep = t("tasks.news_sep");
-    const owner = n.assignee && Object.hasOwn(this.fleetConfig?.instances ?? {}, n.assignee) ? `${sep}${t("tasks.news_owner", n.assignee)}` : "";
-    return `${head}${sep}${t("tasks.news_gap", missing)}${owner}`;
+    // Only the board's own move says why (its sub tasks are finished); a main task its owner sent to review by hand may have none.
+    return t(n.auto ? "tasks.news_review" : "tasks.news_review_sent", n.code, title);
   }
 
   /** A card page showing a comment's status reads it again: the card numbers whose comments moved (the page asks for the rest). */
