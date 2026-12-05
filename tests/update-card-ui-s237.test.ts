@@ -78,6 +78,26 @@ it("shows the nvm login-PATH advisory on the update preflight in both languages"
   } finally { i18n.setLang("en", { store: false }); }
 });
 
+it("shows a muted incomplete PATH check in both languages and leaves a successful check quiet", async () => {
+  try {
+    for (const [lang, phrase] of [
+      ["en", "The PATH check didn't finish this time."],
+      ["zh-TW", "這次的 PATH 檢查沒有完成"],
+    ]) {
+      i18n.setLang(lang, { store: false });
+      const render = (loginPath: { kind: "unavailable" } | null) => h(uc.MachineLine, { info: ADMIN({ preflight: { ...SELF, loginPath } }) });
+      await p.mount(render({ kind: "unavailable" }));
+      expect(p.root.querySelector(".uc-machine .muted")?.textContent).toContain(phrase);
+      expect(p.root.querySelector(".uc-cmd")?.textContent).toBe("agend doctor");
+      await p.unmount();
+      await p.mount(render(null));
+      expect(p.root.textContent).not.toContain(phrase);
+      expect(p.root.querySelector(".uc-cmd")).toBeNull();
+      await p.unmount();
+    }
+  } finally { i18n.setLang("en", { store: false }); }
+});
+
 describe("M-3770 1.4: the card on the banner", () => {
   it("offered on a service install: two sentences, Update when idle / Pick a time / Not now; Update when idle answers once with a key", async () => {
     let info = ADMIN();

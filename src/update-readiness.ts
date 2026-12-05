@@ -34,7 +34,7 @@ import { launchMarkerOf } from "./update-selection-preflight.js";
 import { readCurrent } from "./update-journal.js";
 import { launchdSessionType } from "./launchd-service-domain.js";
 import { createRequire } from "node:module";
-import { checkAgendLoginPath, type LoginPathAdvice } from "./agend-login-path.js";
+import { checkAgendLoginPath, type LoginPathAdvice, type LoginPathProbeResult } from "./agend-login-path.js";
 
 export type PreflightClass = "self" | "admin-only" | "stop";
 export type PreflightId = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9" | "P10";
@@ -63,7 +63,7 @@ export interface UpdatePreflight {
   /** The proven install's `agend` (null: not proven): P7 and P10 hold only for this install. */
   install: string | null;
   /** Advisory only. Undefined means this run did not probe the login shell. */
-  loginPath?: LoginPathAdvice | null;
+  loginPath?: LoginPathAdvice | { kind: "unavailable" } | null;
 }
 
 /** What a failing check makes the machine (design §4.1's table). */
@@ -150,7 +150,7 @@ export interface ReadinessDeps extends HostDeps {
   readText(path: string): Promise<string | null>;
   /** A bounded command: its exit status (null: it could not run, or timed out — `timedOut`), stdout and stderr. */
   run(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string; timedOut?: boolean }>;
-  loginPath?(launcher: string): Promise<LoginPathAdvice | "ready" | null>;
+  loginPath?(launcher: string): Promise<LoginPathProbeResult>;
   host(): RuntimeHost;
   now(): number;
 }
@@ -436,7 +436,7 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   const result = summarize(checks, d.now(), { target: checks.some(c => c.id === "P10") ? opts.target ?? null : null, install: install?.agend ?? null });
   if (!opts.localOnly && install && !install.linked && d.loginPath && opts.checkLoginPath?.()) {
     const loginPath = await d.loginPath(install.agend).catch(() => null);
-    result.loginPath = loginPath === "ready" ? null : loginPath ?? undefined;
+    if (loginPath !== "skipped") result.loginPath = loginPath === "ready" ? null : loginPath ?? { kind: "unavailable" };
   }
   return result;
 }

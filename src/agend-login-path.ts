@@ -66,9 +66,11 @@ function loginCommand({ shell, home, user }: LoginPathAccount): Promise<string |
   });
 }
 
-export async function checkAgendLoginPath(launcher: string, home?: string): Promise<LoginPathAdvice | "ready" | null> {
+export type LoginPathProbeResult = LoginPathAdvice | "ready" | "skipped" | null;
+
+export async function checkAgendLoginPath(launcher: string, home?: string): Promise<LoginPathProbeResult> {
   const who = account();
-  return who ? await probeAgendLoginPath(launcher, { ...who, home: home ?? who.home }) : null;
+  return who ? await probeAgendLoginPath(launcher, { ...who, home: home ?? who.home }) : "skipped";
 }
 
 export async function probeAgendLoginPath(launcher: string, who: LoginPathAccount): Promise<LoginPathAdvice | "ready" | null> {

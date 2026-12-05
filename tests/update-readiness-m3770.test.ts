@@ -190,6 +190,20 @@ it("a login-shell warning is advisory and survives the local admission recheck",
   expect(mergePreflight(full, { ...local, install: "/different/bin/agend" }, null).loginPath).toBeUndefined();
 });
 
+it("distinguishes a failed PATH probe from a successful or intentionally skipped one", async () => {
+  const { d } = rig();
+  const checked = () => runUpdatePreflight({ checkLoginPath: () => true }, d);
+  const baseline = await runUpdatePreflight({}, d);
+  for (const result of [null, "ready", "skipped"] as const) {
+    d.loginPath = async () => result;
+    const view = await checked();
+    expect(view.loginPath).toEqual(result === null ? { kind: "unavailable" } : result === "ready" ? null : undefined);
+    expect(view).toMatchObject({ class: baseline.class, pressHere: baseline.pressHere, checks: baseline.checks });
+  }
+  d.loginPath = async () => { throw new Error("spawn failed"); };
+  expect((await checked()).loginPath).toEqual({ kind: "unavailable" });
+});
+
 describe("M-3770 P3: the service brings it back", () => {
   it("a detached fleet is admin-only (not-service)", async () => {
     const p = await runUpdatePreflight({}, rig({ cgroup: "0::/user.slice/user-1000.slice/session-3.scope\n", notify: false }).d);

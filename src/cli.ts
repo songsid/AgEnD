@@ -1232,7 +1232,7 @@ program
       const { collectDoctorReport, formatDoctorReport } = await import("./doctor.js");
       const { checkAgendLoginPath } = await import("./agend-login-path.js");
       const loginPath = installPrefixOf(packageDir) ? await checkAgendLoginPath(join(packageDir, "launcher", "agend")) : null;
-      const report = await collectDoctorReport(DATA_DIR, inspectService(), { loginPath: loginPath === "ready" ? null : loginPath });
+      const report = await collectDoctorReport(DATA_DIR, inspectService(), { loginPath: typeof loginPath === "object" ? loginPath : null });
       console.log(formatDoctorReport(report));
       if (report.errors > 0) process.exitCode = 1;
     }
