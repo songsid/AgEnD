@@ -5,8 +5,8 @@
 // - The developer blocks on a question: Home lists it, marked as asked of the lead first; the lead answers on the card.
 // - The developer finishes; the reviewer takes the review step: the main task's tile shows who works on it now (the
 //   reviewer, not the lead who owns it) and the card's Now and Dispatched by rows.
-// - The reviewer finishes: the main task reaches the person not wrapped up — To fill in on its tile, what is missing on
-//   Home; Confirm asks first, Confirm anyway with a note confirms it.
+// - The reviewer finishes: the main task reaches the person with its checklist unticked — the count on its tile and on
+//   Home (S-310); Confirm asks first, Confirm anyway with a note confirms it.
 // - The wakes (first case): the lead's question and wrap-up, the developer's answer, the reviewer's ready — each a
 //   "[Task board]" notice from AgEnD in the delivery outbox; the person's confirmation tells nobody (#2801). The
 //   gathering window and the wait for an agent's own message are shortened for the smoke.
@@ -134,13 +134,13 @@ for (const c of matrix()) {
     await p.page.screenshot({ path: shotPath(SMOKE, c, "3-card-now-dispatcher") });
     await p.page.keyboard.press("Escape");
 
-    // The reviewer finishes: the main task reaches the person not wrapped up.
+    // The reviewer finishes: the main task reaches the person with its checklist unticked.
     tool(db, REVIEWER, { action: "move", id: "S-2", to: "done", result: labelOf(c, { en: "Looks good", zh: "沒問題" }) });
-    await p.page.waitForSelector(`${tile} .tb-tag.wrapup`, { timeout: 10000 });
-    chk.toFillInTag = (await text(p.page, `${tile} .tb-tag.wrapup`)) === labelOf(c, { en: "To fill in", zh: "待補齊" });
+    await p.page.waitForSelector(`${tile} .tb-tile-note.wrapup`, { timeout: 10000 });
+    chk.checklistTag = (await text(p.page, `${tile} .tb-tile-note.wrapup`)) === labelOf(c, { en: "0 of 2 checklist items ticked", zh: "清單已勾 0/2 項" });
     await clickVisible(p.page, ".tb-bar-head .btn-ghost");
     await p.page.waitForSelector(".tb-wait-reason.wrapup", { timeout: 10000 });
-    chk.homeSaysWhatIsMissing = (await text(p.page, ".tb-wait-reason.wrapup")).length > 5;
+    chk.homeShowsChecklist = (await text(p.page, ".tb-wait-reason.wrapup")) === labelOf(c, { en: "0 of 2 checklist items ticked", zh: "清單已勾 0/2 項" });
     await clickVisible(p.page, ".tb-wait-row .btn-primary");
     await p.page.waitForSelector("dialog[open] textarea", { timeout: 10000 });
     await p.page.screenshot({ path: shotPath(SMOKE, c, "4-confirm-asks-first") });
