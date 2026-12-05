@@ -797,7 +797,7 @@ function HubChats() {
   const listed = id ? rs.rooms.find((r) => r.id === id) : null;
   const room = id ? (listed ? listed.legacy || listed : rs.loaded ? { id, exposureName: "", ownerName: "", features: [] } : null) : null;
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
-  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${id} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""}
+  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""}
     rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;

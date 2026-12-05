@@ -631,9 +631,11 @@ function keepDetail(scope, roomId, d) {
   const key = `${scope}\n${roomId}`;
   lastDetails.delete(key); lastDetails.set(key, d);
   if (lastDetails.size > LAST_DETAILS_MAX) lastDetails.delete(lastDetails.keys().next().value);
-  if (Array.isArray(d.room?.features)) lastFeatures.set(scope, d.room.features);
+  // A group room's files are the Hub's (its file store); a one-to-one chat's are its own Fleet link's, so only a group's are kept.
+  if (d.room?.kind === "group" && Array.isArray(d.room.features)) lastFeatures.set(scope, d.room.features);
 }
 const keptDetail = (scope, roomId) => (scope ? lastDetails.get(`${scope}\n${roomId}`) || null : null);
+const forgetDetail = (scope, roomId) => { if (scope) lastDetails.delete(`${scope}\n${roomId}`); };
 const RAIL_KEY = "agend_hub_context";
 const roomRailOpen = () => { try { return localStorage.getItem(RAIL_KEY) !== "0"; } catch { return true; } };
 const setRoomRailPref = (open) => { try { localStorage.setItem(RAIL_KEY, open ? "1" : "0"); } catch { /* not remembered */ } };
@@ -645,7 +647,8 @@ const setRoomRailPref = (open) => { try { localStorage.setItem(RAIL_KEY, open ? 
  */
 export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
-  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId]);
+  // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
+  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId, scope]);
   const [pinsOpen, setPinsOpen] = useState(false);
   useEffect(() => () => store.stop(), [store]);
   const [, tick] = useState(0);
@@ -694,14 +697,18 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     setLeaveError("");
     const m = await import("./hub-room-settings.js").catch(() => null);
     if (typeof m?.leaveRoom !== "function") return;
-    const r = await m.leaveRoom(client, roomId, store.detail()?.me?.id || meId);
+    const id = store.detail()?.me?.id || meId;
+    if (!id) return;                      // M-4169: not before this visit's own read names me (the menu holds it disabled)
+    const r = await m.leaveRoom(client, roomId, id);
     if (r.ok) onLeft(); else setLeaveError(r.text);
   };
-  // M-4169: the room's own read, else what this page last read for it (above); the list's row until either is here.
+  // M-4169: the room's own read, else what this page last read for it (above) while that read is on the way; the list's
+  // row until either is here. A refused read (or a room I am no longer in) shows none of it and forgets it.
   const read = store.detail();
-  useEffect(() => { keepDetail(scope, roomId, read); }, [read]);
-  const detail = read || keptDetail(scope, roomId);
-  const kept = !detail && listed && lastFeatures.get(scope);
+  const refused = !read && (!!store.error() || store.closed());
+  useEffect(() => { if (read) keepDetail(scope, roomId, read); else if (refused) forgetDetail(scope, roomId); }, [read, refused]);
+  const detail = read || (refused ? null : keptDetail(scope, roomId));
+  const kept = !detail && !refused && listed?.kind === "group" && lastFeatures.get(scope);
   const room = detail?.room || (kept ? { ...listed, features: kept } : listed) || {}, group = room.kind === "group";
   // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
   // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
@@ -871,7 +878,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     narrow && inOffice ? { key: "officeMore", label: hroom("officeOptions"), icon: "settings", onSelect: () => setOfficeMore(true) } : null,
     group && detail?.me?.role === "member" && detail?.settings?.membersCanAddOwnAgents === true && room.archived !== true && typeof client.roomOwnAgentCandidates === "function" ? { key: "ownAgents", label: roomSettingsText("addOwnAgents"), icon: "plus", onSelect: openOwnAgents } : null,
     group && detail?.me?.role === "manager" ? { key: "settings", label: hroom("roomSettings"), icon: "settings", onSelect: openSettings } : null,
-    group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", onSelect: () => { void leave(); } } : null,
+    group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", disabled: !read?.me?.id, onSelect: () => { void leave(); } } : null,
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: () => setPinsOpen(true) } : null,
     // M-4169: while the room's first read is out, so ⋯ is in the header from the first frame (its tools don't move).
     !narrow && (detail?.me || !read) ? { key: "fullWidth", checkbox: true, checked: fullWidth, label: t("chat.fullWidth"), onSelect: () => { setHubChatWide(!fullWidth); setFullWidth(!fullWidth); } } : null,
@@ -888,7 +895,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     : room.assistant ? hroom("providedByHub") : room.agent?.answerOnly ? hp("answerOnlyAsker") : String(room.agent?.owner?.name || "");
   // M-3591: the panel takes the members rail's place while it shows a page (the members button brings the rail back).
   // M-4169: its place is kept while the panel or the room's read is on the way (no frame without it, then with it).
-  const showRail = wide && rail && Panel !== false && group && !(panelOpen && !inOffice);
+  const showRail = wide && rail && Panel !== false && group && !refused && !(panelOpen && !inOffice);
   // The Fleet chat's working bar (Lumen): 「Notes 正在處理」, or 「2 個 Agent 正在處理」 — the answer row only when it arrives.
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
   const working = workingLine({ members: store.workers().map((w) => ({ ...w, presence: "working" })) });

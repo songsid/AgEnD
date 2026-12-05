@@ -31,27 +31,42 @@ afterEach(async () => {
   g.EventSource = realES; g.matchMedia = realMM; g.fetch = realFetch;
 });
 
-/** A desk (the rail's width) on the weekly room; `held` rooms' reads (GET /hub/v1/rooms/<id>) wait until released. */
-async function desk(storage: Record<string, string> = {}) {
-  const fx = createHubRoomsFixture();
-  const held = new Map<string, Array<() => void>>();
+/**
+ * A desk (the rail's width) on the weekly room. A room's read (GET /hub/v1/rooms/<id>) is answered when asked, then waits
+ * while its room is `held` (an answer computed before a change, landing after it); `refuse` answers it 403; `patch` edits
+ * an answer's body (the fixture sends no `features`: the Hub's file capability is added where a case needs it).
+ */
+async function desk({ patch, url = "/ui/hub?room=room-weekly" }: { patch?: (path: string, body: any) => void; url?: string } = {}) {
+  const fx = createHubRoomsFixture({ csrf: `csrf-${++signIns}` });   // each case its own sign-in: the page's reads are not shared
+  const held = new Map<string, Array<() => void>>(), refused = new Set<string>(), calls: string[] = [];
   const hold = (id: string) => { held.set(id, []); };
   const release = (id: string) => { const waiting = held.get(id) || []; held.delete(id); for (const go of waiting) go(); };
-  g.fetch = async (url: string, init?: any) => {
-    const m = String(url).match(/\/hub\/v1\/rooms\/([^/?]+)$/);
-    if (m && (!init || !init.method || init.method === "GET") && held.has(m[1]!)) await new Promise<void>((go) => held.get(m[1]!)!.push(go));
-    return fx.fetch(url, init);
+  const refuse = (id: string) => { refused.add(id); };
+  g.fetch = async (input: string, init?: any) => {
+    const method = init?.method || "GET", path = new URL(String(input), "http://127.0.0.1:19280").pathname;
+    calls.push(`${method} ${path}`);
+    const id = path.match(/^\/hub\/v1\/rooms\/([^/]+)$/)?.[1];
+    let res: any = id && method === "GET" && refused.has(id)
+      ? { ok: false, status: 403, headers: { get: () => null }, json: async () => ({ code: "denied" }) }
+      : await fx.fetch(input, init);
+    if (patch && res.ok) { const body = await res.json(); patch(path, body); const bytes = JSON.stringify(body); res = { ...res, json: async () => JSON.parse(bytes) }; }
+    if (id && method === "GET" && held.has(id)) await new Promise<void>((go) => held.get(id)!.push(go));
+    return res;
   };
   g.EventSource = fx.EventSource;
-  const pg = page({ url: "http://127.0.0.1:19280/ui/hub?room=room-weekly", storage: { agend_tour_done: "1", ...storage } });
+  const pg = page({ url: `http://127.0.0.1:19280${url}`, storage: { agend_tour_done: "1" } });
   g.matchMedia = (q: string) => ({ matches: /min-width/.test(q), addEventListener() {}, removeEventListener() {} });
   pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub");
   mounted.push(pg);
   i18n.setLang("en", { store: false });
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
-  return { pg, hold, release };
+  return { pg, fx, hold, release, refuse, calls };
 }
+/** The Hub's file store, as a group room's read says it (every group room) and as a one-to-one chat's own row says it. */
+let signIns = 0;
+const FILES = ["attachments-v1"];
+const groupsTakeFiles = (path: string, body: any) => { if (/^\/hub\/v1\/rooms\/[^/]+$/.test(path) && body?.room?.kind === "group") body.room.features = FILES; };
 const $ = (pg: AppPage, sel: string) => pg.root.querySelector(sel) as any;
 const roomPage = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"]`);
 const members = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] > .u-rail .hub-room-members`);
@@ -109,5 +124,101 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     $(pg, '.hub-room-page[data-room="room-rd"] .hub-room-rail-toggle').click(); await settle(10);
     await until(() => members(pg, "room-rd"));
     expect(g.localStorage.getItem("agend_hub_context")).toBe("1");
+  });
+
+  it("Leave waits for this visit's own read: held, it is there but disabled and sends nothing; after the read it leaves with my id", async () => {
+    const { pg, hold, release, calls } = await desk();
+    await until(() => members(pg, "room-weekly"));
+    await go("/ui/hub?room=room-rd");
+    await until(() => members(pg, "room-rd"));
+    hold("room-weekly");
+    await go("/ui/hub?room=room-weekly");
+    await until(() => members(pg, "room-weekly"));                     // the cached read: the frame is the room's
+    const leaveItem = async () => {
+      if (!pg.root.querySelector("[role=menuitem]")) { $(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-menu > button').click(); await settle(10); }
+      return [...pg.root.querySelectorAll("[role=menuitem]")].find((b: any) => /Leave/.test(String(b.textContent))) as any;
+    };
+    const held = await leaveItem();
+    expect(held, "Leave is in ⋯ (the menu keeps its items)").toBeTruthy();
+    expect(held.hasAttribute("disabled") || held.getAttribute("aria-disabled") === "true", "disabled while the read is out").toBe(true);
+    held.click(); await settle(20);
+    expect(calls.filter((c) => c.startsWith("DELETE")), "nothing sent").toEqual([]);
+    release("room-weekly"); await settle(30);
+    const live = await leaveItem();
+    expect(live.hasAttribute("disabled") || live.getAttribute("aria-disabled") === "true").toBe(false);
+    live.click();
+    await until(() => calls.some((c) => c.startsWith("DELETE")));
+    expect(calls.filter((c) => c.startsWith("DELETE"))).toEqual(["DELETE /hub/v1/rooms/room-weekly/members/person-wang"]);
+  });
+
+  it("a one-to-one chat's Attach is its own row's: a group read before never lends or takes it (read held)", async () => {
+    // The helper's row says nothing about files; the report chat's row says it takes them. Every group read says the Hub does.
+    const { pg, hold } = await desk({ patch: (path, body) => {
+      groupsTakeFiles(path, body);
+      if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-report") r.features = FILES;
+    } });
+    await until(() => members(pg, "room-weekly"));
+    await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] #attachBtn'));
+    hold("room-helper"); hold("room-report"); hold("room-rd");
+    await go("/ui/hub?room=room-helper");
+    await until(() => roomPage(pg, "room-helper")); await settle(5);
+    expect($(pg, '.hub-room-page[data-room="room-helper"] #attachBtn'), "not lent by the group read").toBeNull();
+    await go("/ui/hub?room=room-report");
+    await until(() => roomPage(pg, "room-report")); await settle(5);
+    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "its own row's").toBeTruthy();
+    // A group's first visit takes the Hub's, from the last group read.
+    await go("/ui/hub?room=room-rd");
+    await until(() => roomPage(pg, "room-rd")); await settle(5);
+    expect($(pg, '.hub-room-page[data-room="room-rd"] #attachBtn')).toBeTruthy();
+  });
+
+  it("…nor takes it: group reads saying no files leave a one-to-one chat's own Attach (read held)", async () => {
+    const { pg, hold } = await desk({ patch: (path, body) => {
+      if (/^\/hub\/v1\/rooms\/[^/]+$/.test(path) && body?.room?.kind === "group") body.room.features = [];
+      if (path === "/hub/v1/rooms") for (const r of body.rooms || []) if (r.id === "room-report") r.features = FILES;
+    } });
+    await until(() => members(pg, "room-weekly"));
+    hold("room-report");
+    await go("/ui/hub?room=room-report");
+    await until(() => roomPage(pg, "room-report")); await settle(5);
+    expect($(pg, '.hub-room-page[data-room="room-report"] #attachBtn'), "its own row's, not the group's").toBeTruthy();
+  });
+
+  it("a refused read shows none of the last read: no members, purpose or rail; it is forgotten", async () => {
+    const { pg, refuse } = await desk();
+    await until(() => members(pg, "room-weekly"));
+    await go("/ui/hub?room=room-rd");
+    await until(() => members(pg, "room-rd"));
+    refuse("room-weekly");
+    await go("/ui/hub?room=room-weekly");
+    await until(() => roomPage(pg, "room-weekly"));
+    await settle(30);
+    expect(members(pg, "room-weekly"), "the last read's members are gone").toBeNull();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail'), "no rail for a refused room").toBeNull();
+    expect($(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card'), "no purpose card from the last read").toBeNull();
+  });
+});
+
+describe("another sign-in on the same room (M-4169, Prism on #4841)", () => {
+  it("a sign-in change keeps the room but not the last sign-in's read, nor a read it had in flight", async () => {
+    const thread = await import("/ui/js/hub-room-thread.js") as any;
+    const { pg, fx, hold, release } = await desk({ url: "/ui/hub?view=new" });
+    const listed = (await (await g.fetch("/hub/v1/rooms")).json()).rooms.find((r: any) => r.id === "room-weekly");
+    const at = (scope: string) => h(thread.HubRoomPage, { roomId: "room-weekly", listed, Thread: () => null, client: client.hubClient(), scope });
+    const box = pg.document.createElement("div"); pg.root.appendChild(box);
+    const { render } = await import("/assets/app-html.js") as any;
+    render(at("wang\ncsrf-1"), box);
+    await until(() => box.querySelector(".u-rail .hub-room-members"));
+    // Signed in again: the first sign-in's read is still out (answered before a fourth person joined).
+    hold("room-weekly");
+    render(at("wang\ncsrf-1"), box); await settle(5);
+    fx.rooms.find((r: any) => r.id === "room-weekly")!.members.push({ id: "person-lin", kind: "person", name: "林小華", role: "member", presence: "online" });
+    void client.hubClient().signIn("lee", "pw-lee");             // the client retires the reads it had out (another person now)
+    render(at("lee\ncsrf-2"), box); await settle(5);
+    expect(box.querySelector(".u-rail .hub-room-members"), "nothing read for the last sign-in").toBeNull();
+    release("room-weekly"); await settle(30);
+    await until(() => box.querySelector(".u-rail .hub-room-members"));
+    await until(() => /4 people/.test(String(box.querySelector(".hub-chat-title")?.textContent)));   // the new sign-in's own read
+    render(null, box);
   });
 });
