@@ -1,0 +1,4 @@
+shot 03-code-live a live code: step 2 done by the code; step 3 sentence + Copy | Let members connect Fleets | Three steps. Each one is checked against what the Hub has saved. | Let members connect Fleets with their organization account Done | Allow organization-account Fleet connections | Who can connect a Fleet Done | Use the allowed list or a join code; either is enough. | Done because a join code is live: anyone it covers can connect. | Edit the allowed list | Create join code | Active Connected 0 / 30 | 7XHC-B9ZR | In AgEnD Settings → Hub, enter hub.example.test:40039 an
+slot in step 2: 1 | slot in step 3: 0 | step 3 buttons: 1
+errors:
+  console An SSL certificate error occurred when fetching the script.

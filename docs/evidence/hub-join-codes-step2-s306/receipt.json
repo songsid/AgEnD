@@ -5,10 +5,10 @@
  "frames": {
   "01": "step 1 off: step 2 shows the hint and the paused line, the join codes sit in step 2 with Create join code off; step 3 paused",
   "02": "step 1 on, no allowed-list entry, no code: step 2 lead line \"Use the allowed list or a join code; either is enough.\"; step 3 says Finish step 2 first",
-  "03": "a live code made with Create join code in step 2: step 2 Done by the code, the code listed in step 2; step 3 is the sentence and Copy only"
+  "03": "a live code made with Create join code in step 2: step 2 Done by the code, the code listed in step 2; step 3 is the sentence and Copy only; step 3 adds the line for members who join with a join code (Lumen + Prism, leader copy)"
  },
  "checks": "Each run logged: slot #hubEnrolmentCodeSlot in step 2 = 1, in step 3 = 0, step 3 buttons = 1. A reload after frame 03 (frame 04, log only) showed the same card.",
- "not_shown": "The delegated manager branch of step 2 (step2AdminCode \"below\") needs a second directory account holding a Manage joining role; covered by tests/hub-u2-join-steps-2932.test.ts and tests/hub-join-manage-ui-s294.test.ts.",
+ "not_shown": "The delegated manager branch of step 2 (step2AdminCode \"below\") needs a second directory account holding a Manage joining role; covered by tests/hub-u2-join-steps-2932.test.ts and tests/hub-join-manage-ui-s294.test.ts. The code-only step 2 lead (step2CodeOnly) needs a session without group permissions; covered by the mounted S-306 test.",
  "pictures": [
   {
    "file": "desk-en-01-step1-off.png",
@@ -22,8 +22,8 @@
   },
   {
    "file": "desk-en-03-code-live.png",
-   "source": "eb42bbe91c53f984897c24f0eb0eea0a4468a3ef",
-   "sha256": "41a4b860089b13d4f69460575e3dbb8146c7682f9c485e64f71045f73a229f2d"
+   "source": "89f1b03b2701098cedb484c15a338c8ea484f4fe",
+   "sha256": "777b4f2fb2ce73e00b6ca9f2b07318e2a174acbfb20a31e21709ed05cfccdb98"
   },
   {
    "file": "desk-zh-TW-01-step1-off.png",
@@ -37,8 +37,8 @@
   },
   {
    "file": "desk-zh-TW-03-code-live.png",
-   "source": "eb42bbe91c53f984897c24f0eb0eea0a4468a3ef",
-   "sha256": "89eed576d905a334a23dd41f4e1b003e3765e4387dac0e22966019371eb546a0"
+   "source": "89f1b03b2701098cedb484c15a338c8ea484f4fe",
+   "sha256": "30477bfb144bcec759a890a38f8475bad67b5f711242ba3276dede31dc7454c0"
   },
   {
    "file": "phone-en-01-step1-off.png",
@@ -73,6 +73,7 @@
  ],
  "notes": [
   "The four runs share one scratch Hub. Each run ends the previous run's live code before frame 01, so later runs list one to three Ended codes (desk en shows the empty state, phone zh-TW three Ended rows).",
-  "The code rows and their spacing are the join-code list's own unchanged layout; only its place moved from step 3 to step 2."
+  "The code rows and their spacing are the join-code list's own unchanged layout; only its place moved from step 3 to step 2.",
+  "Desk frame 03 (en, zh-TW) re-shot on 89f1b03b for the step 3 join-code line; phone frame 03 is from eb42bbe9, without that line. Desk frames 01-02 are from eb42bbe9: their state shows none of the later changes (the code-only and delegated step 2 leads, the step 3 line, the skill text)."
  ]
 }
