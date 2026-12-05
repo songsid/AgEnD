@@ -32,7 +32,7 @@ describe("the new words, en and zh-TW", () => {
     ["hub-enrolment-code-strings.js", ['group: "One AD group"', 'group: "一個 AD 群組"', 'groupLabel: "AD 群組"', 'used: "已連接']],
     ["hub-company-join-strings.js", ["People allowed by the allowed list or a role, or holding a join code or invitation", "允許清單或角色允許的人，以及拿到加入碼或邀請的人"]],
     ["hub-group-strings.js", ["只要符合清單上任一個 AD 群組、團隊或人員就允許；被排除的人一律不允許。", "create a join code to invite members", "建立加入碼邀請成員", 'capAsk: "和 Agent 聊天"']],
-    ["hub-roles-strings.js", ["最多 8 台 Fleet", "Can't see or change the allowed list.", "看不到也不能改允許清單。", '"ask_agents": "和 Agent 聊天"']],
+    ["hub-roles-strings.js", ["最多 8 台 Fleet", "People who can edit Hub settings manage the allowed list.", "允許清單由能編輯 Hub 設定的人管理。", "Can't edit roles.", '"ask_agents": "和 Agent 聊天"']],
     ["hub-people-choices.js", ['addPeopleTeams: "新增人員或團隊：輸入名稱搜尋"']],
     ["hub-company-join-strings.js", ['adminTitle: "Organization sign-in connections"']],
     ["hub-people-index.js", ["a snapshot of eligible people and of people already active on the Hub", "departments and directory IDs", "the search list would hold more than {0} people",
