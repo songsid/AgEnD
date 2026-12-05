@@ -113,6 +113,18 @@ describe("#2246 step 3: task board cards in Needs you", () => {
       ["Open the card", "/ui/fleet?card=M-3"], ["Open chat", "/ui/chat/api-server"], ["Open the card", "/ui/fleet?card=S-5"]]);
     expect(reqs).toEqual([]);
   });
+  it("M-4164: no gap and an older server's gap (unchecked/noResult, no total) both render the title alone", async () => {
+    app.appStore.set({ needs: [
+      { id: "task:u3:review:1", type: "task", instance: "api-server", reason: "task_review", detail: "(the fleet's words)", since: Date.now() - 60_000,
+        card: { code: "M-7", version: 1, title: "All ticked" } },
+      { id: "task:u4:review:1", type: "task", instance: "api-server", reason: "task_review", detail: "(the fleet's words)", since: Date.now() - 60_000,
+        card: { code: "M-8", version: 1, title: "Older server", gap: { unchecked: 0, noResult: true } } },
+      { id: "task:u5:review:1", type: "task", instance: "api-server", reason: "task_review", detail: "(the fleet's words)", since: Date.now() - 60_000,
+        card: { code: "M-9", version: 1, title: "Older server, unticked", gap: { unchecked: 2, noResult: true } } },
+    ] });
+    await mount(); await settle(4);
+    expect(p.root.querySelectorAll(".n-detail").map((e: any) => e.textContent)).toEqual(["M-7 All ticked", "M-8 Older server", "M-9 Older server, unticked"]);
+  });
 });
 
 describe("#2829 configuration issues", () => {

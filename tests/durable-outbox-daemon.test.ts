@@ -634,7 +634,7 @@ describe("MCP durable response delivery tracking", () => {
     try {
       // No pane of this target is known any more, so its in-flight attempt stays fenced (the fail-safe outcome) —
       // and "@3" was never captured as its evidence.
-      await expect(manager.lifecycle.start("worker", config, false)).rejects.toThrow(/could not confirm that its previous CLI window closed/);
+      await expect(manager.lifecycle.start("worker", config, false)).rejects.toThrow(/stays stopped until its previous CLI window is confirmed closed/);
       expect(start).not.toHaveBeenCalled();
       expect(captured).not.toContain("@3");
       expect(existsSync(join(instanceDir, "window-id"))).toBe(false);
@@ -690,7 +690,7 @@ describe("MCP durable response delivery tracking", () => {
     const start = vi.spyOn(Daemon.prototype, "start").mockResolvedValue();
     const notify = vi.spyOn(manager as any, "notifyFleetError");
     try {
-      await expect(manager.lifecycle.start("worker", config, false)).rejects.toThrow(locale === "en" ? "could not confirm that its previous CLI window closed" : "無法確認先前的 CLI 視窗已關閉");
+      await expect(manager.lifecycle.start("worker", config, false)).rejects.toThrow(locale === "en" ? "stays stopped until its previous CLI window is confirmed closed" : "會先保持停止，等確認先前的 CLI 視窗已關閉");
       expect(start).not.toHaveBeenCalled();
       expect(replacementStore.get(row.deliveryId)).toMatchObject({ state: "uncertain", reconciliationPending: false });
       expect(notify).toHaveBeenCalledOnce();

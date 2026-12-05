@@ -234,3 +234,29 @@ describe("in the fleet: the board's cards in Needs you, and a move from the chat
     scheduler.db.close();
   });
 });
+
+describe("M-4164: the checklist note's boundaries", () => {
+  it("a card in review with every item ticked and no result shows no note and no gap; a partly ticked one shows the count", () => {
+    const d = mkdtempSync(join(tmpdir(), "needs-tasks-ticked-")); dirs.push(d);
+    writeFileSync(join(d, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
+    const fm = new FleetManager(d) as unknown as Record<string, any>;
+    fm.fleetConfig = { defaults: {}, instances: { "dev-a": {} } };
+    const scheduler = new Scheduler(join(d, "scheduler.db"), () => {}, { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => false);
+    fm.scheduler = scheduler;
+    const board = scheduler.db.board;
+    const ann = { kind: "person" as const, name: "Ann" }, dev = { kind: "instance" as const, name: "dev-a" };
+    const [done, part] = board.createCards(ann, { cards: [
+      { title: "All ticked", assignee: "dev-a", acceptance: ["one", "two"] },
+      { title: "Half ticked", assignee: "dev-a", acceptance: ["one", "two"] },
+    ] }).cards;
+    for (const [c, check] of [[done!, [1, 2]], [part!, [1]]] as const) {
+      board.moveCard(dev, c.code, "claimed"); board.updateCard(dev, c.code, { check: [...check] }); board.moveCard(ann, c.code, "review");
+    }
+    expect(board.getCard(done!.code).result ?? "").toBe("");
+    const items = fm.needsYouTasks() as TaskInput[];
+    expect(items.map(i => [i.code, i.note, i.gap ?? null])).toEqual([
+      [done!.code, "", null],
+      [part!.code, "1 of 2 checklist items ticked", { unchecked: 1, total: 2 }],
+    ]);
+  });
+});

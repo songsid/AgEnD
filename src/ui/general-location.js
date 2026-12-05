@@ -9,14 +9,14 @@ import { ModelSelect } from "./settings-dialogs.js";
 register("generalLocation", {
   en: {
     label: "Run General on", host: "This AgEnD host", windows: "Paired Windows PC",
-    offline: "General’s Windows PC is offline. AgEnD is still running here. Reconnect that PC, or switch General back to this host in Settings. Resend any pending request that still matters.",
+    offline: "General’s Windows PC is offline. AgEnD is still running here. Reconnect that PC, or switch General back to this host in Settings. Waiting requests are stopped: resend a failed one if it still matters, and check whether an uncertain one already ran before resending it.",
     exit: "General stays where it was until its previous process is confirmed stopped. Reconnect its PC or use the existing stopped-process recovery, then try again.",
     start: "General’s location was saved, but it could not start there. Check Needs you and choose Start or switch back. Its previous conversation is kept.",
     history: "Host and Windows conversations stay separate. Switching does not copy or merge their history.",
   },
   "zh-TW": {
     label: "General 執行位置", host: "這台 AgEnD 主機", windows: "已配對的 Windows 電腦",
-    offline: "General 所在的 Windows 電腦已離線。AgEnD 仍在這台主機運作。請重新連線那台電腦，或到設定把 General 切回這台主機。待處理的請求如果還需要，請再送一次。",
+    offline: "General 所在的 Windows 電腦已離線。AgEnD 仍在這台主機運作。請重新連線那台電腦，或到設定把 General 切回這台主機。等待中的請求已停止：顯示失敗且仍需要的，請再送一次；結果不明的，請先確認是否已執行，再決定是否重送。",
     exit: "General 維持在原位置，要先確認前一個程序已停止。請重新連線那台電腦，或完成現有的程序停止復原，再試一次。",
     start: "General 的執行位置已儲存，但在那裡未能啟動。請到「等你處理」選擇啟動或切回原位置。先前的對話都保留著。",
     history: "主機與 Windows 各自保留對話，切換時不會複製或合併對話紀錄。",

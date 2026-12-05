@@ -55,7 +55,7 @@ describe("context_lost reaches the user (#749 item 2)", () => {
     expect(notifyInstanceTopic).toHaveBeenCalledTimes(2);
     expect(insert).toHaveBeenCalledWith("worker", "context_lost", { reason: "resume_repeatedly_failed", attempts: 3 });
     expect(webhookEmit).toHaveBeenCalledWith("context_lost", "worker", { reason: "resume_repeatedly_failed", attempts: 3 });
-    expect(t("inst.context_lost", "worker", "3")).toMatch(/worker.*3.*fresh/);
+    expect(t("inst.context_lost", "worker", "3")).toMatch(/worker.*fresh.*3/);
   });
 
   it("is not swallowed by a planned restart or a storm window — a restart is when people expect continuity", () => {

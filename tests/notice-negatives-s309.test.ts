@@ -58,6 +58,21 @@ describe("S-309: the leader's rulings, pinned to the byte", () => {
   it("#102 web only keeps the useful fact, positively", () => pin("qs.mode_web_chosen", [],
     "Web only: you'll use AgEnD from the web dashboard, and the bot-token step is skipped.",
     "只用網頁：之後都在網頁儀表板使用 AgEnD，並略過 bot token 步驟。"));
+  it("review #4830: an admin turns request-based approvals on again after the listed items", () => pin("settings_confirm.result.request_context_blocked", [],
+    "Finish the items in Settings → Access & security, then turn this on again.",
+    "請先完成「設定 → 存取與安全」列出的項目，再重新開啟。"));
+  it("review #4830: General's held input — resend a failed one, check an uncertain one first", () => {
+    pin("general_location.input_not_replayed", [],
+      "General went offline or moved before this was confirmed. Resend it only if it shows failed; if it is uncertain, check whether it already ran first.",
+      "General 在確認之前離線或移動了。只有顯示失敗時才重送；結果不明的，請先確認是否已經執行。");
+    for (const key of ["general_location.offline", "general_location.confirm_windows"]) {
+      setLocale("en"); expect(t(key, "PC")).toMatch(/resend .*failed.*check .*uncertain/i);
+      setLocale("zh-TW"); expect(t(key, "PC")).toMatch(/失敗.*再送一次.*結果不明.*先確認/);
+    }
+  });
+  it("review #4830: the Hub clock warning — not delivered; delivered only if a retry succeeds before expiry", () => pin("hub.room.clockSkew", [],
+    "This computer's clock differs from the Hub's, or the request arrived too late, so the question has not reached the agent. Check both clocks; it reaches the agent if a Hub retry succeeds before it expires.",
+    "這台電腦與 Hub 的時鐘可能不同，或問題送達得太晚，所以問題沒有交給 Agent。請檢查兩邊的時間；若 Hub 在問題到期前重試成功，問題就會交給 Agent。"));
   it("Needs you: one checklist fact for the person deciding (no 'not wrapped up', no 'no result')", () => {
     pin("needs.task_checklist", ["1", "3"], "1 of 3 checklist items ticked", "清單已勾 1/3 項");
     for (const gone of ["needs.task_gap", "needs.task_gap_unchecked", "needs.task_gap_no_result", "needs.task_gap_join"]) {
