@@ -245,15 +245,15 @@ what the Hub has saved.
    also completes this step.
    - Group search needs Active Directory over LDAPS. If the directory cannot list groups the card says so: check it
      with **Edit AD connection** on the Administration page, or use individual invitations or a join code.
-   - If the directory cannot list groups, step 2 has no allowed-list link and says "Create a join code below; a live code
+   - When the allowed list isn't available on this page, step 2 says "Create a join code below; a live code
      completes this step." (「在下方建立加入碼；有一組有效的加入碼，這一步就算完成。」)
    - Someone whose role has **Manage joining** sees "Hub administrators set who can connect a Fleet." and can still
      create join codes in this step, for anyone in the organization directory.
 3. **Tell members how to connect** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
    AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account.") and **Copy these
    instructions**. Before that the button is off and says what is missing ("Finish step 2 first.", or the paused line
-   while step 1 is off). This step holds only the instructions. When only a join code completes step 2, a line says
-   members need the code: send the code's own instructions (its **Copy** in step 2) instead.
+   while step 1 is off). This step holds only the instructions. When a join code completes step 2, a line says members
+   who join with a join code need the code itself: send its own instructions (its **Copy** in step 2).
 
 Under the card: **Individual invitations** (see [Administration](#administration)) and **Link with key fingerprint
 (Advanced)**, a long link that also carries the Hub's identity, for a member who must check the fingerprint by
