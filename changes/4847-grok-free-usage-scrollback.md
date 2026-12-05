@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- **A message sent during Grok's free-usage scrollback waits:** When that screen's footer is Tab:question, AgEnD presses Tab to return to the upgrade list, then Shift+x, and the message stays queued until the screen closes.
+- **A message to Grok waits until its free-usage screen is closed:** If that screen was left half-closed (for example after Esc), AgEnD closes it first, then delivers your message.
