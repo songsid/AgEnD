@@ -17,7 +17,8 @@
 .hub-rm-wide { overflow-x:auto; border:1px solid var(--border); border-radius:var(--r-md); }
 .hub-rm-table { width:100%; border-collapse:separate; border-spacing:0; background:var(--surface); }
 .hub-rm-table th,.hub-rm-table td { padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); text-align:start; vertical-align:middle; }
-.hub-rm-table thead th { vertical-align:bottom; padding-top:var(--s-3); padding-bottom:var(--s-3); }
+/* Heads align at the top, so role names stay on one line across when a head's holders wrap (a 1024 tablet). */
+.hub-rm-table thead th { vertical-align:top; padding-top:var(--s-3); padding-bottom:var(--s-3); }
 .hub-rm-table thead th:not(.hub-rm-corner),.hub-rm-table td { text-align:center; width:9.5rem; min-width:6.5rem; }
 .hub-rm-table :is(.hub-rm-corner,tbody th[scope=row],tfoot th) { position:sticky; inset-inline-start:0; z-index:1; background:var(--surface); }
 .hub-rm-corner { color:var(--text-2); font-weight:normal; font-size:var(--fs-sm); }
@@ -151,7 +152,12 @@
 .hub-mb-table :is(th,td) { padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); text-align:start; vertical-align:middle; font-weight:normal; }
 .hub-mb-table thead th { color:var(--text-2); font-size:var(--fs-sm); }
 .hub-mb-table tbody tr:last-child > * { border-bottom:0; }
-.hub-mb-table tbody th { min-width:10rem; }
+/* The same column widths on every role's page, so Type and the rest do not move from role to role. */
+.hub-mb-table { table-layout:fixed; }
+.hub-mb-table thead th:nth-child(1) { width:34%; }
+.hub-mb-table thead th:nth-child(2) { width:16%; }
+.hub-mb-table thead th:nth-child(3) { width:26%; }
+.hub-mb-table thead th:nth-child(4) { width:24%; }
 .hub-mb-name { font-weight:var(--fw-semibold); }
 .hub-mb-table tbody th small { display:block; margin-top:var(--s-1); font-weight:normal; }
 .hub-mb-empty { color:var(--text-2); }
@@ -162,6 +168,7 @@
  .hub-mb-table tbody tr { padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); }
  .hub-mb-table tbody tr:last-child { border-bottom:0; }
  .hub-mb-table :is(th,td) { padding:0; border:0; }
+ .hub-mb-table tbody th { display:flex; flex-direction:column; justify-content:center; min-height:var(--tap); }
  .hub-mb-table tbody td { display:flex; gap:var(--s-2); margin-top:var(--s-1); font-size:var(--fs-sm); }
  .hub-mb-table tbody td[data-label]::before { content:attr(data-label); flex:none; min-width:6.5rem; color:var(--text-2); }
  .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
