@@ -1408,6 +1408,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       send: (status, value) => send(res, status, value),
       recommended: () => recommendations.settings().recommendedVersion ?? null,
       ctx: { requestId: ctx.requestId, current: () => live() && ctx.isCurrent?.() === true, requireAdmin: () => ctx.requireAdmin(),
+        isConfiguredAdmin: person => personKeyString(person) === personKeyString(deps.config.administrator),
         requireReader: () => guard(async () => { const permit = await core.management(ctx, "hub.admin"); permit.assertCurrent(); return permit; }) },
       audit: (event) => core.atomic((_db, tx) => core.audit(tx, { requestId: event.requestId, actor: { kind: "person", person: event.actor.person }, action: event.action,
         result: event.result, ...(event.reasonCode ? { reasonCode: event.reasonCode } : {}) })) })) return;

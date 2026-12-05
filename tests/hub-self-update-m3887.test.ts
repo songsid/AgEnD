@@ -47,6 +47,7 @@ function realCard() {
     setIdle: (v: boolean) => { agentsIdle = v; } };
 }
 
+let duringAuthority: (() => Promise<void>) | undefined, rolesCard: ReturnType<typeof realCard>;
 let rig: any, rigOff: any, rigRoles: any, admin: any, bo: any, rolesAdmin: any, rolesBo: any, h: ReturnType<typeof realCard>;
 beforeAll(async () => {
   h = realCard();
@@ -58,11 +59,14 @@ beforeAll(async () => {
   let rolesRig: any;
   const management = { require: async (ctx: any, permission: string) => {
     const person = await ctx.requirePerson();
+    await duringAuthority?.();
     const root = person.objectId === rolesRig.admin.objectId, delegated = person.objectId === rolesRig.people.get("bo")?.key?.objectId;
     if (!root && !(delegated && permission === "hub.admin")) throw new HubProtocolError("denied");
     return { actor: await ctx.current(), assertCurrent: () => {} };
   } };
-  rolesRig = rigRoles = await s3bRig({ selfUpdate: realCard().host, management: management as never });
+  // Roles really mounted (Fable #4864 F1): with roleAdmin + management, the session's requireAdmin is management.require(…, "hub.admin").
+  rolesCard = realCard();
+  rolesRig = rigRoles = await s3bRig({ selfUpdate: rolesCard.host, management: management as never, roleAdmin: { presentation: async () => ({}) } as never });
   rigRoles.addPerson("bo", "Bo Wu");
   rolesAdmin = await rigRoles.signIn("admin"); rolesBo = await rigRoles.signIn("bo");
 });
@@ -87,14 +91,33 @@ describe("AgEnD on this Hub: who sees it", () => {
     expect((await rig.call(bo, "GET", "/hub/v1/admin/hub-update")).status).toBe(403);
     expect((await rig.call(null, "GET", "/hub/v1/admin/hub-update")).status).toBe(401);
   });
-  it("a delegated hub.admin reads it without buttons (canPress false) and every press of theirs is refused, nothing answered", async () => {
+  it("with Roles mounted, a delegated hub.admin reads it without buttons and every press of theirs is refused and audited denied; nothing answered", async () => {
+    rolesCard.offer();
     const r = await rigRoles.call(rolesBo, "GET", "/hub/v1/admin/hub-update");
     expect(r.status).toBe(200);
     expect(r.json.canPress).toBe(false);
     expect((await rigRoles.call(rolesAdmin, "GET", "/hub/v1/admin/hub-update")).json.canPress).toBe(true);
-    for (const path of ["/hub/v1/admin/hub-update/answer", "/hub/v1/admin/hub-update/check"]) {
-      expect((await rigRoles.call(rolesBo, "POST", path, { action: "not-now", key: "k-00000002" })).status).toBe(403);
-    }
+    const before = rigRoles.audits.length, answers = rolesCard.answers.length, checks = rolesCard.checks;
+    expect((await rigRoles.call(rolesBo, "POST", "/hub/v1/admin/hub-update/answer", { action: "when-idle", key: "k-00000002" })).status).toBe(403);
+    expect((await rigRoles.call(rolesBo, "POST", "/hub/v1/admin/hub-update/check", {})).status).toBe(403);
+    expect(rolesCard.answers.length).toBe(answers);
+    expect(rolesCard.checks).toBe(checks);
+    expect(rolesCard.launchIdle).not.toHaveBeenCalled();
+    expect(rigRoles.audits.slice(before).map((a: any) => [a.action, a.result, a.reasonCode ?? null]))
+      .toEqual([["hub.update.when-idle", "denied", "authority"], ["hub.update.check", "denied", "authority"]]);
+  });
+  it("with Roles mounted, the configured administrator's own check reports canPress true", async () => {
+    const r = await rigRoles.call(rolesAdmin, "POST", "/hub/v1/admin/hub-update/check", {});
+    expect(r.status).toBe(200);
+    expect(r.json.canPress).toBe(true);
+  });
+  it("a session that ends while authority is being checked is refused before the card", async () => {
+    const victim = await rigRoles.signIn("admin"), answers = rolesCard.answers.length;
+    duringAuthority = async () => { duringAuthority = undefined; await rigRoles.call(victim, "DELETE", "/hub/v1/session"); };
+    try {
+      expect((await rigRoles.call(victim, "POST", "/hub/v1/admin/hub-update/answer", { action: "not-now", key: "k-00000009" })).status).not.toBe(200);
+      expect(rolesCard.answers.length).toBe(answers);
+    } finally { duringAuthority = undefined; }
   });
 });
 
@@ -106,7 +129,7 @@ describe("AgEnD on this Hub: a press is the card's own answer", () => {
     expect(r.status).toBe(200);
     expect(r.json.ok).toBe(true);
     const seen = h.answers.slice(n);
-    expect(seen).toEqual([{ key: "hub:press-0001", by: "Hub Admin (Hub admin)", body: { action: "when-idle" }, still: true }]);
+    expect(seen).toEqual([{ key: "hub|press-0001", by: "Hub Admin (Hub admin)", body: { action: "when-idle" }, still: true }]);
     expect(h.launchIdle).toHaveBeenCalled();
     expect(records(before, "hub.update.when-idle")).toEqual([["held", "2.4.0-beta.26->2.4.0-beta.27"], ["completed", "2.4.0-beta.26->2.4.0-beta.27"]]);
   });
@@ -127,6 +150,21 @@ describe("AgEnD on this Hub: a press is the card's own answer", () => {
       expect(ok.status).toBe(200);
       expect(fresh.launchNow).toHaveBeenCalledWith("Hub Admin (Hub admin)", expect.any(Function));
       expect(r2.audits.slice(before).filter((x: any) => x.action === "hub.update.now").map((x: any) => x.result)).toEqual(["held", "denied", "held", "completed"]);
+    } finally { await r2.close(); }
+  });
+  it("a session that ends before the immediate launch: the card's stillAllowed answers false at the launch", async () => {
+    const fresh = realCard(); fresh.offer();
+    const r2 = await s3bRig({ selfUpdate: { ...fresh.host, answer: async (key, by, body, still) => {
+      await r2.call(victim, "DELETE", "/hub/v1/session");                      // signed out between the press and the launch
+      return fresh.host.answer(key, by, body, still);
+    } } });
+    const victim = await r2.signIn("admin");
+    try {
+      let atLaunch: boolean | null = null;
+      fresh.launchNow.mockImplementation(async (_by: string, still: () => boolean) => { atLaunch = still(); return { ok: true } as const; });
+      await r2.call(victim, "POST", "/hub/v1/admin/hub-update/answer", { action: "now", key: "press-0010", confirm: "update-agend" });
+      expect(fresh.launchNow).toHaveBeenCalled();
+      expect(atLaunch).toBe(false);
     } finally { await r2.close(); }
   });
   it("a pre-flight block is the card's 412 with its reason; the audit records the failing check", async () => {

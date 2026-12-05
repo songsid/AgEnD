@@ -11,7 +11,7 @@
  * Who: a press is the configured Hub administrator's only (requireAdmin: hub.administrator), checked again after the body
  * and once more by the card right before an immediate launch. A delegated Hub admin (hub.admin) reads the section only.
  */
-import type { HubActor } from "./types.js";
+import type { HubActor, PersonKey } from "./types.js";
 
 /** The card's answer body, passed through unchanged (update-card.ts UpdateAnswerBody). */
 export interface HubSelfUpdateAnswerBody { action?: unknown; confirm?: unknown; at?: unknown }
@@ -69,13 +69,15 @@ export interface HubSelfUpdateHttpRequest {
     readonly requestId: string;
     /** This server's lifetime and the session row, synchronously. */
     current(): boolean;
-    /** The configured Hub administrator, fresh. */
+    /** A Hub administrator, fresh. With Roles mounted this is any hub.admin holder, so a press also needs isConfiguredAdmin. */
     requireAdmin(): Promise<HubActor>;
+    /** Is this person the Hub's configured administrator (hub.administrator)? The only one who may press (design §3). */
+    isConfiguredAdmin(person: PersonKey): boolean;
     /** Read access: a hub.admin permit (a delegated Hub admin) or the configured administrator. */
     requireReader(): Promise<unknown>;
   };
   /** The signed-in session (its display name labels a press). */
-  signedIn(): { displayName?: string; admin?: boolean };
+  signedIn(): { displayName?: string; admin?: boolean; person?: PersonKey; sessionId?: string };
   csrf(): unknown;
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
@@ -115,11 +117,20 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
     return { ok: true, canPress, current: st.current, offer: st.offer, recommended: q.recommended?.() ?? null, checkedAt: st.checkedAt,
       checkFailed: st.checkFailed, preflight: st.preflight ?? null, progress: st.progress ?? null, card: st.card ?? null, hubOnly: st.hubOnly === true };
   };
-  /** The configured administrator, still current; anything else is refused. */
+  /**
+   * The configured administrator, still current; anything else is refused. requireAdmin alone isn't enough: with Roles
+   * mounted it admits a delegated hub.admin (Fable #4864 F1), so the actor must also be hub.administrator itself.
+   */
   const presser = async (): Promise<Directory> => {
     const actor = await q.ctx.requireAdmin();
-    if (actor.kind !== "directory" || !q.ctx.current()) throw new Refused(403, "denied");
+    if (actor.kind !== "directory" || !q.ctx.isConfiguredAdmin(actor.person) || !q.ctx.current()) throw new Refused(403, "denied");
     return actor;
+  };
+  /** A signed-in caller refused by authority still leaves a record (Fable #4864 F4); best effort. */
+  const refusedPress = (s: { person?: PersonKey; sessionId?: string }, action: string) => {
+    if (!s.person) return;
+    try { q.audit({ requestId: q.ctx.requestId, actor: { kind: "directory", person: s.person, sessionId: s.sessionId ?? "" }, action, result: "denied", reasonCode: "authority" }); }
+    catch { /* the refusal stands without its record */ }
   };
   try {
     if (path === "/hub/v1/admin/hub-update") {
@@ -130,9 +141,13 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
       return true;
     }
     if (method !== "POST") { q.send(405, { code: "method" }); return true; }
-    const s = q.csrf() as { displayName?: string };
+    const s = q.csrf() as { displayName?: string; person?: PersonKey; sessionId?: string };
     const body = await q.body();
-    const actor = await presser();
+    const pressed = path.endsWith("/check") ? "hub.update.check" : `hub.update.${typeof body.action === "string" && ACTIONS.has(body.action) ? body.action : "answer"}`;
+    let actor: Directory;
+    try { actor = await presser(); }
+    catch (e) { if (e instanceof Refused || (e as { code?: unknown })?.code === "denied") refusedPress(s, pressed); throw e; }
+    const configured = () => q.ctx.isConfiguredAdmin(actor.person);
     const from = host.state().current ?? "unknown";
     if (path.endsWith("/check")) {
       q.audit({ requestId: q.ctx.requestId, actor, action: "hub.update.check", result: "held" });
@@ -142,7 +157,7 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
         q.send(r.status, { ok: false, code: r.error });
         return true;
       }
-      const after = view(true);
+      const after = view(configured());
       try { q.audit({ requestId: q.ctx.requestId, actor, action: "hub.update.check", result: "completed", reasonCode: after.offer ? `available:${after.offer.version}` : "none" }); } catch { /* recorded as held */ }
       q.send(200, after);
       return true;
@@ -154,8 +169,9 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
     const audited = `hub.update.${action}`;
     q.audit({ requestId: q.ctx.requestId, actor, action: audited, result: "held", reasonCode: `${from}->${to}` });
     // The card re-asks this before an immediate launch: the same session, still the configured administrator's.
-    const stillAllowed = () => q.ctx.current();
-    const answered = await host.answer(`hub:${key}`, hubUpdateLabel(s.displayName), { action, ...(Object.hasOwn(body, "confirm") ? { confirm: body.confirm } : {}),
+    // Fable #4864 F3: "hub|" — a separator the dashboard's Idempotency-Key refuses, so the two never share a cached answer.
+    const stillAllowed = () => q.ctx.current() && configured();
+    const answered = await host.answer(`hub|${key}`, hubUpdateLabel(s.displayName), { action, ...(Object.hasOwn(body, "confirm") ? { confirm: body.confirm } : {}),
       ...(Object.hasOwn(body, "at") ? { at: body.at } : {}) }, stillAllowed);
     if (!answered.ok) {
       try { q.audit({ requestId: q.ctx.requestId, actor, action: audited, result: "denied", reasonCode: refusalCode(answered) }); } catch { /* the held record remains */ }
