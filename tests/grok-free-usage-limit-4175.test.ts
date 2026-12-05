@@ -23,8 +23,8 @@ const WEEKLY = fixture("limit-n-120.pane.txt");
 const READY = fixture("limit-m-120-ready.pane.txt");
 const TRUST = fixture("limit-m-120-trust.pane.txt");
 const DISMISSED = fixture("limit-n-120-dismissed.pane.txt");
-const TITLE = "Grok hit its free usage limit. Dismiss with Shift+x; do not pick an upgrade.";
-const TITLE_ZH = "Grok 的免費用量已用完。用 Shift+x 關閉，不要選升級。";
+const TITLE = "Grok's free usage is used up. Press Shift+x in its View tab to close the upgrade offer.";
+const TITLE_ZH = "Grok 的免費用量已用完。到這個 Agent 的「檢視」分頁按 Shift+x 關閉升級畫面。";
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -64,13 +64,13 @@ const freeOf = (dialogs: Array<{ pattern: RegExp; isActive?: (pane: string) => b
   matches(dialogs, pane).find(dialog => dialog.pattern.source.includes("free usage limit"));
 
 describe("Grok free-usage limit modal", () => {
-  it("holds at startup with no keys, and at runtime types Shift+x once, never an upgrade", () => {
+  it("holds at startup with no keys, and at runtime types Shift+x once", () => {
     const backend = new GrokBackend("/tmp/grok-free-usage-test");
     const startup = freeOf(backend.getStartupDialogs(), MODAL);
     expect(startup).toMatchObject({
       keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, answeredByAgend: false,
       interactionKind: "grok_free_usage",
-      description: "Grok free usage limit — Shift+x dismisses it, never an upgrade",
+      description: "Grok free usage limit — Shift+x closes it",
     });
     expect((startup as { dismissIncident?: unknown }).dismissIncident).toBeUndefined();
     expect((startup as { literalKeys?: unknown }).literalKeys).toBeUndefined();
@@ -157,11 +157,11 @@ describe("Grok free-usage limit modal", () => {
   it("words Needs you in English and zh-TW, including a tab that still has an older app-i18n.js", async () => {
     setLocale("en");
     expect(t("needs.reason.grok_free_usage")).toBe(TITLE);
-    expect(t("interactive.kind.grok_free_usage")).toBe("free usage limit — Shift+x dismisses it, do not upgrade");
+    expect(t("interactive.kind.grok_free_usage")).toBe("free usage limit — Shift+x closes it");
     expect(quotaPausedLine("Grok", "free")).toBe("⚠️ Grok free usage limit used up — paused");
     setLocale("zh-TW");
     expect(t("needs.reason.grok_free_usage")).toBe(TITLE_ZH);
-    expect(t("interactive.kind.grok_free_usage")).toBe("免費用量 — 用 Shift+x 關閉，不要選升級");
+    expect(t("interactive.kind.grok_free_usage")).toBe("免費用量上限 — 按 Shift+x 關閉");
     expect(quotaPausedLine("Grok", "free")).toBe("⚠️ Grok 免費用量用完，已暫停");
 
     const items = deriveNeedsYou({

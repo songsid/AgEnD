@@ -242,7 +242,7 @@ function grokFreeUsageDialog(): RuntimeDialog {
     pattern,
     keys: ["X"],
     literalKeys: true,
-    description: "Grok free usage limit — Shift+x dismisses it, never an upgrade",
+    description: "Grok free usage limit — Shift+x closes it",
     blocksDelivery: true,
     inputBlocked: true,
     verifyAfterKeys: true,
