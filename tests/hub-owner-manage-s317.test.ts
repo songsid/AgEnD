@@ -119,6 +119,10 @@ it("records a write with its effect and replays it only to the same Fleet, gener
   expect(await w.grant("reader", op)).toEqual(w.refused("stale"));
   w.r.store.mutate({ requestId: randomUUID(), at: w.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => { state.fleets.find(f => f.id === w.fleetId)!.generation--; });
   expect(await w.grant("reader", op)).toEqual(first);
+  // A replay re-checks G4: an exposure no longer on this Fleet gets no stored answer.
+  w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleet2, w.e1);
+  expect(await w.grant("reader", op)).toEqual(w.refused("not-found"));
+  w.r.db.prepare("UPDATE hub_exposures SET fleet_id=? WHERE id=?").run(w.fleetId, w.e1);
   // Kept a day: the next write prunes it.
   w.advance(DAY + 1);
   expect(await w.call(w.link, "revoke", { grantId: first.grantId, revision: 1 }, randomUUID())).toEqual({});
@@ -151,15 +155,22 @@ it("leaves AD groups to a Hub administrator: Roles on asks the authority with th
   const w = await world(), g = await w.grant(); asGroup(w, g.grantId);
   const seen: unknown[] = []; let allow = false;
   (w.r.httpDeps as { management?: unknown }).management = { require: async (ctx: any, permission: string) => {
-    const actor = await ctx.current(); seen.push({ actor, permission, identity: ctx.isIdentityCurrent(actor.person, actor.sessionId) });
+    const actor = await ctx.current(); seen.push({ actor, permission, identity: ctx.isIdentityCurrent(actor.person, actor.sessionId),
+      otherSession: ctx.isIdentityCurrent(actor.person, "member:other"), otherPerson: ctx.isIdentityCurrent(person(), actor.sessionId) });
     if (!allow) throw new HubProtocolError("denied");
     return { actor, assertCurrent: () => {} };
   } };
   await w.r.restartHttp();
   expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, randomUUID())).toEqual(w.refused("denied"));
   allow = true;
-  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, randomUUID())).toMatchObject({ revision: 2 });
-  expect(seen.at(-1)).toEqual({ actor: { kind: "directory", person: w.owner, sessionId: `member:${w.fleetId}` }, permission: "hub.admin", identity: true });
+  const op = randomUUID(), extended = await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op);
+  expect(extended).toMatchObject({ revision: 2 });
+  expect(seen.at(-1)).toEqual({ actor: { kind: "directory", person: w.owner, sessionId: `member:${w.fleetId}` }, permission: "hub.admin", identity: true,
+    otherSession: false, otherPerson: false });
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(extended);
+  // A group write's replay asks the authority again: without Hub admin now, the stored answer is not given.
+  allow = false;
+  expect(await w.call(w.link, "extend", { grantId: g.grantId, revision: 1, days: 30 }, op)).toEqual(w.refused("denied"));
 });
 
 it("restores a previous list's people and teams and skips its AD groups for an owner who is no Hub administrator", async () => {
@@ -192,6 +203,12 @@ it("removes only the owner's own agent row from a room, then sweeps and tells th
   const otherAgent = randomUUID(); w.r.db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,owner_at_join) VALUES(?,?,'agent',?,'member',0,?)")
     .run(randomUUID(), room, otherAgent, personKeyString(w.r.people.get("second")!.key));
   expect(await w.call(w.link, "room-remove", { exposureId: w.e1, roomId: empty }, randomUUID())).toEqual(w.refused("not-found"));
+  // The agent joined under another owner: not this owner's row to remove.
+  const before = groupRoom(w, "Gamma", w.e1, personKeyString(w.r.people.get("second")!.key));
+  expect(await w.call(w.link, "room-remove", { exposureId: w.e1, roomId: before }, randomUUID())).toEqual(w.refused("not-found"));
+  // A person's assistant room keeps its agent.
+  const assistant = groupRoom(w, "Delta"); w.r.db.prepare("UPDATE hub_group_rooms SET assistant_for=? WHERE id=?").run(personKeyString(w.owner), assistant);
+  expect(await w.call(w.link, "room-remove", { exposureId: w.e1, roomId: assistant }, randomUUID())).toEqual(w.refused("denied"));
   expect(await w.call(w.link, "room-remove", { exposureId: w.e2, roomId: empty }, randomUUID())).toEqual(w.refused("not-found"));
   expect(await w.call(w.link, "room-remove", { exposureId: w.e1, roomId: room }, randomUUID())).toEqual({});
   expect(w.r.db.prepare("SELECT kind, subject FROM hub_room_members WHERE room_id=? ORDER BY kind").all(room))
