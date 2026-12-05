@@ -28,11 +28,15 @@ vi.mock("node:child_process", async importOriginal => {
 });
 
 
-const TOKEN = "t".repeat(48), dirs: string[] = [], managers: FleetManager[] = [];
+const TOKEN = "t".repeat(48), dirs: string[] = [], managers: FleetManager[] = [], adapters: Array<TelegramAdapter | DiscordAdapter> = [];
 const OPEN = { mode: "open" as const, allowed_users: [] as string[], max_pending_codes: 0, code_expiry_minutes: 0 };
 const flush = () => new Promise<void>(r => setImmediate(r));
 function deferred<T = void>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
-afterEach(() => {
+afterEach(async () => {
+  // M-4178: a Telegram adapter persists its update-id floor (telegram-<id>-last-update-id, an atomic temp + rename) on a
+  // setImmediate after each update. Unstopped, that write could land inside rmSync below (ENOTEMPTY on release CI). stop()
+  // flushes the pending write and closes the writer, so nothing is written into the dir after this line.
+  await Promise.all(adapters.splice(0).map(adapter => adapter.stop()));
   for (const fm of managers.splice(0)) {
     const s = fm as any;
     for (const key of ["sessionPruneTimer", "replyObligationTimer"]) clearInterval(s[key]);
@@ -84,6 +88,7 @@ async function harness(type: "telegram" | "discord", botId = "777") {
       await flush(); await flush();
     };
   }
+  adapters.push(adapter);
   const primary = { id: "primary", type, getBotUserId: (): string | undefined => peerId, sendText: vi.fn(async () => { throw new Error("wrong world"); }) };
   s.fleetConfig = { defaults: {}, channels: [{ id: "primary", type, group_id: type === "telegram" ? "-100111" : "wrong-guild", access: OPEN }, { id: "owner", type, group_id: chatId, access: OPEN }], instances: { worker: { working_directory: dir, channel_id: "owner", topic_id: topic } } };
   s.adapter = primary; vi.spyOn(s, "webToken", "get").mockReturnValue(TOKEN);
