@@ -33,7 +33,7 @@ const press = async (p: AppPage, label: string) => {
 
 it.each([
   ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Set on the Hub's computer, in its own AgEnD Settings → Update.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
-  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "一、三 09:00–18:00", "六 22:00–06:00", "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
+  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "週一、週三 09:00–18:00", "週六 22:00–06:00", "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
 ])("%s: the versions, the pause windows read-only with where they are set, the outage, and the buttons", async (language, title, available, pauseTitle, first, second, where, labels) => {
   const pause = [{ days: [3, 1], from: "09:00", to: "18:00" }, { days: [6], from: "22:00", to: "06:00" }];
   const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ pause })) });
@@ -201,4 +201,14 @@ it("the pause label is a plain label (not bold), and the folded line opens with 
   const { p } = await mount("zh-TW", { hubUpdate: vi.fn(async () => view({ offer: null, card: null })) });
   expect(p.root.querySelector(".hub-self-update-pause-title strong")).toBeNull();
   expect(p.root.querySelector(".hub-self-update-compact > summary .hub-self-update-chevron svg")).not.toBeNull();
+});
+
+it.each([
+  ["en", [1, 2, 3, 4, 5], "Mon–Fri 09:00–18:00"], ["zh-TW", [1, 2, 3, 4, 5], "週一至週五 09:00–18:00"],
+  ["en", [6, 0], "Sat, Sun 09:00–18:00"], ["zh-TW", [0, 6], "週六、週日 09:00–18:00"],
+  ["en", [5, 6, 0, 1], "Mon, Fri–Sun 09:00–18:00"], ["en", [1, 2, 4, 5, 6], "Mon, Tue, Thu–Sat 09:00–18:00"],
+  ["zh-TW", [0, 1, 2, 3, 4, 5, 6], "週一至週日 09:00–18:00"], ["en", [3, 3, 9, -1, 1.5], "Wed 09:00–18:00"],
+])("%s: pause days %j read as %s (a run of three or more is a range, Monday first)", async (language, days, line) => {
+  const p = page({ storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
+  expect(ui.pauseLine({ days, from: "09:00", to: "18:00" })).toBe(line);
 });

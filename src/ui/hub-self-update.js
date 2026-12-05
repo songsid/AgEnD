@@ -33,7 +33,7 @@ register("hubSelfUpdate", {
     readOnly: "Only this Hub's administrator can update it.",
     goBack: "To go back to an earlier version, run {0} on the Hub's computer.", goBackCmd: "agend rollback <version>",
     pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Set on the Hub's computer, in its own AgEnD Settings → Update.",
-    days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ",
+    days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ", dayRange: "{0}–{1}",
     err_preflight: "AgEnD can't update here right now: {0}", err_pinned: "Updates are pinned to one version on this Hub's computer.",
     err_running: "An update is already running.", err_changed: "The offer changed. Here is the current one.", err_denied: "Only this Hub's administrator can update it. Sign in again and retry.",
     err_failed: "That didn't work ({0}). Try again.",
@@ -56,7 +56,7 @@ register("hubSelfUpdate", {
     readOnly: "只有這個 Hub 的管理員可以更新它。",
     goBack: "要回到較早的版本，請在 Hub 的電腦上執行 {0}。", goBackCmd: "agend rollback <版本>",
     pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。",
-    days: "日,一,二,三,四,五,六", dayJoin: "、",
+    days: "週日,週一,週二,週三,週四,週五,週六", dayJoin: "、", dayRange: "{0}至{1}",
     err_preflight: "AgEnD 目前無法在這裡更新：{0}", err_pinned: "這個 Hub 的電腦已把更新固定在某個版本。",
     err_running: "已有更新正在進行。", err_changed: "可用的更新有變動，以下是目前的內容。", err_denied: "只有這個 Hub 的管理員可以更新它。請重新登入後再試。",
     err_failed: "沒有成功（{0}），請再試一次。",
@@ -69,11 +69,19 @@ const at = (ms) => {
   const loc = lang() === "zh-TW" ? "zh-TW" : "en", hm = { hour: "2-digit", minute: "2-digit" };
   return new Date(ms).toDateString() === new Date().toDateString() ? timeText(ms, hm, loc) : dateTimeText(ms, { month: "short", day: "numeric", ...hm }, loc);
 };
-/** One "Don't update during" window as a line: its days in order, then its hours ("Mon, Tue 09:00–18:00"). */
+/** One "Don't update during" window as a line: its days Monday first, a run of three or more as a range ("Mon–Fri",
+ *  「週一至週五」), then its hours ("Mon–Fri 09:00–18:00", "Sat, Sun 22:00–06:00"). */
 export function pauseLine(w) {
-  const names = hu("days").split(",");
-  const days = [...new Set(Array.isArray(w?.days) ? w.days : [])].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => a - b);
-  return `${days.map((d) => names[d]).join(hu("dayJoin"))} ${w?.from ?? ""}–${w?.to ?? ""}`;
+  const names = hu("days").split(","), week = [1, 2, 3, 4, 5, 6, 0];
+  const set = new Set((Array.isArray(w?.days) ? w.days : []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6));
+  const runs = [];
+  for (const d of week) {
+    if (!set.has(d)) continue;
+    const last = runs.at(-1);
+    if (last && week.indexOf(d) === week.indexOf(last.at(-1)) + 1) last.push(d); else runs.push([d]);
+  }
+  const parts = runs.flatMap((r) => (r.length >= 3 ? [hu("dayRange", names[r[0]], names[r.at(-1)])] : r.map((d) => names[d])));
+  return `${parts.join(hu("dayJoin"))} ${w?.from ?? ""}–${w?.to ?? ""}`;
 }
 /** A sentence with one slot filled by an element (the slot's words are never parsed as markup). */
 function withSlot(text, node) {
