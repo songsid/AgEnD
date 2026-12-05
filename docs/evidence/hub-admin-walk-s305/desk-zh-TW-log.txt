@@ -1,0 +1,43 @@
+[evidence-c91ca756] shot 01-step1-off-paused step 1 off: steps 2-3 paused | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet | 允許以組織帳號連接 Fleet | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有一組有效的加入碼，這一步就算完成。 | 步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。
+[evidence-c91ca756] shot 02-step1-on-saved turned on: saved line | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet 已完成 | 允許以組織帳號連接 Fleet | 已儲存：成員可以連接 Fleet。 | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有一組有效的加入碼，這一步就算完成。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 請先完成步驟 2。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。 | 含金鑰指紋的連結（進階） | 個別邀請
+[evidence-c91ca756] shot 03-step1-off-confirm turning off asks first | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet 已完成 | 允許以組織帳號連接 Fleet | 要關閉嗎？還在進行的連接要求會結束，加入碼也會失效，直到你重新開啟。 | 關閉 | 保持開啟 | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有一組有效的加入碼，這一步就算完成。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 請先完成步驟 2。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。 | 含金鑰指紋的連結（進階） | 個別邀請
+[evidence-c91ca756] shot 04-step1-off-saved turned off: saved + paused | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet | 允許以組織帳號連接 Fleet | 已儲存：已關閉。重新開啟之前，加入碼都不能用。 | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有一組有效的加入碼，這一步就算完成。 | 步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。
+[evidence-c91ca756] shot 05-step1-on-again back on (needed for codes) | 讓成員連接 Fleet | 三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。 | 允許成員用組織帳號連接 Fleet 已完成 | 允許以組織帳號連接 Fleet | 已儲存：成員可以連接 Fleet。 | 誰可以連接 Fleet | 這一步看允許清單裡可以連接 Fleet 的項目；角色也可以允許連接。有一組有效的加入碼，這一步就算完成。 | 允許清單還沒有項目 | 編輯允許清單 | 告訴成員怎麼連接 | 請先完成步驟 2。 | 複製這段說明 | 建立加入碼 | 尚無加入碼 | 建立加入碼，讓成員以組織帳號連接 Fleet。 | 含金鑰指紋的連結（進階） | 個別邀請
+[evidence-c91ca756] shot 06-code-dialog-hint Maximum Fleets hint | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | 更多 | 取消 | 建立加入碼
+[evidence-c91ca756] shot 07-code-dialog-no-match no match + DN route | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | AD 群組的成員由組織目錄維護，這裡不能改。 | AD 群組 | 沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。 | 如果你知道群組的辨別名稱，可以改用它新增。 | 用辨別名稱新增 | 使用群組完整名稱（DN） | 請先選擇 AD 群組，再建立加入碼。 | 更多 | 取消 | 建立加入碼
+[evidence-c91ca756] shot 08-code-dialog-dn DN input after the button | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | AD 群組的成員由組織目錄維護，這裡不能改。 | 群組完整名稱（DN） | 查找群組 | 請先選擇 AD 群組，再建立加入碼。 | 更多 | 取消 | 建立加入碼
+[evidence-c91ca756] shot 09-allowed-no-match no match + DN route | 允許清單 | AD 群組的成員由組織目錄維護，這裡不能改。 | 還沒有群組、團隊或人員。 | 新增群組、團隊或人員 | AD 群組 | 團隊 | 人員 | 尋找 AD 群組 | 沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。 | 如果你知道群組的辨別名稱，可以改用它新增。 | 用辨別名稱新增 | 群組（辨別名稱） | 新增群組
+[evidence-c91ca756] focused: hubGroupsDn
+[evidence-c91ca756] shot 10-allowed-dn-focused DN field focused | 允許清單 | AD 群組的成員由組織目錄維護，這裡不能改。 | 還沒有群組、團隊或人員。 | 新增群組、團隊或人員 | AD 群組 | 團隊 | 人員 | 尋找 AD 群組 | 沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。 | 如果你知道群組的辨別名稱，可以改用它新增。 | 用辨別名稱新增 | 群組（辨別名稱） | 新增群組
+[evidence-c91ca756] shot 11-roles-order Administrator last | 角色 | 新增角色 | 角色	用途	已指派給	 | 主管 | 內建 | 	成員能做的事。團隊檢視開放後，還可以查看團隊的名單與用量。	還沒有人	指派 | 成員 | 內建 | 	和 Agent 聊天、分享 Agent、連接 Fleet。	還沒有人	指派 | 管理員 | 內建 | 	管理這個 Hub：Fleet 怎麼連接、角色與稽核紀錄。	1 人	指派
+[evidence-c91ca756] shot 12-assign-admin-people-only Administrator: subject fixed to People | 指派「管理員」 | 角色 | 主管 | 成員 | 管理員 | 指派對象 | 人員 | 含有這些權限的角色只能指派給人員，不能指派給 AD 群組。 | 尋找人員 | 輸入姓名或帳號：至少 2 個英文字母，或 1 個中文字。 | 貼上名單 | 更多選項 | 取消 | 檢查變更
+[evidence-c91ca756] shot 13-teams-list-creators creators card on the list | 團隊 | 選擇各團隊的成員。加入房間時會保留當下的名單；提問權限與開房間的權限則依團隊目前的成員判斷。 | 誰可以建立團隊 | 誰可以建立團隊 | 只有 Hub 管理員 | 指定人員或群組 | 儲存 | 團隊 | 新增團隊 | 還沒有團隊。
+[evidence-c91ca756] shot 14-team-editor-alone editor alone, no creators card | 團隊 | 選擇各團隊的成員。加入房間時會保留當下的名單；提問權限與開房間的權限則依團隊目前的成員判斷。 | 新增團隊 | 所有團隊 | 團隊名稱 | 所屬部門：選擇部門 | 變更 | 負責人（最多 5 位）: 你會成為第一位負責人 | 成員 · 0 | 加入成員 | 最多 200 位成員，包含負責人。 負責人也是成員。離開之前，請先指定另一位負責人。 | 成員	身分	已加入 Hub	分享的 Agent	 | 移除 | 儲存
+[evidence-c91ca756] shot 15-rooms-chat-note rooms chat note | 誰可以開房間 | 所有可以和 Agent 聊天的人 | 誰可以和 Agent 聊天，在「權限」決定。 | Hub 管理員與目前角色授予「開房間」權限的人，也可以開房間。角色權限請到「權限」分頁管理。 | 新增人員或團隊 | 貼上名單 | 名單上還沒有人。 | 從這份名單移除某人，不會移除他的角色授權；移除角色授權，也不會將他從這份名單移除。 | 所有可以和 Agent 聊天的人，都能開始一對一聊天。
+[evidence-c91ca756] shot 16-personal-off personal agents off: only the off line | 個人 Agent | 選擇誰能在自己的電腦新增 Agent，回答使用那個人的 AI 帳號額度。 | 允許個人 Agent | 這個 Hub 還沒有開啟個人 Agent。 | 儲存
+[evidence-c91ca756] errors:
+[evidence-c91ca756]   console An SSL certificate error occurred when fetching the script.
+[evidence] shot 06-code-dialog-hint Maximum Fleets hint | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | 更多 | 取消 | 建立加入碼
+[evidence] shot 07-code-dialog-no-match no match + DN route | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | AD 群組的成員由組織目錄維護，這裡不能改。 | AD 群組 | 沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。 | 如果你知道群組的辨別名稱，可以改用它新增。 | 使用群組的辨別名稱 | 請先選擇 AD 群組，再建立加入碼。 | 更多 | 取消 | 建立加入碼
+[evidence] FAIL 06: locator.click: Timeout 30000ms exceeded.
+[evidence] focused: hubGroupsDn
+[evidence] shot 12-assign-admin-people-only Administrator: subject fixed to People | 指派「管理員」 | 角色 | 主管 | 成員 | 管理員 | 指派對象 | 人員 | 管理員角色只能指派給人員，不能指派給 AD 群組。 | 尋找人員 | 輸入姓名或帳號：至少 2 個英文字母，或 1 個中文字。 | 貼上名單 | 更多選項 | 取消 | 檢查變更
+[evidence] shot 14-team-editor-alone editor alone, no creators card | 團隊 | 選擇各團隊的成員。加入房間時會保留當下的名單；提問權限與開房間的權限則依團隊目前的成員判斷。 | 新增團隊 | 所有團隊 | 團隊名稱 | 所屬部門：選擇部門 | 變更 | 負責人（最多 5 位）：你會成為第一位負責人 | 成員 · 0 | 加入成員 | 最多 200 位成員，包含負責人。負責人也是成員。離開之前，請先指定另一位負責人。 | 成員	身分	已加入 Hub	分享的 Agent	 | 移除 | 儲存
+[evidence] chat note box: {"note":818,"parent":860,"display":"block","textWrap":"pretty","lines":[221],"inLabel":false}
+[evidence] shot 15-rooms-chat-note rooms chat note | 誰可以開房間 | 所有可以和 Agent 聊天的人 | 誰可以和 Agent 聊天，在「權限」決定。 | Hub 管理員與目前角色授予「開房間」權限的人，也可以開房間。角色權限請到「權限」分頁管理。 | 新增人員或團隊 | 貼上名單 | 名單上還沒有人。 | 從這份名單移除某人，不會移除他的角色授權；移除角色授權，也不會將他從這份名單移除。 | 所有可以和 Agent 聊天的人，都能開始一對一聊天。
+[evidence] errors:
+[evidence]   console An SSL certificate error occurred when fetching the script.
+[evidence] shot 06-code-dialog-hint Maximum Fleets hint | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | 更多 | 取消 | 建立加入碼
+[evidence] shot 07-code-dialog-no-match no match + DN route | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | AD 群組的成員由組織目錄維護，這裡不能改。 | AD 群組 | 沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。 | 如果你知道群組的辨別名稱，可以改用它新增。 | 使用群組的辨別名稱 | 請先選擇 AD 群組，再建立加入碼。 | 更多 | 取消 | 建立加入碼
+[evidence] FAIL 06: locator.click: Timeout 30000ms exceeded.
+[evidence] focused: hubGroupsDn
+[evidence] chat note box: {"note":818,"parent":860,"display":"block","textWrap":"pretty","lines":[221],"inLabel":false}
+[evidence] errors:
+[evidence]   console An SSL certificate error occurred when fetching the script.
+[evidence] shot 06-code-dialog-hint Maximum Fleets hint | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | 更多 | 取消 | 建立加入碼
+[evidence] shot 07-code-dialog-no-match no match + DN route | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | AD 群組的成員由組織目錄維護，這裡不能改。 | AD 群組 | 沒有以「zz」開頭的群組。搜尋只找目錄搜尋範圍內、名稱以此開頭的安全性群組。 | 如果你知道群組的辨別名稱，可以改用它新增。 | 使用群組的辨別名稱 | 請先選擇 AD 群組，再建立加入碼。 | 更多 | 取消 | 建立加入碼
+[evidence] shot 08-code-dialog-dn DN input after the button | 建立加入碼 | 仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。 | 有效到 | 1 小時後 | 今天結束 | 7 天後 | 最多幾台 | 這組碼總共可以連接幾台 Fleet（1–200）。 | 誰可以用 | 組織目錄中的任何人 | 一個 AD 群組 | AD 群組的成員由組織目錄維護，這裡不能改。 | 群組的辨別名稱（DN） | 查找群組 | 請先選擇 AD 群組，再建立加入碼。 | 更多 | 取消 | 建立加入碼
+[evidence] focused: hubGroupsDn
+[evidence] chat note box: {"note":818,"parent":860,"display":"block","textWrap":"pretty","lines":[221],"inLabel":false}
+[evidence] errors:
+[evidence]   console An SSL certificate error occurred when fetching the script.
