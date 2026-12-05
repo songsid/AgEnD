@@ -24,18 +24,18 @@ register("hubSelfUpdate", {
     outage: "Updating restarts the Hub. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves. Agents' work on their own Fleets is not affected.",
     updateNow: "Update now", whenIdle: "Update when idle", pickTime: "Pick a time", notNow: "Not now", cancel: "Cancel",
     confirmTitle: "Update the Hub to v{0}?", confirmGo: "Update the Hub",
-    confirmNow: "The Hub restarts now. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves.",
-    confirmIdle: "The Hub restarts once the agents on its computer are idle. People signed in to the Hub and connected Fleets are then disconnected for about a minute and reconnect by themselves.",
-    confirmAt: "The Hub restarts at {1}. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves.",
+    confirmNow: "The Hub restarts now. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves. Agents' work on their own Fleets is not affected.",
+    confirmIdle: "The Hub restarts once the agents on its computer are idle. People signed in to the Hub and connected Fleets are then disconnected for about a minute and reconnect by themselves. Agents' work on their own Fleets is not affected.",
+    confirmAt: "The Hub restarts at {1}. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves. Agents' work on their own Fleets is not affected.",
     scheduled: "The Hub updates to v{0} at {1}.", waiting: "The Hub updates to v{0} once the agents on its computer are idle.", notNowUntil: "Hidden until {0}.",
     updating: "Updating to v{0}…", stage_downloading: "Downloading v{0}…", stage_installed: "v{0} installed. Restarting…", restarting: "The Hub is restarting. This page reconnects by itself.",
     updated: "Updated to v{0}.", rolledBack: "The update didn't finish. The Hub is still on v{0} (rolled back).", failed: "The update didn't finish. The Hub is still on v{0}.",
-    readOnly: "Only this Hub's administrator can update it.",
+    readOnly: "Only the Hub's first administrator can update it.",
     goBack: "To go back to an earlier version, run {0} on the Hub's computer.", goBackCmd: "agend rollback <version>",
-    pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Set on the Hub's computer, in its own AgEnD Settings → Update.",
+    pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Change these times on the Hub's computer, in its own AgEnD Settings → Update.",
     days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ", dayRange: "{0}–{1}", everyDay: "Every day",
     err_preflight: "AgEnD can't update here right now: {0}", err_pinned: "Updates are pinned to one version on this Hub's computer.",
-    err_running: "An update is already running.", err_changed: "The offer changed. Here is the current one.", err_denied: "Only this Hub's administrator can update it. Sign in again and retry.",
+    err_running: "An update is already running.", err_changed: "The offer changed. Here is the current one.", err_denied: "Only the Hub's first administrator can update it. Sign in again and retry.",
     err_failed: "That didn't work ({0}). Try again.",
   },
   "zh-TW": {
@@ -47,18 +47,18 @@ register("hubSelfUpdate", {
     outage: "更新會讓 Hub 重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。各 Fleet 上 Agent 的工作不受影響。",
     updateNow: "立即更新", whenIdle: "閒置時更新", pickTime: "選擇時間", notNow: "稍後再說", cancel: "取消",
     confirmTitle: "要把 Hub 更新到 v{0} 嗎？", confirmGo: "更新 Hub",
-    confirmNow: "Hub 會立即重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。",
-    confirmIdle: "等 Hub 這台電腦上的 Agent 都閒置後，Hub 會重新啟動。屆時登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。",
-    confirmAt: "Hub 會在 {1} 重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。",
+    confirmNow: "Hub 會立即重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。各 Fleet 上 Agent 的工作不受影響。",
+    confirmIdle: "等 Hub 這台電腦上的 Agent 都閒置後，Hub 會重新啟動。屆時登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。各 Fleet 上 Agent 的工作不受影響。",
+    confirmAt: "Hub 會在 {1} 重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。各 Fleet 上 Agent 的工作不受影響。",
     scheduled: "Hub 會在 {1} 更新到 v{0}。", waiting: "等 Hub 這台電腦上的 Agent 都閒置後，Hub 會更新到 v{0}。", notNowUntil: "{0} 前不再顯示。",
     updating: "正在更新到 v{0}…", stage_downloading: "正在下載 v{0}…", stage_installed: "v{0} 已安裝，正在重新啟動…", restarting: "Hub 正在重新啟動，這個頁面會自動重新連接。",
     updated: "已更新到 v{0}。", rolledBack: "更新沒有完成，Hub 仍是 v{0}（已還原）。", failed: "更新沒有完成，Hub 仍是 v{0}。",
-    readOnly: "只有這個 Hub 的管理員可以更新它。",
+    readOnly: "只有 Hub 的第一位管理員可以更新。",
     goBack: "要回到較早的版本，請在 Hub 的電腦上執行 {0}。", goBackCmd: "agend rollback <版本>",
-    pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。",
+    pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "要修改這些時段，請到 Hub 這台電腦自己的 AgEnD「設定 → 更新」。",
     days: "週日,週一,週二,週三,週四,週五,週六", dayJoin: "、", dayRange: "{0}至{1}", everyDay: "每天",
     err_preflight: "AgEnD 目前無法在這裡更新：{0}", err_pinned: "這個 Hub 的電腦已把更新固定在某個版本。",
-    err_running: "已有更新正在進行。", err_changed: "可用的更新有變動，以下是目前的內容。", err_denied: "只有這個 Hub 的管理員可以更新它。請重新登入後再試。",
+    err_running: "已有更新正在進行。", err_changed: "可用的更新有變動，以下是目前的內容。", err_denied: "只有 Hub 的第一位管理員可以更新。請重新登入後再試一次。",
     err_failed: "沒有成功（{0}），請再試一次。",
   },
 });
@@ -154,9 +154,11 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
   const fails = failedChecks(info.preflight), press = info.canPress === true;
   const answer = async (body, ask) => {
     if (ask) {
-      const yes = await confirmDialog({ title: hu("confirmTitle", version), confirmLabel: hu("confirmGo"),
+      const idle = body.action === "when-idle" && !info.hubOnly;
+      // Update when idle confirms with its own button words; Update now and Pick a time keep "Update the Hub" (Lumen, #4867).
+      const yes = await confirmDialog({ title: hu("confirmTitle", version), confirmLabel: idle ? hu("whenIdle") : hu("confirmGo"),
         // Update when idle waits for the agents (its own words); on a Hub-only host it is the "Update now" press and starts at once.
-        message: body.at ? hu("confirmAt", version, at(body.at)) : body.action === "when-idle" && !info.hubOnly ? hu("confirmIdle") : hu("confirmNow") });
+        message: body.at ? hu("confirmAt", version, at(body.at)) : idle ? hu("confirmIdle") : hu("confirmNow") });
       if (!yes) return;
     }
     setBusy(true); setResult(null);
@@ -177,7 +179,7 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
   const pick = async () => { const when = await pickTimeDialog(); if (when) await answer({ action: "pick-time", at: when }, true); };
   // Nothing to wait for on a Hub-only host: the card's Update when idle starts at once, so it is offered as "Update now".
   const nowAction = info.hubOnly ? { action: "when-idle" } : { action: "now", confirm: "update-agend" };
-  const btn = (label, run, primary = false) => html`<button type="button" class=${`btn btn-sm${primary ? " btn-primary" : ""}`} disabled=${busy} onClick=${() => { void run(); }}>${label}</button>`;
+  const btn = (label, run, primary = false, off = false) => html`<button type="button" class=${`btn btn-sm${primary ? " btn-primary" : ""}`} disabled=${busy || off} onClick=${() => { void run(); }}>${label}</button>`;
   const actions = !press || !c || restart ? [] : c.state === "offered" || c.state === "not-now"
     ? [pressHere(info) && btn(hu("updateNow"), () => answer(nowAction, true), true), pressHere(info) && !info.hubOnly && btn(hu("whenIdle"), () => answer({ action: "when-idle" }, true)),
       canSchedule(info) && btn(hu("pickTime"), pick), c.state === "offered" && btn(hu("notNow"), () => answer({ action: "not-now" }))]
@@ -192,16 +194,18 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
   // figures are not pushed below the fold (leader, M-3887 S2 capture review).
   const pending = !!(c || offer || running || restart || result || fails.length);
   const checkedRow = html`<div class="field-row hub-self-update-checked"><span class="note">${info.checkFailed ? hu("checkFailed") : info.checkedAt ? hu("checked", at(info.checkedAt)) : ""}</span>
-      ${press ? btn(busy ? hu("checking") : hu("check"), check) : null}</div>`;
-  const preflightLine = info.preflight ? html`<div class=${`hub-self-update-preflight ${fails.length ? "warn" : "ok"}`} role="status">${fails.length
+      ${press ? btn(busy ? hu("checking") : hu("check"), check, false, !!(running || restart)) : null}</div>`;
+  // A reader (not the first administrator) is not told "AgEnD can update itself here": they cannot press (leader, #4867).
+  const preflightLine = info.preflight && (press || fails.length) ? html`<div class=${`hub-self-update-preflight ${fails.length ? "warn" : "ok"}`} role="status">${fails.length
       ? html`<p><span class="hub-self-update-mark" aria-hidden="true"><${Icon} name="alert" size=${14} /></span>${hu("cantUpdate")}</p>${fails.map((f) => html`<p>${checkRich(f, version)}</p>`)}`
       : html`<p><span class="hub-self-update-mark" aria-hidden="true"><${Icon} name="check" size=${14} /></span>${hu("canUpdate")}</p>`}</div>` : null;
+  // Where the buttons would be, for someone who cannot press (Lumen, #4867).
+  const readerLine = press ? null : html`<p class="note hub-self-update-readonly">${hu("readOnly")}</p>`;
   const tail = html`
     ${Array.isArray(info.pause) ? html`<div class="hub-self-update-pause">
       <p class="hub-self-update-pause-title">${hu("pauseTitle")}</p>
       ${info.pause.length ? html`<ul class="note hub-self-update-pause-list">${info.pause.map((w, i) => html`<li key=${i}>${pauseLine(w)}</li>`)}</ul>` : html`<p class="note hub-self-update-pause-none">${hu("pauseNone")}</p>`}
       <p class="note muted hub-self-update-pause-where">${keepPath(hu("pauseWhere"))}</p></div>` : null}
-    ${press ? null : html`<p class="note hub-self-update-readonly">${hu("readOnly")}</p>`}
     <p class="note muted hub-self-update-help">${withSlot(hu("goBack", "\u0001"), html`<code>${hu("goBackCmd")}</code>`)}</p>`;
   const versions = html`<div class="grid2 hub-self-update-versions">
       <div class="field"><span>${hu("current")}</span><strong>${info.current ? `v${info.current}` : "—"}</strong></div>
@@ -216,9 +220,9 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
       ${status ? html`<p class="hub-self-update-status" role="status">${status}</p>` : null}
       ${result ? html`<p class="hub-self-update-result" role="status">${result}</p>` : null}
       ${actions.filter(Boolean).length ? html`<div class="field-row hub-self-update-actions">${actions.filter(Boolean)}</div>` : null}
-      ${tail}`
+      ${readerLine}${tail}`
     : html`<details class="hub-self-update-compact"><summary><span class="hub-self-update-chevron" aria-hidden="true"><${Icon} name="chevron" size=${14} /></span><span class="hub-self-update-summary">${info.current ? `v${info.current}` : "—"} · ${info.checkedAt ? hu("upToDate") : hu("notChecked")}</span></summary>
-      ${versions}${checkedRow}${preflightLine}${tail}</details>`}
+      ${versions}${checkedRow}${preflightLine}${readerLine}${tail}</details>`}
     ${press ? html`<${PickTimeHost} />` : null}
     </div>
   </section>`;

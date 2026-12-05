@@ -32,8 +32,8 @@ const press = async (p: AppPage, label: string) => {
 };
 
 it.each([
-  ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Set on the Hub's computer, in its own AgEnD Settings → Update.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
-  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "週一、週三 09:00–18:00", "週六 22:00–06:00", "在 Hub 這台電腦自己的 AgEnD「設定 → 更新」中設定。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
+  ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Change these times on the Hub's computer, in its own AgEnD Settings → Update.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
+  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "週一、週三 09:00–18:00", "週六 22:00–06:00", "要修改這些時段，請到 Hub 這台電腦自己的 AgEnD「設定 → 更新」。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
 ])("%s: the versions, the pause windows read-only with where they are set, the outage, and the buttons", async (language, title, available, pauseTitle, first, second, where, labels) => {
   const pause = [{ days: [3, 1], from: "09:00", to: "18:00" }, { days: [6], from: "22:00", to: "06:00" }];
   const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ pause })) });
@@ -57,12 +57,35 @@ it.each([["en", "None"], ["zh-TW", "沒有"]])("%s: no pause windows says so", a
   expect(p.root.querySelector(".hub-self-update-pause-list")).toBeNull();
 });
 
-it("another Hub administrator (canPress false) reads it: no buttons, no Check, and the read-only line", async () => {
-  const { p } = await mount("en", { hubUpdate: vi.fn(async () => view({ canPress: false, pause: [{ days: [0], from: "08:00", to: "09:00" }] })) });
+it.each([["en", "Only the Hub's first administrator can update it."], ["zh-TW", "只有 Hub 的第一位管理員可以更新。"]])("%s: another Hub administrator (canPress false) reads it: no buttons, no Check, no \"can update itself\", and the read-only line where the buttons would be", async (language, line) => {
+  const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ canPress: false, pause: [{ days: [0], from: "08:00", to: "09:00" }] })) });
   expect(buttons(p)).toEqual([]);
   expect(p.root.querySelector(".hub-self-update-checked button")).toBeNull();
-  expect(text(p, ".hub-self-update-readonly")).toBe("Only this Hub's administrator can update it.");
-  expect(text(p, ".hub-self-update-pause-list li")).toBe("Sun 08:00–09:00");
+  expect(p.root.querySelector(".hub-self-update-preflight")).toBeNull();
+  expect(text(p, ".hub-self-update-readonly")).toBe(line);
+  // Directly after the outage note (the actions row's place), before the pause list.
+  const kids = [...p.root.querySelector(".hub-self-update-card").childNodes].filter((n: any) => n.nodeType === 1).map((n: any) => n.className);
+  const ro = kids.findIndex((k: string) => k.includes("hub-self-update-readonly"));
+  expect(kids[ro - 1]).toContain("hub-self-update-outage");
+  expect(kids[ro + 1]).toContain("hub-self-update-pause");
+  expect(text(p, ".hub-self-update-pause-list li")).toBe(language === "en" ? "Sun 08:00–09:00" : "週日 08:00–09:00");
+});
+
+it("a reader still sees a failing pre-flight (only the all-clear line is the presser's)", async () => {
+  const preflight = { ok: false, class: "self", pressHere: true, checks: [{ id: "P5", ok: false, code: "disk-low", detail: "1 GB free" }] };
+  const { p } = await mount("en", { hubUpdate: vi.fn(async () => view({ canPress: false, preflight })) });
+  expect(p.root.querySelector(".hub-self-update-preflight.warn")).not.toBeNull();
+});
+
+it("while an update runs, Check for updates is disabled", async () => {
+  const { p } = await mount("en", { hubUpdate: vi.fn(async () => view({ progress: { stage: "downloading", version: "2.4.3" }, card: { ...offered, state: "updating" } })) });
+  expect(text(p, ".hub-self-update-status")).toBe("Downloading v2.4.3…");
+  expect(p.root.querySelector(".hub-self-update-checked button").disabled).toBe(true);
+});
+
+it("nothing running: Check for updates is enabled", async () => {
+  const { p } = await mount("en");
+  expect(p.root.querySelector(".hub-self-update-checked button").disabled).toBe(false);
 });
 
 it("Update now asks first; No sends nothing, Yes sends now + confirm with a fresh key", async () => {
@@ -71,6 +94,8 @@ it("Update now asks first; No sends nothing, Yes sends now + confirm with a fres
   let q = C.confirmStore.get().queue;
   expect(q).toHaveLength(1);
   expect(q[0].title).toBe("Update the Hub to v2.4.3?");
+  expect(q[0].confirmLabel).toBe("Update the Hub");
+  expect(q[0].message.endsWith("Agents' work on their own Fleets is not affected.")).toBe(true);
   C.answerConfirm(q[0].id, false); await settle(6);
   expect(c.answerHubUpdate).not.toHaveBeenCalled();
   await press(p, "Update now");
@@ -159,6 +184,8 @@ it.each([["en", "The Hub restarts once the agents on its computer are idle."], [
   await press(p, language === "en" ? "Update when idle" : "閒置時更新");
   const q = C.confirmStore.get().queue;
   expect(q[0].message.startsWith(idle)).toBe(true);
+  expect(q[0].confirmLabel).toBe(language === "en" ? "Update when idle" : "閒置時更新");
+  expect(q[0].message.endsWith(language === "en" ? "Agents' work on their own Fleets is not affected." : "各 Fleet 上 Agent 的工作不受影響。")).toBe(true);
   C.answerConfirm(q[0].id, true); await settle(10);
   expect(c.answerHubUpdate.mock.calls[0][0]).toMatchObject({ action: "when-idle" });
 });
