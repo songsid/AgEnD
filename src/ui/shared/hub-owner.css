@@ -68,7 +68,6 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 /* Hub UX U2 (M-2932): 「讓同仁加入」 — the done mark beside its step's title; each group's row (its Fleet limit inline); the search hits. */
 .hub-join-steps .hub-step-body > span > b .tag { margin-inline-start: var(--s-2); vertical-align: middle; }
 .hub-join-step2, .hub-join-groups, .hub-group-search, .hub-group-hits { width: 100%; }
-.hub-join-step2 > * + .note { margin-top: var(--s-2); }   /* S-303: 「No group, team or person yet.」 sat flush under the line above it */
 .hub-join-groups, .hub-group-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 .hub-join-groups > .s-row, .hub-group-hits > .s-row { flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
 .hub-join-groups .hub-row-text, .hub-group-hits .hub-row-text { flex: 1 1 12em; min-width: 0; }
