@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { epoch, hash, person, plain, uuid } from "./validation.js";
 import { validPeopleQuery } from "./people-query.js";
-import { resolveEntries } from "./people-resolve.js";
+import { resolveEntries } from "./people-entries.js";
 
 export const HUB_OWNER_MANAGE_CAPABILITY = "owner-manage-v1";
 /** A reply's serialized bound: pages stop adding rows before the next would pass it (the frame limit is 256 KiB). */
